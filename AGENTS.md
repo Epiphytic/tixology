@@ -1,0 +1,50 @@
+# Repository instructions
+
+## Maintain the specification and history ontologies
+
+For **every repository update**, including changes to code, tests, configuration, documentation, or the ontologies themselves, assign an ontology-maintenance subagent before finishing the change. Give it the base revision, the complete change diff (including pending work), relevant tests, and the PR URL when available. Ask it to reconcile **both** graphs in the same change.
+
+- In `docs/ontology/specification.ttl`, update the affected capability, its parent, its observable contract, and its implementation and verification links. Preserve stable capability IRIs across renames. If behavior and evidence are unchanged, the subagent should report why the existing entries still apply.
+- In `docs/ontology/history.ttl`, record what changed, the affected capability IRIs, and supported design decisions, with primary evidence. Use one PR node per PR. Reuse its stable IRI when its title, state, or merge metadata becomes available. For a change awaiting a PR number, use a stable change IRI and associate the actual PR when opened. For changes landing directly on the base branch, cite the actual commit.
+- At the start of each update, have the subagent reconcile previously open entries against GitHub and the base branch. Add the exact merge commit and merge time only after merge. Retain superseded decisions and link their replacements. The history entry describing an ontology maintenance change also covers edits made to that entry.
+- Review the subagent's patch, check its evidence against the diff, tests and PR metadata, and run `cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology`. Include the ontology changes in the same PR. Clean up any temporary subagent worktrees after integration.
+
+<!-- SEMBLE_START -->
+## Semble Code Search
+
+A `semble` MCP server is available with two tools:
+- `mcp__semble__search` — search the codebase with a natural-language or code query.
+- `mcp__semble__find_related` — find code similar to a specific file and line.
+
+Use `mcp__semble__search` to find where something is implemented — instead of using Grep or Glob to discover files. After semble returns the file and line, navigate there directly and read that file. Do not grep for the same content again.
+
+Pass `--content docs` to search documentation and prose, `--content config` for config files, or `--content all` to search code, docs, and config together.
+
+For CLI fallback or sub-agents without MCP access, use:
+
+```bash
+semble search "authentication flow" ./my-project --max-snippet-lines 10
+semble search "deployment guide" ./my-project --content docs
+semble search "database host port" ./my-project --content config
+semble find-related src/auth.py 42 ./my-project
+semble search "save model to disk" ./my-project --top-k 10
+```
+
+The index is built on first run and cached automatically. If `semble` is not on `$PATH`, use `uvx --from "semble[mcp]" semble`.
+
+### Workflow
+
+1. Call `mcp__semble__search` with a query describing what the code does or its name. The tool returns results with 10 lines of context each (function/class signature + first body lines, enough to confirm the location).
+2. Navigate directly to the top result's file and line. Read only the function or class at that location.
+3. Make the edit. Do not re-search or grep for the same content.
+4. Use `--content docs` for documentation, `--content config` for config files, or `--content all` for everything.
+5. Optionally use `mcp__semble__find_related` with `file_path` and `line` to discover similar code elsewhere.
+6. Use Grep only when you need every occurrence of a literal string across the whole repo (e.g., all callers of a renamed function).
+<!-- SEMBLE_END -->
+
+## Branch finishing preference
+
+After successful verification, always push the feature branch and create a
+pull request against its base branch. Do not present the integration-options
+menu unless pushing or creating the pull request is impossible, or the user
+explicitly requests another outcome. Never merge automatically.
