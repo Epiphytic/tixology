@@ -1,10 +1,12 @@
 """Exercise the Rust Worker through HTTP against a restarted local workerd."""
 
+import base64
 from contextlib import closing, contextmanager
 import http.client
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import socket
 import sqlite3
@@ -135,14 +137,19 @@ def main():
             check(port, "POST", "/projects/other/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)
             check(port, "POST", "/projects/other/nodes", 201, NODE, NODE, signer=signer)
             check(port, "GET", "/projects/demo/_storage-probe", 200, signer=signer)
+            check_watch_hibernation(port, signer)
             check(port, "POST", "/projects/demo/nodes", 201,
                   {"id": "alarm-task", "path": "/task/alarm/", "title": "Alarm task"}, signer=signer)
             claim = "/projects/demo/tasks/alarm-task/claim"
-            status, body = request(port, "POST", claim, {"lease_seconds": 60}, signer,
-                                   fail_alarm=True)
-            assert status == 500, body
-            check(port, "POST", claim, 200, {"lease_seconds": 1}, signer=signer)
-            task_database = assert_task_reaped(list(Path(state).rglob("*.sqlite")))
+            with watch_socket(port, "/projects/demo/watch?branch=/task/alarm/", signer) as (sock, stream):
+                status, body = request(port, "POST", claim, {"lease_seconds": 60}, signer,
+                                       fail_alarm=True)
+                assert status == 500, body
+                assert not select.select([sock], [], [], 0.2)[0], "Rollback sent a watch frame"
+                check(port, "POST", claim, 200, {"lease_seconds": 1}, signer=signer)
+                check_watch_frame(stream, "alarm-task", "/task/alarm/", "claimed")
+                check_watch_frame(stream, "alarm-task", "/task/alarm/", "open")
+                task_database = assert_task_reaped(list(Path(state).rglob("*.sqlite")))
             check(port, "POST", "/projects/demo/tasks/alarm-task/claim", 200,
                   {"lease_seconds": 5}, signer=signer)
             with closing(sqlite3.connect(f"{task_database.as_uri()}?mode=ro", uri=True)) as db:
@@ -166,13 +173,81 @@ def main():
                 versions.add(f"{number // 1_000_000}.{number // 1_000 % 1_000}.{number % 1_000}")
         assert len(versions) == 1 and "0.0.0" not in versions, (databases, versions)
     print(f"workerd SQLite {versions.pop()}: authenticated HTTP persistence, project isolation, "
-          "lease alarms, rollback, foreign keys, FTS5 unicode61, STRICT, RETURNING, and JSON passed")
+          "lease alarms, watch hibernation, rollback, foreign keys, FTS5 unicode61, "
+          "STRICT, RETURNING, and JSON passed")
+
+
+@contextmanager
+def watch_socket(port, path, signer):
+    key = base64.b64encode(os.urandom(16)).decode()
+    auth = authorize(signer, f"http://127.0.0.1:{port}", "GET", path, None)
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(
+            (f"GET {path} HTTP/1.1\r\n"
+             f"Host: 127.0.0.1:{port}\r\n"
+             f"Authorization: {auth}\r\n"
+             "Upgrade: websocket\r\n"
+             "Connection: Upgrade\r\n"
+             f"Sec-WebSocket-Key: {key}\r\n"
+             "Sec-WebSocket-Version: 13\r\n\r\n").encode()
+        )
+        with sock.makefile("rb", buffering=0) as stream:
+            status_line = stream.readline()
+            length = 0
+            while (header := stream.readline()) != b"\r\n":
+                assert header, "Incomplete WebSocket upgrade"
+                if header.lower().startswith(b"content-length:"):
+                    length = int(header.split(b":", 1)[1])
+            assert status_line.split()[1] == b"101", (status_line, stream.read(length))
+            yield sock, stream
+
+
+def check_watch_hibernation(port, signer):
+    path = "/projects/demo"
+    check(port, "POST", f"{path}/nodes", 201,
+          {"id": "watch-wake", "path": "/task/watch-wake/", "title": "Wake watcher"},
+          signer=signer)
+    with watch_socket(port, f"{path}/watch?task=watch-wake&status=completed", signer) as (sock, stream):
+        instance_marker = f"{path}/_watch-instance"
+        before = check(port, "GET", instance_marker, 200, signer=signer)
+        claim = f"{path}/tasks/watch-wake/claim"
+        token = json.loads(check(port, "POST", claim, 200, {"lease_seconds": 60},
+                                 signer=signer))["token"]
+        # workerd hibernates eligible Durable Objects after 10 idle seconds.
+        assert not select.select([sock], [], [], 12)[0], "Unexpected frame before completion"
+        check(port, "POST", f"{path}/tasks/watch-wake/complete", 200, {"token": token},
+              signer=signer)
+        after = check(port, "GET", instance_marker, 200, signer=signer)
+        assert before != after, "Durable Object instance survived idle interval"
+        check_watch_frame(stream, "watch-wake", "/task/watch-wake/", "completed")
+
+
+def check_watch_frame(stream, task, path, status):
+    def read_exactly(length):
+        data = bytearray()
+        while len(data) < length:
+            chunk = stream.read(length - len(data))
+            assert chunk, "WebSocket closed during frame"
+            data.extend(chunk)
+        return data
+
+    opcode, length = read_exactly(2)
+    assert opcode == 0x81 and length < 126, (opcode, length)
+    assert json.loads(read_exactly(length)) == {"id": task, "path": path, "status": status}
 
 
 def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TRIGGER task_watch_create;
+            DROP TRIGGER task_watch_claim;
+            DROP TRIGGER task_watch_reclaim;
+            DROP TRIGGER task_watch_release;
+            DROP TRIGGER task_watch_complete_insert;
+            DROP TRIGGER task_watch_complete_update;
+            DROP TABLE task_watch_dirty;
+            DROP VIEW task_watch_state;
             DROP TRIGGER node_fts_insert;
             DROP TRIGGER node_fts_update;
             DROP TRIGGER node_fts_delete;
@@ -211,7 +286,7 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (4,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (5,)
 
 
 def assert_task_reaped(databases):
