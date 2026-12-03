@@ -5,11 +5,14 @@ mod authority;
 pub use authority::parse_root_recipient;
 mod export;
 mod forest;
+mod search;
 mod tasks;
 
 pub use tasks::{next_deadline, reap_expired};
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
+
+pub const MIGRATION_SEARCH: &str = include_str!("../../../migrations/0004_search.sql");
 
 pub const MIGRATION_V3: &str = include_str!("../../../migrations/0003_tasks.sql");
 
@@ -101,6 +104,10 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
         ("POST", ["exports", "jsonld" | "yaml" | "turtle"]) => {
             return operation.export().map(|body| Reply { status: 200, body });
         }
+        ("POST", ["search"]) => {
+            return operation.search().map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["search", "rebuild"]) => false,
         ("POST", ["tasks", "handoff"]) => true,
         (
             "POST",
@@ -121,6 +128,7 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
         ["nodes"] => operation.create_node(),
         ["nodes", id] => operation.update_node(id),
         ["edges"] => operation.create_edge(),
+        ["search", "rebuild"] => operation.rebuild_search(),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),

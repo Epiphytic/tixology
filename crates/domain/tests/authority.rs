@@ -3,7 +3,7 @@ use std::cell::Cell;
 use rusqlite::{Connection, StatementStatus, params_from_iter, types::ValueRef};
 use serde_json::{Map, Value, json};
 use tixology::MIGRATION_V1;
-use tixology_domain::{Db, MIGRATION_V2, MIGRATION_V3, Reply, Request, dispatch};
+use tixology_domain::{Db, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, Reply, Request, dispatch};
 
 const OP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ROOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -64,6 +64,12 @@ struct Host {
 
 impl Host {
     fn new() -> Self {
+        let host = Self::version_three();
+        host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
+        host
+    }
+
+    fn version_three() -> Self {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         conn.execute_batch(MIGRATION_V1).unwrap();
@@ -1524,4 +1530,207 @@ fn a_leased_or_completed_task_cannot_gain_an_unfinished_dependency() {
         200,
     );
     host.invoke(ROOT, "POST", "/edges", edge, 201);
+}
+
+#[test]
+fn project_search_indexes_edits_backfills_and_rebuilds() {
+    let mut host = Host::version_three();
+    host.conn.execute_batch(
+            "INSERT INTO nodes (id, path, title, document)
+             VALUES ('search-legacy', '/spec/search-legacy/', 'V3 document', '{\"summary\":\"Search backfill\"}')",
+        )
+        .unwrap();
+    host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
+    host.bootstrap();
+
+    host.invoke(ROOT, "POST", "/nodes", json!({
+        "id":"recipe","path":"/spec/recipe/","title":"Café recipe",
+        "document":{"summary":"A fermented starter", "aliases":["levain","sourdough"],"private":"internal"}
+    }), 201);
+    for query in ["cafe rec", "fermen", "levai", "sourd"] {
+        let hits = host.invoke(ROOT, "POST", "/search", json!({"query":query}), 200);
+        assert_eq!(hits[0]["id"], "recipe");
+    }
+    for query in ["internal", "legacy"] {
+        assert_eq!(
+            host.invoke(ROOT, "POST", "/search", json!({"query":query}), 200),
+            json!([])
+        );
+    }
+    host.invoke(ROOT, "POST", "/search", json!({"query":"\"*:("}), 400);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/search",
+        json!({"query":"cafe","limit":0}),
+        400,
+    );
+
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/recipe",
+        json!({
+            "expected_version":1, "document":{"aliases":["rye"]}
+        }),
+        200,
+    );
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/search", json!({"query":"levain"}), 200),
+        json!([])
+    );
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/search", json!({"query":"rye"}), 200)[0]["version"],
+        2
+    );
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/recipe",
+        json!({
+            "expected_version":2, "document":null
+        }),
+        200,
+    );
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/search", json!({"query":"rye"}), 200),
+        json!([])
+    );
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/search", json!({"query":"backfill"}), 200)[0]["id"],
+        "search-legacy"
+    );
+
+    host.conn.execute("DELETE FROM node_fts", []).unwrap();
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/search", json!({"query":"backfill"}), 200),
+        json!([])
+    );
+    host.invoke(ROOT, "POST", "/search/rebuild", Value::Null, 403);
+    host.invoke(OP, "POST", "/search/rebuild", Value::Null, 200);
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/search", json!({"query":"backfill"}), 200)[0]["id"],
+        "search-legacy"
+    );
+}
+
+#[test]
+fn project_search_profiles_authorization_before_scoring_and_limit() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "search-child",
+            "root-spec",
+            CHILD,
+            "/spec/visible/",
+            &["read"],
+        ),
+        201,
+    );
+    host.conn
+        .execute_batch(
+            "
+        INSERT INTO nodes (id, path, title, document) VALUES
+            ('visible', '/spec/visible/low/', 'Visible', '{\"aliases\":[\"quasar\"]}'),
+            ('old', '/history/older/', 'Quasar decision', 'null'),
+            ('task-fts', '/task/visible/', 'Quasar task', 'null');
+    ",
+        )
+        .unwrap();
+
+    let measure = |conn: &Connection| {
+        let request = Request {
+            method: "POST".into(),
+            route: "/search".into(),
+            body: br#"{"query":"quas","limit":1}"#.to_vec(),
+            principal: CHILD.into(),
+            operator: OP.into(),
+            now: 10,
+            valid_until: 20,
+            event_id: String::new(),
+        };
+        let profile = Cell::new((0, 0));
+        let hits = dispatch(&Sql(conn, Some(&profile)), &request).unwrap().body;
+        assert_eq!(hits.as_array().unwrap().len(), 1);
+        assert_eq!(hits[0]["id"], "visible");
+        (hits, profile.get())
+    };
+    let (baseline, before) = measure(&host.conn);
+    host.conn
+        .execute_batch(
+            "
+        WITH RECURSIVE seq(i) AS (
+            VALUES (1) UNION ALL SELECT i + 1 FROM seq WHERE i < 5000
+        )
+        INSERT INTO nodes (id, path, title, document)
+        SELECT 'hidden-' || i, '/spec/visible-sibling/' || i || '/', 'Quasar Quasar Quasar',
+               '{\"summary\":\"Quasar\",\"aliases\":[\"Quasar\"]}'
+        FROM seq;
+    ",
+        )
+        .unwrap();
+    let (after_hits, after) = measure(&host.conn);
+    assert_eq!(baseline, after_hits);
+    eprintln!("Search statements and VM steps, before {before:?}, after {after:?}");
+    assert!(after.1 <= before.1 + 20);
+
+    host.conn
+        .execute_batch(
+            "
+        WITH RECURSIVE seq(i) AS (
+            VALUES (1) UNION ALL SELECT i + 1 FROM seq WHERE i < 5000
+        )
+        INSERT INTO nodes (id, path, title)
+        SELECT 'nonmatch-' || i, '/spec/visible/' || i || '/', 'Unaffiliated'
+        FROM seq;
+    ",
+        )
+        .unwrap();
+    let (_, after_nonmatches) = measure(&host.conn);
+    eprintln!("Search after adding 5000 in-scope nonmatches {after_nonmatches:?}");
+    assert!(after_nonmatches.1 <= before.1 + 20);
+
+    let hits = host.invoke(
+        ROOT,
+        "POST",
+        "/search",
+        json!({"query":"quas", "limit": 100}),
+        200,
+    );
+    assert!(
+        hits.as_array()
+            .unwrap()
+            .iter()
+            .all(|node| node["tree"] == "spec")
+    );
+    let hits = host.invoke(
+        ROOT,
+        "POST",
+        "/search",
+        json!({"query":"quasar decision", "include_history": true}),
+        200,
+    );
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    assert_eq!(hits[0]["id"], "old");
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants/search-child/revoke",
+        Value::Null,
+        200,
+    );
+    assert_eq!(
+        host.invoke(
+            CHILD,
+            "POST",
+            "/search",
+            json!({"query":"quas","include_history":true}),
+            200
+        ),
+        json!([])
+    );
 }
