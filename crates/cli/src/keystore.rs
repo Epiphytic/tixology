@@ -1,0 +1,96 @@
+use std::io::Read;
+
+use tixology_identity::public_key;
+use zeroize::Zeroizing;
+
+use crate::{CliError, failure, input_error};
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as native;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as native;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+mod native {
+    use super::Secret;
+    pub(super) fn load(_: &str) -> Result<Secret, &'static str> {
+        Err("native signing key storage requires macOS Keychain or Linux Secret Service")
+    }
+    pub(super) fn create(_: &str, _: &Secret) -> Result<(), &'static str> {
+        Err("native signing key storage requires macOS Keychain or Linux Secret Service")
+    }
+}
+
+pub(crate) const DEFAULT_PROFILE: &str = "default";
+type Secret = Zeroizing<[u8; 32]>;
+
+pub(crate) fn profile_name(name: &str) -> Result<&str, CliError> {
+    if name.len() > 32
+        || !name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        || !name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        })
+    {
+        return Err(input_error(
+            "invalid signing profile. Use 1 to 32 lowercase letters, digits, hyphens or underscores, starting with a letter or digit",
+        ));
+    }
+    Ok(name)
+}
+
+pub(crate) fn load(name: &str) -> Result<Zeroizing<String>, CliError> {
+    let secret = native::load(profile_name(name)?)
+        .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
+    // Fail before entering a request path on corrupt provider data.
+    k256::SecretKey::from_slice(secret.as_ref())
+        .map_err(|_| input_error("stored signing key is invalid"))?;
+    Ok(Zeroizing::new(hex::encode(secret.as_ref())))
+}
+
+pub(crate) fn generate(name: &str) -> Result<String, CliError> {
+    let name = profile_name(name)?;
+    let mut secret = Secret::default();
+    loop {
+        getrandom::fill(secret.as_mut())
+            .map_err(|_| failure("could not generate a Nostr signing key"))?;
+        if let Ok(public) = public_key(&Zeroizing::new(hex::encode(secret.as_ref()))) {
+            return store(name, &secret, public);
+        }
+    }
+}
+
+pub(crate) fn import(name: &str, input: impl Read) -> Result<String, CliError> {
+    let name = profile_name(name)?;
+    // Allow 64 hex bytes and one optional LF or CRLF.
+    let mut data = Zeroizing::new(Vec::with_capacity(68));
+    input.take(67).read_to_end(&mut data).map_err(failure)?;
+    if data.len() > 66 {
+        return Err(input_error("key import exceeds 66 bytes"));
+    }
+    let encoded = if let Some(line) = data.strip_suffix(b"\n") {
+        line.strip_suffix(b"\r").unwrap_or(line)
+    } else {
+        &data
+    };
+    let mut secret = Secret::default();
+    hex::decode_to_slice(encoded, secret.as_mut())
+        .map_err(|_| input_error("invalid Nostr secret key"))?;
+    let encoded =
+        std::str::from_utf8(encoded).map_err(|_| input_error("invalid Nostr secret key"))?;
+    let public = public_key(encoded).map_err(input_error)?;
+    store(name, &secret, public)
+}
+
+fn store(name: &str, secret: &Secret, public: String) -> Result<String, CliError> {
+    native::create(name, secret)
+        .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
+    Ok(public)
+}

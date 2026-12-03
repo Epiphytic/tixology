@@ -1,10 +1,11 @@
 mod auth;
+mod keystore;
 
 use std::{
     env,
     error::Error,
     fs::File,
-    io::{self, Read, Write},
+    io::{self, IsTerminal, Read, Write},
     net::TcpStream,
     path::Path,
     process::ExitCode,
@@ -94,14 +95,20 @@ struct Options {
     /// Project ID
     #[arg(long, global = true, env = "TIXOLOGY_PROJECT")]
     project: Option<String>,
+    /// Use a Nostr signing identity from native credential storage
+    #[arg(long, global = true)]
+    profile: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print the public key for TIXOLOGY_SECRET_KEY
+    /// Print the selected Nostr signing identity's public key
     Pubkey,
+    /// Create a Nostr signing identity in native credential storage
+    #[command(subcommand)]
+    Key(KeyCommand),
     /// Derive a project principal from an exact JWT issuer and subject
     JwtPrincipal {
         issuer: String,
@@ -204,6 +211,14 @@ enum Command {
     Reassign { id: String, assignee: String },
 }
 
+#[derive(Subcommand)]
+enum KeyCommand {
+    /// Generate a secret key and print its public key
+    Generate,
+    /// Read a 32-byte hex secret from standard input and print its public key
+    Import,
+}
+
 struct Request {
     method: Method,
     route: String,
@@ -273,7 +288,7 @@ impl Request {
 impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
-            Self::Pubkey | Self::JwtPrincipal { .. } => {
+            Self::Pubkey | Self::Key(_) | Self::JwtPrincipal { .. } => {
                 unreachable!("local command does not use HTTP")
             }
             Self::Bootstrap { recipient } => {
@@ -628,7 +643,24 @@ fn run(options: Options) -> std::result::Result<(), CliError> {
         let principal = jwt_principal(issuer, subject, project);
         return writeln!(io::stdout().lock(), "{principal}").map_err(failure);
     }
-    let credentials = Credentials::from_env()?;
+    if let Command::Key(command) = options.command {
+        let profile = options
+            .profile
+            .as_deref()
+            .unwrap_or(keystore::DEFAULT_PROFILE);
+        let key = match command {
+            KeyCommand::Generate => keystore::generate(profile)?,
+            KeyCommand::Import => {
+                let input = io::stdin();
+                if input.is_terminal() {
+                    return Err(input_error("key import requires redirected standard input"));
+                }
+                keystore::import(profile, input.lock())?
+            }
+        };
+        return writeln!(io::stdout().lock(), "{key}").map_err(failure);
+    }
+    let credentials = Credentials::from_env(options.profile.as_deref())?;
     if matches!(options.command, Command::Pubkey) {
         let key = credentials.public_key().map_err(input_error)?;
         return writeln!(io::stdout().lock(), "{key}").map_err(failure);
