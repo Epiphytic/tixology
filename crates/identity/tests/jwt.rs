@@ -193,6 +193,11 @@ fn rejects_untrusted_claims_and_invalid_time_windows() {
     scalar["exp"] = json!(NOW + 120);
     scalar["nbf"] = json!(NOW + 60);
     assert!(verify_bearer(&compact(&access_header(), &scalar, 2)).is_ok());
+    scalar["nbf"] = json!(NOW + 61);
+    assert!(verify_bearer(&compact(&access_header(), &scalar, 2)).is_err());
+    scalar["nbf"] = json!(NOW + 10);
+    scalar["exp"] = json!(NOW + 10);
+    assert!(verify_bearer(&compact(&access_header(), &scalar, 2)).is_err());
 }
 
 fn bound_token() -> String {
