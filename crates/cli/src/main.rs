@@ -1,3 +1,5 @@
+mod auth;
+
 use std::{
     env,
     error::Error,
@@ -6,7 +8,7 @@ use std::{
     net::TcpStream,
     path::Path,
     process::ExitCode,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use clap::{Parser, Subcommand};
@@ -15,7 +17,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use socket2::{SockRef, TcpKeepalive};
 use tixology::{validate_id, validate_path};
-use tixology_identity::{public_key, sign};
+use tixology_identity::jwt_principal;
 use tungstenite::{
     Message,
     client::{IntoClientRequest, connect_with_config},
@@ -24,13 +26,12 @@ use tungstenite::{
 };
 use ureq::{
     Agent,
-    http::{
-        self, Method,
-        header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
-    },
+    http::{self, Method, header::CONTENT_TYPE},
 };
 use url::{Host, Url};
 use zeroize::Zeroizing;
+
+use auth::Credentials;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type CliError = (u8, Box<dyn Error>);
@@ -60,8 +61,18 @@ fn is_loopback(url: &Url) -> bool {
     }
 }
 
-fn check_public_key(key: &str) -> Result<()> {
-    const INVALID_KEY: &str = "expected a valid 64-character lowercase hex Nostr public key";
+fn check_principal(key: &str) -> Result<()> {
+    const INVALID_KEY: &str = "expected a valid Nostr public key or a jwt: principal";
+    if let Some(digest) = key.strip_prefix("jwt:") {
+        if digest.len() == 64
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        {
+            return Ok(());
+        }
+        return Err(INVALID_KEY.into());
+    }
     let mut bytes = [0; 32];
     if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
         return Err(INVALID_KEY.into());
@@ -74,7 +85,7 @@ fn check_public_key(key: &str) -> Result<()> {
 #[derive(Parser)]
 #[command(
     name = "tixology",
-    about = "Send signed requests to a Tixology project"
+    about = "Send authenticated requests to a Tixology project"
 )]
 struct Options {
     /// Public HTTP(S) origin of the local server or Worker
@@ -91,6 +102,12 @@ struct Options {
 enum Command {
     /// Print the public key for TIXOLOGY_SECRET_KEY
     Pubkey,
+    /// Derive a project principal from an exact JWT issuer and subject
+    JwtPrincipal {
+        issuer: String,
+        subject: String,
+        project: String,
+    },
     /// Initialize a project and issue its root grants
     Bootstrap {
         /// Root-grant recipient, defaulting to the signing public key
@@ -166,7 +183,7 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         token_file: Option<std::path::PathBuf>,
     },
-    /// Assign a task to a new public key
+    /// Assign a task to a new principal
     Reassign { id: String, assignee: String },
 }
 
@@ -237,16 +254,21 @@ impl Request {
 }
 
 impl Command {
-    fn request(self, secret: &str) -> Result<Request> {
+    fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
-            Self::Pubkey => unreachable!("pubkey does not use HTTP"),
+            Self::Pubkey | Self::JwtPrincipal { .. } => {
+                unreachable!("local command does not use HTTP")
+            }
             Self::Bootstrap { recipient } => {
+                if !matches!(credentials, Credentials::Nostr(_)) {
+                    return Err("bootstrap requires the Nostr operator key".into());
+                }
                 let recipient = match recipient {
                     Some(recipient) => {
-                        check_public_key(&recipient)?;
+                        check_principal(&recipient)?;
                         recipient
                     }
-                    None => public_key(secret)?,
+                    None => credentials.public_key()?,
                 };
                 Request::post("/bootstrap", json!({ "recipient": recipient }))
             }
@@ -341,7 +363,7 @@ impl Command {
             }
             Self::Reassign { id, assignee } => {
                 validate_id(&id)?;
-                check_public_key(&assignee)?;
+                check_principal(&assignee)?;
                 Request::post(
                     format!("/tasks/{id}/reassign"),
                     json!({ "assignee": assignee }),
@@ -392,35 +414,6 @@ fn read_token(file: Option<&Path>) -> Result<Zeroizing<String>> {
     Ok(token)
 }
 
-fn signed_authorization(
-    request: &Request,
-    url: &Url,
-    secret: &str,
-) -> std::result::Result<HeaderValue, CliError> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(failure)?;
-    let now = i64::try_from(elapsed.as_secs()).map_err(failure)?;
-    let mut nonce = [0; 16];
-    getrandom::fill(&mut nonce).map_err(|_| failure("could not generate a request nonce"))?;
-    let body = request.body.as_ref().map(|bytes| bytes.as_slice());
-    let authorization = sign(
-        secret,
-        url.as_str(),
-        request.method.as_str(),
-        body.unwrap_or_default(),
-        now,
-        &hex::encode(nonce),
-    )
-    .map_err(|error| match error {
-        tixology_identity::Error::SecretKey => input_error(error),
-        _ => failure(error),
-    })?;
-    let mut authorization = HeaderValue::from_str(&authorization).map_err(failure)?;
-    authorization.set_sensitive(true);
-    Ok(authorization)
-}
-
 fn configure_watch_keepalive(stream: &MaybeTlsStream<TcpStream>) -> io::Result<()> {
     let tcp = match stream {
         MaybeTlsStream::Plain(tcp) => tcp,
@@ -435,14 +428,18 @@ fn configure_watch_keepalive(stream: &MaybeTlsStream<TcpStream>) -> io::Result<(
     SockRef::from(tcp).set_tcp_keepalive(&keepalive)
 }
 
-fn watch(request: Request, mut url: Url, secret: &str) -> std::result::Result<(), CliError> {
-    // NIP-98 authenticates the HTTP upgrade target, including its query.
-    let authorization = signed_authorization(&request, &url, secret)?;
+fn watch(
+    request: Request,
+    mut url: Url,
+    credentials: &Credentials,
+) -> std::result::Result<(), CliError> {
+    // Authenticate the HTTP upgrade target, including its query.
+    let http_url = url.clone();
     let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
     url.set_scheme(scheme)
         .map_err(|_| input_error("invalid WebSocket URL"))?;
     let mut outgoing = url.as_str().into_client_request().map_err(input_error)?;
-    outgoing.headers_mut().insert(AUTHORIZATION, authorization);
+    credentials.headers(&request, &http_url, outgoing.headers_mut())?;
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_BODY))
         .max_frame_size(Some(MAX_BODY));
@@ -480,7 +477,11 @@ fn watch(request: Request, mut url: Url, secret: &str) -> std::result::Result<()
     }
 }
 
-fn send(request: Request, url: Url, secret: &str) -> std::result::Result<(), CliError> {
+fn send(
+    request: Request,
+    url: Url,
+    credentials: &Credentials,
+) -> std::result::Result<(), CliError> {
     let stream_export = request.route.starts_with("/exports/");
     let mut config = Agent::config_builder()
         .max_redirects(0)
@@ -490,13 +491,18 @@ fn send(request: Request, url: Url, secret: &str) -> std::result::Result<(), Cli
         config = config.proxy(None);
     }
     let agent = Agent::new_with_config(config.build());
-    let authorization = signed_authorization(&request, &url, secret)?;
     let body = request.body.as_ref().map(|bytes| bytes.as_slice());
 
-    let outgoing = http::Request::builder()
-        .method(request.method)
-        .uri(url.as_str())
-        .header(AUTHORIZATION, authorization);
+    let mut outgoing = http::Request::builder()
+        .method(request.method.clone())
+        .uri(url.as_str());
+    credentials.headers(
+        &request,
+        &url,
+        outgoing
+            .headers_mut()
+            .ok_or_else(|| input_error("invalid HTTP request"))?,
+    )?;
     let mut response = match body {
         Some(body) => agent.run(
             outgoing
@@ -511,7 +517,10 @@ fn send(request: Request, url: Url, secret: &str) -> std::result::Result<(), Cli
     if !status.is_success() {
         let body = response.body_mut().read_to_vec().map(Zeroizing::new);
         let details = match body {
-            Ok(body) if !body.is_empty() => format!("\n{}", String::from_utf8_lossy(&body)),
+            Ok(body) if !body.is_empty() => format!(
+                "\n{}",
+                credentials.redact_error(&String::from_utf8_lossy(&body))
+            ),
             Ok(_) => String::new(),
             Err(error) => format!(" (could not read error response: {error})"),
         };
@@ -556,14 +565,23 @@ fn main() -> ExitCode {
 }
 
 fn run(options: Options) -> std::result::Result<(), CliError> {
-    let secret =
-        Zeroizing::new(env::var("TIXOLOGY_SECRET_KEY").map_err(|_| {
-            input_error("set TIXOLOGY_SECRET_KEY to the 32-byte hex Nostr secret key")
-        })?);
+    if let Command::JwtPrincipal {
+        issuer,
+        subject,
+        project,
+    } = &options.command
+    {
+        validate_id(project).map_err(input_error)?;
+        if issuer.is_empty() || subject.is_empty() {
+            return Err(input_error("JWT issuer and subject must be nonempty"));
+        }
+        let principal = jwt_principal(issuer, subject, project);
+        return writeln!(io::stdout().lock(), "{principal}").map_err(failure);
+    }
+    let credentials = Credentials::from_env()?;
     if matches!(options.command, Command::Pubkey) {
-        let key = public_key(&secret).map_err(input_error)?;
-        writeln!(io::stdout().lock(), "{key}").map_err(failure)?;
-        return Ok(());
+        let key = credentials.public_key().map_err(input_error)?;
+        return writeln!(io::stdout().lock(), "{key}").map_err(failure);
     }
     let origin = options
         .origin
@@ -572,12 +590,12 @@ fn run(options: Options) -> std::result::Result<(), CliError> {
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
     let is_watch = matches!(options.command, Command::Watch { .. });
-    let request = options.command.request(&secret).map_err(input_error)?;
+    let request = options.command.request(&credentials).map_err(input_error)?;
     let url = request.url(&origin, &project).map_err(input_error)?;
     if is_watch {
-        watch(request, url, &secret)
+        watch(request, url, &credentials)
     } else {
-        send(request, url, &secret)
+        send(request, url, &credentials)
     }
 }
 

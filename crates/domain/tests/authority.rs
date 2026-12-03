@@ -2044,3 +2044,65 @@ fn project_search_wall_time() {
 }
 #[path = "authority/watch.rs"]
 mod watch;
+
+#[test]
+fn accepts_namespaced_jwt_principals_in_delegation_reassignment_and_revocation() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let jwt = format!("jwt:{CHILD}");
+    let task = json!({"id":"jwt-task","path":"/task/jwt-task/","title":"JWT task"});
+    host.invoke(ROOT, "POST", "/nodes", task, 201);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "jwt-task-access",
+            "root-task",
+            &jwt,
+            "/task/jwt-task/",
+            &["read", "claim"],
+        ),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/jwt-task/reassign",
+        json!({"assignee":jwt}),
+        200,
+    );
+    host.invoke(
+        &jwt,
+        "POST",
+        "/tasks/jwt-task/claim",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    host.invoke(OP, "POST", &format!("/keys/{jwt}/revoke"), Value::Null, 200);
+    host.invoke(&jwt, "GET", "/tasks/jwt-task/status", Value::Null, 403);
+}
+
+#[test]
+fn classifies_only_supported_post_query_routes_as_read_only() {
+    use tixology_domain::is_read_only;
+    for route in [
+        "/exports/jsonld",
+        "/exports/yaml",
+        "/exports/turtle",
+        "/history/query",
+        "/search?q=x",
+    ] {
+        assert!(is_read_only("POST", route), "{route}");
+    }
+    for route in [
+        "/exports/nonexistent",
+        "/exports/jsonld/other",
+        "/search/rebuild",
+        "/tasks/claim-next",
+        "/history",
+        "/bootstrap",
+    ] {
+        assert!(!is_read_only("POST", route), "{route}");
+    }
+}

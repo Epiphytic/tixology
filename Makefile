@@ -8,6 +8,8 @@ unit:
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \
 		cargo clippy --locked --manifest-path $$crate/Cargo.toml --all-targets -- -D warnings; \
 	done
+	cargo fmt --manifest-path qa/Cargo.toml -- --check
+	cargo clippy --locked --manifest-path qa/Cargo.toml --all-targets -- -D warnings
 	cargo fmt --manifest-path crates/worker/Cargo.toml -- --check
 	cargo clippy --locked --manifest-path crates/worker/Cargo.toml --target wasm32-unknown-unknown --all-features -- -D warnings
 

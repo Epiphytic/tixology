@@ -1,5 +1,8 @@
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
@@ -16,15 +19,23 @@ struct Server {
 
 impl Server {
     fn start(dir: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_tixology-native"))
+        Self::start_with_jwt(dir, None)
+    }
+
+    fn start_with_jwt(dir: &Path, jwt: Option<Value>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tixology-native"));
+        command
             .arg("--db-dir")
             .arg(dir)
             .args(["--port", "0"])
             .env("TIXOLOGY_OPERATOR", OPERATOR)
             .env_remove("TIXOLOGY_ORIGIN")
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .env_remove("TIXOLOGY_JWT_CONFIG")
+            .stdout(Stdio::piped());
+        if let Some(jwt) = jwt {
+            command.env("TIXOLOGY_JWT_CONFIG", jwt.to_string());
+        }
+        let mut child = command.spawn().unwrap();
         let mut address = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut address)
@@ -538,4 +549,213 @@ fn export_reads_the_committed_snapshot_while_a_writer_holds_a_reservation() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("Café parser"));
     assert!(!body.contains("uncommitted"));
+}
+
+#[test]
+fn online_backup_restores_nodes_grants_and_the_search_index() {
+    let source = tempfile::tempdir().unwrap();
+    let restored = tempfile::tempdir().unwrap();
+    let snapshots = tempfile::tempdir().unwrap();
+    let live = Server::start(source.path());
+    assert_eq!(
+        live.request(
+            "POST",
+            "/projects/demo/bootstrap",
+            &format!(r#"{{"recipient":"{OPERATOR}"}}"#)
+        )
+        .0,
+        201
+    );
+    assert_eq!(
+        live.request(
+            "POST",
+            "/projects/demo/nodes",
+            r#"{"id":"format","path":"/spec/format/","title":"Delimited text"}"#
+        )
+        .0,
+        201
+    );
+    let project = database_files(source.path()).remove(0);
+    let snapshot = snapshots.path().join("snapshot.sqlite3");
+    assert!(
+        Command::new("sqlite3")
+            .arg("-bail")
+            .arg(&project)
+            .arg(format!(".backup '{}'", snapshot.display()))
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        live.request(
+            "POST",
+            "/projects/demo/nodes",
+            r#"{"id":"later","path":"/spec/later/","title":"Later"}"#
+        )
+        .0,
+        201
+    );
+    let destination = restored.path().join(project.file_name().unwrap());
+    assert!(
+        Command::new("sqlite3")
+            .arg("-bail")
+            .arg(&destination)
+            .arg(format!(".restore '{}'", snapshot.display()))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let copy = Server::start(restored.path());
+    assert_eq!(
+        copy.request("GET", "/projects/demo/nodes/format", "").0,
+        200
+    );
+    assert_eq!(copy.request("GET", "/projects/demo/nodes/later", "").0, 404);
+    let (status, body) = copy.request("POST", "/projects/demo/search", r#"{"query":"delimited"}"#);
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()[0]["id"],
+        "format"
+    );
+}
+
+const JWT_ISSUER: &str = "https://issuer.example";
+const JWT_AUDIENCE: &str = "urn:tixology:native-test";
+
+fn jwt_key(private: u8) -> SigningKey {
+    let mut bytes = [0; 32];
+    bytes[31] = private;
+    SigningKey::from_slice(&bytes).unwrap()
+}
+
+fn jwt_jwk(key: &SigningKey) -> Value {
+    let point = key.verifying_key().to_encoded_point(false);
+    json!({"crv":"P-256","kty":"EC","x":B64.encode(point.x().unwrap()),"y":B64.encode(point.y().unwrap())})
+}
+
+fn jwt_server(dir: &Path) -> Server {
+    let mut jwk = jwt_jwk(&jwt_key(1));
+    jwk["kid"] = json!("fixture");
+    let server = Server::start_with_jwt(
+        dir,
+        Some(json!({"issuer":JWT_ISSUER,"audience":JWT_AUDIENCE,"jwks":{"keys":[jwk]}})),
+    );
+    let recipient = tixology_identity::jwt_principal(JWT_ISSUER, "native-test", "alpha");
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                "/projects/alpha/bootstrap",
+                &json!({"recipient":recipient}).to_string()
+            )
+            .0,
+        201,
+    );
+    server
+}
+
+fn jwt_token(now: i64, expires: i64, bound: bool) -> String {
+    let header = json!({"typ":"at+jwt","alg":"ES256","kid":"fixture"});
+    let mut claims =
+        json!({"iss":JWT_ISSUER,"aud":JWT_AUDIENCE,"sub":"native-test","iat":now,"exp":expires});
+    if bound {
+        let proof = jwt_jwk(&jwt_key(2));
+        claims["cnf"] = json!({"jkt":B64.encode(Sha256::digest(proof.to_string()))});
+    }
+    let input = format!(
+        "{}.{}",
+        B64.encode(header.to_string()),
+        B64.encode(claims.to_string())
+    );
+    let sig: Signature = jwt_key(1).sign(input.as_bytes());
+    format!("{input}.{}", B64.encode(sig.to_bytes()))
+}
+
+fn epoch_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+#[test]
+fn rejects_repeated_authorization_headers() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    let path = "/projects/alpha/bootstrap";
+    let body = json!({"recipient":OPERATOR}).to_string();
+    let auth = server.sign("POST", path, &body);
+    let duplicate = format!("Authorization: {auth}\r\nAuthorization: invalid\r\n");
+    assert_eq!(server.send("POST", path, &body, &duplicate).0, 401);
+    assert_eq!(
+        server
+            .send("POST", path, &body, &format!("Authorization: {auth}\r\n"))
+            .0,
+        201
+    );
+}
+
+#[test]
+fn rejects_repeated_dpop_proof_headers() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = jwt_server(dir.path());
+    let path = "/projects/alpha/nodes";
+    let now = epoch_seconds();
+    let token = jwt_token(now, now + 30, true);
+    let proof = tixology_identity::sign_dpop(
+        &format!("{:064x}", 2),
+        &token,
+        "POST",
+        &format!("http://{}{path}", server.address),
+        NODE.as_bytes(),
+        now,
+        "test-proof",
+    )
+    .unwrap();
+    let headers = format!("Authorization: DPoP {token}\r\nDPoP: {proof}\r\n");
+    let duplicate = format!("{headers}DPoP: invalid\r\n");
+    assert_eq!(server.send("POST", path, NODE, &duplicate).0, 401);
+    assert_eq!(server.send("POST", path, NODE, &headers).0, 201);
+}
+
+#[test]
+fn idle_jwt_watch_closes_when_its_credential_expires() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = jwt_server(dir.path());
+    let now = epoch_seconds();
+    let expires = now + 3;
+    let token = jwt_token(now, expires, false);
+    let mut stream = TcpStream::connect(&server.address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /projects/alpha/watch?branch=/task/ HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        server.address,
+    ).unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.starts_with("HTTP/1.1 101 "), "{line}");
+    loop {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+    }
+    let mut frame = [0; 4];
+    reader.read_exact(&mut frame).unwrap();
+    let [kind, length, high, low] = frame;
+    assert_eq!(kind, 0x88, "expected a complete WebSocket close frame");
+    assert!(
+        (2..126).contains(&length),
+        "expected an unmasked close frame"
+    );
+    assert_eq!(u16::from_be_bytes([high, low]), 4003);
+    assert!(
+        epoch_seconds() >= expires,
+        "watch closed before its token expired"
+    );
 }

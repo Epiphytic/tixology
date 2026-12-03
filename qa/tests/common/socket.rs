@@ -7,12 +7,14 @@ pub struct Watch(WebSocket<TcpStream>);
 
 impl Watch {
     pub fn connect(p: &Project, key: u8, target: &str) -> Self {
+        Self::with_header(p, target, &p.signed(key, "GET", target, &[]))
+    }
+
+    pub fn with_header(p: &Project, target: &str, auth: &str) -> Self {
         let uri = p.0.replacen("http://", "ws://", 1) + target;
         let mut req = uri.into_client_request().unwrap();
-        req.headers_mut().insert(
-            "Authorization",
-            p.signed(key, "GET", target, &[]).parse().unwrap(),
-        );
+        req.headers_mut()
+            .insert("Authorization", auth.parse().unwrap());
         let stream = TcpStream::connect(req.uri().authority().unwrap().as_str()).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))

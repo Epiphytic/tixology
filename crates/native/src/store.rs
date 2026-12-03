@@ -63,7 +63,12 @@ impl Store {
         })
     }
 
-    pub fn request(&self, project: &str, mut request: Request) -> StoreResult<Reply> {
+    pub fn request(
+        &self,
+        project: &str,
+        mut request: Request,
+        jwt_expires_at: Option<i64>,
+    ) -> StoreResult<Reply> {
         let path = self.path(project);
         let mut connection = if path.try_exists()? {
             open_project(&path, OPEN_PROJECT)?
@@ -95,7 +100,9 @@ impl Store {
         };
         let transaction = connection.transaction_with_behavior(behavior)?;
         request.now = crate::unix_seconds();
-        let result = if request.now > request.valid_until {
+        let result = if request.now > request.valid_until
+            || jwt_expires_at.is_some_and(|expires| request.now >= expires)
+        {
             Err(Failure {
                 status: 401,
                 body: serde_json::json!({"error": "authentication event expired"}),
@@ -126,6 +133,7 @@ impl Store {
         principal: &str,
         filter: &WatchFilter,
         valid_until: i64,
+        jwt_expires_at: Option<i64>,
     ) -> StoreResult<(Subscription, WatchReader)> {
         let path = self.path(project);
         if !path.try_exists()? {
@@ -141,16 +149,25 @@ impl Store {
             &path,
             OpenFlags::SQLITE_OPEN_READ_ONLY.union(OpenFlags::SQLITE_OPEN_NOFOLLOW),
         )?);
-        if crate::unix_seconds() > valid_until {
+        let now = crate::unix_seconds();
+        if now > valid_until || jwt_expires_at.is_some_and(|expires| now >= expires) {
             return Ok(Err(Failure {
                 status: 401,
                 body: serde_json::json!({"error": "authentication event expired"}),
             }));
         }
-        Ok(reader
-            .authorize(principal, filter)
-            .and_then(|()| self.watches.subscribe(&path))
-            .map(|subscription| (subscription, reader)))
+        let result = reader.authorize(principal, filter).and_then(|()| {
+            if jwt_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires) {
+                return Err(Failure {
+                    status: 401,
+                    body: serde_json::json!({"error": "authentication event expired"}),
+                });
+            }
+            self.watches
+                .subscribe(&path)
+                .map(|subscription| (subscription, reader))
+        });
+        Ok(result)
     }
 
     fn path(&self, project: &str) -> PathBuf {
@@ -348,6 +365,53 @@ mod scheduler_tests {
     use serde_json::json;
 
     #[test]
+    fn jwt_expiry_is_independent_of_the_replay_deadline() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().canonicalize().unwrap()).unwrap();
+        let operator = "a".repeat(64);
+        let principal = format!("jwt:{}", "b".repeat(64));
+        let bootstrap = Request {
+            method: "POST".into(),
+            route: "/bootstrap".into(),
+            body: json!({"recipient": principal}).to_string().into_bytes(),
+            principal: operator.clone(),
+            event_id: "1".repeat(64),
+            operator: operator.clone(),
+            valid_until: i64::MAX,
+            now: 0,
+        };
+        store.request("jwt", bootstrap, None).unwrap().unwrap();
+
+        let read = || Request {
+            method: "GET".into(),
+            route: "/tasks/ready".into(),
+            body: vec![],
+            principal: principal.clone(),
+            event_id: String::new(),
+            operator: operator.clone(),
+            valid_until: i64::MAX,
+            now: 0,
+        };
+        let now = crate::unix_seconds();
+        assert_eq!(
+            store
+                .request("jwt", read(), Some(now))
+                .unwrap()
+                .unwrap_err()
+                .status,
+            401
+        );
+        assert_eq!(
+            store
+                .request("jwt", read(), Some(now + 60))
+                .unwrap()
+                .unwrap()
+                .status,
+            200
+        );
+    }
+
+    #[test]
     fn scheduler_failure_does_not_commit_a_reported_failure() {
         let directory = tempfile::tempdir().unwrap();
         let (lease_changes, receiver) = mpsc::channel();
@@ -368,7 +432,7 @@ mod scheduler_tests {
             now: 0,
             valid_until: i64::MAX,
         };
-        assert!(store.request("scheduler", req).is_err());
+        assert!(store.request("scheduler", req, None).is_err());
         let db = Connection::open(store.path("scheduler")).unwrap();
         let grants: i64 = db
             .query_row("SELECT count(*) FROM grants", [], |r| r.get(0))

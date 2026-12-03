@@ -3,17 +3,22 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     process::{Command, Output, Stdio},
+    sync::Mutex,
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
+const ISSUER: &str = "https://issuer.example";
+const AUDIENCE: &str = "https://api.example";
 const PUBKEY: &str = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9";
 
 fn cli() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tixology"));
     command
         .env("TIXOLOGY_SECRET_KEY", SECRET)
+        .env_remove("TIXOLOGY_ACCESS_TOKEN")
+        .env_remove("TIXOLOGY_DPOP_SECRET_KEY")
         .env_remove("TIXOLOGY_LEASE_TOKEN")
         .env_remove("TIXOLOGY_ORIGIN")
         .env_remove("TIXOLOGY_PROJECT");
@@ -43,12 +48,32 @@ fn exchange(
 }
 
 fn exchange_with(
+    command: Command,
+    args: &[&str],
+    input: &[u8],
+    request_line: &str,
+    body: &[u8],
+    response: &str,
+) -> Output {
+    exchange_with_auth(
+        command,
+        args,
+        input,
+        request_line,
+        body,
+        response,
+        &WireAuth::Nostr,
+    )
+}
+
+fn exchange_with_auth(
     mut command: Command,
     args: &[&str],
     input: &[u8],
     request_line: &str,
     body: &[u8],
     response: &str,
+    auth: &WireAuth,
 ) -> Output {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -90,6 +115,7 @@ fn exchange_with(
             reader.read_line(&mut line).unwrap();
             assert_eq!(line.trim_end(), request_line);
             let mut authorization = None;
+            let mut proof = None;
             let mut length = 0;
             loop {
                 line.clear();
@@ -100,6 +126,7 @@ fn exchange_with(
                 let (key, value) = line.trim_end().split_once(':').unwrap();
                 match key.to_ascii_lowercase().as_str() {
                     "authorization" => authorization = Some(value.trim().to_owned()),
+                    "dpop" => proof = Some(value.trim().to_owned()),
                     "content-length" => length = value.trim().parse().unwrap(),
                     _ => {}
                 }
@@ -110,19 +137,13 @@ fn exchange_with(
             let mut line_parts = request_line.split(' ');
             let method = line_parts.next().unwrap();
             let url = format!("{origin}{}", line_parts.next().unwrap());
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64;
-            let signed = tixology_identity::verify(
+            auth.check(
                 authorization.as_deref().unwrap(),
+                proof.as_deref(),
                 &url,
                 method,
                 &received,
-                now,
-            )
-            .unwrap();
-            assert_eq!(signed.principal, PUBKEY);
+            );
             stream.write_all(response.as_bytes()).unwrap();
         });
         let output = child.wait_with_output().unwrap();
@@ -496,7 +517,9 @@ fn export_streams_large_results_to_stdout() {
     assert_eq!(output.stdout.len(), body.len() + 1);
 }
 
-fn watch_until_close(
+fn watch_exchange(
+    mut command: Command,
+    auth: &WireAuth,
     close_code: Option<tungstenite::protocol::frame::coding::CloseCode>,
 ) -> Output {
     use tungstenite::{
@@ -507,7 +530,7 @@ fn watch_until_close(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let mut child = cli()
+    let mut child = command
         .env("TIXOLOGY_ORIGIN", &origin)
         .env("TIXOLOGY_PROJECT", "sample")
         .args([
@@ -547,19 +570,15 @@ fn watch_until_close(
                 .unwrap();
             let mut socket = accept_hdr(stream, |req: &Request, res: Response| {
                 assert_eq!(req.uri().to_string(), PATH);
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs() as i64;
-                let signed = tixology_identity::verify(
+                auth.check(
                     req.headers()["authorization"].to_str().unwrap(),
+                    req.headers()
+                        .get("dpop")
+                        .map(|proof| proof.to_str().unwrap()),
                     &format!("{origin}{PATH}"),
                     "GET",
                     &[],
-                    now,
-                )
-                .unwrap();
-                assert_eq!(signed.principal, PUBKEY);
+                );
                 Ok(res)
             })
             .unwrap();
@@ -591,7 +610,7 @@ fn watch_until_close(
 
 #[test]
 fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
-    let output = watch_until_close(None);
+    let output = watch_exchange(cli(), &WireAuth::Nostr, None);
     assert!(
         output.status.success(),
         "{}",
@@ -601,7 +620,11 @@ fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
 
 #[test]
 fn watch_reports_going_away_as_an_interrupted_stream() {
-    let output = watch_until_close(Some(tungstenite::protocol::frame::coding::CloseCode::Away));
+    let output = watch_exchange(
+        cli(),
+        &WireAuth::Nostr,
+        Some(tungstenite::protocol::frame::coding::CloseCode::Away),
+    );
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("watch closed with code 1001"));
 }
@@ -616,4 +639,272 @@ fn status_refresh_sends_a_signed_get() {
         OK,
     );
     assert!(output.status.success());
+}
+
+#[test]
+fn jwt_principal_can_be_derived_without_credentials() {
+    let mut command = cli();
+    command.env_remove("TIXOLOGY_SECRET_KEY");
+    let output = command
+        .args([
+            "jwt-principal",
+            "https://issuer.example",
+            "agent@example.com",
+            "sample",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let principal = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        principal.trim(),
+        tixology_identity::jwt_principal(ISSUER, "agent@example.com", "sample")
+    );
+}
+
+#[test]
+fn jwt_and_nostr_credentials_are_mutually_exclusive() {
+    let output = local_cli()
+        .env("TIXOLOGY_ACCESS_TOKEN", "very.sensitive.token")
+        .args(["read", "doc"])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("very.sensitive.token"));
+    assert_input_error(output, "choose either");
+}
+
+enum WireAuth {
+    Nostr,
+    Jwt {
+        token: String,
+        config: tixology_identity::JwtConfig,
+        proof_key: Option<String>,
+        event_ids: Mutex<Vec<String>>,
+    },
+}
+
+impl WireAuth {
+    fn jwt(bound: bool) -> Self {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+        use p256::ecdsa::{Signature, SigningKey, signature::Signer};
+        use serde_json::{Value, json};
+        use sha2::{Digest, Sha256};
+
+        let key =
+            |scalar: u8| SigningKey::from_slice(&[vec![0; 31], vec![scalar]].concat()).unwrap();
+        let jwk = |key: &SigningKey| {
+            let point = key.verifying_key().to_encoded_point(false);
+            json!({"crv":"P-256","kty":"EC","x":B64.encode(point.x().unwrap()),"y":B64.encode(point.y().unwrap())})
+        };
+        let issuer_key = key(1);
+        let mut issuer_jwk = jwk(&issuer_key);
+        issuer_jwk["kid"] = json!("fixture");
+        let config = tixology_identity::JwtConfig::from_json(
+            &json!({"issuer":ISSUER,"audience":AUDIENCE,"jwks":{"keys":[issuer_jwk]}}).to_string(),
+        )
+        .unwrap();
+        let now = now();
+        let mut claims = json!({"iss":ISSUER,"aud":AUDIENCE,"sub":"cli","iat":now,"exp":now + 60});
+        let proof_key = bound.then(|| {
+            let thumbprint = B64.encode(Sha256::digest(jwk(&key(2)).to_string()));
+            claims["cnf"] = json!({"jkt":thumbprint});
+            format!("{:064x}", 2)
+        });
+        let header: Value = json!({"typ":"at+jwt","alg":"ES256","kid":"fixture"});
+        let signed = format!(
+            "{}.{}",
+            B64.encode(header.to_string()),
+            B64.encode(claims.to_string())
+        );
+        let signature: Signature = issuer_key.sign(signed.as_bytes());
+        let token = format!("{signed}.{}", B64.encode(signature.to_bytes()));
+        Self::Jwt {
+            config,
+            token,
+            proof_key,
+            event_ids: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn cli(&self) -> Command {
+        let mut command = cli();
+        if let Self::Jwt {
+            token, proof_key, ..
+        } = self
+        {
+            command
+                .env_remove("TIXOLOGY_SECRET_KEY")
+                .env("TIXOLOGY_ACCESS_TOKEN", token);
+            if let Some(key) = proof_key {
+                command.env("TIXOLOGY_DPOP_SECRET_KEY", key);
+            }
+        }
+        command
+    }
+
+    fn check(
+        &self,
+        authorization: &str,
+        proof: Option<&str>,
+        url: &str,
+        method: &str,
+        body: &[u8],
+    ) {
+        match self {
+            Self::Nostr => {
+                assert!(proof.is_none());
+                let signed =
+                    tixology_identity::verify(authorization, url, method, body, now()).unwrap();
+                assert_eq!(signed.principal, PUBKEY);
+            }
+            Self::Jwt {
+                config,
+                token,
+                proof_key,
+                event_ids,
+            } => {
+                let scheme = if proof_key.is_some() {
+                    "DPoP"
+                } else {
+                    "Bearer"
+                };
+                assert_eq!(authorization, format!("{scheme} {token}"));
+                assert_eq!(proof.is_some(), proof_key.is_some());
+                let signed = tixology_identity::verify_http(
+                    authorization,
+                    proof,
+                    Some(config),
+                    "sample",
+                    url,
+                    method,
+                    body,
+                    now(),
+                    method == "GET",
+                )
+                .unwrap();
+                assert_eq!(
+                    signed.principal,
+                    tixology_identity::jwt_principal(ISSUER, "cli", "sample")
+                );
+                event_ids.lock().unwrap().push(signed.event_id);
+            }
+        }
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+#[test]
+fn jwt_bearer_authenticates_http_and_websocket_reads() {
+    let auth = WireAuth::jwt(false);
+    let echo_body = if let WireAuth::Jwt { token, .. } = &auth {
+        format!("expired access token {token}")
+    } else {
+        unreachable!()
+    };
+    let response = format!(
+        "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{echo_body}",
+        echo_body.len()
+    );
+    let output = exchange_with_auth(
+        auth.cli(),
+        &["read", "doc"],
+        b"",
+        "GET /projects/sample/nodes/doc HTTP/1.1",
+        b"",
+        &response,
+        &auth,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("expired access token [redacted]"));
+    assert!(watch_exchange(auth.cli(), &auth, None).status.success());
+}
+
+#[test]
+fn jwt_dpop_binds_exact_body_target_and_a_fresh_nonce_for_each_request() {
+    let auth = WireAuth::jwt(true);
+    let body = b"{ \"x\" :1 }\n";
+    for _ in 0..2 {
+        let output = exchange_with_auth(
+            auth.cli(),
+            &["request", "post", "/nodes?q=%2F", "--json", "-"],
+            body,
+            "POST /projects/sample/nodes?q=%2F HTTP/1.1",
+            body,
+            OK,
+            &auth,
+        );
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert!(watch_exchange(auth.cli(), &auth, None).status.success());
+    let WireAuth::Jwt { event_ids, .. } = auth else {
+        unreachable!()
+    };
+    let mut event_ids = event_ids.into_inner().unwrap();
+    event_ids.sort_unstable();
+    event_ids.dedup();
+    assert_eq!(
+        event_ids.len(),
+        3,
+        "all three requests should have fresh proofs"
+    );
+}
+
+#[test]
+fn nostr_operator_can_bootstrap_and_reassign_with_a_jwt_principal() {
+    let principal = tixology_identity::jwt_principal(ISSUER, "cli", "sample");
+    for (args, route, field) in [
+        (vec!["bootstrap", &principal], "/bootstrap", "recipient"),
+        (
+            vec!["reassign", "review", &principal],
+            "/tasks/review/reassign",
+            "assignee",
+        ),
+    ] {
+        let body = format!(r#"{{"{field}":"{principal}"}}"#);
+        let request = format!("POST /projects/sample{route} HTTP/1.1");
+        let result = exchange(&args, b"", &request, body.as_bytes(), OK);
+        assert!(result.status.success(), "{result:?}");
+    }
+}
+
+#[test]
+fn jwt_errors_are_local_and_do_not_print_credentials() {
+    let mut command = local_cli();
+    command.env_remove("TIXOLOGY_SECRET_KEY");
+    let output = command
+        .env("TIXOLOGY_DPOP_SECRET_KEY", "do-not-log-proof-secret")
+        .args(["read", "doc"])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("do-not-log-proof-secret"));
+    assert_input_error(output, "set TIXOLOGY_ACCESS_TOKEN");
+
+    let output = command
+        .env("TIXOLOGY_ACCESS_TOKEN", "secret.with space")
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("secret.with space"));
+    assert_input_error(output, "invalid TIXOLOGY_ACCESS_TOKEN");
+
+    let WireAuth::Jwt { token, .. } = WireAuth::jwt(true) else {
+        unreachable!()
+    };
+    let output = command
+        .env("TIXOLOGY_ACCESS_TOKEN", token)
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("do-not-log-proof-secret"));
+    assert_input_error(output, "DPoP");
+
+    let output = command
+        .env("TIXOLOGY_ORIGIN", "http://public.example")
+        .output()
+        .unwrap();
+    assert_input_error(output, "HTTPS");
 }

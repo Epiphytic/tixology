@@ -17,6 +17,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
+QA_ROOT = ROOT.parents[1] / "qa"
 sys.path.insert(0, str(ROOT.parent / "native" / "scripts"))
 from signing import OPERATOR, authorize, build_signer
 
@@ -50,7 +51,7 @@ def check(port, method, path, status, node=None, response_node=None, signer=None
 
 
 @contextmanager
-def running(config, state, enabled):
+def running(config, state, enabled, jwt_config=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -67,6 +68,8 @@ def running(config, state, enabled):
                 "--var", f"TIXOLOGY_ORIGIN:http://127.0.0.1:{port}",
                 "--var", f"TIXOLOGY_OPERATOR:{OPERATOR}",
             ]
+        if jwt_config is not None:
+            command += ["--var", f"TIXOLOGY_JWT_CONFIG:{jwt_config}"]
         runtime = subprocess.Popen(
             command,
             cwd=ROOT,
@@ -100,6 +103,7 @@ def running(config, state, enabled):
 
 def main():
     signer = build_signer()
+    jwt_config = (QA_ROOT / "fixtures/jwt-config.json").read_text()
     subprocess.run(
         [
             "worker-build", "--release", "--out-dir", "build/test",
@@ -122,7 +126,7 @@ def main():
         test_config.flush()
         with running(test_config.name, state, enabled=False) as port:
             check(port, "POST", "/projects/demo/bootstrap", 401, {"recipient": OPERATOR}, signer=signer)
-        with running(test_config.name, state, enabled=True) as port:
+        with running(test_config.name, state, enabled=True, jwt_config=jwt_config) as port:
             check(port, "POST", "/projects/demo/nodes", 401, NODE)
             check(port, "POST", "/projects/demo/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)
             check(port, "POST", "/projects/demo/nodes", 201, NODE, NODE, signer=signer)
@@ -137,7 +141,15 @@ def main():
             check(port, "POST", "/projects/other/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)
             check(port, "POST", "/projects/other/nodes", 201, NODE, NODE, signer=signer)
             check(port, "GET", "/projects/demo/_storage-probe", 200, signer=signer)
-            check_watch_hibernation(port, signer)
+            # Both fixtures use independent projects so their idle intervals can overlap.
+            with subprocess.Popen(
+                ["cargo", "test", "--locked", "--manifest-path", str(QA_ROOT / "Cargo.toml"),
+                 "--test", "jwt", "--", "--ignored", "--exact", "worker_hibernates_until_jwt_expires"],
+                env={**os.environ, "TIXOLOGY_TEST_URL": f"http://127.0.0.1:{port}"},
+            ) as jwt_watch:
+                check_watch_hibernation(port, signer)
+                if jwt_watch.wait() != 0:
+                    raise RuntimeError("JWT watch hibernation check failed")
             check(port, "POST", "/projects/demo/nodes", 201,
                   {"id": "alarm-task", "path": "/task/alarm/", "title": "Alarm task"}, signer=signer)
             claim = "/projects/demo/tasks/alarm-task/claim"

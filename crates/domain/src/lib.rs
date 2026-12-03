@@ -2,7 +2,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 mod authority;
-pub use authority::parse_root_recipient;
+pub use authority::{is_nostr_principal, parse_root_recipient};
 mod export;
 mod forest;
 mod history;
@@ -43,8 +43,8 @@ pub trait Db {
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String>;
 }
 
-/// Hosts populate the identity, event ID, and inclusive deadline after NIP-98
-/// verification. The relative route contains the verified resource path.
+/// Hosts populate the principal, replay ID, and inclusive replay deadline
+/// after authentication. The relative route contains the verified resource path.
 pub struct Request {
     pub method: String,
     pub route: String,
@@ -58,12 +58,23 @@ pub struct Request {
 
 impl Request {
     pub fn is_read_only(&self) -> bool {
-        let route = self.route.split('?').next().unwrap_or_default();
-        self.method == "GET"
-            || (self.method == "POST"
-                && (route.starts_with("/exports/")
-                    || matches!(route, "/search" | "/history/query")))
+        is_read_only(&self.method, &self.route)
     }
+}
+
+/// Classify requests before checking credentials that are limited to reads.
+pub fn is_read_only(method: &str, route: &str) -> bool {
+    let route = route.split('?').next().unwrap_or_default();
+    method == "GET"
+        || (method == "POST"
+            && matches!(
+                route,
+                "/exports/jsonld"
+                    | "/exports/yaml"
+                    | "/exports/turtle"
+                    | "/search"
+                    | "/history/query"
+            ))
 }
 
 #[derive(Debug)]

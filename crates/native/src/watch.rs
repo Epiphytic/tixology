@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -134,6 +134,7 @@ pub(crate) async fn upgrade(
     store: Store,
     project: String,
     request: Request,
+    jwt_expires_at: Option<i64>,
 ) -> Response {
     let filter = match WatchFilter::parse(&request.route) {
         Ok(filter) => Arc::new(filter),
@@ -147,7 +148,13 @@ pub(crate) async fn upgrade(
     let (subscription, reader) = {
         let (principal, filter) = (principal.clone(), filter.clone());
         match tokio::task::spawn_blocking(move || {
-            store.subscribe_watch(&project, &principal, &filter, request.valid_until)
+            store.subscribe_watch(
+                &project,
+                &principal,
+                &filter,
+                request.valid_until,
+                jwt_expires_at,
+            )
         })
         .await
         {
@@ -161,7 +168,16 @@ pub(crate) async fn upgrade(
         .max_frame_size(1024)
         .write_buffer_size(0)
         .max_write_buffer_size(8192)
-        .on_upgrade(move |socket| deliver(socket, subscription, reader, principal, filter))
+        .on_upgrade(move |socket| {
+            deliver(
+                socket,
+                subscription,
+                reader,
+                principal,
+                filter,
+                jwt_expires_at,
+            )
+        })
 }
 
 async fn deliver(
@@ -170,9 +186,15 @@ async fn deliver(
     mut reader: WatchReader,
     principal: Arc<str>,
     filter: Arc<WatchFilter>,
+    jwt_expires_at: Option<i64>,
 ) {
+    let access_ended = (4003, "access ended");
+    let expired = || jwt_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires);
+    let expiry = wait_for_jwt_expiry(jwt_expires_at);
+    tokio::pin!(expiry);
     let (code, reason) = loop {
         tokio::select! {
+            () = &mut expiry => break access_ended,
             frame = socket.recv() => {
                 match frame {
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => (),
@@ -190,11 +212,21 @@ async fn deliver(
                 if !filter.matches(&event) {
                     continue;
                 }
+                if expired() {
+                    break access_ended;
+                }
                 let (principal, filter) = (principal.clone(), filter.clone());
-                let allowed = tokio::task::spawn_blocking(move || {
+                let authorization = tokio::task::spawn_blocking(move || {
                     let result = reader.authorize(&principal, &filter);
                     (reader, result)
-                }).await;
+                });
+                let allowed = tokio::select! {
+                    () = &mut expiry => break access_ended,
+                    result = authorization => result,
+                };
+                if expired() {
+                    break access_ended;
+                }
                 let (next_reader, result) = match allowed {
                     Ok(result) => result,
                     Err(error) => {
@@ -208,7 +240,7 @@ async fn deliver(
                         eprintln!("authorize watch delivery: {}", failure.body);
                         break (4011,"watch unavailable");
                     }
-                    break (4003,"access ended");
+                    break access_ended;
                 }
                 let payload = serde_json::to_string(event.as_ref()).expect("serialize watch event");
                 if !matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(payload.into()))).await, Ok(Ok(()))) {
@@ -222,6 +254,16 @@ async fn deliver(
         reason: reason.into(),
     };
     let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Close(Some(frame)))).await;
+}
+
+async fn wait_for_jwt_expiry(expires_at: Option<i64>) {
+    let Some(expires_at) = expires_at else {
+        return std::future::pending().await;
+    };
+    let deadline = UNIX_EPOCH + Duration::from_secs(expires_at.max(0) as u64);
+    while let Ok(remaining) = deadline.duration_since(SystemTime::now()) {
+        tokio::time::sleep(remaining).await;
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::Rc,
 };
 
@@ -9,8 +9,10 @@ use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
     Db, Failure, MIGRATIONS, WatchEvent, WatchFilter, authorize_watch, dispatch,
-    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
+    drain_watch_events, is_nostr_principal, is_read_only, next_deadline, parse_root_recipient,
+    reap_expired,
 };
+use tixology_identity::{JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
@@ -26,12 +28,36 @@ struct AuthenticatedRequest {
     principal: String,
     event_id: String,
     valid_until: i64,
+    #[serde(default)]
+    jwt_expires_at: Option<i64>,
     operator: String,
     upgrade: bool,
     #[cfg(feature = "storage-probe")]
     probe: bool,
     #[cfg(feature = "storage-probe")]
     fail_alarm: bool,
+}
+
+thread_local! {
+    static JWT_CONFIG: OnceCell<std::result::Result<Option<JwtConfig>, ()>> =
+        const { OnceCell::new() };
+}
+
+fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
+    let value =
+        js_sys::Reflect::get(env, &JsValue::from_str("TIXOLOGY_JWT_CONFIG")).map_err(|_| ())?;
+    if value.is_undefined() {
+        return Ok(None);
+    }
+    // Wrangler supports both plaintext and structured JSON variable bindings.
+    let config = match value.as_string() {
+        Some(config) => config,
+        None => js_sys::JSON::stringify(&value)
+            .map_err(|_| ())?
+            .as_string()
+            .ok_or(())?,
+    };
+    JwtConfig::from_json(&config).map(Some).map_err(|_| ())
 }
 
 #[event(fetch)]
@@ -44,7 +70,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     };
     let (Some(origin), Some(operator), Some(header)) = (
         config("TIXOLOGY_ORIGIN"),
-        config("TIXOLOGY_OPERATOR"),
+        config("TIXOLOGY_OPERATOR").filter(|operator| is_nostr_principal(operator)),
         request.headers().get("authorization")?,
     ) else {
         return error_response("unauthorized", 401);
@@ -84,18 +110,37 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         }
     }
     let now = unix_seconds();
-    let Ok(verified) =
-        tixology_identity::verify(&header, &format!("{origin}{target}"), &method, &body, now)
-    else {
-        return error_response("unauthorized", 401);
+    let selection = target
+        .strip_prefix("/projects/")
+        .and_then(|rest| rest.split_once('/'));
+    let (project, route) = selection.unwrap_or_default();
+    let relative_route = format!("/{route}");
+    let proof = request.headers().get("dpop")?;
+    let verified = JWT_CONFIG.with(|cached| {
+        let Ok(jwt) = cached.get_or_init(|| configured_jwt(&env)) else {
+            return Err(());
+        };
+        Ok(verify_http(
+            &header,
+            proof.as_deref(),
+            jwt.as_ref(),
+            project,
+            &format!("{origin}{target}"),
+            &method,
+            &body,
+            now,
+            is_read_only(&method, &relative_route),
+        ))
+    });
+    let verified = match verified {
+        Ok(Ok(verified)) => verified,
+        Ok(Err(_)) => return error_response("unauthorized", 401),
+        Err(_) => return error_response("invalid JWT configuration", 500),
     };
 
-    let Some((project, route)) = target
-        .strip_prefix("/projects/")
-        .and_then(|rest| rest.split_once('/'))
-    else {
+    if selection.is_none() {
         return Response::error("Not found", 404);
-    };
+    }
     if validate_id(project).is_err() {
         return Response::error("Invalid project ID", 400);
     }
@@ -117,7 +162,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     let payload = AuthenticatedRequest {
         project: project.to_owned(),
         method,
-        route: format!("/{route}"),
+        route: relative_route,
         body,
         #[cfg(feature = "storage-probe")]
         probe,
@@ -131,6 +176,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         principal: verified.principal,
         event_id: verified.event_id,
         valid_until: verified.valid_until,
+        jwt_expires_at: verified.jwt_expires_at,
         operator,
         upgrade,
     };
@@ -168,10 +214,14 @@ fn error_response(message: &str, status: u16) -> Result<Response> {
     Ok(Response::from_json(&serde_json::json!({"error": message}))?.with_status(status))
 }
 
+const JWT_WATCH_TAG: &str = "jwt-expiry";
+
 #[derive(Serialize, Deserialize)]
 struct Subscription {
     principal: String,
     filter: WatchFilter,
+    #[serde(default)]
+    jwt_expires_at: Option<i64>,
 }
 
 #[durable_object]
@@ -210,7 +260,7 @@ impl DurableObject for Project {
         };
         let _order = self.transaction_order.lock().await;
         let now = unix_seconds();
-        if now > input.valid_until {
+        if now > input.valid_until || input.jwt_expires_at.is_some_and(|expires| now >= expires) {
             return error_response("authentication event expired", 401);
         }
         let sql = self.storage.sql();
@@ -248,9 +298,10 @@ impl DurableObject for Project {
             return Response::from_json(&self.watch_instance);
         }
         if input.method == "GET" && input.route.split('?').next() == Some("/watch") {
-            return self.subscribe(input, &sql, now);
+            return self.subscribe(input, &sql, now).await;
         }
         let project = input.project;
+        let jwt_expires_at = input.jwt_expires_at;
         let mut input = tixology_domain::Request {
             method: input.method,
             route: input.route,
@@ -261,6 +312,11 @@ impl DurableObject for Project {
             now,
             operator: input.operator,
         };
+        let watch_deadline = if input.is_read_only() {
+            None
+        } else {
+            self.next_watch_deadline()
+        };
         let result = Rc::new(RefCell::new(None));
         let outcome = Rc::clone(&result);
         let storage = Rc::clone(&self.storage);
@@ -270,7 +326,9 @@ impl DurableObject for Project {
             .storage
             .transaction(move |_| async move {
                 input.now = unix_seconds();
-                if input.now > input.valid_until {
+                if input.now > input.valid_until
+                    || jwt_expires_at.is_some_and(|expires| input.now >= expires)
+                {
                     let response = error_response("authentication event expired", 401)?;
                     outcome.replace(Some(Ok((response, Vec::new()))));
                     return Ok(());
@@ -304,7 +362,7 @@ impl DurableObject for Project {
                     let deadline = next_deadline(&db).map_err(database_error)?;
                     #[cfg(feature = "storage-probe")]
                     let deadline = if fail_alarm { Some(0) } else { deadline };
-                    rearm(&storage, deadline).await?;
+                    rearm(&storage, deadline, watch_deadline).await?;
                     events
                 };
                 outcome.replace(Some(Ok((response, events))));
@@ -329,17 +387,32 @@ impl DurableObject for Project {
         let _order = self.transaction_order.lock().await;
         let sql = self.storage.sql();
         self.initialize(&sql)?;
+        let now = unix_seconds();
+        let watch_deadline = self
+            .expiring_watches()
+            .filter_map(|(socket, expiry)| {
+                if expiry <= now {
+                    let _ = socket.close(Some(4003), Some("access ended"));
+                    None
+                } else {
+                    Some(expiry)
+                }
+            })
+            .min();
         let storage = Rc::clone(&self.storage);
         let events = Rc::new(RefCell::new(Vec::new()));
         let outcome = Rc::clone(&events);
         self.storage
             .transaction(move |_| async move {
                 let db = Sqlite(&sql);
-                reap_expired(&db, unix_seconds()).map_err(database_error)?;
-                let events = drain_watch_events(&db).map_err(database_error)?;
-                let deadline = next_deadline(&db).map_err(database_error)?;
-                rearm(&storage, deadline).await?;
-                outcome.replace(events);
+                let now = unix_seconds();
+                let mut deadline = next_deadline(&db).map_err(database_error)?;
+                if deadline.is_some_and(|deadline| deadline <= now) {
+                    reap_expired(&db, now).map_err(database_error)?;
+                    outcome.replace(drain_watch_events(&db).map_err(database_error)?);
+                    deadline = next_deadline(&db).map_err(database_error)?;
+                }
+                rearm(&storage, deadline, watch_deadline).await?;
                 Ok(())
             })
             .await?;
@@ -352,7 +425,9 @@ impl DurableObject for Project {
         ws: WebSocket,
         _message: WebSocketIncomingMessage,
     ) -> Result<()> {
-        ws.close(Some(1008), Some("Watch sockets are read-only"))
+        let _order = self.transaction_order.lock().await;
+        ws.close(Some(1008), Some("Watch sockets are read-only"))?;
+        self.rearm_after_watch_close(&ws).await
     }
 
     async fn websocket_close(
@@ -362,17 +437,20 @@ impl DurableObject for Project {
         reason: String,
         _was_clean: bool,
     ) -> Result<()> {
+        let _order = self.transaction_order.lock().await;
         let has_sendable_code = (1000..5000).contains(&code) && !matches!(code, 1004..=1006 | 1015);
         if has_sendable_code {
             ws.close(Some(code as u16), Some(reason))
         } else {
             ws.close(None, None::<&str>)
-        }
+        }?;
+        self.rearm_after_watch_close(&ws).await
     }
 
     async fn websocket_error(&self, ws: WebSocket, _error: Error) -> Result<()> {
+        let _order = self.transaction_order.lock().await;
         let _ = ws.close(Some(1011), None::<&str>);
-        Ok(())
+        self.rearm_after_watch_close(&ws).await
     }
 }
 
@@ -418,8 +496,12 @@ fn unix_seconds() -> i64 {
     (js_sys::Date::now() / 1000.0) as i64
 }
 
-async fn rearm(storage: &Storage, deadline: Option<i64>) -> Result<()> {
-    match deadline {
+async fn rearm(
+    storage: &Storage,
+    lease_deadline: Option<i64>,
+    watch_deadline: Option<i64>,
+) -> Result<()> {
+    match lease_deadline.into_iter().chain(watch_deadline).min() {
         Some(deadline) => {
             let date = js_sys::Date::new(&JsValue::from_f64(deadline as f64 * 1000.0));
             storage.set_alarm(ScheduledTime::new(date)).await
@@ -428,8 +510,20 @@ async fn rearm(storage: &Storage, deadline: Option<i64>) -> Result<()> {
     }
 }
 
+fn live_watches(sockets: Vec<WebSocket>) -> impl Iterator<Item = (WebSocket, Subscription)> {
+    sockets.into_iter().filter_map(|socket| {
+        // Workerd can still return closing sockets until the peer acknowledges
+        // the close frame. They must not keep their expiry alarm armed.
+        if socket.as_ref().ready_state() != web_sys::WebSocket::OPEN {
+            return None;
+        }
+        let subscription = socket.deserialize_attachment::<Subscription>().ok()??;
+        Some((socket, subscription))
+    })
+}
+
 impl Project {
-    fn subscribe(
+    async fn subscribe(
         &self,
         input: AuthenticatedRequest,
         sql: &SqlStorage,
@@ -447,13 +541,58 @@ impl Project {
                 return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
             }
         };
+        if let Some(expiry) = input.jwt_expires_at {
+            let lease_deadline = next_deadline(&Sqlite(sql)).map_err(database_error)?;
+            let watch_deadline = self.next_watch_deadline().into_iter().chain([expiry]).min();
+            // Finish writing the alarm before accepting a socket that depends on it.
+            rearm(&self.storage, lease_deadline, watch_deadline).await?;
+            let after_rearm = unix_seconds();
+            if after_rearm >= expiry || after_rearm > input.valid_until {
+                return error_response("authentication event expired", 401);
+            }
+            if after_rearm != now
+                && let Err(failure) =
+                    authorize_watch(&Sqlite(sql), &input.principal, &filter, after_rearm)
+            {
+                return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
+            }
+        }
         let pair = WebSocketPair::new()?;
-        self.state.accept_web_socket(&pair.server);
+        if input.jwt_expires_at.is_some() {
+            self.state
+                .accept_websocket_with_tags(&pair.server, &[JWT_WATCH_TAG]);
+        } else {
+            self.state.accept_web_socket(&pair.server);
+        }
         pair.server.serialize_attachment(Subscription {
             principal: input.principal,
             filter,
+            jwt_expires_at: input.jwt_expires_at,
         })?;
         Response::from_websocket(pair.client)
+    }
+
+    fn expiring_watches(&self) -> impl Iterator<Item = (WebSocket, i64)> {
+        live_watches(self.state.get_websockets_with_tag(JWT_WATCH_TAG))
+            .filter_map(|(socket, subscription)| Some((socket, subscription.jwt_expires_at?)))
+    }
+
+    fn next_watch_deadline(&self) -> Option<i64> {
+        self.expiring_watches().map(|(_, deadline)| deadline).min()
+    }
+
+    async fn rearm_after_watch_close(&self, socket: &WebSocket) -> Result<()> {
+        if socket
+            .deserialize_attachment::<Subscription>()?
+            .and_then(|watch| watch.jwt_expires_at)
+            .is_none()
+        {
+            return Ok(());
+        }
+        let sql = self.storage.sql();
+        self.initialize(&sql)?;
+        let lease_deadline = next_deadline(&Sqlite(&sql)).map_err(database_error)?;
+        rearm(&self.storage, lease_deadline, self.next_watch_deadline()).await
     }
 
     fn publish(&self, events: &[WatchEvent]) {
@@ -462,10 +601,7 @@ impl Project {
         }
         let sql = self.storage.sql();
         let db = Sqlite(&sql);
-        for socket in self.state.get_websockets() {
-            let Ok(Some(subscription)) = socket.deserialize_attachment::<Subscription>() else {
-                continue;
-            };
+        for (socket, subscription) in live_watches(self.state.get_websockets()) {
             let mut matches = events
                 .iter()
                 .filter(|event| subscription.filter.matches(event))
@@ -488,6 +624,13 @@ impl Project {
                 continue;
             }
             for event in matches {
+                if subscription
+                    .jwt_expires_at
+                    .is_some_and(|expires| unix_seconds() >= expires)
+                {
+                    let _ = socket.close(Some(4003), Some("access ended"));
+                    break;
+                }
                 if socket.send(event).is_err() {
                     break;
                 }
