@@ -1,0 +1,41 @@
+CREATE TABLE IF NOT EXISTS deployment_anchors (
+    generation INTEGER PRIMARY KEY,
+    principal TEXT NOT NULL UNIQUE,
+    revoked_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS deployment_version (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    version INTEGER NOT NULL
+);
+INSERT INTO deployment_version VALUES (1, 0) ON CONFLICT(singleton) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS deployment_grants (
+    sequence INTEGER PRIMARY KEY,
+    generation INTEGER NOT NULL REFERENCES deployment_anchors(generation),
+    id TEXT NOT NULL,
+    parent_id TEXT,
+    issuer TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    project TEXT,
+    branch TEXT,
+    actions INTEGER,
+    expires_at INTEGER,
+    delegable INTEGER NOT NULL,
+    depth INTEGER NOT NULL CHECK (depth BETWEEN 1 AND 32),
+    UNIQUE (generation, id),
+    FOREIGN KEY (generation, parent_id) REFERENCES deployment_grants(generation, id)
+);
+CREATE INDEX IF NOT EXISTS deployment_grants_parent ON deployment_grants(generation, parent_id);
+CREATE INDEX IF NOT EXISTS deployment_grants_recipient ON deployment_grants(generation, recipient);
+
+CREATE TABLE IF NOT EXISTS deployment_revocations (
+    principal TEXT PRIMARY KEY NOT NULL,
+    revoked_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS consumed_events (
+    id TEXT NOT NULL PRIMARY KEY,
+    valid_until INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS consumed_events_valid_until ON consumed_events(valid_until);

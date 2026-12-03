@@ -69,6 +69,7 @@ impl Operation<'_> {
     }
 
     pub(super) fn rebuild_search(&self) -> Result<Value, Failure> {
+        crate::deployment::require_legacy_authority(self.db)?;
         if self.req.principal != self.req.operator {
             return Err(Failure::forbidden());
         }
