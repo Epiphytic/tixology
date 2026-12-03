@@ -538,3 +538,41 @@ fn source_fields_never_choose_the_native_path_or_grantee() {
     body["destination"] = "/task/import/../private/".into();
     p.check(2, "POST", "/imports", Some(body), 400);
 }
+
+#[test]
+fn a_native_edge_survives_removal_from_its_import_source() {
+    let p = Project::new();
+    p.bootstrap();
+    let time = "2026-01-01T00:00:00Z";
+    let mut child = issue("child", "Waiting", time);
+    let parent = issue("parent", "Prerequisite", time);
+    child["dependencies"] = json!([{"issue_id":"child","depends_on_id":"parent","type":"blocks"}]);
+    p.check(
+        1,
+        "POST",
+        "/imports",
+        Some(task_batch(json!([child, parent]), None, false)),
+        200,
+    );
+    let id = |name| imported_id(&p, "/task/import/", "board", name);
+    p.check(
+        1,
+        "POST",
+        "/edges",
+        Some(json!({"from_id":id("child"),"to_id":id("parent"),"kind":"depends_on"})),
+        201,
+    );
+    child["dependencies"] = json!([]);
+    p.check(
+        1,
+        "POST",
+        "/imports",
+        Some(task_batch(child, Some("trust_import"), false)),
+        200,
+    );
+    let ready = p.check(1, "GET", "/tasks/ready", None, 200);
+    assert_eq!(ready.as_array().unwrap().len(), 1);
+    assert_eq!(ready[0]["id"], id("parent"));
+    let node = p.check(1, "GET", &format!("/nodes/{}", id("child")), None, 200);
+    assert_eq!(node["document"]["dependencies"], json!([]));
+}

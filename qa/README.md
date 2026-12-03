@@ -121,3 +121,5 @@ The 512-issue create previously measured 18.20 ms median on SQLite and 107.19 ms
 The profiler samples resident set size after each workload. Native RSS rose from 6,624 KiB after warm-up to 13,984 KiB after all four workloads. Aggregate RSS for the local workerd server processes rose from 309,792 to 477,632 KiB. These snapshots include server runtime, caches and the growing project. They measure whole processes rather than a single request or deployed isolate.
 
 Both hosts limit the signed envelope to 64 KiB. The decoded ceilings are 512 issues, 2,048 dependency entries or 2,048 parsed triples per request. Turtle additionally limits expanded terms to 256 KiB, blank nodes to 256, distinct canonical local references to 256, and blank-node matching work to 65,536 steps. The first limit reached applies.
+
+At `dbffb00`, the stripped native release measured 4,879,248 bytes and the production Wrangler dry run reported 1,516.78 KiB raw and 581.84 KiB gzipped. The release build and dry-run commands are listed above.
