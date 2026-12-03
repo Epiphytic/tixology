@@ -137,7 +137,18 @@ impl DurableObject for Project {
             return Response::error("Authentication event expired", 401);
         }
         let sql = self.storage.sql();
-        self.initialize(&sql)?;
+        let allow_create = input.method == "POST"
+            && input.route.split('?').next() == Some("/bootstrap")
+            && input.principal == input.operator;
+        if !self.initialize(&sql, allow_create)? {
+            let (status, error) = match input.method.as_str() {
+                "POST" | "PUT" | "PATCH" => (403, "permission denied"),
+                _ => (404, "project not found"),
+            };
+            return Ok(
+                Response::from_json(&serde_json::json!({"error": error}))?.with_status(status)
+            );
+        }
         #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "GET" && input.route == "/_storage-probe" {
             return probe::run(&self.storage, &sql);
@@ -210,9 +221,21 @@ struct Migration {
 }
 
 impl Project {
-    fn initialize(&self, sql: &SqlStorage) -> Result<()> {
+    fn initialize(&self, sql: &SqlStorage, allow_create: bool) -> Result<bool> {
         if self.initialized.get() {
-            return Ok(());
+            return Ok(true);
+        }
+
+        if !allow_create
+            && sql
+                .exec(
+                    "SELECT name FROM sqlite_schema WHERE name = 'tixology_schema'",
+                    None,
+                )?
+                .count()
+                == 0
+        {
+            return Ok(false);
         }
 
         transaction_sync(&self.storage, || {
@@ -237,7 +260,7 @@ impl Project {
             Ok(())
         })?;
         self.initialized.set(true);
-        Ok(())
+        Ok(true)
     }
 }
 

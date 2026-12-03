@@ -34,8 +34,14 @@ impl Store {
         } else if path.try_exists()? {
             Connection::open_with_flags(path, flags)?
         } else {
-            // Evaluate missing projects under the same rules as an empty Durable Object.
-            Connection::open_in_memory()?
+            let (status, error) = match request.method.as_str() {
+                "POST" | "PUT" | "PATCH" => (403, "permission denied"),
+                _ => (404, "project not found"),
+            };
+            return Ok(Err(Failure {
+                status,
+                body: serde_json::json!({"error": error}),
+            }));
         };
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "foreign_keys", true)?;

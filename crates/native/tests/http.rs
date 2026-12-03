@@ -365,3 +365,12 @@ fn request_body_is_bounded_before_dispatch() {
     );
     assert!(database_files(dir.path()).is_empty());
 }
+
+#[test]
+fn signed_requests_to_unknown_projects_do_not_create_database_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    assert_eq!(server.request("GET", "/projects/alpha/nodes/n1", "").0, 404);
+    assert_eq!(server.request("POST", "/projects/alpha/nodes", NODE).0, 403);
+    assert!(database_files(dir.path()).is_empty());
+}
