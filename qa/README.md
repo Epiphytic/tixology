@@ -135,3 +135,9 @@ qa/secret-service.sh crates/cli/target/release/tixology crates/native/target/rel
 ```
 
 On a Linux arm64 Podman VM with Rust 1.100.1, the release CLI's median `pubkey` time was 5.94 ms using GNOME Keyring and 0.47 ms using an environment key. Both measurements include CLI startup.
+
+### Deployment authority
+
+Run `python3 qa/deployment.py` to exercise cold-root authority on disposable SQLite and workerd hosts. Pass `native` or `worker` to select one. The fixture signs requests to two projects, tests deployment and local grant ancestry, keeps a watch open across revocation, and restarts each host with the same storage. It tests both voluntary cold-root revocation and configuration-only replacement while the old root is live. The output includes median and 95th percentile times for 32 signed reads, including curl process startup.
+
+On Linux, run `qa/setup-keyring.sh crates/cli/target/release/tixology` with D-Bus and GNOME Keyring installed to exercise initial provisioning. It uses a private keyring, local configuration, and stand-ins for the Worker build and Terraform. It creates three named sites, declines each plan, and checks a repeated setup against the original public keys and settings.
