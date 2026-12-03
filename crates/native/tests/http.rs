@@ -814,7 +814,7 @@ fn imported_beads_fixture_materializes_closed_dependency_chain_once() {
         "destination": "/task/imports/",
         "source": "beads-fixture",
         "format": "beads",
-        "content": include_str!("../../../.beads/issues.jsonl")
+        "content": include_str!("../../../qa/fixtures/initial-issues.jsonl")
     })
     .to_string();
     for expected in [
@@ -847,7 +847,7 @@ fn imported_beads_fixture_materializes_closed_dependency_chain_once() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    let mut original: Vec<String> = include_str!("../../../.beads/issues.jsonl")
+    let mut original: Vec<String> = include_str!("../../../qa/fixtures/initial-issues.jsonl")
         .lines()
         .map(|line| {
             serde_json::from_str::<Value>(line).unwrap()["closed_at"]
