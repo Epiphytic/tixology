@@ -219,7 +219,7 @@ tx:memory a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
-tx:history a tx:Capability ;
+tx:historyEntries a tx:Capability ;
     tx:partOf tx:memory ;
     rdfs:label "Immutable decision records and timelines" ;
     rdfs:comment "POST /history records an adr, pr or approval with a server-assigned Unix timestamp, a hexadecimal commit, at least one distinct affected node and optional supersedes link. The caller needs append permission on the record and read permission on referenced nodes. The entry and its records edges commit together. GET /history/{id} returns readable entries with only readable linked IDs. Superseded entries remain retrievable. POST /history/query pages over entries for a readable affected node in descending timestamp and ID order, using next_cursor and a 1 to 100 limit that defaults to 20. Grants apply before pagination. Legacy generic history nodes remain available through forest reads." ;
@@ -336,8 +336,8 @@ tx:verification a tx:Capability ;
 
 tx:repositoryOntologies a tx:Capability ;
     tx:partOf tx:specification ;
-    rdfs:label "Repository specification and task ontologies" ;
-    rdfs:comment "The checked-in Turtle graphs document the delivered repository capabilities and track repository work. Stable capability IRIs connect task records to the behavior they implement. Implementation and verification links identify the supporting source and tests. AGENTS.md requires subagents to consult the graphs when taking work and keep the corresponding task status, implementation links and verification evidence current. The graphs are maintained with the repository independently of the project-context API." ;
+    rdfs:label "Repository specification and history ontologies" ;
+    rdfs:comment "The checked-in Turtle specification documents delivered capabilities and links them to supporting sources and tests. The repository history records pull requests and decisions, tracing them to capabilities through stable IRIs. AGENTS.md requires subagents to consult and reconcile both graphs on every repository update. The graphs are maintained with the repository independently of the project-context API." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/vocabulary.ttl> ;
