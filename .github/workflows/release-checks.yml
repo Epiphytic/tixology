@@ -1,7 +1,7 @@
 name: Release checks
 
 on:
-  pull_request:
+  pull_request_target:
     branches: [main]
     paths:
       - '.github/scripts/**'
@@ -15,17 +15,35 @@ permissions:
 
 jobs:
   install:
-    runs-on: ubuntu-24.04
+    # Persistent runners may only check out a trusted, same-repository head.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository
+      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+    runs-on:
+      group: epiphytic-ci
+      labels: [self-hosted, Linux, X64, bel-ci]
+    container: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 30
     steps:
+      - name: Install Linux build and keyring dependencies
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl dbus-daemon git gnome-keyring jq python3-yaml
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - run: python3 -m unittest discover -s .github/scripts
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
       - run: bash qa/installer.sh
       - name: Check both installed command names outside the checkout
         env:
           TIX_RELEASE_VERSION: 9.8.7
         run: |
+          source .github/scripts/runner-rust.sh
           cargo install --locked --path crates/cli --root "$RUNNER_TEMP/cli"
           cd "$RUNNER_TEMP"
           test "$(cli/bin/tix --version)" = 'tix 9.8.7'
@@ -33,8 +51,6 @@ jobs:
           cli/bin/tix init --help
       - name: Initialize twice against a disposable Linux keyring
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends gnome-keyring
           mkdir -m 700 "$RUNNER_TEMP/client" "$RUNNER_TEMP/client/run"
           env -i PATH="$RUNNER_TEMP/cli/bin:$PATH" HOME="$RUNNER_TEMP/client" \
             XDG_RUNTIME_DIR="$RUNNER_TEMP/client/run" dbus-run-session -- bash -seu <<'SESSION'
