@@ -44,10 +44,13 @@ def worker(state):
 
 
 if __name__ == "__main__":
+    cli_manifest = ROOT / "crates/cli/Cargo.toml"
+    subprocess.run(["cargo", "build", "--locked", "--manifest-path", cli_manifest], check=True)
+    cli = str(cli_manifest.parent / "target/debug/tixology")
     for host in (native, worker):
         with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state, host(state) as url:
             print(f"Checking {host.__name__} at {url}", flush=True)
             subprocess.run(
                 ["cargo", "test", "--locked", "--manifest-path", ROOT / "qa/Cargo.toml"],
-                env={**os.environ, "TIXOLOGY_TEST_URL": url}, check=True,
+                env={**os.environ, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
             )

@@ -95,14 +95,18 @@ fn claim_race_has_one_winner_and_an_expired_token_cannot_complete() {
     p.bootstrap();
     p.check(1, "POST", "/nodes", Some(node("race", "/task/race/")), 201);
     p.check(1,"POST","/grants",Some(json!({"id":"racer","parent_id":"root-task","recipient":pubkey(2),"branch":"/task/race/","actions":["read","claim"]})),201);
+    let start = std::sync::Barrier::new(8);
     let mut results = thread::scope(|scope| {
-        let attempts: Vec<_> = (1..=2)
-            .map(|key| {
+        let attempts: Vec<_> = (0..8)
+            .map(|attempt| {
+                let key = 1 + attempt % 2;
+                let barrier = &start;
                 let project = &p;
                 scope.spawn(move || {
                     let target = "/tasks/race/claim";
                     let body = br#"{"lease_seconds":2}"#;
                     let header = project.signed(key, "POST", target, body);
+                    barrier.wait();
                     (key, project.send("POST", target, body, Some(&header)))
                 })
             })
@@ -113,9 +117,13 @@ fn claim_race_has_one_winner_and_an_expired_token_cannot_complete() {
             .collect::<Vec<_>>()
     });
     results.sort_by_key(|(_, r)| r.0);
-    let [(winner, (200, lease)), (_, (409, _))] = results.as_slice() else {
+    let [(winner, (200, lease)), others @ ..] = results.as_slice() else {
         panic!("unexpected claim results {results:?}")
     };
+    assert!(
+        others.iter().all(|(_, (status, _))| *status == 409),
+        "{others:?}"
+    );
     let lease: Value = serde_json::from_str(lease).unwrap();
     thread::sleep(Duration::from_millis(2100));
     let successor = if *winner == 1 { 2 } else { 1 };
@@ -130,10 +138,10 @@ fn claim_race_has_one_winner_and_an_expired_token_cannot_complete() {
     let stale = json!({"token":lease["token"]}).to_string();
     let target = "/tasks/race/complete";
     let header = p.signed(*winner, "POST", target, stale.as_bytes());
-    assert_ne!(
+    assert!(matches!(
         p.send("POST", target, stale.as_bytes(), Some(&header)).0,
-        200
-    );
+        403 | 409
+    ));
     p.check(
         successor,
         "POST",
