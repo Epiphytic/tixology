@@ -25,3 +25,9 @@ post grants "{\"id\":\"parser-agent\",\"parent_id\":\"root-task\",\"recipient\":
 The child signs with its own key and can delegate all or part of its grant using `parent_id=parser-agent`. The child's parent grant must be live, delegable, and cover the requested branch, actions and deadline. Task, spec, and history are separate trees. A link between nodes gives its reader no additional access. A grant can set `delegable` to false.
 
 Revoking a grant with `POST /grants/{id}/revoke` invalidates access through it for descendants. An independently granted path can still authorize the same key. The operator can revoke a compromised principal with `POST /keys/{pubkey}/revoke`. An agent retries a mutation with a freshly signed event. The server retains accepted event IDs through the end of their validity window.
+
+If the root recipient is compromised, revoke its key and sign `POST /roots/recover` as the configured operator with a replacement `recipient`. This operation retires the previous root grants and returns three new grant IDs. Use those IDs for future delegations. Existing descendants keep their original lineage and cannot gain access through the replacement roots.
+
+Content updates use an `expected_version`. A writer without read access receives the node ID and new version. To add a typed edge, the caller must be able to modify the source and read the target. Task dependencies connect distinct tasks, and a historical record originates in the history tree.
+
+Each signed HTTP body is limited to 64 KiB. Nostr requests with nonempty bodies include a `payload` tag containing the lowercase hexadecimal SHA-256 digest of the exact request bytes. Sign the public scheme, authority, path, and query as sent. Keep duplicate tags out of the event. The accepted timestamp window is 60 seconds in either direction.
