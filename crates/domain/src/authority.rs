@@ -102,7 +102,7 @@ struct RootRecipient {
 /// Parse and validate a recipient before allocating storage for a new project.
 pub fn parse_root_recipient(body: &[u8]) -> Result<String, Failure> {
     let input: RootRecipient = crate::parse_body(body)?;
-    validate_key(&input.recipient)?;
+    validate_principal(&input.recipient)?;
     Ok(input.recipient)
 }
 
@@ -302,7 +302,7 @@ impl Operation<'_> {
                 "grant ID is reserved for project roots",
             ));
         }
-        validate_key(recipient)?;
+        validate_principal(recipient)?;
         // Reuse the baseline's exact canonical path validation.
         tixology::Node {
             id: input.id.clone(),
@@ -399,7 +399,7 @@ impl Operation<'_> {
     pub(super) fn revoke_key(&self, key: &str) -> Result<Value, Failure> {
         self.require_operator()?;
         self.parse_empty()?;
-        validate_key(key)?;
+        validate_principal(key)?;
         if key == self.req.operator {
             return Err(Failure::bad_request(
                 "cannot revoke the configured operator",
@@ -472,14 +472,18 @@ impl Operation<'_> {
     }
 }
 
-pub(super) fn validate_key(key: &str) -> Result<(), Failure> {
-    if key.len() != 64
-        || !key
+pub fn is_nostr_principal(key: &str) -> bool {
+    key.len() == 64
+        && key
             .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-    {
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub(super) fn validate_principal(principal: &str) -> Result<(), Failure> {
+    let key = principal.strip_prefix("jwt:").unwrap_or(principal);
+    if !is_nostr_principal(key) {
         return Err(Failure::bad_request(
-            "recipient must be a 64-character lowercase hex public key",
+            "expected a lowercase hex Nostr public key or JWT principal",
         ));
     }
     Ok(())

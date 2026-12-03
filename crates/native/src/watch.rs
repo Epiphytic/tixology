@@ -134,6 +134,7 @@ pub(crate) async fn upgrade(
     store: Store,
     project: String,
     request: Request,
+    jwt_expires_at: Option<i64>,
 ) -> Response {
     let filter = match WatchFilter::parse(&request.route) {
         Ok(filter) => Arc::new(filter),
@@ -147,7 +148,13 @@ pub(crate) async fn upgrade(
     let (subscription, reader) = {
         let (principal, filter) = (principal.clone(), filter.clone());
         match tokio::task::spawn_blocking(move || {
-            store.subscribe_watch(&project, &principal, &filter, request.valid_until)
+            store.subscribe_watch(
+                &project,
+                &principal,
+                &filter,
+                request.valid_until,
+                jwt_expires_at,
+            )
         })
         .await
         {
@@ -161,7 +168,16 @@ pub(crate) async fn upgrade(
         .max_frame_size(1024)
         .write_buffer_size(0)
         .max_write_buffer_size(8192)
-        .on_upgrade(move |socket| deliver(socket, subscription, reader, principal, filter))
+        .on_upgrade(move |socket| {
+            deliver(
+                socket,
+                subscription,
+                reader,
+                principal,
+                filter,
+                jwt_expires_at,
+            )
+        })
 }
 
 async fn deliver(
@@ -170,6 +186,7 @@ async fn deliver(
     mut reader: WatchReader,
     principal: Arc<str>,
     filter: Arc<WatchFilter>,
+    jwt_expires_at: Option<i64>,
 ) {
     let (code, reason) = loop {
         tokio::select! {
@@ -209,6 +226,9 @@ async fn deliver(
                         break (4011,"watch unavailable");
                     }
                     break (4003,"access ended");
+                }
+                if jwt_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires) {
+                    break (4003, "access ended");
                 }
                 let payload = serde_json::to_string(event.as_ref()).expect("serialize watch event");
                 if !matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(payload.into()))).await, Ok(Ok(()))) {

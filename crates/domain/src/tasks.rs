@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Db, Failure, Operation,
-    authority::{CLAIM, GrantRequest, READ, WRITE, validate_key},
+    authority::{CLAIM, GrantRequest, READ, WRITE, validate_principal},
     forest::{CreateNode, StoredNode, not_found, tree},
     validate_id,
 };
@@ -385,7 +385,7 @@ impl Operation<'_> {
 
     pub(super) fn reassign_task(&self, id: &str) -> Result<Value, Failure> {
         let input: ReassignRequest = self.parse()?;
-        validate_key(&input.assignee)?;
+        validate_principal(&input.assignee)?;
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" {
             return Err(not_found());
@@ -442,7 +442,7 @@ impl Operation<'_> {
             return serde_json::from_str(response).map_err(|_| Failure::internal());
         }
 
-        validate_key(&input.assignee)?;
+        validate_principal(&input.assignee)?;
         if self.key_revoked(&input.assignee)? {
             return Err(Failure::forbidden());
         }

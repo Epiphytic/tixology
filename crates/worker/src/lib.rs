@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::Rc,
 };
 
@@ -9,8 +9,10 @@ use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
     Db, Failure, MIGRATIONS, WatchEvent, WatchFilter, authorize_watch, dispatch,
-    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
+    drain_watch_events, is_nostr_principal, is_read_only, next_deadline, parse_root_recipient,
+    reap_expired,
 };
+use tixology_identity::{JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
@@ -26,12 +28,36 @@ struct AuthenticatedRequest {
     principal: String,
     event_id: String,
     valid_until: i64,
+    #[serde(default)]
+    jwt_expires_at: Option<i64>,
     operator: String,
     upgrade: bool,
     #[cfg(feature = "storage-probe")]
     probe: bool,
     #[cfg(feature = "storage-probe")]
     fail_alarm: bool,
+}
+
+thread_local! {
+    static JWT_CONFIG: OnceCell<std::result::Result<Option<JwtConfig>, ()>> =
+        const { OnceCell::new() };
+}
+
+fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
+    let value =
+        js_sys::Reflect::get(env, &JsValue::from_str("TIXOLOGY_JWT_CONFIG")).map_err(|_| ())?;
+    if value.is_undefined() {
+        return Ok(None);
+    }
+    // Wrangler supports both plaintext and structured JSON variable bindings.
+    let config = match value.as_string() {
+        Some(config) => config,
+        None => js_sys::JSON::stringify(&value)
+            .map_err(|_| ())?
+            .as_string()
+            .ok_or(())?,
+    };
+    JwtConfig::from_json(&config).map(Some).map_err(|_| ())
 }
 
 #[event(fetch)]
@@ -44,7 +70,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     };
     let (Some(origin), Some(operator), Some(header)) = (
         config("TIXOLOGY_ORIGIN"),
-        config("TIXOLOGY_OPERATOR"),
+        config("TIXOLOGY_OPERATOR").filter(|operator| is_nostr_principal(operator)),
         request.headers().get("authorization")?,
     ) else {
         return error_response("unauthorized", 401);
@@ -84,18 +110,37 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         }
     }
     let now = unix_seconds();
-    let Ok(verified) =
-        tixology_identity::verify(&header, &format!("{origin}{target}"), &method, &body, now)
-    else {
-        return error_response("unauthorized", 401);
+    let selection = target
+        .strip_prefix("/projects/")
+        .and_then(|rest| rest.split_once('/'));
+    let (project, route) = selection.unwrap_or_default();
+    let relative_route = format!("/{route}");
+    let proof = request.headers().get("dpop")?;
+    let verified = JWT_CONFIG.with(|cached| {
+        let Ok(jwt) = cached.get_or_init(|| configured_jwt(&env)) else {
+            return Err(());
+        };
+        Ok(verify_http(
+            &header,
+            proof.as_deref(),
+            jwt.as_ref(),
+            project,
+            &format!("{origin}{target}"),
+            &method,
+            &body,
+            now,
+            is_read_only(&method, &relative_route),
+        ))
+    });
+    let verified = match verified {
+        Ok(Ok(verified)) => verified,
+        Ok(Err(_)) => return error_response("unauthorized", 401),
+        Err(_) => return error_response("invalid JWT configuration", 500),
     };
 
-    let Some((project, route)) = target
-        .strip_prefix("/projects/")
-        .and_then(|rest| rest.split_once('/'))
-    else {
+    if selection.is_none() {
         return Response::error("Not found", 404);
-    };
+    }
     if validate_id(project).is_err() {
         return Response::error("Invalid project ID", 400);
     }
@@ -117,7 +162,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     let payload = AuthenticatedRequest {
         project: project.to_owned(),
         method,
-        route: format!("/{route}"),
+        route: relative_route,
         body,
         #[cfg(feature = "storage-probe")]
         probe,
@@ -131,6 +176,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         principal: verified.principal,
         event_id: verified.event_id,
         valid_until: verified.valid_until,
+        jwt_expires_at: verified.jwt_expires_at,
         operator,
         upgrade,
     };
@@ -172,6 +218,8 @@ fn error_response(message: &str, status: u16) -> Result<Response> {
 struct Subscription {
     principal: String,
     filter: WatchFilter,
+    #[serde(default)]
+    jwt_expires_at: Option<i64>,
 }
 
 #[durable_object]
@@ -210,7 +258,7 @@ impl DurableObject for Project {
         };
         let _order = self.transaction_order.lock().await;
         let now = unix_seconds();
-        if now > input.valid_until {
+        if now > input.valid_until || input.jwt_expires_at.is_some_and(|expires| now >= expires) {
             return error_response("authentication event expired", 401);
         }
         let sql = self.storage.sql();
@@ -251,6 +299,7 @@ impl DurableObject for Project {
             return self.subscribe(input, &sql, now);
         }
         let project = input.project;
+        let jwt_expires_at = input.jwt_expires_at;
         let mut input = tixology_domain::Request {
             method: input.method,
             route: input.route,
@@ -270,7 +319,9 @@ impl DurableObject for Project {
             .storage
             .transaction(move |_| async move {
                 input.now = unix_seconds();
-                if input.now > input.valid_until {
+                if input.now > input.valid_until
+                    || jwt_expires_at.is_some_and(|expires| input.now >= expires)
+                {
                     let response = error_response("authentication event expired", 401)?;
                     outcome.replace(Some(Ok((response, Vec::new()))));
                     return Ok(());
@@ -447,11 +498,18 @@ impl Project {
                 return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
             }
         };
+        if input
+            .jwt_expires_at
+            .is_some_and(|expires| unix_seconds() >= expires)
+        {
+            return error_response("authentication event expired", 401);
+        }
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
         pair.server.serialize_attachment(Subscription {
             principal: input.principal,
             filter,
+            jwt_expires_at: input.jwt_expires_at,
         })?;
         Response::from_websocket(pair.client)
     }
@@ -488,6 +546,13 @@ impl Project {
                 continue;
             }
             for event in matches {
+                if subscription
+                    .jwt_expires_at
+                    .is_some_and(|expires| unix_seconds() >= expires)
+                {
+                    let _ = socket.close(Some(4003), Some("access ended"));
+                    break;
+                }
                 if socket.send(event).is_err() {
                     break;
                 }

@@ -4,6 +4,7 @@ mod watch;
 use std::{
     error::Error,
     path::PathBuf,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -15,6 +16,8 @@ use axum::{
     response::IntoResponse,
 };
 use tixology::validate_id;
+use tixology_domain::{is_nostr_principal, is_read_only};
+use tixology_identity::JwtConfig;
 
 use store::Store;
 
@@ -61,10 +64,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if origin != format!("{scheme}://{authority}") || authority.as_str().contains('@') {
         return Err("TIXOLOGY_ORIGIN must contain only scheme and authority".into());
     }
+    let operator = match std::env::var("TIXOLOGY_OPERATOR") {
+        Ok(operator) if is_nostr_principal(&operator) => operator,
+        Ok(_) => return Err("TIXOLOGY_OPERATOR must be a lowercase hex Nostr public key".into()),
+        Err(std::env::VarError::NotPresent) => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let jwt = match std::env::var("TIXOLOGY_JWT_CONFIG") {
+        Ok(config) => Some(Arc::new(JwtConfig::from_json(&config)?)),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
     let app = Router::new().fallback(handle).with_state(Server {
         store: Store::new(directory)?,
         origin,
-        operator: std::env::var("TIXOLOGY_OPERATOR").unwrap_or_default(),
+        operator,
+        jwt,
     });
 
     println!("{address}");
@@ -77,6 +92,7 @@ struct Server {
     store: Store,
     origin: String,
     operator: String,
+    jwt: Option<Arc<JwtConfig>>,
 }
 
 async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
@@ -121,26 +137,48 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     };
     let now = unix_seconds();
     let url = format!("{}{target}", server.origin);
-    let Ok(verified) = tixology_identity::verify(header, &url, parts.method.as_str(), &body, now)
-    else {
+    let selection = target
+        .as_str()
+        .strip_prefix("/projects/")
+        .and_then(|rest| rest.split_once('/'));
+    let (project, route) = selection.unwrap_or_default();
+    let relative_route = format!("/{route}");
+    let proof = match parts
+        .headers
+        .get("dpop")
+        .map(|header| header.to_str())
+        .transpose()
+    {
+        Ok(proof) => proof,
+        Err(_) => return unauthorized.into_response(),
+    };
+    let method = parts.method.as_str();
+    let Ok(verified) = tixology_identity::verify_http(
+        header,
+        proof,
+        server.jwt.as_deref(),
+        project,
+        &url,
+        method,
+        &body,
+        now,
+        is_read_only(method, &relative_route),
+    ) else {
         return unauthorized.into_response();
     };
 
-    let Some((project, route)) = target
-        .as_str()
-        .strip_prefix("/projects/")
-        .and_then(|rest| rest.split_once('/'))
-    else {
+    if selection.is_none() {
         return error(StatusCode::NOT_FOUND, "route not found");
-    };
+    }
     if validate_id(project).is_err() {
         return error(StatusCode::BAD_REQUEST, "invalid project id");
     }
 
+    let jwt_expires_at = verified.jwt_expires_at;
     let project_db = project.to_owned();
     let request = tixology_domain::Request {
         method: parts.method.as_str().to_owned(),
-        route: format!("/{route}"),
+        route: relative_route,
         body: body.to_vec(),
         principal: verified.principal,
         event_id: verified.event_id,
@@ -149,9 +187,13 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         operator: server.operator,
     };
     if request.method == "GET" && request.route.split('?').next() == Some("/watch") {
-        return watch::upgrade(parts, server.store, project_db, request).await;
+        return watch::upgrade(parts, server.store, project_db, request, jwt_expires_at).await;
     }
-    match tokio::task::spawn_blocking(move || server.store.request(&project_db, request)).await {
+    match tokio::task::spawn_blocking(move || {
+        server.store.request(&project_db, request, jwt_expires_at)
+    })
+    .await
+    {
         Ok(Ok(result)) => {
             let (status, body) = match result {
                 Ok(reply) => {
