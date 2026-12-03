@@ -6,10 +6,9 @@ use std::{
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tixology::{MIGRATION_V1, validate_id};
+use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MIGRATION_V2, MIGRATION_V3, dispatch, next_deadline, parse_root_recipient,
-    reap_expired,
+    Db, Failure, MIGRATIONS, dispatch, next_deadline, parse_root_recipient, reap_expired,
 };
 use wasm_bindgen::prelude::*;
 use worker::*;
@@ -240,7 +239,7 @@ impl DurableObject for Project {
                 } else {
                     Response::from_json(&reply.body)?.with_status(reply.status)
                 };
-                if input.method != "GET" && export.is_none() {
+                if !input.is_read_only() {
                     let deadline = next_deadline(&db).map_err(database_error)?;
                     #[cfg(feature = "storage-probe")]
                     let deadline = if fail_alarm { Some(0) } else { deadline };
@@ -344,24 +343,23 @@ impl Project {
                 .exec("SELECT version FROM tixology_schema", None)?
                 .to_array::<Migration>()?;
             let version = match versions.as_slice() {
-                [] => {
-                    sql.exec(MIGRATION_V1, None)?;
-                    sql.exec("INSERT INTO tixology_schema (version) VALUES (1)", None)?;
-                    1
-                }
-                [
-                    Migration {
-                        version: version @ (1 | 2),
-                    },
-                ] => *version,
-                [Migration { version: 3 }] => return Ok(()),
+                [] => 0,
+                [Migration { version }] => *version as usize,
                 _ => return Err(Error::from("Unexpected project schema version")),
             };
-            if version < 2 {
-                sql.exec(MIGRATION_V2, None)?;
+            let pending = MIGRATIONS
+                .get(version..)
+                .ok_or_else(|| Error::from("Unsupported project schema version"))?;
+            if !pending.is_empty() {
+                for migration in pending {
+                    sql.exec(migration, None)?;
+                }
+                sql.exec("DELETE FROM tixology_schema", None)?;
+                sql.exec(
+                    "INSERT INTO tixology_schema(version) VALUES (?)",
+                    vec![(MIGRATIONS.len() as i32).into()],
+                )?;
             }
-            sql.exec(MIGRATION_V3, None)?;
-            sql.exec("UPDATE tixology_schema SET version = 3", None)?;
             Ok(())
         })?;
         self.initialized.set(true);

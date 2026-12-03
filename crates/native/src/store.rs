@@ -13,10 +13,9 @@ use rusqlite::{
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use tixology::MIGRATION_V1;
 use tixology_domain::{
-    Db, Failure, MIGRATION_V2, MIGRATION_V3, Reply, Request, dispatch, next_deadline,
-    parse_root_recipient, reap_expired,
+    Db, Failure, MIGRATIONS, Reply, Request, dispatch, next_deadline, parse_root_recipient,
+    reap_expired,
 };
 
 const OPEN_PROJECT: OpenFlags =
@@ -83,8 +82,7 @@ impl Store {
         };
         migrate(&mut connection)?;
 
-        let read_only = request.method == "GET"
-            || (request.method == "POST" && request.route.starts_with("/exports/"));
+        let read_only = request.is_read_only();
         let behavior = if read_only {
             TransactionBehavior::Deferred
         } else {
@@ -180,7 +178,7 @@ fn recover_leases(path: &Path) -> Result<Option<i64>, Box<dyn Error + Send + Syn
     }
     let mut connection = open_project(path, OPEN_PROJECT)?;
     // Older schemas cannot contain leases. They migrate on demand.
-    if schema_version(&connection)? != 3 {
+    if !(3..=MIGRATIONS.len() as u32).contains(&schema_version(&connection)?) {
         return Ok(None);
     }
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -192,24 +190,20 @@ fn recover_leases(path: &Path) -> Result<Option<i64>, Box<dyn Error + Send + Syn
 }
 
 fn migrate(connection: &mut Connection) -> Result<(), Box<dyn Error + Send + Sync>> {
-    if schema_version(connection)? == 3 {
+    if schema_version(connection)? as usize == MIGRATIONS.len() {
         return Ok(());
     }
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Re-read after obtaining the write lock in case another request migrated first.
     let version = schema_version(&transaction)?;
-    match version {
-        0 => transaction.execute_batch(MIGRATION_V1)?,
-        1 | 2 => {}
-        3 => return Ok(()),
-        version => return Err(format!("unsupported schema version {version}").into()),
+    let pending = MIGRATIONS
+        .get(version as usize..)
+        .ok_or_else(|| format!("unsupported schema version {version}"))?;
+    for migration in pending {
+        transaction.execute_batch(migration)?;
     }
-    if version < 2 {
-        transaction.execute_batch(MIGRATION_V2)?;
-    }
-    transaction.execute_batch(MIGRATION_V3)?;
-    transaction.pragma_update(None, "user_version", 3)?;
+    transaction.pragma_update(None, "user_version", MIGRATIONS.len() as u32)?;
     transaction.commit()?;
     Ok(())
 }

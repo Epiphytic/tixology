@@ -50,3 +50,13 @@ For export latency, run `python3 qa/profile.py --samples 100 --exports`. Exporti
 | JSON-LD | 82,794 | 0.972 ms | 3.564 ms |
 | YAML | 8,607 | 0.721 ms | 2.873 ms |
 | Turtle | 71,293 | 0.767 ms | 2.850 ms |
+
+For project memory, use `python3 qa/profile.py --samples 100 --memory`. On macOS 26.6 arm64, with 101 specifications and 101 ADRs on one specification, the 100 warmed single-result requests measured:
+
+| Operation | Native p50 / p95 (ms) | Local workerd p50 / p95 (ms) |
+| --- | ---: | ---: |
+| Search | 0.616 / 0.751 | 2.193 / 2.770 |
+| Timeline | 0.598 / 0.695 | 2.256 / 3.090 |
+| Subtree with one history record | 0.705 / 0.820 | 2.866 / 3.647 |
+
+The Rust benchmark includes work inside FTS5. Run `cargo test --release --manifest-path crates/domain/Cargo.toml project_search_wall_time -- --ignored --nocapture`. With 100,000 readable nonmatches, exact ancestor terms brought the median one-hit search from 3,841 µs to 56 µs over 200 warmed samples. With 100,000 hidden matches, the same search measured 61 µs.

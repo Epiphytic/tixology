@@ -5,15 +5,32 @@ mod authority;
 pub use authority::parse_root_recipient;
 mod export;
 mod forest;
+mod history;
+mod search;
 mod tasks;
 
 pub use tasks::{next_deadline, reap_expired};
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 
+pub const MIGRATION_SEARCH: &str = include_str!("../../../migrations/0004_search.sql");
+pub const MIGRATION_HISTORY: &str = include_str!("../../../migrations/0004_history.sql");
+
 pub const MIGRATION_V3: &str = include_str!("../../../migrations/0003_tasks.sql");
 
 pub const MIGRATION_V2: &str = include_str!("../../../migrations/0002_authority.sql");
+
+pub const MIGRATION_V4: &str = concat!(
+    include_str!("../../../migrations/0004_history.sql"),
+    "\n",
+    include_str!("../../../migrations/0004_search.sql")
+);
+pub const MIGRATIONS: &[&str] = &[
+    tixology::MIGRATION_V1,
+    MIGRATION_V2,
+    MIGRATION_V3,
+    MIGRATION_V4,
+];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
 /// objects with SQL column names as keys and SQL integers as JSON numbers.
@@ -32,6 +49,16 @@ pub struct Request {
     pub valid_until: i64,
     pub now: i64,
     pub operator: String,
+}
+
+impl Request {
+    pub fn is_read_only(&self) -> bool {
+        let route = self.route.split('?').next().unwrap_or_default();
+        self.method == "GET"
+            || (self.method == "POST"
+                && (route.starts_with("/exports/")
+                    || matches!(route, "/search" | "/history/query")))
+    }
 }
 
 #[derive(Debug)]
@@ -93,6 +120,16 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
                 .get_node(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["history", id]) => {
+            return operation
+                .get_history(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["history", "query"]) => {
+            return operation
+                .query_history()
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", "ready"]) => {
             return operation
                 .ready_tasks()
@@ -101,12 +138,19 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
         ("POST", ["exports", "jsonld" | "yaml" | "turtle"]) => {
             return operation.export().map(|body| Reply { status: 200, body });
         }
+        ("POST", ["search"]) => {
+            return operation.search().map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["search", "rebuild"]) => false,
         ("POST", ["tasks", "handoff"]) => true,
         (
             "POST",
             ["tasks", "claim-next"] | ["tasks", _, "claim" | "heartbeat" | "complete" | "reassign"],
         ) => false,
-        ("POST", ["bootstrap" | "grants" | "nodes" | "edges"] | ["roots", "recover"]) => true,
+        (
+            "POST",
+            ["bootstrap" | "grants" | "nodes" | "edges" | "history"] | ["roots", "recover"],
+        ) => true,
         ("POST", ["grants" | "keys", _, "revoke"]) | ("PUT" | "PATCH", ["nodes", _]) => false,
         _ => return Err(Failure::new(404, "route not found")),
     };
@@ -119,8 +163,10 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
         ["grants", id, "revoke"] => operation.revoke_grant(id),
         ["keys", key, "revoke"] => operation.revoke_key(key),
         ["nodes"] => operation.create_node(),
+        ["history"] => operation.append_history(),
         ["nodes", id] => operation.update_node(id),
         ["edges"] => operation.create_edge(),
+        ["search", "rebuild"] => operation.rebuild_search(),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),

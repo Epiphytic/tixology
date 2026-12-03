@@ -11,14 +11,23 @@ use crate::{
 
 const MAX_ROOTS: usize = 64;
 const MAX_DEPTH: usize = 32;
+const MAX_HISTORY_LIMIT: u32 = 100;
 const BATCH_SIZE: usize = 128;
 
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 enum Export {
-    Forest,
-    Subtree { id: String },
-    Neighborhood { roots: Vec<Root> },
+    Forest {
+        history_limit: Option<u32>,
+    },
+    Subtree {
+        id: String,
+        history_limit: Option<u32>,
+    },
+    Neighborhood {
+        roots: Vec<Root>,
+        history_limit: Option<u32>,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -89,6 +98,15 @@ const OUTGOING: &str = "
     FROM json_each(?1) AS selected
     CROSS JOIN edges e ON e.from_id = selected.value";
 
+const HISTORY_EDGES: &str = "
+    SELECT e.from_id, e.to_id, e.kind
+    FROM json_each(?1) AS history
+    CROSS JOIN edges e ON e.from_id = history.value
+    UNION ALL
+    SELECT e.from_id, e.to_id, e.kind
+    FROM json_each(?1) AS history
+    CROSS JOIN edges e ON e.to_id = history.value";
+
 // Resolve incident typed edges in both directions and canonical parent/child
 // relationships by unique path. Only paths and IDs are needed until a node
 // has passed the read filter and has been selected for the result. Child
@@ -121,11 +139,13 @@ const NEIGHBORS: &str = "
     FROM frontier f
     CROSS JOIN edges e ON e.from_id = f.id
     CROSS JOIN nodes n ON n.id = e.to_id
+    WHERE ?2 = 0 OR substr(n.path, 1, 9) != '/history/'
     UNION ALL
     SELECT n.id AS neighbor, n.path, e.from_id, e.to_id, e.kind
     FROM frontier f
     CROSS JOIN edges e ON e.to_id = f.id
     CROSS JOIN nodes n ON n.id = e.from_id
+    WHERE ?2 = 0 OR substr(n.path, 1, 9) != '/history/'
     UNION ALL
     SELECT n.id AS neighbor, n.path,
            n.id AS from_id, f.id AS to_id, 'contains' AS kind
@@ -137,6 +157,35 @@ const NEIGHBORS: &str = "
     FROM child_paths c
     CROSS JOIN nodes n ON n.path = c.candidate
     WHERE instr(substr(c.candidate, length(c.parent) + 1), '/') = length(c.candidate) - length(c.parent)";
+
+// Each target contributes at most K readable records in timeline order.
+// A record outside that target's top K cannot be in the global top K.
+const LATEST_HISTORY: &str = "
+    WITH explicit_history AS MATERIALIZED (SELECT value AS id FROM json_each(?4))
+    SELECT DISTINCT json_extract(item.value, '$[0]') AS history_id,
+           json_extract(item.value, '$[1]') AS recorded_at
+    FROM json_each(?1) AS target
+    CROSS JOIN json_each((
+        SELECT json_group_array(json_array(from_id, history_recorded_at))
+        FROM (
+            SELECT e.from_id, e.history_recorded_at
+            FROM edges e
+            CROSS JOIN nodes n ON n.id = e.from_id
+            WHERE e.to_id = target.value
+              AND e.kind = 'records' AND e.history_recorded_at IS NOT NULL
+              AND e.from_id NOT IN (SELECT id FROM explicit_history)
+              AND EXISTS (SELECT 1 FROM json_each(?2) AS branch
+                          WHERE instr(n.path, branch.value) = 1)
+            ORDER BY e.history_recorded_at DESC, e.from_id DESC
+            LIMIT ?3
+        )
+    )) AS item
+    ORDER BY recorded_at DESC, history_id DESC
+    LIMIT ?3";
+
+fn is_history(path: &str) -> bool {
+    path.starts_with("/history/")
+}
 
 struct Scope(Vec<String>);
 
@@ -218,10 +267,16 @@ fn partition_facts(
 impl Operation<'_> {
     pub(super) fn export(&self) -> Result<Value, Failure> {
         let input: Export = self.parse()?;
-        match &input {
-            Export::Forest => {}
-            Export::Subtree { id } => validate_id(id)?,
-            Export::Neighborhood { roots } => {
+        let history_limit = match &input {
+            Export::Forest { history_limit } => *history_limit,
+            Export::Subtree { id, history_limit } => {
+                validate_id(id)?;
+                *history_limit
+            }
+            Export::Neighborhood {
+                roots,
+                history_limit,
+            } => {
                 if roots.is_empty() || roots.len() > MAX_ROOTS {
                     return Err(Failure::bad_request(format!(
                         "neighborhood requires 1 to {MAX_ROOTS} roots"
@@ -235,19 +290,28 @@ impl Operation<'_> {
                         )));
                     }
                 }
+                *history_limit
             }
+        };
+        if history_limit.is_some_and(|limit| limit > MAX_HISTORY_LIMIT) {
+            return Err(Failure::bad_request(format!(
+                "history_limit must be between 0 and {MAX_HISTORY_LIMIT}"
+            )));
         }
         let scope = Scope::new(self.read_branches()?);
         match input {
-            Export::Forest => self.export_forest(&scope),
-            Export::Subtree { id } => {
+            Export::Forest { history_limit } => self.export_forest(&scope, history_limit),
+            Export::Subtree { id, history_limit } => {
                 let root = self.load_node(&id)?;
                 if !scope.reads(&root.path) {
                     return Err(not_found());
                 }
-                self.export_subtree(&root.path, &scope)
+                self.export_subtree(root, &scope, history_limit)
             }
-            Export::Neighborhood { roots } => self.export_neighborhood(roots, &scope),
+            Export::Neighborhood {
+                roots,
+                history_limit,
+            } => self.export_neighborhood(roots, &scope, history_limit),
         }
     }
 
@@ -265,8 +329,14 @@ impl Operation<'_> {
         Ok(nodes)
     }
 
-    fn export_forest(&self, scope: &Scope) -> Result<Value, Failure> {
-        let nodes = self.nodes_in_branches(&scope.0)?;
+    fn export_forest(&self, scope: &Scope, history_limit: Option<u32>) -> Result<Value, Failure> {
+        let branches: Vec<_> = scope
+            .0
+            .iter()
+            .filter(|branch| history_limit.is_none() || !is_history(branch))
+            .cloned()
+            .collect();
+        let mut nodes = self.nodes_in_branches(&branches)?;
         let by_path: BTreeMap<_, _> = nodes
             .values()
             .map(|node| (node.path.as_str(), node.id.as_str()))
@@ -288,11 +358,27 @@ impl Operation<'_> {
                 }
             }
         }
+        if let Some(limit) = history_limit {
+            self.add_history(&mut nodes, &mut edges, scope, limit)?;
+        }
         graph(nodes, edges, BTreeSet::new())
     }
 
-    fn export_subtree(&self, path: &str, scope: &Scope) -> Result<Value, Failure> {
-        let nodes = self.nodes_in_branches(&[path.to_owned()])?;
+    fn export_subtree(
+        &self,
+        root: StoredNode,
+        scope: &Scope,
+        history_limit: Option<u32>,
+    ) -> Result<Value, Failure> {
+        if let Some(limit) = history_limit
+            && is_history(&root.path)
+        {
+            let mut nodes = Nodes::from([(root.id.clone(), root)]);
+            let mut edges = BTreeSet::new();
+            self.add_history(&mut nodes, &mut edges, scope, limit)?;
+            return graph(nodes, edges, BTreeSet::new());
+        }
+        let mut nodes = self.nodes_in_branches(&[root.path])?;
         let selected: Vec<_> = nodes.values().collect();
         let mut facts = BTreeSet::new();
         for batch in selected.chunks(BATCH_SIZE) {
@@ -300,30 +386,43 @@ impl Operation<'_> {
                 batch
                     .iter()
                     .map(|node| (node.id.as_str(), node.path.as_str())),
+                history_limit.is_some(),
             )? {
                 if scope.reads(&neighbor.path) {
                     facts.insert(neighbor.edge);
                 }
             }
         }
-        let (edges, boundaries) = partition_facts(facts, |id| nodes.contains_key(id));
+        let (mut edges, boundaries) = partition_facts(facts, |id| nodes.contains_key(id));
+        if let Some(limit) = history_limit {
+            self.add_history(&mut nodes, &mut edges, scope, limit)?;
+        }
         graph(nodes, edges, boundaries)
     }
 
     fn neighbors<'a>(
         &self,
         nodes: impl Iterator<Item = (&'a str, &'a str)>,
+        capped: bool,
     ) -> Result<Vec<Neighbor>, Failure> {
         let args: Vec<_> = nodes
             .map(|(id, path)| json!([id, path, parent_path(path), path_upper(path)]))
             .collect();
-        self.query(NEIGHBORS, &[json!(args).to_string().into()])?
-            .into_iter()
-            .map(decode)
-            .collect()
+        self.query(
+            NEIGHBORS,
+            &[json!(args).to_string().into(), json!(u8::from(capped))],
+        )?
+        .into_iter()
+        .map(decode)
+        .collect()
     }
 
-    fn export_neighborhood(&self, roots: Vec<Root>, scope: &Scope) -> Result<Value, Failure> {
+    fn export_neighborhood(
+        &self,
+        roots: Vec<Root>,
+        scope: &Scope,
+        history_limit: Option<u32>,
+    ) -> Result<Value, Failure> {
         let mut levels = vec![BTreeMap::new(); MAX_DEPTH + 1];
         let root_ids: Vec<_> = roots.iter().map(|root| &root.id).collect();
         let mut root_paths = BTreeMap::new();
@@ -350,7 +449,9 @@ impl Operation<'_> {
             let frontier: Vec<_> = std::mem::take(&mut levels[depth])
                 .into_iter()
                 .filter_map(|(id, path)| {
-                    selected.insert(id.clone()).then_some(NodePath { id, path })
+                    let first_visit = selected.insert(id.clone());
+                    let structural = history_limit.is_none() || !is_history(&path);
+                    (first_visit && structural).then_some(NodePath { id, path })
                 })
                 .collect();
             for batch in frontier.chunks(BATCH_SIZE) {
@@ -358,6 +459,7 @@ impl Operation<'_> {
                     batch
                         .iter()
                         .map(|node| (node.id.as_str(), node.path.as_str())),
+                    history_limit.is_some(),
                 )? {
                     if !scope.reads(&candidate.path) {
                         continue;
@@ -370,8 +472,18 @@ impl Operation<'_> {
             }
         }
 
-        let (edges, boundaries) = partition_facts(facts, |id| selected.contains(id));
-        let ids: Vec<_> = selected.iter().collect();
+        let (mut edges, boundaries) = partition_facts(facts, |id| selected.contains(id));
+        let ids: Vec<_> = selected.iter().map(String::as_str).collect();
+        let mut nodes = self.nodes_by_id(&ids)?;
+        if let Some(limit) = history_limit {
+            self.add_history(&mut nodes, &mut edges, scope, limit)?;
+        }
+        let mut result = graph(nodes, edges, boundaries)?;
+        result["roots"] = json!(roots);
+        Ok(result)
+    }
+
+    fn nodes_by_id(&self, ids: &[&str]) -> Result<Nodes, Failure> {
         let mut nodes = Nodes::new();
         for batch in ids.chunks(BATCH_SIZE) {
             for row in self.query(
@@ -383,8 +495,62 @@ impl Operation<'_> {
                 nodes.insert(node.id.clone(), node);
             }
         }
-        let mut result = graph(nodes, edges, boundaries)?;
-        result["roots"] = json!(roots);
-        Ok(result)
+        Ok(nodes)
+    }
+
+    fn add_history(
+        &self,
+        nodes: &mut Nodes,
+        edges: &mut BTreeSet<Edge>,
+        scope: &Scope,
+        limit: u32,
+    ) -> Result<(), Failure> {
+        let (mut history, targets): (Vec<_>, Vec<_>) =
+            nodes.values().partition(|node| is_history(&node.path));
+        let target_ids: BTreeSet<_> = targets.iter().map(|node| node.id.as_str()).collect();
+        let explicit_ids: Vec<_> = history.iter().map(|node| node.id.as_str()).collect();
+        let mut attached = Nodes::new();
+        if limit > 0 && !targets.is_empty() {
+            #[derive(Deserialize)]
+            struct HistoryId {
+                history_id: String,
+            }
+            let rows = self.query(
+                LATEST_HISTORY,
+                &[
+                    json!(target_ids).to_string().into(),
+                    json!(scope.0).to_string().into(),
+                    json!(limit),
+                    json!(explicit_ids).to_string().into(),
+                ],
+            )?;
+            let ids = rows
+                .into_iter()
+                .map(decode::<HistoryId>)
+                .collect::<Result<Vec<_>, _>>()?;
+            let ids: Vec<_> = ids.iter().map(|row| row.history_id.as_str()).collect();
+            attached = self.nodes_by_id(&ids)?;
+            history.extend(attached.values());
+        }
+        let by_path: BTreeMap<_, _> = history
+            .iter()
+            .map(|node| (node.path.as_str(), node.id.as_str()))
+            .collect();
+        edges.extend(by_path.iter().filter_map(|(path, id)| {
+            let parent = parent_path(path)?;
+            Some(Edge::contains(by_path.get(parent)?, id))
+        }));
+        let history_ids: Vec<_> = by_path.into_values().collect();
+        let selected = |id: &str| nodes.contains_key(id) || attached.contains_key(id);
+        for batch in history_ids.chunks(BATCH_SIZE) {
+            for row in self.query(HISTORY_EDGES, &[json!(batch).to_string().into()])? {
+                let edge: Edge = decode(row)?;
+                if selected(&edge.from_id) && selected(&edge.to_id) {
+                    edges.insert(edge);
+                }
+            }
+        }
+        nodes.append(&mut attached);
+        Ok(())
     }
 }
