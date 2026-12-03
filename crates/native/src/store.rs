@@ -126,7 +126,7 @@ impl Store {
         principal: &str,
         filter: &WatchFilter,
         valid_until: i64,
-    ) -> StoreResult<Subscription> {
+    ) -> StoreResult<(Subscription, WatchReader)> {
         let path = self.path(project);
         if !path.try_exists()? {
             return Ok(Err(Failure {
@@ -136,17 +136,20 @@ impl Store {
         }
         let mut connection = open_project(&path, OPEN_PROJECT)?;
         migrate(&mut connection)?;
-        let now = crate::unix_seconds();
-        if now > valid_until {
+        drop(connection);
+        let mut reader = WatchReader(open_project(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY.union(OpenFlags::SQLITE_OPEN_NOFOLLOW),
+        )?);
+        if crate::unix_seconds() > valid_until {
             return Ok(Err(Failure {
                 status: 401,
                 body: serde_json::json!({"error": "authentication event expired"}),
             }));
         }
-        Ok(
-            authorize_watch(&Sqlite(&connection), principal, filter, now)
-                .map(|()| self.watches.subscribe(path)),
-        )
+        Ok(reader
+            .authorize(principal, filter)
+            .map(|()| (self.watches.subscribe(&path), reader)))
     }
 
     fn path(&self, project: &str) -> PathBuf {
@@ -160,24 +163,30 @@ impl Store {
     }
 }
 
-pub(crate) fn authorized_delivery(
-    path: &Path,
-    principal: &str,
-    filter: &WatchFilter,
-) -> Result<(), Failure> {
-    let connection = open_project(path, OPEN_PROJECT).map_err(|error| {
-        eprintln!("open project for watch delivery: {error}");
-        Failure {
-            status: 500,
-            body: serde_json::json!({"error": "project database error"}),
-        }
-    })?;
-    authorize_watch(
-        &Sqlite(&connection),
-        principal,
-        filter,
-        crate::unix_seconds(),
-    )
+pub(crate) struct WatchReader(Connection);
+
+impl WatchReader {
+    pub(crate) fn authorize(
+        &mut self,
+        principal: &str,
+        filter: &WatchFilter,
+    ) -> Result<(), Failure> {
+        // Reuse the connection and prepared statements, with a fresh snapshot
+        // for every authorization. The transaction ends before socket I/O.
+        let transaction = self.0.transaction().map_err(|error| {
+            eprintln!("begin watch delivery authorization: {error}");
+            Failure {
+                status: 500,
+                body: serde_json::json!({"error": "project database error"}),
+            }
+        })?;
+        authorize_watch(
+            &Sqlite(&transaction),
+            principal,
+            filter,
+            crate::unix_seconds(),
+        )
+    }
 }
 
 fn open_project(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
@@ -286,7 +295,10 @@ struct Sqlite<'a>(&'a Connection);
 
 impl Db for Sqlite<'_> {
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String> {
-        let mut statement = self.0.prepare(sql).map_err(|error| error.to_string())?;
+        let mut statement = self
+            .0
+            .prepare_cached(sql)
+            .map_err(|error| error.to_string())?;
         let columns: Vec<_> = statement
             .column_names()
             .into_iter()

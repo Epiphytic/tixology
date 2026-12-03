@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::Duration,
 };
 
@@ -19,40 +19,52 @@ use tokio::sync::broadcast;
 
 use crate::{
     domain_error, internal_error,
-    store::{self, Store},
+    store::{Store, WatchReader},
 };
 
 const BUFFER_CAPACITY: usize = 64;
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
 type Event = Arc<WatchEvent>;
-type Projects = HashMap<PathBuf, broadcast::Sender<Event>>;
+type Projects = HashMap<PathBuf, Weak<ProjectWatch>>;
 
 #[derive(Clone, Default)]
-pub(crate) struct WatchHub(Arc<HubState>);
+pub(crate) struct WatchHub(Arc<Mutex<Projects>>);
 
 #[derive(Default)]
-struct HubState {
-    projects: Mutex<Projects>,
+struct ProjectWatch {
     commit_order: Mutex<()>,
+    sender: OnceLock<broadcast::Sender<Event>>,
 }
 
 impl WatchHub {
-    pub(crate) fn subscribe(&self, path: PathBuf) -> Subscription {
-        let receiver = self
-            .0
-            .projects
-            .lock()
-            .unwrap()
-            .entry(path.clone())
-            .or_insert_with(|| broadcast::channel(BUFFER_CAPACITY).0)
+    fn project(&self, path: &Path) -> ProjectHandle {
+        let mut projects = self.0.lock().unwrap();
+        let entry = projects.entry(path.to_owned()).or_default();
+        let watch = entry.upgrade().unwrap_or_else(|| {
+            let watch = Arc::new(ProjectWatch::default());
+            *entry = Arc::downgrade(&watch);
+            watch
+        });
+        ProjectHandle {
+            watch,
+            _registration: ProjectRegistration {
+                hub: self.clone(),
+                path: path.to_owned(),
+            },
+        }
+    }
+
+    pub(crate) fn subscribe(&self, path: &Path) -> Subscription {
+        let project = self.project(path);
+        let receiver = project
+            .watch
+            .sender
+            .get_or_init(|| broadcast::channel(BUFFER_CAPACITY).0)
             .subscribe();
         Subscription {
             receiver,
-            project: ProjectSubscription {
-                hub: self.clone(),
-                path,
-            },
+            _project: project,
         }
     }
 
@@ -65,12 +77,12 @@ impl WatchHub {
         if events.is_empty() {
             return tx.commit();
         }
-        // Hold the lock across commit so a later writer cannot publish first.
-        // SQLite serializes writers to each project before they reach this lock.
-        let _order = self.0.commit_order.lock().unwrap();
+        // SQLite serializes writers to this project before they reach the lock.
+        // Hold it across commit so a later writer cannot publish first.
+        let project = self.project(path);
+        let _order = project.watch.commit_order.lock().unwrap();
         tx.commit()?;
-        let projects = self.0.projects.lock().unwrap();
-        if let Some(sender) = projects.get(path) {
+        if let Some(sender) = project.watch.sender.get() {
             for event in events {
                 let _ = sender.send(Arc::new(event));
             }
@@ -80,22 +92,27 @@ impl WatchHub {
 }
 
 pub(crate) struct Subscription {
-    // Drop the receiver before checking whether the project still has listeners.
     receiver: broadcast::Receiver<Event>,
-    project: ProjectSubscription,
+    _project: ProjectHandle,
 }
 
-struct ProjectSubscription {
+struct ProjectHandle {
+    // Drop the strong reference before checking if the registry entry is idle.
+    watch: Arc<ProjectWatch>,
+    _registration: ProjectRegistration,
+}
+
+struct ProjectRegistration {
     hub: WatchHub,
     path: PathBuf,
 }
 
-impl Drop for ProjectSubscription {
+impl Drop for ProjectRegistration {
     fn drop(&mut self) {
-        let mut projects = self.hub.0.projects.lock().unwrap();
+        let mut projects = self.hub.0.lock().unwrap();
         if projects
             .get(&self.path)
-            .is_some_and(|sender| sender.receiver_count() == 0)
+            .is_some_and(|watch| watch.strong_count() == 0)
         {
             projects.remove(&self.path);
         }
@@ -117,7 +134,7 @@ pub(crate) async fn upgrade(
         Err(rejection) => return rejection.into_response(),
     };
     let principal = Arc::<str>::from(request.principal);
-    let subscription = {
+    let (subscription, reader) = {
         let (principal, filter) = (principal.clone(), filter.clone());
         match tokio::task::spawn_blocking(move || {
             store.subscribe_watch(&project, &principal, &filter, request.valid_until)
@@ -134,12 +151,13 @@ pub(crate) async fn upgrade(
         .max_frame_size(1024)
         .write_buffer_size(0)
         .max_write_buffer_size(8192)
-        .on_upgrade(move |socket| deliver(socket, subscription, principal, filter))
+        .on_upgrade(move |socket| deliver(socket, subscription, reader, principal, filter))
 }
 
 async fn deliver(
     mut socket: WebSocket,
     mut subscription: Subscription,
+    mut reader: WatchReader,
     principal: Arc<str>,
     filter: Arc<WatchFilter>,
 ) {
@@ -158,22 +176,24 @@ async fn deliver(
                 if !filter.matches(&event) {
                     continue;
                 }
-                let (path, principal, filter) =
-                    (subscription.project.path.clone(), principal.clone(), filter.clone());
+                let (principal, filter) = (principal.clone(), filter.clone());
                 let allowed = tokio::task::spawn_blocking(move || {
-                    store::authorized_delivery(&path, &principal, &filter)
+                    let result = reader.authorize(&principal, &filter);
+                    (reader, result)
                 }).await;
-                match allowed {
-                    Ok(Ok(())) => (),
-                    Ok(Err(failure)) if failure.status == StatusCode::FORBIDDEN.as_u16() => break,
-                    Ok(Err(failure)) => {
-                        eprintln!("authorize watch delivery: {}", failure.body);
-                        break;
-                    }
+                let (next_reader, result) = match allowed {
+                    Ok(result) => result,
                     Err(error) => {
                         eprintln!("authorize watch delivery: {error}");
                         break;
                     }
+                };
+                reader = next_reader;
+                if let Err(failure) = result {
+                    if failure.status != StatusCode::FORBIDDEN.as_u16() {
+                        eprintln!("authorize watch delivery: {}", failure.body);
+                    }
+                    break;
                 }
                 let payload = serde_json::to_string(event.as_ref()).expect("serialize watch event");
                 if !matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(payload.into()))).await, Ok(Ok(()))) {
@@ -203,7 +223,7 @@ mod tests {
     fn failed_commit_does_not_publish_watch_events() {
         let hub = WatchHub::default();
         let path = Path::new("watched");
-        let mut watch = hub.subscribe(path.to_owned());
+        let mut watch = hub.subscribe(path);
         let mut connection = Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
@@ -219,12 +239,74 @@ mod tests {
     }
 
     #[test]
+    fn blocked_commit_does_not_delay_another_project() {
+        use std::{
+            sync::{
+                atomic::{AtomicBool, Ordering},
+                mpsc,
+            },
+            thread,
+            time::Instant,
+        };
+
+        static COMMIT_WAITING: AtomicBool = AtomicBool::new(false);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("blocked.sqlite");
+        let hub = WatchHub::default();
+        let mut reader = Connection::open(&path).unwrap();
+        reader
+            .execute("CREATE TABLE nodes (id INTEGER)", [])
+            .unwrap();
+        let read = reader.transaction().unwrap();
+        read.query_row("SELECT count(*) FROM nodes", [], |row| row.get::<_, i64>(0))
+            .unwrap();
+
+        thread::scope(|scope| {
+            let blocked = scope.spawn(|| {
+                let mut writer = Connection::open(&path).unwrap();
+                writer
+                    .busy_handler(Some(|_| {
+                        COMMIT_WAITING.store(true, Ordering::Release);
+                        thread::sleep(Duration::from_millis(1));
+                        true
+                    }))
+                    .unwrap();
+                let tx = writer
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .unwrap();
+                tx.execute("INSERT INTO nodes VALUES (1)", []).unwrap();
+                hub.commit(tx, &path, vec![change(1)]).unwrap();
+            });
+
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !COMMIT_WAITING.load(Ordering::Acquire) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let waiting = COMMIT_WAITING.load(Ordering::Acquire);
+            let (done, result) = mpsc::channel();
+            let hub = &hub;
+            scope.spawn(move || {
+                let mut other = Connection::open_in_memory().unwrap();
+                let tx = other.transaction().unwrap();
+                hub.commit(tx, Path::new("independent"), vec![change(2)])
+                    .unwrap();
+                let _ = done.send(());
+            });
+            let committed = result.recv_timeout(Duration::from_secs(1)).is_ok();
+            read.commit().unwrap();
+            blocked.join().unwrap();
+            assert!(waiting, "first writer did not reach the blocked commit");
+            assert!(committed, "second project could not commit independently");
+        });
+    }
+
+    #[test]
     fn watch_queue_is_bounded_and_separate_for_each_project() {
         let hub = WatchHub::default();
         let path = Path::new("watched");
         let other_path = Path::new("other");
-        let mut watch = hub.subscribe(path.to_owned());
-        let mut other = hub.subscribe(other_path.to_owned());
+        let mut watch = hub.subscribe(path);
+        let mut other = hub.subscribe(other_path);
         let mut connection = Connection::open_in_memory().unwrap();
         let tx = connection.transaction().unwrap();
         hub.commit(tx, path, (0..=BUFFER_CAPACITY).map(change).collect())
@@ -234,6 +316,6 @@ mod tests {
         assert_eq!(other.receiver.try_recv(), Err(TryRecvError::Empty));
         drop(watch);
         drop(other);
-        assert!(hub.0.projects.lock().unwrap().is_empty());
+        assert!(hub.0.lock().unwrap().is_empty());
     }
 }
