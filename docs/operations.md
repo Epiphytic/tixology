@@ -64,7 +64,7 @@ tixology --site dev authority status
 tixology --site dev --project demo ready
 tixology --site dev authority epoch epoch-2 --working-profile dev-epoch-2
 tixology --site dev authority grant grant.json
-tixology --site dev authority revoke OLD_PUBLIC_KEY
+tixology --site dev authority revoke OLD_EPOCH_PUBLIC_KEY --cold
 ```
 
 For direct Terraform maintenance, the wrapper also accepts `./deploy/cloudflare/deploy.sh SITE plan` and `./deploy/cloudflare/deploy.sh SITE apply`. It reads literal assignments and comments from `.env`. Set `STATE_DIR` to an absolute directory outside the repository or use the default `$HOME/.local/state/tixology/cloudflare`. Keep the same state directory across clones or worktrees and maintain a secure backup. Terraform protects each Worker against deletion or replacement, including changes to its account or name.

@@ -476,9 +476,12 @@ pub(crate) fn run(args: SetupArgs, site: Option<String>) -> Result<()> {
         )?;
     }
     let keychain = config.get(&keychain_setting).map(PathBuf::from);
-    if keychain.is_none() {
+    eprintln!(
+        "We recommend password-protecting the keychain or Secret Service collection that holds the cold root. Setup uses its existing protection settings."
+    );
+    if keychain.is_none() && cfg!(target_os = "macos") {
         eprintln!(
-            "The cold root uses your default credential store. On macOS you can use an existing password-protected keychain via --cold-keychain on first setup."
+            "The cold root uses your default keychain. To select a separate keychain, pass --cold-keychain on first setup."
         );
     }
     let cold_setting = site.setting("COLD_ROOT");
