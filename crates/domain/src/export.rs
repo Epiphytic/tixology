@@ -17,6 +17,10 @@ const BATCH_SIZE: usize = 128;
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 enum Export {
+    Import {
+        destination: String,
+        source: String,
+    },
     Forest {
         history_limit: Option<u32>,
     },
@@ -227,13 +231,14 @@ fn decode<T: DeserializeOwned>(row: Value) -> Result<T, Failure> {
 type Nodes = BTreeMap<String, StoredNode>;
 
 fn graph(
+    operation: &Operation<'_>,
     nodes: Nodes,
     edges: BTreeSet<Edge>,
     boundaries: BTreeSet<Boundary>,
 ) -> Result<Value, Failure> {
     let nodes = nodes
         .into_values()
-        .map(|node| node.response())
+        .map(|node| operation.visible_task_node(&node))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({"nodes": nodes, "edges": edges, "boundaries": boundaries}))
 }
@@ -267,7 +272,15 @@ fn partition_facts(
 impl Operation<'_> {
     pub(super) fn export(&self) -> Result<Value, Failure> {
         let input: Export = self.parse()?;
+        if let Export::Import {
+            destination,
+            source,
+        } = &input
+        {
+            return self.export_import(destination, source);
+        }
         let history_limit = match &input {
+            Export::Import { .. } => unreachable!("import graph handled before native export"),
             Export::Forest { history_limit } => *history_limit,
             Export::Subtree { id, history_limit } => {
                 validate_id(id)?;
@@ -300,6 +313,7 @@ impl Operation<'_> {
         }
         let scope = Scope::new(self.read_branches()?);
         match input {
+            Export::Import { .. } => unreachable!("import graph handled before native export"),
             Export::Forest { history_limit } => self.export_forest(&scope, history_limit),
             Export::Subtree { id, history_limit } => {
                 let root = self.load_node(&id)?;
@@ -361,7 +375,7 @@ impl Operation<'_> {
         if let Some(limit) = history_limit {
             self.add_history(&mut nodes, &mut edges, scope, limit)?;
         }
-        graph(nodes, edges, BTreeSet::new())
+        graph(self, nodes, edges, BTreeSet::new())
     }
 
     fn export_subtree(
@@ -376,7 +390,7 @@ impl Operation<'_> {
             let mut nodes = Nodes::from([(root.id.clone(), root)]);
             let mut edges = BTreeSet::new();
             self.add_history(&mut nodes, &mut edges, scope, limit)?;
-            return graph(nodes, edges, BTreeSet::new());
+            return graph(self, nodes, edges, BTreeSet::new());
         }
         let mut nodes = self.nodes_in_branches(&[root.path])?;
         let selected: Vec<_> = nodes.values().collect();
@@ -397,7 +411,7 @@ impl Operation<'_> {
         if let Some(limit) = history_limit {
             self.add_history(&mut nodes, &mut edges, scope, limit)?;
         }
-        graph(nodes, edges, boundaries)
+        graph(self, nodes, edges, boundaries)
     }
 
     fn neighbors<'a>(
@@ -478,7 +492,7 @@ impl Operation<'_> {
         if let Some(limit) = history_limit {
             self.add_history(&mut nodes, &mut edges, scope, limit)?;
         }
-        let mut result = graph(nodes, edges, boundaries)?;
+        let mut result = graph(self, nodes, edges, boundaries)?;
         result["roots"] = json!(roots);
         Ok(result)
     }

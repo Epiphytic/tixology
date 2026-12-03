@@ -1,14 +1,6 @@
 use super::{CHILD, GRANDCHILD, Host, ROOT, Sql};
 use serde_json::{Value, json};
-use tixology_domain::{
-    MIGRATION_V5, WatchEvent, WatchFilter, authorize_watch, drain_watch_events, reap_expired,
-};
-
-fn fixture() -> Host {
-    let host = Host::new();
-    host.conn.execute_batch(MIGRATION_V5).unwrap();
-    host
-}
+use tixology_domain::{WatchEvent, WatchFilter, authorize_watch, drain_watch_events, reap_expired};
 
 #[test]
 fn filters_require_one_canonical_scope_and_match_status() {
@@ -52,7 +44,7 @@ fn filters_require_one_canonical_scope_and_match_status() {
 
 #[test]
 fn authorization_requires_live_read_on_the_entire_subscription() {
-    let host = fixture();
+    let host = Host::new();
     host.conn.execute_batch(&format!(
         "INSERT INTO grants (id, parent_id, issuer, recipient, tree, branch, actions, expires_at, delegable, depth)
          VALUES ('root', NULL, '{ROOT}', '{ROOT}', 'task', '/task/', 7, 20, 1, 1),
@@ -102,7 +94,7 @@ fn authorization_requires_live_read_on_the_entire_subscription() {
 
 #[test]
 fn drain_coalesces_transitions_and_respects_transactions() {
-    let mut host = fixture();
+    let mut host = Host::new();
     let tx = host.conn.transaction().unwrap();
     let db = Sql(&tx, None);
     assert!(
@@ -170,7 +162,7 @@ fn drain_coalesces_transitions_and_respects_transactions() {
 
 #[test]
 fn status_refresh_checks_read_access_and_lease_expiry() {
-    let mut host = fixture();
+    let mut host = Host::new();
     host.invoke(
         super::OP,
         "POST",
@@ -204,7 +196,7 @@ fn status_refresh_checks_read_access_and_lease_expiry() {
 #[test]
 fn claiming_an_expired_lease_emits_claimed_with_or_without_reaping_first() {
     for reap_first in [false, true] {
-        let mut host = fixture();
+        let mut host = Host::new();
         host.invoke(
             super::OP,
             "POST",

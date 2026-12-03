@@ -16,7 +16,7 @@ use axum::{
     response::IntoResponse,
 };
 use tixology::validate_id;
-use tixology_domain::{is_nostr_principal, is_read_only};
+use tixology_domain::{MAX_BODY_BYTES, is_nostr_principal, is_read_only};
 use tixology_identity::JwtConfig;
 
 use store::Store;
@@ -130,7 +130,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     }) {
         return unauthorized.into_response();
     }
-    let body = match to_bytes(body, 64 * 1024).await {
+    let body = match to_bytes(body, MAX_BODY_BYTES).await {
         Ok(body) => body,
         Err(err)
             if err
@@ -203,6 +203,15 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         Ok(Ok(result)) => {
             let (status, body) = match result {
                 Ok(reply) => {
+                    if route.split('?').next() == Some("exports/turtle")
+                        && let Some(turtle) = reply.body["turtle"].as_str()
+                    {
+                        return (
+                            [(axum::http::header::CONTENT_TYPE, "text/turtle")],
+                            turtle.to_owned(),
+                        )
+                            .into_response();
+                    }
                     if let Some(format) = route
                         .split('?')
                         .next()

@@ -14,7 +14,7 @@ use rusqlite::{
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
-    Db, Failure, MIGRATIONS, Reply, Request, WatchFilter, authorize_watch, dispatch,
+    Db, Failure, MIGRATIONS, Reply, Request, WatchFilter, authorize_watch, dispatch_project,
     drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
 };
 
@@ -99,7 +99,11 @@ impl Store {
             TransactionBehavior::Immediate
         };
         let transaction = connection.transaction_with_behavior(behavior)?;
-        request.now = crate::unix_seconds();
+        let now_micros = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as i64;
+        request.now = now_micros / 1_000_000;
         let result = if request.now > request.valid_until
             || jwt_expires_at.is_some_and(|expires| request.now >= expires)
         {
@@ -108,7 +112,7 @@ impl Store {
                 body: serde_json::json!({"error": "authentication event expired"}),
             })
         } else {
-            dispatch(&Sqlite(&transaction), &request)
+            dispatch_project(&Sqlite(&transaction), &request, project, now_micros)
         };
         if result.is_ok() {
             if !read_only {

@@ -1,0 +1,450 @@
+use std::collections::{HashMap, HashSet};
+
+use oxrdf::{BlankNodeRef, NamedOrBlankNodeRef, TermRef, Triple, TripleRef};
+use oxttl::{NTriplesParser, TurtleParser};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    Failure, Operation,
+    authority::{APPEND, READ, WRITE},
+    forest::{not_found, tree},
+};
+
+use super::{Counts, Import, Outcome, conflict, decide};
+
+const MAX_TRIPLES: usize = 2_048;
+const MAX_GRAPH_BYTES: usize = 256 * 1024;
+const MAX_BLANK_NODES: usize = 256;
+const MAX_LOCAL_REFERENCES: usize = 256;
+const MAX_ISOMORPHISM_STEPS: usize = 65_536;
+
+#[derive(Deserialize)]
+struct StoredGraph {
+    document: String,
+    updated_at: Option<i64>,
+}
+
+impl Operation<'_> {
+    pub(super) fn import_rdf(&self, input: Import) -> Result<Value, Failure> {
+        let incoming = parse_graph(&input.content)?;
+        self.check_graph_terms(&incoming, &input.destination)?;
+        let stored = self.load_import_graph(&input.destination, &input.source)?;
+        let same = if let Some(stored) = &stored {
+            let current = read_graph(&stored.document)?;
+            // The old assertions may be retracted, so reauthorize their subjects
+            // and references before comparing records or applying a policy.
+            self.check_graph_terms(&current, &input.destination)?;
+            equivalent(&incoming, &current)?
+        } else {
+            false
+        };
+        let outcome = decide(
+            input.policy,
+            same,
+            stored.is_some(),
+            input.updated_at,
+            stored.as_ref().and_then(|stored| stored.updated_at),
+        )
+        .map_err(|reason| conflict(&input.source, reason))?;
+        // A history binding is an immutable record. Append a new source to
+        // record more assertions; replaying the same graph is still idempotent.
+        if outcome == Outcome::Updated && tree(&input.destination) == "history" {
+            return Err(conflict(&input.source, "history graphs are immutable"));
+        }
+        if outcome != Outcome::Skipped {
+            self.query(
+                "INSERT INTO import_graphs (destination, source, document, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (destination, source) DO UPDATE SET
+                     document = excluded.document, updated_at = excluded.updated_at",
+                &[
+                    json!(input.destination),
+                    json!(input.source),
+                    json!(serialize(incoming.iter())),
+                    json!(input.updated_at),
+                ],
+            )?;
+        }
+        let mut counts = Counts::default();
+        counts.add(outcome);
+        Ok(counts.response())
+    }
+
+    pub(super) fn export_rdf(&self, destination: &str, source: &str) -> Result<Value, Failure> {
+        let stored = self
+            .load_import_graph(destination, source)?
+            .ok_or_else(|| Failure::new(404, "graph not found"))?;
+        let graph = read_graph(&stored.document)?;
+        let mut visible = Vec::new();
+        let mut terms = HashMap::new();
+        for triple in &graph {
+            let mut allowed = true;
+            for (iri, _) in iris(triple.as_ref()) {
+                match self.rdf_reference(iri, &mut terms) {
+                    Ok(_) => {}
+                    Err(error) if error.status == 404 => allowed = false,
+                    Err(error) => return Err(error),
+                }
+            }
+            if allowed {
+                visible.push(triple);
+            }
+        }
+        Ok(json!({"turtle": serialize(visible)}))
+    }
+
+    fn load_import_graph(
+        &self,
+        destination: &str,
+        source: &str,
+    ) -> Result<Option<StoredGraph>, Failure> {
+        self.query(
+            "SELECT document, updated_at FROM import_graphs WHERE destination = ?1 AND source = ?2",
+            &[json!(destination), json!(source)],
+        )?
+        .pop()
+        .map(|stored| serde_json::from_value(stored).map_err(|_| Failure::internal()))
+        .transpose()
+    }
+
+    fn check_graph_terms(&self, graph: &HashSet<Triple>, destination: &str) -> Result<(), Failure> {
+        let mut terms = HashMap::new();
+        let mut subjects = HashSet::new();
+        for triple in graph {
+            for (iri, subject) in iris(triple.as_ref()) {
+                if let Some(path) = self.rdf_reference(iri, &mut terms)?
+                    && subject
+                {
+                    subjects.insert(path.to_owned());
+                }
+            }
+        }
+        for path in subjects {
+            let tree = tree(&path);
+            let action = if tree == "history" { APPEND } else { WRITE };
+            if !path.starts_with(destination) || !self.permitted(tree, &path, action)? {
+                return Err(Failure::forbidden());
+            }
+        }
+        Ok(())
+    }
+
+    fn rdf_reference<'a, 'b>(
+        &self,
+        iri: &'a str,
+        terms: &'b mut HashMap<&'a str, Option<String>>,
+    ) -> Result<Option<&'b str>, Failure> {
+        let Some(key) = iri.strip_prefix("urn:tixology:node:") else {
+            return Ok(None);
+        };
+        let (project, id) = key
+            .split_once(':')
+            .ok_or_else(|| Failure::bad_request("invalid local node IRI"))?;
+        if project != self.project {
+            return Err(Failure::bad_request("foreign project node IRI"));
+        }
+        crate::validate_id(id)?;
+        if !terms.contains_key(id) {
+            if terms.len() == MAX_LOCAL_REFERENCES {
+                return Err(rdf_limit());
+            }
+            let path = match self.load_node(id) {
+                Ok(node) if self.permitted(tree(&node.path), &node.path, READ)? => Some(node.path),
+                Ok(_) => None,
+                Err(error) if error.status == 404 => None,
+                Err(error) => return Err(error),
+            };
+            terms.insert(id, path);
+        }
+        terms[id].as_deref().map(Some).ok_or_else(not_found)
+    }
+}
+
+fn iris(triple: TripleRef<'_>) -> impl Iterator<Item = (&str, bool)> {
+    let subject = match triple.subject {
+        NamedOrBlankNodeRef::NamedNode(iri) => Some((iri.as_str(), true)),
+        NamedOrBlankNodeRef::BlankNode(_) => None,
+    };
+    let object = match triple.object {
+        TermRef::NamedNode(iri) => Some(iri.as_str()),
+        TermRef::Literal(literal) => Some(literal.datatype().as_str()),
+        TermRef::BlankNode(_) => None,
+    };
+    [
+        subject,
+        Some((triple.predicate.as_str(), false)),
+        object.map(|iri| (iri, false)),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+fn rdf_limit() -> Failure {
+    Failure::new(413, "RDF graph exceeds processing limits")
+}
+
+fn parse_graph(content: &str) -> Result<HashSet<Triple>, Failure> {
+    let mut graph = HashSet::new();
+    let mut blank = HashSet::new();
+    let mut bytes = 0;
+    for (count, triple) in TurtleParser::new()
+        .for_slice(content.as_bytes())
+        .enumerate()
+    {
+        if count == MAX_TRIPLES {
+            return Err(rdf_limit());
+        }
+        let triple = triple.map_err(|_| Failure::bad_request("invalid Turtle graph"))?;
+        bytes += triple.to_string().len() + 3;
+        blank.extend(blank_nodes(triple.as_ref()).map(|node| node.as_str().to_owned()));
+        if bytes > MAX_GRAPH_BYTES || blank.len() > MAX_BLANK_NODES {
+            return Err(rdf_limit());
+        }
+        graph.insert(triple);
+    }
+    Ok(graph)
+}
+
+fn read_graph(document: &str) -> Result<HashSet<Triple>, Failure> {
+    NTriplesParser::new()
+        .for_slice(document.as_bytes())
+        .collect::<Result<_, _>>()
+        .map_err(|_| Failure::internal())
+}
+
+fn serialize<'a>(triples: impl IntoIterator<Item = &'a Triple>) -> String {
+    let mut lines: Vec<_> = triples
+        .into_iter()
+        .map(|triple| format!("{triple} .\n"))
+        .collect();
+    lines.sort_unstable();
+    lines.concat()
+}
+
+fn blank_nodes(triple: TripleRef<'_>) -> impl Iterator<Item = BlankNodeRef<'_>> {
+    let subject = match triple.subject {
+        NamedOrBlankNodeRef::BlankNode(node) => Some(node),
+        NamedOrBlankNodeRef::NamedNode(_) => None,
+    };
+    let object = match triple.object {
+        TermRef::BlankNode(node) => Some(node),
+        _ => None,
+    };
+    [subject, object].into_iter().flatten()
+}
+
+fn relabel<'a>(
+    triple: TripleRef<'a>,
+    map: impl Fn(BlankNodeRef<'a>) -> Option<BlankNodeRef<'a>>,
+) -> Option<TripleRef<'a>> {
+    let mut triple = triple;
+    if let NamedOrBlankNodeRef::BlankNode(node) = triple.subject {
+        triple.subject = map(node)?.into();
+    }
+    if let TermRef::BlankNode(node) = triple.object {
+        triple.object = map(node)?.into();
+    }
+    Some(triple)
+}
+
+type Incidence<'a> = HashMap<BlankNodeRef<'a>, Vec<TripleRef<'a>>>;
+type Signature = Vec<String>;
+
+fn incidence(graph: &HashSet<Triple>) -> Incidence<'_> {
+    let mut nodes: Incidence = HashMap::new();
+    for triple in graph {
+        let triple = triple.as_ref();
+        let mut blank_nodes = blank_nodes(triple);
+        if let Some(first) = blank_nodes.next() {
+            nodes.entry(first).or_default().push(triple);
+            if let Some(second) = blank_nodes.next()
+                && first != second
+            {
+                nodes.entry(second).or_default().push(triple);
+            }
+        }
+    }
+    nodes
+}
+
+// Group blank nodes by incident triples, with labels removed and self-loops
+// retained. A matching still has to preserve every triple in the final graph.
+fn signature(node: BlankNodeRef<'_>, triples: &[TripleRef<'_>]) -> Signature {
+    let mut signature: Vec<_> = triples
+        .iter()
+        .map(|triple| {
+            relabel(*triple, |other| {
+                Some(BlankNodeRef::new_unchecked(if other == node {
+                    "self"
+                } else {
+                    "other"
+                }))
+            })
+            .expect("every blank node has a replacement")
+            .to_string()
+        })
+        .collect();
+    signature.sort_unstable();
+    signature
+}
+
+fn equivalent(left: &HashSet<Triple>, right: &HashSet<Triple>) -> Result<bool, Failure> {
+    if left == right {
+        return Ok(true);
+    }
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    let left_nodes = incidence(left);
+    let right_nodes = incidence(right);
+    if left_nodes.len() != right_nodes.len() {
+        return Ok(false);
+    }
+    let right: HashSet<_> = right.iter().map(Triple::as_ref).collect();
+    for triple in left.iter().map(Triple::as_ref) {
+        if blank_nodes(triple).next().is_none() && !right.contains(&triple) {
+            return Ok(false);
+        }
+    }
+
+    let mut buckets: HashMap<Signature, Vec<_>> = HashMap::new();
+    for (node, triples) in right_nodes {
+        buckets
+            .entry(signature(node, &triples))
+            .or_default()
+            .push(node);
+    }
+    for nodes in buckets.values_mut() {
+        nodes.sort_unstable_by_key(|node| node.as_str());
+    }
+    let mut assignments = Vec::new();
+    for (node, triples) in left_nodes {
+        let Some(candidates) = buckets.get(&signature(node, &triples)) else {
+            return Ok(false);
+        };
+        assignments.push(Assignment {
+            node,
+            triples,
+            candidates,
+        });
+    }
+    assignments.sort_unstable_by_key(|assignment| {
+        (
+            assignment.candidates.len(),
+            std::cmp::Reverse(assignment.triples.len()),
+            assignment.node.as_str(),
+        )
+    });
+    Isomorphism {
+        right: &right,
+        mapping: HashMap::new(),
+        occupied: HashSet::new(),
+        budget: MAX_ISOMORPHISM_STEPS,
+    }
+    .search(&connected_order(assignments))
+}
+
+struct Assignment<'a, 'b> {
+    node: BlankNodeRef<'a>,
+    triples: Vec<TripleRef<'a>>,
+    candidates: &'b [BlankNodeRef<'a>],
+}
+
+// Use the most selective node to begin each blank-node component. Walking
+// adjacent nodes makes mapped triples constrain each choice immediately,
+// even when many nodes in a list have identical local signatures.
+fn connected_order<'a, 'b>(assignments: Vec<Assignment<'a, 'b>>) -> Vec<Assignment<'a, 'b>> {
+    let ranks: HashMap<_, _> = assignments
+        .iter()
+        .enumerate()
+        .map(|(rank, assignment)| (assignment.node, rank))
+        .collect();
+    let mut unordered: Vec<_> = assignments.into_iter().map(Some).collect();
+    let mut ordered = Vec::with_capacity(unordered.len());
+    let mut next = Vec::new();
+    for root in 0..unordered.len() {
+        next.push(root);
+        while let Some(rank) = next.pop() {
+            if let Some(assignment) = unordered[rank].take() {
+                let mut adjacent: Vec<_> = assignment
+                    .triples
+                    .iter()
+                    .flat_map(|triple| blank_nodes(*triple))
+                    .map(|node| ranks[&node])
+                    .filter(|&rank| unordered[rank].is_some())
+                    .collect();
+                adjacent.sort_unstable_by(|a, b| b.cmp(a));
+                adjacent.dedup();
+                next.extend(adjacent);
+                ordered.push(assignment);
+            }
+        }
+    }
+    ordered
+}
+
+fn triple_bytes(triple: TripleRef<'_>) -> usize {
+    let subject = match triple.subject {
+        NamedOrBlankNodeRef::NamedNode(node) => node.as_str().len(),
+        NamedOrBlankNodeRef::BlankNode(node) => node.as_str().len(),
+    };
+    let object = match triple.object {
+        TermRef::NamedNode(iri) => iri.as_str().len(),
+        TermRef::BlankNode(node) => node.as_str().len(),
+        TermRef::Literal(literal) => {
+            literal.value().len()
+                + literal.datatype().as_str().len()
+                + literal.language().map_or(0, str::len)
+        }
+    };
+    subject + triple.predicate.as_str().len() + object
+}
+
+struct Isomorphism<'a, 'b> {
+    right: &'b HashSet<TripleRef<'a>>,
+    mapping: HashMap<BlankNodeRef<'a>, BlankNodeRef<'a>>,
+    occupied: HashSet<BlankNodeRef<'a>>,
+    budget: usize,
+}
+
+impl<'a> Isomorphism<'a, '_> {
+    fn charge(&mut self, term_bytes: usize) -> Result<(), Failure> {
+        // Bound hashing of expanded IRIs and long literal values during search.
+        self.budget = self
+            .budget
+            .checked_sub(1 + term_bytes / 128)
+            .ok_or_else(rdf_limit)?;
+        Ok(())
+    }
+
+    fn search(&mut self, remaining: &[Assignment<'a, '_>]) -> Result<bool, Failure> {
+        let Some((assignment, remaining)) = remaining.split_first() else {
+            return Ok(true);
+        };
+        for &candidate in assignment.candidates {
+            self.charge(assignment.node.as_str().len() + candidate.as_str().len())?;
+            if !self.occupied.insert(candidate) {
+                continue;
+            }
+            self.mapping.insert(assignment.node, candidate);
+            let mut consistent = true;
+            for &triple in &assignment.triples {
+                self.charge(blank_nodes(triple).map(|node| node.as_str().len()).sum())?;
+                if let Some(mapped) = relabel(triple, |node| self.mapping.get(&node).copied()) {
+                    self.charge(triple_bytes(mapped))?;
+                    if !self.right.contains(&mapped) {
+                        consistent = false;
+                        break;
+                    }
+                }
+            }
+            if consistent && self.search(remaining)? {
+                return Ok(true);
+            }
+            self.mapping.remove(&assignment.node);
+            self.occupied.remove(&candidate);
+        }
+        Ok(false)
+    }
+}

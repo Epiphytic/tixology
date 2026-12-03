@@ -4,7 +4,8 @@ use rusqlite::{Connection, StatementStatus, params_from_iter, types::ValueRef};
 use serde_json::{Map, Value, json};
 use tixology::MIGRATION_V1;
 use tixology_domain::{
-    Db, MIGRATION_HISTORY, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, Reply, Request, dispatch,
+    Db, MIGRATION_HISTORY, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, MIGRATION_V5,
+    MIGRATION_V6, Reply, Request, dispatch,
 };
 
 const OP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -69,6 +70,8 @@ impl Host {
         let host = Self::version_three();
         host.conn.execute_batch(MIGRATION_HISTORY).unwrap();
         host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
+        host.conn.execute_batch(MIGRATION_V5).unwrap();
+        host.conn.execute_batch(MIGRATION_V6).unwrap();
         host
     }
 
@@ -1544,6 +1547,7 @@ fn project_search_indexes_edits_backfills_and_rebuilds() {
         )
         .unwrap();
     host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
+    host.conn.execute_batch(MIGRATION_V6).unwrap();
     host.bootstrap();
 
     host.invoke(ROOT, "POST", "/nodes", json!({
@@ -2105,4 +2109,235 @@ fn classifies_only_supported_post_query_routes_as_read_only() {
     ] {
         assert!(!is_read_only("POST", route), "{route}");
     }
+}
+
+#[test]
+fn imported_dependency_metadata_and_count_follow_current_read_grants() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"outside", "path":"/task/outside/", "title":"Outside"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        json!({
+            "id":"import-reader", "parent_id":"root-task", "recipient":CHILD,
+            "branch":"/task/imported/", "actions":["read"]
+        }),
+        201,
+    );
+    let issue = json!({
+        "id":"issue", "title":"Imported", "status":"open", "dependency_count":1,
+        "dependencies":[{"depends_on_id":"outside", "type":"blocks", "metadata":{"secret":"value"}}]
+    });
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        json!({
+            "destination":"/task/imported/", "source":"beads", "format":"beads",
+            "content":issue.to_string()
+        }),
+        200,
+    );
+    let id: String = host
+        .conn
+        .query_row(
+            "SELECT task_id FROM import_tasks WHERE external_id = 'issue'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let route = format!("/nodes/{id}");
+    let full = host.invoke(ROOT, "GET", &route, Value::Null, 200);
+    assert_eq!(full["document"], issue);
+
+    let filtered = host.invoke(CHILD, "GET", &route, Value::Null, 200);
+    assert_eq!(filtered["document"]["dependencies"], json!([]));
+    assert_eq!(filtered["document"]["dependency_count"], 0);
+    assert!(!filtered.to_string().contains("secret"));
+}
+
+#[test]
+fn native_completion_survives_source_revisions_and_rejects_reopen() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let envelope = |issue: Value, policy| {
+        json!({
+            "destination":"/task/imported/", "source":"beads", "format":"beads",
+            "content":issue.to_string(), "policy":policy
+        })
+    };
+    let mut issue = json!({
+        "id":"issue", "title":"Imported", "status":"open",
+        "updated_at":"1970-01-01T00:00:01Z"
+    });
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(issue.clone(), "conflict_on_change"),
+        200,
+    );
+    let lease = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    let id = lease["task"]["id"].as_str().unwrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        &format!("/tasks/{id}/complete"),
+        json!({"token":lease["token"]}),
+        200,
+    );
+    let skip = host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(issue.clone(), "last_updated"),
+        200,
+    );
+    assert_eq!(skip["skipped"], 1);
+
+    issue["status"] = "closed".into();
+    issue["closed_at"] = "1970-01-01T00:00:11Z".into();
+    issue["updated_at"] = "1970-01-01T00:00:12Z".into();
+    issue["description"] = "Imported after native completion".into();
+    let new_issue = json!({"id":"new", "title":"New", "status":"open"});
+    let batch = json!([issue.clone(), new_issue]);
+    let update = host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(batch.clone(), "last_updated"),
+        200,
+    );
+    assert_eq!(update, json!({"created":1,"updated":1,"skipped":0}));
+    let replay = host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(batch, "conflict_on_change"),
+        200,
+    );
+    assert_eq!(replay, json!({"created":0,"updated":0,"skipped":2}));
+
+    issue["closed_at"] = "1970-01-01T01:00:11+01:00".into();
+    let equivalent = host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(json!([issue.clone(), new_issue]), "conflict_on_change"),
+        200,
+    );
+    assert_eq!(equivalent["skipped"], 2);
+    let node = host.invoke(ROOT, "GET", &format!("/nodes/{id}"), Value::Null, 200);
+    assert_eq!(node["document"]["closed_at"], "1970-01-01T00:00:11Z");
+    let completed_at: i64 = host
+        .conn
+        .query_row(
+            "SELECT completed_at FROM task_state WHERE task_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(completed_at, 10);
+
+    issue["status"] = "open".into();
+    issue.as_object_mut().unwrap().remove("closed_at");
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(issue, "trust_import"),
+        409,
+    );
+    let status = host.invoke(
+        ROOT,
+        "GET",
+        &format!("/tasks/{id}/status"),
+        Value::Null,
+        200,
+    );
+    assert_eq!(status["status"], "completed");
+}
+
+#[test]
+fn native_title_is_the_authoritative_import_projection() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let mut issue = json!({
+        "id":"issue", "title":"Original", "status":"open",
+        "updated_at":"1970-01-01T00:00:01Z"
+    });
+    let envelope = |issue: &Value| {
+        json!({
+            "destination":"/task/imported/", "source":"beads", "format":"beads",
+            "content":issue.to_string()
+        })
+    };
+    host.invoke(ROOT, "POST", "/imports", envelope(&issue), 200);
+    let id: String = host
+        .conn
+        .query_row("SELECT task_id FROM import_tasks", [], |row| row.get(0))
+        .unwrap();
+    let route = format!("/nodes/{id}");
+    let updated = host.invoke(
+        ROOT,
+        "PATCH",
+        &route,
+        json!({"expected_version":1,"title":"Native edit"}),
+        200,
+    );
+    assert_eq!(updated["document"]["title"], "Original");
+    issue["title"] = "Native edit".into();
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/imports", envelope(&issue), 200)["skipped"],
+        1
+    );
+}
+
+#[test]
+fn updating_source_revision_metadata_locally_does_not_advance_the_import_clock() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let mut issue = json!({
+        "id":"issue", "title":"Original", "status":"open",
+        "updated_at":"1970-01-01T00:00:01Z"
+    });
+    let envelope = |issue: &Value| {
+        json!({
+            "destination":"/task/imported/", "source":"beads", "format":"beads",
+            "content":issue.to_string(), "policy":"last_updated"
+        })
+    };
+    host.invoke(ROOT, "POST", "/imports", envelope(&issue), 200);
+    let id: String = host
+        .conn
+        .query_row("SELECT task_id FROM import_tasks", [], |row| row.get(0))
+        .unwrap();
+    let route = format!("/nodes/{id}");
+    issue["updated_at"] = "1970-01-01T00:00:02Z".into();
+    host.invoke(
+        ROOT,
+        "PATCH",
+        &route,
+        json!({"expected_version":1,"document":issue}),
+        200,
+    );
+    issue["title"] = "Fresh source".into();
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/imports", envelope(&issue), 200)["updated"],
+        1
+    );
 }

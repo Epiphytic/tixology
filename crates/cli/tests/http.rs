@@ -908,3 +908,15 @@ fn jwt_errors_are_local_and_do_not_print_credentials() {
         .unwrap();
     assert_input_error(output, "HTTPS");
 }
+
+#[test]
+fn import_signs_source_text_and_destination() {
+    let output = exchange(
+        &["import", "turtle", "/spec/docs/", "handbook", "-"],
+        b"<urn:s> <urn:p> <urn:o> .",
+        "POST /projects/sample/imports HTTP/1.1",
+        br#"{"content":"<urn:s> <urn:p> <urn:o> .","destination":"/spec/docs/","format":"turtle","source":"handbook"}"#,
+        OK,
+    );
+    assert!(output.status.success());
+}

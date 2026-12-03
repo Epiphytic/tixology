@@ -185,7 +185,7 @@ impl Operation<'_> {
         status: &str,
     ) -> Result<Value, Failure> {
         let response = if self.permitted("task", &node.path, READ)? {
-            node.response()?
+            self.visible_task_node(node)?
         } else {
             json!({"id": id})
         };
@@ -261,7 +261,11 @@ impl Operation<'_> {
                 let assignee = row["assignee"].clone();
                 let node: StoredNode =
                     serde_json::from_value(row).map_err(|_| Failure::internal())?;
-                Ok(with_state(node.response()?, assignee, "ready"))
+                Ok(with_state(
+                    self.visible_task_node(&node)?,
+                    assignee,
+                    "ready",
+                ))
             })
             .collect::<Result<Vec<_>, Failure>>()?;
         Ok(json!(tasks))
@@ -379,6 +383,7 @@ impl Operation<'_> {
             &[json!(id), json!(self.req.now)],
         )?;
         self.query("UPDATE nodes SET task_open = 0 WHERE id = ?1", &[json!(id)])?;
+        self.record_local_import_revision(id, true)?;
         self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
         self.task_response(id, &node, &self.task_state(id)?, "completed")
     }
@@ -633,7 +638,9 @@ mod tests {
             operator: "operator".into(),
         };
         db.steps.set(0);
-        let tasks = Operation { db, req: &req }.ready_queue("", 1).unwrap();
+        let tasks = Operation::new(db, &req, "", req.now.saturating_mul(1_000_000))
+            .ready_queue("", 1)
+            .unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0]["id"], "target");
         let steps = db.steps.get();

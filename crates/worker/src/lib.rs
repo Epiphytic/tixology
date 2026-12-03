@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MIGRATIONS, WatchEvent, WatchFilter, authorize_watch, dispatch,
-    drain_watch_events, is_nostr_principal, is_read_only, next_deadline, parse_root_recipient,
-    reap_expired,
+    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, WatchEvent, WatchFilter, authorize_watch,
+    dispatch_project, drain_watch_events, is_nostr_principal, is_read_only, next_deadline,
+    parse_root_recipient, reap_expired,
 };
 use tixology_identity::{JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
@@ -103,7 +103,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             let Ok(chunk) = chunk else {
                 return error_response("invalid request body", 400);
             };
-            if chunk.len() > 64 * 1024 - body.len() {
+            if chunk.len() > MAX_BODY_BYTES - body.len() {
                 return error_response("request body too large", 413);
             }
             body.extend(chunk);
@@ -325,7 +325,8 @@ impl DurableObject for Project {
         let transaction = self
             .storage
             .transaction(move |_| async move {
-                input.now = unix_seconds();
+                let now_millis = js_sys::Date::now() as i64;
+                input.now = now_millis / 1_000;
                 if input.now > input.valid_until
                     || jwt_expires_at.is_some_and(|expires| input.now >= expires)
                 {
@@ -334,7 +335,7 @@ impl DurableObject for Project {
                     return Ok(());
                 }
                 let db = Sqlite(&sql);
-                let reply = match dispatch(&db, &input) {
+                let reply = match dispatch_project(&db, &input, &project, now_millis * 1_000) {
                     Ok(reply) => reply,
                     Err(failure) => {
                         outcome.replace(Some(Err(failure)));
@@ -347,8 +348,12 @@ impl DurableObject for Project {
                     .next()
                     .and_then(|r| r.strip_prefix("/exports/"));
                 let response = if let Some(format) = export {
-                    let (mime, data) = tixology_ontology::render(format, &project, &reply.body)
-                        .map_err(|failure| Error::from(failure.to_string()))?;
+                    let (mime, data) =
+                        match (format, reply.body.get("turtle").and_then(Value::as_str)) {
+                            ("turtle", Some(graph)) => ("text/turtle".to_owned(), graph.to_owned()),
+                            _ => tixology_ontology::render(format, &project, &reply.body)
+                                .map_err(|failure| Error::from(failure.to_string()))?,
+                        };
                     let mut response = Response::ok(data)?;
                     response.headers_mut().set("Content-Type", &mime)?;
                     response

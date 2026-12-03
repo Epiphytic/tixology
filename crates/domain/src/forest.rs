@@ -112,7 +112,7 @@ impl Operation<'_> {
         if !self.permitted(tree(&node.path), &node.path, READ)? {
             return Err(not_found());
         }
-        node.response()
+        self.visible_task_node(&node)
     }
 
     pub(super) fn create_node(&self) -> Result<Value, Failure> {
@@ -164,6 +164,10 @@ impl Operation<'_> {
         }
         let attribution =
             self.check_attribution(input.task_id.as_deref(), input.lease_token.as_deref())?;
+        let title_changed = input
+            .title
+            .as_ref()
+            .is_some_and(|title| title != &current.title);
         let node = Node {
             id: current.id,
             path: current.path,
@@ -171,9 +175,13 @@ impl Operation<'_> {
         };
         validated(&node)?;
 
-        let document = input
-            .document
-            .map_or(current.document, |document| document.to_string());
+        let document = match input.document {
+            Some(mut document) => {
+                self.strip_task_dependency_fields(id, &node.path, &mut document)?;
+                document.to_string()
+            }
+            None => current.document.clone(),
+        };
         let rows = self.query(
             "UPDATE nodes SET title = ?2, document = ?3, version = version + 1
              WHERE id = ?1 AND version = ?4 AND version < 9007199254740991
@@ -191,8 +199,11 @@ impl Operation<'_> {
             .ok_or_else(|| Failure::new(409, "node version conflict"))?;
         let stored: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
         self.record_attribution(attribution, &stored.id, stored.version)?;
+        if tree(&stored.path) == "task" {
+            self.record_local_document_revision(id, title_changed, &current.document, &document)?;
+        }
         if self.permitted(tree(&stored.path), &stored.path, READ)? {
-            stored.response()
+            self.visible_task_node(&stored)
         } else {
             Ok(json!({"id": stored.id, "version": stored.version}))
         }
@@ -234,7 +245,9 @@ impl Operation<'_> {
         let kind = input.kind.name();
         let inserted = self.query(
             "INSERT INTO edges (from_id, to_id, kind) VALUES (?1, ?2, ?3)
-             ON CONFLICT DO NOTHING RETURNING from_id, to_id, kind",
+             ON CONFLICT(from_id, to_id, kind) DO UPDATE SET native = 1
+             WHERE edges.native = 0
+             RETURNING from_id, to_id, kind",
             &[json!(from.id), json!(to.id), json!(kind)],
         )?;
         inserted
@@ -278,7 +291,7 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn require_mutation(&self, path: &str) -> Result<(), Failure> {
+    pub(super) fn require_mutation(&self, path: &str) -> Result<(), Failure> {
         let tree = tree(path);
         if self.permitted(tree, path, mutation_action(tree))? {
             return Ok(());

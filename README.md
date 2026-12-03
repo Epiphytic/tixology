@@ -42,3 +42,30 @@ SELECT DISTINCT ?decision ?pr WHERE {
 }
 ORDER BY ?pr ?decision
 ```
+
+### Import Turtle and Beads files
+
+Configure the CLI origin, project and signing credentials as above. Choose a stable source name for each collection and reuse it when uploading revisions to the same destination.
+
+```sh
+tixology import turtle /spec/repository/ specification docs/ontology/specification.ttl
+tixology import beads /task/release/ tracker .beads/issues.jsonl
+tixology import beads /task/release/ tracker .beads/issues.jsonl --sync
+tixology import turtle /spec/repository/ specification new.ttl --policy trust_import
+echo '{"mode":"import","destination":"/spec/repository/","source":"specification"}' | tixology export turtle -
+```
+
+Beads accepts an issue, an array of issues, or one issue per line. Use `-` as the filename for standard input. Omitted issues stay in place. For included issues, omitting `dependencies` preserves source-managed dependencies and `[]` clears them. A committed batch returns counts named `created`, `updated`, and `skipped`.
+
+| CLI policy | Behavior when content differs |
+| --- | --- |
+| `conflict_on_change` | Reject the batch. This is the ordinary import default. |
+| `trust_import` | Apply the incoming record. |
+| `trust_tixology` | Keep the existing record. Create missing records. |
+| `last_updated` | Keep the later record. Reject differing content if a clock is missing or tied. This is the Beads `--sync` default. |
+
+An explicit `--policy` overrides the sync default. Beads supplies its own `updated_at`. For Turtle, supply the graph revision with `--updated-at 2026-12-03T12:00:00Z` to participate in clock comparisons. Each request signs a JSON envelope containing the destination, source name, format and UTF-8 source text. The 64 KiB request limit includes JSON escaping. Give each Turtle file its own source name to replace and export its assertions independently.
+
+Imported owner and path fields remain source data. Tixology derives native task IDs and paths from the project, destination, source and issue ID. Only Beads `blocks` relationships affect scheduling. A `closed` issue requires `closed_at`. Other source statuses remain in the document and map to an open native task. An active lease prevents content changes. Under `/history/`, append a new revision as a new Turtle source. An existing history source accepts identical replays and policy skips.
+
+When Tixology has already completed an imported task, a later closed Beads record can update its fields and preserve its own `closed_at` in the source document. The native completion time remains the time recorded by Tixology. An import that would reopen that native completion returns a conflict.

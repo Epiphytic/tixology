@@ -759,3 +759,124 @@ fn idle_jwt_watch_closes_when_its_credential_expires() {
         "watch closed before its token expired"
     );
 }
+
+#[test]
+fn signed_rdf_import_survives_restart_and_exports_as_turtle() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
+    let route = "/projects/alpha/imports";
+    let import = json!({
+        "destination": "/spec/imports/",
+        "source": "fixture",
+        "format": "turtle",
+        "content": "<urn:fixture:s> <urn:fixture:p> <urn:fixture:o> ."
+    });
+    let body = import.to_string();
+    let signed = server.sign("POST", route, &body);
+    let headers = format!("Authorization: {signed}\r\n");
+    let mut modified = import;
+    modified["content"] = json!("<urn:changed:s> <urn:fixture:p> <urn:fixture:o> .");
+    assert_eq!(
+        server
+            .send("POST", route, &modified.to_string(), &headers)
+            .0,
+        401
+    );
+    let (status, reply) = server.send("POST", route, &body, &headers);
+    assert_eq!(status, 200, "{reply}");
+    drop(server);
+
+    let server = Server::start(dir.path());
+    let (status, reply) = server.request(
+        "POST",
+        "/projects/alpha/exports/turtle",
+        &json!({
+            "mode": "import",
+            "destination": "/spec/imports/",
+            "source": "fixture"
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{reply}");
+    assert!(
+        reply.contains("<urn:fixture:s> <urn:fixture:p> <urn:fixture:o> ."),
+        "{reply}"
+    );
+}
+
+#[test]
+fn imported_beads_fixture_materializes_closed_dependency_chain_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
+    let body = json!({
+        "destination": "/task/imports/",
+        "source": "beads-fixture",
+        "format": "beads",
+        "content": include_str!("../../../qa/fixtures/initial-issues.jsonl")
+    })
+    .to_string();
+    for expected in [
+        json!({"created": 7, "updated": 0, "skipped": 0}),
+        json!({"created": 0, "updated": 0, "skipped": 7}),
+    ] {
+        let (status, reply) = server.request("POST", "/projects/alpha/imports", &body);
+        assert_eq!(status, 200, "{reply}");
+        assert_eq!(serde_json::from_str::<Value>(&reply).unwrap(), expected);
+    }
+    let (status, reply) = server.request("GET", "/projects/alpha/tasks/ready", "");
+    assert_eq!((status, reply.as_str()), (200, "[]"));
+
+    let db = Connection::open(database_files(dir.path()).pop().unwrap()).unwrap();
+    let edges: i64 = db
+        .query_row(
+            "SELECT count(*) FROM edges WHERE kind = 'depends_on'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(edges, 6);
+    let completed: Vec<String> = db
+        .prepare(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', completed_at, 'unixepoch')
+         FROM task_state ORDER BY completed_at",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut original: Vec<String> = include_str!("../../../qa/fixtures/initial-issues.jsonl")
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["closed_at"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    original.sort();
+    assert_eq!(completed, original);
+}
+
+#[test]
+fn beads_import_rejects_ambiguous_json_identifiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
+    for content in [
+        "  \n\t",
+        r#"{"id":"first","id":"second","title":"Ambiguous","status":"open"}"#,
+        r#"{"id":"first","title":"Ambiguous","status":"open","dependencies":[{"depends_on_id":"missing","depends_on_id":"other","type":"blocks"}]}"#,
+    ] {
+        let body = json!({
+            "destination": "/task/imports/",
+            "source": "ambiguous",
+            "format": "beads",
+            "content": content
+        });
+        let (status, reply) = server.request("POST", "/projects/alpha/imports", &body.to_string());
+        assert_eq!(status, 400, "{reply}");
+    }
+}
