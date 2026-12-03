@@ -1,0 +1,240 @@
+use base64::{
+    Engine, alphabet,
+    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
+};
+use k256::schnorr::{Signature, VerifyingKey};
+#[cfg(not(target_arch = "wasm32"))]
+use k256::{elliptic_curve::zeroize::Zeroizing, schnorr::SigningKey};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fmt;
+
+const KIND: u32 = 27_235;
+const CLOCK_WINDOW: i64 = 60;
+const MAX_HEADER_BYTES: usize = 8_192;
+const MAX_TAGS: usize = 32;
+const MAX_NONCE_BYTES: usize = 128;
+const NOSTR_BASE64: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Verified {
+    pub principal: String,
+    pub event_id: String,
+    /// The last Unix second at which the event can be accepted.
+    pub valid_until: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Header,
+    Event,
+    Timestamp,
+    Request,
+    Signature,
+    SecretKey,
+    Randomness,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Header => "invalid NIP-98 authorization header",
+            Self::Event => "invalid NIP-98 event",
+            Self::Timestamp => "invalid NIP-98 timestamp",
+            Self::Request => "NIP-98 event does not authorize this request",
+            Self::Signature => "invalid NIP-98 signature",
+            Self::SecretKey => "invalid Nostr secret key",
+            Self::Randomness => "could not generate signing randomness",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[derive(Serialize, Deserialize)]
+struct Event {
+    id: String,
+    pubkey: String,
+    created_at: i64,
+    kind: u32,
+    tags: Vec<Vec<String>>,
+    content: String,
+    sig: String,
+}
+
+impl Event {
+    fn digest(&self) -> Result<[u8; 32], Error> {
+        let canonical = serde_json::to_vec(&(
+            0,
+            &self.pubkey,
+            self.created_at,
+            self.kind,
+            &self.tags,
+            &self.content,
+        ))
+        .map_err(|_| Error::Event)?;
+        Ok(Sha256::digest(canonical).into())
+    }
+
+    fn tag(&self, name: &str) -> Result<Option<&str>, Error> {
+        let mut tags = self
+            .tags
+            .iter()
+            .filter(|tag| tag.first().is_some_and(|key| key == name));
+        match tags.next().map(Vec::as_slice) {
+            None => Ok(None),
+            Some([_, value]) if tags.next().is_none() => Ok(Some(value)),
+            _ => Err(Error::Event),
+        }
+    }
+}
+
+fn event_expiry(created_at: i64) -> Result<i64, Error> {
+    if created_at < 0 {
+        return Err(Error::Timestamp);
+    }
+    created_at.checked_add(CLOCK_WINDOW).ok_or(Error::Timestamp)
+}
+
+fn event_hex<const N: usize>(hex: &str) -> Result<[u8; N], Error> {
+    let mut bytes = [0; N];
+    if !hex
+        .bytes()
+        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(Error::Event);
+    }
+    hex::decode_to_slice(hex, &mut bytes).map_err(|_| Error::Event)?;
+    Ok(bytes)
+}
+
+/// Verify a NIP-98 header against the exact absolute URL, method, and body.
+/// Pass the original path and query with the externally visible scheme and authority
+/// from the request or a trusted public-origin configuration.
+/// Callers enforce mutation replay protection using the returned ID and expiry.
+pub fn verify(
+    header: &str,
+    url: &str,
+    method: &str,
+    body: &[u8],
+    now: i64,
+) -> Result<Verified, Error> {
+    if header.len() > MAX_HEADER_BYTES {
+        return Err(Error::Header);
+    }
+    let (scheme, encoded) = header.split_once(' ').ok_or(Error::Header)?;
+    if !scheme.eq_ignore_ascii_case("Nostr") {
+        return Err(Error::Header);
+    }
+    let decoded = NOSTR_BASE64
+        .decode(encoded.trim_start_matches(' '))
+        .map_err(|_| Error::Header)?;
+    let event: Event = serde_json::from_slice(&decoded).map_err(|_| Error::Event)?;
+    if event.kind != KIND || !event.content.is_empty() || event.tags.len() > MAX_TAGS {
+        return Err(Error::Event);
+    }
+    let valid_until = event_expiry(event.created_at)?;
+    if now < 0 || event.created_at.abs_diff(now) > CLOCK_WINDOW as u64 {
+        return Err(Error::Timestamp);
+    }
+    if event.tag("u")? != Some(url) || event.tag("method")? != Some(method) {
+        return Err(Error::Request);
+    }
+    match event.tag("payload")? {
+        Some(payload) if payload == hex::encode(Sha256::digest(body)) => {}
+        None if body.is_empty() => {}
+        _ => return Err(Error::Request),
+    }
+    if event.tag("nonce")?.is_some_and(|nonce| !valid_nonce(nonce)) {
+        return Err(Error::Event);
+    }
+    let digest = event.digest()?;
+    if event_hex::<32>(&event.id)? != digest {
+        return Err(Error::Event);
+    }
+    let key =
+        VerifyingKey::from_bytes(&event_hex::<32>(&event.pubkey)?).map_err(|_| Error::Signature)?;
+    let signature = Signature::try_from(event_hex::<64>(&event.sig)?.as_slice())
+        .map_err(|_| Error::Signature)?;
+    // NIP-01 signs the serialized event's SHA-256 digest directly.
+    key.verify_raw(&digest, &signature)
+        .map_err(|_| Error::Signature)?;
+
+    Ok(Verified {
+        principal: event.pubkey,
+        event_id: event.id,
+        valid_until,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn signing_key(secret_hex: &str) -> Result<SigningKey, Error> {
+    let mut bytes = Zeroizing::new([0; 32]);
+    hex::decode_to_slice(secret_hex, bytes.as_mut()).map_err(|_| Error::SecretKey)?;
+    SigningKey::from_bytes(bytes.as_ref()).map_err(|_| Error::SecretKey)
+}
+
+/// Derive the lowercase Nostr public key represented by a 32-byte hex secret.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn public_key(secret_hex: &str) -> Result<String, Error> {
+    Ok(hex::encode(
+        signing_key(secret_hex)?.verifying_key().to_bytes(),
+    ))
+}
+
+fn valid_nonce(nonce: &str) -> bool {
+    !nonce.is_empty() && nonce.len() <= MAX_NONCE_BYTES
+}
+
+/// Sign a request using its exact absolute public URL, including any query.
+/// Supply a fresh nonce for every attempt, including retries.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign(
+    secret_hex: &str,
+    url: &str,
+    method: &str,
+    body: &[u8],
+    now: i64,
+    nonce: &str,
+) -> Result<String, Error> {
+    event_expiry(now)?;
+    if url.len() > MAX_HEADER_BYTES || method.len() > MAX_HEADER_BYTES || !valid_nonce(nonce) {
+        return Err(Error::Request);
+    }
+    let key = signing_key(secret_hex)?;
+    let mut tags = vec![
+        vec!["u".into(), url.into()],
+        vec!["method".into(), method.into()],
+        vec!["nonce".into(), nonce.into()],
+    ];
+    if !body.is_empty() {
+        tags.push(vec!["payload".into(), hex::encode(Sha256::digest(body))]);
+    }
+    let mut event = Event {
+        id: String::new(),
+        pubkey: hex::encode(key.verifying_key().to_bytes()),
+        created_at: now,
+        kind: KIND,
+        tags,
+        content: String::new(),
+        sig: String::new(),
+    };
+    let digest = event.digest()?;
+    event.id = hex::encode(digest);
+    let mut auxiliary = Zeroizing::new([0; 32]);
+    getrandom::fill(auxiliary.as_mut()).map_err(|_| Error::Randomness)?;
+    event.sig = hex::encode(
+        key.sign_raw(&digest, &auxiliary)
+            .map_err(|_| Error::Signature)?
+            .to_bytes(),
+    );
+    let encoded = NOSTR_BASE64.encode(serde_json::to_vec(&event).map_err(|_| Error::Event)?);
+    let header = format!("Nostr {encoded}");
+    if header.len() > MAX_HEADER_BYTES {
+        return Err(Error::Header);
+    }
+    Ok(header)
+}

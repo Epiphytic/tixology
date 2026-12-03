@@ -1,23 +1,48 @@
 # Native SQLite server
 
-From the repository root, run:
+Build the server and signer from the repository root.
 
 ```sh
-cargo run --locked --manifest-path crates/native/Cargo.toml -- --db-dir ./tixology-data --port 8787
+cargo build --locked --release --manifest-path crates/native/Cargo.toml
+cargo build --locked --release --manifest-path crates/identity/Cargo.toml
 ```
 
-Both flags are optional and their values above are the defaults. Use `--port 0` to ask the OS for a free port. The server writes its listening address to stdout on startup. It binds to IPv4 loopback and the phase 1 endpoints are unauthenticated.
+Set `TIXOLOGY_SECRET_KEY` in your signing shell to a disposable 32-byte hex secret for this example. The server takes the corresponding public key as `TIXOLOGY_OPERATOR`.
 
 ```sh
-curl -i -X POST http://127.0.0.1:8787/projects/demo/nodes \
-  -H 'Content-Type: application/json' \
-  -d '{"id":"n1","path":"/task/parser/","title":"Café parser"}'
-curl -i http://127.0.0.1:8787/projects/demo/nodes/n1
+signer=crates/identity/target/release/tixology-sign
+export TIXOLOGY_OPERATOR="$("$signer" pubkey)"
+env -u TIXOLOGY_SECRET_KEY crates/native/target/release/tixology-native \
+  --db-dir ./tixology-data --port 8787
 ```
 
-A successful POST returns 201 and a successful GET returns 200, both with the node JSON. Invalid input returns 400, a missing node returns 404, and a duplicate ID or path returns 409.
+Both flags are optional and their values above are the defaults. Use `--port 0` for an ephemeral port. The server prints its IPv4 loopback address on startup. It uses that address as the signing origin by default. Set `TIXOLOGY_ORIGIN` to the public HTTP(S) origin without a trailing slash when using a proxy.
 
-Each project uses one SQLite file named for the lowercase SHA-256 digest of its case-sensitive project ID. The server applies the shared v1 schema and records `user_version` in the same transaction on first access to a new database. Reuse the database directory when restarting the server.
+In another signing shell with the same `TIXOLOGY_SECRET_KEY`, bootstrap the project and sign a write and a read.
+
+```sh
+signer=crates/identity/target/release/tixology-sign
+operator=$("$signer" pubkey)
+origin=http://127.0.0.1:8787
+
+url="$origin/projects/demo/bootstrap"
+body="{\"recipient\":\"$operator\"}"
+auth=$(printf %s "$body" | "$signer" sign POST "$url")
+curl -i -H "Authorization: $auth" -H 'Content-Type: application/json' \
+  --data-binary "$body" "$url"
+
+url="$origin/projects/demo/nodes"
+body='{"id":"n1","path":"/task/parser/","title":"Café parser"}'
+auth=$(printf %s "$body" | "$signer" sign POST "$url")
+curl -i -H "Authorization: $auth" -H 'Content-Type: application/json' \
+  --data-binary "$body" "$url"
+
+url="$origin/projects/demo/nodes/n1"
+auth=$("$signer" sign GET "$url" </dev/null)
+curl -i -H "Authorization: $auth" "$url"
+```
+
+Each project uses a SQLite file named for the lowercase SHA-256 digest of its case-sensitive project ID. The server applies schema migrations and updates SQLite's `user_version` in one transaction. Reuse the database directory when restarting the server.
 
 ## Verification
 
@@ -34,9 +59,9 @@ cargo build --locked --release --manifest-path crates/native/Cargo.toml
 python3 crates/native/scripts/baseline.py
 ```
 
-The script starts the release build with a temporary database directory, reads idle RSS with `ps` before the first request, and measures startup through publication of the listening address. It times the first POST including SQLite migration, then reports 100 sequential POST/GET pairs over a warm loopback HTTP connection.
+The script starts the release build with a temporary database directory, reads idle RSS with `ps` before the first request, and measures startup through publication of the listening address. It times bootstrap including SQLite migration and the first node write, then reports 100 sequential signed POST/GET pairs over a warm loopback HTTP connection. Client-side signing time is excluded.
 
-On macOS 26.6 arm64 (Apple M5 Max, Rust 1.96.1, bundled SQLite 3.53.2), two runs measured:
+For the phase 1 baseline, on macOS 26.6 arm64 (Apple M5 Max, Rust 1.96.1, bundled SQLite 3.53.2), two runs measured:
 
 | Measurement | Run 1 | Run 2 |
 | --- | ---: | ---: |

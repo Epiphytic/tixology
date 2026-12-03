@@ -8,31 +8,39 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent / "native" / "scripts"))
+from signing import OPERATOR, authorize, build_signer
+
 WRANGLER = ["npx", "--yes", "wrangler@4.170.0"]
 NODE = {"id": "worker-1", "path": "/spec/formats/", "title": "Café CSV"}
 
 
-def request(port, method, path, node=None):
+def request(port, method, path, node=None, signer=None):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        body = json.dumps(node) if node is not None else None
-        connection.request(method, path, body, {"Content-Type": "application/json"})
+        body = json.dumps(node).encode() if node is not None else None
+        headers = {"Content-Type": "application/json"}
+        if signer:
+            headers["Authorization"] = authorize(signer, f"http://127.0.0.1:{port}", method, path, body)
+        connection.request(method, path, body, headers)
         response = connection.getresponse()
         return response.status, response.read()
     finally:
         connection.close()
 
 
-def check(port, method, path, status, node=None, response_node=None):
-    actual, body = request(port, method, path, node)
+def check(port, method, path, status, node=None, response_node=None, signer=None):
+    actual, body = request(port, method, path, node, signer)
     assert actual == status, f"{method} {path}: expected {status}, got {actual}: {body!r}"
     if response_node is not None:
-        assert json.loads(body) == response_node, f"{method} {path}: {body!r}"
+        value = json.loads(body)
+        assert all(value[key] == item for key, item in response_node.items()), f"{method} {path}: {body!r}"
     return body
 
 
@@ -49,7 +57,11 @@ def running(config, state, enabled):
             "--config", config,
         ]
         if enabled:
-            command += ["--var", "TIXOLOGY_LOCAL_SPIKE:1"]
+            command += [
+                "--var", "TIXOLOGY_LOCAL_SPIKE:1",
+                "--var", f"TIXOLOGY_ORIGIN:http://127.0.0.1:{port}",
+                "--var", f"TIXOLOGY_OPERATOR:{OPERATOR}",
+            ]
         runtime = subprocess.Popen(
             command,
             cwd=ROOT,
@@ -82,6 +94,7 @@ def running(config, state, enabled):
 
 
 def main():
+    signer = build_signer()
     subprocess.run(
         [
             "worker-build", "--release", "--out-dir", "build/test",
@@ -103,18 +116,25 @@ def main():
         test_config.write(config)
         test_config.flush()
         with running(test_config.name, state, enabled=False) as port:
-            check(port, "POST", "/projects/demo/nodes", 404, NODE)
+            check(port, "POST", "/projects/demo/bootstrap", 401, {"recipient": OPERATOR}, signer=signer)
         with running(test_config.name, state, enabled=True) as port:
-            check(port, "POST", "/projects/demo/nodes", 201, NODE, NODE)
-            check(port, "POST", "/projects/demo/nodes", 409, NODE)
-            check(port, "POST", "/projects/demo/nodes", 409, {**NODE, "id": "duplicate-path"})
-            check(port, "POST", "/projects/demo/nodes", 400, {**NODE, "path": "/invalid/"})
-            check(port, "GET", "/projects/other/nodes/worker-1", 404)
-            check(port, "POST", "/projects/other/nodes", 201, NODE, NODE)
-            check(port, "GET", "/projects/demo/_storage-probe", 200)
+            check(port, "POST", "/projects/demo/nodes", 401, NODE)
+            check(port, "POST", "/projects/demo/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)
+            check(port, "POST", "/projects/demo/nodes", 201, NODE, NODE, signer=signer)
+            check(port, "POST", "/projects/demo/nodes", 409, NODE, signer=signer)
+            check(port, "POST", "/projects/demo/nodes", 409, {**NODE, "id": "duplicate-path"}, signer=signer)
+            check(port, "POST", "/projects/demo/nodes", 400, {**NODE, "path": "/invalid/"}, signer=signer)
+            check(port, "GET", "/projects/unopened/nodes/worker-1", 404, signer=signer)
+            check(port, "POST", "/projects/unopened/nodes", 403, NODE, signer=signer)
+            check(port, "POST", "/projects/unopened/bootstrap", 400, {"recipient": "invalid"}, signer=signer)
+            check(port, "GET", "/projects/unopened/_storage-probe", 404, signer=signer)
+            check(port, "GET", "/projects/other/nodes/worker-1", 404, signer=signer)
+            check(port, "POST", "/projects/other/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)
+            check(port, "POST", "/projects/other/nodes", 201, NODE, NODE, signer=signer)
+            check(port, "GET", "/projects/demo/_storage-probe", 200, signer=signer)
         with running(test_config.name, state, enabled=True) as port:
-            check(port, "GET", "/projects/demo/nodes/worker-1", 200, response_node=NODE)
-            check(port, "GET", "/projects/demo/nodes/rolled-back", 404)
+            check(port, "GET", "/projects/demo/nodes/worker-1", 200, response_node=NODE, signer=signer)
+            check(port, "GET", "/projects/demo/nodes/rolled-back", 404, signer=signer)
         databases = list(Path(state).rglob("*.sqlite"))
         versions = set()
         for database in databases:
@@ -126,7 +146,7 @@ def main():
                 number = int.from_bytes(header[96:100], "big")
                 versions.add(f"{number // 1_000_000}.{number // 1_000 % 1_000}.{number % 1_000}")
         assert len(versions) == 1 and "0.0.0" not in versions, (databases, versions)
-    print(f"workerd SQLite {versions.pop()}: local opt-in, HTTP persistence, project isolation, "
+    print(f"workerd SQLite {versions.pop()}: authenticated HTTP persistence, project isolation, "
           "rollback, foreign keys, FTS5 unicode61, STRICT, RETURNING, and JSON passed")
 
 

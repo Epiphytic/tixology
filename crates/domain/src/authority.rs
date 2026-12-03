@@ -1,0 +1,369 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{Failure, Operation, validate_id};
+
+pub(super) const READ: u8 = 1;
+pub(super) const WRITE: u8 = 2;
+const CLAIM: u8 = 4;
+pub(super) const APPEND: u8 = 8;
+const MAX_DEPTH: u8 = 32;
+
+const ACTIONS: [(&str, u8); 4] = [
+    ("read", READ),
+    ("write", WRITE),
+    ("claim", CLAIM),
+    ("append", APPEND),
+];
+
+// Walk from the relevant grant(s) toward the root. The bounded depth keeps
+// unrelated grant trees out of the query and guards the recursion limit.
+const LIVE_GRANTS: &str = "
+WITH RECURSIVE lineage(leaf, id, parent_id, live, depth) AS (
+    SELECT id, id, parent_id,
+           revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?1)
+               AND recipient NOT IN (SELECT principal FROM revoked_keys),
+           1
+    FROM grants
+    WHERE (recipient = ?2 AND tree = ?3 AND (actions & ?4) = ?4
+           AND substr(?5, 1, length(branch)) = branch) OR id = ?6
+    UNION ALL
+    SELECT l.leaf, g.id, g.parent_id,
+           l.live AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?1)
+               AND g.recipient NOT IN (SELECT principal FROM revoked_keys),
+           l.depth + 1
+    FROM lineage l JOIN grants g ON l.parent_id = g.id
+    WHERE l.live AND l.depth < 32
+)
+SELECT g.* FROM grants g JOIN lineage l ON g.id = l.leaf
+WHERE l.parent_id IS NULL AND l.live LIMIT 1";
+
+#[derive(Deserialize, Serialize)]
+struct Grant {
+    id: String,
+    parent_id: Option<String>,
+    issuer: String,
+    recipient: String,
+    tree: String,
+    branch: String,
+    actions: u8,
+    expires_at: Option<i64>,
+    delegable: u8,
+    depth: u8,
+    revoked_at: Option<i64>,
+}
+
+impl Grant {
+    fn public(&self) -> Value {
+        let actions: Vec<_> = ACTIONS
+            .iter()
+            .filter_map(|(name, bit)| (self.actions & bit != 0).then_some(name))
+            .collect();
+        json!({
+            "id": self.id, "parent_id": self.parent_id, "issuer": self.issuer,
+            "recipient": self.recipient, "tree": self.tree, "branch": self.branch,
+            "actions": actions, "expires_at": self.expires_at,
+            "delegable": self.delegable != 0, "depth": self.depth, "revoked_at": self.revoked_at
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RootRecipient {
+    recipient: String,
+}
+
+/// Parse and validate a recipient before allocating storage for a new project.
+pub fn parse_root_recipient(body: &[u8]) -> Result<String, Failure> {
+    let input: RootRecipient = crate::parse_body(body)?;
+    validate_key(&input.recipient)?;
+    Ok(input.recipient)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delegation {
+    id: String,
+    parent_id: String,
+    recipient: String,
+    branch: String,
+    actions: Vec<String>,
+    tree: Option<String>,
+    expires_at: Option<i64>,
+    delegable: Option<bool>,
+}
+
+impl Operation<'_> {
+    pub(super) fn key_revoked(&self, key: &str) -> Result<bool, Failure> {
+        Ok(!self
+            .query(
+                "SELECT principal FROM revoked_keys WHERE principal = ?1",
+                &[json!(key)],
+            )?
+            .is_empty())
+    }
+
+    pub(super) fn permitted(&self, tree: &str, path: &str, action: u8) -> Result<bool, Failure> {
+        Ok(!self
+            .query(
+                LIVE_GRANTS,
+                &[
+                    json!(self.req.now),
+                    json!(self.req.principal),
+                    json!(tree),
+                    json!(action),
+                    json!(path),
+                    Value::Null,
+                ],
+            )?
+            .is_empty())
+    }
+
+    fn live_grant(&self, id: &str) -> Result<Option<Grant>, Failure> {
+        self.query(
+            LIVE_GRANTS,
+            &[
+                json!(self.req.now),
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                json!(id),
+            ],
+        )?
+        .pop()
+        .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
+        .transpose()
+    }
+
+    fn insert_grant(&self, grant: &Grant) -> Result<(), Failure> {
+        let inserted = self.query(
+            "INSERT INTO grants (id, parent_id, issuer, recipient, tree, branch, actions,
+                                 expires_at, delegable, depth)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO NOTHING RETURNING id",
+            &[
+                json!(grant.id),
+                json!(grant.parent_id),
+                json!(grant.issuer),
+                json!(grant.recipient),
+                json!(grant.tree),
+                json!(grant.branch),
+                json!(grant.actions),
+                json!(grant.expires_at),
+                json!(grant.delegable),
+                json!(grant.depth),
+            ],
+        )?;
+        if inserted.is_empty() {
+            return Err(Failure::new(409, "grant ID already exists"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn issue_roots(&self, recover: bool) -> Result<Value, Failure> {
+        self.require_operator()?;
+        let recipient = parse_root_recipient(&self.req.body)?;
+        if self.key_revoked(&recipient)? {
+            return Err(Failure::forbidden());
+        }
+
+        let generation = if recover {
+            // Retire prior roots in place. Their descendants keep their original
+            // parent pointers and never inherit authority from the replacement.
+            let bootstrapped = !self
+                .query(
+                    "SELECT id FROM grants WHERE id = 'root-task' AND parent_id IS NULL",
+                    &[],
+                )?
+                .is_empty();
+            if !bootstrapped {
+                return Err(Failure::new(
+                    409,
+                    "project must be bootstrapped before recovery",
+                ));
+            }
+            self.query(
+                "UPDATE grants SET revoked_at = ?1 WHERE parent_id IS NULL AND revoked_at IS NULL",
+                &[json!(self.req.now)],
+            )?;
+            format!("-{}", self.req.event_id)
+        } else {
+            String::new()
+        };
+
+        let roots = [
+            ("task", READ | WRITE | CLAIM),
+            ("spec", READ | WRITE),
+            ("history", READ | APPEND),
+        ];
+        let mut grants = Vec::with_capacity(roots.len());
+        for (tree, actions) in roots {
+            let grant = Grant {
+                id: format!("root-{tree}{generation}"),
+                parent_id: None,
+                issuer: self.req.principal.clone(),
+                recipient: recipient.clone(),
+                tree: tree.to_owned(),
+                branch: format!("/{tree}/"),
+                actions,
+                expires_at: None,
+                delegable: 1,
+                depth: 1,
+                revoked_at: None,
+            };
+            self.insert_grant(&grant)?;
+            grants.push(grant.public());
+        }
+        Ok(json!({"grants": grants}))
+    }
+
+    pub(super) fn delegate(&self) -> Result<Value, Failure> {
+        let input: Delegation = self.parse()?;
+        validate_id(&input.id)?;
+        validate_id(&input.parent_id)?;
+        if ["root-task", "root-spec", "root-history"]
+            .iter()
+            .any(|root| {
+                &input.id == root
+                    || input
+                        .id
+                        .strip_prefix(root)
+                        .is_some_and(|suffix| suffix.starts_with('-'))
+            })
+        {
+            return Err(Failure::bad_request(
+                "grant ID is reserved for project roots",
+            ));
+        }
+        validate_key(&input.recipient)?;
+        // Reuse the baseline's exact canonical path validation.
+        tixology::Node {
+            id: input.id.clone(),
+            path: input.branch.clone(),
+            title: "Grant".into(),
+        }
+        .validate()
+        .map_err(|error| Failure::bad_request(error.to_string()))?;
+        let tree = crate::forest::tree(&input.branch);
+        if input.tree.as_deref().is_some_and(|value| value != tree) {
+            return Err(Failure::bad_request("tree must match the grant branch"));
+        }
+        let actions = input.actions.iter().try_fold(0, |mask, action| {
+            let bit = ACTIONS
+                .iter()
+                .find_map(|(name, bit)| (name == action).then_some(bit))
+                .ok_or_else(|| Failure::bad_request("unknown grant action"))?;
+            if mask & bit != 0 {
+                return Err(Failure::bad_request("duplicate grant action"));
+            }
+            Ok(mask | bit)
+        })?;
+        if actions == 0 {
+            return Err(Failure::bad_request("grant requires at least one action"));
+        }
+
+        let parent = self
+            .live_grant(&input.parent_id)?
+            .ok_or_else(Failure::forbidden)?;
+        let expires_at = input.expires_at.or(parent.expires_at);
+        if parent.recipient != self.req.principal
+            || parent.delegable == 0
+            || parent.depth >= MAX_DEPTH
+            || parent.tree != tree
+            || !input.branch.starts_with(&parent.branch)
+            || (parent.actions & actions) != actions
+            || expires_at.is_some_and(|value| value <= self.req.now)
+            || parent
+                .expires_at
+                .zip(expires_at)
+                .is_some_and(|(parent, child)| child > parent)
+            || self.key_revoked(&input.recipient)?
+        {
+            return Err(Failure::forbidden());
+        }
+
+        let grant = Grant {
+            id: input.id,
+            parent_id: Some(input.parent_id),
+            issuer: self.req.principal.clone(),
+            recipient: input.recipient,
+            tree: tree.into(),
+            branch: input.branch,
+            actions,
+            expires_at,
+            delegable: u8::from(input.delegable.unwrap_or(true)),
+            depth: parent.depth + 1,
+            revoked_at: None,
+        };
+        self.insert_grant(&grant)?;
+        Ok(grant.public())
+    }
+
+    pub(super) fn revoke_grant(&self, id: &str) -> Result<Value, Failure> {
+        self.parse_empty()?;
+        validate_id(id)?;
+        let allowed = self.req.principal == self.req.operator
+            || !self
+                .query(
+                    "WITH RECURSIVE lineage(id, parent_id, issuer, depth) AS (
+                 SELECT id, parent_id, issuer, 1 FROM grants WHERE id = ?1
+                 UNION ALL
+                 SELECT g.id, g.parent_id, g.issuer, l.depth + 1
+                 FROM lineage l JOIN grants g ON l.parent_id = g.id WHERE l.depth < 32
+             )
+             SELECT id FROM lineage WHERE parent_id IS NOT NULL AND issuer = ?2 LIMIT 1",
+                    &[json!(id), json!(self.req.principal)],
+                )?
+                .is_empty();
+        if !allowed {
+            return Err(Failure::forbidden());
+        }
+        let rows = self.query(
+            "UPDATE grants SET revoked_at = coalesce(revoked_at, ?2) WHERE id = ?1 RETURNING revoked_at",
+            &[json!(id), json!(self.req.now)],
+        )?;
+        let row = rows
+            .first()
+            .ok_or_else(|| Failure::new(404, "grant not found"))?;
+        Ok(json!({"id": id, "revoked_at": row["revoked_at"]}))
+    }
+
+    pub(super) fn revoke_key(&self, key: &str) -> Result<Value, Failure> {
+        self.require_operator()?;
+        self.parse_empty()?;
+        validate_key(key)?;
+        if key == self.req.operator {
+            return Err(Failure::bad_request(
+                "cannot revoke the configured operator",
+            ));
+        }
+        self.query(
+            "INSERT INTO revoked_keys (principal, revoked_at) VALUES (?1, ?2)
+             ON CONFLICT(principal) DO NOTHING",
+            &[json!(key), json!(self.req.now)],
+        )?;
+        Ok(json!({"principal": key, "revoked": true}))
+    }
+
+    fn require_operator(&self) -> Result<(), Failure> {
+        if self.req.principal == self.req.operator {
+            return Ok(());
+        }
+        Err(Failure::forbidden())
+    }
+}
+
+fn validate_key(key: &str) -> Result<(), Failure> {
+    if key.len() != 64
+        || !key
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    {
+        return Err(Failure::bad_request(
+            "recipient must be a 64-character lowercase hex public key",
+        ));
+    }
+    Ok(())
+}
