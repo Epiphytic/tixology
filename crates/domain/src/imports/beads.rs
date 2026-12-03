@@ -657,13 +657,19 @@ impl Operation<'_> {
         };
         let dependencies: Vec<Dependency> =
             serde_json::from_str(raw).map_err(|_| Failure::internal())?;
-        let mut visible = Vec::with_capacity(dependencies.len());
+        let dependency_count = dependencies.len();
+        let mut visible = Vec::with_capacity(dependency_count);
         for dependency in dependencies {
             match self.read_task_dependency(&dependency.target) {
                 Ok(()) => visible.push(dependency.metadata),
                 Err(error) if error.status == 404 => {}
                 Err(error) => return Err(error),
             }
+        }
+        if visible.len() < dependency_count
+            && response["document"].get("dependency_count").is_some()
+        {
+            response["document"]["dependency_count"] = json!(visible.len());
         }
         response["document"]["dependencies"] = json!(visible);
         Ok(response)

@@ -2108,3 +2108,56 @@ fn classifies_only_supported_post_query_routes_as_read_only() {
         assert!(!is_read_only("POST", route), "{route}");
     }
 }
+
+#[test]
+fn imported_dependency_metadata_and_count_follow_current_read_grants() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"outside", "path":"/task/outside/", "title":"Outside"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        json!({
+            "id":"import-reader", "parent_id":"root-task", "recipient":CHILD,
+            "branch":"/task/imported/", "actions":["read"]
+        }),
+        201,
+    );
+    let issue = json!({
+        "id":"issue", "title":"Imported", "status":"open", "dependency_count":1,
+        "dependencies":[{"depends_on_id":"outside", "type":"blocks", "metadata":{"secret":"value"}}]
+    });
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        json!({
+            "destination":"/task/imported/", "source":"beads", "format":"beads",
+            "content":issue.to_string()
+        }),
+        200,
+    );
+    let id: String = host
+        .conn
+        .query_row(
+            "SELECT task_id FROM import_tasks WHERE external_id = 'issue'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let route = format!("/nodes/{id}");
+    let full = host.invoke(ROOT, "GET", &route, Value::Null, 200);
+    assert_eq!(full["document"], issue);
+
+    let filtered = host.invoke(CHILD, "GET", &route, Value::Null, 200);
+    assert_eq!(filtered["document"]["dependencies"], json!([]));
+    assert_eq!(filtered["document"]["dependency_count"], 0);
+    assert!(!filtered.to_string().contains("secret"));
+}
