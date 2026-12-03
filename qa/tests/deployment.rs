@@ -21,13 +21,29 @@ fn project(name: &str) -> Project {
     endpoint(&format!("/projects/{name}"))
 }
 fn epoch(cold: u8, working: u8, id: &str) {
-    authority().check(
-        cold,
-        "POST",
-        "/epochs",
-        Some(json!({"id": id, "recipient": pubkey(working)})),
-        201,
+    let result = std::process::Command::new(std::env::var("TIXOLOGY_TEST_CLI").unwrap())
+        .env_remove("TIXOLOGY_SITE")
+        .env_remove("TIXOLOGY_ACCESS_TOKEN")
+        .env_remove("TIXOLOGY_DPOP_SECRET_KEY")
+        .env("TIXOLOGY_SECRET_KEY", common::key(cold))
+        .args([
+            "--origin",
+            &std::env::var("TIXOLOGY_TEST_URL").unwrap(),
+            "authority",
+            "epoch",
+            id,
+            &pubkey(working),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
     );
+    let grant: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(grant["id"], id);
+    assert_eq!(grant["recipient"], pubkey(working));
 }
 fn grant(signer: u8, parent: &str, recipient: u8, id: &str) -> Value {
     authority().check(

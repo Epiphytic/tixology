@@ -23,13 +23,15 @@ def exercise(host):
                 subprocess.run(
                     ["cargo", "test", "--locked", "--manifest-path", run.ROOT / "qa/Cargo.toml",
                      "--test", "deployment", "--", "--ignored", "--exact", test, "--nocapture"],
-                    env={**os.environ, "TIXOLOGY_TEST_URL": origin}, check=True,
+                    env={**os.environ, "TIXOLOGY_TEST_URL": origin,
+                         "TIXOLOGY_TEST_CLI": str(run.ROOT / "crates/cli/target/debug/tixology")}, check=True,
                 )
 
 
 if __name__ == "__main__":
-    subprocess.run(["cargo", "build", "--locked", "--manifest-path",
-                    run.ROOT / "crates/identity/Cargo.toml"], check=True)
+    for crate in ("identity", "cli"):
+        subprocess.run(["cargo", "build", "--locked", "--manifest-path",
+                        run.ROOT / f"crates/{crate}/Cargo.toml"], check=True)
     hosts = {"native": run.native, "worker": run.worker}
     for name in sys.argv[1:] or hosts:
         print(f"Checking deployment authority on {name}", flush=True)
