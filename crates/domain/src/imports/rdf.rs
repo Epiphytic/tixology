@@ -47,7 +47,12 @@ impl Operation<'_> {
             stored.as_ref().and_then(|stored| stored.updated_at),
         )
         .map_err(|reason| conflict(&input.source, reason))?;
-        if !matches!(outcome, Outcome::Skipped) {
+        // A history binding is an immutable record. Append a new source to
+        // record more assertions; replaying the same graph is still idempotent.
+        if outcome == Outcome::Updated && tree(&input.destination) == "history" {
+            return Err(conflict(&input.source, "history graphs are immutable"));
+        }
+        if outcome != Outcome::Skipped {
             self.query(
                 "INSERT INTO import_graphs (destination, source, document, updated_at)
                  VALUES (?1, ?2, ?3, ?4)

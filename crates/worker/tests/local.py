@@ -143,6 +143,7 @@ def main():
             check(port, "POST", "/projects/other/nodes", 201, NODE, NODE, signer=signer)
             check(port, "GET", "/projects/demo/_storage-probe", 200, signer=signer)
             check_scoped_imports(port, signer)
+            check_history_imports(port, signer)
             check_import_watches(port, signer)
             # Both fixtures use independent projects so their idle intervals can overlap.
             with subprocess.Popen(
@@ -207,6 +208,24 @@ def check_scoped_imports(port, signer):
     export = {"mode": "import", "destination": destination, "source": graph["source"]}
     body = check(port, "POST", f"{project}/exports/turtle", 200, export, signer=signer)
     assert '<urn:test:name> "café"@fr' in body.decode(), body
+
+
+def check_history_imports(port, signer):
+    project = "/projects/demo"
+    graph = {"destination": "/history/import-test/", "source": "history-1", "format": "turtle",
+             "content": '<urn:test:event> <urn:test:revision> "original" .',
+             "updated_at": "2026-12-01T15:00:00Z"}
+    check(port, "POST", f"{project}/imports", 200, graph,
+          {"created": 1, "updated": 0, "skipped": 0}, signer)
+    check(port, "POST", f"{project}/imports", 200, graph,
+          {"created": 0, "updated": 0, "skipped": 1}, signer)
+    for policy in ("trust_import", "last_updated"):
+        check(port, "POST", f"{project}/imports", 409,
+              {**graph, "policy": policy, "updated_at": "2026-12-02T15:00:00Z",
+               "content": graph["content"].replace("original", "replacement")}, signer=signer)
+    export = {"mode": "import", "destination": graph["destination"], "source": graph["source"]}
+    body = check(port, "POST", f"{project}/exports/turtle", 200, export, signer=signer)
+    assert b'"original"' in body, body
 
 
 def check_import_watches(port, signer):
