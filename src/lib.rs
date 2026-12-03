@@ -2,6 +2,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+/// Maximum signed request envelope size, including JSON encoding.
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
+
 /// Initial project schema. Hosts enforce foreign keys on each connection and apply this
 /// in the transaction that records version 1 (native user_version or Worker schema table).
 pub const MIGRATION_V1: &str = include_str!("../migrations/0001_initial.sql");

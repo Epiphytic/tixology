@@ -164,7 +164,10 @@ impl Operation<'_> {
         }
         let attribution =
             self.check_attribution(input.task_id.as_deref(), input.lease_token.as_deref())?;
-        let title_changed = input.title.as_ref().is_some_and(|title| title != &current.title);
+        let title_changed = input
+            .title
+            .as_ref()
+            .is_some_and(|title| title != &current.title);
         let node = Node {
             id: current.id,
             path: current.path,

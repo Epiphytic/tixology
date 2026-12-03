@@ -261,7 +261,11 @@ impl Operation<'_> {
                 let assignee = row["assignee"].clone();
                 let node: StoredNode =
                     serde_json::from_value(row).map_err(|_| Failure::internal())?;
-                Ok(with_state(self.visible_task_node(&node)?, assignee, "ready"))
+                Ok(with_state(
+                    self.visible_task_node(&node)?,
+                    assignee,
+                    "ready",
+                ))
             })
             .collect::<Result<Vec<_>, Failure>>()?;
         Ok(json!(tasks))

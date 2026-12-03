@@ -4,7 +4,8 @@ use rusqlite::{Connection, StatementStatus, params_from_iter, types::ValueRef};
 use serde_json::{Map, Value, json};
 use tixology::MIGRATION_V1;
 use tixology_domain::{
-    Db, MIGRATION_HISTORY, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, MIGRATION_V6, Reply, Request, dispatch,
+    Db, MIGRATION_HISTORY, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, MIGRATION_V6, Reply,
+    Request, dispatch,
 };
 
 const OP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

@@ -14,7 +14,7 @@ mod watch;
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{WatchEvent, WatchFilter, authorize_watch, drain_watch_events};
 
-pub const MAX_BODY_BYTES: usize = 64 * 1024;
+pub use tixology::MAX_BODY_BYTES;
 
 pub const MIGRATION_SEARCH: &str = include_str!("../../../migrations/0004_search.sql");
 pub const MIGRATION_HISTORY: &str = include_str!("../../../migrations/0004_history.sql");

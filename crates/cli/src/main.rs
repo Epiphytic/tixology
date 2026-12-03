@@ -36,7 +36,7 @@ use auth::Credentials;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type CliError = (u8, Box<dyn Error>);
 
-const MAX_BODY: usize = 64 * 1024;
+use tixology::MAX_BODY_BYTES as MAX_BODY;
 
 fn input_error(error: impl Into<Box<dyn Error>>) -> CliError {
     (2, error.into())

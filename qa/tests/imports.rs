@@ -9,6 +9,22 @@ fn envelope(format: &str, destination: &str, source: &str, content: &str) -> Val
     json!({ "destination": destination, "source": source, "format": format, "content":content })
 }
 
+fn imported_id(project: &Project, destination: &str, source: &str, external: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"tixology:import:beads:v1\0");
+    for part in [
+        project.0.rsplit('/').next().unwrap(),
+        destination,
+        source,
+        external,
+    ] {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part.as_bytes());
+    }
+    format!("import-{:x}", hash.finalize())
+}
+
 #[test]
 fn original_beads_release_is_an_idempotent_seven_issue_import() {
     let p = Project::new();
@@ -30,6 +46,18 @@ fn original_beads_release_is_an_idempotent_seven_issue_import() {
             counts
         );
     }
+    // The IDs are binding-specific. Read through the public API to check that
+    // per-dependency metadata and source completion precision survive the import.
+    let mut edge_count = 0;
+    for line in include_str!("../fixtures/initial-issues.jsonl").lines() {
+        let issue: Value = serde_json::from_str(line).unwrap();
+        let external = issue["id"].as_str().unwrap();
+        let id = imported_id(&p, "/task/release/", "beads", external);
+        let task = p.check(1, "GET", &format!("/nodes/{id}"), None, 200);
+        assert_eq!(task["document"], issue);
+        edge_count += issue["dependencies"].as_array().map_or(0, Vec::len);
+    }
+    assert_eq!(edge_count, 6);
     assert!(
         p.check(1, "GET", "/tasks/ready", None, 200)
             .as_array()
@@ -152,6 +180,9 @@ fn dependency_access_is_checked_before_skip_and_again_after_revocation() {
     let body = task_batch(linked.clone(), Some("trust_tixology"), false);
     p.check(2, "POST", "/imports", Some(body.clone()), 200);
     p.check(1, "POST", "/grants/reference/revoke", None, 200);
+    let id = imported_id(&p, "/task/import/", "board", "issue");
+    let node = p.check(2, "GET", &format!("/nodes/{id}"), None, 200);
+    assert_eq!(node["document"]["dependencies"], json!([]));
     let hidden = p.check(2, "POST", "/imports", Some(body), 404);
     linked["dependencies"][0]["depends_on_id"] = "absent".into();
     let missing = p.check(
@@ -238,7 +269,7 @@ fn graph_identity_visibility_and_source_ownership() {
         "bad",
         "<urn:tixology:node:foreign:hidden> <urn:p> <urn:o> .",
         None,
-        404,
+        400,
     );
 }
 
@@ -350,4 +381,160 @@ fn imports_racing_for_the_same_source_serialize() {
     });
     reports.sort();
     assert_eq!(reports, [200, 409]);
+}
+
+#[test]
+fn native_identity_collisions_are_rejected_under_each_policy() {
+    let p = Project::new();
+    p.bootstrap();
+    for external in ["collide_id", "collide_path"] {
+        let id = imported_id(&p, "/task/import/", "board", external);
+        let expected_path = format!("/task/import/{id}/");
+        let (occupied_id, path) = if external == "collide_id" {
+            (id.as_str(), "/task/unrelated/")
+        } else {
+            ("unrelated", expected_path.as_str())
+        };
+        p.check(
+            1,
+            "POST",
+            "/nodes",
+            Some(json!({"id":occupied_id,"path":path,"title":"Unrelated native node"})),
+            201,
+        );
+        for policy in [
+            "trust_import",
+            "trust_tixology",
+            "last_updated",
+            "conflict_on_change",
+        ] {
+            let input = task_batch(
+                issue(external, "Imported", "2026-01-01T00:00:00Z"),
+                Some(policy),
+                false,
+            );
+            p.check(1, "POST", "/imports", Some(input), 409);
+        }
+        assert_eq!(
+            p.check(1, "GET", &format!("/nodes/{occupied_id}"), None, 200)["title"],
+            "Unrelated native node"
+        );
+    }
+}
+
+#[test]
+fn native_edit_racing_a_stale_sync_keeps_the_local_title() {
+    let p = Project::new();
+    p.bootstrap();
+    let seed = issue("a", "Original", "2000-01-01T00:00:00Z");
+    p.check(
+        1,
+        "POST",
+        "/imports",
+        Some(task_batch(seed, None, false)),
+        200,
+    );
+    let path = format!("/nodes/{}", imported_id(&p, "/task/import/", "board", "a"));
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let update = scope.spawn(|| {
+            start.wait();
+            p.check(
+                1,
+                "PATCH",
+                &path,
+                Some(json!({"expected_version":1,"title":"Local edit"})),
+                200,
+            )
+        });
+        let sync = scope.spawn(|| {
+            let old = issue("a", "Stale incoming", "1999-01-01T00:00:00Z");
+            start.wait();
+            p.check(
+                1,
+                "POST",
+                "/imports",
+                Some(task_batch(old, None, true)),
+                200,
+            )
+        });
+        update.join().unwrap();
+        assert_eq!(sync.join().unwrap()["skipped"], 1);
+    });
+    assert_eq!(p.check(1, "GET", &path, None, 200)["title"], "Local edit");
+    let future = issue("a", "Ahead of server clock", "2200-01-01T00:00:00Z");
+    assert_eq!(
+        p.check(
+            1,
+            "POST",
+            "/imports",
+            Some(task_batch(future, None, true)),
+            200
+        )["updated"],
+        1
+    );
+}
+
+#[test]
+fn format_and_size_errors_do_not_reserve_the_source() {
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/spec/validation/";
+    let send = |format, text, status| {
+        p.check(
+            1,
+            "POST",
+            "/imports",
+            Some(envelope(format, destination, "s", text)),
+            status,
+        )
+    };
+    send("turtle", "@prefix invalid", 400);
+    send("json-ld", "{}", 400);
+    let too_large = "#".repeat(65536);
+    send("turtle", &too_large, 413);
+    let too_many = "<a:a> <a:p> <a:o> .\n".repeat(2049);
+    send("turtle", &too_many, 413);
+    let mut sync = envelope("turtle", destination, "s", "");
+    sync["sync"] = true.into();
+    p.check(1, "POST", "/imports", Some(sync), 400);
+    let mut body = envelope("turtle", destination, "s", "<urn:s> <urn:p> 1 .");
+    body["updated_at"] = "2026-01-01T11:00:00".into();
+    p.check(1, "POST", "/imports", Some(body.clone()), 400);
+    body["updated_at"] = "2026-01-01T11:00:00Z".into();
+    assert_eq!(
+        p.check(1, "POST", "/imports", Some(body.clone()), 200)["created"],
+        1
+    );
+    body["policy"] = "last_updated".into();
+    body["updated_at"] = "2026-01-01T12:00:00+01:00".into();
+    body["content"] = "<urn:s> <urn:p> 2 .".into();
+    p.check(1, "POST", "/imports", Some(body.clone()), 409);
+    body["updated_at"] = "2026-01-01T12:00:00Z".into();
+    assert_eq!(
+        p.check(1, "POST", "/imports", Some(body), 200)["updated"],
+        1
+    );
+}
+
+#[test]
+fn source_fields_never_choose_the_native_path_or_grantee() {
+    let p = Project::new();
+    p.bootstrap();
+    p.check(1,"POST","/grants",Some(json!({"id":"branch-writer","parent_id":"root-task","recipient":common::pubkey(2),"branch":"/task/import/","actions":["read","write"]})),201);
+    let mut src = issue("a", "Scoped task", "2026-01-01T00:00:00Z");
+    src["path"] = "/task/private/".into();
+    src["owner"] = common::pubkey(3).into();
+    let mut body = task_batch(src, None, false);
+    p.check(2, "POST", "/imports", Some(body.clone()), 200);
+    let id = imported_id(&p, "/task/import/", "board", "a");
+    let path = format!("/nodes/{id}");
+    let node = p.check(2, "GET", &path, None, 200);
+    assert_eq!(node["path"], format!("/task/import/{id}/"));
+    assert_eq!(node["document"]["path"], "/task/private/");
+    p.check(3, "GET", &path, None, 404);
+    body["destination"] = "/task/private/".into();
+    p.check(2, "POST", "/imports", Some(body.clone()), 403);
+    body["destination"] = "/task/import/../private/".into();
+    p.check(2, "POST", "/imports", Some(body), 400);
 }

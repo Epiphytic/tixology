@@ -36,7 +36,52 @@ def profile_tasks(call, count):
     return measurements
 
 
-def measure(host, count, task_workload, export_workload, memory_workload, watch_workload):
+def server_rss_kib(host):
+    """Sum RSS for this harness's server descendants (workerd may use multiple processes)."""
+    rows = subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss=,comm="], text=True)
+    processes = {}
+    for row in rows.splitlines():
+        pid, parent, rss, command = row.split(None, 3)
+        processes[int(pid)] = (int(parent), int(rss), os.path.basename(command))
+    def owned(pid):
+        while pid in processes:
+            if pid == os.getpid():
+                return True
+            pid = processes[pid][0]
+        return False
+    executable = "tixology-native" if host is native else "workerd"
+    return sum(rss for pid, (_, rss, name) in processes.items()
+               if name == executable and owned(pid))
+
+
+def profile_imports(call, samples, host):
+    measurements = {}
+    baseline = server_rss_kib(host)
+    for fmt, count in [("beads", 7), ("beads", 512), ("turtle", 100), ("turtle", 2048)]:
+        if fmt == "beads":
+            content = json.dumps([{"id": str(i), "title": f"Issue {i}", "status": "open"}
+                                  for i in range(count)], separators=(",", ":"))
+            destination = "/task/profile/"
+            records = count
+        else:
+            content = "@prefix : <urn:bench:> .\n" + "\n".join(f":s{i} :p :o ." for i in range(count))
+            destination = "/spec/profile/"
+            records = 1
+        for index in range(samples + 1):
+            body = {"destination": destination, "format": fmt,
+                    "source": f"{fmt}-{count}-{index}", "content": content}
+            for operation, expected in [("create", "created"), ("replay", "skipped")]:
+                elapsed, report = call("POST", "/imports", body, 200)
+                if report[expected] != records:
+                    raise RuntimeError(f"Unexpected import report: {report}")
+                if index:
+                    measurements.setdefault(f"{fmt} {operation} ({count})", []).append(elapsed)
+        rss = server_rss_kib(host)
+        print(f"{host.__name__} after {fmt} {count}: server RSS {rss} KiB (baseline {baseline} KiB)", flush=True)
+    return measurements
+
+
+def measure(host, count, task_workload, export_workload, memory_workload, watch_workload, import_workload):
     manifest = ROOT / "crates/identity/Cargo.toml"
     signer = manifest.parent / "target/release/tixology-sign"
     env = {**os.environ, "TIXOLOGY_SECRET_KEY": SECRET}
@@ -99,6 +144,8 @@ def measure(host, count, task_workload, export_workload, memory_workload, watch_
                      "--test", "watch", "watch_delivery_profile", "--", "--ignored", "--nocapture"],
                     env={**os.environ, "TIXOLOGY_TEST_URL": origin}, check=True,
                 )
+            if import_workload:
+                measurements.update(profile_imports(call, count, host))
             if task_workload:
                 measurements.update(profile_tasks(call, count))
         finally:
@@ -115,6 +162,7 @@ if __name__ == "__main__":
     parser.add_argument("--exports", action="store_true", help="measure all three encodings over the fixture forest")
     parser.add_argument("--memory", action="store_true", help="measure search, timeline and capped context")
     parser.add_argument("--watches", action="store_true", help="measure commit to delivery for 16 sockets over 100 changes")
+    parser.add_argument("--imports", action="store_true", help="measure scoped import and replay up to the decoded batch limits")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
@@ -122,4 +170,4 @@ if __name__ == "__main__":
     subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "crates/identity/Cargo.toml"], check=True)
     # Native must use the release profile for a meaningful comparison.
     for host in (native, worker):
-        measure(host, args.samples, args.tasks, args.exports, args.memory, args.watches)
+        measure(host, args.samples, args.tasks, args.exports, args.memory, args.watches, args.imports)
