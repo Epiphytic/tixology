@@ -56,3 +56,17 @@ Track each phase in Beads. Use Sol subagents for Rust implementation, with one i
 Use test-driven development. Run each new behavior test and observe the expected failure before implementing it. Verify observable claims with reproducible tests on SQLite and local workerd when both hosts are affected. Profile representative workloads and configured limits, and record commands, workload sizes, and measured results.
 
 Have Claude review the plan and each implementation phase in auto mode with access to run tests. Verify findings against the implementation, apply relevant fixes, and rerun the affected checks before continuing. Push validated work and open a pull request promptly. Merge to main when the user explicitly authorizes that merge.
+
+## Trigger a CLI release
+
+Open a pull request targeting `main`. Write Angular-style commit messages and use the intended release type in the PR title so it survives a squash merge. Include the breaking-change footer in the final squash message when applicable.
+
+| Intended change | Example commit message | Version increment |
+| --- | --- | --- |
+| Incompatible CLI or API change | `feat(cli)!: replace the init arguments`, or a `BREAKING CHANGE: ...` footer | Major |
+| New feature | `feat(cli): add a profile selector` | Minor |
+| Fix, maintenance, or documentation | `fix(cli): preserve the selected profile` or `docs: explain local setup` | Patch |
+
+Each merged PR produces one release. The highest increment in its merged commit messages wins. The initial version calculation starts at the existing Cargo version, `0.1.0`. The workflow supplies the release version to the binary at build time. Agents should leave tag creation and GitHub Release publication to the workflow.
+
+Merge through GitHub when authorized. The main ruleset requires a pull request. After merging, check the release run for that merge SHA, the published `vMAJOR.MINOR.PATCH` tag, and all four attested binaries. If publication fails, correct the cause and rerun the failed workflow for the original merge. Preserve the original tag and asset bytes on retry.
