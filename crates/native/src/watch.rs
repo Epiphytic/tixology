@@ -23,6 +23,7 @@ use crate::{
 };
 
 const BUFFER_CAPACITY: usize = 64;
+const MAX_WATCHERS_PER_PROJECT: usize = 64;
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
 type Event = Arc<WatchEvent>;
@@ -55,17 +56,26 @@ impl WatchHub {
         }
     }
 
-    pub(crate) fn subscribe(&self, path: &Path) -> Subscription {
+    pub(crate) fn subscribe(&self, path: &Path) -> Result<Subscription, tixology_domain::Failure> {
         let project = self.project(path);
-        let receiver = project
-            .watch
-            .sender
-            .get_or_init(|| broadcast::channel(BUFFER_CAPACITY).0)
-            .subscribe();
-        Subscription {
+        let receiver = {
+            let _order = project.watch.commit_order.lock().unwrap();
+            let sender = project
+                .watch
+                .sender
+                .get_or_init(|| broadcast::channel(BUFFER_CAPACITY).0);
+            if sender.receiver_count() >= MAX_WATCHERS_PER_PROJECT {
+                return Err(tixology_domain::Failure {
+                    status: 429,
+                    body: serde_json::json!({"error":"project watch limit reached"}),
+                });
+            }
+            sender.subscribe()
+        };
+        Ok(Subscription {
             receiver,
             _project: project,
-        }
+        })
     }
 
     pub(crate) fn commit(
@@ -229,10 +239,21 @@ mod tests {
     }
 
     #[test]
+    fn watch_capacity_recovers_after_disconnect() {
+        let hub = WatchHub::default();
+        let path = Path::new("capacity");
+        let mut watchers: Vec<_> = (0..64).map(|_| hub.subscribe(path).unwrap()).collect();
+        assert!(matches!(hub.subscribe(path), Err(e) if e.status == 429));
+        assert!(hub.subscribe(Path::new("another")).is_ok());
+        watchers.pop();
+        assert!(hub.subscribe(path).is_ok());
+    }
+
+    #[test]
     fn failed_commit_does_not_publish_watch_events() {
         let hub = WatchHub::default();
         let path = Path::new("watched");
-        let mut watch = hub.subscribe(path);
+        let mut watch = hub.subscribe(path).unwrap();
         let mut connection = Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
@@ -314,8 +335,8 @@ mod tests {
         let hub = WatchHub::default();
         let path = Path::new("watched");
         let other_path = Path::new("other");
-        let mut watch = hub.subscribe(path);
-        let mut other = hub.subscribe(other_path);
+        let mut watch = hub.subscribe(path).unwrap();
+        let mut other = hub.subscribe(other_path).unwrap();
         let mut connection = Connection::open_in_memory().unwrap();
         let tx = connection.transaction().unwrap();
         hub.commit(tx, path, (0..=BUFFER_CAPACITY).map(change).collect())

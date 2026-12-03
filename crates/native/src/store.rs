@@ -149,7 +149,8 @@ impl Store {
         }
         Ok(reader
             .authorize(principal, filter)
-            .map(|()| (self.watches.subscribe(&path), reader)))
+            .and_then(|()| self.watches.subscribe(&path))
+            .map(|subscription| (subscription, reader)))
     }
 
     fn path(&self, project: &str) -> PathBuf {

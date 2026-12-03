@@ -19,3 +19,5 @@ A branch subscription requires a live read grant covering the branch. Delivery c
 Reconnect by opening a new subscription, then call `GET /tasks/{id}/status` for the current state of each task you follow. The socket streams live changes. Consumers that lose their connection should refresh before acting on cached state.
 
 Creating a task emits an `open` event. If a matching change arrives after the read grant expires or is revoked, the server closes the socket with code 4003. A native subscriber that falls behind its bounded queue receives 4013 and should reconnect and refresh. For a disconnected branch subscription, export the branch again to discover newly created tasks, then refresh their statuses.
+
+The native host permits 64 simultaneous watchers per project and returns HTTP 429 at capacity. Disconnecting frees a slot.
