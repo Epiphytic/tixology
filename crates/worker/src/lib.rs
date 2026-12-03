@@ -1,4 +1,7 @@
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -25,6 +28,8 @@ struct AuthenticatedRequest {
     operator: String,
     #[cfg(feature = "storage-probe")]
     probe: bool,
+    #[cfg(feature = "storage-probe")]
+    fail_alarm: bool,
 }
 
 #[event(fetch)]
@@ -76,7 +81,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             body.extend(chunk);
         }
     }
-    let now = (js_sys::Date::now() / 1000.0) as i64;
+    let now = unix_seconds();
     let Ok(verified) =
         tixology_identity::verify(&header, &format!("{origin}{target}"), &method, &body, now)
     else {
@@ -94,17 +99,26 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     }
 
     // This envelope is sent only through the private PROJECTS binding.
+    #[cfg(feature = "storage-probe")]
+    let probe = config("TIXOLOGY_LOCAL_SPIKE").as_deref() == Some("1")
+        && matches!(
+            request.url()?.host_str(),
+            Some("127.0.0.1" | "localhost" | "[::1]")
+        )
+        && verified.principal == operator;
     let payload = AuthenticatedRequest {
         method,
         route: format!("/{route}"),
         body,
         #[cfg(feature = "storage-probe")]
-        probe: config("TIXOLOGY_LOCAL_SPIKE").as_deref() == Some("1")
-            && matches!(
-                request.url()?.host_str(),
-                Some("127.0.0.1" | "localhost" | "[::1]")
-            )
-            && verified.principal == operator,
+        probe,
+        #[cfg(feature = "storage-probe")]
+        fail_alarm: probe
+            && request
+                .headers()
+                .get("x-tixology-test-fail-alarm")?
+                .as_deref()
+                == Some("1"),
         principal: verified.principal,
         event_id: verified.event_id,
         valid_until: verified.valid_until,
@@ -127,21 +141,21 @@ fn error_response(message: &str, status: u16) -> Result<Response> {
 
 #[durable_object]
 pub struct Project {
-    storage: Storage,
+    storage: Rc<Storage>,
     initialized: Cell<bool>,
 }
 
 impl DurableObject for Project {
     fn new(state: State, _env: Env) -> Self {
         Self {
-            storage: state.storage(),
+            storage: Rc::new(state.storage()),
             initialized: Cell::new(false),
         }
     }
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
         let input: AuthenticatedRequest = request.json().await?;
-        let now = (js_sys::Date::now() / 1000.0) as i64;
+        let now = unix_seconds();
         if now > input.valid_until {
             return error_response("authentication event expired", 401);
         }
@@ -173,7 +187,9 @@ impl DurableObject for Project {
         if input.probe && input.method == "GET" && input.route == "/_storage-probe" {
             return probe::run(&self.storage, &sql);
         }
-        let input = tixology_domain::Request {
+        #[cfg(feature = "storage-probe")]
+        let fail_alarm = input.fail_alarm;
+        let mut input = tixology_domain::Request {
             method: input.method,
             route: input.route,
             body: input.body,
@@ -183,29 +199,44 @@ impl DurableObject for Project {
             now,
             operator: input.operator,
         };
-        let result = RefCell::new(None);
-        let rearm = input.method != "GET";
-        let deadline = Cell::new(None);
-        let transaction = transaction_sync(&self.storage, || {
-            let db = Sqlite(&sql);
-            let reply = dispatch(&db, &input);
-            let failed = reply.is_err();
-            result.replace(Some(reply));
-            if failed {
-                return Err(Error::from("Request rejected"));
-            }
-            if rearm {
-                deadline.set(next_deadline(&db).map_err(database_error)?);
-            }
-            Ok(())
-        });
-        match (transaction, result.into_inner()) {
-            (Ok(()), Some(Ok(reply))) => {
-                if rearm {
-                    self.rearm(deadline.get()).await?;
+        let result = Rc::new(RefCell::new(None));
+        let outcome = Rc::clone(&result);
+        let storage = Rc::clone(&self.storage);
+        // The SQLite-backed async transaction covers both SQL and alarm writes.
+        // A rejected alarm write rolls back the lease and its consumed event.
+        let transaction = self
+            .storage
+            .transaction(move |_| async move {
+                input.now = unix_seconds();
+                if input.now > input.valid_until {
+                    outcome.replace(Some(Ok(error_response(
+                        "authentication event expired",
+                        401,
+                    )?)));
+                    return Ok(());
                 }
-                Ok(Response::from_json(&reply.body)?.with_status(reply.status))
-            }
+                let db = Sqlite(&sql);
+                let reply = match dispatch(&db, &input) {
+                    Ok(reply) => reply,
+                    Err(failure) => {
+                        outcome.replace(Some(Err(failure)));
+                        return Err(Error::from("Request rejected"));
+                    }
+                };
+                let response = Response::from_json(&reply.body)?.with_status(reply.status);
+                if input.method != "GET" {
+                    let deadline = next_deadline(&db).map_err(database_error)?;
+                    #[cfg(feature = "storage-probe")]
+                    let deadline = if fail_alarm { Some(0) } else { deadline };
+                    rearm(&storage, deadline).await?;
+                }
+                outcome.replace(Some(Ok(response)));
+                Ok(())
+            })
+            .await;
+        let outcome = result.borrow_mut().take();
+        match (transaction, outcome) {
+            (Ok(()), Some(Ok(response))) => Ok(response),
             (Err(_), Some(Err(failure))) => {
                 Ok(Response::from_json(&failure.body)?.with_status(failure.status))
             }
@@ -217,14 +248,15 @@ impl DurableObject for Project {
     async fn alarm(&self) -> Result<Response> {
         let sql = self.storage.sql();
         self.initialize(&sql)?;
-        let db = Sqlite(&sql);
-        let deadline = Cell::new(None);
-        transaction_sync(&self.storage, || {
-            reap_expired(&db, (js_sys::Date::now() / 1000.0) as i64).map_err(database_error)?;
-            deadline.set(next_deadline(&db).map_err(database_error)?);
-            Ok(())
-        })?;
-        self.rearm(deadline.get()).await?;
+        let storage = Rc::clone(&self.storage);
+        self.storage
+            .transaction(move |_| async move {
+                let db = Sqlite(&sql);
+                reap_expired(&db, unix_seconds()).map_err(database_error)?;
+                let deadline = next_deadline(&db).map_err(database_error)?;
+                rearm(&storage, deadline).await
+            })
+            .await?;
         Response::ok("")
     }
 }
@@ -267,20 +299,21 @@ struct Migration {
     version: u32,
 }
 
-impl Project {
-    async fn rearm(&self, deadline: Option<i64>) -> Result<()> {
-        // Invoke the alarm write before yielding. workerd coalesces it with
-        // the preceding SQLite writes, and no other event can choose a
-        // deadline between the query and this write.
-        match deadline {
-            Some(deadline) => {
-                let date = js_sys::Date::new(&JsValue::from_f64(deadline as f64 * 1000.0));
-                self.storage.set_alarm(ScheduledTime::new(date)).await
-            }
-            None => self.storage.delete_alarm().await,
-        }
-    }
+fn unix_seconds() -> i64 {
+    (js_sys::Date::now() / 1000.0) as i64
+}
 
+async fn rearm(storage: &Storage, deadline: Option<i64>) -> Result<()> {
+    match deadline {
+        Some(deadline) => {
+            let date = js_sys::Date::new(&JsValue::from_f64(deadline as f64 * 1000.0));
+            storage.set_alarm(ScheduledTime::new(date)).await
+        }
+        None => storage.delete_alarm().await,
+    }
+}
+
+impl Project {
     fn initialize(&self, sql: &SqlStorage) -> Result<()> {
         if self.initialized.get() {
             return Ok(());
