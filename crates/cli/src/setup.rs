@@ -156,7 +156,7 @@ impl SiteConfig {
         )?;
         let credentials = updated.credentials(true)?;
         let cold_root = credentials.public_key().map_err(input_error)?;
-        let mut status = read_status(&updated.origin)?;
+        let status = read_status(&updated.origin)?;
         check_status(&status, &cold_root)?;
         let recipient = get_profile(
             profile,
@@ -180,19 +180,17 @@ impl SiteConfig {
             ));
         }
 
-        if !is_current_epoch(&status, id, &recipient, expires_at) {
-            if let Err(error) =
+        if !is_current_epoch(&status, id, &recipient, expires_at)
+            && let Err(error) =
                 send_epoch(&updated.origin, &credentials, id, &recipient, expires_at)
-            {
-                // A failed response can follow a committed write. Verify the exact live epoch.
-                let Ok(live_status) = read_status(&updated.origin) else {
-                    return Err(error);
-                };
-                status = live_status;
-                check_status(&status, &cold_root)?;
-                if !is_current_epoch(&status, id, &recipient, expires_at) {
-                    return Err(error);
-                }
+        {
+            // A failed response can follow a committed write. Verify the exact live epoch.
+            let Ok(status) = read_status(&updated.origin) else {
+                return Err(error);
+            };
+            check_status(&status, &cold_root)?;
+            if !is_current_epoch(&status, id, &recipient, expires_at) {
+                return Err(error);
             }
         }
         let mut config = updated.config;
@@ -591,9 +589,8 @@ pub(crate) fn run(args: SetupArgs, site: Option<String>) -> Result<()> {
     if config.get(&epoch_setting).is_none() {
         config.set(&epoch_setting, &epoch)?;
     }
-    if config.get(&site.setting("AUTHORIZING_ROOT")).is_none() {
-        config.set(&site.setting("AUTHORIZING_ROOT"), &cold)?;
-    }
+    let authorization_setting = site.setting("AUTHORIZING_ROOT");
+    let working_was_authorized = config.get(&authorization_setting) == Some(cold.as_str());
     config.save(&path)?;
 
     let status = deploy_then_authorize(
@@ -620,16 +617,35 @@ pub(crate) fn run(args: SetupArgs, site: Option<String>) -> Result<()> {
             }
         },
     )?;
-    println!("Site {} is live at {origin}.", site.0);
-    if status["epoch_initialized"] == true
-        && status["epoch"]["recipient"].as_str() != Some(epoch.as_str())
-    {
+    if check_working_epoch(&status, &epoch, working_was_authorized)? {
+        if !working_was_authorized {
+            config.set(&authorization_setting, &cold)?;
+            config.save(&path)?;
+        }
+    } else {
         eprintln!(
             "The configured working key is not the latest live epoch. Run tixology --site {} authority status to inspect it.",
             site.0
         );
     }
+    println!("Site {} is live at {origin}.", site.0);
     Ok(())
+}
+
+fn check_working_epoch(
+    status: &Value,
+    expected: &str,
+    previously_authorized: bool,
+) -> Result<bool> {
+    // Called after a successful initial issuance or when issuance was skipped.
+    let confirmed = status["epoch_initialized"] == false
+        || status["epoch"]["recipient"].as_str() == Some(expected);
+    if !confirmed && !previously_authorized {
+        return Err(input_error(
+            "the live deployment has no current epoch matching this working key. Restore its working profile or authorize a fresh key with authority epoch --working-profile",
+        ));
+    }
+    Ok(confirmed)
 }
 
 fn deploy(root: &Path, site: &Site) -> Result<()> {
@@ -960,6 +976,16 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn setup_cannot_confirm_a_provisional_profile_when_another_key_already_holds_the_epoch() {
+        let mut ready = status("cold", true, false);
+        ready["epoch"] = json!({"id":"existing","recipient":"other","expires_at":null});
+        assert!(check_working_epoch(&ready, "provisional", false).is_err());
+        assert!(check_working_epoch(&ready, "other", false).unwrap());
+        assert!(!check_working_epoch(&ready, "known-working", true).unwrap());
+        assert!(check_working_epoch(&status("cold", false, false), "initial", false).unwrap());
     }
 
     fn status(cold_root: &str, epoch_initialized: bool, cold_revoked: bool) -> Value {

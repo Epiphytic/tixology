@@ -70,7 +70,7 @@ impl Config {
     }
 
     pub(super) fn set(&mut self, name: &str, value: &str) -> Result<()> {
-        if value.contains(['\r', '\n', '\0', '\'', '"']) {
+        if value.contains(['\r', '\n', '\0']) || value.starts_with(['\'', '"']) {
             return Err(input_error(format!("invalid characters in {name}")));
         }
         let line = format!("{name}={value}\n");

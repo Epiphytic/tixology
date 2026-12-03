@@ -250,7 +250,7 @@ enum AuthorityCommand {
     /// Revoke a key and its delegation lineage
     Revoke {
         key: String,
-        /// Sign with the site's cold root to revoke an epoch or the cold root itself
+        /// Sign this revocation with the site's cold root
         #[arg(long)]
         cold: bool,
     },

@@ -43,6 +43,8 @@ class DeployTests(unittest.TestCase):
 import json, os, sys
 from pathlib import Path
 if Path(sys.argv[0]).name == "terraform" and sys.argv[2:3] == ["output"]:
+    if terraform := os.environ.get("REAL_TERRAFORM_STATE_READER"):
+        os.execv(terraform, [terraform, *sys.argv[1:]])
     state = next(arg.removeprefix("-state=") for arg in sys.argv if arg.startswith("-state="))
     try:
         print(json.loads(Path(state).read_text())["outputs"]["cold_root"]["value"])
@@ -64,13 +66,15 @@ with open(os.environ["CALL_LOG"], "a") as log:
             command.write_text(recorder)
             command.chmod(0o755)
 
-    def run_deploy(self, *args, script=None, input=None):
+    def run_deploy(self, *args, script=None, input=None, real_state_reader=False):
         script = self.script if script is None else script
         self.assertTrue(script.exists(), "Cloudflare deploy entry point is missing")
         env = {
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "CALL_LOG": str(self.log),
         }
+        if real_state_reader:
+            env["REAL_TERRAFORM_STATE_READER"] = shutil.which("terraform")
         return subprocess.run(["bash", str(script), *args], env=env, text=True, capture_output=True, input=input)
 
     def calls(self):
@@ -245,6 +249,29 @@ with open(os.environ["CALL_LOG"], "a") as log:
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("could not verify the cold root", result.stderr)
         self.assertFalse(self.log.exists())
+
+    @unittest.skipUnless(shutil.which("terraform"), "requires Terraform for a local state fixture")
+    def test_setup_reads_output_from_previously_initialized_local_state(self):
+        terraform = shutil.which("terraform")
+        state = self.state / "dev"
+        config = self.root / "local-state-fixture"
+        config.mkdir()
+        (config / "main.tf").write_text(
+            'terraform {\n  backend "local" {}\n}\n'
+            f'output "cold_root" {{\n  value = "{self.operator}"\n}}\n'
+        )
+        env = {**os.environ, "TF_DATA_DIR": str(state / "data"), "TF_WORKSPACE": "default"}
+        for args in (
+            ["init", "-input=false", f"-backend-config=path={state / 'terraform.tfstate'}"],
+            ["apply", "-input=false", "-auto-approve"],
+        ):
+            result = subprocess.run(
+                [terraform, f"-chdir={config}", *args],
+                env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_deploy("dev", "setup", input="yes\n", real_state_reader=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_apply_keeps_terraform_confirmation(self):
         result = self.run_deploy("prod", "apply")
