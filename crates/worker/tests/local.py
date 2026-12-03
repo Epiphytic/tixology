@@ -173,6 +173,8 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP INDEX grants_parent_id;
+            DROP TABLE task_handoff_grants;
             DROP TABLE task_attributions;
             DROP TABLE task_handoffs;
             DROP TABLE task_leases;

@@ -37,8 +37,8 @@ On the phase 3 release build (macOS 26.6 arm64), draining the ordered 101-task f
 
 | Operation | Native p50 / p95 | Local workerd p50 / p95 |
 | --- | --- | --- |
-| Claim next | 0.956 / 1.116 ms | 2.302 / 2.900 ms |
-| Heartbeat | 0.759 / 0.923 ms | 1.998 / 2.497 ms |
-| Complete | 0.764 / 0.925 ms | 2.096 / 2.925 ms |
+| Claim next | 0.847 / 0.966 ms | 2.181 / 2.717 ms |
+| Heartbeat | 0.722 / 0.861 ms | 2.013 / 2.722 ms |
+| Complete | 0.812 / 0.941 ms | 2.115 / 2.549 ms |
 
 The domain test `claim_next_queue_uses_the_granted_path_range` also counts SQLite VM instructions to detect queue scans across unrelated branches. It exercises separate read and claim grants.
