@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "tixology",
+  "project_id": "a8642d2f-9bb6-4c0c-abf1-3cc106aded28"
+}
