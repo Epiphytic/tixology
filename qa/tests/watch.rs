@@ -107,3 +107,49 @@ fn delivery_rechecks_ancestor_revocation_and_expiry() {
     revoked.expect_quiet_or_closed();
     expired.expect_quiet_or_closed();
 }
+
+#[test]
+#[ignore = "run with python3 qa/profile.py --watches"]
+fn watch_delivery_profile() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Instant;
+
+    let p = Project::new();
+    p.bootstrap();
+    let mut clients: Vec<_> = (0..16)
+        .map(|_| Watch::connect(&p, 1, "/watch?branch=/task/&status=open"))
+        .collect();
+    let url = p.0.strip_prefix("http://").unwrap();
+    let (host, project) = url.split_once('/').unwrap();
+    let mut samples = Vec::new();
+    for i in 0..101 {
+        let id = format!("sample-{i}");
+        let body = json!({"id":id,"title":id,"path":format!("/task/{id}/")}).to_string();
+        let auth = p.signed(1, "POST", "/nodes", body.as_bytes());
+        let request = format!(
+            "POST /{project}/nodes HTTP/1.1\r\nHost: {host}\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut stream = TcpStream::connect(host).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let start = Instant::now();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+        for client in &mut clients {
+            assert_eq!(client.event()["id"], id);
+        }
+        if i > 0 {
+            samples.push(start.elapsed().as_micros());
+        }
+    }
+    samples.sort_unstable();
+    println!(
+        "commit and deliver to 16 sockets, 100 samples: p50={} us p95={} us",
+        samples[49], samples[94]
+    );
+}
