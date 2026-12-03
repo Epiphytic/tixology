@@ -150,16 +150,17 @@ fn migration_installs_saved_schema_with_fts_and_foreign_keys() {
         .unwrap();
     assert_eq!(version, 1);
     connection
-        .pragma_update(None, "foreign_keys", true)
+        .execute_batch(
+            "CREATE TRIGGER check_connection AFTER INSERT ON nodes BEGIN
+         INSERT INTO edges(from_id, to_id) VALUES (new.id, 'absent'); END;",
+        )
         .unwrap();
-    assert!(
-        connection
-            .execute(
-                "INSERT INTO edges (from_id, to_id) VALUES ('n1', 'absent')",
-                []
-            )
-            .is_err()
+    let other = r#"{"id":"n2","path":"/task/other/","title":"Other"}"#;
+    assert_eq!(
+        server.request("POST", "/projects/alpha/nodes", other).0,
+        500
     );
+    assert_eq!(server.request("GET", "/projects/alpha/nodes/n2", "").0, 404);
     connection
         .execute("INSERT INTO node_fts (title) VALUES ('Café')", [])
         .unwrap();
