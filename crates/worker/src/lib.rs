@@ -351,7 +351,7 @@ impl DurableObject for Project {
                     let (mime, data) =
                         match (format, reply.body.get("turtle").and_then(Value::as_str)) {
                             ("turtle", Some(graph)) => {
-                                ("text/turtle; charset=utf-8".to_owned(), graph.to_owned())
+                                ("text/turtle".to_owned(), graph.to_owned())
                             }
                             _ => tixology_ontology::render(format, &project, &reply.body)
                                 .map_err(|failure| Error::from(failure.to_string()))?,
