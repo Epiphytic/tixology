@@ -1,0 +1,23 @@
+# Tixology implementation plan
+
+An agent should be able to claim a task, load just the project and role context it needs, update an authorized specification, record the decision, and complete the task. If the agent disappears, another agent should be able to resume the work.
+
+## Proposed architecture
+
+Use one project forest per SQLite file locally and one SQLite-backed Durable Object per project on Cloudflare. Keep the graph vocabulary, authorization rules, request types, and lease transitions in a shared Rust library. Build a native CLI with a local HTTP server and a Worker entry point compiled to Wasm. Both serve the same HTTP contract. Keep native SQLite and networking dependencies out of the Worker build. The CLI can target either server.
+
+Give each node one canonical hierarchy path for authorization. Typed edges express dependencies, specification references, and historical relationships independently of that path. A reference to another branch confers no access to it. Use shared versioned SQL migrations and thin runtime adapters for transactions, timers, and sockets.
+
+## Delivery milestones
+
+- [ ] **1. Prove both runtimes.** Apply the same initial migration, write a node, restart, and retrieve it through HTTP using both native SQLite and a local Worker runtime. Exercise rollback, foreign keys, and FTS5 tokenizer availability on both. Record release binary size, compressed Worker size, and idle native memory as the baseline for keeping the project light.
+- [ ] **2. Establish the forest and trust boundary.** Implement task, spec, and history nodes, typed edges, signed JWT verification, and an operator command for granting read, write, claim, or append on canonical tree paths. Bind identity to issuer and subject. Enforce expiry and revocation on every operation. Verify an agent can edit one task branch and one spec branch while a similarly named sibling stays inaccessible. Check both endpoints of edge mutations.
+- [ ] **3. Ship the agent task loop.** Expose ready, claim-next, claim-by-ID, heartbeat, and complete through HTTP and CLI. Select dependency-ready work in stable order. Atomically claim with an expiring token and require the current owner and token for renewal or completion. Recover leases on startup and at the earliest deadline using a native timer or an idempotent Durable Object alarm. Race two agents for one task, kill the winner, reclaim it, and verify the old token cannot finish it.
+- [ ] **4. Deliver bounded context and ontology export.** Export a whole authorized forest, subtree, or rooted neighborhood. Allow separate roots and depths for project, task, and role context, with follow-up retrieval by ID. Apply grants during traversal, deduplicate cycles and diamonds, and mark boundaries only for visible omitted edges. Serialize one flat result as JSON-LD, agent-readable YAML, or Turtle. Compare IDs and relations across formats and test depth zero, overlapping roots, and hidden neighbors.
+- [ ] **5. Add project memory.** Append timestamped ADRs, PRs, and approvals linked to commits and affected nodes. Cap history separately from structural depth and support explicit historical lookup, including superseded decisions. Index spec titles, summaries, and precomputed aliases with FTS5. Make historical search opt-in and keep tasks outside the index. Verify chronological ordering, alias updates, index rebuilds, and grant filtering before ranking and limiting results.
+- [ ] **6. Add filtered watches.** Subscribe over WebSocket to a task or branch and select completion or other status changes. Publish committed changes, recheck read grants on delivery, and let reconnecting clients refresh current state. Use native sockets locally and hibernatable sockets on Cloudflare. Test expiry, revocation, rollback, and wake from hibernation.
+- [ ] **7. Verify a release.** Run the same end-to-end fixture on both hosts. Exercise a task that changes a spec, records an approval, and wakes a watcher. Document local startup, database migration and restore, Worker deployment, and identity bootstrap. Compare footprint to milestone 1. Add certificate and Nostr NIP-98 identity adapters if required by adopters, reusing the existing principal and grants model.
+
+The proposed first usable release ends at milestone 3. The full PDF workflow runs through milestone 7. JWT is the proposed initial signed identity method. Local and hosted instances each own their data.
+
+Cloudflare documents the storage transaction surface and the single, retryable alarm per object. [SQLite storage](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) · [Alarms](https://developers.cloudflare.com/durable-objects/api/alarms/)
