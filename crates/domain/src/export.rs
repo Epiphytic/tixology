@@ -21,16 +21,16 @@ enum Export {
     Neighborhood { roots: Vec<Root> },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Root {
     id: String,
     depth: usize,
-    #[serde(default, rename = "layer")]
-    _layer: Option<Layer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layer: Option<Layer>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Layer {
     Project,
@@ -60,6 +60,14 @@ struct Boundary {
     id: String,
     from_id: String,
     kind: String,
+    direction: Direction,
+}
+
+#[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+enum Direction {
+    Incoming,
+    Outgoing,
 }
 
 #[derive(Deserialize)]
@@ -70,7 +78,6 @@ struct NodePath {
 
 #[derive(Deserialize)]
 struct Neighbor {
-    anchor: String,
     neighbor: String,
     path: String,
     #[serde(flatten)]
@@ -110,22 +117,22 @@ const NEIGHBORS: &str = "
         FROM child_paths c
         WHERE c.candidate IS NOT NULL
     )
-    SELECT f.id AS anchor, n.id AS neighbor, n.path, e.from_id, e.to_id, e.kind
+    SELECT n.id AS neighbor, n.path, e.from_id, e.to_id, e.kind
     FROM frontier f
     CROSS JOIN edges e ON e.from_id = f.id
     CROSS JOIN nodes n ON n.id = e.to_id
     UNION ALL
-    SELECT f.id AS anchor, n.id AS neighbor, n.path, e.from_id, e.to_id, e.kind
+    SELECT n.id AS neighbor, n.path, e.from_id, e.to_id, e.kind
     FROM frontier f
     CROSS JOIN edges e ON e.to_id = f.id
     CROSS JOIN nodes n ON n.id = e.from_id
     UNION ALL
-    SELECT f.id AS anchor, n.id AS neighbor, n.path,
+    SELECT n.id AS neighbor, n.path,
            n.id AS from_id, f.id AS to_id, 'contains' AS kind
     FROM frontier f
     CROSS JOIN nodes n ON n.path = f.parent
     UNION ALL
-    SELECT c.id AS anchor, n.id AS neighbor, n.path,
+    SELECT n.id AS neighbor, n.path,
            c.id AS from_id, n.id AS to_id, 'contains' AS kind
     FROM child_paths c
     CROSS JOIN nodes n ON n.path = c.candidate
@@ -182,6 +189,32 @@ fn graph(
     Ok(json!({"nodes": nodes, "edges": edges, "boundaries": boundaries}))
 }
 
+fn partition_facts(
+    facts: BTreeSet<Edge>,
+    selected: impl Fn(&str) -> bool,
+) -> (BTreeSet<Edge>, BTreeSet<Boundary>) {
+    let mut edges = BTreeSet::new();
+    let mut boundaries = BTreeSet::new();
+    for edge in facts {
+        let (id, from_id, direction) = match (selected(&edge.from_id), selected(&edge.to_id)) {
+            (true, true) => {
+                edges.insert(edge);
+                continue;
+            }
+            (true, false) => (edge.to_id, edge.from_id, Direction::Outgoing),
+            (false, true) => (edge.from_id, edge.to_id, Direction::Incoming),
+            (false, false) => continue,
+        };
+        boundaries.insert(Boundary {
+            id,
+            from_id,
+            kind: edge.kind,
+            direction,
+        });
+    }
+    (edges, boundaries)
+}
+
 impl Operation<'_> {
     pub(super) fn export(&self) -> Result<Value, Failure> {
         let input: Export = self.parse()?;
@@ -206,19 +239,19 @@ impl Operation<'_> {
         }
         let scope = Scope::new(self.read_branches()?);
         match input {
-            Export::Forest => self.export_branches(&scope.0),
+            Export::Forest => self.export_forest(&scope),
             Export::Subtree { id } => {
                 let root = self.load_node(&id)?;
                 if !scope.reads(&root.path) {
                     return Err(not_found());
                 }
-                self.export_branches(&[root.path])
+                self.export_subtree(&root.path, &scope)
             }
             Export::Neighborhood { roots } => self.export_neighborhood(roots, &scope),
         }
     }
 
-    fn export_branches(&self, branches: &[String]) -> Result<Value, Failure> {
+    fn nodes_in_branches(&self, branches: &[String]) -> Result<Nodes, Failure> {
         let mut nodes = Nodes::new();
         for branch in branches {
             for row in self.query(
@@ -229,6 +262,11 @@ impl Operation<'_> {
                 nodes.insert(node.id.clone(), node);
             }
         }
+        Ok(nodes)
+    }
+
+    fn export_forest(&self, scope: &Scope) -> Result<Value, Failure> {
+        let nodes = self.nodes_in_branches(&scope.0)?;
         let by_path: BTreeMap<_, _> = nodes
             .values()
             .map(|node| (node.path.as_str(), node.id.as_str()))
@@ -253,6 +291,38 @@ impl Operation<'_> {
         graph(nodes, edges, BTreeSet::new())
     }
 
+    fn export_subtree(&self, path: &str, scope: &Scope) -> Result<Value, Failure> {
+        let nodes = self.nodes_in_branches(&[path.to_owned()])?;
+        let selected: Vec<_> = nodes.values().collect();
+        let mut facts = BTreeSet::new();
+        for batch in selected.chunks(BATCH_SIZE) {
+            for neighbor in self.neighbors(
+                batch
+                    .iter()
+                    .map(|node| (node.id.as_str(), node.path.as_str())),
+            )? {
+                if scope.reads(&neighbor.path) {
+                    facts.insert(neighbor.edge);
+                }
+            }
+        }
+        let (edges, boundaries) = partition_facts(facts, |id| nodes.contains_key(id));
+        graph(nodes, edges, boundaries)
+    }
+
+    fn neighbors<'a>(
+        &self,
+        nodes: impl Iterator<Item = (&'a str, &'a str)>,
+    ) -> Result<Vec<Neighbor>, Failure> {
+        let args: Vec<_> = nodes
+            .map(|(id, path)| json!([id, path, parent_path(path), path_upper(path)]))
+            .collect();
+        self.query(NEIGHBORS, &[json!(args).to_string().into()])?
+            .into_iter()
+            .map(decode)
+            .collect()
+    }
+
     fn export_neighborhood(&self, roots: Vec<Root>, scope: &Scope) -> Result<Value, Failure> {
         let mut levels = vec![BTreeMap::new(); MAX_DEPTH + 1];
         let root_ids: Vec<_> = roots.iter().map(|root| &root.id).collect();
@@ -267,14 +337,13 @@ impl Operation<'_> {
             }
             root_paths.insert(node.id, node.path);
         }
-        for root in roots {
+        for root in &roots {
             let path = root_paths.get(&root.id).ok_or_else(not_found)?.clone();
-            levels[root.depth].insert(root.id, path);
+            levels[root.depth].insert(root.id.clone(), path);
         }
 
         let mut selected = BTreeSet::new();
         let mut facts = BTreeSet::new();
-        let mut boundaries = BTreeSet::new();
         // Process decreasing remaining depth so the first visit has the
         // greatest budget available from any root or path.
         for depth in (0..=MAX_DEPTH).rev() {
@@ -285,38 +354,23 @@ impl Operation<'_> {
                 })
                 .collect();
             for batch in frontier.chunks(BATCH_SIZE) {
-                let args: Vec<_> = batch
-                    .iter()
-                    .map(|node| {
-                        json!([
-                            node.id,
-                            node.path,
-                            parent_path(&node.path),
-                            path_upper(&node.path)
-                        ])
-                    })
-                    .collect();
-                for row in self.query(NEIGHBORS, &[json!(args).to_string().into()])? {
-                    let candidate: Neighbor = decode(row)?;
+                for candidate in self.neighbors(
+                    batch
+                        .iter()
+                        .map(|node| (node.id.as_str(), node.path.as_str())),
+                )? {
                     if !scope.reads(&candidate.path) {
                         continue;
                     }
                     if depth > 0 && !selected.contains(&candidate.neighbor) {
                         levels[depth - 1].insert(candidate.neighbor, candidate.path);
-                    } else if depth == 0 {
-                        boundaries.insert(Boundary {
-                            id: candidate.neighbor,
-                            from_id: candidate.anchor,
-                            kind: candidate.edge.kind.clone(),
-                        });
                     }
                     facts.insert(candidate.edge);
                 }
             }
         }
 
-        boundaries.retain(|boundary| !selected.contains(&boundary.id));
-        facts.retain(|edge| selected.contains(&edge.from_id) && selected.contains(&edge.to_id));
+        let (edges, boundaries) = partition_facts(facts, |id| selected.contains(id));
         let ids: Vec<_> = selected.iter().collect();
         let mut nodes = Nodes::new();
         for batch in ids.chunks(BATCH_SIZE) {
@@ -329,6 +383,8 @@ impl Operation<'_> {
                 nodes.insert(node.id.clone(), node);
             }
         }
-        graph(nodes, facts, boundaries)
+        let mut result = graph(nodes, edges, boundaries)?;
+        result["roots"] = json!(roots);
+        Ok(result)
     }
 }

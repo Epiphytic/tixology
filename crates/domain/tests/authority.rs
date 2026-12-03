@@ -1034,9 +1034,16 @@ fn exports_layered_neighborhoods_with_directed_readable_facts() {
     );
     assert_eq!(
         graph["boundaries"],
-        json!([{"id":"omitted","from_id":"leaf","kind":"contains"}])
+        json!([{"id":"omitted","from_id":"leaf","kind":"contains","direction":"outgoing"}])
     );
 
+    assert_eq!(
+        graph["roots"],
+        json!([
+            {"id":"mid","depth":0,"layer":"task"},
+            {"id":"spec","depth":2,"layer":"project"}
+        ])
+    );
     let continuation = host.invoke(CHILD, "GET", "/nodes/omitted", Value::Null, 200);
     assert_eq!(continuation["id"], graph["boundaries"][0]["id"]);
 
@@ -1056,7 +1063,12 @@ fn exports_layered_neighborhoods_with_directed_readable_facts() {
             .collect::<Vec<_>>(),
         ["gap", "leaf", "mid", "omitted", "root"]
     );
-    assert!(graph["boundaries"].as_array().unwrap().is_empty());
+    assert_eq!(
+        graph["boundaries"],
+        json!([
+            {"id":"spec","from_id":"mid","kind":"references","direction":"incoming"}
+        ])
+    );
     let graph = host.invoke(
         CHILD,
         "POST",
@@ -1162,6 +1174,107 @@ fn shallow_exports_do_not_scan_unrelated_or_deep_descendant_branches() {
             .all(|node| node["path"].as_str().unwrap().starts_with("/task/scope/"))
     );
     assert!(profile.0 < 50, "{profile:?}");
+}
+
+#[test]
+fn exports_directional_boundaries_and_preserves_repeated_root_metadata() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        ("hidden", "/task/work/"),
+        ("root", "/task/work/root/"),
+        ("child", "/task/work/root/child/"),
+        ("leaf", "/task/work/root/child/leaf/"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    for (from, to) in [("root", "child"), ("child", "root")] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/edges",
+            json!({"from_id":from,"to_id":to,"kind":"references"}),
+            201,
+        );
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "read-root",
+            "root-task",
+            CHILD,
+            "/task/work/root/",
+            &["read"],
+        ),
+        201,
+    );
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/jsonld",
+        json!({
+            "mode":"neighborhood","roots":[{"id":"root","depth":0}]
+        }),
+        200,
+    );
+    assert_eq!(graph["roots"], json!([{"id":"root","depth":0}]));
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(graph["edges"], json!([]));
+    assert_eq!(
+        graph["boundaries"],
+        json!([
+            {"id":"child","from_id":"root","kind":"contains","direction":"outgoing"},
+            {"id":"child","from_id":"root","kind":"references","direction":"incoming"},
+            {"id":"child","from_id":"root","kind":"references","direction":"outgoing"}
+        ])
+    );
+
+    let roots =
+        json!([{"id":"root","depth":0,"layer":"task"},{"id":"root","depth":2,"layer":"role"}]);
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/jsonld",
+        json!({
+            "mode":"neighborhood","roots":roots
+        }),
+        200,
+    );
+    assert_eq!(graph["roots"], roots);
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(graph["boundaries"], json!([]));
+
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/jsonld",
+        json!({"mode":"subtree","id":"child"}),
+        200,
+    );
+    assert_eq!(
+        graph["boundaries"],
+        json!([
+            {"id":"root","from_id":"child","kind":"contains","direction":"incoming"},
+            {"id":"root","from_id":"child","kind":"references","direction":"incoming"},
+            {"id":"root","from_id":"child","kind":"references","direction":"outgoing"}
+        ])
+    );
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/jsonld",
+        json!({"mode":"subtree","id":"root"}),
+        200,
+    );
+    assert_eq!(graph["boundaries"], json!([]));
 }
 
 #[test]
