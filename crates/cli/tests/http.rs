@@ -495,3 +495,106 @@ fn export_streams_large_results_to_stdout() {
     );
     assert_eq!(output.stdout.len(), body.len() + 1);
 }
+
+#[test]
+fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
+    use tungstenite::{
+        Message, accept_hdr,
+        handshake::server::{Request, Response},
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let mut child = cli()
+        .env("TIXOLOGY_ORIGIN", &origin)
+        .env("TIXOLOGY_PROJECT", "sample")
+        .args([
+            "watch",
+            "--branch",
+            "/task/review/",
+            "--status",
+            "completed",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let (seen, wait) = std::sync::mpsc::channel();
+    const PATH: &str = "/projects/sample/watch?branch=/task/review/&status=completed";
+    const EVENT: &str = r#"{"id":"review","path":"/task/review/","status":"completed"}"#;
+    thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "CLI made no WebSocket request"
+                        );
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut socket = accept_hdr(stream, |req: &Request, res: Response| {
+                assert_eq!(req.uri().to_string(), PATH);
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs() as i64;
+                let signed = tixology_identity::verify(
+                    req.headers()["authorization"].to_str().unwrap(),
+                    &format!("{origin}{PATH}"),
+                    "GET",
+                    &[],
+                    now,
+                )
+                .unwrap();
+                assert_eq!(signed.principal, PUBKEY);
+                Ok(res)
+            })
+            .unwrap();
+            socket
+                .send(Message::Text(format!("\n {EVENT}\n ").into()))
+                .unwrap();
+            wait.recv_timeout(Duration::from_secs(3))
+                .expect("CLI did not flush its event while connected");
+            socket.close(None).unwrap();
+            socket.flush().unwrap();
+        });
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&line).unwrap(),
+            serde_json::from_str::<serde_json::Value>(EVENT).unwrap()
+        );
+        assert_eq!(line.matches('\n').count(), 1);
+        seen.send(()).unwrap();
+        worker.join().unwrap();
+    });
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn status_refresh_sends_a_signed_get() {
+    let output = exchange(
+        &["status", "review"],
+        b"",
+        "GET /projects/sample/tasks/review/status HTTP/1.1",
+        b"",
+        OK,
+    );
+    assert!(output.status.success());
+}

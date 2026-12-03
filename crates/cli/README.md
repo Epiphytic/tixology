@@ -48,6 +48,18 @@ The CLI signs the HTTP method, full URL, and exact request body with NIP-98. It 
 
 After exit `3`, a mutation may already have committed. Retry an atomic handoff with the same idempotency key and unchanged JSON. A claim whose response was lost may hold a lease until it expires. Wait for that lease to expire and check task availability before retrying the claim. For other mutations, verify the resulting state before repeating them.
 
+## Watch task status
+
+```sh
+tixology watch --task review
+tixology watch --branch /task/review/ --status completed
+tixology status review
+```
+
+A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. It accepts exactly one scope, `--task` or `--branch`. Use `--status open`, `claimed`, or `completed` to filter events. A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin, using a certificate-verified WebSocket for HTTPS origins.
+
+Watches start with future changes and do not replay missed events. After a disconnect, open a new watch and use `tixology status ID` in a separate invocation to refresh the current state of each task of interest.
+
 ## Release footprint
 
 On arm64 macOS with Rust 1.96.1, the stripped release binary occupied 3,175,408 bytes (3.03 MiB). Across 100 fresh processes, `pubkey` took 1.89 ms at the median and 2.10 ms at the 95th percentile. This includes process startup and local public-key derivation with warm filesystem caches.
