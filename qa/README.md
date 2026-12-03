@@ -1,0 +1,23 @@
+# HTTP conformance
+
+Run `python3 qa/run.py` from the repository root. It starts the native service and Wrangler on loopback with separate temporary project stores and runs the same Rust assertions against each. The fixture covers creation, retrieval, project isolation, path conflicts, validation, and absence of a partial write after a conflict. Both runtimes stop when the fixture exits.
+
+To exercise an already-running disposable server, set `TIXOLOGY_TEST_URL` to its origin and run `cargo test --manifest-path qa/Cargo.toml --locked`. Each invocation writes new test projects.
+
+The root schema tests require a sqlite3 executable with FTS5. Install the Rust wasm32-unknown-unknown target and worker-build 0.9.0, and provide Node.js with npx and Python 3. Run all phase 1 checks from the repository root:
+
+```sh
+cargo test --locked
+cargo test --locked --manifest-path crates/native/Cargo.toml
+cargo clippy --locked --manifest-path crates/worker/Cargo.toml --target wasm32-unknown-unknown --all-features -- -D warnings
+python3 crates/worker/tests/local.py
+python3 qa/run.py
+```
+
+To measure the compressed release Worker including its JavaScript shim, run the following from crates/worker:
+
+```sh
+npx --yes wrangler@4.170.0 deploy --dry-run --outdir build/release
+```
+
+With the reverse-edge index included, Wrangler reported 437.99 KiB raw and 163.91 KiB gzipped. The test-only storage probe is excluded from this measurement.
