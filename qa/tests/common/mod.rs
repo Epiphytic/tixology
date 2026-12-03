@@ -88,15 +88,15 @@ impl Project {
         header: Option<&str>,
         proof: Option<&str>,
     ) -> (u16, String, String) {
-        self.send_proofs(method, path, body, header, proof.as_slice())
+        self.send_credentials(method, path, body, header.as_slice(), proof.as_slice())
     }
 
-    pub fn send_proofs(
+    pub fn send_credentials(
         &self,
         method: &str,
         path: &str,
         body: &[u8],
-        header: Option<&str>,
+        authorization: &[&str],
         proofs: &[&str],
     ) -> (u16, String, String) {
         let mut cmd = Command::new("curl");
@@ -110,7 +110,7 @@ impl Project {
             "--request",
             method,
         ]);
-        if let Some(header) = header {
+        for header in authorization {
             cmd.args(["--header", &format!("Authorization: {header}")]);
         }
         for proof in proofs {
