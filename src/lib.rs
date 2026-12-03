@@ -2,7 +2,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// Initial schema. Apply inside a transaction and record its version in the same transaction.
+/// Initial project schema. Hosts enforce foreign keys on each connection and apply this
+/// in the transaction that records version 1 (native user_version or Worker schema table).
 pub const MIGRATION_V1: &str = include_str!("../migrations/0001_initial.sql");
 
 /// The request and response body for the phase 1 node endpoints.
@@ -25,7 +26,7 @@ impl fmt::Display for ValidationError {
         formatter.write_str(match self {
             Self::Id => "id must contain 1 to 128 ASCII letters, digits, hyphens, or underscores",
             Self::Path => "path must be a canonical /task/, /spec/, or /history/ path of at most 1024 bytes",
-            Self::Title => "title must contain visible text, without control characters, in at most 512 UTF-8 bytes",
+            Self::Title => "title must contain non-whitespace text, without control characters, in at most 512 UTF-8 bytes",
         })
     }
 }

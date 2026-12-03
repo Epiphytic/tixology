@@ -143,3 +143,13 @@ fn fts5_tokenizer_matches_unicode_text_without_diacritics() {
         "0\nRésumé — ΔΟΚΙΜΉ\n"
     );
 }
+
+#[test]
+fn incoming_edges_use_an_index() {
+    let output = run_sql(&format!(
+        "{MIGRATION_V1}\nEXPLAIN QUERY PLAN SELECT from_id FROM edges WHERE to_id = 'target';"
+    ));
+    assert!(output.status.success());
+    let plan = String::from_utf8(output.stdout).unwrap();
+    assert!(plan.contains("SEARCH edges"), "{plan}");
+}
