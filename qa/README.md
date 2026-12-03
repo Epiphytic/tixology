@@ -62,3 +62,43 @@ For project memory, use `python3 qa/profile.py --samples 100 --memory`. On macOS
 The Rust benchmark includes work inside FTS5. Run `cargo test --release --manifest-path crates/domain/Cargo.toml project_search_wall_time -- --ignored --nocapture`. With 100,000 readable nonmatches, exact ancestor terms brought the median one-hit search from 3,841 µs to 56 µs over 200 warmed samples. With 100,000 hidden matches, the same search measured 61 µs.
 
 Use `python3 qa/profile.py --samples 100 --watches` to measure a signed write through delivery to all 16 open sockets. Signing and connection setup precede timing. After one warm-up, 100 changes on macOS 26.6 arm64 measured native p50/p95 of 1.361/1.493 ms and local workerd 3.253/4.161 ms. The original native implementation opened one SQLite connection per delivered event and measured 15.167/21.916 ms in the same fixture. Each socket now reuses a connection and obtains a fresh read snapshot for each delivery.
+## Release footprint and latency
+
+Measured native and Worker revision `4a906d9`, the CLI at `d996435`, and a rebuild of the phase 1 baseline at `af804f6` on the same Apple M5 Max (macOS 26.6 arm64, build 25G72, Rust 1.96.1, Node 22.22.2). Native used bundled SQLite 3.53.2. The local Worker used workerd SQLite 3.54.1. These are single-machine, sequential loopback measurements.
+
+| Measurement | Phase 1 rebuild | Phase 7 release | Change |
+| --- | ---: | ---: | ---: |
+| Stripped native executable | 3,021,808 bytes | 4,443,840 bytes | +47.1% |
+| Stripped CLI executable | — | 3,531,680 bytes | — |
+| Native idle RSS before requests | 2,288 KiB | 2,544 KiB | +256 KiB |
+| Worker upload, raw | 437.99 KiB | 1,214.90 KiB | 2.77× |
+| Worker upload, gzip | 163.90 KiB | 466.40 KiB | 2.85× |
+
+The same-machine phase 1 rebuild reproduced the executable size. Idle RSS was 32 KiB below the original 2,320 KiB reading, and Wrangler's gzip estimate differed from the original by 0.01 KiB. Native Mach-O `__text` grew from 2,411,384 to 3,441,964 bytes, accounting for 72% of the file growth. The Worker Wasm code section grew from 205,617 to 818,312 bytes and accounted for 77% of the upload growth. The Wasm data section grew by 77,720 bytes and the JavaScript shim by 9,864 bytes. These section totals capture the cumulative cost of authentication, graph and task operations, format serialization, memory, and watches.
+
+From the repository root, build the release binaries and run the profiles:
+
+```sh
+cargo build --locked --release --manifest-path crates/native/Cargo.toml
+CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --manifest-path crates/cli/Cargo.toml
+stat -f '%z %N' crates/native/target/release/tixology-native crates/cli/target/release/tixology
+xcrun size -m crates/native/target/release/tixology-native
+python3 crates/native/scripts/baseline.py --samples 1200 --profile-output /tmp/tixology-release-native.sample
+python3 qa/profile.py --samples 100 --tasks
+```
+
+Use the Wrangler dry-run command above for the Worker upload sizes. It bundles the release build with size optimization and LTO, including the JavaScript shim and excluding the test storage probe.
+
+The native baseline script measured 5.441 ms to report its listening address and 10.762 ms for authenticated bootstrap with all migrations. Its 1,200 signed task-node creation and read pairs measured POST at 1.064 / 2.697 ms and GET at 0.498 / 0.657 ms (p50 / p95). The unsigned phase 1 rebuild needed 5.414 ms for its first POST including migration, followed by 0.308 / 0.379 ms for POST and 0.143 / 0.176 ms for GET over 100 pairs. The final workload adds bootstrap, HTTP authentication, authorization and replay bookkeeping, so the runs compare the costs of the two delivered contracts.
+
+The two-second native sample at a one-millisecond interval showed wait frames most often. Named leaf frames included `kevent` (1,510), `__psynch_cvwait` (1,166), and `semaphore_wait_trap` (1,011). File operations included `fsync` (73), `__open` (51), and `pwrite` (39). These are wall-clock samples across threads, and the single client signs between requests. The stripped profile identifies kernel waits and file operations without attributing application CPU time to individual features.
+
+The phase 7 signed comparison used the same node and task workloads as the phase 2 and 3 profiles above. The requests used NIP-98 against hosts configured with the QA JWT issuer fixture. Each runtime created and retrieved 101 specification nodes and processed an ordered queue of 101 tasks with a single client. The first response for each operation warmed the path, leaving 100 measured requests per operation. The clock excludes client signing and includes response transfer, signature verification, permission checks and SQLite operations. Worker results include the local proxy.
+
+| Operation | Native p50 / p95 (ms) | Local workerd p50 / p95 (ms) |
+| --- | ---: | ---: |
+| Create specification | 1.135 / 1.354 | 3.041 / 4.369 |
+| Read specification | 0.539 / 0.625 | 2.541 / 3.746 |
+| Claim next | 1.648 / 2.293 | 3.157 / 5.445 |
+| Heartbeat | 1.385 / 1.928 | 2.931 / 4.720 |
+| Complete | 1.537 / 2.091 | 3.052 / 4.931 |
