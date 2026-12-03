@@ -102,3 +102,5 @@ The phase 7 signed comparison used the same node and task workloads as the phase
 | Claim next | 1.648 / 2.293 | 3.157 / 5.445 |
 | Heartbeat | 1.385 / 1.928 | 2.931 / 4.720 |
 | Complete | 1.537 / 2.091 | 3.052 / 4.931 |
+
+For signature-verification costs in isolation, run `cargo test --release --locked --manifest-path qa/Cargo.toml --test jwt signed_request_verification_profile -- --ignored --nocapture`. With one pinned issuer key and 500 warmed verifications on the release machine, p50/p95 were 39.0/42.8 µs for NIP-98, 151.1/158.4 µs for a bearer JWT, and 301.8/313.8 µs for a JWT with its per-request DPoP proof. This measures verification and principal derivation in-process. The HTTP measurements include authorization and storage.

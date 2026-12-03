@@ -43,7 +43,11 @@ fn require_authentication_and_reject_mutation_replay() {
         201
     );
     let replay = p.send("POST", "/bootstrap", body.as_bytes(), Some(&auth));
-    assert!(matches!(replay.0, 401 | 409), "{replay:?}");
+    assert_eq!(replay.0, 409, "{replay:?}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&replay.1).unwrap()["error"],
+        "mutation event already consumed"
+    );
 }
 
 #[test]

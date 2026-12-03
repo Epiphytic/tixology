@@ -176,7 +176,7 @@ fn rejects_untrusted_claims_and_invalid_time_windows() {
         ("iat", json!(-1)),
         ("exp", json!(NOW + 3600)),
         ("exp", json!(NOW - 5)),
-        ("nbf", json!(NOW + 1)),
+        ("nbf", json!(NOW + 61)),
         ("nbf", Value::Null),
         ("cnf", Value::Null),
         ("cnf", json!({"jwk": jwk(3)})),
@@ -190,7 +190,8 @@ fn rejects_untrusted_claims_and_invalid_time_windows() {
     }
     let mut scalar = claims();
     scalar["aud"] = json!(ORIGIN);
-    scalar["nbf"] = json!(NOW);
+    scalar["exp"] = json!(NOW + 120);
+    scalar["nbf"] = json!(NOW + 60);
     assert!(verify_bearer(&compact(&access_header(), &scalar, 2)).is_ok());
 }
 

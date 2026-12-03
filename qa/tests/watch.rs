@@ -1,7 +1,7 @@
 mod common;
 #[path = "common/socket.rs"]
 mod socket;
-pub use common::Project;
+use common::Project;
 use common::pubkey;
 use serde_json::json;
 use socket::Watch;

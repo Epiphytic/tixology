@@ -1,8 +1,10 @@
 mod common;
+// Each integration binary uses a subset of the shared socket fixture.
+#[allow(dead_code)]
 #[path = "common/socket.rs"]
 mod socket;
 
-pub use common::Project;
+use common::Project;
 use common::pubkey;
 use serde_json::json;
 use socket::Watch;

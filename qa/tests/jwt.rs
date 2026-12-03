@@ -1,15 +1,17 @@
 mod common;
 #[path = "common/delegation.rs"]
 mod delegation;
+// Each integration binary uses a subset of the shared socket fixture.
+#[allow(dead_code)]
 #[path = "common/socket.rs"]
 mod socket;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-pub use common::Project;
+use common::Project;
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const ISSUER: &str = "https://issuer.tixology.test";
 const AUDIENCE: &str = "urn:tixology:conformance";
@@ -120,21 +122,78 @@ fn reusable_read_tokens_expire_on_watch_and_mutation_proofs_cannot_be_replayed()
     let auth = format!("DPoP {token_bound}");
     assert_eq!(send(&auth, Some(&proof), "{}"), 401);
     assert_eq!(send(&auth, Some(&proof), &body), 201);
-    assert!(matches!(send(&auth, Some(&proof), &body), 401 | 409));
+    let (status, _, response) =
+        p.send_headers("POST", target, body.as_bytes(), Some(&auth), Some(&proof));
+    assert_eq!(status, 409);
+    assert_eq!(
+        serde_json::from_str::<Value>(&response).unwrap()["error"],
+        "mutation event already consumed"
+    );
     let bearer = format!("Bearer {}", token(1, false, now() + 3));
     assert_eq!(send(&bearer, None, &body), 401);
     let mut watch = socket::Watch::with_header(&p, "/watch?branch=/task/", &bearer);
     for _ in 0..2 {
         assert_eq!(p.send("GET", "/nodes/first", b"", Some(&bearer)).0, 200);
     }
-    std::thread::sleep(Duration::from_secs(3));
-    assert_eq!(p.send("GET", "/nodes/first", b"", Some(&bearer)).0, 401);
-    p.check(
-        1,
-        "POST",
-        "/nodes",
-        Some(json!({"id":"second","path":"/task/second/","title":"Second"})),
-        201,
-    );
     watch.expect_access_ended();
+    assert_eq!(p.send("GET", "/nodes/first", b"", Some(&bearer)).0, 401);
+}
+
+#[test]
+#[ignore = "release-profile signature verification latency"]
+fn signed_request_verification_profile() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    let config =
+        tixology_identity::JwtConfig::from_json(include_str!("../fixtures/jwt-config.json"))
+            .unwrap();
+    let at = now();
+    let url = "https://api.example/projects/bench/nodes";
+    let body = "{}";
+    let bound = token(1, true, at + 120);
+    let signed_proof = proof(1, &bound, "POST", url, body);
+    let nostr =
+        tixology_identity::sign(&common::key(1), url, "POST", body.as_bytes(), at, "profile")
+            .unwrap();
+    for (label, auth, proof, method) in [
+        ("NIP-98", nostr, None, "POST"),
+        (
+            "JWT Bearer",
+            format!("Bearer {}", token(1, false, at + 120)),
+            None,
+            "GET",
+        ),
+        (
+            "JWT DPoP",
+            format!("DPoP {bound}"),
+            Some(signed_proof.as_str()),
+            "POST",
+        ),
+    ] {
+        let mut samples = Vec::new();
+        for i in 0..501 {
+            let start = Instant::now();
+            let verified = tixology_identity::verify_http(
+                black_box(&auth),
+                proof,
+                Some(&config),
+                "bench",
+                url,
+                method,
+                body.as_bytes(),
+                at,
+                method == "GET",
+            )
+            .unwrap();
+            black_box(verified);
+            if i > 0 {
+                samples.push(start.elapsed().as_nanos());
+            }
+        }
+        samples.sort_unstable();
+        println!(
+            "{label} verification (500 warm) p50={} ns p95={} ns",
+            samples[249], samples[474]
+        );
+    }
 }

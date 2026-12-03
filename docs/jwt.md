@@ -12,7 +12,7 @@ export TIXOLOGY_JWT_CONFIG=$(jq -nc --arg issuer "$ISSUER" --arg audience "$AUDI
     '{issuer:$issuer,audience:$audience,jwks:$jwks[0]}')
 ```
 
-Configure the issuer to mint ES256 access tokens with JOSE headers `typ=at+jwt`, `alg=ES256`, and a pinned `kid`. Claims include `iss`, `sub`, `iat`, `exp`, and `aud` as a string or array. An optional `nbf` controls the first valid second. Expiration is exclusive. The maximum token lifetime defaults to 3,600 seconds and accepts a `max_token_lifetime_seconds` override from 1 to 86,400. To rotate issuer keys, configure both public keys under distinct IDs until clients have replaced the old tokens. The verifier performs local signature checks. [JWT access-token typing](https://www.rfc-editor.org/rfc/rfc9068.html)
+Configure the issuer to mint ES256 access tokens with JOSE headers `typ=at+jwt`, `alg=ES256`, and a pinned `kid`. Claims include `iss`, `sub`, `iat`, `exp`, and `aud` as a string or array. The issuer clock may be up to 60 seconds ahead for `iat` and optional `nbf`. Expiration is exclusive and has no grace period. The maximum token lifetime defaults to 3,600 seconds and accepts a `max_token_lifetime_seconds` override from 1 to 86,400. To rotate issuer keys, configure both public keys under distinct IDs until clients have replaced the old tokens. The verifier performs local signature checks. [JWT access-token typing](https://www.rfc-editor.org/rfc/rfc9068.html)
 
 Derive the grant recipient from the issuer, agent subject, and project ID. The same subject has independent principals in different projects.
 

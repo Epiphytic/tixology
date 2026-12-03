@@ -278,7 +278,9 @@ pub fn verify_http(
         || claims.exp <= now
         || claims.exp <= claims.iat
         || claims.exp - claims.iat > config.max_token_lifetime_seconds
-        || claims.nbf.is_some_and(|nbf| nbf < 0 || nbf > now)
+        || claims.nbf.is_some_and(|nbf| {
+            nbf < 0 || nbf >= claims.exp || nbf > now.saturating_add(CLOCK_WINDOW)
+        })
     {
         return Err(Error::Jwt);
     }
