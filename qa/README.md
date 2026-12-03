@@ -55,6 +55,8 @@ For project memory, use `python3 qa/profile.py --samples 100 --memory`. On macOS
 
 | Operation | Native p50 / p95 (ms) | Local workerd p50 / p95 (ms) |
 | --- | ---: | ---: |
-| Search | 0.555 / 0.656 | 1.904 / 2.598 |
-| Timeline | 0.560 / 0.649 | 1.911 / 2.554 |
-| Subtree with one history record | 0.718 / 0.833 | 2.152 / 2.926 |
+| Search | 0.616 / 0.751 | 2.193 / 2.770 |
+| Timeline | 0.598 / 0.695 | 2.256 / 3.090 |
+| Subtree with one history record | 0.705 / 0.820 | 2.866 / 3.647 |
+
+The Rust benchmark includes work inside FTS5. Run `cargo test --release --manifest-path crates/domain/Cargo.toml project_search_wall_time -- --ignored --nocapture`. With 100,000 readable nonmatches, exact ancestor terms brought the median one-hit search from 3,841 µs to 56 µs over 200 warmed samples. With 100,000 hidden matches, the same search measured 61 µs.
