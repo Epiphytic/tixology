@@ -123,3 +123,15 @@ The profiler samples resident set size after each workload. Native RSS rose from
 Both hosts limit the signed envelope to 64 KiB. The decoded ceilings are 512 issues, 2,048 dependency entries or 2,048 parsed triples per request. Turtle additionally limits expanded terms to 256 KiB, blank nodes to 256, distinct canonical local references to 256, and blank-node matching work to 65,536 steps. The first limit reached applies.
 
 At `dbffb00`, the stripped native release measured 4,879,248 bytes and the production Wrangler dry run reported 1,516.78 KiB raw and 581.84 KiB gzipped. The release build and dry-run commands are listed above.
+
+### Linux signing keys
+
+On Linux with D-Bus, GNOME Keyring and Python 3 installed, run the signing test against a disposable keyring. It starts a private session bus and SQLite server, exercises creation, duplicate and concurrent writes, import, bootstrap, and signed node operations, then measures 30 fresh CLI processes per credential source.
+
+```sh
+cargo build --release --locked --manifest-path crates/cli/Cargo.toml
+cargo build --release --locked --manifest-path crates/native/Cargo.toml
+qa/secret-service.sh crates/cli/target/release/tixology crates/native/target/release/tixology-native
+```
+
+On a Linux arm64 Podman VM with Rust 1.100.1, the release CLI's median `pubkey` time was 5.94 ms using GNOME Keyring and 0.47 ms using an environment key. Both measurements include CLI startup.
