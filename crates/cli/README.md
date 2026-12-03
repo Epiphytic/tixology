@@ -7,7 +7,7 @@ cargo build --release --locked --manifest-path crates/cli/Cargo.toml
 export PATH="$PWD/crates/cli/target/release:$PATH"
 ```
 
-Set `TIXOLOGY_SECRET_KEY` to the signing identity’s 32-byte hex Nostr secret key before running these commands. `tixology pubkey` derives the public key locally. Avoid putting the secret key in shell history.
+For Nostr authentication, set `TIXOLOGY_SECRET_KEY` to the signing identity’s 32-byte hex Nostr secret key before running these commands. `tixology pubkey` derives the public key locally. Avoid putting the secret key in shell history.
 
 ```sh
 export TIXOLOGY_ORIGIN=http://127.0.0.1:8787
@@ -16,7 +16,7 @@ tixology pubkey
 tixology bootstrap
 ```
 
-For the deployed Worker, set the origin to its canonical public HTTPS origin, with no project path, query, or default port. Plaintext HTTP is limited to loopback hosts. Loopback requests bypass proxies. For other HTTPS requests, the HTTP client uses supported proxy URLs from `ALL_PROXY`, `HTTPS_PROXY`, or `HTTP_PROXY` (including lowercase variants) and honors `NO_PROXY` or `no_proxy`. It verifies the server certificate. `--origin` and `--project` override the environment. Bootstrap requires the configured operator’s key. It issues root grants to the signer by default or to the public key passed as its argument.
+For the deployed Worker, set the origin to its canonical public HTTPS origin, with no project path, query, or default port. Plaintext HTTP is limited to loopback hosts. Loopback requests bypass proxies. For other HTTPS requests, the HTTP client uses supported proxy URLs from `ALL_PROXY`, `HTTPS_PROXY`, or `HTTP_PROXY` (including lowercase variants) and honors `NO_PROXY` or `no_proxy`. It verifies the server certificate. `--origin` and `--project` override the environment. Bootstrap requires the configured operator’s Nostr key. It issues root grants to the signer by default or to the Nostr public key or JWT principal you pass as its argument.
 
 ```sh
 tixology read requirements
@@ -33,11 +33,11 @@ tixology complete review --token-file lease-token.txt
 tixology reassign review "$ASSIGNEE_PUBKEY"
 ```
 
-`delegate` takes the JSON for `POST /grants`. `handoff` submits one atomic request with the idempotency key, parent ID, child task (`id`, `path`, `title`), assignee public key, and grants. Reuse the unchanged handoff JSON when retrying the same operation. `request` takes a route within the project, including any percent-encoded query parameters. A filename of `-` reads JSON or a plain-text token from standard input. Request bodies are limited to 64 KiB.
+`delegate` takes the JSON for `POST /grants`. `handoff` submits one atomic request with the idempotency key, parent ID, child task (`id`, `path`, `title`), assignee principal, and grants. Reuse the unchanged handoff JSON when retrying the same operation. `request` takes a route within the project, including any percent-encoded query parameters. A filename of `-` reads JSON or a plain-text token from standard input. Request bodies are limited to 64 KiB.
 
 Claim and heartbeat requests accept leases of 1 to 3,600 seconds and default to 60 seconds. Supply the token returned by the claim to subsequent heartbeat and completion calls. You can also set `TIXOLOGY_LEASE_TOKEN` instead of using a token file. Treat claim output, token files, and the token environment variable as credentials.
 
-The CLI signs the HTTP method, full URL, and exact request body with NIP-98. It reports redirects as HTTP errors. Successful response bodies go to stdout, and errors go to stderr.
+With NIP-98, the CLI signs the HTTP method, full URL, and exact request body. It reports redirects as HTTP errors. Successful response bodies go to stdout, and errors go to stderr.
 
 | Exit | Meaning |
 | --- | --- |
@@ -47,6 +47,30 @@ The CLI signs the HTTP method, full URL, and exact request body with NIP-98. It 
 | `3` | The CLI could not confirm the outcome or deliver the complete success response. |
 
 After exit `3`, a mutation may already have committed. Retry an atomic handoff with the same idempotency key and unchanged JSON. A claim whose response was lost may hold a lease until it expires. Wait for that lease to expire and check task availability before retrying the claim. For other mutations, verify the resulting state before repeating them.
+
+## JWT authentication
+
+Set `TIXOLOGY_ACCESS_TOKEN` to an access token from the server’s configured
+issuer. Keep the token in your environment and unset `TIXOLOGY_SECRET_KEY`
+when using JWT authentication. Unbound access tokens use Bearer authentication
+for reads, including watches.
+
+For mutations, use an access token bound to your P-256 key and set
+`TIXOLOGY_DPOP_SECRET_KEY` to that key’s 32-byte hex private scalar. The CLI
+sends a fresh proof covering the HTTP method, full URL including its query,
+and exact request body. Watches sign the HTTP upgrade target. Keep the proof
+key in your environment with the token.
+
+Derive a project-local grant recipient with the token’s exact `iss` and
+`sub` claims. The command runs locally without credentials.
+
+```sh
+tixology jwt-principal https://issuer.example/ agent-subject my-project
+```
+
+Use the resulting `jwt:…` principal as a recipient or assignee in delegation,
+handoff, and reassignment. A project’s Nostr operator can pass it as the
+recipient to `tixology bootstrap`.
 
 ## Watch task status
 
