@@ -88,6 +88,17 @@ impl Project {
         header: Option<&str>,
         proof: Option<&str>,
     ) -> (u16, String, String) {
+        self.send_proofs(method, path, body, header, proof.as_slice())
+    }
+
+    pub fn send_proofs(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        header: Option<&str>,
+        proofs: &[&str],
+    ) -> (u16, String, String) {
         let mut cmd = Command::new("curl");
         cmd.args([
             "--silent",
@@ -102,7 +113,7 @@ impl Project {
         if let Some(header) = header {
             cmd.args(["--header", &format!("Authorization: {header}")]);
         }
-        if let Some(proof) = proof {
+        for proof in proofs {
             cmd.args(["--header", &format!("DPoP: {proof}")]);
         }
         if !body.is_empty() {

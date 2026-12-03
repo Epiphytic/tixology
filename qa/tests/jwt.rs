@@ -120,6 +120,17 @@ fn reusable_read_tokens_expire_on_watch_and_mutation_proofs_cannot_be_replayed()
             .0
     };
     let auth = format!("DPoP {token_bound}");
+    assert_eq!(
+        p.send_proofs(
+            "POST",
+            target,
+            body.as_bytes(),
+            Some(&auth),
+            &[&proof, "extra"]
+        )
+        .0,
+        401
+    );
     assert_eq!(send(&auth, Some(&proof), "{}"), 401);
     assert_eq!(send(&auth, Some(&proof), &body), 201);
     let (status, _, response) =
