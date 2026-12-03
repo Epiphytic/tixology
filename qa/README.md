@@ -50,3 +50,11 @@ For export latency, run `python3 qa/profile.py --samples 100 --exports`. Exporti
 | JSON-LD | 82,794 | 0.972 ms | 3.564 ms |
 | YAML | 8,607 | 0.721 ms | 2.873 ms |
 | Turtle | 71,293 | 0.767 ms | 2.850 ms |
+
+For project memory, use `python3 qa/profile.py --samples 100 --memory`. On macOS 26.6 arm64, with 101 specifications and 101 ADRs on one specification, the 100 warmed single-result requests measured:
+
+| Operation | Native p50 / p95 (ms) | Local workerd p50 / p95 (ms) |
+| --- | ---: | ---: |
+| Search | 0.555 / 0.656 | 1.904 / 2.598 |
+| Timeline | 0.560 / 0.649 | 1.911 / 2.554 |
+| Subtree with one history record | 0.718 / 0.833 | 2.152 / 2.926 |
