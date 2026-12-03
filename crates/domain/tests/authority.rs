@@ -2042,3 +2042,5 @@ fn project_search_wall_time() {
         }
     }
 }
+#[path = "authority/watch.rs"]
+mod watch;
