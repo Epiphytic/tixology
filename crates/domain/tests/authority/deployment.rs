@@ -484,3 +484,46 @@ fn uuid_like() -> rusqlite::Result<String> {
     Connection::open_in_memory()?
         .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
 }
+
+#[test]
+fn status_reports_latest_active_epoch_and_exact_expiry() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let mut status = deployment_req("", "/", Value::Null, 0);
+    status.method = "GET".into();
+    let uninitialized = command(&mut ledger, OP, &status, 200);
+    assert_eq!(uninitialized["epoch_initialized"], false);
+    assert_eq!(uninitialized["epoch"], Value::Null);
+
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, "/epochs", json!({"id":"first","recipient":ROOT}), 1),
+        201,
+    );
+    let first = command(&mut ledger, OP, &status, 200);
+    assert_eq!(
+        first["epoch"],
+        json!({"id":"first","recipient":ROOT,"expires_at":null})
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            OP,
+            "/epochs",
+            json!({"id":"second","recipient":CHILD,"expires_at":15}),
+            2,
+        ),
+        201,
+    );
+    let second = command(&mut ledger, OP, &status, 200);
+    assert_eq!(
+        second["epoch"],
+        json!({"id":"second","recipient":CHILD,"expires_at":15})
+    );
+    status.now = 15;
+    let after_expiry = command(&mut ledger, OP, &status, 200);
+    assert_eq!(after_expiry["epoch"], first["epoch"]);
+    assert_eq!(after_expiry["epoch_initialized"], true);
+}

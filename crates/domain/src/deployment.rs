@@ -255,14 +255,6 @@ fn configure(db: &dyn Db, cold: &str, now: i64) -> Result<i64, Failure> {
     number(&rows[0], "generation")
 }
 
-fn validate_grant_id(id: &str) -> Result<(), Failure> {
-    validate_id(id)?;
-    if id.len() > 94 {
-        return Err(Failure::bad_request("deployment grant ID exceeds 94 bytes"));
-    }
-    Ok(())
-}
-
 fn insert(db: &dyn Db, grant: &mut DeploymentGrant) -> Result<(), Failure> {
     let count = query(
         db,
@@ -310,7 +302,7 @@ fn issue_epoch(
         return Err(Failure::forbidden());
     }
     let input: EpochRequest = operation.parse()?;
-    validate_grant_id(&input.id)?;
+    validate_id(&input.id)?;
     if !is_nostr_principal(&input.recipient) {
         return Err(Failure::bad_request(
             "expected a lowercase hex Nostr working key",
@@ -346,8 +338,8 @@ fn delegate(
 ) -> Result<DeploymentGrant, Failure> {
     let req = operation.req;
     let input: GrantRequest = operation.parse()?;
-    validate_grant_id(&input.id)?;
-    validate_grant_id(&input.parent_id)?;
+    validate_id(&input.id)?;
+    validate_id(&input.parent_id)?;
     validate_principal(&input.recipient)?;
     if let Some(project) = &input.project {
         validate_id(project)?;
@@ -517,7 +509,12 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         return Err(Failure::forbidden());
     }
     operation.consume_event()?;
-    let segments: Vec<_> = req.route.trim_start_matches('/').split('/').collect();
+    let segments: Vec<_> = req
+        .route
+        .strip_prefix('/')
+        .unwrap_or_default()
+        .split('/')
+        .collect();
     let mut grant = match segments.as_slice() {
         ["epochs"] => issue_epoch(&operation, generation, cold)?,
         ["grants"] => delegate(&operation, generation, cold)?,
@@ -694,17 +691,21 @@ pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
     let public: Vec<_> = grants
         .into_iter()
         .map(|grant| {
-            crate::authority::grant_response(
-                grant.id,
-                grant.issuer,
-                grant.recipient,
-                grant.tree,
-                grant.branch,
-                grant.actions,
-                grant.expires_at,
-                grant.delegable,
-                grant.depth,
-            )
+            crate::authority::Grant {
+                id: grant.id,
+                parent_id: None,
+                issuer: grant.issuer,
+                recipient: grant.recipient,
+                tree: grant.tree,
+                branch: grant.branch,
+                actions: grant.actions,
+                expires_at: grant.expires_at,
+                delegable: grant.delegable,
+                depth: grant.depth,
+                deployment_depth: None,
+                revoked_at: None,
+            }
+            .public()
         })
         .collect();
     Ok(json!({"grants": public}))

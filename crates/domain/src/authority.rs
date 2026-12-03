@@ -64,23 +64,23 @@ pub(super) fn permitted_for(
 }
 
 #[derive(Deserialize, Serialize)]
-struct Grant {
-    id: String,
-    parent_id: Option<String>,
-    issuer: String,
-    recipient: String,
-    tree: String,
-    branch: String,
-    actions: u8,
-    expires_at: Option<i64>,
-    delegable: u8,
-    depth: u8,
-    deployment_depth: Option<u8>,
-    revoked_at: Option<i64>,
+pub(super) struct Grant {
+    pub(super) id: String,
+    pub(super) parent_id: Option<String>,
+    pub(super) issuer: String,
+    pub(super) recipient: String,
+    pub(super) tree: String,
+    pub(super) branch: String,
+    pub(super) actions: u8,
+    pub(super) expires_at: Option<i64>,
+    pub(super) delegable: u8,
+    pub(super) depth: u8,
+    pub(super) deployment_depth: Option<u8>,
+    pub(super) revoked_at: Option<i64>,
 }
 
 impl Grant {
-    fn public(&self) -> Value {
+    pub(super) fn public(&self) -> Value {
         let actions: Vec<_> = ACTIONS
             .iter()
             .filter_map(|(name, bit)| (self.actions & bit != 0).then_some(name))
@@ -521,32 +521,4 @@ pub(super) fn action_mask(actions: &[String]) -> Result<u8, Failure> {
         return Err(Failure::bad_request("grant requires at least one action"));
     }
     Ok(mask)
-}
-
-pub(super) fn grant_response(
-    id: String,
-    issuer: String,
-    recipient: String,
-    tree: String,
-    branch: String,
-    actions: u8,
-    expires_at: Option<i64>,
-    delegable: u8,
-    depth: u8,
-) -> Value {
-    Grant {
-        id,
-        parent_id: None,
-        issuer,
-        recipient,
-        tree,
-        branch,
-        actions,
-        expires_at,
-        delegable,
-        depth,
-        deployment_depth: None,
-        revoked_at: None,
-    }
-    .public()
 }
