@@ -9,3 +9,13 @@ target/
 /.claude-flow/
 /.repowise/
 __pycache__/
+
+# Local Cloudflare deployment settings and Terraform data
+/.env
+/deploy/cloudflare/.terraform/
+/deploy/cloudflare/state/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json

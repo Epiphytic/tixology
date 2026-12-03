@@ -33,15 +33,42 @@ Sign a read at the new origin and verify a known node or decision before switchi
 
 ## Cloudflare Worker
 
-Install the Wasm target and the Worker build tool, then validate the upload bundle locally.
+Terraform manages the dev and prod Workers, their custom domains, and their deployed versions. Each Worker declares its own SQLite-backed `Project` Durable Object and binds it as `PROJECTS`. The same project ID in dev and prod selects a different object in each Worker's namespace. The custom domains are the public endpoints. Both workers.dev and version preview URLs are disabled.
+
+Install Terraform 1.12 or newer, the Wasm target, and the pinned Rust Worker build tool.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install worker-build --version 0.9.0 --locked
-cd crates/worker
-npx --yes wrangler@4.170.0 deploy --dry-run --outdir build/release
+cp -n .env.example .env
+chmod 600 .env
 ```
 
-For your account, configure a Worker name and an HTTPS route or custom domain in `wrangler.toml`. The checked-in configuration has public preview URLs disabled. Keep the `PROJECTS` SQLite Durable Object binding and its class migration. Set `TIXOLOGY_ORIGIN` to the public HTTPS origin without a trailing slash and `TIXOLOGY_OPERATOR` to the trusted public key. Optionally configure `TIXOLOGY_JWT_CONFIG` as described in the [JWT guide](jwt.md). Run `npx --yes wrangler@4.170.0 deploy` from the Worker directory to deploy to your account. Bootstrap through the same signed client using the deployed origin. [Workers routes](https://developers.cloudflare.com/workers/configuration/routing/) · [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)
+Fill in the repository-root `.env` using shell assignment syntax. Set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Account > Workers Scripts > Edit scoped to that account and Zone > Workers Routes > Edit scoped to both zones. [Cloudflare Workers token permissions](https://developers.cloudflare.com/workers/authorization/workers/) Use an active Cloudflare zone in that account for each site. Set `DEV_ZONE_ID` and `PROD_ZONE_ID` to those zone IDs, `DEV_HOSTNAME` and `PROD_HOSTNAME` to the DNS names, and choose distinct Worker names. Cloudflare manages the domain's DNS and TLS certificate. Check for existing DNS records or a Custom Domain already attached to each hostname. An existing CNAME prevents Cloudflare from attaching the Custom Domain. [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+
+Set each site's `OPERATOR_PUBLIC_KEY` to its 64-character lowercase hex Nostr public key. Use `tixology --profile NAME pubkey` to print the key from an [OS keystore profile](../crates/cli/README.md). The Worker origin is `https://` followed by the hostname, with no trailing slash. If the site accepts JWTs, set its `JWT_CONFIG` to a quoted JSON object with public verification settings. Keep the Cloudflare API token in `.env` and keep client signing keys in the client environment. [JWT configuration](jwt.md)
+
+Run these commands from the repository root. The wrapper builds `index.js` and `index_bg.wasm`, and Terraform uploads both modules to the Workers Versions API. Each applied version receives 100% of that Worker's traffic. Keep the Terraform compatibility date in sync with the local Worker configuration when upgrading it. [Cloudflare Worker Versions API](https://developers.cloudflare.com/api/resources/workers/subresources/beta/subresources/workers/subresources/versions/methods/create/)
+
+```sh
+./deploy/cloudflare/deploy.sh dev plan
+./deploy/cloudflare/deploy.sh dev apply
+./deploy/cloudflare/deploy.sh prod plan
+./deploy/cloudflare/deploy.sh prod apply
+```
+
+Each site's Terraform state is stored locally in `deploy/cloudflare/state/<site>/terraform.tfstate`. Keep a secure backup and use the same state for future deployments. The Worker owns its namespace. Terraform protects the Worker against deletion or replacement, including changes to its account or name.
+
+After Cloudflare has issued the certificate, use the output origin for `TIXOLOGY_ORIGIN` and bootstrap the selected project with the matching operator key using the same signed client as for local SQLite.
+
+For offline verification, run the wrapper's tests and the Terraform mock plans. Terraform initialization downloads the pinned provider from its registry.
+
+```sh
+python3 deploy/cloudflare/tests/test_deploy.py
+terraform -chdir=deploy/cloudflare init -backend=false
+terraform -chdir=deploy/cloudflare fmt -check -recursive
+terraform -chdir=deploy/cloudflare validate
+terraform -chdir=deploy/cloudflare test
+```
 
 Cloudflare's point-in-time recovery API operates on one deployed object. Select the object by the project ID used with `PROJECTS.idFromName(project)`. From trusted maintenance code on that object, obtain the desired bookmark with `ctx.storage.getBookmarkForTime(date)`, call `ctx.storage.onNextSessionRestoreBookmark(bookmark)`, save the returned undo bookmark externally, then call `ctx.abort()` to start a fresh session. Verify known records and review intervening revocations before resuming clients. Cloudflare supplies this API on deployed SQLite objects. Local workerd cannot exercise it. [Cloudflare recovery API](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)
