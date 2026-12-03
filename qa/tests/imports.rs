@@ -495,6 +495,16 @@ fn format_and_size_errors_do_not_reserve_the_source() {
     send("turtle", &too_large, 413);
     let too_many = "<a:a> <a:p> <a:o> .\n".repeat(2049);
     send("turtle", &too_many, 413);
+    let too_many_issues = (0..513)
+        .map(|i| json!({"id":i.to_string(),"title":"task","status":"open"}))
+        .collect::<Vec<_>>();
+    p.check(
+        1,
+        "POST",
+        "/imports",
+        Some(task_batch(too_many_issues.into(), None, false)),
+        413,
+    );
     let mut sync = envelope("turtle", destination, "s", "");
     sync["sync"] = true.into();
     p.check(1, "POST", "/imports", Some(sync), 400);
