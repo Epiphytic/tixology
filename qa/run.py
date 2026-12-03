@@ -15,7 +15,7 @@ JWT_CONFIG = json.dumps(json.loads((ROOT / "qa/fixtures/jwt-config.json").read_t
 
 
 @contextmanager
-def native(state, release=False):
+def native(state, release=False, cold_root=None):
     manifest = ROOT / "crates/native/Cargo.toml"
     profile_args = ["--release"] if release else []
     profile_dir = "release" if release else "debug"
@@ -23,7 +23,7 @@ def native(state, release=False):
     server = subprocess.Popen(
         [manifest.parent / "target" / profile_dir / "tixology-native", "--port", "0", "--db-dir", state],
         stdout=subprocess.PIPE, text=True,
-        env={**os.environ, "TIXOLOGY_JWT_CONFIG": JWT_CONFIG, "TIXOLOGY_OPERATOR": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"},
+        env={**os.environ, **({"TIXOLOGY_COLD_ROOT": cold_root} if cold_root else {}), "TIXOLOGY_JWT_CONFIG": JWT_CONFIG, "TIXOLOGY_OPERATOR": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"},
     )
     try:
         if not select.select([server.stdout], [], [], 15)[0]:
@@ -38,12 +38,12 @@ def native(state, release=False):
 
 
 @contextmanager
-def worker(state):
+def worker(state, cold_root=None):
     source = ROOT / "crates/worker/tests/local.py"
     spec = importlib.util.spec_from_file_location("local_worker", source)
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
-    with local.running(str(source.parents[1] / "wrangler.toml"), state, enabled=True, jwt_config=JWT_CONFIG) as port:
+    with local.running(str(source.parents[1] / "wrangler.toml"), state, enabled=True, jwt_config=JWT_CONFIG, cold_root=cold_root) as port:
         yield f"http://127.0.0.1:{port}"
 
 

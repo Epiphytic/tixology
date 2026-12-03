@@ -47,11 +47,11 @@ variable "worker_name" {
   }
 }
 
-variable "operator_public_key" {
+variable "cold_root" {
   type        = string
-  description = "Nostr operator public key in lowercase hex."
+  description = "Nostr deployment cold root public key in lowercase hex."
   validation {
-    condition     = can(regex("^[a-f0-9]{64}$", var.operator_public_key))
+    condition     = can(regex("^[a-f0-9]{64}$", var.cold_root))
     error_message = "Set a 64-character lowercase hex Nostr public key."
   }
 }
@@ -78,8 +78,8 @@ locals {
     "index_bg.wasm" = "application/wasm"
   }
   plain_text = merge({
-    TIXOLOGY_ORIGIN   = "https://${var.hostname}"
-    TIXOLOGY_OPERATOR = var.operator_public_key
+    TIXOLOGY_ORIGIN    = "https://${var.hostname}"
+    TIXOLOGY_COLD_ROOT = var.cold_root
   }, var.jwt_config != "" ? { TIXOLOGY_JWT_CONFIG = var.jwt_config } : {})
 }
 
@@ -155,4 +155,9 @@ resource "cloudflare_workers_custom_domain" "site" {
 output "origin" {
   description = "Canonical HTTPS origin for signed requests."
   value       = local.plain_text.TIXOLOGY_ORIGIN
+}
+
+output "cold_root" {
+  description = "Public cold root recorded in state for safe setup retries."
+  value       = var.cold_root
 }

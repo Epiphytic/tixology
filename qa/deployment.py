@@ -1,0 +1,42 @@
+"""Exercise the deployment authority against fresh and restarted native/workerd hosts."""
+import os
+import subprocess
+import sys
+import tempfile
+
+import run
+
+
+def public_key(scalar):
+    signer = run.ROOT / "crates/identity/target/debug/tixology-sign"
+    return subprocess.check_output(
+        [signer, "pubkey"], text=True,
+        env={**os.environ, "TIXOLOGY_SECRET_KEY": f"{scalar:064x}"},
+    ).strip()
+
+
+def exercise(host, profile):
+    with tempfile.TemporaryDirectory(prefix="tixology-deployment-") as state:
+        phases = [(11, "profile_deployment_grants")] if profile else [
+            (11, "delegate_and_revoke"), (11, "persistent_and_cold_revocation"),
+            (12, "configuration_recovery"), (13, "replace_live_root"),
+        ]
+        for scalar, test in phases:
+            with host(state, cold_root=public_key(scalar)) as origin:
+                subprocess.run(
+                    ["cargo", "test", "--locked", "--manifest-path", run.ROOT / "qa/Cargo.toml",
+                     "--test", "deployment", "--", "--ignored", "--exact", test, "--nocapture"],
+                    env={**os.environ, "TIXOLOGY_TEST_URL": origin,
+                         "TIXOLOGY_TEST_CLI": str(run.ROOT / "crates/cli/target/debug/tixology")}, check=True,
+                )
+
+
+if __name__ == "__main__":
+    for crate in ("identity", "cli"):
+        subprocess.run(["cargo", "build", "--locked", "--manifest-path",
+                        run.ROOT / f"crates/{crate}/Cargo.toml"], check=True)
+    hosts = {"native": run.native, "worker": run.worker}
+    profile = "--profile" in sys.argv[1:]
+    for name in [arg for arg in sys.argv[1:] if arg != "--profile"] or hosts:
+        print(f"Checking deployment authority on {name}", flush=True)
+        exercise(hosts[name], profile)

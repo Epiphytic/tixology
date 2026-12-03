@@ -56,7 +56,7 @@ are incompatible with Nostr or JWT credentials in the environment, and a
 missing, locked, or invalid profile stops the command. The standalone
 `tixology-sign` utility still reads its secrets from the environment.
 
-For the deployed Worker, set the origin to its canonical public HTTPS origin, with no project path, query, or default port. Plaintext HTTP is limited to loopback hosts. Loopback requests bypass proxies. For other HTTPS requests, the HTTP client uses supported proxy URLs from `ALL_PROXY`, `HTTPS_PROXY`, or `HTTP_PROXY` (including lowercase variants) and honors `NO_PROXY` or `no_proxy`. It verifies the server certificate. `--origin` and `--project` override the environment. Bootstrap requires the configured operator’s Nostr key. It issues root grants to the signer by default or to the Nostr public key or JWT principal you pass as its argument.
+For the deployed Worker, set the origin to its canonical public HTTPS origin, with no project path, query, or default port. Plaintext HTTP is limited to loopback hosts. Loopback requests bypass proxies. For other HTTPS requests, the HTTP client uses supported proxy URLs from `ALL_PROXY`, `HTTPS_PROXY`, or `HTTP_PROXY` (including lowercase variants) and honors `NO_PROXY` or `no_proxy`. It verifies the server certificate. `--origin` and `--project` override the environment. In cold-root mode, bootstrap a project with an authorized working key, for example `tixology --site dev --project demo bootstrap`. In project-only operator mode, bootstrap uses the configured operator’s Nostr key and can assign the initial grants to a specified recipient.
 
 ```sh
 tixology read requirements
@@ -153,3 +153,14 @@ for _ in range(100):
 print(f"{binary.stat().st_size} bytes, median {median(times):.2f} ms, p95 {sorted(times)[94]:.2f} ms")
 PY
 ```
+
+## Cloudflare sites
+
+Run `tixology setup` for dev, `tixology setup prod` for production, or
+`tixology setup SITE` for a custom site. Setup creates a cold signing profile
+and a working epoch profile, prompts for deployment confirmation, and authorizes
+the epoch live. Use `--site NAME` or `TIXOLOGY_SITE` from the checkout to
+select the site's origin and working profile. `authority epoch` uses the
+site's cold profile. `authority epoch ID --working-profile NAME` creates
+or reuses the named working profile, authorizes its key, and selects it for
+future commands to that site. [Cloudflare setup and operations](../../docs/operations.md)

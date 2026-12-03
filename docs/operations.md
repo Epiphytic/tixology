@@ -33,33 +33,61 @@ Sign a read at the new origin and verify a known node or decision before switchi
 
 ## Cloudflare Worker
 
-Terraform manages the dev and prod Workers, their custom domains, and their deployed versions. Each Worker declares its own SQLite-backed `Project` Durable Object and binds it as `PROJECTS`. The same project ID in dev and prod selects a different object in each Worker's namespace. The custom domains are the public endpoints. Both workers.dev and version preview URLs are disabled.
+Use `tixology setup` from a Tixology checkout to configure and deploy the dev site. Use `tixology setup prod` for production. You can also choose a site name such as `tixology setup staging`. Each site has its own Worker, custom domain, Terraform state, and SQLite-backed Durable Object namespace. Both workers.dev and version preview URLs are disabled.
 
-Install Terraform 1.12 or newer, the Wasm target, and the pinned Rust Worker build tool.
+Install Terraform 1.12 or newer, the Wasm target, and the pinned Rust Worker build tool. Build the CLI and put it on your `PATH`.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install worker-build --version 0.9.0 --locked
-cp -n .env.example .env
-chmod 600 .env
+cargo install --path crates/cli --locked
 ```
 
-Fill in the repository-root `.env` using shell assignment syntax. Set `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with Account > Workers Scripts > Edit scoped to that account and Zone > Workers Routes > Edit scoped to both zones. [Cloudflare Workers token permissions](https://developers.cloudflare.com/workers/authorization/workers/) Use an active Cloudflare zone in that account for each site. Set `DEV_ZONE_ID` and `PROD_ZONE_ID` to those zone IDs, `DEV_HOSTNAME` and `PROD_HOSTNAME` to the DNS names, and choose distinct Worker names. Cloudflare manages the domain's DNS and TLS certificate. Check for existing DNS records or a Custom Domain already attached to each hostname. An existing CNAME prevents Cloudflare from attaching the Custom Domain. [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
-
-Set each site's `OPERATOR_PUBLIC_KEY` to its 64-character lowercase hex Nostr public key. Use `tixology --profile NAME pubkey` to print the key from an [OS keystore profile](../crates/cli/README.md). The Worker origin is `https://` followed by the hostname, with no trailing slash. If the site accepts JWTs, set its `JWT_CONFIG` to a quoted JSON object with public verification settings. Keep the Cloudflare API token in `.env` and keep client signing keys in the client environment. [JWT configuration](jwt.md)
-
-Run these commands from the repository root. The wrapper builds `index.js` and `index_bg.wasm`, and Terraform uploads both modules to the Workers Versions API. Each applied version receives 100% of that Worker's traffic. Keep the Terraform compatibility date in sync with the local Worker configuration when upgrading it. [Cloudflare Worker Versions API](https://developers.cloudflare.com/api/resources/workers/subresources/beta/subresources/workers/subresources/versions/methods/create/)
+Have your site's HTTPS URL, Cloudflare account and DNS zone IDs, and an API token scoped to that account and zone. The token needs Account > Workers Scripts > Edit and Zone > Workers Routes > Edit. Cloudflare manages DNS and TLS for a Custom Domain. An existing CNAME prevents Cloudflare from attaching the domain. [Cloudflare Workers token permissions](https://developers.cloudflare.com/workers/authorization/workers/) · [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 
 ```sh
-./deploy/cloudflare/deploy.sh dev plan
-./deploy/cloudflare/deploy.sh dev apply
-./deploy/cloudflare/deploy.sh prod plan
-./deploy/cloudflare/deploy.sh prod apply
+tixology setup
+tixology setup prod
+tixology setup staging --url https://staging.example.com
 ```
 
-Set `STATE_DIR` in `.env` to an absolute directory outside the repository, such as `$HOME/.local/state/tixology/cloudflare`. Dev and prod use separate Terraform state files under `$STATE_DIR/<site>/terraform.tfstate`. Terraform locks each site's local state during plans and applies. Keep the same `STATE_DIR` across clones or worktrees used to deploy from this machine, and keep a secure backup. The Worker owns its namespace. Terraform protects the Worker against deletion or replacement, including changes to its account or name.
+Setup prompts for missing values and reads the token with terminal echo disabled. It also accepts an exported `CLOUDFLARE_API_TOKEN` and optional `--account-id`, `--zone-id`, and `--worker-name` flags. The account and token settings are shared across the checkout's sites. Setup writes them to an ignored, private `.env` file and preserves existing nonempty settings. Each site needs a distinct hostname and Worker name. To use JWTs, add the site's `JWT_CONFIG` with its public verification settings as a single-line JSON object. [JWT configuration](jwt.md)
 
-After Cloudflare has issued the certificate, use the output origin for `TIXOLOGY_ORIGIN` and bootstrap the selected project with the matching operator key using the same signed client as for local SQLite.
+Setup generates separate `SITE-cold` and `SITE-epoch` signing profiles in the OS credential store. On macOS you can create a dedicated password-protected keychain in Keychain Access and give setup its path with `--cold-keychain FILE` on the first run. Choose your desired lock settings and unlock that keychain for cold-root operations. Without that option the cold profile uses the default OS credential store. Only the cold public key goes into Terraform. [CLI signing profiles](../crates/cli/README.md)
+
+Setup builds the Worker and presents a Terraform plan. Type `yes` to apply that saved plan. Once the HTTPS endpoint reports the configured cold root, setup authorizes the first working epoch. If deployment is interrupted or the certificate is still provisioning, rerun setup for the same site. Setup reuses the saved settings and signing keys. After an epoch has been issued, any later issuance requires an explicit authority command.
+
+Select the site when sending signed requests. Ordinary commands use the site's working epoch and cold administration uses its cold profile. To rotate the site's working key, supply a new epoch ID and an OS profile name. The CLI saves the new working profile for the site after it is authorized. Revoke the old key separately when clients have switched.
+
+```sh
+tixology --site dev authority status
+tixology --site dev --project demo ready
+tixology --site dev authority epoch epoch-2 --working-profile dev-epoch-2
+tixology --site dev authority grant grant.json
+tixology --site dev authority revoke OLD_EPOCH_PUBLIC_KEY --cold
+```
+
+For direct Terraform maintenance, the wrapper also accepts `./deploy/cloudflare/deploy.sh SITE plan` and `./deploy/cloudflare/deploy.sh SITE apply`. It reads literal assignments and comments from `.env`. Set `STATE_DIR` to an absolute directory outside the repository or use the default `$HOME/.local/state/tixology/cloudflare`. Keep the same state directory across clones or worktrees and maintain a secure backup. Terraform protects each Worker against deletion or replacement, including changes to its account or name.
+
+If a site already has Terraform state from an operator-key deployment, setup requires an explicit first deployment with the new cold-root configuration. Review that plan, apply it with `./deploy/cloudflare/deploy.sh SITE deploy`, and rerun setup to authorize the initial epoch.
+
+### Replace a lost or compromised cold root
+
+Generate a fresh cold profile and save its public key. For example, the default OS credential store can hold a replacement called `dev-recovery-cold`.
+
+```sh
+tixology --profile dev-recovery-cold key generate
+```
+
+In `.env` set `DEV_COLD_PROFILE=dev-recovery-cold` and `DEV_COLD_ROOT` to the new public key. Clear `DEV_COLD_KEYCHAIN` if the replacement uses the default credential store. Preserve the existing epoch settings so the CLI can recognize the previous working key. Review and apply the new deployment configuration, then use the new cold profile to authorize a fresh working key.
+
+```sh
+./deploy/cloudflare/deploy.sh dev deploy
+tixology --site dev authority status
+tixology --site dev authority epoch recovery-1 --working-profile dev-recovery-epoch
+```
+
+Repeat the commands with the selected site's name and variable prefix when recovering another site. The server retires the previous cold generation, including its epochs and deployment grants. Issue the grants needed by returning clients under the new epoch.
 
 For offline verification, run the wrapper's tests and the Terraform mock plans. Terraform initialization downloads the pinned provider from its registry.
 

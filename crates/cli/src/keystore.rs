@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::{io::Read, path::Path};
 
 use tixology_identity::public_key;
 use zeroize::Zeroizing;
@@ -47,33 +47,64 @@ pub(crate) fn profile_name(name: &str) -> Result<&str, CliError> {
 }
 
 pub(crate) fn load(name: &str) -> Result<Zeroizing<String>, CliError> {
-    let secret = native::load(profile_name(name)?)
-        .map_err(|error| input_error(format!("signing profile {name}: {error}")))?
-        .ok_or_else(|| {
-            if name == DEFAULT_PROFILE {
-                input_error(
-                    "default signing key not found. Run tixology key generate or tixology key import, or omit --profile and set TIXOLOGY_SECRET_KEY or TIXOLOGY_ACCESS_TOKEN",
-                )
-            } else {
-                input_error(format!(
-                    "signing profile {name} not found. Run tixology --profile {name} key generate or tixology --profile {name} key import"
-                ))
+    load_in(name, None)
+}
+
+pub(crate) fn load_in(name: &str, keychain: Option<&Path>) -> Result<Zeroizing<String>, CliError> {
+    find(name, keychain)?.ok_or_else(|| {
+        if name == DEFAULT_PROFILE {
+            input_error(
+                "default signing key not found. Run tixology key generate or tixology key import, or omit --profile and set TIXOLOGY_SECRET_KEY or TIXOLOGY_ACCESS_TOKEN",
+            )
+        } else {
+            input_error(format!(
+                "signing profile {name} not found. Run tixology --profile {name} key generate or tixology --profile {name} key import"
+            ))
+        }
+    })
+}
+
+pub(crate) fn find(
+    name: &str,
+    keychain: Option<&Path>,
+) -> Result<Option<Zeroizing<String>>, CliError> {
+    let name = profile_name(name)?;
+    let stored = match keychain {
+        None => native::load(name),
+        Some(path) => {
+            #[cfg(target_os = "macos")]
+            {
+                native::load_at(path, name)
             }
-        })?;
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = path;
+                return Err(input_error("--cold-keychain requires macOS"));
+            }
+        }
+    }
+    .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
+    let Some(secret) = stored else {
+        return Ok(None);
+    };
     // Fail before entering a request path on corrupt provider data.
     k256::SecretKey::from_slice(secret.as_ref())
         .map_err(|_| input_error("stored signing key is invalid"))?;
-    Ok(Zeroizing::new(hex::encode(secret.as_ref())))
+    Ok(Some(Zeroizing::new(hex::encode(secret.as_ref()))))
 }
 
 pub(crate) fn generate(name: &str) -> Result<String, CliError> {
+    generate_in(name, None)
+}
+
+pub(crate) fn generate_in(name: &str, keychain: Option<&Path>) -> Result<String, CliError> {
     let name = profile_name(name)?;
     let mut secret = Secret::default();
     loop {
         getrandom::fill(secret.as_mut())
             .map_err(|_| failure("could not generate a Nostr signing key"))?;
         if let Ok(public) = public_key(&Zeroizing::new(hex::encode(secret.as_ref()))) {
-            return store(name, &secret, public);
+            return store(name, &secret, public, keychain);
         }
     }
 }
@@ -97,11 +128,29 @@ pub(crate) fn import(name: &str, input: impl Read) -> Result<String, CliError> {
     let encoded =
         std::str::from_utf8(encoded).map_err(|_| input_error("invalid Nostr secret key"))?;
     let public = public_key(encoded).map_err(input_error)?;
-    store(name, &secret, public)
+    store(name, &secret, public, None)
 }
 
-fn store(name: &str, secret: &Secret, public: String) -> Result<String, CliError> {
-    native::create(name, secret)
-        .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
+fn store(
+    name: &str,
+    secret: &Secret,
+    public: String,
+    keychain: Option<&Path>,
+) -> Result<String, CliError> {
+    match keychain {
+        None => native::create(name, secret),
+        Some(path) => {
+            #[cfg(target_os = "macos")]
+            {
+                native::create_at(path, name, secret)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = path;
+                return Err(input_error("--cold-keychain requires macOS"));
+            }
+        }
+    }
+    .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
     Ok(public)
 }

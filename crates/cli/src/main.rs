@@ -1,5 +1,6 @@
 mod auth;
 mod keystore;
+mod setup;
 
 use std::{
     env,
@@ -92,6 +93,9 @@ struct Options {
     /// Public HTTP(S) origin of the local server or Worker
     #[arg(long, global = true, env = "TIXOLOGY_ORIGIN")]
     origin: Option<String>,
+    /// Use the named Cloudflare site and its default working signing profile
+    #[arg(long, global = true, env = "TIXOLOGY_SITE")]
+    site: Option<String>,
     /// Project ID
     #[arg(long, global = true, env = "TIXOLOGY_PROJECT")]
     project: Option<String>,
@@ -104,6 +108,11 @@ struct Options {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Configure and deploy a Cloudflare site, then authorize its first epoch
+    Setup(setup::SetupArgs),
+    /// Inspect or administer deployment signing authority
+    #[command(subcommand)]
+    Authority(AuthorityCommand),
     /// Print the selected Nostr signing identity's public key
     Pubkey,
     /// Create a Nostr signing identity in native credential storage
@@ -219,6 +228,55 @@ enum KeyCommand {
     Import,
 }
 
+#[derive(Subcommand)]
+enum AuthorityCommand {
+    /// Print the live deployment's cold root and current epoch
+    Status,
+    /// Authorize an epoch using the cold root
+    Epoch {
+        id: String,
+        /// Recipient's Nostr public key
+        #[arg(required_unless_present = "working_profile")]
+        recipient: Option<String>,
+        /// Unix expiry time in seconds
+        #[arg(long)]
+        expires_at: Option<i64>,
+        /// Create or reuse an OS signing profile and select it for this site after authorization
+        #[arg(long, conflicts_with = "recipient")]
+        working_profile: Option<String>,
+    },
+    /// Issue a deployment grant from JSON in a file or on standard input (-)
+    Grant { file: std::path::PathBuf },
+    /// Revoke a key and its delegation lineage
+    Revoke {
+        key: String,
+        /// Sign this revocation with the site's cold root
+        #[arg(long)]
+        cold: bool,
+    },
+}
+
+fn canonical_origin(origin: &str) -> Result<(&str, Url)> {
+    let origin = origin.strip_suffix('/').unwrap_or(origin);
+    let parsed = Url::parse(origin).map_err(|_| "expected an HTTP(S) origin")?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.origin().ascii_serialization() != origin
+    {
+        return Err("expected a canonical HTTP(S) origin with no credentials or path".into());
+    }
+    if parsed.scheme() == "http" && !is_loopback(&parsed) {
+        return Err("HTTPS is required for non-loopback origins".into());
+    }
+    Ok((origin, parsed))
+}
+
+fn nostr_public_key(key: &str) -> Result<()> {
+    if key.starts_with("jwt:") {
+        return Err("expected a valid Nostr public key".into());
+    }
+    check_principal(key)
+}
+
 struct Request {
     method: Method,
     route: String,
@@ -263,16 +321,7 @@ impl Request {
 
     fn url(&self, origin: &str, project: &str) -> Result<Url> {
         validate_id(project)?;
-        let origin = origin.strip_suffix('/').unwrap_or(origin);
-        let parsed = Url::parse(origin).map_err(|_| "expected an HTTP(S) origin")?;
-        if !matches!(parsed.scheme(), "http" | "https")
-            || parsed.origin().ascii_serialization() != origin
-        {
-            return Err("expected a canonical HTTP(S) origin with no credentials or path".into());
-        }
-        if parsed.scheme() == "http" && !is_loopback(&parsed) {
-            return Err("HTTPS is required for non-loopback origins".into());
-        }
+        let (origin, _) = canonical_origin(origin)?;
         if !self.route.starts_with('/') || self.route.starts_with("//") {
             return Err("expected a project-relative route beginning with /".into());
         }
@@ -288,7 +337,11 @@ impl Request {
 impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
-            Self::Pubkey | Self::Key(_) | Self::JwtPrincipal { .. } => {
+            Self::Pubkey
+            | Self::Key(_)
+            | Self::JwtPrincipal { .. }
+            | Self::Setup(_)
+            | Self::Authority(_) => {
                 unreachable!("local command does not use HTTP")
             }
             Self::Bootstrap { recipient } => {
@@ -542,20 +595,24 @@ fn watch(
     }
 }
 
+fn http_agent(url: &Url, timeout: Duration) -> Agent {
+    let mut config = Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout));
+    if is_loopback(url) {
+        config = config.proxy(None);
+    }
+    Agent::new_with_config(config.build())
+}
+
 fn send(
     request: Request,
     url: Url,
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
     let stream_export = request.route.starts_with("/exports/");
-    let mut config = Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)));
-    if is_loopback(&url) {
-        config = config.proxy(None);
-    }
-    let agent = Agent::new_with_config(config.build());
+    let agent = http_agent(&url, Duration::from_secs(30));
     let body = request.body.as_ref().map(|bytes| bytes.as_slice());
 
     let mut outgoing = http::Request::builder()
@@ -660,14 +717,42 @@ fn run(options: Options) -> std::result::Result<(), CliError> {
         };
         return writeln!(io::stdout().lock(), "{key}").map_err(failure);
     }
-    let credentials = Credentials::from_env(options.profile.as_deref())?;
+    if let Command::Setup(args) = options.command {
+        if options.profile.is_some() {
+            return Err(input_error(
+                "use setup's --url option and let setup manage its signing profiles",
+            ));
+        }
+        return setup::run(args, options.site);
+    }
+    let site = options
+        .site
+        .as_deref()
+        .map(setup::SiteConfig::load)
+        .transpose()?;
+    let origin = match (&site, options.origin) {
+        (Some(site), Some(origin)) if origin.trim_end_matches('/') != site.origin => {
+            return Err(input_error(
+                "--origin must match the selected site's configured origin",
+            ));
+        }
+        (Some(site), _) => Some(site.origin.clone()),
+        (None, origin) => origin,
+    };
+    if let Command::Authority(command) = options.command {
+        let origin = origin
+            .ok_or_else(|| input_error("set TIXOLOGY_ORIGIN, use --origin or select --site"))?;
+        return run_authority(command, &origin, site.as_ref(), options.profile.as_deref());
+    }
+    let credentials = match (&site, options.profile.as_deref()) {
+        (Some(site), None) => site.credentials(false)?,
+        (_, profile) => Credentials::from_env(profile)?,
+    };
     if matches!(options.command, Command::Pubkey) {
         let key = credentials.public_key().map_err(input_error)?;
         return writeln!(io::stdout().lock(), "{key}").map_err(failure);
     }
-    let origin = options
-        .origin
-        .ok_or_else(|| input_error("set TIXOLOGY_ORIGIN or use --origin"))?;
+    let origin = origin.ok_or_else(|| input_error("set TIXOLOGY_ORIGIN or use --origin"))?;
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
@@ -679,6 +764,77 @@ fn run(options: Options) -> std::result::Result<(), CliError> {
     } else {
         send(request, url, &credentials)
     }
+}
+
+fn run_authority(
+    command: AuthorityCommand,
+    origin: &str,
+    site: Option<&setup::SiteConfig>,
+    profile: Option<&str>,
+) -> std::result::Result<(), CliError> {
+    if matches!(command, AuthorityCommand::Status) {
+        let status = setup::read_status(origin)?;
+        return writeln!(io::stdout().lock(), "{status}").map_err(failure);
+    }
+    let cold = matches!(
+        command,
+        AuthorityCommand::Epoch { .. } | AuthorityCommand::Revoke { cold: true, .. }
+    );
+    if site.is_some() && cold && profile.is_some() {
+        return Err(input_error(
+            "cold administration uses the selected site's pinned cold profile",
+        ));
+    }
+    if let AuthorityCommand::Epoch {
+        id,
+        working_profile: Some(working_profile),
+        expires_at,
+        ..
+    } = &command
+    {
+        validate_id(id).map_err(input_error)?;
+        return site
+            .ok_or_else(|| input_error("--working-profile requires --site"))?
+            .rotate(id, working_profile, *expires_at);
+    }
+    let request = match command {
+        AuthorityCommand::Epoch {
+            id,
+            recipient,
+            expires_at,
+            ..
+        } => {
+            validate_id(&id).map_err(input_error)?;
+            let recipient = recipient.ok_or_else(|| input_error("expected an epoch recipient"))?;
+            nostr_public_key(&recipient).map_err(input_error)?;
+            setup::epoch_request(&id, &recipient, expires_at)
+        }
+        AuthorityCommand::Grant { file } => {
+            let body = read_json(&file).map_err(input_error)?;
+            Request::new(
+                Method::POST,
+                format!("{}/grants", setup::AUTHORITY),
+                Some(body),
+            )
+        }
+        AuthorityCommand::Revoke { key, .. } => {
+            check_principal(&key).map_err(input_error)?;
+            Request::new(
+                Method::POST,
+                format!("{}/keys/{key}/revoke", setup::AUTHORITY),
+                None,
+            )
+        }
+        AuthorityCommand::Status => unreachable!("status request is unsigned"),
+    };
+    let credentials = match (site, profile) {
+        (Some(site), None) => site.credentials(cold)?,
+        (_, profile) => Credentials::from_env(profile)?,
+    };
+    if site.is_some() && cold {
+        setup::verify_live_cold(origin, &credentials)?;
+    }
+    setup::send_authority(origin, &credentials, request)
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]

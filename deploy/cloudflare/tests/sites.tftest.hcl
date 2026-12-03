@@ -1,16 +1,21 @@
 mock_provider "cloudflare" {}
 
 variables {
-  account_id          = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  zone_id             = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-  hostname            = "dev.example.com"
-  worker_name         = "tixology-dev"
-  operator_public_key = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
-  bundle_directory    = "tests/fixtures"
+  account_id       = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  zone_id          = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  hostname         = "dev.example.com"
+  worker_name      = "tixology-dev"
+  cold_root        = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+  bundle_directory = "tests/fixtures"
 }
 
 run "dev_site" {
   command = plan
+
+  assert {
+    condition     = output.cold_root == var.cold_root
+    error_message = "Terraform state must retain the public cold root for setup retry checks."
+  }
 
   assert {
     condition     = terraform_data.worker_identity.triggers_replace == { account_id = var.account_id, worker_name = var.worker_name }
@@ -52,10 +57,10 @@ run "dev_site" {
 
   assert {
     condition = alltrue([
-      for name, value in { TIXOLOGY_ORIGIN = "https://dev.example.com", TIXOLOGY_OPERATOR = var.operator_public_key } :
+      for name, value in { TIXOLOGY_ORIGIN = "https://dev.example.com", TIXOLOGY_COLD_ROOT = var.cold_root } :
       anytrue([for b in cloudflare_worker_version.site.bindings : b.name == name && b.type == "plain_text" && b.text == value])
     ])
-    error_message = "Authentication needs the selected canonical HTTPS origin and public operator key."
+    error_message = "Authentication needs the selected canonical HTTPS origin and public cold root key."
   }
 }
 
@@ -89,9 +94,9 @@ run "invalid_canonical_hostname" {
 run "invalid_public_key" {
   command = plan
   variables {
-    operator_public_key = "not-a-public-key"
+    cold_root = "not-a-public-key"
   }
-  expect_failures = [var.operator_public_key]
+  expect_failures = [var.cold_root]
 }
 
 run "jwt_configuration" {

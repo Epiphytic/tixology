@@ -19,8 +19,7 @@ class DeployTests(unittest.TestCase):
         self.state = workspace / "stable-state"
         self.script = self.root / "deploy/cloudflare/deploy.sh"
         self.script.parent.mkdir(parents=True)
-        if (source := ROOT / "deploy/cloudflare/deploy.sh").exists():
-            shutil.copy2(source, self.script)
+        shutil.copytree(ROOT / "deploy/cloudflare", self.script.parent, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".terraform", "state"))
         (self.root / "crates/worker").mkdir(parents=True)
         self.bin = self.root / "bin"
         self.bin.mkdir()
@@ -37,12 +36,21 @@ class DeployTests(unittest.TestCase):
             "PROD_HOSTNAME=prod.example.net\n"
             "DEV_WORKER_NAME=tixology-dev\n"
             "PROD_WORKER_NAME=tixology-prod\n"
-            f"DEV_OPERATOR_PUBLIC_KEY={self.operator}\n"
-            f"PROD_OPERATOR_PUBLIC_KEY={self.operator}\n"
+            f"DEV_COLD_ROOT={self.operator}\n"
+            f"PROD_COLD_ROOT={self.operator}\n"
         )
         recorder = """#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
+if Path(sys.argv[0]).name == "terraform" and sys.argv[2:3] == ["output"]:
+    if terraform := os.environ.get("REAL_TERRAFORM_STATE_READER"):
+        os.execv(terraform, [terraform, *sys.argv[1:]])
+    state = next(arg.removeprefix("-state=") for arg in sys.argv if arg.startswith("-state="))
+    try:
+        print(json.loads(Path(state).read_text())["outputs"]["cold_root"]["value"])
+    except KeyError:
+        sys.exit(1)
+    sys.exit(0)
 with open(os.environ["CALL_LOG"], "a") as log:
     json.dump({
         "command": Path(sys.argv[0]).name,
@@ -58,14 +66,16 @@ with open(os.environ["CALL_LOG"], "a") as log:
             command.write_text(recorder)
             command.chmod(0o755)
 
-    def run_deploy(self, *args, script=None):
+    def run_deploy(self, *args, script=None, input=None, real_state_reader=False):
         script = self.script if script is None else script
         self.assertTrue(script.exists(), "Cloudflare deploy entry point is missing")
         env = {
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "CALL_LOG": str(self.log),
         }
-        return subprocess.run(["bash", str(script), *args], env=env, text=True, capture_output=True)
+        if real_state_reader:
+            env["REAL_TERRAFORM_STATE_READER"] = shutil.which("terraform")
+        return subprocess.run(["bash", str(script), *args], env=env, text=True, capture_output=True, input=input)
 
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -99,7 +109,7 @@ with open(os.environ["CALL_LOG"], "a") as log:
                     "TF_VAR_zone_id": zone * 32,
                     "TF_VAR_hostname": host,
                     "TF_VAR_worker_name": f"tixology-{env}",
-                    "TF_VAR_operator_public_key": self.operator,
+                    "TF_VAR_cold_root": self.operator,
                     "TF_VAR_jwt_config": "",
                     "TF_VAR_bundle_directory": str(artifact),
                 },
@@ -172,12 +182,96 @@ with open(os.environ["CALL_LOG"], "a") as log:
     def test_invalid_selector_and_missing_input_fail_before_running_tools(self):
         result = self.run_deploy("unknown", "plan")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("dev|prod", result.stderr)
+        self.assertIn("UNKNOWN_HOSTNAME", result.stderr)
         self.env_file.write_text(self.env_file.read_text().replace("DEV_HOSTNAME=dev.example.com\n", ""))
         result = self.run_deploy("dev", "apply")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("DEV_HOSTNAME", result.stderr)
         self.assertFalse(self.log.exists())
+
+    def test_custom_site_and_other_assignments_are_literal(self):
+        marker = self.root / "shell-executed"
+        with self.env_file.open("a") as file:
+            file.write(
+                "STAGING_ZONE_ID=" + "d" * 32 + "\n"
+                "STAGING_HOSTNAME=staging.example.com\n"
+                "STAGING_WORKER_NAME=tixology-staging\n"
+                f"STAGING_COLD_ROOT={self.operator}\n"
+                f"UNRELATED='$(touch {marker})'\n"
+            )
+        result = self.run_deploy("staging", "plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls()[-1]["site"]["TF_VAR_cold_root"], self.operator)
+        self.assertEqual(self.calls()[-1]["data_dir"], str(self.state / "staging" / "data"))
+        self.assertFalse(marker.exists())
+
+    def test_malformed_executable_dotenv_lines_never_run(self):
+        marker = self.root / "shell-executed"
+        with self.env_file.open("a") as file:
+            file.write(f"touch '{marker}'\n")
+        result = self.run_deploy("dev", "plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(marker.exists())
+        self.assertFalse(self.log.exists())
+
+    def test_deploy_applies_the_reviewed_plan_after_confirmation(self):
+        result = self.run_deploy("dev", "deploy", input="yes\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, _, plan, apply = self.calls()
+        saved_plan = next(arg.removeprefix("-out=") for arg in plan["args"] if arg.startswith("-out="))
+        self.assertEqual(apply["args"], ["apply", "-lock-timeout=30s", saved_plan])
+        self.assertFalse(Path(saved_plan).exists())
+
+    def test_declining_plan_skips_apply(self):
+        result = self.run_deploy("dev", "deploy", input="no\n")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual([call["args"][0] for call in self.calls()[-2:]], ["init", "plan"])
+
+    def test_setup_preserves_existing_terraform_cold_root(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"outputs": {"cold_root": {"value": "previous-root"}}}))
+        result = self.run_deploy("dev", "setup")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("existing Terraform cold root", result.stderr)
+        self.assertFalse(self.log.exists())
+
+        state.write_text(json.dumps({"outputs": {"cold_root": {"value": self.operator}}}))
+        result = self.run_deploy("dev", "setup", input="yes\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call["args"][0] for call in self.calls()[-2:]], ["plan", "apply"])
+
+    def test_setup_requires_explicit_review_when_existing_state_has_no_cold_root(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        state.write_text('{"outputs":{}}')
+        result = self.run_deploy("dev", "setup")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("could not verify the cold root", result.stderr)
+        self.assertFalse(self.log.exists())
+
+    @unittest.skipUnless(shutil.which("terraform"), "requires Terraform for a local state fixture")
+    def test_setup_reads_output_from_previously_initialized_local_state(self):
+        terraform = shutil.which("terraform")
+        state = self.state / "dev"
+        config = self.root / "local-state-fixture"
+        config.mkdir()
+        (config / "main.tf").write_text(
+            'terraform {\n  backend "local" {}\n}\n'
+            f'output "cold_root" {{\n  value = "{self.operator}"\n}}\n'
+        )
+        env = {**os.environ, "TF_DATA_DIR": str(state / "data"), "TF_WORKSPACE": "default"}
+        for args in (
+            ["init", "-input=false", f"-backend-config=path={state / 'terraform.tfstate'}"],
+            ["apply", "-input=false", "-auto-approve"],
+        ):
+            result = subprocess.run(
+                [terraform, f"-chdir={config}", *args],
+                env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_deploy("dev", "setup", input="yes\n", real_state_reader=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_apply_keeps_terraform_confirmation(self):
         result = self.run_deploy("prod", "apply")
