@@ -71,10 +71,10 @@ Measured the final native and CLI binaries at `f718424`, the Worker at `cde1b7c`
 | Stripped native executable | 3,021,808 bytes | 4,443,808 bytes | +47.1% |
 | Stripped CLI executable | — | 3,531,680 bytes | — |
 | Native idle RSS before requests | 2,288 KiB | 2,592 KiB | +304 KiB |
-| Worker upload, raw | 437.99 KiB | 1,223.62 KiB | 2.79× |
-| Worker upload, gzip | 163.90 KiB | 470.02 KiB | 2.87× |
+| Worker upload, raw | 437.99 KiB | 1,223.57 KiB | 2.79× |
+| Worker upload, gzip | 163.90 KiB | 470.09 KiB | 2.87× |
 
-The same-machine phase 1 rebuild reproduced the executable size. Idle RSS was 32 KiB below the original 2,320 KiB reading, and Wrangler's gzip estimate differed from the original by 0.01 KiB. Native Mach-O `__text` grew from 2,411,384 to 3,441,304 bytes, accounting for 72% of the file growth. The Worker Wasm code section grew from 205,617 to 824,937 bytes and accounted for 77% of the upload growth. The Wasm data section grew by 77,824 bytes and the JavaScript shim by 10,505 bytes. These section totals capture the cumulative cost of authentication, graph and task operations, format serialization, memory, and watches.
+The same-machine phase 1 rebuild reproduced the executable size. Idle RSS was 32 KiB below the original 2,320 KiB reading, and Wrangler's gzip estimate differed from the original by 0.01 KiB. Native Mach-O `__text` grew from 2,411,384 to 3,441,304 bytes, accounting for 72% of the file growth. The Worker Wasm code section grew from 205,617 to 824,937 bytes and accounted for 77% of the upload growth. The Wasm data section grew by 77,776 bytes and the JavaScript shim by 10,505 bytes. These section totals capture the cumulative cost of authentication, graph and task operations, format serialization, memory, and watches.
 
 From the repository root, build the release binaries and run the profiles:
 
