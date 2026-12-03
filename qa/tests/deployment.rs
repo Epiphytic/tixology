@@ -75,7 +75,7 @@ fn delegate_and_revoke() {
     epoch(11, 2, "working");
     let intermediary = grant(2, "working", 3, "intermediary");
     grant(3, "intermediary", 4, "descendant");
-    grant(2, "working", 5, "other");
+    let other = grant(2, "working", 5, "other");
     grant(5, "other", 4, "independent");
 
     for p in &projects {
@@ -106,6 +106,16 @@ fn delegate_and_revoke() {
             201,
         );
         p.check(9, "GET", "/nodes/one", None, 200);
+        p.check(
+            5,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":"second-path-to-intermediary", "parent_id":other["roots"]["task"],
+                "recipient":pubkey(3), "branch":"/task/", "actions":["read"]
+            })),
+            201,
+        );
     }
     registry.check(3,"POST","/grants",Some(json!({"id":"limited","parent_id":"intermediary","recipient":pubkey(6),"project":"first","branch":"/task/one/","actions":["read"]})),201);
     projects[0].check(6, "GET", "/nodes/one", None, 200);
