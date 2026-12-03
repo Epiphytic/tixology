@@ -1,11 +1,32 @@
 # Tixology CLI
 
-Build a native `tixology` executable from the repository root.
+Install both command names from a source checkout.
 
 ```sh
-cargo build --release --locked --manifest-path crates/cli/Cargo.toml
-export PATH="$PWD/crates/cli/target/release:$PATH"
+cargo install --locked --path crates/cli
+tix --version
 ```
+
+`tix` and `tixology` accept the same commands. To set up the local client, run
+`tix init` from any directory. It creates or reuses your native signing profile
+and saves the origin and project under `$XDG_CONFIG_HOME/tixology/client.env`
+or `$HOME/.config/tixology/client.env`. The defaults are
+`http://127.0.0.1:8787` and project `demo`. Pass `--origin`, `--project`, or
+`--profile` to select other settings. Environment credentials still take precedence
+over the saved profile. If you initialize with `TIXOLOGY_SECRET_KEY`, keep it
+available in the signing shell for later commands.
+
+Start [the native SQLite server](../native/README.md) with the
+`TIXOLOGY_OPERATOR` value printed by init. With the server running, run
+`tix bootstrap` to create the configured project.
+
+For Cloudflare, run `tix init deploy dev` from a Tixology source checkout,
+or use `tix init deploy dev --repo /path/to/tixology` from another directory.
+Deployment uses the checkout's build and infrastructure files and follows the
+same named-site workflow as `tixology setup dev`. Install that checkout's
+[deployment prerequisites](../../docs/operations.md#cloudflare-worker) before
+running the command. Run subsequent `tix --site dev` commands from the same
+checkout so they can read the site's pinned configuration.
 
 ## Nostr signing identities
 

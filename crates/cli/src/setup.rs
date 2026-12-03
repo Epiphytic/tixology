@@ -17,14 +17,14 @@ use crate::{
     CliError, Credentials, Request, canonical_origin, failure, input_error, keystore, send,
 };
 
-mod config;
+pub(crate) mod config;
 use config::{Config, checkout, lock};
 
 type Result<T> = std::result::Result<T, CliError>;
 
 pub(crate) const AUTHORITY: &str = "/v1/deployment";
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub(crate) struct SetupArgs {
     /// Site name. Defaults to dev
     site: Option<String>,
@@ -374,7 +374,11 @@ fn ensure_profile(
     }
 }
 
-fn get_profile(profile: &str, keychain: Option<&Path>, pinned: Option<&str>) -> Result<String> {
+pub(crate) fn get_profile(
+    profile: &str,
+    keychain: Option<&Path>,
+    pinned: Option<&str>,
+) -> Result<String> {
     ensure_profile(
         pinned,
         || {
@@ -387,8 +391,31 @@ fn get_profile(profile: &str, keychain: Option<&Path>, pinned: Option<&str>) -> 
 }
 
 pub(crate) fn run(args: SetupArgs, site: Option<String>) -> Result<()> {
-    let site = Site::parse(&args.site.or(site).unwrap_or_else(|| "dev".into()))?;
-    let root = checkout()?;
+    let site = Site::parse(&args.site.clone().or(site).unwrap_or_else(|| "dev".into()))?;
+    run_at(args, site, checkout()?)
+}
+
+pub(crate) fn run_from(args: SetupArgs, site: Option<String>, repo: Option<&Path>) -> Result<()> {
+    let site = Site::parse(&args.site.clone().or(site).unwrap_or_else(|| "dev".into()))?;
+    let root = match repo {
+        Some(repo) => {
+            let path = repo.canonicalize().map_err(|error| {
+                input_error(format!("invalid --repo path {}: {error}", repo.display()))
+            })?;
+            config::checkout_from(path)
+                .map_err(|_| input_error(format!("no Tixology checkout at {}", repo.display())))?
+        }
+        None => checkout().map_err(|(code, error)| {
+            (
+                code,
+                format!("{error}, or pass tix init deploy --repo PATH").into(),
+            )
+        })?,
+    };
+    run_at(args, site, root)
+}
+
+fn run_at(args: SetupArgs, site: Site, root: PathBuf) -> Result<()> {
     let path = root.join(".env");
     let _lock = lock(&path)?;
     let mut config = Config::open(&path)?;

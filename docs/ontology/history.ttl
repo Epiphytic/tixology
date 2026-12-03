@@ -4,8 +4,8 @@
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile and deployment authority changes. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
-    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority .
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, and attested CLI release changes. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases .
 
 tx:initial a tx:Commit ;
     rdfs:label "Initialize Rust library" ;
@@ -154,7 +154,9 @@ tx:cloudDeployAndKeystore a tx:PullRequest ;
     rdfs:comment "Adds Terraform deployment for distinct development and production Worker sites, local Nostr signing profiles, and deployment and credential verification. Updates the repository ontologies and reconciles the scoped-import pull request's merge metadata." ;
     tx:number 12 ;
     tx:url <https://github.com/Epiphytic/tixology/pull/12> ;
-    tx:state "open" ;
+    tx:mergeCommit <https://github.com/Epiphytic/tixology/commit/01a19bef912ecd8367ec3f2ef06279546b62b854> ;
+    tx:state "merged" ;
+    tx:mergedAt "2026-12-03T23:23:55Z"^^xsd:dateTime ;
     tx:workItem "tixology-jmd", "tixology-jmd.1", "tixology-jmd.2" ;
     tx:follows tx:scopedImportsImplementation ;
     tx:affects tx:release, tx:operations, tx:cloudflareSites, tx:cli, tx:signingProfiles, tx:verification, tx:repositoryOntologies ;
@@ -168,7 +170,9 @@ tx:deploymentEpochAuthority a tx:PullRequest ;
     rdfs:comment "Adds deployment-wide working epochs, attenuated grants and principal revocation to native SQLite and workerd. Adds named Cloudflare site setup and cold-root recovery through the CLI and Terraform. Updates the repository specification and history and links the dual-host and local setup checks. The base branch is delivered by pull request 12." ;
     tx:number 13 ;
     tx:url <https://github.com/Epiphytic/tixology/pull/13> ;
-    tx:state "open" ;
+    tx:mergeCommit <https://github.com/Epiphytic/tixology/commit/5795c474bc17039d168007a73dd09b79fd00f80d> ;
+    tx:state "merged" ;
+    tx:mergedAt "2026-12-03T23:23:51Z"^^xsd:dateTime ;
     tx:workItem "tixology-f49" ;
     tx:follows tx:cloudDeployAndKeystore ;
     tx:affects tx:specification, tx:runtime, tx:migrations, tx:authority, tx:delegation, tx:deploymentAuthority, tx:deploymentRecovery, tx:leaseRecovery, tx:watchRecovery, tx:release, tx:cli, tx:signingProfiles, tx:operations, tx:cloudflareSites, tx:siteSetup, tx:verification, tx:repositoryOntologies ;
@@ -180,6 +184,20 @@ tx:deploymentEpochAuthority a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/commit/c48ce27b33937213c0b625e7c88adf9f7d270a02>,
         <https://github.com/Epiphytic/tixology/commit/e1d1e4aad3a42aaa0d0fa7d648faded46b555368>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl> .
+
+tx:attestedCliReleases a tx:PullRequest ;
+    rdfs:label "feat(cli): install tix and publish attested releases on PR merges" ;
+    rdfs:comment "Adds the tix command and preserves tixology, initializes local clients or named deployments, installs attestation-verified release binaries, and documents version selection and release recovery. Adds release fixtures and reconciles both repository graphs, including verified merge metadata for pull requests 12 and 13." ;
+    tx:number 14 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/14> ;
+    tx:state "open" ;
+    tx:workItem "tixology-siz" ;
+    tx:follows tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority ;
+    tx:affects tx:specification, tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:cli, tx:cliLocalInit, tx:siteSetup, tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/14/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl> .
 
@@ -517,3 +535,32 @@ tx:pagedDeploymentRevocations a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> .
+
+tx:mainMergeReleaseProvenance a tx:Decision ;
+    rdfs:label "Bind release provenance to the main-branch merge" ;
+    rdfs:comment "Use main pushes to attest the exact merge result and GitHub pull request data to identify release-eligible changes. Retry confirmation while GitHub indexes merge metadata and report a failed release selection if provenance remains unavailable. Calculate the version from the strongest change in the merged commit messages. Keep the tag on that commit and publish only after all four binaries have been attested and the draft assets have been checked. The active main ruleset requires a pull request, blocks non-fast-forward updates and deletion, and lists no bypass actors." ;
+    tx:recordedIn tx:attestedCliReleases ;
+    tx:affects tx:release, tx:cliReleasePublication ;
+    tx:evidence <https://api.github.com/repos/Epiphytic/tixology/rulesets/28706046>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#trigger-a-cli-release>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh> .
+
+tx:requireCliArtifactAttestation a tx:Decision ;
+    rdfs:label "Require GitHub artifact attestations before installing tix" ;
+    rdfs:comment "Pin the attestation to the repository and main-branch release workflow, the tag's actual commit, and GitHub-hosted runners before replacing an installation. Private repository attestation publication requires GitHub Enterprise Cloud. Failed or unavailable verification leaves the current installation in place." ;
+    tx:recordedIn tx:attestedCliReleases ;
+    tx:affects tx:cliInstaller, tx:cliReleasePublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+        <https://docs.github.com/en/enterprise-cloud%40latest/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations> .
+
+tx:separateLocalAndDeploymentInit a tx:Decision ;
+    rdfs:label "Default init to local client configuration" ;
+    rdfs:comment "Let an installed CLI configure a client outside any checkout. Make Cloudflare provisioning an explicit init deploy mode with access to checkout deployment files. Keep setup available for existing callers." ;
+    tx:recordedIn tx:attestedCliReleases ;
+    tx:affects tx:cli, tx:cliLocalInit, tx:siteSetup ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md> .

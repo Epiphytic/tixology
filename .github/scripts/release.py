@@ -1,0 +1,163 @@
+"""Select the release for a GitHub push to main."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+
+SEED = (0, 1, 0)
+WORKFLOW = ".github/workflows/release.yml"
+RELEASE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+ANGULAR_HEADER = re.compile(r"([a-z]+)(?:\([^()\n]+\))?(!)?: .+")
+BREAKING_FOOTER = re.compile(r"(?m)^BREAKING[ -]CHANGE: \S")
+
+
+@dataclass(frozen=True)
+class Commit:
+    sha: str
+    pull: int | None
+    messages: list[str]
+
+
+def severity(message):
+    header = ANGULAR_HEADER.fullmatch(message.split("\n", 1)[0])
+    if BREAKING_FOOTER.search(message) or (header and header[2]):
+        return 2
+    return int(bool(header and header[1] == "feat"))
+
+
+def bump(version, messages):
+    major, minor, patch = version
+    change = max(map(severity, messages), default=0)
+    if change == 2:
+        return major + 1, 0, 0
+    if change == 1:
+        return major, minor + 1, 0
+    return major, minor, patch + 1
+
+
+def checkpoint(history, tagged, before):
+    for sha in reversed(history[:history.index(before) + 1]):
+        if tag := tagged.get(sha):
+            return sha, tuple(map(int, RELEASE_TAG.fullmatch(tag).groups()))
+    return None, SEED
+
+
+def plan_release(commits, pushed_count, version=SEED):
+    merged_this_push = [commit for commit in commits[-pushed_count:] if commit.pull is not None]
+    if not merged_this_push:
+        return None
+    if len(merged_this_push) > 1:
+        raise ValueError("push contains multiple merged PRs and has one attestable push tip")
+    if merged_this_push[0].sha != commits[-1].sha:
+        raise ValueError("merged PR is behind the push tip and cannot use its provenance")
+
+    for commit in commits:
+        if commit.pull is not None:
+            version = bump(version, commit.messages)
+    return "v" + ".".join(map(str, version))
+
+
+def git(*arguments):
+    return subprocess.check_output(["git", *arguments], text=True).rstrip("\n")
+
+
+def github_pages(endpoint):
+    return json.loads(subprocess.check_output(
+        ["gh", "api", "--paginate", "--slurp", endpoint], text=True
+    ))
+
+
+def published_tags(repo):
+    tagged = {}
+    for page in github_pages(f"repos/{repo}/releases?per_page=100"):
+        for release in page:
+            tag = release["tag_name"]
+            if release["draft"] or release["prerelease"] or not RELEASE_TAG.fullmatch(tag):
+                continue
+            ref = f"refs/tags/{tag}"
+            if subprocess.run(
+                ["git", "show-ref", "--verify", "--quiet", ref], check=False
+            ).returncode == 0:
+                sha = git("rev-parse", f"{ref}^{{commit}}")
+                if sha in tagged:
+                    raise ValueError(f"multiple stable releases tag commit {sha}")
+                tagged[sha] = tag
+    return tagged
+
+
+def merged_pulls(repo, sha, require_tip):
+    # The push event can arrive before GitHub has indexed the merged PR.
+    # Every push to protected main must have provenance before we pick a tag.
+    for delay in (0, 2, 5, 10, 20):
+        if delay:
+            time.sleep(delay)
+        pages = github_pages(f"repos/{repo}/commits/{sha}/pulls")
+        pulls = [
+            pull for page in pages for pull in page
+            if pull["merged_at"] and pull["base"]["ref"] == "main"
+        ]
+        if pulls and (not require_tip or any(pull["merge_commit_sha"] == sha for pull in pulls)):
+            return pulls
+    raise ValueError(f"GitHub has not confirmed the merged PR for {sha}; rerun this release job")
+
+
+def commits_for(repo, shas):
+    rebased_messages = {}
+    for sha in shas:
+        pulls = merged_pulls(repo, sha, require_tip=sha == shas[-1])
+        merged = [pull for pull in pulls if pull["merge_commit_sha"] == sha]
+        if len(merged) > 1:
+            raise ValueError(f"commit {sha} is the merge result of multiple pull requests")
+        parents = git("show", "-s", "--format=%P", sha).split()
+        messages = git("log", "--format=%B%x00", f"{sha}^1..{sha}").split("\0")[:-1]
+        messages = [message.lstrip("\n") for message in messages]
+        if not merged:
+            for pull in pulls:
+                rebased_messages.setdefault(pull["number"], []).extend(messages)
+            yield Commit(sha, None, messages)
+            continue
+        number = merged[0]["number"]
+        if len(parents) == 1:
+            messages.extend(rebased_messages.pop(number, []))
+        yield Commit(sha, number, messages)
+
+
+def main():
+    tip = os.environ["GITHUB_SHA"]
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+        before = json.load(event)["before"]
+
+    history = git("rev-list", "--first-parent", "--reverse", tip).splitlines()
+    added = git(
+        "log", "--first-parent", "--diff-filter=A", "--format=%H", tip, "--", WORKFLOW
+    ).splitlines()
+    if not added or before not in history:
+        raise ValueError("release workflow requires a push advancing the first-parent history of main")
+    shas = history[history.index(added[-1]):]
+    pushed_count = min(len(shas), len(history) - history.index(before) - 1)
+    if not pushed_count:
+        return
+
+    repo = os.environ["GITHUB_REPOSITORY"]
+    version = SEED
+    if before in shas:
+        prior, version = checkpoint(shas, published_tags(repo), before)
+        if prior:
+            shas = shas[shas.index(prior) + 1:]
+    commits = list(commits_for(repo, shas))
+    tag = plan_release(commits, pushed_count, version)
+    if tag:
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+            print(f"tag={tag}", file=outputs)
+            print(f"pull={commits[-1].pull}", file=outputs)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Release selection failed: {error}")

@@ -17,6 +17,8 @@ fn cli() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tixology"));
     command
         .env("TIXOLOGY_SECRET_KEY", SECRET)
+        .env_remove("HOME")
+        .env_remove("XDG_CONFIG_HOME")
         .env_remove("TIXOLOGY_ACCESS_TOKEN")
         .env_remove("TIXOLOGY_DPOP_SECRET_KEY")
         .env_remove("TIXOLOGY_LEASE_TOKEN")
