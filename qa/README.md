@@ -104,3 +104,20 @@ The signed comparison at `4a906d9` used the same node and task workloads as the 
 | Complete | 1.537 / 2.091 | 3.052 / 4.931 |
 
 For signature-verification costs in isolation, run `cargo test --release --locked --manifest-path qa/Cargo.toml --test jwt signed_request_verification_profile -- --ignored --nocapture`. With one pinned issuer key and 500 warmed verifications on the release machine, p50/p95 were 39.0/42.8 µs for NIP-98, 151.1/158.4 µs for a bearer JWT, and 301.8/313.8 µs for a JWT with its per-request DPoP proof. This measures verification and principal derivation in-process. The HTTP measurements include authorization and storage.
+
+## Scoped import profile
+
+Run `python3 qa/profile.py --imports --samples 10` from the repository root. Each signed create uses a fresh source binding followed by an identical replay. The Beads inputs contain independent open tasks. The Turtle inputs contain distinct triples with named subjects. Each workload gets one warm-up pair and ten timed pairs using the existing loopback signing harness. The table reports median and p95 wall time in milliseconds on macOS 26.6 arm64 at `c23073b`.
+
+| Input | SQLite create | SQLite replay | Local workerd create | Local workerd replay |
+| --- | ---: | ---: | ---: | ---: |
+| 7 Beads issues | 1.45 / 2.90 | 1.06 / 2.52 | 3.52 / 3.78 | 2.80 / 3.35 |
+| 512 Beads issues | 14.86 / 22.77 | 4.55 / 5.98 | 86.00 / 95.52 | 38.96 / 40.77 |
+| 100 Turtle triples | 1.00 / 1.16 | 0.94 / 1.14 | 2.76 / 3.10 | 2.77 / 2.92 |
+| 2,048 Turtle triples | 2.82 / 2.93 | 3.16 / 3.31 | 6.22 / 6.73 | 6.61 / 6.96 |
+
+The 512-issue create previously measured 18.20 ms median on SQLite and 107.19 ms on workerd over five samples. Joining the lease deadline to the current-record read and checking cycles and readiness only when an affected edge or lifecycle can invalidate them reduced this cost.
+
+The profiler samples resident set size after each workload. Native RSS rose from 6,624 KiB after warm-up to 13,984 KiB after all four workloads. Aggregate RSS for the local workerd server processes rose from 309,792 to 477,632 KiB. These snapshots include server runtime, caches and the growing project. They measure whole processes rather than a single request or deployed isolate.
+
+Both hosts limit the signed envelope to 64 KiB. The decoded ceilings are 512 issues, 2,048 dependency entries or 2,048 parsed triples per request. Turtle additionally limits expanded terms to 256 KiB, blank nodes to 256, distinct canonical local references to 256, and blank-node matching work to 65,536 steps. The first limit reached applies.
