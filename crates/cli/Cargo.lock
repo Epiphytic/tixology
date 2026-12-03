@@ -756,6 +756,8 @@ dependencies = [
  "clap",
  "getrandom 0.3.4",
  "hex",
+ "k256",
+ "serde",
  "serde_json",
  "tixology",
  "tixology-identity",

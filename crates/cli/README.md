@@ -16,7 +16,7 @@ tixology pubkey
 tixology bootstrap
 ```
 
-For the deployed Worker, set the origin to its canonical public HTTPS origin, with no project path, query, or default port. `--origin` and `--project` override the environment. Bootstrap requires the configured operator’s key. It issues root grants to the signer by default or to the public key passed as its argument.
+For the deployed Worker, set the origin to its canonical public HTTPS origin, with no project path, query, or default port. Plaintext HTTP is limited to loopback hosts. Loopback requests bypass proxies. For other HTTPS requests, the HTTP client uses supported proxy URLs from `ALL_PROXY`, `HTTPS_PROXY`, or `HTTP_PROXY` (including lowercase variants) and honors `NO_PROXY` or `no_proxy`. It verifies the server certificate. `--origin` and `--project` override the environment. Bootstrap requires the configured operator’s key. It issues root grants to the signer by default or to the public key passed as its argument.
 
 ```sh
 tixology read requirements
@@ -33,15 +33,24 @@ tixology complete review --token-file lease-token.txt
 tixology reassign review "$ASSIGNEE_PUBKEY"
 ```
 
-`delegate` takes the JSON for `POST /grants`. `handoff` submits one atomic request with the idempotency key, parent ID, child task (`id`, `path`, `title`), assignee public key, and grants. Reuse the unchanged handoff JSON when retrying the same operation. `request` takes a route within the project, including any percent-encoded query parameters. A filename of `-` reads JSON or a plain-text token from standard input.
+`delegate` takes the JSON for `POST /grants`. `handoff` submits one atomic request with the idempotency key, parent ID, child task (`id`, `path`, `title`), assignee public key, and grants. Reuse the unchanged handoff JSON when retrying the same operation. `request` takes a route within the project, including any percent-encoded query parameters. A filename of `-` reads JSON or a plain-text token from standard input. Request bodies are limited to 64 KiB.
 
-Claim and heartbeat requests use a 60-second lease when `--lease-seconds` is omitted. Supply the token returned by the claim to subsequent heartbeat and completion calls. You can also set `TIXOLOGY_LEASE_TOKEN` instead of using a token file. Treat claim output, token files, and the token environment variable as credentials.
+Claim and heartbeat requests accept leases of 1 to 3,600 seconds and default to 60 seconds. Supply the token returned by the claim to subsequent heartbeat and completion calls. You can also set `TIXOLOGY_LEASE_TOKEN` instead of using a token file. Treat claim output, token files, and the token environment variable as credentials.
 
-The CLI signs the HTTP method, full URL, and exact request body with NIP-98. It sends no automatic redirects and uses normal certificate verification for HTTPS. Successful response bodies go to stdout, and errors go to stderr. Exit status is `0` on success, `1` for request failures, and `2` for invalid input or missing configuration.
+The CLI signs the HTTP method, full URL, and exact request body with NIP-98. It reports redirects as HTTP errors. Successful response bodies go to stdout, and errors go to stderr.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | The server returned success and the CLI wrote the response. |
+| `1` | The server returned an HTTP error or local request preparation failed. |
+| `2` | Input or configuration was invalid. |
+| `3` | The CLI could not confirm the outcome or deliver the complete success response. |
+
+After exit `3`, a mutation may already have committed. Retry an atomic handoff with the same idempotency key and unchanged JSON. A claim whose response was lost may hold a lease until it expires. Wait for that lease to expire and check task availability before retrying the claim. For other mutations, verify the resulting state before repeating them.
 
 ## Release footprint
 
-On arm64 macOS with Rust 1.96.1, the stripped release binary occupied 3,191,648 bytes (3.04 MiB). Across 100 fresh processes, `pubkey` took 2.16 ms at the median and 2.53 ms at the 95th percentile. This includes process startup and local public-key derivation with warm filesystem caches.
+On arm64 macOS with Rust 1.96.1, the stripped release binary occupied 3,175,408 bytes (3.03 MiB). Across 100 fresh processes, `pubkey` took 1.89 ms at the median and 2.10 ms at the 95th percentile. This includes process startup and local public-key derivation with warm filesystem caches.
 
 Repeat on macOS from the repository root with the release build above.
 

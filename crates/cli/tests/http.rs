@@ -1,4 +1,5 @@
 use std::{
+    fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     process::{Command, Output, Stdio},
@@ -16,6 +17,18 @@ fn cli() -> Command {
         .env_remove("TIXOLOGY_LEASE_TOKEN")
         .env_remove("TIXOLOGY_ORIGIN")
         .env_remove("TIXOLOGY_PROJECT");
+    for key in [
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        command.env_remove(key);
+    }
     command
 }
 
@@ -26,9 +39,20 @@ fn exchange(
     body: &[u8],
     response: &str,
 ) -> Output {
+    exchange_with(cli(), args, input, request_line, body, response)
+}
+
+fn exchange_with(
+    mut command: Command,
+    args: &[&str],
+    input: &[u8],
+    request_line: &str,
+    body: &[u8],
+    response: &str,
+) -> Output {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let mut child = cli()
+    let mut child = command
         .env("TIXOLOGY_ORIGIN", &origin)
         .env("TIXOLOGY_PROJECT", "sample")
         .args(args)
@@ -247,4 +271,203 @@ fn route_cannot_escape_the_configured_project() {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8(output.stderr).unwrap().contains("route"));
+}
+
+fn local_cli() -> Command {
+    let mut command = cli();
+    command
+        .env("TIXOLOGY_ORIGIN", "http://127.0.0.1:1")
+        .env("TIXOLOGY_PROJECT", "sample");
+    command
+}
+
+fn assert_input_error(output: Output, message: &str) {
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8(output.stderr).unwrap().contains(message));
+}
+
+#[test]
+fn invalid_signing_key_is_a_local_input_error() {
+    let output = local_cli()
+        .env("TIXOLOGY_SECRET_KEY", "invalid-private-input")
+        .args(["read", "doc"])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("invalid-private-input"));
+    assert_input_error(output, "invalid Nostr secret key");
+}
+
+#[test]
+fn authority_commands_reject_invalid_public_keys_locally() {
+    for key in ["wrong", &PUBKEY.to_uppercase(), &"f".repeat(64)] {
+        for args in [vec!["bootstrap", key], vec!["reassign", "review", key]] {
+            let output = local_cli().args(args).output().unwrap();
+            assert_input_error(output, "public key");
+        }
+    }
+}
+
+#[test]
+fn public_origins_require_encrypted_transport() {
+    for origin in [
+        "http://192.0.2.1",
+        "http://public.example",
+        "http://local.test",
+    ] {
+        let output = local_cli()
+            .env("TIXOLOGY_ORIGIN", origin)
+            .env("ALL_PROXY", "http://127.0.0.1:1")
+            .args(["read", "doc"])
+            .output()
+            .unwrap();
+        assert_input_error(output, "HTTPS");
+    }
+}
+
+#[test]
+fn loopback_ignores_proxy_environment() {
+    let mut command = cli();
+    command.env("ALL_PROXY", "http://127.0.0.1:1");
+    let output = exchange_with(
+        command,
+        &["read", "doc"],
+        b"",
+        "GET /projects/sample/nodes/doc HTTP/1.1",
+        b"",
+        OK,
+    );
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn transport_failure_reports_an_indeterminate_outcome() {
+    let output = exchange(
+        &["claim", "review"],
+        b"",
+        "POST /projects/sample/tasks/review/claim HTTP/1.1",
+        br#"{"lease_seconds":60}"#,
+        "",
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("unknown")
+    );
+}
+
+#[test]
+fn successful_status_with_incomplete_body_is_indeterminate() {
+    let output = exchange(
+        &["read", "doc"],
+        b"",
+        "GET /projects/sample/nodes/doc HTTP/1.1",
+        b"",
+        "HTTP/1.1 200 OK
+Connection: close
+Content-Length: 10
+
+{}",
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn failed_status_with_incomplete_body_still_reports_http_status() {
+    let output = exchange(
+        &["read", "doc"],
+        b"",
+        "GET /projects/sample/nodes/doc HTTP/1.1",
+        b"",
+        "HTTP/1.1 403 Forbidden
+Connection: close
+Content-Length: 10
+
+{}",
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("HTTP 403")
+    );
+}
+
+#[test]
+fn redirect_is_reported_without_following_it() {
+    let output = exchange(
+        &["read", "doc"],
+        b"",
+        "GET /projects/sample/nodes/doc HTTP/1.1",
+        b"",
+        "HTTP/1.1 307 Temporary Redirect
+Location: http://127.0.0.1:1/other
+Connection: close
+Content-Length: 0
+
+",
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("HTTP 307")
+    );
+}
+
+#[test]
+fn lease_seconds_must_be_within_server_bounds() {
+    for seconds in ["0", "3601"] {
+        let output = local_cli()
+            .args(["claim-next", "--lease-seconds", seconds])
+            .output()
+            .unwrap();
+        assert_input_error(output, "--lease-seconds");
+    }
+}
+
+#[test]
+fn ready_cursor_must_be_a_canonical_task_path() {
+    for path in [
+        "/spec/a/",
+        "/task/A/",
+        "/task/a//",
+        "/task/a",
+        "/task/a/?x=y",
+    ] {
+        let output = local_cli()
+            .args(["ready", "--after", path])
+            .output()
+            .unwrap();
+        assert_input_error(output, "canonical /task/");
+    }
+}
+
+#[test]
+fn exact_body_limit_is_accepted() {
+    let mut body = b"{}".to_vec();
+    body.resize(64 * 1024, b' ');
+    let output = exchange(
+        &["handoff", "-"],
+        &body,
+        "POST /projects/sample/tasks/handoff HTTP/1.1",
+        &body,
+        OK,
+    );
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn oversized_body_is_rejected_before_submission() {
+    // A temporary file avoids blocking on a pipe if the command never reads its input.
+    let path = std::env::temp_dir().join(format!("tixology-cli-input-{}", std::process::id()));
+    let mut body = b"{}".to_vec();
+    body.resize(64 * 1024 + 1, b' ');
+    fs::write(&path, body).unwrap();
+    let output = local_cli().arg("handoff").arg(&path).output().unwrap();
+    fs::remove_file(path).unwrap();
+    assert_input_error(output, "input exceeds 64 KiB");
 }
