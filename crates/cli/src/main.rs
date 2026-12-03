@@ -5,6 +5,7 @@ use std::{
     error::Error,
     fs::File,
     io::{self, Read, Write},
+    net::TcpStream,
     path::Path,
     process::ExitCode,
     time::Duration,
@@ -14,12 +15,14 @@ use clap::{Parser, Subcommand};
 use k256::schnorr::VerifyingKey;
 use serde::Serialize;
 use serde_json::{Value, json};
+use socket2::{SockRef, TcpKeepalive};
 use tixology::{validate_id, validate_path};
 use tixology_identity::jwt_principal;
 use tungstenite::{
     Message,
     client::{IntoClientRequest, connect_with_config},
     protocol::{WebSocketConfig, frame::coding::CloseCode},
+    stream::MaybeTlsStream,
 };
 use ureq::{
     Agent,
@@ -411,6 +414,20 @@ fn read_token(file: Option<&Path>) -> Result<Zeroizing<String>> {
     Ok(token)
 }
 
+fn configure_watch_keepalive(stream: &MaybeTlsStream<TcpStream>) -> io::Result<()> {
+    let tcp = match stream {
+        MaybeTlsStream::Plain(tcp) => tcp,
+        MaybeTlsStream::Rustls(tls) => &tls.sock,
+        _ => return Err(io::Error::other("unsupported watch socket transport")),
+    };
+    let keepalive = TcpKeepalive::new().with_time(Duration::from_secs(30));
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    let keepalive = keepalive
+        .with_interval(Duration::from_secs(10))
+        .with_retries(3);
+    SockRef::from(tcp).set_tcp_keepalive(&keepalive)
+}
+
 fn watch(
     request: Request,
     mut url: Url,
@@ -431,6 +448,7 @@ fn watch(
             tungstenite::Error::Http(response) => failure(format!("HTTP {}", response.status())),
             _ => failure(error),
         })?;
+    configure_watch_keepalive(socket.get_ref()).map_err(failure)?;
 
     let mut output = io::stdout().lock();
     loop {
@@ -444,7 +462,7 @@ fn watch(
             Message::Close(frame) => {
                 let _ = socket.flush();
                 if let Some(frame) = frame
-                    && !matches!(frame.code, CloseCode::Normal | CloseCode::Away)
+                    && frame.code != CloseCode::Normal
                 {
                     return Err(failure(format!(
                         "watch closed with code {}",
@@ -578,5 +596,41 @@ fn run(options: Options) -> std::result::Result<(), CliError> {
         watch(request, url, &credentials)
     } else {
         send(request, url, &credentials)
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+    use std::net::{TcpListener, TcpStream};
+
+    use socket2::SockRef;
+    use tungstenite::stream::MaybeTlsStream;
+
+    use super::{Duration, configure_watch_keepalive};
+
+    #[test]
+    fn watch_configures_tcp_keepalive_on_a_connected_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _server = listener.accept().unwrap();
+        assert!(!SockRef::from(&client).keepalive().unwrap());
+
+        let stream = MaybeTlsStream::Plain(client);
+        configure_watch_keepalive(&stream).unwrap();
+        let MaybeTlsStream::Plain(client) = stream else {
+            unreachable!()
+        };
+        let options = SockRef::from(&client);
+        assert!(options.keepalive().unwrap());
+        assert_eq!(
+            options.tcp_keepalive_time().unwrap(),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            options.tcp_keepalive_interval().unwrap(),
+            Duration::from_secs(10)
+        );
+        assert_eq!(options.tcp_keepalive_retries().unwrap(), 3);
+        assert_eq!(client.read_timeout().unwrap(), None);
     }
 }

@@ -517,15 +517,15 @@ fn export_streams_large_results_to_stdout() {
     assert_eq!(output.stdout.len(), body.len() + 1);
 }
 
-#[test]
-fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
-    watch_exchange(cli(), &WireAuth::Nostr);
-}
-
-fn watch_exchange(mut command: Command, auth: &WireAuth) {
+fn watch_exchange(
+    mut command: Command,
+    auth: &WireAuth,
+    close_code: Option<tungstenite::protocol::frame::coding::CloseCode>,
+) -> Output {
     use tungstenite::{
         Message, accept_hdr,
         handshake::server::{Request, Response},
+        protocol::CloseFrame,
     };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -587,7 +587,12 @@ fn watch_exchange(mut command: Command, auth: &WireAuth) {
                 .unwrap();
             wait.recv_timeout(Duration::from_secs(3))
                 .expect("CLI did not flush its event while connected");
-            socket.close(None).unwrap();
+            socket
+                .close(close_code.map(|code| CloseFrame {
+                    code,
+                    reason: "".into(),
+                }))
+                .unwrap();
             socket.flush().unwrap();
         });
         let mut line = String::new();
@@ -600,12 +605,28 @@ fn watch_exchange(mut command: Command, auth: &WireAuth) {
         seen.send(()).unwrap();
         worker.join().unwrap();
     });
-    let output = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
+    let output = watch_exchange(cli(), &WireAuth::Nostr, None);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn watch_reports_going_away_as_an_interrupted_stream() {
+    let output = watch_exchange(
+        cli(),
+        &WireAuth::Nostr,
+        Some(tungstenite::protocol::frame::coding::CloseCode::Away),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("watch closed with code 1001"));
 }
 
 #[test]
@@ -801,7 +822,7 @@ fn jwt_bearer_authenticates_http_and_websocket_reads() {
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("expired access token [redacted]"));
-    watch_exchange(auth.cli(), &auth);
+    assert!(watch_exchange(auth.cli(), &auth, None).status.success());
 }
 
 #[test]
@@ -820,7 +841,7 @@ fn jwt_dpop_binds_exact_body_target_and_a_fresh_nonce_for_each_request() {
         );
         assert!(output.status.success(), "{output:?}");
     }
-    watch_exchange(auth.cli(), &auth);
+    assert!(watch_exchange(auth.cli(), &auth, None).status.success());
     let WireAuth::Jwt { event_ids, .. } = auth else {
         unreachable!()
     };
