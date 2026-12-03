@@ -304,3 +304,104 @@ fn versions_and_replay_protect_mutations_and_require_edge_authority_at_both_ends
     host.invoke(ROOT, "POST", "/edges", edge, 201);
     host.invoke(CHILD, "GET", "/nodes/spec", Value::Null, 404);
 }
+
+#[test]
+fn limits_delegation_to_32_levels_including_the_root() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let mut parent = "root-task".to_owned();
+    for depth in 2..=32 {
+        let id = format!("grant-{depth}");
+        let body = host.invoke(
+            ROOT,
+            "POST",
+            "/grants",
+            grant(&id, &parent, ROOT, "/task/", &["read"]),
+            201,
+        );
+        assert_eq!(body["depth"], depth);
+        parent = id;
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("too-deep", &parent, CHILD, "/task/", &["read"]),
+        403,
+    );
+}
+
+#[test]
+fn disabling_an_intermediate_key_invalidates_its_descendants() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("child", "root-task", CHILD, "/task/", &["read"]),
+        201,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/grants",
+        grant("grand", "child", GRANDCHILD, "/task/", &["read"]),
+        201,
+    );
+    host.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 200);
+    let target = format!("/keys/{CHILD}/revoke");
+    host.invoke(ROOT, "POST", &target, Value::Null, 403);
+    host.invoke(OP, "POST", &target, Value::Null, 200);
+    host.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 404);
+    host.invoke(ROOT, "GET", "/nodes/legacy", Value::Null, 200);
+}
+
+#[test]
+fn history_is_append_only_and_edges_keep_independent_types() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let node = host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"decision","path":"/history/decisions/","title":"Decision"}),
+        201,
+    );
+    assert_eq!(node["tree"], "history");
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/decision",
+        json!({"expected_version":1,"title":"Revised"}),
+        403,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"from_id":"decision","to_id":"legacy","kind":"records"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"from_id":"decision","to_id":"legacy","kind":"records"}),
+        409,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"from_id":"decision","to_id":"legacy","kind":"references"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"from_id":"decision","to_id":"legacy","kind":"typo"}),
+        400,
+    );
+}
