@@ -405,3 +405,25 @@ fn history_is_append_only_and_edges_keep_independent_types() {
         400,
     );
 }
+
+#[test]
+fn write_only_updates_do_not_disclose_existing_content() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(ROOT, "POST", "/nodes", json!({"id":"secret","path":"/spec/secret/","title":"private title","document":{"secret":"private body"}}), 201);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("writer", "root-spec", CHILD, "/spec/secret/", &["write"]),
+        201,
+    );
+    let result = host.invoke(
+        CHILD,
+        "PATCH",
+        "/nodes/secret",
+        json!({"expected_version":1,"title":"new title"}),
+        200,
+    );
+    assert_eq!(result, json!({"id":"secret","version":2}));
+}

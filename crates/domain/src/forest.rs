@@ -178,7 +178,11 @@ impl Operation<'_> {
             .next()
             .ok_or_else(|| Failure::new(409, "node version conflict"))?;
         let stored: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
-        stored.response()
+        if self.permitted(tree(&stored.path), &stored.path, READ)? {
+            stored.response()
+        } else {
+            Ok(json!({"id": stored.id, "version": stored.version}))
+        }
     }
 
     pub(super) fn create_edge(&self) -> Result<Value, Failure> {
