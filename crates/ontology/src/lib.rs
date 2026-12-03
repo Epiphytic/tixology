@@ -62,6 +62,24 @@ struct Boundary {
     #[serde(skip_serializing_if = "Option::is_none")]
     from_id: Option<String>,
     kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direction: Option<Direction>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Direction {
+    Incoming,
+    Outgoing,
+}
+
+impl Direction {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Incoming => "incoming",
+            Self::Outgoing => "outgoing",
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -211,11 +229,15 @@ fn rdf(project: &str, graph: Graph) -> Rdf {
             || "unanchored".into(),
             |id| format!("anchor:{}", iri_segment(id)),
         );
-        let iri = format!(
+        let mut iri = format!(
             "urn:tixology:boundary:{project_segment}:{anchor_segment}:{}:{}",
             iri_segment(&boundary.id),
             iri_segment(&boundary.kind)
         );
+        if let Some(direction) = &boundary.direction {
+            iri.push(':');
+            iri.push_str(direction.as_str());
+        }
         rdf.add(
             &project_iri,
             format!("{VOCAB}boundary"),
@@ -224,6 +246,9 @@ fn rdf(project: &str, graph: Graph) -> Rdf {
         rdf.add(&iri, RDF_TYPE, Term::Iri(format!("{VOCAB}Boundary")));
         rdf.text(&iri, "id", boundary.id);
         rdf.text(&iri, "boundaryKind", boundary.kind);
+        if let Some(direction) = boundary.direction {
+            rdf.text(&iri, "boundaryDirection", direction.as_str().into());
+        }
         if let Some(anchor) = boundary.from_id {
             rdf.add(&iri, format!("{VOCAB}anchor"), Term::Iri(node_iri(&anchor)));
         }

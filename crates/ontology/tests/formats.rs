@@ -49,7 +49,11 @@ fn formats_preserve_nodes_relations_documents_and_boundaries() {
             {"from_id": "a%2Fb", "to_id": "a/b", "kind": "references"},
             {"from_id": "a%2Fb", "to_id": "a/b", "kind": "records"}
         ],
-        "boundaries": [{"id": "outside", "from_id": "a/b", "kind": "contains"}, {"id": "outside", "from_id": "a%2Fb", "kind": "contains"}],
+        "boundaries": [
+            {"id": "outside", "from_id": "a/b", "kind": "references", "direction": "incoming"},
+            {"id": "outside", "from_id": "a/b", "kind": "references", "direction": "outgoing"},
+            {"id": "outside", "from_id": "a%2Fb", "kind": "contains"}
+        ],
         "selection": {"depth": 0}
     });
 
@@ -68,17 +72,24 @@ fn formats_preserve_nodes_relations_documents_and_boundaries() {
             "{rdf:?}"
         );
     }
-    let marker_a = "<urn:tixology:boundary:acme%2F%E2%98%83:anchor:a%2Fb:outside:contains>";
+    let incoming =
+        "<urn:tixology:boundary:acme%2F%E2%98%83:anchor:a%2Fb:outside:references:incoming>";
+    let outgoing =
+        "<urn:tixology:boundary:acme%2F%E2%98%83:anchor:a%2Fb:outside:references:outgoing>";
     let marker_b = "<urn:tixology:boundary:acme%2F%E2%98%83:anchor:a%252Fb:outside:contains>";
     for expected in [
         format!("{project} <urn:tixology:vocab:node> {a}"),
         format!("{project} <urn:tixology:vocab:node> {b}"),
-        format!("{project} <urn:tixology:vocab:boundary> {marker_a}"),
+        format!("{project} <urn:tixology:vocab:boundary> {incoming}"),
+        format!("{project} <urn:tixology:vocab:boundary> {outgoing}"),
         format!("{project} <urn:tixology:vocab:boundary> {marker_b}"),
-        format!("{marker_a} <urn:tixology:vocab:anchor> {a}"),
+        format!("{incoming} <urn:tixology:vocab:anchor> {a}"),
+        format!("{outgoing} <urn:tixology:vocab:anchor> {a}"),
         format!("{marker_b} <urn:tixology:vocab:anchor> {b}"),
-        format!(r#"{marker_a} <urn:tixology:vocab:id> "outside""#),
-        format!(r#"{marker_a} <urn:tixology:vocab:boundaryKind> "contains""#),
+        format!(r#"{incoming} <urn:tixology:vocab:id> "outside""#),
+        format!(r#"{incoming} <urn:tixology:vocab:boundaryKind> "references""#),
+        format!(r#"{incoming} <urn:tixology:vocab:boundaryDirection> "incoming""#),
+        format!(r#"{outgoing} <urn:tixology:vocab:boundaryDirection> "outgoing""#),
         format!(r#"{a} <urn:tixology:vocab:id> "a/b""#),
         format!(r#"{b} <urn:tixology:vocab:id> "a%2Fb""#),
         format!(

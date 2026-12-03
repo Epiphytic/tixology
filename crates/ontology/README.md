@@ -18,7 +18,8 @@ YAML has a `project` string and three separate arrays. Each entry in
 The `document` retains its JSON value, including null, arrays, and mappings.
 Each entry in `edges` has `from_id`, `to_id`, and `kind`. Each entry in
 `boundaries` has the visible omitted node's `id`, an optional included anchor's
-`from_id`, and a relation `kind`. Extra
+`from_id`, a relation `kind`, and an optional `direction` relative to the
+anchor (`incoming` or `outgoing`). Extra
 top-level graph fields are included alongside the arrays. Empty arrays are
 explicit.
 
@@ -43,6 +44,7 @@ Both serializations use the same RDF graph. JSON-LD uses a top-level
 | `urn:tixology:vocab:boundary` | Links the project to a boundary marker |
 | `urn:tixology:vocab:anchor` | Links a boundary marker to its included anchor node, when supplied |
 | `urn:tixology:vocab:boundaryKind` | Relation kind of a boundary marker |
+| `urn:tixology:vocab:boundaryDirection` | Relation direction relative to the included anchor, when supplied |
 | `urn:tixology:vocab:metadata` | Extra top-level graph fields in one optional `rdf:JSON` object |
 | `urn:tixology:relation:<kind>` | Directed predicate from the source node to the target node |
 
@@ -55,5 +57,5 @@ have the form `urn:tixology:node:<project>:<id>`. Each component, including
 the relation kind, percent-encodes every UTF-8 byte outside the ASCII
 unreserved set. Encoding the percent sign and colon makes component
 boundaries unambiguous. Boundary resources use the project, anchor, omitted
-node ID, and relation kind. An empty graph includes the project resource and
+node ID, relation kind, and direction when supplied. An empty graph includes the project resource and
 its key.
