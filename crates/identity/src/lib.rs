@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
+mod jwt;
+#[cfg(not(target_arch = "wasm32"))]
+pub use jwt::sign_dpop;
+pub use jwt::{JwtConfig, jwt_principal, verify_http};
+
 const KIND: u32 = 27_235;
 const CLOCK_WINDOW: i64 = 60;
 const MAX_HEADER_BYTES: usize = 8_192;
@@ -25,6 +30,8 @@ pub struct Verified {
     pub event_id: String,
     /// The last Unix second at which the event can be accepted.
     pub valid_until: i64,
+    /// Exclusive JWT expiry for long-lived operations such as watches.
+    pub jwt_expires_at: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -36,6 +43,10 @@ pub enum Error {
     Signature,
     SecretKey,
     Randomness,
+    JwtConfig,
+    Jwt,
+    Dpop,
+    DpopSecretKey,
 }
 
 impl fmt::Display for Error {
@@ -48,6 +59,10 @@ impl fmt::Display for Error {
             Self::Signature => "invalid NIP-98 signature",
             Self::SecretKey => "invalid Nostr secret key",
             Self::Randomness => "could not generate signing randomness",
+            Self::JwtConfig => "invalid JWT configuration",
+            Self::Jwt => "invalid JWT authorization",
+            Self::Dpop => "invalid DPoP proof",
+            Self::DpopSecretKey => "invalid P-256 DPoP secret key",
         })
     }
 }
@@ -167,6 +182,7 @@ pub fn verify(
         principal: event.pubkey,
         event_id: event.id,
         valid_until,
+        jwt_expires_at: None,
     })
 }
 
