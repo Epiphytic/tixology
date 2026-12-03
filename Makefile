@@ -3,7 +3,7 @@
 check: unit runtime
 
 unit:
-	@set -e; for crate in . crates/identity crates/domain crates/native crates/cli; do \
+	@set -e; for crate in . crates/identity crates/domain crates/ontology crates/native crates/cli; do \
 		cargo fmt --manifest-path $$crate/Cargo.toml -- --check; \
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \
 		cargo clippy --locked --manifest-path $$crate/Cargo.toml --all-targets -- -D warnings; \
