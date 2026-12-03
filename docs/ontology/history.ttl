@@ -4,8 +4,8 @@
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by the documentation pull request. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
-    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9 .
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by the ontology and scoped-import design pull requests. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10 .
 
 tx:initial a tx:Commit ;
     rdfs:label "Initialize Rust library" ;
@@ -115,6 +115,16 @@ tx:pr9 a tx:PullRequest ;
     tx:state "open" ;
     tx:follows tx:pr8 ;
     tx:affects tx:repositoryOntologies .
+
+tx:pr10 a tx:PullRequest ;
+    rdfs:label "Specify scoped RDF and Beads imports with conflict policies" ;
+    rdfs:comment "Proposes signed POST /imports for branch-scoped import and explicit task sync on both hosts, with stable source bindings, conflict policies, transactional authorization and shared acceptance criteria. Reconciles the linked repository ontologies for the proposal." ;
+    tx:number 10 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/10> ;
+    tx:state "open" ;
+    tx:follows tx:pr9 ;
+    tx:affects tx:specification, tx:runtime, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> .
 
 tx:sharedCore a tx:Decision ;
     rdfs:label "Share project rules across runtimes" ;
@@ -303,3 +313,26 @@ tx:linkedRepositoryGraphs a tx:Decision ;
     tx:affects tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/d871d9f433caf21322b4f9a7bab97a8d8bff1922>,
         <https://github.com/Epiphytic/tixology/blob/d871d9f433caf21322b4f9a7bab97a8d8bff1922/AGENTS.md> .
+
+tx:scopedImportIdentity a tx:Decision ;
+    rdfs:label "Propose stable source bindings for RDF and Beads imports" ;
+    rdfs:comment "Bind source collections within a project to an explicit source ID and destination. Compare RDF by graph isomorphism and decode Beads directly to preserve issue fields, lifecycle and dependency metadata. Reconcile dependencies only when an issue supplies a list and preserve independently created edges. Separate RDF assertions by source and reject unrelated native ID or path collisions." ;
+    tx:recordedIn tx:pr10 ;
+    tx:affects tx:runtime, tx:tasks, tx:context ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#identity-and-records> .
+
+tx:scopedImportConflicts a tx:Decision ;
+    rdfs:label "Propose explicit conflict policies for differing imported content" ;
+    rdfs:comment "Skip equivalent content and default ordinary imports to conflict on change. Allow explicit policies to trust the incoming record, trust the existing record, or select the later effective timestamp. Propose the timestamp policy as the default for explicit task sync and reject different content with tied or unknown timestamps under that policy. Leave the baseline and comparison timestamp untouched on skips." ;
+    tx:recordedIn tx:pr10 ;
+    tx:affects tx:runtime, tx:tasks, tx:cli ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#conflict-resolution> .
+
+tx:scopedImportBoundaries a tx:Decision ;
+    rdfs:label "Propose transactional branch authorization and lifecycle checks" ;
+    rdfs:comment "Check destination writes and read access to existing endpoints even when a policy would skip an incoming record. Filter unreadable local RDF terms in every position and filter Beads dependency metadata per reference. Validate the complete batch with current authority, revision and lifecycle checks in the transaction. Check leases for actual changes. Preserve source completion times and emit watch effects for committed task changes. Exercise the contract on both hosts using the same signed fixture." ;
+    tx:recordedIn tx:pr10 ;
+    tx:affects tx:runtime, tx:authority, tx:tasks, tx:context, tx:watches, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#boundaries-and-lifecycle>,
+        <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#acceptance>,
+        <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#protocol-and-matching-decisions> .
