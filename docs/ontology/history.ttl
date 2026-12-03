@@ -4,8 +4,8 @@
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, and attested CLI release changes. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
-    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases .
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, attested CLI releases, and Epiphytic Actions runner changes. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases, tx:orgRunnerFleet .
 
 tx:initial a tx:Commit ;
     rdfs:label "Initialize Rust library" ;
@@ -189,15 +189,37 @@ tx:deploymentEpochAuthority a tx:PullRequest ;
 
 tx:attestedCliReleases a tx:PullRequest ;
     rdfs:label "feat(cli): install tix and publish attested releases on PR merges" ;
-    rdfs:comment "Adds the tix command and preserves tixology, initializes local clients or named deployments, installs attestation-verified release binaries, and documents version selection and release recovery. Adds release fixtures and reconciles both repository graphs, including verified merge metadata for pull requests 12 and 13." ;
+    rdfs:comment "Adds the tix command and preserves tixology, initializes local clients or named deployments, installs attestation-verified release binaries, and documents version selection and release recovery. Adds release fixtures and reconciles both repository graphs, including verified merge metadata for pull requests 12 and 13. The release run for this merge was cancelled before publication." ;
     tx:number 14 ;
     tx:url <https://github.com/Epiphytic/tixology/pull/14> ;
-    tx:state "open" ;
+    tx:mergeCommit <https://github.com/Epiphytic/tixology/commit/a022bd8c5deca0da04acdd3dcfca48d7b6514ead> ;
+    tx:state "merged" ;
+    tx:mergedAt "2026-12-03T23:40:17Z"^^xsd:dateTime ;
     tx:workItem "tixology-siz" ;
     tx:follows tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority ;
     tx:affects tx:specification, tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:cli, tx:cliLocalInit, tx:siteSetup, tx:verification, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/14/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/47229463523>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl> .
+
+tx:orgRunnerFleet a tx:PullRequest ;
+    rdfs:label "fix(release): publish from the Epiphytic runner fleet" ;
+    rdfs:comment "Moves GitHub Actions jobs to Epiphytic self-hosted runners, documents downloading the installer from the public repository, and updates CLI attestation verification for the release workflow. Preserves the four platform targets and reconciles both repository graphs." ;
+    tx:number 15 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/15> ;
+    tx:state "open" ;
+    tx:workItem "tixology-35h" ;
+    tx:follows tx:attestedCliReleases ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/15/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/README.md#install-and-initialize-the-cli>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl> .
 
@@ -552,9 +574,30 @@ tx:requireCliArtifactAttestation a tx:Decision ;
     rdfs:comment "Pin the attestation to the repository and main-branch release workflow, the tag's actual commit, and GitHub-hosted runners before replacing an installation. Private repository attestation publication requires GitHub Enterprise Cloud. Failed or unavailable verification leaves the current installation in place." ;
     tx:recordedIn tx:attestedCliReleases ;
     tx:affects tx:cliInstaller, tx:cliReleasePublication ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a022bd8c5deca0da04acdd3dcfca48d7b6514ead/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/a022bd8c5deca0da04acdd3dcfca48d7b6514ead/qa/installer.sh>,
         <https://docs.github.com/en/enterprise-cloud%40latest/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations> .
+
+tx:requireSelfHostedReleaseProvenance a tx:Decision ;
+    rdfs:label "Require signed self-hosted runner provenance for CLI installation" ;
+    rdfs:comment "Route release and check jobs to the Epiphytic epiphytic-ci runner group. Preserve GitHub attestation verification of the artifact, workflow identity and source commit. Admit an attestation only when its verified signing certificate carries the self-hosted environment, with group selection enforced by the workflow's runner routing." ;
+    tx:recordedIn tx:orgRunnerFleet ;
+    tx:supersedes tx:requireCliArtifactAttestation ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/15/files>,
+        <https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh> .
+
+tx:restrictPersistentRunnerCheckouts a tx:Decision ;
+    rdfs:label "Restrict pull request checkouts on persistent runners" ;
+    rdfs:comment "Evaluate pull request checks from the main branch workflow. Run the installer and release checks on the protected runner group only for same-repository pull requests authored by owners, organization members or collaborators. Select the exact head SHA with a contents-read token and disable persisted checkout credentials." ;
+    tx:recordedIn tx:orgRunnerFleet ;
+    tx:affects tx:release, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/15/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
 
 tx:separateLocalAndDeploymentInit a tx:Decision ;
     rdfs:label "Default init to local client configuration" ;
