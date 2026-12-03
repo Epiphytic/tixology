@@ -920,3 +920,76 @@ fn import_signs_source_text_and_destination() {
     );
     assert!(output.status.success());
 }
+
+#[test]
+fn authority_epoch_signs_the_deployment_route_and_exact_body() {
+    let output = exchange(
+        &[
+            "authority",
+            "epoch",
+            "initial",
+            PUBKEY,
+            "--expires-at",
+            "1920000000",
+        ],
+        b"",
+        "POST /v1/deployment/epochs HTTP/1.1",
+        format!(r#"{{"expires_at":1920000000,"id":"initial","recipient":"{PUBKEY}"}}"#).as_bytes(),
+        OK,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn authority_grant_uses_the_deployment_route_and_preserves_document_bytes() {
+    let body = format!(r#"{{ "id":"design", "parent_id":"initial", "recipient":"{PUBKEY}" }}"#);
+    let output = exchange(
+        &["authority", "grant", "-"],
+        body.as_bytes(),
+        "POST /v1/deployment/grants HTTP/1.1",
+        body.as_bytes(),
+        OK,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn authority_revoke_signs_an_empty_request_to_the_key_route() {
+    let output = exchange(
+        &["authority", "revoke", PUBKEY],
+        b"",
+        &format!("POST /v1/deployment/keys/{PUBKEY}/revoke HTTP/1.1"),
+        b"",
+        OK,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn authority_revoke_accepts_a_jwt_principal_as_the_target() {
+    let principal = format!("jwt:{}", "b".repeat(64));
+    let output = exchange(
+        &["authority", "revoke", &principal],
+        b"",
+        &format!("POST /v1/deployment/keys/{principal}/revoke HTTP/1.1"),
+        b"",
+        OK,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

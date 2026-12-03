@@ -153,3 +153,14 @@ for _ in range(100):
 print(f"{binary.stat().st_size} bytes, median {median(times):.2f} ms, p95 {sorted(times)[94]:.2f} ms")
 PY
 ```
+
+## Cloudflare sites
+
+Run `tixology setup` for dev, `tixology setup prod` for production, or
+`tixology setup SITE` for a custom site. Setup creates a cold signing profile
+and a working epoch profile, prompts for deployment confirmation, and authorizes
+the epoch live. Use `--site NAME` or `TIXOLOGY_SITE` from the checkout to
+select the site's origin and working profile. `authority epoch` uses the
+site's cold profile. `authority epoch ID --working-profile NAME` creates
+or reuses the named working profile, authorizes its key, and selects it for
+future commands to that site. [Cloudflare setup and operations](../../docs/operations.md)
