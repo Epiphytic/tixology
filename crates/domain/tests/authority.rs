@@ -1950,3 +1950,6 @@ fn history_timeline_seeks_to_deep_cursor_within_timestamp_ties() {
     );
     assert!(profile.get().1 < 2_000, "VM steps: {:?}", profile.get());
 }
+
+#[path = "authority/export_history.rs"]
+mod export_history;
