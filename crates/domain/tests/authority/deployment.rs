@@ -144,3 +144,266 @@ fn epochs_revoke_across_projects_keep_independent_chains_and_cold_never_revives(
         403,
     );
 }
+
+#[test]
+fn projection_enforces_total_depth_scope_and_replay() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let epoch = deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1);
+    command(&mut ledger, OP, &epoch, 201);
+    command(&mut ledger, OP, &epoch, 409);
+    for level in 2..=32 {
+        let parent_id = if level == 2 {
+            "epoch".into()
+        } else {
+            format!("g{}", level - 1)
+        };
+        let input = json!({
+            "id": format!("g{level}"), "parent_id": parent_id, "recipient": ROOT,
+            "project": "red", "branch": "/task/team/", "actions": ["read", "write"]
+        });
+        command(
+            &mut ledger,
+            OP,
+            &deployment_req(ROOT, "/grants", input, level),
+            201,
+        );
+    }
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/grants",
+            json!({
+                "id": "too-deep", "parent_id": "g32", "recipient": CHILD,
+                "project": "red", "branch": "/task/team/", "actions": ["read"]
+            }),
+            34,
+        ),
+        403,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/grants",
+            json!({
+                "id": "wider", "parent_id": "g2", "recipient": CHILD
+            }),
+            35,
+        ),
+        403,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/grants",
+            json!({
+                "id": "other", "parent_id": "g2", "recipient": CHILD,
+                "project": "blue", "branch": "/task/team/", "actions": ["read"]
+            }),
+            36,
+        ),
+        403,
+    );
+
+    let mut red = Host::new();
+    red.conn.execute_batch(MIGRATION_V7).unwrap();
+    let snapshot = deployment_snapshot(&Sql(&ledger, None), OP, "red", 10).unwrap();
+    let tx = red.conn.transaction().unwrap();
+    let db = Sql(&tx, None);
+    reconcile_deployment(&db, &snapshot, 10).unwrap();
+    let mut local = deployment_req(
+        ROOT,
+        "/grants",
+        json!({
+            "id": "local-too-deep", "parent_id": "deployment-1-g32-task", "recipient": CHILD,
+            "branch": "/task/team/", "actions": ["read"]
+        }),
+        37,
+    );
+    assert_eq!(
+        dispatch_project(&db, &local, "red", 10_000_000)
+            .unwrap_err()
+            .status,
+        403
+    );
+    local.body = serde_json::to_vec(&json!({
+        "id": "local-scoped", "parent_id": "deployment-1-g31-task", "recipient": CHILD,
+        "branch": "/task/team/", "actions": ["read"]
+    }))
+    .unwrap();
+    local.event_id = format!("{:064x}", 39);
+    let grant = dispatch_project(&db, &local, "red", 10_000_000).unwrap();
+    assert_eq!(grant.status, 201);
+    local.event_id = format!("{:064x}", 38);
+    local.principal = CHILD.into();
+    local.body = serde_json::to_vec(&json!({
+        "id": "local-disallowed", "parent_id": "local-scoped", "recipient": GRANDCHILD,
+        "branch": "/task/team/", "actions": ["read"]
+    }))
+    .unwrap();
+    assert_eq!(
+        dispatch_project(&db, &local, "red", 10_000_000)
+            .unwrap_err()
+            .status,
+        403
+    );
+    tx.commit().unwrap();
+}
+
+#[test]
+fn revocation_delta_invalidates_locally_issued_grants_and_denies_legacy_fallback() {
+    use tixology_domain::{
+        applied_deployment_version, deployment_snapshot_since, require_legacy_authority,
+    };
+
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1),
+        201,
+    );
+
+    let mut host = Host::new();
+    host.invoke(OP, "POST", "/bootstrap", json!({"recipient":CHILD}), 201);
+    host.conn.execute_batch(MIGRATION_V7).unwrap();
+    let full = deployment_snapshot(&Sql(&ledger, None), OP, "red", 10).unwrap();
+    let tx = host.conn.transaction().unwrap();
+    let db = Sql(&tx, None);
+    reconcile_deployment(&db, &full, 10).unwrap();
+    assert_eq!(require_legacy_authority(&db).unwrap_err().status, 403);
+    let previous = applied_deployment_version(&db).unwrap();
+    let mut get = deployment_req(CHILD, "/nodes/legacy", Value::Null, 2);
+    get.method = "GET".into();
+    assert_eq!(
+        dispatch_project(&db, &get, "red", 10_000_000)
+            .unwrap_err()
+            .status,
+        404
+    );
+    let delegate = deployment_req(
+        ROOT,
+        "/grants",
+        json!({
+            "id":"local", "parent_id":"deployment-1-epoch-task","branch":"/task/","actions":["read"],"recipient":CHILD
+        }),
+        3,
+    );
+    assert_eq!(
+        dispatch_project(&db, &delegate, "red", 10_000_000)
+            .unwrap()
+            .status,
+        201
+    );
+    assert_eq!(
+        dispatch_project(&db, &get, "red", 10_000_000)
+            .unwrap()
+            .status,
+        200
+    );
+    tx.commit().unwrap();
+
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(ROOT, &format!("/keys/{CHILD}/revoke"), json!({}), 4),
+        200,
+    );
+    let delta = deployment_snapshot_since(&Sql(&ledger, None), OP, "red", 11, previous).unwrap();
+    let tx = host.conn.transaction().unwrap();
+    let db = Sql(&tx, None);
+    reconcile_deployment(&db, &delta, 11).unwrap();
+    assert_eq!(
+        reconcile_deployment(&db, &full, 11).unwrap_err().status,
+        409
+    );
+    assert_eq!(
+        dispatch_project(&db, &get, "red", 11_000_000)
+            .unwrap_err()
+            .status,
+        403
+    );
+    let local_recover = deployment_req(OP, "/roots/recover", json!({"recipient":CHILD}), 5);
+    assert_eq!(
+        dispatch_project(&db, &local_recover, "red", 11_000_000)
+            .unwrap_err()
+            .status,
+        403
+    );
+    let bypass_key = deployment_req(OP, &format!("/keys/{ROOT}/revoke"), json!({}), 6);
+    assert_eq!(
+        dispatch_project(&db, &bypass_key, "red", 11_000_000)
+            .unwrap_err()
+            .status,
+        403
+    );
+    tx.commit().unwrap();
+}
+
+#[test]
+#[ignore = "run explicitly in release mode to measure wall time"]
+fn deployment_projection_wall_time() {
+    use std::time::Instant;
+    use tixology_domain::{applied_deployment_version, deployment_version};
+
+    for size in [128, 2048] {
+        let mut ledger = Connection::open_in_memory().unwrap();
+        ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+        command(
+            &mut ledger,
+            OP,
+            &deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1),
+            201,
+        );
+        let tx = ledger.transaction().unwrap();
+        tx.execute(
+            "WITH RECURSIVE counts(n) AS (VALUES (2) UNION ALL SELECT n + 1 FROM counts WHERE n < ?1)
+            INSERT INTO deployment_grants (
+                generation, id, parent_id, issuer, recipient, delegable, depth
+            ) SELECT 1, printf('g%d', n), 'epoch', ?2, printf('%064x', n), 1, 2 FROM counts",
+            rusqlite::params![size, ROOT],
+        ).unwrap();
+        tx.execute(
+            "WITH RECURSIVE counts(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM counts WHERE n < ?1)
+             INSERT INTO deployment_revocations (principal, revoked_at, version)
+             SELECT printf('%064x', n + 100000), 10, 2 + n FROM counts",
+            [size],
+        ).unwrap();
+        tx.execute("UPDATE deployment_version SET version = ?1", [2 + size])
+            .unwrap();
+        tx.commit().unwrap();
+        let central_profile = Cell::new((0, 0));
+        let started = Instant::now();
+        let snapshot =
+            deployment_snapshot(&Sql(&ledger, Some(&central_profile)), OP, "red", 10).unwrap();
+        let snapshot_us = started.elapsed().as_micros();
+        let wire_bytes = serde_json::to_vec(&snapshot).unwrap().len();
+        let mut project = Host::new();
+        project.conn.execute_batch(MIGRATION_V7).unwrap();
+        let project_profile = Cell::new((0, 0));
+        let tx = project.conn.transaction().unwrap();
+        let started = Instant::now();
+        reconcile_deployment(&Sql(&tx, Some(&project_profile)), &snapshot, 10).unwrap();
+        tx.commit().unwrap();
+        let projection_us = started.elapsed().as_micros();
+        let started = Instant::now();
+        for _ in 0..1000 {
+            let current = deployment_version(&Sql(&ledger, None), OP, 10).unwrap();
+            let applied = applied_deployment_version(&Sql(&project.conn, None)).unwrap();
+            assert_eq!(Some(current), applied);
+        }
+        let cached_ns = started.elapsed().as_nanos() / 1000;
+        eprintln!(
+            "{size} grants and {size} revocations: {wire_bytes} wire bytes, snapshot {snapshot_us} µs {:?} SQL statements/VM steps, projection {projection_us} µs {:?} SQL statements/VM steps, ledger + project version check {cached_ns} ns average",
+            central_profile.get(),
+            project_profile.get()
+        );
+    }
+}

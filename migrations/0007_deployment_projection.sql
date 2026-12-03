@@ -3,4 +3,4 @@ CREATE TABLE deployment_projection (
     version INTEGER NOT NULL
 );
 
-ALTER TABLE grants ADD COLUMN deployment INTEGER NOT NULL DEFAULT 0 CHECK (deployment IN (0, 1));
+ALTER TABLE grants ADD COLUMN deployment_depth INTEGER CHECK (deployment_depth BETWEEN 1 AND 32);

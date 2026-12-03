@@ -75,6 +75,7 @@ struct Grant {
     expires_at: Option<i64>,
     delegable: u8,
     depth: u8,
+    deployment_depth: Option<u8>,
     revoked_at: Option<i64>,
 }
 
@@ -269,6 +270,7 @@ impl Operation<'_> {
                 expires_at: None,
                 delegable: 1,
                 depth: 1,
+                deployment_depth: None,
                 revoked_at: None,
             };
             self.insert_grant(&grant)?;
@@ -329,9 +331,10 @@ impl Operation<'_> {
             .live_grant(&input.parent_id)?
             .ok_or_else(Failure::forbidden)?;
         let expires_at = input.expires_at.or(parent.expires_at);
+        let depth = parent.deployment_depth.unwrap_or(parent.depth);
         if parent.recipient != self.req.principal
             || parent.delegable == 0
-            || parent.depth >= MAX_DEPTH
+            || depth >= MAX_DEPTH
             || parent.tree != tree
             || !input.branch.starts_with(&parent.branch)
             || (parent.actions & actions) != actions
@@ -355,7 +358,8 @@ impl Operation<'_> {
             actions,
             expires_at,
             delegable: u8::from(input.delegable.unwrap_or(true)),
-            depth: parent.depth + 1,
+            depth: depth + 1,
+            deployment_depth: None,
             revoked_at: None,
         };
         self.insert_grant(&grant)?;
@@ -528,6 +532,7 @@ pub(super) fn grant_response(
     actions: u8,
     expires_at: Option<i64>,
     delegable: u8,
+    depth: u8,
 ) -> Value {
     Grant {
         id,
@@ -539,7 +544,8 @@ pub(super) fn grant_response(
         actions,
         expires_at,
         delegable,
-        depth: 1,
+        depth,
+        deployment_depth: None,
         revoked_at: None,
     }
     .public()

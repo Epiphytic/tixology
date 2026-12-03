@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS deployment_anchors (
     generation INTEGER PRIMARY KEY,
     principal TEXT NOT NULL UNIQUE,
+    configured_version INTEGER NOT NULL,
     revoked_at INTEGER
 );
 
@@ -31,8 +32,10 @@ CREATE INDEX IF NOT EXISTS deployment_grants_recipient ON deployment_grants(gene
 
 CREATE TABLE IF NOT EXISTS deployment_revocations (
     principal TEXT PRIMARY KEY NOT NULL,
-    revoked_at INTEGER NOT NULL
+    revoked_at INTEGER NOT NULL,
+    version INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS deployment_revocations_version ON deployment_revocations(version);
 
 CREATE TABLE IF NOT EXISTS consumed_events (
     id TEXT NOT NULL PRIMARY KEY,

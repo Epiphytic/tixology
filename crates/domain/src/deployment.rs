@@ -83,6 +83,7 @@ impl DeploymentGrant {
                 actions: self.actions.unwrap_or(actions),
                 expires_at: self.expires_at,
                 delegable: self.delegable,
+                depth: self.depth,
             })
         })
     }
@@ -110,6 +111,7 @@ struct ProjectGrant {
     actions: u8,
     expires_at: Option<i64>,
     delegable: u8,
+    depth: u8,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -123,6 +125,7 @@ struct Revocation {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct DeploymentSnapshot {
     version: i64,
+    since: Option<i64>,
     grants: Vec<ProjectGrant>,
     revocations: Vec<Revocation>,
 }
@@ -192,7 +195,8 @@ fn revoke(
 
     query(
         db,
-        "INSERT INTO deployment_revocations (principal, revoked_at) VALUES (?1, ?2)",
+        "INSERT INTO deployment_revocations (principal, revoked_at, version)
+         SELECT ?1, ?2, version + 1 FROM deployment_version WHERE singleton = 1",
         &[json!(principal), json!(now)],
     )?;
     advance(db)
@@ -224,7 +228,8 @@ fn configure(db: &dyn Db, cold: &str, now: i64) -> Result<i64, Failure> {
     }
     let rows = query(
         db,
-        "INSERT INTO deployment_anchors (principal) VALUES (?1) RETURNING generation",
+        "INSERT INTO deployment_anchors (principal, configured_version)
+         SELECT ?1, version + 1 FROM deployment_version WHERE singleton = 1 RETURNING generation",
         &[json!(cold)],
     )?;
     advance(db)?;
@@ -458,7 +463,7 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         } else {
             operation
                 .query(
-                    "SELECT id, recipient FROM deployment_grants
+                    "SELECT id, recipient, expires_at FROM deployment_grants
                  WHERE generation = ?1 AND parent_id IS NULL
                    AND recipient NOT IN (SELECT principal FROM deployment_revocations)
                    AND (expires_at IS NULL OR expires_at > ?2)
@@ -505,9 +510,27 @@ pub fn deployment_snapshot(
     project: &str,
     now: i64,
 ) -> Result<DeploymentSnapshot, Failure> {
+    deployment_snapshot_since(db, cold, project, now, None)
+}
+
+/// Read a projection and only the revocations added after the applied project
+/// version. A host uses a full snapshot for an uninitialized project.
+pub fn deployment_snapshot_since(
+    db: &dyn Db,
+    cold: &str,
+    project: &str,
+    now: i64,
+    previous: Option<i64>,
+) -> Result<DeploymentSnapshot, Failure> {
     validate_id(project)?;
     let generation = configure(db, cold, now)?;
     let version = current_version(db)?;
+    if previous.is_some_and(|previous| previous < 0 || previous > version) {
+        return Err(Failure::new(
+            409,
+            "invalid previous deployment authority version",
+        ));
+    }
     let mut grants = Vec::new();
     for row in query(
         db,
@@ -522,14 +545,18 @@ pub fn deployment_snapshot(
     }
     let revocations = query(
         db,
-        "SELECT principal, revoked_at FROM deployment_revocations",
-        &[],
+        "SELECT principal, revoked_at FROM deployment_revocations WHERE version > ?1
+         UNION ALL
+         SELECT principal, coalesce(revoked_at, 0) AS revoked_at
+         FROM deployment_anchors WHERE configured_version > ?1",
+        &[json!(previous.unwrap_or_default())],
     )?
     .into_iter()
     .map(decode)
     .collect::<Result<_, _>>()?;
     Ok(DeploymentSnapshot {
         version,
+        since: previous,
         grants,
         revocations,
     })
@@ -607,8 +634,8 @@ fn bootstrap_recipient(req: &Request) -> Result<(), Failure> {
 pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
     bootstrap_recipient(operation.req)?;
     let rows = operation.query(
-        "SELECT id, issuer, recipient, tree, branch, actions, expires_at, delegable
-         FROM grants WHERE deployment = 1
+        "SELECT id, issuer, recipient, tree, branch, actions, expires_at, delegable, deployment_depth AS depth
+         FROM grants WHERE deployment_depth IS NOT NULL
            AND recipient = ?1 AND revoked_at IS NULL
            AND (expires_at IS NULL OR expires_at > ?2)
            AND recipient NOT IN (SELECT principal FROM revoked_keys)",
@@ -634,6 +661,7 @@ pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
                 grant.actions,
                 grant.expires_at,
                 grant.delegable,
+                grant.depth,
             )
         })
         .collect();
@@ -652,37 +680,55 @@ pub fn reconcile_deployment(
         "SELECT version FROM deployment_projection WHERE singleton = 1",
         &[],
     )?;
-    if let Some(row) = versions.first() {
-        let current = number(row, "version")?;
-        if current == snapshot.version {
-            return Ok(());
-        }
-        if current > snapshot.version {
-            return Err(Failure::new(409, "stale deployment authority snapshot"));
-        }
+    let current = versions
+        .first()
+        .map(|row| number(row, "version"))
+        .transpose()?;
+    if current == Some(snapshot.version) {
+        return Ok(());
     }
-    let grants = serde_json::to_string(&snapshot.grants).map_err(|_| Failure::internal())?;
+    if current.is_some_and(|current| current > snapshot.version) {
+        return Err(Failure::new(409, "stale deployment authority snapshot"));
+    }
+    if snapshot
+        .since
+        .is_some_and(|start| current.is_none_or(|version| version < start))
+    {
+        return Err(Failure::new(
+            409,
+            "missing deployment authority snapshot version",
+        ));
+    }
+    let grant_ids: Vec<_> = snapshot
+        .grants
+        .iter()
+        .map(|grant| grant.id.as_str())
+        .collect();
+    let grant_ids = serde_json::to_string(&grant_ids).map_err(|_| Failure::internal())?;
     query(
         db,
         "UPDATE grants SET revoked_at = ?1
          WHERE parent_id IS NULL AND revoked_at IS NULL
-           AND (deployment = 0 OR id NOT IN (
-               SELECT value ->> '$.id' FROM json_each(?2)
+           AND (deployment_depth IS NULL OR id NOT IN (
+               SELECT value FROM json_each(?2)
            ))",
-        &[json!(now), json!(grants)],
+        &[json!(now), json!(grant_ids)],
     )?;
-    query(
+    for grants in snapshot.grants.chunks(128) {
+        let grants = serde_json::to_string(grants).map_err(|_| Failure::internal())?;
+        query(
         db,
         "INSERT INTO grants (
-             id, issuer, recipient, tree, branch, actions, expires_at, delegable, depth, deployment
+             id, issuer, recipient, tree, branch, actions, expires_at, delegable, depth, deployment_depth
          )
          SELECT value ->> '$.id', value ->> '$.issuer', value ->> '$.recipient',
                 value ->> '$.tree', value ->> '$.branch', value ->> '$.actions',
-                value ->> '$.expires_at', value ->> '$.delegable', 1, 1
+                value ->> '$.expires_at', value ->> '$.delegable', 1, value ->> '$.depth'
          FROM json_each(?1) WHERE true
          ON CONFLICT(id) DO NOTHING",
         &[json!(grants)],
     )?;
+    }
     for revocations in snapshot.revocations.chunks(512) {
         let revocations = serde_json::to_string(revocations).map_err(|_| Failure::internal())?;
         query(
@@ -691,6 +737,12 @@ pub fn reconcile_deployment(
              SELECT value ->> '$.principal', value ->> '$.revoked_at' FROM json_each(?1)
              WHERE true ON CONFLICT(principal) DO NOTHING",
             &[json!(revocations)],
+        )?;
+        crate::authority::release_unclaimable_leases(
+            db,
+            now,
+            "SELECT id FROM grants WHERE recipient IN (SELECT value ->> '$.principal' FROM json_each(?2))",
+            json!(revocations),
         )?;
     }
     query(
@@ -703,7 +755,7 @@ pub fn reconcile_deployment(
     crate::authority::release_unclaimable_leases(
         db,
         now,
-        "SELECT id FROM grants WHERE revoked_at = ?2 OR recipient IN (SELECT principal FROM revoked_keys)",
+        "SELECT id FROM grants WHERE revoked_at = ?2",
         json!(now),
     )
 }
