@@ -121,6 +121,23 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         json: Option<std::path::PathBuf>,
     },
+    /// Import a source file (- for standard input) at a hierarchy path
+    Import {
+        #[arg(value_parser = ["turtle", "beads"])]
+        format: String,
+        destination: String,
+        /// Stable source collection name, reused on subsequent imports
+        source: String,
+        file: std::path::PathBuf,
+        #[arg(long, value_parser = ["conflict_on_change", "trust_import", "trust_tixology", "last_updated"])]
+        policy: Option<String>,
+        /// Use task synchronization defaults for a Beads import
+        #[arg(long)]
+        sync: bool,
+        /// Offset-aware revision timestamp for the Turtle document
+        #[arg(long)]
+        updated_at: Option<String>,
+    },
     /// Export the readable graph using a JSON selection file (- for stdin)
     Export {
         #[arg(value_parser = ["jsonld", "yaml", "turtle"])]
@@ -284,6 +301,39 @@ impl Command {
                 route,
                 json.as_deref().map(read_json).transpose()?,
             ),
+            Self::Import {
+                format,
+                destination,
+                source,
+                file,
+                policy,
+                sync,
+                updated_at,
+            } => {
+                validate_path(&destination)?;
+                if sync && format != "beads" {
+                    return Err("--sync requires beads input".into());
+                }
+                if updated_at.is_some() && format != "turtle" {
+                    return Err("--updated-at requires turtle input".into());
+                }
+                let content = String::from_utf8(read_input(&file)?)?;
+                let mut envelope = json!({ "format":format, "destination":destination, "source":source, "content":content });
+                if sync {
+                    envelope["sync"] = true.into();
+                }
+                if let Some(value) = policy {
+                    envelope["policy"] = value.into();
+                }
+                if let Some(value) = updated_at {
+                    envelope["updated_at"] = value.into();
+                }
+                let body = serde_json::to_vec(&envelope)?;
+                if body.len() > MAX_BODY {
+                    return Err("import envelope exceeds 64 KiB".into());
+                }
+                Request::new(Method::POST, "/imports", Some(body))
+            }
             Self::Export { format, file } => Request::new(
                 Method::POST,
                 format!("/exports/{format}"),
