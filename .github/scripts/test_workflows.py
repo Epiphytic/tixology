@@ -22,12 +22,23 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertEqual(checks["on"]["pull_request_target"]["branches"], ["main"])
         job = checks["jobs"]["install"]
         self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job["if"])
-        self.assertIn("github.event.pull_request.author_association", job["if"])
+        self.assertEqual(
+            job["if"],
+            "github.event.pull_request.head.repo.full_name == github.repository"
+            """ && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), """
+            "github.event.pull_request.author_association)",
+        )
         self.assertEqual(checks["permissions"], {"contents": "read"})
         checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.head.sha }}")
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
+
+    def test_release_selector_allows_its_checked_out_workspace_in_the_container(self):
+        select = workflow("release.yml")["jobs"]["select"]
+        version = next(step for step in select["steps"] if step.get("id") == "version")
+        self.assertEqual(version["env"]["GIT_CONFIG_COUNT"], "1")
+        self.assertEqual(version["env"]["GIT_CONFIG_KEY_0"], "safe.directory")
+        self.assertIn('GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"', version["run"])
 
     def test_release_builds_for_four_targets_on_the_organization_runners(self):
         release = workflow("release.yml")

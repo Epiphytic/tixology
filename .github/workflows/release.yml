@@ -45,7 +45,9 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/release.py
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: safe.directory
+        run: GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" python3 .github/scripts/release.py
 
   build:
     needs: select
