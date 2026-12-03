@@ -5,7 +5,7 @@ use crate::{Failure, Operation, validate_id};
 
 pub(super) const READ: u8 = 1;
 pub(super) const WRITE: u8 = 2;
-const CLAIM: u8 = 4;
+pub(super) const CLAIM: u8 = 4;
 pub(super) const APPEND: u8 = 8;
 const MAX_DEPTH: u8 = 32;
 
@@ -83,15 +83,21 @@ pub fn parse_root_recipient(body: &[u8]) -> Result<String, Failure> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Delegation {
+pub(super) struct GrantRequest {
     id: String,
     parent_id: String,
-    recipient: String,
-    branch: String,
+    pub(super) branch: String,
     actions: Vec<String>,
     tree: Option<String>,
     expires_at: Option<i64>,
     delegable: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct Delegation {
+    recipient: String,
+    #[serde(flatten)]
+    grant: GrantRequest,
 }
 
 impl Operation<'_> {
@@ -105,12 +111,22 @@ impl Operation<'_> {
     }
 
     pub(super) fn permitted(&self, tree: &str, path: &str, action: u8) -> Result<bool, Failure> {
+        self.permitted_for(&self.req.principal, tree, path, action)
+    }
+
+    fn permitted_for(
+        &self,
+        principal: &str,
+        tree: &str,
+        path: &str,
+        action: u8,
+    ) -> Result<bool, Failure> {
         Ok(!self
             .query(
                 LIVE_GRANTS,
                 &[
                     json!(self.req.now),
-                    json!(self.req.principal),
+                    json!(principal),
                     json!(tree),
                     json!(action),
                     json!(path),
@@ -216,11 +232,25 @@ impl Operation<'_> {
             self.insert_grant(&grant)?;
             grants.push(grant.public());
         }
+        if recover {
+            self.release_unclaimable_leases(
+                "SELECT id FROM grants WHERE parent_id IS NULL AND revoked_at = ?2",
+                json!(self.req.now),
+            )?;
+        }
         Ok(json!({"grants": grants}))
     }
 
     pub(super) fn delegate(&self) -> Result<Value, Failure> {
         let input: Delegation = self.parse()?;
+        self.delegate_grant(input.grant, &input.recipient)
+    }
+
+    pub(super) fn delegate_grant(
+        &self,
+        input: GrantRequest,
+        recipient: &str,
+    ) -> Result<Value, Failure> {
         validate_id(&input.id)?;
         validate_id(&input.parent_id)?;
         if ["root-task", "root-spec", "root-history"]
@@ -237,7 +267,7 @@ impl Operation<'_> {
                 "grant ID is reserved for project roots",
             ));
         }
-        validate_key(&input.recipient)?;
+        validate_key(recipient)?;
         // Reuse the baseline's exact canonical path validation.
         tixology::Node {
             id: input.id.clone(),
@@ -279,7 +309,7 @@ impl Operation<'_> {
                 .expires_at
                 .zip(expires_at)
                 .is_some_and(|(parent, child)| child > parent)
-            || self.key_revoked(&input.recipient)?
+            || self.key_revoked(recipient)?
         {
             return Err(Failure::forbidden());
         }
@@ -288,7 +318,7 @@ impl Operation<'_> {
             id: input.id,
             parent_id: Some(input.parent_id),
             issuer: self.req.principal.clone(),
-            recipient: input.recipient,
+            recipient: recipient.into(),
             tree: tree.into(),
             branch: input.branch,
             actions,
@@ -327,6 +357,7 @@ impl Operation<'_> {
         let row = rows
             .first()
             .ok_or_else(|| Failure::new(404, "grant not found"))?;
+        self.release_unclaimable_leases("SELECT id FROM grants WHERE id = ?2", json!(id))?;
         Ok(json!({"id": id, "revoked_at": row["revoked_at"]}))
     }
 
@@ -344,7 +375,58 @@ impl Operation<'_> {
              ON CONFLICT(principal) DO NOTHING",
             &[json!(key), json!(self.req.now)],
         )?;
+        self.release_unclaimable_leases(
+            "SELECT id FROM grants WHERE recipient = ?2 AND tree = 'task'",
+            json!(key),
+        )?;
         Ok(json!({"principal": key, "revoked": true}))
+    }
+
+    pub(super) fn revoke_handoff_grants(&self, task_id: &str) -> Result<(), Failure> {
+        self.query(
+            "UPDATE grants SET revoked_at = ?2
+             WHERE revoked_at IS NULL AND id IN (
+                 SELECT grant_id FROM task_handoff_grants WHERE task_id = ?1
+             )",
+            &[json!(task_id), json!(self.req.now)],
+        )?;
+        self.release_unclaimable_leases(
+            "SELECT grant_id FROM task_handoff_grants WHERE task_id = ?2",
+            json!(task_id),
+        )
+    }
+
+    // The seed selects affected grants, including retired ones. A lease can
+    // only lose claim authority through a matching grant in this subtree.
+    fn release_unclaimable_leases(&self, affected: &str, scope: Value) -> Result<(), Failure> {
+        let candidates = self.query(
+            &format!(
+                "WITH RECURSIVE affected(id, recipient, branch) AS (
+                     SELECT id, recipient, branch FROM grants
+                     WHERE id IN ({affected}) AND tree = 'task' AND (actions & ?3) != 0
+                     UNION
+                     SELECT g.id, g.recipient, g.branch
+                     FROM affected a JOIN grants g ON g.parent_id = a.id
+                     WHERE (g.actions & ?3) != 0
+                 )
+                 SELECT DISTINCT l.task_id, l.owner, n.path
+                 FROM affected a CROSS JOIN task_leases l ON l.owner = a.recipient
+                 JOIN nodes n ON n.id = l.task_id
+                 WHERE l.expires_at > ?1 AND substr(n.path, 1, length(a.branch)) = a.branch"
+            ),
+            &[json!(self.req.now), scope, json!(CLAIM)],
+        )?;
+        for lease in candidates {
+            let owner = lease["owner"].as_str().ok_or_else(Failure::internal)?;
+            let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
+            if !self.permitted_for(owner, "task", path, CLAIM)? {
+                self.query(
+                    "DELETE FROM task_leases WHERE task_id = ?1",
+                    &[lease["task_id"].clone()],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn require_operator(&self) -> Result<(), Failure> {
@@ -355,7 +437,7 @@ impl Operation<'_> {
     }
 }
 
-fn validate_key(key: &str) -> Result<(), Failure> {
+pub(super) fn validate_key(key: &str) -> Result<(), Failure> {
     if key.len() != 64
         || !key
             .bytes()

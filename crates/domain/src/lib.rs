@@ -4,8 +4,13 @@ use serde_json::{Value, json};
 mod authority;
 pub use authority::parse_root_recipient;
 mod forest;
+mod tasks;
+
+pub use tasks::{next_deadline, reap_expired};
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
+
+pub const MIGRATION_V3: &str = include_str!("../../../migrations/0003_tasks.sql");
 
 pub const MIGRATION_V2: &str = include_str!("../../../migrations/0002_authority.sql");
 
@@ -87,6 +92,16 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
                 .get_node(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", "ready"]) => {
+            return operation
+                .ready_tasks()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", "handoff"]) => true,
+        (
+            "POST",
+            ["tasks", "claim-next"] | ["tasks", _, "claim" | "heartbeat" | "complete" | "reassign"],
+        ) => false,
         ("POST", ["bootstrap" | "grants" | "nodes" | "edges"] | ["roots", "recover"]) => true,
         ("POST", ["grants" | "keys", _, "revoke"]) | ("PUT" | "PATCH", ["nodes", _]) => false,
         _ => return Err(Failure::new(404, "route not found")),
@@ -102,6 +117,12 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
         ["nodes"] => operation.create_node(),
         ["nodes", id] => operation.update_node(id),
         ["edges"] => operation.create_edge(),
+        ["tasks", "handoff"] => operation.handoff(),
+        ["tasks", "claim-next"] => operation.claim_next(),
+        ["tasks", id, "claim"] => operation.claim_task(id),
+        ["tasks", id, "heartbeat"] => operation.heartbeat(id),
+        ["tasks", id, "complete"] => operation.complete_task(id),
+        ["tasks", id, "reassign"] => operation.reassign_task(id),
         _ => unreachable!("route matched above"),
     }?;
     Ok(Reply {

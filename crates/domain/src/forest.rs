@@ -10,12 +10,14 @@ use crate::{
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CreateNode {
-    id: String,
-    path: String,
-    title: String,
+pub(super) struct CreateNode {
+    pub(super) id: String,
+    pub(super) path: String,
+    pub(super) title: String,
     #[serde(default)]
-    document: Value,
+    pub(super) document: Value,
+    task_id: Option<String>,
+    lease_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -25,6 +27,8 @@ struct UpdateNode {
     title: Option<String>,
     #[serde(default, deserialize_with = "present")]
     document: Option<Value>,
+    task_id: Option<String>,
+    lease_token: Option<String>,
 }
 
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
@@ -58,16 +62,16 @@ struct CreateEdge {
 }
 
 #[derive(Deserialize)]
-struct StoredNode {
+pub(super) struct StoredNode {
     id: String,
-    path: String,
+    pub(super) path: String,
     title: String,
     document: String,
     version: i64,
 }
 
 impl StoredNode {
-    fn response(&self) -> Result<Value, Failure> {
+    pub(super) fn response(&self) -> Result<Value, Failure> {
         let document: Value =
             serde_json::from_str(&self.document).map_err(|_| Failure::internal())?;
         Ok(json!({
@@ -86,12 +90,12 @@ fn validated(node: &Node) -> Result<(), Failure> {
         .map_err(|error| Failure::bad_request(error.to_string()))
 }
 
-fn not_found() -> Failure {
+pub(super) fn not_found() -> Failure {
     Failure::new(404, "node not found")
 }
 
 impl Operation<'_> {
-    fn load_node(&self, id: &str) -> Result<StoredNode, Failure> {
+    pub(super) fn load_node(&self, id: &str) -> Result<StoredNode, Failure> {
         validate_id(id)?;
         let row = self
             .query(
@@ -112,7 +116,10 @@ impl Operation<'_> {
     }
 
     pub(super) fn create_node(&self) -> Result<Value, Failure> {
-        let input: CreateNode = self.parse()?;
+        self.insert_node(self.parse()?)
+    }
+
+    pub(super) fn insert_node(&self, input: CreateNode) -> Result<Value, Failure> {
         let node = Node {
             id: input.id,
             path: input.path,
@@ -120,6 +127,8 @@ impl Operation<'_> {
         };
         validated(&node)?;
         self.require_mutation(&node.path)?;
+        let attribution =
+            self.check_attribution(input.task_id.as_deref(), input.lease_token.as_deref())?;
 
         let rows = self.query(
             "INSERT INTO nodes (id, path, title, document) VALUES (?1, ?2, ?3, ?4)
@@ -136,6 +145,7 @@ impl Operation<'_> {
             .next()
             .ok_or_else(|| Failure::new(409, "node ID or path already exists"))?;
         let stored: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
+        self.record_attribution(attribution, &stored.id, stored.version)?;
         stored.response()
     }
 
@@ -152,6 +162,8 @@ impl Operation<'_> {
         {
             return Err(self.denied_node_mutation(&current.path)?);
         }
+        let attribution =
+            self.check_attribution(input.task_id.as_deref(), input.lease_token.as_deref())?;
         let node = Node {
             id: current.id,
             path: current.path,
@@ -178,6 +190,7 @@ impl Operation<'_> {
             .next()
             .ok_or_else(|| Failure::new(409, "node version conflict"))?;
         let stored: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
+        self.record_attribution(attribution, &stored.id, stored.version)?;
         if self.permitted(tree(&stored.path), &stored.path, READ)? {
             stored.response()
         } else {
@@ -204,6 +217,7 @@ impl Operation<'_> {
                     "dependencies require distinct task nodes",
                 ));
             }
+            EdgeKind::DependsOn => self.check_dependency(&from.id, &to.id)?,
             EdgeKind::Records if from_tree != "history" => {
                 return Err(Failure::bad_request(
                     "record edges require a history source",
@@ -223,6 +237,41 @@ impl Operation<'_> {
             .ok_or_else(|| Failure::new(409, "edge already exists"))
     }
 
+    fn check_dependency(&self, from: &str, to: &str) -> Result<(), Failure> {
+        let args = [json!(from), json!(to), json!(self.req.now)];
+        let blocked = self.query(
+            "SELECT 1 AS blocked
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM task_state WHERE task_id = ?2 AND completed_at IS NOT NULL
+             ) AND (
+                 EXISTS (SELECT 1 FROM task_state WHERE task_id = ?1 AND completed_at IS NOT NULL)
+                 OR EXISTS (SELECT 1 FROM task_leases WHERE task_id = ?1 AND expires_at > ?3)
+             )",
+            &args,
+        )?;
+        if !blocked.is_empty() {
+            return Err(Failure::new(
+                409,
+                "leased or completed tasks require completed dependencies",
+            ));
+        }
+
+        let cycle = self.query(
+            "WITH RECURSIVE dependencies(id) AS (
+                 SELECT ?2
+                 UNION
+                 SELECT e.to_id FROM dependencies d JOIN edges e ON e.from_id = d.id
+                 WHERE e.kind = 'depends_on'
+             )
+             SELECT id FROM dependencies WHERE id = ?1 LIMIT 1",
+            &args[..2],
+        )?;
+        if !cycle.is_empty() {
+            return Err(Failure::new(409, "task dependency would form a cycle"));
+        }
+        Ok(())
+    }
+
     fn require_mutation(&self, path: &str) -> Result<(), Failure> {
         let tree = tree(path);
         if self.permitted(tree, path, mutation_action(tree))? {
@@ -231,7 +280,7 @@ impl Operation<'_> {
         Err(Failure::forbidden())
     }
 
-    fn denied_node_mutation(&self, path: &str) -> Result<Failure, Failure> {
+    pub(super) fn denied_node_mutation(&self, path: &str) -> Result<Failure, Failure> {
         if self.permitted(tree(path), path, READ)? {
             return Ok(Failure::forbidden());
         }

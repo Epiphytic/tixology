@@ -1,12 +1,13 @@
 """Exercise the Rust Worker through HTTP against a restarted local workerd."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import http.client
 import json
 import os
 from pathlib import Path
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,13 +22,15 @@ WRANGLER = ["npx", "--yes", "wrangler@4.170.0"]
 NODE = {"id": "worker-1", "path": "/spec/formats/", "title": "Café CSV"}
 
 
-def request(port, method, path, node=None, signer=None):
+def request(port, method, path, node=None, signer=None, *, fail_alarm=False):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         body = json.dumps(node).encode() if node is not None else None
         headers = {"Content-Type": "application/json"}
         if signer:
             headers["Authorization"] = authorize(signer, f"http://127.0.0.1:{port}", method, path, body)
+        if fail_alarm:
+            headers["X-Tixology-Test-Fail-Alarm"] = "1"
         connection.request(method, path, body, headers)
         response = connection.getresponse()
         return response.status, response.read()
@@ -132,9 +135,25 @@ def main():
             check(port, "POST", "/projects/other/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)
             check(port, "POST", "/projects/other/nodes", 201, NODE, NODE, signer=signer)
             check(port, "GET", "/projects/demo/_storage-probe", 200, signer=signer)
+            check(port, "POST", "/projects/demo/nodes", 201,
+                  {"id": "alarm-task", "path": "/task/alarm/", "title": "Alarm task"}, signer=signer)
+            claim = "/projects/demo/tasks/alarm-task/claim"
+            status, body = request(port, "POST", claim, {"lease_seconds": 60}, signer,
+                                   fail_alarm=True)
+            assert status == 500, body
+            check(port, "POST", claim, 200, {"lease_seconds": 1}, signer=signer)
+            task_database = assert_task_reaped(list(Path(state).rglob("*.sqlite")))
+            check(port, "POST", "/projects/demo/tasks/alarm-task/claim", 200,
+                  {"lease_seconds": 5}, signer=signer)
+            with closing(sqlite3.connect(f"{task_database.as_uri()}?mode=ro", uri=True)) as db:
+                assert db.execute(
+                    "SELECT expires_at FROM task_leases WHERE task_id = 'alarm-task'"
+                ).fetchone()[0] > int(time.time())
         with running(test_config.name, state, enabled=True) as port:
+            assert_task_reaped([task_database])
             check(port, "GET", "/projects/demo/nodes/worker-1", 200, response_node=NODE, signer=signer)
             check(port, "GET", "/projects/demo/nodes/rolled-back", 404, signer=signer)
+        check_upgrade(test_config.name, state, task_database, signer)
         databases = list(Path(state).rglob("*.sqlite"))
         versions = set()
         for database in databases:
@@ -147,7 +166,67 @@ def main():
                 versions.add(f"{number // 1_000_000}.{number // 1_000 % 1_000}.{number % 1_000}")
         assert len(versions) == 1 and "0.0.0" not in versions, (databases, versions)
     print(f"workerd SQLite {versions.pop()}: authenticated HTTP persistence, project isolation, "
-          "rollback, foreign keys, FTS5 unicode61, STRICT, RETURNING, and JSON passed")
+          "lease alarms, rollback, foreign keys, FTS5 unicode61, STRICT, RETURNING, and JSON passed")
+
+
+def check_upgrade(config, state, database, signer):
+    # Reconstruct the v2 schema in the existing project file while workerd is stopped.
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            DROP INDEX grants_parent_id;
+            DROP TABLE task_handoff_grants;
+            DROP TABLE task_attributions;
+            DROP TABLE task_handoffs;
+            DROP TABLE task_leases;
+            DROP TABLE task_state;
+            DROP INDEX open_task_paths;
+            ALTER TABLE nodes DROP COLUMN task_open;
+            UPDATE tixology_schema SET version = 2;
+            CREATE TABLE task_handoffs (conflict TEXT);
+        """)
+    with running(config, state, enabled=True) as port:
+        check(port, "GET", "/projects/demo/nodes/worker-1", 500, signer=signer)
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (2,)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
+        assert "task_open" not in columns
+        assert not db.execute(
+            "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases')"
+        ).fetchall()
+        db.execute("DROP TABLE task_handoffs")
+        db.commit()
+    with running(config, state, enabled=True) as port:
+        check(port, "GET", "/projects/demo/nodes/worker-1", 200,
+              response_node=NODE, signer=signer)
+        check(port, "POST", "/projects/demo/tasks/alarm-task/claim", 200,
+              {"lease_seconds": 1}, signer=signer)
+        assert_task_reaped([database])
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (3,)
+
+
+def assert_task_reaped(databases):
+    # Read workerd's database directly so no client request can trigger cleanup.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        for database in databases:
+            try:
+                with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
+                    schema = db.execute(
+                        "SELECT name FROM sqlite_schema WHERE name = 'task_leases'"
+                    ).fetchone()
+                    if schema and db.execute(
+                        "SELECT id FROM nodes WHERE id = 'alarm-task'"
+                    ).fetchone() and db.execute(
+                        "SELECT count(*) FROM task_leases WHERE task_id = 'alarm-task'"
+                    ).fetchone() == (0,):
+                        return database
+            except sqlite3.OperationalError as error:
+                # The runtime may have shut down cleanly and removed the WAL/SHM.
+                if error.sqlite_errorcode & 0xFF not in (sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_BUSY):
+                    raise
+        time.sleep(0.05)
+    raise AssertionError("workerd did not reap the lease in the background")
 
 
 if __name__ == "__main__":

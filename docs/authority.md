@@ -28,6 +28,6 @@ Revoking a grant with `POST /grants/{id}/revoke` invalidates access through it f
 
 If the root recipient is compromised, revoke its key and sign `POST /roots/recover` as the configured operator with a replacement `recipient`. This operation retires the previous root grants and returns three new grant IDs. Use those IDs for future delegations. Existing descendants keep their original lineage and cannot gain access through the replacement roots.
 
-Content updates use an `expected_version`. A writer without read access receives the node ID and new version. To add a typed edge, the caller must be able to modify the source and read the target. Task dependencies connect distinct tasks, and a historical record originates in the history tree.
+Content updates use an `expected_version`. A writer without read access receives the node ID and new version. To add a typed edge, the caller must be able to modify the source and read the target. Task dependencies connect distinct tasks and must be acyclic. A task with a current lease or a completed task can gain a dependency only if that dependency is already completed. A historical record originates in the history tree.
 
 Each signed HTTP body is limited to 64 KiB. Nostr requests with nonempty bodies include a `payload` tag containing the lowercase hexadecimal SHA-256 digest of the exact request bytes. Sign the public scheme, authority, path, and query as sent. Keep duplicate tags out of the event. The accepted timestamp window is 60 seconds in either direction.

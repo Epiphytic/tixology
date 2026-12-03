@@ -46,6 +46,30 @@ pub fn validate_id(id: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// Check that a path is canonical in the task, spec, or history tree.
+pub fn validate_path(path: &str) -> Result<(), ValidationError> {
+    let segments = path
+        .strip_prefix('/')
+        .and_then(|path| path.strip_suffix('/'))
+        .ok_or(ValidationError::Path)?;
+    let mut segments = segments.split('/');
+    if path.len() > 1024
+        || !matches!(segments.next(), Some("task" | "spec" | "history"))
+        || !segments.all(|segment| {
+            !segment.is_empty()
+                && segment.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'-' | b'_')
+                })
+        })
+    {
+        return Err(ValidationError::Path);
+    }
+
+    Ok(())
+}
+
 impl Node {
     /// Validate the fields without normalizing them.
     ///
@@ -59,25 +83,7 @@ impl Node {
     pub fn validate(&self) -> Result<(), ValidationError> {
         validate_id(&self.id)?;
 
-        let path = self
-            .path
-            .strip_prefix('/')
-            .and_then(|path| path.strip_suffix('/'))
-            .ok_or(ValidationError::Path)?;
-        let mut segments = path.split('/');
-        if self.path.len() > 1024
-            || !matches!(segments.next(), Some("task" | "spec" | "history"))
-            || !segments.all(|segment| {
-                !segment.is_empty()
-                    && segment.bytes().all(|byte| {
-                        byte.is_ascii_lowercase()
-                            || byte.is_ascii_digit()
-                            || matches!(byte, b'-' | b'_')
-                    })
-            })
-        {
-            return Err(ValidationError::Path);
-        }
+        validate_path(&self.path)?;
 
         if self.title.len() > 512
             || self.title.trim().is_empty()
