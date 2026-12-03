@@ -99,13 +99,15 @@ fn delivery_rechecks_ancestor_revocation_and_expiry() {
     ] {
         p.check(if key==3 {2} else {1},"POST","/grants",Some(json!({"id":id,"recipient":pubkey(key),"parent_id":parent,"branch":"/task/parser/","actions":["read"],"expires_at":expiry})),201);
     }
+    let mut control = Watch::connect(&p, 1, "/watch?task=parser");
     let mut revoked = Watch::connect(&p, 3, "/watch?task=parser");
     let mut expired = Watch::connect(&p, 4, "/watch?branch=/task/parser/");
     p.check(1, "POST", "/grants/parent/revoke", None, 200);
     std::thread::sleep(Duration::from_secs(3));
     claim(&p, "parser", 30);
-    revoked.expect_quiet_or_closed();
-    expired.expect_quiet_or_closed();
+    assert_eq!(control.event()["status"], "claimed");
+    revoked.expect_access_ended();
+    expired.expect_access_ended();
 }
 
 #[test]

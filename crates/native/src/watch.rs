@@ -8,7 +8,7 @@ use std::{
 use axum::{
     extract::{
         FromRequestParts, WebSocketUpgrade,
-        ws::{Message, WebSocket},
+        ws::{CloseFrame, Message, WebSocket},
     },
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
@@ -161,18 +161,22 @@ async fn deliver(
     principal: Arc<str>,
     filter: Arc<WatchFilter>,
 ) {
-    loop {
+    let (code, reason) = loop {
         tokio::select! {
             frame = socket.recv() => {
                 match frame {
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => (),
-                    Some(Ok(Message::Text(_) | Message::Binary(_))) => break,
+                    Some(Ok(Message::Text(_) | Message::Binary(_))) => break (4002, "unsupported message"),
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                 }
             }
             event = subscription.receiver.recv() => {
                 // A lagged receiver must reconnect and refresh current status.
-                let Ok(event) = event else { break };
+                let event = match event {
+                    Ok(event) => event,
+                    Err(broadcast::error::RecvError::Lagged(_)) => break (4013,"refresh required"),
+                    Err(broadcast::error::RecvError::Closed) => break (1001,"project closed"),
+                };
                 if !filter.matches(&event) {
                     continue;
                 }
@@ -185,15 +189,16 @@ async fn deliver(
                     Ok(result) => result,
                     Err(error) => {
                         eprintln!("authorize watch delivery: {error}");
-                        break;
+                        break (4011,"watch unavailable");
                     }
                 };
                 reader = next_reader;
                 if let Err(failure) = result {
                     if failure.status != StatusCode::FORBIDDEN.as_u16() {
                         eprintln!("authorize watch delivery: {}", failure.body);
+                        break (4011,"watch unavailable");
                     }
-                    break;
+                    break (4003,"access ended");
                 }
                 let payload = serde_json::to_string(event.as_ref()).expect("serialize watch event");
                 if !matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(payload.into()))).await, Ok(Ok(()))) {
@@ -201,8 +206,12 @@ async fn deliver(
                 }
             }
         }
-    }
-    let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Close(None))).await;
+    };
+    let frame = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Close(Some(frame)))).await;
 }
 
 #[cfg(test)]

@@ -17,3 +17,5 @@ The server sends one JSON object per change. The three statuses are `open`, `cla
 A branch subscription requires a live read grant covering the branch. Delivery checks the subscriber's current grants. Failed transactions produce no event. A lease expiring can produce an open event without another client request.
 
 Reconnect by opening a new subscription, then call `GET /tasks/{id}/status` for the current state of each task you follow. The socket streams live changes. Consumers that lose their connection should refresh before acting on cached state.
+
+Creating a task emits an `open` event. If a matching change arrives after the read grant expires or is revoked, the server closes the socket with code 4003. A native subscriber that falls behind its bounded queue receives 4013 and should reconnect and refresh. For a disconnected branch subscription, export the branch again to discover newly created tasks, then refresh their statuses.

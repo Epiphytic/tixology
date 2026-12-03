@@ -470,19 +470,26 @@ impl Project {
                 .iter()
                 .filter(|event| subscription.filter.matches(event))
                 .peekable();
-            if matches.peek().is_some()
-                && authorize_watch(
-                    &db,
-                    &subscription.principal,
-                    &subscription.filter,
-                    unix_seconds(),
-                )
-                .is_ok()
-            {
-                for event in matches {
-                    if socket.send(event).is_err() {
-                        break;
-                    }
+            if matches.peek().is_none() {
+                continue;
+            }
+            if let Err(error) = authorize_watch(
+                &db,
+                &subscription.principal,
+                &subscription.filter,
+                unix_seconds(),
+            ) {
+                let (code, reason) = if error.status == 403 {
+                    (4003, "access ended")
+                } else {
+                    (4011, "watch unavailable")
+                };
+                let _ = socket.close(Some(code), Some(reason));
+                continue;
+            }
+            for event in matches {
+                if socket.send(event).is_err() {
+                    break;
                 }
             }
         }

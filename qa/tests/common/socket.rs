@@ -1,6 +1,6 @@
 use super::Project;
 use serde_json::Value;
-use std::{io, net::TcpStream, time::Duration};
+use std::{net::TcpStream, time::Duration};
 use tungstenite::{Message, WebSocket, client::IntoClientRequest};
 
 pub struct Watch(WebSocket<TcpStream>);
@@ -31,24 +31,10 @@ impl Watch {
         }
     }
 
-    pub fn expect_quiet_or_closed(&mut self) {
-        self.0
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(500)))
-            .unwrap();
-        match self.0.read() {
-            Ok(Message::Close(_)) | Err(tungstenite::Error::ConnectionClosed) => (),
-            Err(tungstenite::Error::Io(e))
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::TimedOut
-                        | io::ErrorKind::WouldBlock
-                        | io::ErrorKind::ConnectionReset
-                ) =>
-            {
-                ()
-            }
-            other => panic!("watch delivered after access ended: {other:?}"),
+    pub fn expect_access_ended(&mut self) {
+        match self.0.read().unwrap() {
+            Message::Close(Some(frame)) => assert_eq!(u16::from(frame.code), 4003),
+            other => panic!("expected access-ended close frame, got {other:?}"),
         }
     }
 }
