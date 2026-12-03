@@ -3,6 +3,7 @@ use std::{
     error::Error,
     fs::File,
     io::{self, Read, Write},
+    net::TcpStream,
     path::Path,
     process::ExitCode,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -12,8 +13,15 @@ use clap::{Parser, Subcommand};
 use k256::schnorr::VerifyingKey;
 use serde::Serialize;
 use serde_json::{Value, json};
+use socket2::{SockRef, TcpKeepalive};
 use tixology::{validate_id, validate_path};
 use tixology_identity::{public_key, sign};
+use tungstenite::{
+    Message,
+    client::{IntoClientRequest, connect_with_config},
+    protocol::{WebSocketConfig, frame::coding::CloseCode},
+    stream::MaybeTlsStream,
+};
 use ureq::{
     Agent,
     http::{
@@ -116,6 +124,20 @@ enum Command {
         /// Resume after this task path
         #[arg(long)]
         after: Option<String>,
+    },
+    /// Read a task's current status
+    Status { id: String },
+    /// Stream committed task status changes as newline-delimited JSON
+    Watch {
+        /// Watch one task by ID
+        #[arg(long, required_unless_present = "branch", conflicts_with = "branch")]
+        task: Option<String>,
+        /// Watch tasks at or below a canonical task path
+        #[arg(long, required_unless_present = "task")]
+        branch: Option<String>,
+        /// Stream only events with this status
+        #[arg(long, value_parser = ["open", "claimed", "completed"])]
+        status: Option<String>,
     },
     /// Claim the next available task
     ClaimNext {
@@ -267,6 +289,31 @@ impl Command {
                 };
                 Request::new(Method::GET, route, None)
             }
+            Self::Status { id } => {
+                validate_id(&id)?;
+                Request::new(Method::GET, format!("/tasks/{id}/status"), None)
+            }
+            Self::Watch {
+                task,
+                branch,
+                status,
+            } => {
+                let mut route = if let Some(id) = task {
+                    validate_id(&id)?;
+                    format!("/watch?task={id}")
+                } else {
+                    let path = branch.ok_or("set either --task or --branch")?;
+                    if !path.starts_with("/task/") || validate_path(&path).is_err() {
+                        return Err("--branch requires a canonical /task/ path".into());
+                    }
+                    format!("/watch?branch={path}")
+                };
+                if let Some(status) = status {
+                    route.push_str("&status=");
+                    route.push_str(&status);
+                }
+                Request::new(Method::GET, route, None)
+            }
             Self::ClaimNext { lease_seconds } => {
                 Request::lease("/tasks/claim-next", None, Some(lease_seconds))?
             }
@@ -345,16 +392,11 @@ fn read_token(file: Option<&Path>) -> Result<Zeroizing<String>> {
     Ok(token)
 }
 
-fn send(request: Request, url: Url, secret: &str) -> std::result::Result<(), CliError> {
-    let stream_export = request.route.starts_with("/exports/");
-    let mut config = Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)));
-    if is_loopback(&url) {
-        config = config.proxy(None);
-    }
-    let agent = Agent::new_with_config(config.build());
+fn signed_authorization(
+    request: &Request,
+    url: &Url,
+    secret: &str,
+) -> std::result::Result<HeaderValue, CliError> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(failure)?;
@@ -376,6 +418,80 @@ fn send(request: Request, url: Url, secret: &str) -> std::result::Result<(), Cli
     })?;
     let mut authorization = HeaderValue::from_str(&authorization).map_err(failure)?;
     authorization.set_sensitive(true);
+    Ok(authorization)
+}
+
+fn configure_watch_keepalive(stream: &MaybeTlsStream<TcpStream>) -> io::Result<()> {
+    let tcp = match stream {
+        MaybeTlsStream::Plain(tcp) => tcp,
+        MaybeTlsStream::Rustls(tls) => &tls.sock,
+        _ => return Err(io::Error::other("unsupported watch socket transport")),
+    };
+    let keepalive = TcpKeepalive::new().with_time(Duration::from_secs(30));
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    let keepalive = keepalive
+        .with_interval(Duration::from_secs(10))
+        .with_retries(3);
+    SockRef::from(tcp).set_tcp_keepalive(&keepalive)
+}
+
+fn watch(request: Request, mut url: Url, secret: &str) -> std::result::Result<(), CliError> {
+    // NIP-98 authenticates the HTTP upgrade target, including its query.
+    let authorization = signed_authorization(&request, &url, secret)?;
+    let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
+    url.set_scheme(scheme)
+        .map_err(|_| input_error("invalid WebSocket URL"))?;
+    let mut outgoing = url.as_str().into_client_request().map_err(input_error)?;
+    outgoing.headers_mut().insert(AUTHORIZATION, authorization);
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_BODY))
+        .max_frame_size(Some(MAX_BODY));
+    let (mut socket, _) =
+        connect_with_config(outgoing, Some(config), 0).map_err(|error| match error {
+            tungstenite::Error::Http(response) => failure(format!("HTTP {}", response.status())),
+            _ => failure(error),
+        })?;
+    configure_watch_keepalive(socket.get_ref()).map_err(failure)?;
+
+    let mut output = io::stdout().lock();
+    loop {
+        match socket.read().map_err(failure)? {
+            Message::Text(text) => {
+                let event: Value = serde_json::from_str(text.as_str()).map_err(failure)?;
+                writeln!(output, "{event}").map_err(failure)?;
+                output.flush().map_err(failure)?;
+            }
+            Message::Ping(_) => socket.flush().map_err(failure)?,
+            Message::Close(frame) => {
+                let _ = socket.flush();
+                if let Some(frame) = frame
+                    && frame.code != CloseCode::Normal
+                {
+                    return Err(failure(format!(
+                        "watch closed with code {}",
+                        u16::from(frame.code)
+                    )));
+                }
+                return Ok(());
+            }
+            Message::Binary(_) => return Err(failure("expected a JSON text event")),
+            Message::Pong(_) | Message::Frame(_) => {}
+        }
+    }
+}
+
+fn send(request: Request, url: Url, secret: &str) -> std::result::Result<(), CliError> {
+    let stream_export = request.route.starts_with("/exports/");
+    let mut config = Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(30)));
+    if is_loopback(&url) {
+        config = config.proxy(None);
+    }
+    let agent = Agent::new_with_config(config.build());
+    let authorization = signed_authorization(&request, &url, secret)?;
+    let body = request.body.as_ref().map(|bytes| bytes.as_slice());
 
     let outgoing = http::Request::builder()
         .method(request.method)
@@ -455,7 +571,48 @@ fn run(options: Options) -> std::result::Result<(), CliError> {
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
+    let is_watch = matches!(options.command, Command::Watch { .. });
     let request = options.command.request(&secret).map_err(input_error)?;
     let url = request.url(&origin, &project).map_err(input_error)?;
-    send(request, url, &secret)
+    if is_watch {
+        watch(request, url, &secret)
+    } else {
+        send(request, url, &secret)
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+    use std::net::{TcpListener, TcpStream};
+
+    use socket2::SockRef;
+    use tungstenite::stream::MaybeTlsStream;
+
+    use super::{Duration, configure_watch_keepalive};
+
+    #[test]
+    fn watch_configures_tcp_keepalive_on_a_connected_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let _server = listener.accept().unwrap();
+        assert!(!SockRef::from(&client).keepalive().unwrap());
+
+        let stream = MaybeTlsStream::Plain(client);
+        configure_watch_keepalive(&stream).unwrap();
+        let MaybeTlsStream::Plain(client) = stream else {
+            unreachable!()
+        };
+        let options = SockRef::from(&client);
+        assert!(options.keepalive().unwrap());
+        assert_eq!(
+            options.tcp_keepalive_time().unwrap(),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            options.tcp_keepalive_interval().unwrap(),
+            Duration::from_secs(10)
+        );
+        assert_eq!(options.tcp_keepalive_retries().unwrap(), 3);
+        assert_eq!(client.read_timeout().unwrap(), None);
+    }
 }

@@ -60,3 +60,5 @@ For project memory, use `python3 qa/profile.py --samples 100 --memory`. On macOS
 | Subtree with one history record | 0.705 / 0.820 | 2.866 / 3.647 |
 
 The Rust benchmark includes work inside FTS5. Run `cargo test --release --manifest-path crates/domain/Cargo.toml project_search_wall_time -- --ignored --nocapture`. With 100,000 readable nonmatches, exact ancestor terms brought the median one-hit search from 3,841 µs to 56 µs over 200 warmed samples. With 100,000 hidden matches, the same search measured 61 µs.
+
+Use `python3 qa/profile.py --samples 100 --watches` to measure a signed write through delivery to all 16 open sockets. Signing and connection setup precede timing. After one warm-up, 100 changes on macOS 26.6 arm64 measured native p50/p95 of 1.361/1.493 ms and local workerd 3.253/4.161 ms. The original native implementation opened one SQLite connection per delivered event and measured 15.167/21.916 ms in the same fixture. Each socket now reuses a connection and obtains a fresh read snapshot for each delivery.

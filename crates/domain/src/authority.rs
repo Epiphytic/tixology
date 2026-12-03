@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Failure, Operation, validate_id};
+use crate::{Db, Failure, Operation, validate_id};
 
 pub(super) const READ: u8 = 1;
 pub(super) const WRITE: u8 = 2;
@@ -38,6 +38,30 @@ WITH RECURSIVE lineage(leaf, id, parent_id, live, depth) AS (
 SELECT g.* FROM grants g JOIN lineage l ON g.id = l.leaf
 WHERE l.parent_id IS NULL AND l.live
 LIMIT CASE WHEN ?3 IS NULL AND ?6 IS NULL THEN -1 ELSE 1 END";
+
+pub(super) fn permitted_for(
+    db: &dyn Db,
+    now: i64,
+    principal: &str,
+    tree: &str,
+    path: &str,
+    action: u8,
+) -> Result<bool, Failure> {
+    Ok(!db
+        .query(
+            LIVE_GRANTS,
+            &[
+                json!(now),
+                json!(principal),
+                json!(tree),
+                json!(action),
+                json!(path),
+                Value::Null,
+            ],
+        )
+        .map_err(|_| Failure::internal())?
+        .is_empty())
+}
 
 #[derive(Deserialize, Serialize)]
 struct Grant {
@@ -122,19 +146,7 @@ impl Operation<'_> {
         path: &str,
         action: u8,
     ) -> Result<bool, Failure> {
-        Ok(!self
-            .query(
-                LIVE_GRANTS,
-                &[
-                    json!(self.req.now),
-                    json!(principal),
-                    json!(tree),
-                    json!(action),
-                    json!(path),
-                    Value::Null,
-                ],
-            )?
-            .is_empty())
+        permitted_for(self.db, self.req.now, principal, tree, path, action)
     }
 
     pub(super) fn read_branches(&self) -> Result<Vec<String>, Failure> {

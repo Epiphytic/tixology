@@ -1,0 +1,180 @@
+mod common;
+#[path = "common/socket.rs"]
+mod socket;
+pub use common::Project;
+use common::pubkey;
+use serde_json::json;
+use socket::Watch;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+fn task(p: &Project, id: &str) {
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":id,"path":format!("/task/{id}/"),"title":id})),
+        201,
+    );
+}
+
+fn claim(p: &Project, id: &str, seconds: u32) -> serde_json::Value {
+    p.check(
+        1,
+        "POST",
+        &format!("/tasks/{id}/claim"),
+        Some(json!({"lease_seconds":seconds})),
+        200,
+    )["token"]
+        .clone()
+}
+
+fn complete(p: &Project, id: &str) {
+    let token = claim(p, id, 30);
+    p.check(
+        1,
+        "POST",
+        &format!("/tasks/{id}/complete"),
+        Some(json!({"token":token})),
+        200,
+    );
+}
+
+#[test]
+fn filtered_watch_survives_irrelevant_and_failed_mutations_and_refreshes() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "parser");
+    task(&p, "sibling");
+    let mut ws = Watch::connect(&p, 1, "/watch?branch=/task/parser/&status=completed");
+    complete(&p, "sibling");
+    let token = claim(&p, "parser", 30);
+    p.check(
+        1,
+        "POST",
+        "/tasks/parser/complete",
+        Some(json!({"token":"wrong"})),
+        409,
+    );
+    p.check(
+        1,
+        "POST",
+        "/tasks/parser/complete",
+        Some(json!({"token":token})),
+        200,
+    );
+    let event = ws.event();
+    assert_eq!(
+        event,
+        json!({"id":"parser","path":"/task/parser/","status":"completed"})
+    );
+    drop(ws);
+    let _again = Watch::connect(&p, 1, "/watch?task=parser");
+    assert_eq!(p.check(1, "GET", "/tasks/parser/status", None, 200), event);
+}
+
+#[test]
+fn watch_reports_background_lease_expiry() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "parser");
+    let mut ws = Watch::connect(&p, 1, "/watch?task=parser");
+    claim(&p, "parser", 1);
+    assert_eq!(ws.event()["status"], "claimed");
+    assert_eq!(ws.event()["status"], "open");
+}
+
+#[test]
+fn delivery_rechecks_ancestor_revocation_and_expiry() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "parser");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    for (key, id, parent, expiry) in [
+        (2, "parent", "root-task", None),
+        (3, "child", "parent", None),
+        (4, "short", "root-task", Some(now + 3)),
+    ] {
+        p.check(if key==3 {2} else {1},"POST","/grants",Some(json!({"id":id,"recipient":pubkey(key),"parent_id":parent,"branch":"/task/parser/","actions":["read"],"expires_at":expiry})),201);
+    }
+    let mut control = Watch::connect(&p, 1, "/watch?task=parser");
+    let mut revoked = Watch::connect(&p, 3, "/watch?task=parser");
+    let mut expired = Watch::connect(&p, 4, "/watch?branch=/task/parser/");
+    p.check(1, "POST", "/grants/parent/revoke", None, 200);
+    std::thread::sleep(Duration::from_secs(3));
+    claim(&p, "parser", 30);
+    assert_eq!(control.event()["status"], "claimed");
+    revoked.expect_access_ended();
+    expired.expect_access_ended();
+}
+
+#[test]
+#[ignore = "run with python3 qa/profile.py --watches"]
+fn watch_delivery_profile() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Instant;
+
+    let p = Project::new();
+    p.bootstrap();
+    let mut clients: Vec<_> = (0..16)
+        .map(|_| Watch::connect(&p, 1, "/watch?branch=/task/&status=open"))
+        .collect();
+    let url = p.0.strip_prefix("http://").unwrap();
+    let (host, project) = url.split_once('/').unwrap();
+    let mut samples = Vec::new();
+    for i in 0..101 {
+        let id = format!("sample-{i}");
+        let body = json!({"id":id,"title":id,"path":format!("/task/{id}/")}).to_string();
+        let auth = p.signed(1, "POST", "/nodes", body.as_bytes());
+        let request = format!(
+            "POST /{project}/nodes HTTP/1.1\r\nHost: {host}\r\nAuthorization: {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut stream = TcpStream::connect(host).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let start = Instant::now();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+        for client in &mut clients {
+            assert_eq!(client.event()["id"], id);
+        }
+        if i > 0 {
+            samples.push(start.elapsed().as_micros());
+        }
+    }
+    samples.sort_unstable();
+    println!(
+        "commit and deliver to 16 sockets, 100 samples: p50={} us p95={} us",
+        samples[49], samples[94]
+    );
+}
+
+#[test]
+fn failed_handoff_publishes_no_transient_child() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "parent");
+    let mut ws = Watch::connect(&p, 1, "/watch?branch=/task/parent/&status=open");
+    let handoff = json!({
+        "idempotency_key":"bad-handoff","parent_id":"parent","assignee":pubkey(2),
+        "task":{"id":"phantom","path":"/task/parent/phantom/","title":"Rollback"},
+        "grants":[{"id":"too-broad","parent_id":"root-task","branch":"/task/","actions":["claim"]}]
+    });
+    p.check(1, "POST", "/tasks/handoff", Some(handoff), 403);
+    p.check(1, "GET", "/nodes/phantom", None, 404);
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"kept","path":"/task/parent/kept/","title":"Committed"})),
+        201,
+    );
+    assert_eq!(ws.event()["id"], "kept");
+}

@@ -8,8 +8,10 @@ mod forest;
 mod history;
 mod search;
 mod tasks;
+mod watch;
 
 pub use tasks::{next_deadline, reap_expired};
+pub use watch::{WatchEvent, WatchFilter, authorize_watch, drain_watch_events};
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 
@@ -25,11 +27,14 @@ pub const MIGRATION_V4: &str = concat!(
     "\n",
     include_str!("../../../migrations/0004_search.sql")
 );
+pub const MIGRATION_V5: &str = include_str!("../../../migrations/0005_watch.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
     MIGRATION_V3,
     MIGRATION_V4,
+    MIGRATION_V5,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -128,6 +133,11 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
         ("POST", ["history", "query"]) => {
             return operation
                 .query_history()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "status"]) => {
+            return operation
+                .get_task_status(id)
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["tasks", "ready"]) => {

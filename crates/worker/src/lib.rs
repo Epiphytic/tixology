@@ -3,12 +3,13 @@ use std::{
     rc::Rc,
 };
 
-use futures_util::StreamExt;
+use futures_util::{StreamExt, lock::Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MIGRATIONS, dispatch, next_deadline, parse_root_recipient, reap_expired,
+    Db, Failure, MIGRATIONS, WatchEvent, WatchFilter, authorize_watch, dispatch,
+    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
 };
 use wasm_bindgen::prelude::*;
 use worker::*;
@@ -26,6 +27,7 @@ struct AuthenticatedRequest {
     event_id: String,
     valid_until: i64,
     operator: String,
+    upgrade: bool,
     #[cfg(feature = "storage-probe")]
     probe: bool,
     #[cfg(feature = "storage-probe")]
@@ -106,6 +108,12 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             Some("127.0.0.1" | "localhost" | "[::1]")
         )
         && verified.principal == operator;
+    let upgrade = method == "GET"
+        && route.split('?').next() == Some("watch")
+        && request
+            .headers()
+            .get("upgrade")?
+            .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
     let payload = AuthenticatedRequest {
         project: project.to_owned(),
         method,
@@ -124,10 +132,30 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         event_id: verified.event_id,
         valid_until: verified.valid_until,
         operator,
+        upgrade,
     };
     let mut init = RequestInit::new();
-    init.with_method(Method::Post)
-        .with_body(Some(JsValue::from_str(&serde_json::to_string(&payload)?)));
+    let payload = serde_json::to_string(&payload)?;
+    if upgrade {
+        // The stub must receive a WebSocket GET. Carry the verified envelope
+        // in the private request headers so the upgrade has no body.
+        let headers = Headers::new();
+        for name in [
+            "upgrade",
+            "connection",
+            "sec-websocket-key",
+            "sec-websocket-version",
+        ] {
+            if let Some(value) = request.headers().get(name)? {
+                headers.set(name, &value)?;
+            }
+        }
+        headers.set("x-tixology-authenticated-request", &payload)?;
+        init.with_method(Method::Get).with_headers(headers);
+    } else {
+        init.with_method(Method::Post)
+            .with_body(Some(JsValue::from_str(&payload)));
+    }
     let internal = Request::new_with_init("https://project.internal/", &init)?;
     env.durable_object("PROJECTS")?
         .id_from_name(project)?
@@ -140,22 +168,47 @@ fn error_response(message: &str, status: u16) -> Result<Response> {
     Ok(Response::from_json(&serde_json::json!({"error": message}))?.with_status(status))
 }
 
+#[derive(Serialize, Deserialize)]
+struct Subscription {
+    principal: String,
+    filter: WatchFilter,
+}
+
 #[durable_object]
 pub struct Project {
+    state: State,
     storage: Rc<Storage>,
     initialized: Cell<bool>,
+    // Hold through commit and publication so a concurrent subscription or
+    // authority mutation cannot interleave with delivery of the committed batch.
+    transaction_order: Mutex<()>,
+    #[cfg(feature = "storage-probe")]
+    watch_instance: f64,
 }
 
 impl DurableObject for Project {
     fn new(state: State, _env: Env) -> Self {
         Self {
             storage: Rc::new(state.storage()),
+            state,
             initialized: Cell::new(false),
+            transaction_order: Mutex::new(()),
+            #[cfg(feature = "storage-probe")]
+            watch_instance: js_sys::Math::random(),
         }
     }
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
-        let input: AuthenticatedRequest = request.json().await?;
+        let input: AuthenticatedRequest = if request.method() == Method::Get {
+            let payload = request
+                .headers()
+                .get("x-tixology-authenticated-request")?
+                .ok_or_else(|| Error::from("Missing authenticated request"))?;
+            serde_json::from_str(&payload)?
+        } else {
+            request.json().await?
+        };
+        let _order = self.transaction_order.lock().await;
         let now = unix_seconds();
         if now > input.valid_until {
             return error_response("authentication event expired", 401);
@@ -190,6 +243,13 @@ impl DurableObject for Project {
         }
         #[cfg(feature = "storage-probe")]
         let fail_alarm = input.fail_alarm;
+        #[cfg(feature = "storage-probe")]
+        if input.probe && input.method == "GET" && input.route == "/_watch-instance" {
+            return Response::from_json(&self.watch_instance);
+        }
+        if input.method == "GET" && input.route.split('?').next() == Some("/watch") {
+            return self.subscribe(input, &sql, now);
+        }
         let project = input.project;
         let mut input = tixology_domain::Request {
             method: input.method,
@@ -211,10 +271,8 @@ impl DurableObject for Project {
             .transaction(move |_| async move {
                 input.now = unix_seconds();
                 if input.now > input.valid_until {
-                    outcome.replace(Some(Ok(error_response(
-                        "authentication event expired",
-                        401,
-                    )?)));
+                    let response = error_response("authentication event expired", 401)?;
+                    outcome.replace(Some(Ok((response, Vec::new()))));
                     return Ok(());
                 }
                 let db = Sqlite(&sql);
@@ -239,19 +297,26 @@ impl DurableObject for Project {
                 } else {
                     Response::from_json(&reply.body)?.with_status(reply.status)
                 };
-                if !input.is_read_only() {
+                let events = if input.is_read_only() {
+                    Vec::new()
+                } else {
+                    let events = drain_watch_events(&db).map_err(database_error)?;
                     let deadline = next_deadline(&db).map_err(database_error)?;
                     #[cfg(feature = "storage-probe")]
                     let deadline = if fail_alarm { Some(0) } else { deadline };
                     rearm(&storage, deadline).await?;
-                }
-                outcome.replace(Some(Ok(response)));
+                    events
+                };
+                outcome.replace(Some(Ok((response, events))));
                 Ok(())
             })
             .await;
         let outcome = result.borrow_mut().take();
         match (transaction, outcome) {
-            (Ok(()), Some(Ok(response))) => Ok(response),
+            (Ok(()), Some(Ok((response, events)))) => {
+                self.publish(&events);
+                Ok(response)
+            }
             (Err(_), Some(Err(failure))) => {
                 Ok(Response::from_json(&failure.body)?.with_status(failure.status))
             }
@@ -261,18 +326,53 @@ impl DurableObject for Project {
     }
 
     async fn alarm(&self) -> Result<Response> {
+        let _order = self.transaction_order.lock().await;
         let sql = self.storage.sql();
         self.initialize(&sql)?;
         let storage = Rc::clone(&self.storage);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let outcome = Rc::clone(&events);
         self.storage
             .transaction(move |_| async move {
                 let db = Sqlite(&sql);
                 reap_expired(&db, unix_seconds()).map_err(database_error)?;
+                let events = drain_watch_events(&db).map_err(database_error)?;
                 let deadline = next_deadline(&db).map_err(database_error)?;
-                rearm(&storage, deadline).await
+                rearm(&storage, deadline).await?;
+                outcome.replace(events);
+                Ok(())
             })
             .await?;
+        self.publish(&events.borrow());
         Response::ok("")
+    }
+
+    async fn websocket_message(
+        &self,
+        ws: WebSocket,
+        _message: WebSocketIncomingMessage,
+    ) -> Result<()> {
+        ws.close(Some(1008), Some("Watch sockets are read-only"))
+    }
+
+    async fn websocket_close(
+        &self,
+        ws: WebSocket,
+        code: usize,
+        reason: String,
+        _was_clean: bool,
+    ) -> Result<()> {
+        let has_sendable_code = (1000..5000).contains(&code) && !matches!(code, 1004..=1006 | 1015);
+        if has_sendable_code {
+            ws.close(Some(code as u16), Some(reason))
+        } else {
+            ws.close(None, None::<&str>)
+        }
+    }
+
+    async fn websocket_error(&self, ws: WebSocket, _error: Error) -> Result<()> {
+        let _ = ws.close(Some(1011), None::<&str>);
+        Ok(())
     }
 }
 
@@ -329,6 +429,72 @@ async fn rearm(storage: &Storage, deadline: Option<i64>) -> Result<()> {
 }
 
 impl Project {
+    fn subscribe(
+        &self,
+        input: AuthenticatedRequest,
+        sql: &SqlStorage,
+        now: i64,
+    ) -> Result<Response> {
+        if !input.upgrade {
+            return error_response("WebSocket upgrade required", 426);
+        }
+        let filter = match WatchFilter::parse(&input.route).and_then(|filter| {
+            authorize_watch(&Sqlite(sql), &input.principal, &filter, now)?;
+            Ok(filter)
+        }) {
+            Ok(filter) => filter,
+            Err(failure) => {
+                return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
+            }
+        };
+        let pair = WebSocketPair::new()?;
+        self.state.accept_web_socket(&pair.server);
+        pair.server.serialize_attachment(Subscription {
+            principal: input.principal,
+            filter,
+        })?;
+        Response::from_websocket(pair.client)
+    }
+
+    fn publish(&self, events: &[WatchEvent]) {
+        if events.is_empty() {
+            return;
+        }
+        let sql = self.storage.sql();
+        let db = Sqlite(&sql);
+        for socket in self.state.get_websockets() {
+            let Ok(Some(subscription)) = socket.deserialize_attachment::<Subscription>() else {
+                continue;
+            };
+            let mut matches = events
+                .iter()
+                .filter(|event| subscription.filter.matches(event))
+                .peekable();
+            if matches.peek().is_none() {
+                continue;
+            }
+            if let Err(error) = authorize_watch(
+                &db,
+                &subscription.principal,
+                &subscription.filter,
+                unix_seconds(),
+            ) {
+                let (code, reason) = if error.status == 403 {
+                    (4003, "access ended")
+                } else {
+                    (4011, "watch unavailable")
+                };
+                let _ = socket.close(Some(code), Some(reason));
+                continue;
+            }
+            for event in matches {
+                if socket.send(event).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
     fn initialize(&self, sql: &SqlStorage) -> Result<()> {
         if self.initialized.get() {
             return Ok(());

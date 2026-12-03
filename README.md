@@ -16,6 +16,8 @@ Use `{"mode":"forest"}` for all readable nodes or `{"mode":"subtree","id":"parse
 
 The [project memory guide](docs/history.md) covers scoped search, history limits, and recording decisions against a commit.
 
+The [watch protocol](docs/watches.md) describes task and branch subscriptions, status filters, and reconnecting clients.
+
 ## Verification
 
 Run `make check` to execute Rust tests, lint the native and Wasm targets, exercise restart and rollback, and run the same signed HTTP fixture against the native server and local workerd. Install Rust and Clippy, the wasm32-unknown-unknown target, SQLite with FTS5, Python 3, Node.js with npx, curl, and worker-build 0.9.0. The [conformance guide](qa/README.md) includes individual commands and the footprint baseline.

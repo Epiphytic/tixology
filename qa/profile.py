@@ -36,7 +36,7 @@ def profile_tasks(call, count):
     return measurements
 
 
-def measure(host, count, task_workload, export_workload, memory_workload):
+def measure(host, count, task_workload, export_workload, memory_workload, watch_workload):
     manifest = ROOT / "crates/identity/Cargo.toml"
     signer = manifest.parent / "target/release/tixology-sign"
     env = {**os.environ, "TIXOLOGY_SECRET_KEY": SECRET}
@@ -93,6 +93,12 @@ def measure(host, count, task_workload, export_workload, memory_workload):
                 ]:
                     call("POST", path, body, 200)
                     measurements[label] = [call("POST", path, body, 200)[0] for _ in range(count)]
+            if watch_workload:
+                subprocess.run(
+                    ["cargo", "test", "--locked", "--manifest-path", ROOT / "qa/Cargo.toml",
+                     "--test", "watch", "watch_delivery_profile", "--", "--ignored", "--nocapture"],
+                    env={**os.environ, "TIXOLOGY_TEST_URL": origin}, check=True,
+                )
             if task_workload:
                 measurements.update(profile_tasks(call, count))
         finally:
@@ -108,6 +114,7 @@ if __name__ == "__main__":
     parser.add_argument("--tasks", action="store_true", help="also measure draining a queue with claims, heartbeats and completions")
     parser.add_argument("--exports", action="store_true", help="measure all three encodings over the fixture forest")
     parser.add_argument("--memory", action="store_true", help="measure search, timeline and capped context")
+    parser.add_argument("--watches", action="store_true", help="measure commit to delivery for 16 sockets over 100 changes")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
@@ -115,4 +122,4 @@ if __name__ == "__main__":
     subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "crates/identity/Cargo.toml"], check=True)
     # Native must use the release profile for a meaningful comparison.
     for host in (native, worker):
-        measure(host, args.samples, args.tasks, args.exports, args.memory)
+        measure(host, args.samples, args.tasks, args.exports, args.memory, args.watches)
