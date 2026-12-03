@@ -1,8 +1,28 @@
-# Project authority
+# Deployment and project authority
 
-Each project has its own grant tree in its SQLite database. A Nostr key identifies an agent. The operator sets the trusted public key with `TIXOLOGY_OPERATOR`. Configure the endpoint's external origin with `TIXOLOGY_ORIGIN` when serving requests under a public URL. The client signs the exact absolute URL, method, and request body.
+## Cold root and working epochs
 
-## Bootstrap and handoff
+Each deployment has one configured Nostr public key, `TIXOLOGY_COLD_ROOT`. The cold root signs the initial working epoch, subsequent epochs, and revocations of epoch keys or of the cold root itself. Use a different key pair for each role. Keep the cold key in the OS keystore and use the epoch key for day-to-day work. Each site has its own deployment authority and project data.
+
+A deployment grant can cover all projects, one project, or a branch within one project. Omit `project` and `branch` for deployment-wide access. To grant a scoped read, sign a `POST /v1/deployment/grants` with a live, delegable parent grant. For example:
+
+```json
+{"id":"docs-reader","parent_id":"working","recipient":"<agent public key in lowercase hex>","project":"docs","branch":"/spec/","actions":["read"]}
+```
+
+The returned `roots` map identifies the corresponding project grants by tree. Use the returned ID as `parent_id` in a project-local delegation. Multiple independent grants can authorize the same agent.
+
+A deployment-wide key revocation removes the key's effective access in every project. It also invalidates every grant that relies on the revoked key anywhere in its ancestry. A descendant retains access where a separate, live chain authorizes it. Open watches recheck authority before sending matching events.
+
+To rotate a working key, authorize a new epoch, reissue the grants you want to keep, then revoke the old epoch. To recover after loss of the cold key, configure a **fresh** cold public key in the deployment and authorize a fresh epoch. Projects retain their data. Old grants do not transfer to the new authority, even when grant names are reused. Keep access to the deployment configuration secured independently of the signing keys.
+
+See the [deployment setup](operations.md) and [CLI reference](../crates/cli/README.md) for key creation and signing commands.
+
+## Project-only operator mode
+
+For a deployment configured with `TIXOLOGY_OPERATOR` alone, each project has its own grant tree in its SQLite database. A Nostr key identifies an agent. The operator sets the trusted public key with `TIXOLOGY_OPERATOR`. Configure the endpoint's external origin with `TIXOLOGY_ORIGIN` when serving requests under a public URL. The client signs the exact absolute URL, method, and request body.
+
+### Bootstrap and handoff
 
 Build the signer with `cargo build --manifest-path crates/identity/Cargo.toml`. The following shell example uses a local server on port 8787. Supply your operator secret via `TIXOLOGY_SECRET_KEY` and export the child agent's **public** key as `CHILD_PUBKEY`.
 
