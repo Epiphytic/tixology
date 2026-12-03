@@ -1,0 +1,154 @@
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+mod authority;
+mod forest;
+
+pub const MIGRATION_V2: &str = include_str!("../../../migrations/0002_authority.sql");
+
+/// Execute SQL against the current project's transaction. Return rows as JSON
+/// objects with SQL column names as keys and SQL integers as JSON numbers.
+pub trait Db {
+    fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String>;
+}
+
+/// Hosts populate the identity, event ID, and inclusive deadline after NIP-98
+/// verification. The relative route contains the verified resource path.
+pub struct Request {
+    pub method: String,
+    pub route: String,
+    pub body: Vec<u8>,
+    pub principal: String,
+    pub event_id: String,
+    pub valid_until: i64,
+    pub now: i64,
+    pub operator: String,
+}
+
+#[derive(Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Value,
+}
+
+#[derive(Debug)]
+pub struct Failure {
+    pub status: u16,
+    pub body: Value,
+}
+
+impl Failure {
+    fn new(status: u16, error: impl Into<String>) -> Self {
+        Self {
+            status,
+            body: json!({"error": error.into()}),
+        }
+    }
+
+    fn bad_request(error: impl Into<String>) -> Self {
+        Self::new(400, error)
+    }
+
+    fn forbidden() -> Self {
+        Self::new(403, "permission denied")
+    }
+
+    fn internal() -> Self {
+        Self::new(500, "project database error")
+    }
+}
+
+/// Run one authenticated operation. Commit on success and roll back on error.
+/// SQLite transactions must serialize concurrent writers (or fail closed).
+pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
+    let operation = Operation { db, req };
+    if operation.key_revoked(&req.principal)? {
+        return Err(Failure::forbidden());
+    }
+
+    let path = req
+        .route
+        .split_once('?')
+        .map_or(req.route.as_str(), |(path, _)| path);
+    let parts: Vec<_> = path
+        .strip_prefix('/')
+        .unwrap_or_default()
+        .split('/')
+        .collect();
+    let created = match (req.method.as_str(), parts.as_slice()) {
+        ("GET", ["nodes", id]) => {
+            return operation
+                .get_node(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["bootstrap" | "grants" | "nodes" | "edges"]) => true,
+        ("POST", ["grants" | "keys", _, "revoke"]) | ("PUT" | "PATCH", ["nodes", _]) => false,
+        _ => return Err(Failure::new(404, "route not found")),
+    };
+
+    operation.consume_event()?;
+    let body = match parts.as_slice() {
+        ["bootstrap"] => operation.bootstrap(),
+        ["grants"] => operation.delegate(),
+        ["grants", id, "revoke"] => operation.revoke_grant(id),
+        ["keys", key, "revoke"] => operation.revoke_key(key),
+        ["nodes"] => operation.create_node(),
+        ["nodes", id] => operation.update_node(id),
+        ["edges"] => operation.create_edge(),
+        _ => unreachable!("route matched above"),
+    }?;
+    Ok(Reply {
+        status: if created { 201 } else { 200 },
+        body,
+    })
+}
+
+struct Operation<'a> {
+    db: &'a dyn Db,
+    req: &'a Request,
+}
+
+impl Operation<'_> {
+    fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> {
+        self.db.query(sql, args).map_err(|_| Failure::internal())
+    }
+
+    fn parse<T: DeserializeOwned>(&self) -> Result<T, Failure> {
+        serde_json::from_slice(&self.req.body)
+            .map_err(|error| Failure::bad_request(format!("invalid request body: {error}")))
+    }
+
+    fn consume_event(&self) -> Result<(), Failure> {
+        if self.req.valid_until < self.req.now {
+            return Err(Failure::new(401, "authentication event expired"));
+        }
+        self.query(
+            "DELETE FROM consumed_events WHERE valid_until < ?1",
+            &[json!(self.req.now)],
+        )?;
+        let inserted = self.query(
+            "INSERT INTO consumed_events (id, valid_until) VALUES (?1, ?2)
+             ON CONFLICT(id) DO NOTHING RETURNING id",
+            &[json!(self.req.event_id), json!(self.req.valid_until)],
+        )?;
+        if inserted.is_empty() {
+            return Err(Failure::new(409, "mutation event already consumed"));
+        }
+        Ok(())
+    }
+
+    fn parse_empty(&self) -> Result<(), Failure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Empty {}
+
+        if !self.req.body.is_empty() {
+            self.parse::<Empty>()?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_id(id: &str) -> Result<(), Failure> {
+    tixology::validate_id(id).map_err(|error| Failure::bad_request(error.to_string()))
+}

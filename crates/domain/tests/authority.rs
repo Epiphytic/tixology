@@ -1,0 +1,306 @@
+use rusqlite::{Connection, params_from_iter, types::ValueRef};
+use serde_json::{Map, Value, json};
+use tixology::MIGRATION_V1;
+use tixology_domain::{Db, MIGRATION_V2, Reply, Request, dispatch};
+
+const OP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ROOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const CHILD: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const GRANDCHILD: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
+struct Sql<'a>(&'a Connection);
+
+impl Db for Sql<'_> {
+    fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String> {
+        let args = args.iter().map(|arg| match arg {
+            Value::String(text) => rusqlite::types::Value::Text(text.clone()),
+            Value::Number(number) => rusqlite::types::Value::Integer(number.as_i64().unwrap()),
+            Value::Null => rusqlite::types::Value::Null,
+            _ => panic!("unsupported SQL argument {arg}"),
+        });
+        let mut statement = self.0.prepare(sql).map_err(|error| error.to_string())?;
+        let columns: Vec<_> = statement
+            .column_names()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let rows = statement
+            .query_map(params_from_iter(args), |row| {
+                let mut object = Map::new();
+                for (index, name) in columns.iter().enumerate() {
+                    let value = match row.get_ref(index)? {
+                        ValueRef::Null => Value::Null,
+                        ValueRef::Integer(number) => json!(number),
+                        ValueRef::Text(text) => json!(std::str::from_utf8(text).unwrap()),
+                        _ => panic!("unsupported cell"),
+                    };
+                    object.insert(name.clone(), value);
+                }
+                Ok(Value::Object(object))
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+}
+
+struct Host {
+    conn: Connection,
+    now: i64,
+    event: u32,
+}
+
+impl Host {
+    fn new() -> Self {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        conn.execute_batch(MIGRATION_V1).unwrap();
+        conn.execute_batch("INSERT INTO nodes VALUES ('legacy','/task/legacy/','Legacy');")
+            .unwrap();
+        conn.execute_batch(MIGRATION_V2).unwrap();
+        Self {
+            conn,
+            now: 10,
+            event: 0,
+        }
+    }
+
+    fn invoke(
+        &mut self,
+        principal: &str,
+        method: &str,
+        route: &str,
+        body: Value,
+        status: u16,
+    ) -> Value {
+        let req = Request {
+            method: method.into(),
+            route: route.into(),
+            body: if body.is_null() {
+                vec![]
+            } else {
+                serde_json::to_vec(&body).unwrap()
+            },
+            principal: principal.into(),
+            operator: OP.into(),
+            event_id: format!("{:064x}", self.event),
+            valid_until: 20,
+            now: self.now,
+        };
+        self.event += 1;
+        let tx = self.conn.transaction().unwrap();
+        let reply = match dispatch(&Sql(&tx), &req) {
+            Ok(reply) => {
+                tx.commit().unwrap();
+                reply
+            }
+            Err(failure) => {
+                tx.rollback().unwrap();
+                Reply {
+                    status: failure.status,
+                    body: failure.body,
+                }
+            }
+        };
+        assert_eq!(reply.status, status, "{method} {route}: {}", reply.body);
+        reply.body
+    }
+
+    fn bootstrap(&mut self) {
+        self.invoke(OP, "POST", "/bootstrap", json!({"recipient": ROOT}), 201);
+    }
+}
+
+fn grant(id: &str, parent_id: &str, recipient: &str, branch: &str, actions: &[&str]) -> Value {
+    json!({ "id": id, "parent_id": parent_id, "recipient": recipient, "branch": branch, "actions": actions })
+}
+
+#[test]
+fn bootstraps_only_once_and_migrates_legacy_nodes() {
+    let mut host = Host::new();
+    host.invoke(
+        CHILD,
+        "POST",
+        "/bootstrap",
+        json!({"recipient": CHILD}),
+        403,
+    );
+    host.bootstrap();
+    host.invoke(OP, "POST", "/bootstrap", json!({"recipient": CHILD}), 409);
+    let node = host.invoke(ROOT, "GET", "/nodes/legacy", Value::Null, 200);
+    assert_eq!(
+        node,
+        json!({"id":"legacy","path":"/task/legacy/","tree":"task","title":"Legacy","version":1,"document":null})
+    );
+    host.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 404);
+}
+
+#[test]
+fn attenuates_grants_checks_boundaries_and_revokes_only_the_ancestor_chain() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "child",
+            "root-task",
+            CHILD,
+            "/task/parser/",
+            &["read", "write"],
+        ),
+        201,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/grants",
+        grant(
+            "grand",
+            "child",
+            GRANDCHILD,
+            "/task/parser/",
+            &["read", "write"],
+        ),
+        201,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/grants",
+        grant("sibling", "child", GRANDCHILD, "/task/parsers/", &["read"]),
+        403,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/grants",
+        grant(
+            "excess",
+            "child",
+            GRANDCHILD,
+            "/task/parser/csv/",
+            &["claim"],
+        ),
+        403,
+    );
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/nodes",
+        json!({"id":"csv","path":"/task/parser/csv/","title":"CSV"}),
+        201,
+    );
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/nodes",
+        json!({"id":"sibling","path":"/task/parsers/","title":"Sibling"}),
+        403,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "independent",
+            "root-task",
+            GRANDCHILD,
+            "/task/parser/csv/",
+            &["read"],
+        ),
+        201,
+    );
+    host.invoke(GRANDCHILD, "POST", "/grants/child/revoke", Value::Null, 403);
+    host.invoke(ROOT, "POST", "/grants/child/revoke", Value::Null, 200);
+    host.invoke(GRANDCHILD, "GET", "/nodes/csv", Value::Null, 200);
+    host.invoke(
+        GRANDCHILD,
+        "PATCH",
+        "/nodes/csv",
+        json!({"expected_version":1,"title":"Changed"}),
+        403,
+    );
+    host.invoke(
+        OP,
+        "POST",
+        &format!("/keys/{GRANDCHILD}/revoke"),
+        Value::Null,
+        200,
+    );
+    host.invoke(GRANDCHILD, "GET", "/nodes/csv", Value::Null, 403);
+}
+
+#[test]
+fn enforces_duration_and_opt_out_with_an_explicit_clock() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let mut parent = grant("child", "root-task", CHILD, "/task/", &["read"]);
+    parent["expires_at"] = json!(12);
+    host.invoke(ROOT, "POST", "/grants", parent, 201);
+    let mut child = grant("grand", "child", GRANDCHILD, "/task/", &["read"]);
+    child["expires_at"] = json!(13);
+    host.invoke(CHILD, "POST", "/grants", child.clone(), 403);
+    child["expires_at"] = Value::Null;
+    child["delegable"] = json!(false);
+    let body = host.invoke(CHILD, "POST", "/grants", child, 201);
+    assert_eq!(body["expires_at"], 12);
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/grants",
+        grant("extra", "grand", ROOT, "/task/", &["read"]),
+        403,
+    );
+    host.now = 11;
+    host.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 200);
+    host.now = 12;
+    host.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 404);
+}
+
+#[test]
+fn versions_and_replay_protect_mutations_and_require_edge_authority_at_both_ends() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let create = json!({"id":"spec","path":"/spec/format/","title":"Format"});
+    host.invoke(ROOT, "POST", "/nodes", create.clone(), 201);
+    host.event -= 1;
+    host.now = 20;
+    let replay = host.invoke(ROOT, "POST", "/nodes", create, 409);
+    assert_eq!(replay["error"], "mutation event already consumed");
+    let update = host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/spec",
+        json!({"expected_version":1,"document":{"key": "value"}}),
+        200,
+    );
+    assert_eq!(update["version"], 2);
+    assert_eq!(update["document"], json!({"key": "value"}));
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/spec",
+        json!({"expected_version":1,"title":"Stale"}),
+        409,
+    );
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/spec",
+        json!({"expected_version":2,"path":"/spec/renamed/"}),
+        400,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("child", "root-task", CHILD, "/task/", &["read", "write"]),
+        201,
+    );
+    let edge = json!({"from_id":"legacy","to_id":"spec","kind":"references"});
+    host.invoke(CHILD, "POST", "/edges", edge.clone(), 403);
+    host.invoke(ROOT, "POST", "/edges", edge, 201);
+    host.invoke(CHILD, "GET", "/nodes/spec", Value::Null, 404);
+}
