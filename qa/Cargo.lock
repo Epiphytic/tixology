@@ -643,6 +643,7 @@ dependencies = [
  "getrandom",
  "hex",
  "k256",
+ "p256",
  "serde",
  "serde_json",
  "sha2",

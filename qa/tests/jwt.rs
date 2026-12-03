@@ -136,5 +136,5 @@ fn reusable_read_tokens_expire_on_watch_and_mutation_proofs_cannot_be_replayed()
         Some(json!({"id":"second","path":"/task/second/","title":"Second"})),
         201,
     );
-    watch.expect_quiet_or_closed();
+    watch.expect_access_ended();
 }

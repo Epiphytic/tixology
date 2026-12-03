@@ -163,7 +163,9 @@ impl Store {
                     body: serde_json::json!({"error": "authentication event expired"}),
                 });
             }
-            self.watches.subscribe(&path).map(|subscription| (subscription, reader))
+            self.watches
+                .subscribe(&path)
+                .map(|subscription| (subscription, reader))
         });
         Ok(result)
     }
