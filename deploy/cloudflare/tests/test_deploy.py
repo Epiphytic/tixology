@@ -14,7 +14,9 @@ class DeployTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name).resolve()
+        workspace = Path(self.temp.name).resolve()
+        self.root = workspace / "first-checkout"
+        self.state = workspace / "stable-state"
         self.script = self.root / "deploy/cloudflare/deploy.sh"
         self.script.parent.mkdir(parents=True)
         if (source := ROOT / "deploy/cloudflare/deploy.sh").exists():
@@ -27,6 +29,7 @@ class DeployTests(unittest.TestCase):
         self.env_file = self.root / ".env"
         self.env_file.write_text(
             "CLOUDFLARE_API_TOKEN=fake-token\n"
+            f"STATE_DIR='{self.state}'\n"
             f"CLOUDFLARE_ACCOUNT_ID={'a' * 32}\n"
             f"DEV_ZONE_ID={'b' * 32}\n"
             f"PROD_ZONE_ID={'c' * 32}\n"
@@ -55,13 +58,14 @@ with open(os.environ["CALL_LOG"], "a") as log:
             command.write_text(recorder)
             command.chmod(0o755)
 
-    def run_deploy(self, *args):
-        self.assertTrue(self.script.exists(), "Cloudflare deploy entry point is missing")
+    def run_deploy(self, *args, script=None):
+        script = self.script if script is None else script
+        self.assertTrue(script.exists(), "Cloudflare deploy entry point is missing")
         env = {
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "CALL_LOG": str(self.log),
         }
-        return subprocess.run(["bash", str(self.script), *args], env=env, text=True, capture_output=True)
+        return subprocess.run(["bash", str(script), *args], env=env, text=True, capture_output=True)
 
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -83,10 +87,10 @@ with open(os.environ["CALL_LOG"], "a") as log:
             self.assertEqual(build["cwd"], str(self.root / "crates/worker"))
             self.assertEqual(init["args"][0], "init")
             self.assertIn(
-                f"-backend-config=path={self.script.parent / 'state' / env / 'terraform.tfstate'}",
+                f"-backend-config=path={self.state / env / 'terraform.tfstate'}",
                 init["args"],
             )
-            self.assertEqual(init["data_dir"], str(self.script.parent / "state" / env / "data"))
+            self.assertEqual(init["data_dir"], str(self.state / env / "data"))
             self.assertEqual(plan["args"][0], "plan")
             self.assertEqual(
                 plan["site"],
@@ -98,9 +102,38 @@ with open(os.environ["CALL_LOG"], "a") as log:
                     "TF_VAR_operator_public_key": self.operator,
                     "TF_VAR_jwt_config": "",
                     "TF_VAR_bundle_directory": str(artifact),
-
                 },
             )
+
+    def test_reuses_private_state_across_checkouts(self):
+        other_checkout = self.root.with_name("second-checkout")
+        other_script = other_checkout / self.script.relative_to(self.root)
+        other_script.parent.mkdir(parents=True)
+        (other_checkout / "crates/worker").mkdir(parents=True)
+        shutil.copy2(self.script, other_script)
+        shutil.copy2(self.env_file, other_checkout / ".env")
+
+        for script in (self.script, other_script):
+            result = self.run_deploy("dev", "plan", script=script)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            init, plan = self.calls()[-2:]
+            self.assertIn(f"-backend-config=path={self.state / 'dev' / 'terraform.tfstate'}", init["args"])
+            self.assertEqual(init["data_dir"], str(self.state / "dev" / "data"))
+            self.assertEqual(plan["args"], ["plan", "-lock-timeout=30s"])
+
+        self.assertEqual((self.state / "dev").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.state / "dev" / "data").stat().st_mode & 0o777, 0o700)
+
+    def test_rejects_missing_relative_and_checkout_state(self):
+        contents = self.env_file.read_text()
+        state_setting = f"STATE_DIR='{self.state}'\n"
+        for value in ("", "STATE_DIR=state\n", f"STATE_DIR='{self.root / 'local-state'}'\n"):
+            with self.subTest(value=value):
+                self.env_file.write_text(contents.replace(state_setting, value))
+                result = self.run_deploy("dev", "plan")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("STATE_DIR", result.stderr)
+                self.assertFalse(self.log.exists())
 
     def test_unconfigured_other_site_does_not_prevent_plan(self):
         self.env_file.write_text(
@@ -149,7 +182,7 @@ with open(os.environ["CALL_LOG"], "a") as log:
     def test_apply_keeps_terraform_confirmation(self):
         result = self.run_deploy("prod", "apply")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls()[-1]["args"], ["apply"])
+        self.assertEqual(self.calls()[-1]["args"], ["apply", "-lock-timeout=30s"])
 
 
 if __name__ == "__main__":

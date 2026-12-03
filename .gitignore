@@ -11,6 +11,7 @@ target/
 __pycache__/
 
 # Local Cloudflare deployment settings and Terraform data
+.wrangler/
 /.env
 /deploy/cloudflare/.terraform/
 /deploy/cloudflare/state/

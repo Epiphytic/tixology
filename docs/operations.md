@@ -57,7 +57,7 @@ Run these commands from the repository root. The wrapper builds `index.js` and `
 ./deploy/cloudflare/deploy.sh prod apply
 ```
 
-Each site's Terraform state is stored locally in `deploy/cloudflare/state/<site>/terraform.tfstate`. Keep a secure backup and use the same state for future deployments. The Worker owns its namespace. Terraform protects the Worker against deletion or replacement, including changes to its account or name.
+Set `STATE_DIR` in `.env` to an absolute directory outside the repository, such as `$HOME/.local/state/tixology/cloudflare`. Dev and prod use separate Terraform state files under `$STATE_DIR/<site>/terraform.tfstate`. Terraform locks each site's local state during plans and applies. Keep the same `STATE_DIR` across clones or worktrees used to deploy from this machine, and keep a secure backup. The Worker owns its namespace. Terraform protects the Worker against deletion or replacement, including changes to its account or name.
 
 After Cloudflare has issued the certificate, use the output origin for `TIXOLOGY_ORIGIN` and bootstrap the selected project with the matching operator key using the same signed client as for local SQLite.
 

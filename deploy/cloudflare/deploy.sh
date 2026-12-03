@@ -8,8 +8,8 @@ fi
 
 site="$1"
 operation="$2"
-directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-root="$(cd -- "$directory/../.." && pwd)"
+directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+root="$(cd -- "$directory/../.." && pwd -P)"
 
 if [[ ! -f "$root/.env" ]]; then
     printf 'Copy .env.example to .env at the repository root and fill in the deployment settings.\n' >&2
@@ -45,6 +45,25 @@ if [[ "${DEV_HOSTNAME:-}" == "${PROD_HOSTNAME:-}" ]]; then
     exit 2
 fi
 
+if [[ "${STATE_DIR:-}" != /* ]]; then
+    printf 'Set STATE_DIR in .env to an absolute path outside the checkout.\n' >&2
+    exit 2
+fi
+umask 077
+mkdir -p -- "$STATE_DIR"
+state_root="$(cd -- "$STATE_DIR" && pwd -P)"
+if [[ "$state_root" == / || "$state_root" == "$root" || "$state_root" == "$root/"* ]]; then
+    printf 'Set STATE_DIR in .env to a dedicated directory outside the checkout.\n' >&2
+    exit 2
+fi
+state="$state_root/$site"
+if [[ -L "$state" || -L "$state/data" || -L "$state/terraform.tfstate" ]]; then
+    printf 'Use regular files and directories for the selected site in STATE_DIR.\n' >&2
+    exit 2
+fi
+mkdir -p -- "$state/data"
+chmod 700 "$state" "$state/data"
+
 export CLOUDFLARE_API_TOKEN
 export TF_VAR_account_id="$CLOUDFLARE_ACCOUNT_ID"
 export TF_VAR_hostname="${!hostname}"
@@ -54,11 +73,9 @@ export TF_VAR_operator_public_key="${!operator_public_key}"
 export TF_VAR_jwt_config="${!jwt_config:-}"
 unset TF_CLI_ARGS TF_CLI_ARGS_init TF_CLI_ARGS_plan TF_CLI_ARGS_apply
 export TF_WORKSPACE=default
-state="$directory/state/$site"
 export TF_DATA_DIR="$state/data"
-umask 077
 worker_dir="$root/crates/worker"
-mkdir -p "$state" "$worker_dir/build"
+mkdir -p "$worker_dir/build"
 bundle="$(mktemp -d "$worker_dir/build/deploy.XXXXXXXX")"
 trap 'rm -rf -- "$bundle"' EXIT
 export TF_VAR_bundle_directory="$bundle"
@@ -66,4 +83,4 @@ export TF_VAR_bundle_directory="$bundle"
 (cd "$worker_dir" && worker-build --release --out-dir "${bundle#"$worker_dir/"}" --locked)
 cd "$directory"
 terraform init -input=false -reconfigure "-backend-config=path=$state/terraform.tfstate"
-terraform "$operation"
+terraform "$operation" -lock-timeout=30s
