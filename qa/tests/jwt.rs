@@ -79,6 +79,39 @@ fn proof(sub: u8, token: &str, method: &str, url: &str, body: &str) -> String {
 }
 
 #[test]
+#[ignore = "requires the local Worker storage probe"]
+fn worker_hibernates_until_jwt_expires() {
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id": "jwt-watch",
+            "parent_id": "root-task",
+            "branch": "/task/",
+            "recipient": principal(&p, 1),
+            "actions": ["read"]
+        })),
+        201,
+    );
+    let bearer = format!("Bearer {}", token(1, false, now() + 14));
+    let mut watch = socket::Watch::with_header(&p, "/watch?branch=/task/", &bearer);
+    let marker = || p.check(1, "GET", "/_watch-instance", None, 200);
+    let before = marker();
+    assert!(before.is_number(), "invalid instance marker {before}");
+
+    // Leave the object idle past workerd's hibernation interval. The JWT
+    // alarm alone must wake the object and close the original socket.
+    std::thread::sleep(std::time::Duration::from_secs(11));
+    watch.expect_access_ended();
+    let after = marker();
+    assert!(after.is_number(), "invalid instance marker {after}");
+    assert_ne!(before, after, "project did not hibernate");
+}
+
+#[test]
 fn jwt_delegation_uses_the_same_authority_contract_as_nostr() {
     let p = Project::new();
     p.check(
