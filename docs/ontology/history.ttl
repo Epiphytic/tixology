@@ -4,7 +4,7 @@
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by the ontology and scoped-import design pull requests. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by the ontology and scoped-import pull requests. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
     tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation .
 
 tx:initial a tx:Commit ;
@@ -130,9 +130,13 @@ tx:pr10 a tx:PullRequest ;
     tx:affects tx:specification, tx:imports, tx:runtime, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> .
 
-tx:scopedImportsImplementation a tx:Change ;
-    rdfs:label "Implement branch-scoped RDF and Beads imports" ;
+tx:scopedImportsImplementation a tx:PullRequest ;
+    rdfs:label "Import scoped Turtle graphs and Beads tasks with explicit conflict policies" ;
     rdfs:comment "Adds signed scoped imports and source graph exports on native SQLite and the Worker, CLI uploads, task projection and provenance, conflict clocks, shared conformance and an import profiling workload. Records the build and review preferences and reconciles both repository ontologies, including prior merge metadata." ;
+    tx:number 11 ;
+    tx:workItem "tixology-4ke" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/11> ;
+    tx:state "open" ;
     tx:follows tx:pr10, tx:pr9 ;
     tx:affects tx:specification, tx:imports, tx:importConflicts, tx:beadsImports, tx:rdfImports, tx:runtime, tx:migrations, tx:nodes, tx:edges, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/157af9cd21008111c8c68a7ed322f8f30f507428>,
@@ -368,7 +372,8 @@ tx:scopedImportStorage a tx:Decision ;
     tx:recordedIn tx:scopedImportsImplementation ;
     tx:affects tx:imports, tx:importConflicts, tx:beadsImports, tx:rdfImports, tx:migrations, tx:edges ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/157af9cd21008111c8c68a7ed322f8f30f507428/migrations/0006_imports.sql>,
-        <https://github.com/Epiphytic/tixology/blob/157af9cd21008111c8c68a7ed322f8f30f507428/crates/domain/src/imports.rs> .
+        <https://github.com/Epiphytic/tixology/blob/157af9cd21008111c8c68a7ed322f8f30f507428/crates/domain/src/imports.rs>,
+        <https://github.com/Epiphytic/tixology/commit/b76005a876e673311d76372a3571a5dfce4a3bab> .
 
 tx:implementationReviewWorkflow a tx:Decision ;
     rdfs:label "Track and verify implementation phases before integration" ;
