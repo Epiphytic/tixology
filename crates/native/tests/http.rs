@@ -254,6 +254,95 @@ fn revoked_request_persists_authority_projection_and_releases_its_lease() {
 }
 
 #[test]
+fn cold_projection_catches_up_before_serving_a_local_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, epoch) = cold_project(dir.path());
+    let (status, body) = server.request_as(&epoch, "POST", "/projects/alpha/bootstrap", "");
+    assert_eq!(status, 201, "{body}");
+    let root = serde_json::from_str::<Value>(&body).unwrap()["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|grant| grant["tree"] == "task")
+        .unwrap()["id"]
+        .clone();
+    let reader = format!("{:064x}", 3);
+    let public = tixology_identity::public_key(&reader).unwrap();
+    let (status, body) = server.request_as(
+        &epoch,
+        "POST",
+        "/projects/alpha/grants",
+        &json!({"id":"reader","parent_id":root,"recipient":public,"branch":"/task/",
+            "actions":["read"]})
+        .to_string(),
+    );
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(
+        server
+            .request_as(&epoch, "POST", "/projects/alpha/nodes", NODE)
+            .0,
+        201
+    );
+    let read = || {
+        server
+            .request_as(&reader, "GET", "/projects/alpha/nodes/n1", "")
+            .0
+    };
+    assert_eq!(read(), 200);
+    let ledger = Connection::open(dir.path().join("deployment-authority.sqlite3")).unwrap();
+    ledger
+        .execute_batch(
+            "BEGIN IMMEDIATE;
+         WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 512)
+         INSERT INTO deployment_revisions
+         SELECT version+n, lower(hex(randomblob(32))) FROM deployment_version, numbers;
+         INSERT INTO deployment_revocations
+         SELECT printf('%064x', version+10000), 1, version FROM deployment_revisions
+         WHERE version > (SELECT version FROM deployment_version);
+         UPDATE deployment_version SET version=version+512;
+         COMMIT;",
+        )
+        .unwrap();
+    assert_eq!(
+        server
+            .request("POST", &format!("/v1/deployment/keys/{public}/revoke"), "")
+            .0,
+        200
+    );
+    assert_eq!(read(), 503);
+    let revision: String = ledger
+        .query_row(
+            "SELECT revision FROM deployment_revisions ORDER BY version DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    ledger
+        .execute(
+            "UPDATE deployment_revisions SET revision = lower(hex(randomblob(32)))
+         WHERE version = (SELECT version FROM deployment_version)",
+            [],
+        )
+        .unwrap();
+    assert_eq!(read(), 409);
+    ledger
+        .execute(
+            "UPDATE deployment_revisions SET revision = ?1
+         WHERE version = (SELECT version FROM deployment_version)",
+            [&revision],
+        )
+        .unwrap();
+    assert_eq!(read(), 403);
+    let bootstrap = || {
+        server
+            .request_as(&epoch, "POST", "/projects/new/bootstrap", "")
+            .0
+    };
+    assert_eq!(bootstrap(), 503);
+    assert_eq!(bootstrap(), 201);
+}
+
+#[test]
 fn node_survives_a_server_process_restart() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path());

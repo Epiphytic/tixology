@@ -14,11 +14,12 @@ use rusqlite::{
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
-    DEPLOYMENT_MIGRATION, Db, DeploymentSnapshot, DeploymentVersion, Failure, MIGRATIONS, Reply,
-    Request, WatchFilter, applied_deployment_version, authorize_deployment_bootstrap,
-    authorize_watch, deployment_snapshot_since, deployment_version, dispatch_deployment,
-    dispatch_project, drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
-    reconcile_deployment, require_legacy_authority,
+    DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot, DeploymentVersion, Failure,
+    MIGRATIONS, Reply, Request, WatchFilter, applied_deployment_version, apply_deployment_page,
+    authorize_deployment_bootstrap, authorize_watch, deployment_projection_pending,
+    deployment_snapshot_page, deployment_version, dispatch_deployment, dispatch_project,
+    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
+    require_legacy_authority,
 };
 
 use crate::watch::{Subscription, WatchHub};
@@ -73,6 +74,9 @@ impl Store {
                     if applied_deployment_version(&Sqlite(&project))
                         .map_err(|failure| failure.body.to_string())?
                         .is_some()
+                        || deployment_projection_pending(&Sqlite(&project))
+                            .map_err(|failure| failure.body.to_string())?
+                            .is_some()
                     {
                         return Err(
                             "deployment authority is missing for a projected project".into()
@@ -145,6 +149,7 @@ impl Store {
         &self,
         project: &str,
         applied_version: Option<DeploymentVersion>,
+        pending: Option<DeploymentProgress>,
     ) -> Result<Option<DeploymentSnapshot>, Failure> {
         let Some(cold_root) = self.cold_root.as_deref() else {
             return match self.directory.join(DEPLOYMENT_DB).try_exists() {
@@ -154,30 +159,38 @@ impl Store {
         };
         self.authority_transaction(|db| {
             let now = crate::unix_seconds();
-            if let Some(applied) = &applied_version
+            if pending.is_none()
+                && let Some(applied) = &applied_version
                 && deployment_version(db, cold_root, now)? == *applied
             {
                 return Ok(None);
             }
-            deployment_snapshot_since(db, cold_root, project, now, applied_version).map(Some)
+            deployment_snapshot_page(db, cold_root, project, now, applied_version, pending)
+                .map(Some)
         })
     }
 
-    fn reconcile_project(&self, db: &dyn Db, project: &str) -> Result<bool, Failure> {
-        let version = if self.cold_root.is_some() {
-            applied_deployment_version(db)?
+    fn reconcile_project(&self, db: &dyn Db, project: &str) -> Result<Projection, Failure> {
+        let (version, pending) = if self.cold_root.is_some() {
+            (
+                applied_deployment_version(db)?,
+                deployment_projection_pending(db)?,
+            )
         } else {
-            None
+            (None, None)
         };
-        match self.deployment_snapshot(project, version)? {
+        match self.deployment_snapshot(project, version, pending)? {
             Some(snapshot) => {
-                reconcile_deployment(db, &snapshot, crate::unix_seconds())?;
-                Ok(true)
+                if apply_deployment_page(db, &snapshot, crate::unix_seconds())? {
+                    Ok(Projection::Changed)
+                } else {
+                    Ok(Projection::Pending)
+                }
             }
-            None if self.cold_root.is_some() => Ok(false),
+            None if self.cold_root.is_some() => Ok(Projection::Current),
             None => {
                 require_legacy_authority(db)?;
-                Ok(false)
+                Ok(Projection::Current)
             }
         }
     }
@@ -203,7 +216,7 @@ impl Store {
             {
                 return Ok(Err(project_failure(401, "authentication event expired")));
             }
-            let authorized = match self.deployment_snapshot(project, None) {
+            let authorized = match self.deployment_snapshot(project, None, None) {
                 Ok(Some(snapshot)) => authorize_deployment_bootstrap(&snapshot, &request),
                 Err(failure) => Err(failure),
                 Ok(None) if request.principal == request.operator => {
@@ -225,10 +238,15 @@ impl Store {
             TransactionBehavior::Immediate
         };
         let mut transaction = connection.transaction_with_behavior(behavior)?;
-        let reconciled = match self.reconcile_project(&Sqlite(&transaction), project) {
-            Ok(reconciled) => reconciled,
+        let projection = match self.reconcile_project(&Sqlite(&transaction), project) {
+            Ok(Projection::Pending) => {
+                transaction.commit()?;
+                return Ok(Err(synchronization_pending()));
+            }
+            Ok(projection) => projection,
             Err(failure) => return Ok(Err(failure)),
         };
+        let reconciled = projection == Projection::Changed;
         let mut dispatch = |connection: &Connection| {
             let now_micros = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -339,6 +357,17 @@ impl Store {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum Projection {
+    Current,
+    Changed,
+    Pending,
+}
+
+fn synchronization_pending() -> Failure {
+    project_failure(503, "deployment authority synchronization pending")
+}
+
 fn project_failure(status: u16, error: &str) -> Failure {
     Failure {
         status,
@@ -383,9 +412,13 @@ impl WatchReader {
                 }
             })?;
         let db = Sqlite(&transaction);
-        let reconciled = self.store.reconcile_project(&db, &self.project)?;
-        let result = authorize_watch(&db, principal, filter, crate::unix_seconds());
-        if reconciled {
+        let projection = self.store.reconcile_project(&db, &self.project)?;
+        let result = if projection == Projection::Pending {
+            Err(synchronization_pending())
+        } else {
+            authorize_watch(&db, principal, filter, crate::unix_seconds())
+        };
+        if projection != Projection::Current {
             self.store
                 .commit_changes(transaction, &self.store.path(&self.project))
                 .map_err(|error| {

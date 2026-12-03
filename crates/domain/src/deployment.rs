@@ -118,6 +118,7 @@ struct ProjectGrant {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Revocation {
+    version: i64,
     principal: String,
     revoked_at: i64,
 }
@@ -131,13 +132,30 @@ pub struct DeploymentVersion {
     pub revision: String,
 }
 
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
+pub struct DeploymentProgress {
+    cursor: i64,
+    #[serde(flatten)]
+    tip: DeploymentVersion,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct DeploymentSnapshot {
     version: DeploymentVersion,
     since: Option<DeploymentVersion>,
+    after: Option<DeploymentProgress>,
+    next: Option<i64>,
     grants: Vec<ProjectGrant>,
     revocations: Vec<Revocation>,
 }
+
+impl DeploymentSnapshot {
+    pub fn is_complete(&self) -> bool {
+        self.next.is_none()
+    }
+}
+
+const REVOCATION_PAGE_SIZE: usize = 512;
 
 fn query(db: &dyn Db, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> {
     db.query(sql, args).map_err(|_| Failure::internal())
@@ -551,50 +569,105 @@ pub fn deployment_snapshot_since(
     now: i64,
     previous: Option<DeploymentVersion>,
 ) -> Result<DeploymentSnapshot, Failure> {
+    deployment_snapshot_page(db, cold, project, now, previous, None)
+}
+
+/// Read one bounded page. Both bookmarks must be in the current ledger's
+/// history before any rows are returned.
+pub fn deployment_snapshot_page(
+    db: &dyn Db,
+    cold: &str,
+    project: &str,
+    now: i64,
+    previous: Option<DeploymentVersion>,
+    after: Option<DeploymentProgress>,
+) -> Result<DeploymentSnapshot, Failure> {
     validate_id(project)?;
     let generation = configure(db, cold, now)?;
     let version = current_version(db)?;
-    if let Some(previous) = &previous {
-        let matches = previous.ledger == version.ledger
-            && previous.version <= version.version
-            && !query(
+    for bookmark in previous
+        .iter()
+        .chain(after.iter().map(|progress| &progress.tip))
+    {
+        if bookmark.ledger != version.ledger
+            || bookmark.version > version.version
+            || query(
                 db,
                 "SELECT version FROM deployment_revisions WHERE version = ?1 AND revision = ?2",
-                &[json!(previous.version), json!(previous.revision)],
+                &[json!(bookmark.version), json!(bookmark.revision)],
             )?
-            .is_empty();
-        if !matches {
+            .is_empty()
+        {
             return Err(Failure::new(409, "deployment authority history mismatch"));
         }
     }
-    let mut grants = Vec::new();
-    for row in query(
-        db,
-        &format!("{LIVE_DEPLOYMENT} SELECT * FROM live"),
-        &[json!(generation), json!(project), json!(now)],
-    )? {
-        let grant: DeploymentGrant = decode(row)?;
-        grants.extend(grant.projected());
+    let previous_number = previous.as_ref().map_or(0, |previous| previous.version);
+    let after_number = after.as_ref().map_or(previous_number, |after| after.cursor);
+    if after_number < previous_number {
+        return Err(Failure::new(
+            409,
+            "stale deployment authority snapshot cursor",
+        ));
     }
-    let revocations = query(
+    let mut revocations: Vec<Revocation> = query(
         db,
-        "SELECT principal, revoked_at FROM deployment_revocations WHERE version > ?1
+        "SELECT version, principal, revoked_at FROM deployment_revocations WHERE version > ?1
          UNION ALL
-         SELECT principal, coalesce(revoked_at, 0) AS revoked_at
-         FROM deployment_anchors WHERE configured_version > ?1",
-        &[json!(
-            previous.as_ref().map_or(0, |previous| previous.version)
-        )],
+         SELECT configured_version AS version, principal, coalesce(revoked_at, 0) AS revoked_at
+         FROM deployment_anchors WHERE configured_version > ?1
+         ORDER BY version LIMIT ?2",
+        &[json!(after_number), json!(REVOCATION_PAGE_SIZE + 1)],
     )?
     .into_iter()
     .map(decode)
     .collect::<Result<_, _>>()?;
+    let next = if revocations.len() > REVOCATION_PAGE_SIZE {
+        revocations.pop();
+        Some(revocations.last().ok_or_else(Failure::internal)?.version)
+    } else {
+        None
+    };
+    let mut grants = Vec::new();
+    // The first page can preflight bootstrap. Intermediate pages only transfer
+    // revocations. The final page reads grants from the exact committed revision.
+    if after.is_none() || next.is_none() {
+        for row in query(
+            db,
+            &format!("{LIVE_DEPLOYMENT} SELECT * FROM live"),
+            &[json!(generation), json!(project), json!(now)],
+        )? {
+            let grant: DeploymentGrant = decode(row)?;
+            grants.extend(grant.projected());
+        }
+    }
     Ok(DeploymentSnapshot {
         version,
         since: previous,
+        after,
+        next,
         grants,
         revocations,
     })
+}
+
+pub fn deployment_projection_pending(db: &dyn Db) -> Result<Option<DeploymentProgress>, Failure> {
+    if query(
+        db,
+        "SELECT 1 FROM sqlite_schema WHERE name = 'deployment_sync'",
+        &[],
+    )?
+    .is_empty()
+    {
+        return Ok(None);
+    }
+    query(
+        db,
+        "SELECT cursor, version, ledger, revision FROM deployment_sync WHERE singleton = 1",
+        &[],
+    )?
+    .pop()
+    .map(decode)
+    .transpose()
 }
 
 /// Return the last committed authority version, if a projection exists.
@@ -623,7 +696,7 @@ fn projected_version(db: &dyn Db) -> Result<Option<DeploymentVersion>, Failure> 
 }
 
 pub(super) fn owns_project(db: &dyn Db) -> Result<bool, Failure> {
-    Ok(applied_deployment_version(db)?.is_some())
+    Ok(applied_deployment_version(db)?.is_some() || deployment_projection_pending(db)?.is_some())
 }
 
 /// A host without live deployment configuration must never serve a previously
@@ -718,17 +791,52 @@ pub fn reconcile_deployment(
     snapshot: &DeploymentSnapshot,
     now: i64,
 ) -> Result<(), Failure> {
+    if !snapshot.is_complete() {
+        return Err(Failure::new(
+            503,
+            "deployment authority synchronization pending",
+        ));
+    }
+    apply_deployment_page(db, snapshot, now).map(|_| ())
+}
+
+pub fn apply_deployment_page(
+    db: &dyn Db,
+    snapshot: &DeploymentSnapshot,
+    now: i64,
+) -> Result<bool, Failure> {
     let current = projected_version(db)?;
-    if current.as_ref() == Some(&snapshot.version) {
-        return Ok(());
+    let pending = deployment_projection_pending(db)?;
+    if current.as_ref() == Some(&snapshot.version) && pending.is_none() {
+        return Ok(true);
     }
     if current.as_ref().is_some_and(|applied| {
         applied.ledger != snapshot.version.ledger || applied.version >= snapshot.version.version
     }) {
         return Err(Failure::new(409, "deployment authority history mismatch"));
     }
-    if current != snapshot.since {
+    if current != snapshot.since || pending != snapshot.after {
         return Err(Failure::new(409, "stale deployment authority snapshot"));
+    }
+    let revocations =
+        serde_json::to_string(&snapshot.revocations).map_err(|_| Failure::internal())?;
+    query(
+        db,
+        "INSERT INTO revoked_keys (principal, revoked_at)
+         SELECT value ->> '$.principal', value ->> '$.revoked_at' FROM json_each(?1)
+         WHERE true ON CONFLICT(principal) DO NOTHING",
+        &[json!(revocations)],
+    )?;
+    if let Some(next) = &snapshot.next {
+        query(
+            db,
+            "INSERT INTO deployment_sync (singleton, cursor, version, ledger, revision) VALUES (1, ?1, ?2, ?3, ?4)
+             ON CONFLICT(singleton) DO UPDATE SET cursor = excluded.cursor, version = excluded.version,
+                                                  revision = excluded.revision",
+            &[json!(next), json!(snapshot.version.version), json!(snapshot.version.ledger),
+              json!(snapshot.version.revision)],
+        )?;
+        return Ok(false);
     }
     let grant_ids: Vec<_> = snapshot
         .grants
@@ -760,21 +868,8 @@ pub fn reconcile_deployment(
         &[json!(grants)],
     )?;
     }
-    for revocations in snapshot.revocations.chunks(512) {
-        let revocations = serde_json::to_string(revocations).map_err(|_| Failure::internal())?;
-        query(
-            db,
-            "INSERT INTO revoked_keys (principal, revoked_at)
-             SELECT value ->> '$.principal', value ->> '$.revoked_at' FROM json_each(?1)
-             WHERE true ON CONFLICT(principal) DO NOTHING",
-            &[json!(revocations)],
-        )?;
-        crate::authority::release_unclaimable_leases(
-            db,
-            now,
-            "SELECT id FROM grants WHERE recipient IN (SELECT value ->> '$.principal' FROM json_each(?2))",
-            json!(revocations),
-        )?;
+    if pending.is_some() {
+        query(db, "DELETE FROM deployment_sync", &[])?;
     }
     query(
         db,
@@ -786,7 +881,8 @@ pub fn reconcile_deployment(
     crate::authority::release_unclaimable_leases(
         db,
         now,
-        "SELECT id FROM grants WHERE revoked_at = ?2",
+        "SELECT id FROM grants WHERE revoked_at = ?2 OR recipient IN (SELECT principal FROM revoked_keys)",
         json!(now),
-    )
+    )?;
+    Ok(true)
 }

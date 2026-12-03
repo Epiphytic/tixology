@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS deployment_anchors (
     revoked_at INTEGER
 );
 
+CREATE INDEX IF NOT EXISTS deployment_anchors_version ON deployment_anchors(configured_version);
+
 CREATE TABLE IF NOT EXISTS deployment_version (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     version INTEGER NOT NULL,

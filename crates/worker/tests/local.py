@@ -140,6 +140,7 @@ def main():
             with running(test_config.name, cold_state, enabled=True) as port:
                 check(port, "POST", "/projects/legacy/bootstrap", 503,
                       {"recipient": OPERATOR}, signer=signer)
+        check_cold_pagination(test_config.name, signer)
         with running(test_config.name, state, enabled=False) as port:
             check(port, "POST", "/projects/demo/bootstrap", 401, {"recipient": OPERATOR}, signer=signer)
         with running(test_config.name, state, enabled=True, jwt_config=jwt_config) as port:
@@ -233,6 +234,58 @@ def check_cold_revocation_releases_lease(port, state, signer):
             ).fetchone() == (0,)
             return
     raise AssertionError("cold project database missing")
+
+
+def check_cold_pagination(config, signer):
+    epoch = f"{2:064x}"
+    reader = f"{3:064x}"
+    def public(secret):
+        return subprocess.check_output(
+            [signer, "pubkey"], env={**os.environ, "TIXOLOGY_SECRET_KEY": secret}
+        ).decode().strip()
+
+    project = "/projects/paged"
+    node = {"id": "history", "path": "/task/history/", "title": "Historic grants"}
+    with tempfile.TemporaryDirectory(prefix="tixology-revocation-pages-") as state:
+        with running(config, state, enabled=True, cold_root=OPERATOR) as port:
+            check(port, "POST", "/v1/deployment/epochs", 201,
+                  {"id": "epoch", "recipient": public(epoch)}, signer=signer)
+            bootstrap = json.loads(check(port, "POST", f"{project}/bootstrap", 201,
+                                         signer=signer, secret=epoch))
+            task_root = next(grant["id"] for grant in bootstrap["grants"] if grant["tree"] == "task")
+            check(port, "POST", f"{project}/grants", 201,
+                  {"id": "reader", "recipient": public(reader), "parent_id": task_root,
+                   "branch": "/task/", "actions": ["read"]}, signer=signer, secret=epoch)
+            check(port, "POST", f"{project}/nodes", 201, node, signer=signer, secret=epoch)
+            check(port, "GET", f"{project}/nodes/history", 200, signer=signer, secret=reader)
+        for database in Path(state).rglob("*.sqlite"):
+            with closing(sqlite3.connect(database)) as db:
+                if not db.execute(
+                    "SELECT name FROM sqlite_schema WHERE name = 'deployment_version'"
+                ).fetchone():
+                    continue
+                db.executescript("""
+                    BEGIN IMMEDIATE;
+                    WITH RECURSIVE numbers(n) AS (
+                        VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 512
+                    )
+                    INSERT INTO deployment_revisions
+                    SELECT version+n, lower(hex(randomblob(32))) FROM deployment_version, numbers;
+                    INSERT INTO deployment_revocations
+                    SELECT printf('%064x', version+10000), 1, version FROM deployment_revisions
+                    WHERE version > (SELECT version FROM deployment_version);
+                    UPDATE deployment_version SET version=version+512;
+                    COMMIT;
+                """)
+                break
+        else:
+            raise AssertionError("deployment database missing")
+        with running(config, state, enabled=True, cold_root=OPERATOR) as port:
+            check(port, "POST", f"/v1/deployment/keys/{public(reader)}/revoke", 200, signer=signer)
+            check(port, "GET", f"{project}/nodes/history", 503, signer=signer, secret=reader)
+            check(port, "GET", f"{project}/nodes/history", 403, signer=signer, secret=reader)
+            check(port, "POST", "/projects/new/bootstrap", 503, signer=signer, secret=epoch)
+            check(port, "POST", "/projects/new/bootstrap", 201, signer=signer, secret=epoch)
 
 
 def check_scoped_imports(port, signer):
@@ -372,6 +425,7 @@ def check_upgrade(config, state, database, signer):
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
             DROP TABLE import_tasks;
+            DROP TABLE deployment_sync;
             DROP TABLE deployment_projection;
             ALTER TABLE grants DROP COLUMN deployment_depth;
             DROP TABLE import_graphs;
@@ -422,7 +476,7 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (7,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (8,)
 
 
 def assert_task_reaped(databases):

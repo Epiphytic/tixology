@@ -5,9 +5,11 @@ mod authority;
 pub use authority::{is_nostr_principal, parse_root_recipient};
 mod deployment;
 pub use deployment::{
-    DEPLOYMENT_MIGRATION, DeploymentSnapshot, DeploymentVersion, applied_deployment_version,
-    authorize_deployment_bootstrap, deployment_snapshot, deployment_snapshot_since,
-    deployment_version, dispatch_deployment, reconcile_deployment, require_legacy_authority,
+    DEPLOYMENT_MIGRATION, DeploymentProgress, DeploymentSnapshot, DeploymentVersion,
+    applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
+    deployment_projection_pending, deployment_snapshot, deployment_snapshot_page,
+    deployment_snapshot_since, deployment_version, dispatch_deployment, reconcile_deployment,
+    require_legacy_authority,
 };
 mod export;
 mod forest;
@@ -40,6 +42,8 @@ pub const MIGRATION_V6: &str = include_str!("../../../migrations/0006_imports.sq
 
 pub const MIGRATION_V7: &str = include_str!("../../../migrations/0007_deployment_projection.sql");
 
+pub const MIGRATION_V8: &str = include_str!("../../../migrations/0008_deployment_sync.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
@@ -48,6 +52,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_V5,
     MIGRATION_V6,
     MIGRATION_V7,
+    MIGRATION_V8,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

@@ -2,9 +2,10 @@ use std::cell::RefCell;
 
 use serde::{Deserialize, Serialize};
 use tixology_domain::{
-    DEPLOYMENT_MIGRATION, Db, DeploymentSnapshot, DeploymentVersion, Failure, WatchFilter,
-    applied_deployment_version, authorize_watch, deployment_snapshot_since, deployment_version,
-    dispatch_deployment, is_nostr_principal, reconcile_deployment, require_legacy_authority,
+    DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot, DeploymentVersion, Failure,
+    WatchFilter, applied_deployment_version, authorize_watch, deployment_projection_pending,
+    deployment_snapshot_page, deployment_version, dispatch_deployment, is_nostr_principal,
+    reconcile_deployment, require_legacy_authority,
 };
 use wasm_bindgen::JsValue;
 use worker::*;
@@ -21,11 +22,13 @@ pub(super) const DEPLOYMENT_OBJECT: &str = "/v1/deployment";
 struct SnapshotRequest {
     project: String,
     version: Option<DeploymentVersion>,
+    pending: Option<DeploymentProgress>,
 }
 
 pub(super) enum AuthoritySnapshot {
     Legacy,
     Current,
+    Pending,
     Updated(DeploymentSnapshot),
 }
 
@@ -34,6 +37,10 @@ impl AuthoritySnapshot {
         match self {
             Self::Updated(snapshot) => reconcile_deployment(db, snapshot, now),
             Self::Current => Ok(()),
+            Self::Pending => Err(Failure {
+                status: 503,
+                body: serde_json::json!({"error": "deployment authority synchronization pending"}),
+            }),
             Self::Legacy => require_legacy_authority(db),
         }
     }
@@ -114,17 +121,19 @@ impl Project {
             let reply = if let Some(request) = &snapshot_request {
                 let now = unix_seconds();
                 let result = (|| {
-                    if let Some(version) = &request.version
+                    if request.pending.is_none()
+                        && let Some(version) = &request.version
                         && deployment_version(&db, &root, now)? == *version
                     {
                         return Ok(None);
                     }
-                    deployment_snapshot_since(
+                    deployment_snapshot_page(
                         &db,
                         &root,
                         &request.project,
                         now,
                         request.version.clone(),
+                        request.pending.clone(),
                     )
                     .map(Some)
                 })();
@@ -169,6 +178,7 @@ impl Project {
             let request = SnapshotRequest {
                 project: project.to_owned(),
                 version,
+                pending: deployment_projection_pending(&Sqlite(sql)).map_err(database_error)?,
             };
             init.with_method(Method::Post)
                 .with_body(Some(JsValue::from_str(&serde_json::to_string(&request)?)));

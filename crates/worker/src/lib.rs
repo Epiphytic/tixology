@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, WatchEvent, WatchFilter,
+    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, WatchEvent, WatchFilter, apply_deployment_page,
     authorize_deployment_bootstrap, dispatch_project, drain_watch_events, is_nostr_principal,
     is_read_only, next_deadline, parse_root_recipient, reap_expired,
 };
@@ -384,7 +384,7 @@ impl DurableObject for Project {
                     authorize_deployment_bootstrap(snapshot, &request)
                 }
                 AuthoritySnapshot::Legacy => parse_root_recipient(&input.body).map(|_| ()),
-                AuthoritySnapshot::Current => {
+                AuthoritySnapshot::Current | AuthoritySnapshot::Pending => {
                     return error_response("project authority unavailable", 503);
                 }
             };
@@ -408,6 +408,9 @@ impl DurableObject for Project {
             return Response::from_json(&self.watch_instance);
         }
         let (snapshot, mut projection_events) = self.persist_authority(snapshot).await?;
+        if matches!(snapshot, AuthoritySnapshot::Pending) {
+            return error_response("deployment authority synchronization pending", 503);
+        }
         if input.method == "GET" && input.route.split('?').next() == Some("/watch") {
             let snapshot = if projection_events.is_empty() {
                 snapshot
@@ -540,10 +543,7 @@ impl DurableObject for Project {
                 let db = Sqlite(&sql);
                 let now = unix_seconds();
                 let reconciled = if let Some(AuthoritySnapshot::Updated(snapshot)) = snapshot {
-                    AuthoritySnapshot::Updated(snapshot)
-                        .reconcile(&db, now)
-                        .map_err(database_error)?;
-                    true
+                    apply_deployment_page(&db, &snapshot, now).map_err(database_error)?
                 } else {
                     false
                 };
@@ -680,9 +680,10 @@ impl Project {
         &self,
         snapshot: AuthoritySnapshot,
     ) -> Result<(AuthoritySnapshot, Vec<WatchEvent>)> {
-        if !matches!(snapshot, AuthoritySnapshot::Updated(_)) {
+        let AuthoritySnapshot::Updated(page) = snapshot else {
             return Ok((snapshot, Vec::new()));
-        }
+        };
+        let complete = page.is_complete();
         // Authority changes and lease releases survive a rejected request.
         let storage = Rc::clone(&self.storage);
         let watch_deadline = self.next_watch_deadline();
@@ -692,16 +693,21 @@ impl Project {
             .transaction(move |_| async move {
                 let sql = storage.sql();
                 let db = Sqlite(&sql);
-                snapshot
-                    .reconcile(&db, unix_seconds())
-                    .map_err(database_error)?;
+                if !apply_deployment_page(&db, &page, unix_seconds()).map_err(database_error)? {
+                    return Ok(());
+                }
                 let deadline = next_deadline(&db).map_err(database_error)?;
                 events.replace(drain_watch_events(&db).map_err(database_error)?);
                 rearm(&storage, deadline, watch_deadline).await?;
                 Ok(())
             })
             .await?;
-        Ok((AuthoritySnapshot::Current, outcome.take()))
+        let status = if complete {
+            AuthoritySnapshot::Current
+        } else {
+            AuthoritySnapshot::Pending
+        };
+        Ok((status, outcome.take()))
     }
 
     async fn subscribe(

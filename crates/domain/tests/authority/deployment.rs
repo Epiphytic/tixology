@@ -1,8 +1,9 @@
 use super::*;
 use tixology_domain::{
-    DEPLOYMENT_MIGRATION, MIGRATION_V7, applied_deployment_version, deployment_snapshot,
-    deployment_snapshot_since, deployment_version, dispatch_deployment, dispatch_project,
-    reconcile_deployment,
+    DEPLOYMENT_MIGRATION, MIGRATION_V7, MIGRATION_V8, applied_deployment_version,
+    apply_deployment_page, deployment_projection_pending, deployment_snapshot,
+    deployment_snapshot_page, deployment_snapshot_since, deployment_version, dispatch_deployment,
+    dispatch_project, reconcile_deployment,
 };
 
 fn deployment_req(principal: &str, route: &str, body: Value, id: u8) -> Request {
@@ -359,7 +360,7 @@ fn revocation_delta_invalidates_locally_issued_grants_and_denies_legacy_fallback
 fn deployment_projection_wall_time() {
     use std::time::Instant;
 
-    for size in [128, 2048] {
+    for (size, revocation_count) in [(128, 128), (2048, 2048), (2048, 100_000)] {
         let mut ledger = Connection::open_in_memory().unwrap();
         ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
         command(
@@ -380,39 +381,73 @@ fn deployment_projection_wall_time() {
             "WITH RECURSIVE counts(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM counts WHERE n < ?1)
              INSERT INTO deployment_revocations (principal, revoked_at, version)
              SELECT printf('%064x', n + 100000), 10, 2 + n FROM counts",
-            [size],
+            [revocation_count],
         ).unwrap();
-        tx.execute("UPDATE deployment_version SET version = ?1", [2 + size])
-            .unwrap();
+        tx.execute(
+            "UPDATE deployment_version SET version = ?1",
+            [2 + revocation_count],
+        )
+        .unwrap();
         tx.execute(
             "INSERT INTO deployment_revisions VALUES (?1, lower(hex(randomblob(32))))",
-            [2 + size],
+            [2 + revocation_count],
         )
         .unwrap();
         tx.commit().unwrap();
         let central_profile = Cell::new((0, 0));
-        let started = Instant::now();
-        let snapshot =
-            deployment_snapshot(&Sql(&ledger, Some(&central_profile)), OP, "red", 10).unwrap();
-        let snapshot_us = started.elapsed().as_micros();
-        let wire_bytes = serde_json::to_vec(&snapshot).unwrap().len();
         let mut project = Host::new();
         project.conn.execute_batch(MIGRATION_V7).unwrap();
+        project.conn.execute_batch(MIGRATION_V8).unwrap();
         let project_profile = Cell::new((0, 0));
-        let tx = project.conn.transaction().unwrap();
-        let started = Instant::now();
-        reconcile_deployment(&Sql(&tx, Some(&project_profile)), &snapshot, 10).unwrap();
-        tx.commit().unwrap();
-        let projection_us = started.elapsed().as_micros();
+        let mut pages = 0;
+        let mut maximum_wire_bytes = 0;
+        let mut maximum_revocations = 0;
+        let mut snapshot_us = 0;
+        let mut projection_us = 0;
+        loop {
+            let cursor = deployment_projection_pending(&Sql(&project.conn, None)).unwrap();
+            let started = Instant::now();
+            let snapshot = deployment_snapshot_page(
+                &Sql(&ledger, Some(&central_profile)),
+                OP,
+                "red",
+                10,
+                None,
+                cursor,
+            )
+            .unwrap();
+            snapshot_us += started.elapsed().as_micros();
+            let serialized = serde_json::to_value(&snapshot).unwrap();
+            maximum_revocations =
+                maximum_revocations.max(serialized["revocations"].as_array().unwrap().len());
+            maximum_wire_bytes =
+                maximum_wire_bytes.max(serde_json::to_vec(&snapshot).unwrap().len());
+            let started = Instant::now();
+            let tx = project.conn.transaction().unwrap();
+            let complete =
+                apply_deployment_page(&Sql(&tx, Some(&project_profile)), &snapshot, 10).unwrap();
+            tx.commit().unwrap();
+            projection_us += started.elapsed().as_micros();
+            pages += 1;
+            if complete {
+                break;
+            }
+        }
+        assert!(maximum_revocations <= 512);
         let started = Instant::now();
         for _ in 0..1000 {
             let current = deployment_version(&Sql(&ledger, None), OP, 10).unwrap();
             let applied = applied_deployment_version(&Sql(&project.conn, None)).unwrap();
             assert_eq!(Some(current), applied);
+            assert!(
+                deployment_projection_pending(&Sql(&project.conn, None))
+                    .unwrap()
+                    .is_none()
+            );
         }
         let cached_ns = started.elapsed().as_nanos() / 1000;
         eprintln!(
-            "{size} grants and {size} revocations: {wire_bytes} wire bytes, snapshot {snapshot_us} µs {:?} SQL statements/VM steps, projection {projection_us} µs {:?} SQL statements/VM steps, ledger + project version check {cached_ns} ns average",
+            "{size} grants and {revocation_count} revocations: {pages} pages, at most {maximum_revocations} revocations and {maximum_wire_bytes} wire bytes per page, total snapshot {snapshot_us} µs {:?} SQL statements/VM steps, projection {projection_us} µs {:?} SQL statements/VM steps, ledger + project version check {cached_ns} ns average",
             central_profile.get(),
             project_profile.get()
         );
