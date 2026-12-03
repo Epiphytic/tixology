@@ -36,7 +36,7 @@ def profile_tasks(call, count):
     return measurements
 
 
-def measure(host, count, task_workload, export_workload):
+def measure(host, count, task_workload, export_workload, memory_workload):
     manifest = ROOT / "crates/identity/Cargo.toml"
     signer = manifest.parent / "target/release/tixology-sign"
     env = {**os.environ, "TIXOLOGY_SECRET_KEY": SECRET}
@@ -81,6 +81,18 @@ def measure(host, count, task_workload, export_workload):
                         if i:
                             times.append(took)
                     measurements[f"export {fmt} ({count + 1} nodes, {len(document)} bytes)"] = times
+            if memory_workload:
+                for i in range(count + 1):
+                    call("POST", "/history", {"id": f"adr{i}", "path": f"/history/adr{i}/",
+                         "kind": "adr", "title": f"Decision {i}", "commit": "a" * 40,
+                         "affected": ["n0"]}, 201)
+                for label, path, body in [
+                    ("search", "/search", {"query": "n0", "limit": 1}),
+                    ("timeline", "/history/query", {"affected": "n0", "limit": 1}),
+                    ("history cap", "/exports/jsonld", {"mode": "subtree", "id": "n0", "history_limit": 1}),
+                ]:
+                    call("POST", path, body, 200)
+                    measurements[label] = [call("POST", path, body, 200)[0] for _ in range(count)]
             if task_workload:
                 measurements.update(profile_tasks(call, count))
         finally:
@@ -95,6 +107,7 @@ if __name__ == "__main__":
     parser.add_argument("--samples", type=int, default=100)
     parser.add_argument("--tasks", action="store_true", help="also measure draining a queue with claims, heartbeats and completions")
     parser.add_argument("--exports", action="store_true", help="measure all three encodings over the fixture forest")
+    parser.add_argument("--memory", action="store_true", help="measure search, timeline and capped context")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
@@ -102,4 +115,4 @@ if __name__ == "__main__":
     subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "crates/identity/Cargo.toml"], check=True)
     # Native must use the release profile for a meaningful comparison.
     for host in (native, worker):
-        measure(host, args.samples, args.tasks, args.exports)
+        measure(host, args.samples, args.tasks, args.exports, args.memory)

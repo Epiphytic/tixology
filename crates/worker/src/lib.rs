@@ -352,7 +352,7 @@ impl Project {
                 .ok_or_else(|| Error::from("Unsupported project schema version"))?;
             if !pending.is_empty() {
                 for migration in pending {
-                    sql.exec(*migration, None)?;
+                    sql.exec(migration, None)?;
                 }
                 sql.exec("DELETE FROM tixology_schema", None)?;
                 sql.exec(

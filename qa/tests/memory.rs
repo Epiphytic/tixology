@@ -41,6 +41,28 @@ fn search_respects_scopes_and_history_is_explicit() {
             .iter()
             .any(|n| n["id"] == "approval")
     );
+    let timeline = p.check(
+        2,
+        "POST",
+        "/history/query",
+        Some(json!({"affected":"ref","limit":1})),
+        200,
+    );
+    assert_eq!(timeline["entries"][0]["id"], "approval");
+    let capped = p.check(
+        2,
+        "POST",
+        "/exports/jsonld",
+        Some(json!({"mode":"subtree","id":"ref","history_limit":1})),
+        200,
+    );
+    assert!(
+        capped["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["id"] == "approval")
+    );
     let decision = p.check(2, "GET", "/history/approval", None, 200);
     assert_eq!(decision["commit"], commit);
     assert_eq!(decision["kind"], "approval");

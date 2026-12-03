@@ -26,3 +26,9 @@ Your grant must allow append on the new path and read on each affected node and 
 Use `POST /history/query` with `{"affected":"retry-spec","limit":20}` to list entries for a readable node. Results run newest first by `recorded_at` and then descending ID. The response contains `entries` and `next_cursor`. Pass the returned cursor as `cursor` in the next request with the same `affected` ID. A null cursor marks the last page. The page limit defaults to 20 and accepts 1 through 100. Read grants apply before pagination.
 
 Forest reads and exports use the stored node document. It carries the kind, commit, timestamp, optional summary, string aliases, and the submitted document under `content`. Affected-node links are stored as typed `records` edges, subject to read grants at both endpoints. Existing generic history nodes and their edges remain accessible through forest routes.
+
+## Searching project memory
+
+Send `POST /search` with `{"query":"retry budget","limit":10}`. Each word is a prefix. The default searches readable specifications. Set `include_history` to true to include readable history. Hits contain the node ID, path, tree, title, version and score. A matching title contributes four points, a summary two, and aliases one. Equal scores sort by canonical path. Tasks stay outside the index. An operator can rebuild the index with `POST /search/rebuild` and an empty body.
+
+Add `"history_limit":3` to an export selection to include the three newest readable records attached to the selected structural nodes. Each record counts once even when it references several selected nodes. Explicitly requested history roots remain accessible at a limit of zero.

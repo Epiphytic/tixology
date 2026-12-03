@@ -5,8 +5,8 @@ mod authority;
 pub use authority::parse_root_recipient;
 mod export;
 mod forest;
-mod search;
 mod history;
+mod search;
 mod tasks;
 
 pub use tasks::{next_deadline, reap_expired};

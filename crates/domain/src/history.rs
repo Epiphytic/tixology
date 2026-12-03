@@ -246,15 +246,18 @@ impl Operation<'_> {
         if !(1..=MAX_LIMIT).contains(&limit) {
             return Err(Failure::bad_request("limit must be between 1 and 100"));
         }
-        let cursor = match input.cursor {
-            Some(cursor) => {
-                validate_id(&cursor.id)?;
-                cursor
+        let mut args = vec![json!(input.affected)];
+        let cursor_clause = if let Some(cursor) = input.cursor {
+            validate_id(&cursor.id)?;
+            // Both hosts serialize cursor values through JSON. Reject integers
+            // outside the range that the Workers JavaScript binding preserves.
+            if cursor.recorded_at.unsigned_abs() > (1_u64 << 53) - 1 {
+                return Err(Failure::bad_request("timestamp outside supported range"));
             }
-            None => Cursor {
-                recorded_at: i64::MAX,
-                id: "\u{7f}".into(),
-            },
+            args.extend([json!(cursor.recorded_at), json!(cursor.id)]);
+            "AND (e.history_recorded_at, e.from_id) < (?, ?)"
+        } else {
+            ""
         };
         let branches = self.read_branches()?;
         if !self.can_read_related(&input.affected, &branches)? {
@@ -268,6 +271,7 @@ impl Operation<'_> {
             return Ok(json!({"entries": [], "next_cursor": null}));
         }
 
+        args.extend([json!(json!(history_branches).to_string()), json!(limit + 1)]);
         let mut rows: Vec<HistoryRow> = self.query(
             &format!(
                 "SELECT {HISTORY_COLUMNS}
@@ -276,15 +280,12 @@ impl Operation<'_> {
                  CROSS JOIN nodes n ON n.id = h.id
                  LEFT JOIN task_attributions a ON a.node_id = h.id AND a.node_version = 1
                  WHERE e.to_id = ?1 AND e.kind = 'records' AND e.history_recorded_at IS NOT NULL
-                   AND (e.history_recorded_at, e.from_id) < (?2, ?3)
-                   AND EXISTS (SELECT 1 FROM json_each(?4) grant_scope
+                   {cursor_clause}
+                   AND EXISTS (SELECT 1 FROM json_each(?) grant_scope
                                WHERE substr(n.path, 1, length(grant_scope.value)) = grant_scope.value)
-                 ORDER BY e.history_recorded_at DESC, e.from_id DESC LIMIT ?5"
+                 ORDER BY e.history_recorded_at DESC, e.from_id DESC LIMIT ?"
             ),
-            &[
-                json!(input.affected), json!(cursor.recorded_at), json!(cursor.id),
-                json!(json!(history_branches).to_string()), json!(limit + 1),
-            ],
+            &args,
         )?
         .into_iter()
         .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))

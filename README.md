@@ -14,6 +14,8 @@ Run `tixology export yaml selection.json` to export context for an agent. Use `j
 
 Use `{"mode":"forest"}` for all readable nodes or `{"mode":"subtree","id":"parser"}` for one canonical branch. Boundary markers identify readable neighbors that fell outside the neighborhood. Retrieve one with `tixology read ID`. The [ontology vocabulary](crates/ontology/README.md) describes the fields and relation types.
 
+The [project memory guide](docs/history.md) covers scoped search, history limits, and recording decisions against a commit.
+
 ## Verification
 
 Run `make check` to execute Rust tests, lint the native and Wasm targets, exercise restart and rollback, and run the same signed HTTP fixture against the native server and local workerd. Install Rust and Clippy, the wasm32-unknown-unknown target, SQLite with FTS5, Python 3, Node.js with npx, curl, and worker-build 0.9.0. The [conformance guide](qa/README.md) includes individual commands and the footprint baseline.

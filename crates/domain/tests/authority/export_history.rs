@@ -2,9 +2,6 @@ use super::*;
 
 fn fixture() -> Host {
     let mut host = Host::new();
-    host.conn
-        .execute_batch(include_str!("../../../../migrations/0004_history.sql"))
-        .unwrap();
     host.bootstrap();
     for (id, parent, scope) in [
         ("task", "root-task", "/task/"),
