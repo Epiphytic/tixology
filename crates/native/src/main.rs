@@ -101,6 +101,12 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         StatusCode::UNAUTHORIZED,
         Json(serde_json::json!({"error": "unauthorized"})),
     );
+    if ["authorization", "dpop"]
+        .iter()
+        .any(|name| parts.headers.get_all(*name).iter().nth(1).is_some())
+    {
+        return unauthorized.into_response();
+    }
     let Some(header) = parts
         .headers
         .get("authorization")
