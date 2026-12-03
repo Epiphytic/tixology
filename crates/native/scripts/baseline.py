@@ -30,7 +30,7 @@ def summarize(name, timings):
     print(f"{name}: p50 {statistics.median(ordered):.3f} ms, p95 {p95:.3f} ms")
 
 
-def measure(binary, samples):
+def measure(binary, samples, profile_output):
     print(f"release size: {binary.stat().st_size} bytes")
     with tempfile.TemporaryDirectory(prefix="tixology-baseline-") as directory:
         start = time.perf_counter()
@@ -58,11 +58,21 @@ def measure(binary, samples):
                     print(f"first POST including migration: {request(client, 'POST', path, 201, first):.3f} ms")
                     request(client, "GET", f"{path}/warmup", 200, first)
 
+                    sampler = None
+                    if profile_output:
+                        sampler = subprocess.Popen(
+                            ["sample", str(server.pid), "2", "1", "-file", str(profile_output)]
+                        )
                     writes, reads = [], []
                     for index in range(samples):
                         node = {"id": f"n{index}", "path": f"/task/n{index}/", "title": "Café parser"}
                         writes.append(request(client, "POST", path, 201, node))
                         reads.append(request(client, "GET", f"{path}/n{index}", 200, node))
+                    if sampler is not None:
+                        if sampler.poll() is None:
+                            sampler.wait(timeout=10)
+                        if sampler.returncode or not profile_output.stat().st_size:
+                            raise RuntimeError("sampling profile failed")
                     summarize(f"POST ({samples} requests)", writes)
                     summarize(f"GET ({samples} requests)", reads)
                 finally:
@@ -80,10 +90,11 @@ def main():
         default=Path(__file__).resolve().parents[1] / "target/release/tixology-native",
     )
     parser.add_argument("--samples", type=int, default=100)
+    parser.add_argument("--profile-output", type=Path, help="write a two-second macOS sample report")
     arguments = parser.parse_args()
     if arguments.samples < 1:
         parser.error("--samples must be positive")
-    measure(arguments.binary.resolve(), arguments.samples)
+    measure(arguments.binary.resolve(), arguments.samples, arguments.profile_output)
 
 
 if __name__ == "__main__":

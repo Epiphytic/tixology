@@ -46,3 +46,11 @@ On macOS 26.6 arm64 (Apple M5 Max, Rust 1.96.1, bundled SQLite 3.53.2), two runs
 | First POST including migration | 5.276 ms | 2.471 ms |
 | Warm POST, p50 / p95 | 0.317 / 0.408 ms | 0.320 / 0.411 ms |
 | Warm GET, p50 / p95 | 0.147 / 0.186 ms | 0.147 / 0.187 ms |
+
+For a sampling profile on macOS, run the following after the release build.
+
+```sh
+python3 crates/native/scripts/baseline.py --profile-output /tmp/tixology.sample.txt --samples 10000
+```
+
+With the reverse-edge index included, 10,000 write/read pairs measured POST p50/p95 of 0.347/0.438 ms and GET p50/p95 of 0.146/0.184 ms on the same machine. The stripped binary was 3,021,808 bytes, with 2,320 KiB idle RSS. In the two-second profile, the most frequent leaf frames were event-loop and condition-variable waits. File operations included 311 samples in fsync and 218 in open. These are wall-clock stack samples across threads under a single-client workload.
