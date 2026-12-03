@@ -163,15 +163,19 @@ tx:cloudDeployAndKeystore a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/commit/7a3af9b65c6b090a2c277e9cb63580dd22fb2b94>,
         <https://github.com/Epiphytic/tixology/commit/653de593cf32433e0511d7e77ce19ea8a78db266> .
 
-tx:deploymentEpochAuthority a tx:Change ;
-    rdfs:label "Add deployment authority with cold roots and working epochs" ;
-    rdfs:comment "Adds deployment-wide working epochs, attenuated grants and principal revocation to native SQLite and workerd. Adds named Cloudflare site setup and cold-root recovery through the CLI and Terraform. Updates the repository specification and history and links the dual-host and local setup checks." ;
+tx:deploymentEpochAuthority a tx:PullRequest ;
+    rdfs:label "Provision deployment cold roots and revocable working epochs" ;
+    rdfs:comment "Adds deployment-wide working epochs, attenuated grants and principal revocation to native SQLite and workerd. Adds named Cloudflare site setup and cold-root recovery through the CLI and Terraform. Updates the repository specification and history and links the dual-host and local setup checks. The base branch is delivered by pull request 12." ;
+    tx:number 13 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/13> ;
+    tx:state "open" ;
     tx:workItem "tixology-f49" ;
     tx:follows tx:cloudDeployAndKeystore ;
     tx:affects tx:specification, tx:runtime, tx:migrations, tx:authority, tx:delegation, tx:deploymentAuthority, tx:deploymentRecovery, tx:leaseRecovery, tx:watchRecovery, tx:release, tx:cli, tx:signingProfiles, tx:operations, tx:cloudflareSites, tx:siteSetup, tx:verification, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/b5f08ce28a6bf9339178b84128fd07a7867fab82>,
         <https://github.com/Epiphytic/tixology/commit/b7c666ef5c506d5f146e96e39633844beb5b4c1c>,
         <https://github.com/Epiphytic/tixology/commit/2264e1efc166a929dc9317b16c9427135168a2a9>,
+        <https://github.com/Epiphytic/tixology/commit/6675e0dc61ed5e89261204a0f087107bec85b067>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
