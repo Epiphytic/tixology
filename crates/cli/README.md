@@ -56,9 +56,9 @@ tixology watch --branch /task/review/ --status completed
 tixology status review
 ```
 
-A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. It accepts exactly one scope, `--task` or `--branch`. Use `--status open`, `claimed`, or `completed` to filter events. A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin, using a certificate-verified WebSocket for HTTPS origins.
+A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. It accepts exactly one scope, `--task` or `--branch`. Use `--status open`, `claimed`, or `completed` to filter events. A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin without using HTTP proxy settings. HTTPS origins use certificate-verified WebSockets.
 
-Watches start with future changes and do not replay missed events. After a disconnect, open a new watch and use `tixology status ID` in a separate invocation to refresh the current state of each task of interest.
+Watches start with future changes and do not replay missed events. TCP keepalive probes an idle connection after 30 seconds without sending WebSocket messages. Transport failures and close code 1001 (going away) exit with status 1. After a disconnect, open a new watch and use `tixology status ID` in a separate invocation to refresh the current state of each task of interest.
 
 ## Release footprint
 

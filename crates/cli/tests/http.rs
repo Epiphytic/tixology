@@ -496,11 +496,13 @@ fn export_streams_large_results_to_stdout() {
     assert_eq!(output.stdout.len(), body.len() + 1);
 }
 
-#[test]
-fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
+fn watch_until_close(
+    close_code: Option<tungstenite::protocol::frame::coding::CloseCode>,
+) -> Output {
     use tungstenite::{
         Message, accept_hdr,
         handshake::server::{Request, Response},
+        protocol::CloseFrame,
     };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -566,7 +568,12 @@ fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
                 .unwrap();
             wait.recv_timeout(Duration::from_secs(3))
                 .expect("CLI did not flush its event while connected");
-            socket.close(None).unwrap();
+            socket
+                .close(close_code.map(|code| CloseFrame {
+                    code,
+                    reason: "".into(),
+                }))
+                .unwrap();
             socket.flush().unwrap();
         });
         let mut line = String::new();
@@ -579,12 +586,24 @@ fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
         seen.send(()).unwrap();
         worker.join().unwrap();
     });
-    let output = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
+    let output = watch_until_close(None);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn watch_reports_going_away_as_an_interrupted_stream() {
+    let output = watch_until_close(Some(tungstenite::protocol::frame::coding::CloseCode::Away));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("watch closed with code 1001"));
 }
 
 #[test]
