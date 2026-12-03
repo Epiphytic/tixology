@@ -396,6 +396,22 @@ tx:nativeCompletionProvenance a tx:Decision ;
     tx:affects tx:beadsImports, tx:importConflicts, tx:migrations, tx:tasks ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/4617636ef467c8070143bd43d7b992a48ff9e65d> .
 
+tx:independentCompletionTimes a tx:Decision ;
+    rdfs:label "Retain separate Beads and native completion timestamps" ;
+    rdfs:comment "Review found that requiring identical native and source completion times blocked ordinary Beads closure sync. Allow an accepted closed source revision to update imported fields and preserve its own closed_at while leaving the native scheduler completion intact. An applied source reopening conflicts." ;
+    tx:recordedIn tx:scopedImportsImplementation ;
+    tx:supersedes tx:nativeCompletionProvenance ;
+    tx:affects tx:beadsImports, tx:importConflicts, tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/f112cab19a877ab01ec6f96ccd2c016463981f84>,
+        <https://github.com/Epiphytic/tixology/blob/2249af7fec0e37d86efbc24bfafa23add1996a10/qa/tests/imports.rs> .
+
+tx:importTurtleMediaType a tx:Decision ;
+    rdfs:label "Serve imported Turtle graphs with one media type" ;
+    rdfs:comment "Use text/turtle for imported graph exports on both hosts, consistent with regular Turtle export. Assert the exact response media type in the shared signed graph round-trip test." ;
+    tx:recordedIn tx:scopedImportsImplementation ;
+    tx:affects tx:rdfImports, tx:context, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/2249af7fec0e37d86efbc24bfafa23add1996a10> .
+
 tx:boundedRdfMatching a tx:Decision ;
     rdfs:label "Match adjacent blank nodes within a fixed comparison budget" ;
     rdfs:comment "Use already-mapped neighbors to narrow possible blank-node matches before backtracking. Exercise an RDF collection with a long blank-node chain on local workerd while retaining a fixed search limit." ;
