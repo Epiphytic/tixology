@@ -32,3 +32,13 @@ On macOS 26.6 arm64, the phase 2 authenticated fixture over 100 pairs measured t
 | Local workerd release | 2.328 / 2.763 ms | 2.061 / 2.857 ms |
 
 For the task loop, use `python3 qa/profile.py --samples 100 --tasks`. This seeds 101 tasks with distinct ordered paths, verifies the claim order, renews and completes each lease, and reports each operation separately. The first claim, renewal, and completion serve as warm-up.
+
+On the phase 3 release build (macOS 26.6 arm64), draining the ordered 101-task fixture produced the following measurements over 100 timed requests per operation:
+
+| Operation | Native p50 / p95 | Local workerd p50 / p95 |
+| --- | --- | --- |
+| Claim next | 0.956 / 1.116 ms | 2.302 / 2.900 ms |
+| Heartbeat | 0.759 / 0.923 ms | 1.998 / 2.497 ms |
+| Complete | 0.764 / 0.925 ms | 2.096 / 2.925 ms |
+
+The domain test `claim_next_queue_uses_the_granted_path_range` also counts SQLite VM instructions to detect queue scans across unrelated branches. It exercises separate read and claim grants.
