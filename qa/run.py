@@ -11,11 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def native(state):
+def native(state, release=False):
     manifest = ROOT / "crates/native/Cargo.toml"
-    subprocess.run(["cargo", "build", "--locked", "--manifest-path", manifest], check=True)
+    profile_args = ["--release"] if release else []
+    profile_dir = "release" if release else "debug"
+    subprocess.run(["cargo", "build", "--locked", *profile_args, "--manifest-path", manifest], check=True)
     server = subprocess.Popen(
-        [manifest.parent / "target/debug/tixology-native", "--port", "0", "--db-dir", state],
+        [manifest.parent / "target" / profile_dir / "tixology-native", "--port", "0", "--db-dir", state],
         stdout=subprocess.PIPE, text=True,
         env={**os.environ, "TIXOLOGY_OPERATOR": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"},
     )

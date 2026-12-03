@@ -21,3 +21,5 @@ npx --yes wrangler@4.170.0 deploy --dry-run --outdir build/release
 ```
 
 With the reverse-edge index included, Wrangler reported 437.99 KiB raw and 163.91 KiB gzipped. The test-only storage probe is excluded from this measurement.
+
+Run `python3 qa/profile.py --samples 100` to time authenticated node creation and retrieval. Each host uses a fresh project, a release build, one warm-up pair, and a reused loopback HTTP connection. The timer starts after signing and stops after reading the response bytes. It includes signature verification, grant checks, and storage. Worker measurements also include Wrangler's local proxy.
