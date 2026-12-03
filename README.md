@@ -4,6 +4,19 @@ Tixology is a Rust task and specification graph for agents. It stores each proje
 
 The [CLI reference](crates/cli/README.md) explains how to store named Nostr identities in the OS keystore and lists agent commands, and the [task loop](docs/task-loop.md) walks through a parent-to-child handoff. The [native server guide](crates/native/README.md) covers local startup. The [authority guide](docs/authority.md) covers deployment-wide cold roots, working epochs, branch delegation, and key revocation.
 
+## Install and initialize the CLI
+
+With GitHub CLI authenticated to an account that can read this repository, download the installer from `main` and run it after the download succeeds. The installer selects the release binary for your operating system and architecture, checks its GitHub build attestation, and installs `tix` and the compatible `tixology` name in `~/.local/bin`.
+
+```sh
+gh api --hostname github.com 'repos/Epiphytic/tixology/contents/setup.sh?ref=main' \
+  -H 'Accept: application/vnd.github.raw+json' > setup.sh && bash setup.sh
+export PATH="$HOME/.local/bin:$PATH"
+tix init
+```
+
+Release binaries target Linux and macOS on x86-64 and ARM64. Installing from a checkout also provides both commands with `cargo install --locked --path crates/cli`. For Cloudflare provisioning from a checkout, use `tix init deploy dev` or `tix init deploy prod`. See the [CLI reference](crates/cli/README.md) for local configuration and the [operations guide](docs/operations.md) for deployment.
+
 ## Context exports
 
 Run `tixology export yaml selection.json` to export context for an agent. Use `jsonld` or `turtle` for linked-data tools. For example, this selection includes one hop from a project specification and two from an agent role:
