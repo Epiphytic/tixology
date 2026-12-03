@@ -2,8 +2,8 @@
 set -euo pipefail
 export LC_ALL=C
 
-if [[ $# != 2 || ! $1 =~ ^[a-z][a-z0-9-]{0,25}$ || $1 == *- || ( $2 != plan && $2 != apply && $2 != deploy ) ]]; then
-    printf 'Usage: %s SITE plan|apply|deploy\n' "$0" >&2
+if [[ $# != 2 || ! $1 =~ ^[a-z][a-z0-9-]{0,25}$ || $1 == *- || ( $2 != plan && $2 != apply && $2 != deploy && $2 != setup ) ]]; then
+    printf 'Usage: %s SITE plan|apply|deploy|setup\n' "$0" >&2
     exit 2
 fi
 
@@ -99,13 +99,30 @@ fi
 mkdir -p -- "$state/data"
 chmod 700 "$state" "$state/data"
 
-unset CLOUDFLARE_API_TOKEN TF_CLI_ARGS TF_CLI_ARGS_init TF_CLI_ARGS_plan TF_CLI_ARGS_apply TF_LOG TF_LOG_CORE TF_LOG_PROVIDER TF_LOG_PATH
+unset CLOUDFLARE_API_TOKEN TF_CLI_ARGS TF_CLI_ARGS_init TF_CLI_ARGS_plan TF_CLI_ARGS_apply TF_CLI_ARGS_output TF_LOG TF_LOG_CORE TF_LOG_PROVIDER TF_LOG_PATH
 export TF_WORKSPACE=default
 export TF_DATA_DIR="$state/data"
+cold_root="$(setting "${prefix}_COLD_ROOT")"
+scratch="$(mktemp -d "$state/run.XXXXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+verify_state_cold_root() {
+    if [[ "$operation" != setup || ! -s "$state/terraform.tfstate" ]]; then
+        return
+    fi
+    local state_cold_root
+    if ! state_cold_root="$(TF_DATA_DIR="$scratch/state-read" terraform "-chdir=$scratch" output "-state=$state/terraform.tfstate" -no-color -raw cold_root 2>/dev/null)"; then
+        printf 'Setup could not verify the cold root in existing Terraform state. Review the deployment with deploy.sh SITE plan before applying configuration explicitly.\n' >&2
+        exit 2
+    fi
+    if [[ "$state_cold_root" != "$cold_root" ]]; then
+        printf 'Setup cannot replace the existing Terraform cold root. Restore the original configuration or deploy the replacement explicitly.\n' >&2
+        exit 2
+    fi
+}
+verify_state_cold_root
 worker_dir="$root/crates/worker"
 mkdir -p "$worker_dir/build"
 bundle="$(mktemp -d "$worker_dir/build/deploy.XXXXXXXX")"
-scratch="$(mktemp -d "$state/run.XXXXXXXX")"
 trap 'rm -rf -- "$bundle" "$scratch"' EXIT
 export TF_VAR_bundle_directory="$bundle"
 
@@ -116,13 +133,14 @@ export TF_VAR_account_id="$(setting CLOUDFLARE_ACCOUNT_ID)"
 export TF_VAR_hostname="$hostname"
 export TF_VAR_zone_id="$(setting "${prefix}_ZONE_ID")"
 export TF_VAR_worker_name="$worker_name"
-export TF_VAR_cold_root="$(setting "${prefix}_COLD_ROOT")"
+export TF_VAR_cold_root="$cold_root"
 export TF_VAR_jwt_config="$(setting "${prefix}_JWT_CONFIG")"
 cd "$directory"
 terraform init -input=false -reconfigure "-backend-config=path=$state/terraform.tfstate"
-if [[ "$operation" == deploy ]]; then
+if [[ "$operation" == deploy || "$operation" == setup ]]; then
     plan="$scratch/site.tfplan"
     terraform plan -input=false -lock-timeout=30s "-out=$plan"
+    verify_state_cold_root
     printf 'Apply this plan for %s? Type yes to confirm. ' "$site" >&2
     if ! IFS= read -r approval || [[ "$approval" != yes ]]; then
         printf '\nDeployment cancelled.\n' >&2

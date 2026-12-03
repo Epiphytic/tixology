@@ -42,6 +42,13 @@ class DeployTests(unittest.TestCase):
         recorder = """#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
+if Path(sys.argv[0]).name == "terraform" and sys.argv[2:3] == ["output"]:
+    state = next(arg.removeprefix("-state=") for arg in sys.argv if arg.startswith("-state="))
+    try:
+        print(json.loads(Path(state).read_text())["outputs"]["cold_root"]["value"])
+    except KeyError:
+        sys.exit(1)
+    sys.exit(0)
 with open(os.environ["CALL_LOG"], "a") as log:
     json.dump({
         "command": Path(sys.argv[0]).name,
@@ -215,6 +222,29 @@ with open(os.environ["CALL_LOG"], "a") as log:
         result = self.run_deploy("dev", "deploy", input="no\n")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual([call["args"][0] for call in self.calls()[-2:]], ["init", "plan"])
+
+    def test_setup_preserves_existing_terraform_cold_root(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"outputs": {"cold_root": {"value": "previous-root"}}}))
+        result = self.run_deploy("dev", "setup")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("existing Terraform cold root", result.stderr)
+        self.assertFalse(self.log.exists())
+
+        state.write_text(json.dumps({"outputs": {"cold_root": {"value": self.operator}}}))
+        result = self.run_deploy("dev", "setup", input="yes\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call["args"][0] for call in self.calls()[-2:]], ["plan", "apply"])
+
+    def test_setup_requires_explicit_review_when_existing_state_has_no_cold_root(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        state.write_text('{"outputs":{}}')
+        result = self.run_deploy("dev", "setup")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("could not verify the cold root", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_apply_keeps_terraform_confirmation(self):
         result = self.run_deploy("prod", "apply")

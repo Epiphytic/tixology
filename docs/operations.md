@@ -69,6 +69,8 @@ tixology --site dev authority revoke OLD_PUBLIC_KEY
 
 For direct Terraform maintenance, the wrapper also accepts `./deploy/cloudflare/deploy.sh SITE plan` and `./deploy/cloudflare/deploy.sh SITE apply`. It reads literal assignments and comments from `.env`. Set `STATE_DIR` to an absolute directory outside the repository or use the default `$HOME/.local/state/tixology/cloudflare`. Keep the same state directory across clones or worktrees and maintain a secure backup. Terraform protects each Worker against deletion or replacement, including changes to its account or name.
 
+If a site already has Terraform state from an operator-key deployment, setup requires an explicit first deployment with the new cold-root configuration. Review that plan, apply it with `./deploy/cloudflare/deploy.sh SITE deploy`, and rerun setup to authorize the initial epoch.
+
 ### Replace a lost or compromised cold root
 
 Generate a fresh cold profile and save its public key. For example, the default OS credential store can hold a replacement called `dev-recovery-cold`.

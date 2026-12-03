@@ -147,6 +147,13 @@ impl SiteConfig {
         }
         let _lock = lock(&self.path)?;
         let updated = Self::load(&self.site.0)?;
+        distinct_setting(
+            &updated.config,
+            &updated.site,
+            "EPOCH_PROFILE",
+            &["COLD_PROFILE", "EPOCH_PROFILE"],
+            profile,
+        )?;
         let credentials = updated.credentials(true)?;
         let cold_root = credentials.public_key().map_err(input_error)?;
         let mut status = read_status(&updated.origin)?;
@@ -160,6 +167,13 @@ impl SiteConfig {
                 .filter(|_| updated.profile(false) == profile),
         )?;
         check_recovery_recipient(&updated.config, &updated.site, &cold_root, &recipient)?;
+        distinct_setting(
+            &updated.config,
+            &updated.site,
+            "EPOCH_PUBLIC_KEY",
+            &["COLD_ROOT", "EPOCH_PUBLIC_KEY"],
+            &recipient,
+        )?;
         if recipient == cold_root {
             return Err(input_error(
                 "choose a working key distinct from this site's cold key",
@@ -184,7 +198,7 @@ impl SiteConfig {
         let mut config = updated.config;
         config.set(&updated.site.setting("EPOCH_PROFILE"), profile)?;
         config.set(&updated.site.setting("EPOCH_PUBLIC_KEY"), &recipient)?;
-        config.set(&updated.site.setting("EPOCH_COLD_ROOT"), &cold_root)?;
+        config.set(&updated.site.setting("AUTHORIZING_ROOT"), &cold_root)?;
         config.save(&updated.path)?;
         println!(
             "Site {} now uses working profile {profile}.",
@@ -314,6 +328,37 @@ fn dns_label(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn resolve_cold_root<'a>(
+    configured: Option<&'a str>,
+    deployed: Option<&'a str>,
+) -> Result<Option<&'a str>> {
+    match (configured, deployed) {
+        (Some(configured), Some(deployed)) if configured != deployed => Err(input_error(
+            "the live site's cold root differs from .env. Use the existing signing key or explicitly deploy cold-root replacement",
+        )),
+        (configured, deployed) => Ok(configured.or(deployed)),
+    }
+}
+
+fn distinct_setting(
+    config: &Config,
+    site: &Site,
+    field: &str,
+    related_fields: &[&str],
+    value: &str,
+) -> Result<()> {
+    if related_fields
+        .iter()
+        .any(|suffix| config.used_elsewhere(&site.setting(field), &format!("_{suffix}"), value))
+    {
+        return Err(input_error(format!(
+            "choose a distinct signing identity for {}",
+            site.setting(field)
+        )));
+    }
+    Ok(())
 }
 
 fn ensure_profile(
@@ -455,9 +500,40 @@ pub(crate) fn run(args: SetupArgs, site: Option<String>) -> Result<()> {
     if cold_name == epoch_name {
         return Err(input_error("cold and working profiles must differ"));
     }
+    for (field, name) in [
+        ("COLD_PROFILE", cold_name.as_str()),
+        ("EPOCH_PROFILE", epoch_name.as_str()),
+    ] {
+        distinct_setting(
+            &config,
+            &site,
+            field,
+            &["COLD_PROFILE", "EPOCH_PROFILE"],
+            name,
+        )?;
+    }
     if keychain.is_some() && !cfg!(target_os = "macos") {
         return Err(input_error("--cold-keychain requires macOS"));
     }
+    let origin = format!("https://{hostname}");
+    let live = read_status(&origin).ok().filter(|response| {
+        response["cold_root"]
+            .as_str()
+            .is_some_and(|key| crate::nostr_public_key(key).is_ok())
+    });
+    let expected_cold = resolve_cold_root(
+        config.get(&cold_setting),
+        live.as_ref()
+            .and_then(|status| status["cold_root"].as_str()),
+    )?
+    .map(str::to_owned);
+    let existing_cold = if let Some(expected) = expected_cold.as_deref() {
+        Some(get_profile(&cold_name, keychain.as_deref(), Some(expected)).map_err(|error|
+            (error.0, format!("cold profile {cold_name}: {}. Restore the original signing profile and keychain before rerunning setup", error.1).into())
+        )?)
+    } else {
+        None
+    };
     if config.get(&cold_profile_setting).is_none() {
         config.set(&cold_profile_setting, &cold_name)?;
     }
@@ -467,25 +543,59 @@ pub(crate) fn run(args: SetupArgs, site: Option<String>) -> Result<()> {
     // Persist the selected stores before creating either key so a partial setup
     // always resumes with the same profiles, including a separate cold keychain.
     config.save(&path)?;
-    let cold = get_profile(&cold_name, keychain.as_deref(), config.get(&cold_setting))?;
+    let cold = match existing_cold {
+        Some(cold) => cold,
+        None => get_profile(&cold_name, keychain.as_deref(), None)?,
+    };
     check_epoch_binding(&config, &site, &cold)?;
+    distinct_setting(
+        &config,
+        &site,
+        "COLD_ROOT",
+        &["COLD_ROOT", "EPOCH_PUBLIC_KEY"],
+        &cold,
+    )?;
     if config.get(&cold_setting).is_none() {
         config.set(&cold_setting, &cold)?;
         config.save(&path)?;
     }
-    let epoch = get_profile(&epoch_name, None, config.get(&epoch_setting))?;
+    let live_epoch = live
+        .as_ref()
+        .and_then(|status| status["epoch"]["recipient"].as_str());
+    let expected_epoch = config.get(&epoch_setting).or(live_epoch);
+    if expected_epoch.is_none()
+        && live
+            .as_ref()
+            .is_some_and(|status| status["epoch_initialized"] == true)
+    {
+        return Err(input_error(
+            "this deployment already issued an epoch. Select a fresh working key with authority epoch --working-profile",
+        ));
+    }
+    let epoch = get_profile(&epoch_name, None, expected_epoch).map_err(|error| {
+        if live_epoch.is_some() && config.get(&epoch_setting).is_none() {
+            return (error.0, format!("{}; restore the working profile or authorize a fresh key with authority epoch --working-profile", error.1).into());
+        }
+        error
+    })?;
     if cold == epoch {
         return Err(input_error("cold and working signing keys must differ"));
     }
+    distinct_setting(
+        &config,
+        &site,
+        "EPOCH_PUBLIC_KEY",
+        &["COLD_ROOT", "EPOCH_PUBLIC_KEY"],
+        &epoch,
+    )?;
     if config.get(&epoch_setting).is_none() {
         config.set(&epoch_setting, &epoch)?;
     }
-    if config.get(&site.setting("EPOCH_COLD_ROOT")).is_none() {
-        config.set(&site.setting("EPOCH_COLD_ROOT"), &cold)?;
+    if config.get(&site.setting("AUTHORIZING_ROOT")).is_none() {
+        config.set(&site.setting("AUTHORIZING_ROOT"), &cold)?;
     }
     config.save(&path)?;
 
-    let origin = format!("https://{hostname}");
     let status = deploy_then_authorize(
         &cold,
         || deploy(&root, &site),
@@ -525,7 +635,7 @@ pub(crate) fn run(args: SetupArgs, site: Option<String>) -> Result<()> {
 fn deploy(root: &Path, site: &Site) -> Result<()> {
     let result = Command::new(root.join("deploy/cloudflare/deploy.sh"))
         .arg(&site.0)
-        .arg("deploy")
+        .arg("setup")
         .env_remove("TIXOLOGY_SECRET_KEY")
         .env_remove("TIXOLOGY_ACCESS_TOKEN")
         .env_remove("TIXOLOGY_DPOP_SECRET_KEY")
@@ -576,7 +686,7 @@ pub(crate) fn verify_live_cold(origin: &str, credentials: &Credentials) -> Resul
 
 fn check_epoch_binding(config: &Config, site: &Site, cold: &str) -> Result<()> {
     if config
-        .get(&site.setting("EPOCH_COLD_ROOT"))
+        .get(&site.setting("AUTHORIZING_ROOT"))
         .is_some_and(|previous| previous != cold)
     {
         return Err(input_error(
@@ -773,11 +883,83 @@ mod tests {
     #[test]
     fn replacing_cold_root_requires_an_explicit_fresh_working_key() {
         let site = Site::parse("dev").unwrap();
-        let config = Config::parse("DEV_COLD_ROOT=new-cold\nDEV_EPOCH_PUBLIC_KEY=old-working\nDEV_EPOCH_COLD_ROOT=old-cold\n".to_owned()).unwrap();
+        let config = Config::parse("DEV_COLD_ROOT=new-cold\nDEV_EPOCH_PUBLIC_KEY=old-working\nDEV_AUTHORIZING_ROOT=old-cold\n".to_owned()).unwrap();
         assert!(check_epoch_binding(&config, &site, "new-cold").is_err());
         assert!(check_epoch_binding(&config, &site, "old-cold").is_ok());
         assert!(check_recovery_recipient(&config, &site, "new-cold", "old-working").is_err());
         assert!(check_recovery_recipient(&config, &site, "new-cold", "fresh-working").is_ok());
+    }
+
+    #[test]
+    fn setup_with_missing_configuration_pins_an_existing_live_root() {
+        assert_eq!(
+            resolve_cold_root(None, Some("deployed")).unwrap(),
+            Some("deployed")
+        );
+        assert_eq!(
+            resolve_cold_root(Some("deployed"), Some("deployed")).unwrap(),
+            Some("deployed")
+        );
+        assert!(resolve_cold_root(Some("configured"), Some("deployed")).is_err());
+        assert_eq!(
+            resolve_cold_root(Some("configured"), None).unwrap(),
+            Some("configured")
+        );
+    }
+
+    #[test]
+    fn configured_signing_profiles_and_keys_are_isolated_between_sites() {
+        let config = Config::parse(
+            concat!(
+                "DEV_COLD_PROFILE=dev-cold\n",
+                "DEV_COLD_ROOT=dev-root\n",
+                "PROD_EPOCH_PROFILE=prod-epoch\n",
+                "PROD_EPOCH_PUBLIC_KEY=prod-working\n",
+            )
+            .to_owned(),
+        )
+        .unwrap();
+        let dev = Site::parse("dev").unwrap();
+        assert!(
+            distinct_setting(
+                &config,
+                &dev,
+                "EPOCH_PROFILE",
+                &["COLD_PROFILE", "EPOCH_PROFILE"],
+                "prod-epoch"
+            )
+            .is_err()
+        );
+        assert!(
+            distinct_setting(
+                &config,
+                &dev,
+                "EPOCH_PUBLIC_KEY",
+                &["COLD_ROOT", "EPOCH_PUBLIC_KEY"],
+                "prod-working"
+            )
+            .is_err()
+        );
+        assert!(
+            distinct_setting(
+                &config,
+                &dev,
+                "EPOCH_PUBLIC_KEY",
+                &["COLD_ROOT", "EPOCH_PUBLIC_KEY"],
+                "dev-root"
+            )
+            .is_err()
+        );
+        assert!(
+            distinct_setting(
+                &config,
+                &dev,
+                "COLD_ROOT",
+                &["COLD_ROOT", "EPOCH_PUBLIC_KEY"],
+                "dev-root"
+            )
+            .is_ok()
+        );
     }
 
     fn status(cold_root: &str, epoch_initialized: bool, cold_revoked: bool) -> Value {

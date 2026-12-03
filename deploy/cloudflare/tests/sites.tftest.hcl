@@ -13,6 +13,11 @@ run "dev_site" {
   command = plan
 
   assert {
+    condition     = output.cold_root == var.cold_root
+    error_message = "Terraform state must retain the public cold root for setup retry checks."
+  }
+
+  assert {
     condition     = terraform_data.worker_identity.triggers_replace == { account_id = var.account_id, worker_name = var.worker_name }
     error_message = "The protected Worker identity must track both the account and Worker name."
   }

@@ -156,3 +156,8 @@ output "origin" {
   description = "Canonical HTTPS origin for signed requests."
   value       = local.plain_text.TIXOLOGY_ORIGIN
 }
+
+output "cold_root" {
+  description = "Public cold root recorded in state for safe setup retries."
+  value       = var.cold_root
+}
