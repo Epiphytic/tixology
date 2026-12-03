@@ -1,0 +1,345 @@
+@prefix tx: <urn:tixology:repo:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+tx:specification a tx:Specification ;
+    rdfs:label "Tixology as-built specification" ;
+    rdfs:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md." .
+
+tx:runtime a tx:Capability ;
+    tx:partOf tx:specification ;
+    rdfs:label "Project runtimes and forest" ;
+    rdfs:comment "A shared Rust domain serves project-relative HTTP routes beneath /projects/{project}/. The native host runs on loopback and stores one SQLite file per case-sensitive project ID. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its data." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> .
+
+tx:migrations a tx:Capability ;
+    tx:partOf tx:runtime ;
+    rdfs:label "Transactional schema migration" ;
+    rdfs:comment "Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds task state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0001_initial.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0002_authority.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0003_tasks.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0004_history.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0004_search.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0005_watch.sql> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> .
+
+tx:nodes a tx:Capability ;
+    tx:partOf tx:runtime ;
+    rdfs:label "Immutable node identity and versioned content" ;
+    rdfs:comment "POST /nodes creates a unique ID and canonical path, a title and an optional JSON document. GET /nodes/{id} returns ID, path, title, tree, document and version when readable. PUT or PATCH /nodes/{id} updates the title or document with a positive expected_version and leaves the path immutable. A stale version or duplicate ID or path returns 409. A write-only update returns just ID and version. Generic history nodes are append-only. IDs contain 1 to 128 ASCII letters, digits, hyphens or underscores. Paths use leading and trailing slashes, the task, spec or history tree and lowercase ASCII segments, up to 1,024 bytes. Titles contain non-whitespace text without control characters, up to 512 UTF-8 bytes." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0001_initial.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0002_authority.sql> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> .
+
+tx:edges a tx:Capability ;
+    tx:partOf tx:runtime ;
+    rdfs:label "Directed typed edges" ;
+    rdfs:comment "POST /edges creates depends_on, references or records relations. The caller needs mutation authority at the source and read authority at the target. References confer no access. Dependencies connect distinct tasks and cannot create transitive cycles. A leased or completed task may gain a dependency only when that dependency is completed. Records edges originate in history. The records links of typed history entries are fixed by the original append." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0001_initial.sql> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
+
+tx:authority a tx:Capability ;
+    tx:partOf tx:specification ;
+    rdfs:label "Request authentication and delegated authority" ;
+    rdfs:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. The same project-local grants govern Nostr and JWT principals." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs> .
+
+tx:nostr a tx:Capability ;
+    tx:partOf tx:authority ;
+    rdfs:label "NIP-98 signed requests" ;
+    rdfs:comment "Nostr agents hold their own Schnorr keys. The verifier checks the event signature and ID, NIP-98 kind, timestamp within 60 seconds in either direction, exact absolute target URL and method, and SHA-256 payload binding for nonempty bodies. Duplicate relevant tags and ambiguous authentication headers are rejected. Successful mutations consume the event ID transactionally in the project and retain it through its validity window. Replays return 409. The signer exposes local pubkey derivation and request signing." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/nip98.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs> .
+
+tx:jwt a tx:Capability ;
+    tx:partOf tx:authority ;
+    rdfs:label "ES256 access tokens and proof-bound writes" ;
+    rdfs:comment "Optional TIXOLOGY_JWT_CONFIG pins the issuer, audience and public P-256 keys. Tokens use typ=at+jwt, alg=ES256 and a configured kid. The verifier checks issuer, subject, audience, issue time, expiration and optional not-before. Expiration is exclusive. The token lifetime defaults to 3,600 seconds and can be configured from 1 to 86,400. Exact issuer, subject and project map to a jwt: principal by SHA-256 with domain separation and length-prefixed fields. Unbound Bearer tokens can read, query, export and watch. Mutations require a DPoP proof bound by cnf.jkt, covering the method, query-free htu, issue time, proof ID and token hash plus the exact target URL including its query and body_sha256 for the exact body. Successful mutations consume proof IDs transactionally." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs> .
+
+tx:delegation a tx:Capability ;
+    tx:partOf tx:authority ;
+    rdfs:label "Root grants, delegation and revocation" ;
+    rdfs:comment "POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr or JWT principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Task roots grant read, write and claim. Spec roots grant read and write. History roots grant read and append. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Retired lineages remain invalid and independent grants remain effective." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0002_authority.sql> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
+
+tx:tasks a tx:Capability ;
+    tx:partOf tx:specification ;
+    rdfs:label "Agent task handoff and leasing" ;
+    rdfs:comment "Agents can create and assign direct subtasks, find dependency-ready work and use exclusive, recoverable leases to do that work. The task lifecycle exposes open, claimed and completed status." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0003_tasks.sql> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> .
+
+tx:handoff a tx:Capability ;
+    tx:partOf tx:tasks ;
+    rdfs:label "Atomic scoped handoff and reassignment" ;
+    rdfs:comment "POST /tasks/handoff takes parent_id, task, assignee, grants and idempotency_key. It creates a direct child, assigns it and issues the requested attenuated grants in one transaction. Grants can cover other trees. Task grants issued by the handoff must be within the child path. Retrying with the same caller, key and exact request bytes uses the saved result and requires fresh authentication. Reusing the key with different bytes returns 409. An authorized POST /tasks/{id}/reassign cancels the lease and revokes the original handoff lineages, including grants on other trees. The original assigner with write access or a writer on the direct parent path can reassign an unfinished task. Independent grants survive. The new assignee needs its own claim access." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0003_tasks.sql> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs> .
+
+tx:queue a tx:Capability ;
+    tx:partOf tx:tasks ;
+    rdfs:label "Ordered ready queue and atomic claims" ;
+    rdfs:comment "GET /tasks/ready selects eligible tasks by canonical path with an optional after path cursor and a page limit of 100. The queue requires read and claim authority, a matching assignee when assigned, completed dependencies, and neither completion nor a live lease. POST /tasks/claim-next chooses and claims eligible work atomically. POST /tasks/{id}/claim selects a specific task. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0003_tasks.sql> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
+
+tx:leaseRecovery a tx:Capability ;
+    tx:partOf tx:tasks ;
+    rdfs:label "Lease expiry, fencing and completion" ;
+    rdfs:comment "Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive and reclaims produce a fresh token. Spec edits or history appends attributed to a task supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation or root recovery releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/history.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
+
+tx:context a tx:Capability ;
+    tx:partOf tx:specification ;
+    rdfs:label "Authorized context and linked-data export" ;
+    rdfs:comment "POST /exports/{format} selects a graph and serializes it as yaml, jsonld or turtle. The CLI provides export and read. Clients can retrieve a readable node by ID after encountering it in a boundary marker." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/tests/formats.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs> .
+
+tx:graphSelection a tx:Capability ;
+    tx:partOf tx:context ;
+    rdfs:label "Forest, subtree and layered neighborhood selection" ;
+    rdfs:comment "Forest selection includes readable nodes across the project. Subtree selection starts from a readable ID and follows canonical containment. Neighborhood selection uses 1 to 64 roots, each with a depth of 0 to 32 and optional project, task or role layer. Traversal filters access, deduplicates shared nodes and edges through cycles and diamonds, and retains repeated root metadata. Boundary markers identify readable omitted neighbors and preserve the original relation kind and direction relative to the included anchor. Unreadable nodes yield neither records nor boundary markers." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs> .
+
+tx:serialization a tx:Capability ;
+    tx:partOf tx:context ;
+    rdfs:label "Equivalent YAML and RDF representations" ;
+    rdfs:comment "YAML carries flat nodes, edges and boundaries alongside the project key and optional metadata. JSON-LD and Turtle encode the same graph with stable project and node IRIs, directed predicates under urn:tixology:relation:, document values as rdf:JSON and versions as xsd:integer. Relative structural containment is materialized as contains. IRI components percent-encode UTF-8 bytes outside the ASCII unreserved set. Empty exports retain the project identity." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/tests/formats.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs> .
+
+tx:memory a tx:Capability ;
+    tx:partOf tx:specification ;
+    rdfs:label "Project memory" ;
+    rdfs:comment "Agents append decision records, read historical timelines and search scoped specifications. Search includes history only on request. Export history has a separate optional cap." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/history.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
+
+tx:history a tx:Capability ;
+    tx:partOf tx:memory ;
+    rdfs:label "Immutable decision records and timelines" ;
+    rdfs:comment "POST /history records an adr, pr or approval with a server-assigned Unix timestamp, a hexadecimal commit, at least one distinct affected node and optional supersedes link. The caller needs append permission on the record and read permission on referenced nodes. The entry and its records edges commit together. GET /history/{id} returns readable entries with only readable linked IDs. Superseded entries remain retrievable. POST /history/query pages over entries for a readable affected node in descending timestamp and ID order, using next_cursor and a 1 to 100 limit that defaults to 20. Grants apply before pagination. Legacy generic history nodes remain available through forest reads." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/history.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0004_history.sql> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
+
+tx:search a tx:Capability ;
+    tx:partOf tx:memory ;
+    rdfs:label "Grant-filtered FTS5 search" ;
+    rdfs:comment "POST /search matches titles, document summaries and string aliases with case- and accent-insensitive literal prefix terms. Every term must match. Queries accept at most 512 bytes and require a letter or digit. The readable spec index is searched by default and include_history adds readable history, including superseded entries. Tasks are excluded. Authorization precedes scoring and limiting. Title matches score 4, summary matches 2 and aliases 1, with canonical path breaking ties. Results carry ID, path, tree, title, version and score. The limit defaults to 20 and accepts 1 to 100. Writes update the index in their transaction and POST /search/rebuild lets the operator rebuild it." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0004_search.sql> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs> .
+
+tx:exportHistory a tx:Capability ;
+    tx:partOf tx:memory ;
+    rdfs:label "History limits independent of graph depth" ;
+    rdfs:comment "An export history_limit from 0 to 100 caps automatically included readable records attached to selected structural nodes across the whole selection. The newest records come first and a record counts once even when attached to several selected nodes. Explicit readable history roots remain visible at zero, and relationships between selected nodes are preserved." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/history.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/export_history.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs> .
+
+tx:watches a tx:Capability ;
+    tx:partOf tx:specification ;
+    rdfs:label "Filtered WebSocket watches" ;
+    rdfs:comment "GET /watch authenticates the HTTP upgrade and accepts exactly one task ID or canonical task branch, with an optional open, claimed or completed status filter. Branch subscriptions require read authority over the entire branch. The live stream sends ID, path and status for matching committed changes. A failed transaction publishes no event. Creation emits open and lease expiry can emit open without incoming traffic." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0005_watch.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/watch.rs> .
+
+tx:watchRecovery a tx:Capability ;
+    tx:partOf tx:watches ;
+    rdfs:label "Watch authorization, capacity and refresh" ;
+    rdfs:comment "The hosts recheck live read grants at delivery and close unauthorized matching subscriptions with code 4003. Idle JWT watches close on token expiry. The Worker uses hibernatable sockets and retains subscription identity and scope in attachments. Native permits 64 watchers per project and returns 429 at capacity. A native watcher falling behind its bounded queue closes with 4013. There is no event replay. Reconnect, then use GET /tasks/{id}/status to refresh each known task. Export the branch again to discover tasks created while disconnected." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs> .
+
+tx:release a tx:Capability ;
+    tx:partOf tx:specification ;
+    rdfs:label "Release tooling and operations" ;
+    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. Shared dual-host tests verify a delegated agent claiming a task, updating a specification, recording an approval, completing the task and waking the lead's watcher. The release comparison records artifact size, native idle RSS and timed signed operations against milestone 1." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/scripts/baseline.py> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md> .
+
+tx:cli a tx:Capability ;
+    tx:partOf tx:release ;
+    rdfs:label "Agent CLI and transport behavior" ;
+    rdfs:comment "The tixology CLI supports pubkey, jwt-principal, bootstrap, request, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
+
+tx:operations a tx:Capability ;
+    tx:partOf tx:release ;
+    rdfs:label "Local backup and Worker deployment" ;
+    rdfs:comment "Native project filenames are lowercase SHA-256 digests of the exact project ID plus .sqlite3. The native operations guide documents SQLite online backup to a snapshot, restore in a fresh directory and integrity verification. The Worker deployment config uses the PROJECTS SQLite binding and disables public previews. Cloudflare point-in-time restore is a deployed-object maintenance operation. Local workerd cannot exercise it." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/wrangler.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/operations.md> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> .
+
+tx:verification a tx:Capability ;
+    tx:partOf tx:release ;
+    rdfs:label "Reproducible verification and profiling" ;
+    rdfs:comment "make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. make profile measures authenticated native and Worker requests. The QA guide records release conditions and workloads, including separate task, export, search and watch measurements." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md> .
+
+tx:repositoryOntologies a tx:Capability ;
+    tx:partOf tx:specification ;
+    rdfs:label "Repository specification and task ontologies" ;
+    rdfs:comment "The checked-in Turtle graphs document the delivered repository capabilities and track repository work. Stable capability IRIs connect task records to the behavior they implement. Implementation and verification links identify the supporting source and tests. AGENTS.md requires subagents to consult the graphs when taking work and keep the corresponding task status, implementation links and verification evidence current. The graphs are maintained with the repository independently of the project-context API." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/vocabulary.ttl> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
