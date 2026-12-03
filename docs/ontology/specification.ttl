@@ -338,7 +338,7 @@ tx:verification a tx:Capability ;
 tx:repositoryOntologies a tx:Capability ;
     tx:partOf tx:specification ;
     rdfs:label "Repository specification and history ontologies" ;
-    rdfs:comment "The checked-in Turtle specification documents delivered capabilities and links them to supporting sources and tests. The repository history records pull requests and decisions, tracing them to capabilities through stable IRIs. AGENTS.md requires subagents to consult and reconcile both graphs on every repository update. The graphs are maintained with the repository independently of the project-context API." ;
+    rdfs:comment "The checked-in Turtle specification documents delivered capabilities and links them to supporting sources and tests. The repository history records pull requests and decisions, tracing them to capabilities through stable IRIs. AGENTS.md assigns a subagent to reconcile both graphs on every repository update and requires linked evidence validation. After successful verification, push the feature branch and open a pull request for review unless the user requests a different outcome. The graphs are maintained with the repository independently of the project-context API." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/vocabulary.ttl> ;

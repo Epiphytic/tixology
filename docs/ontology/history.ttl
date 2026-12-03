@@ -4,7 +4,7 @@
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by the ontology and scoped-import design pull requests. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by the ontology and scoped-import design pull requests. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
     tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10 .
 
 tx:initial a tx:Commit ;
@@ -112,7 +112,9 @@ tx:pr9 a tx:PullRequest ;
     rdfs:comment "Adds linked RDF/Turtle graphs for implemented capabilities, evidence, pull requests and design decisions, with offline validation and a repository-wide maintenance workflow." ;
     tx:number 9 ;
     tx:url <https://github.com/Epiphytic/tixology/pull/9> ;
-    tx:state "open" ;
+    tx:mergeCommit <https://github.com/Epiphytic/tixology/commit/bc2f9fa7a7ecc53143e19e5098850c0c258d0d54> ;
+    tx:state "merged" ;
+    tx:mergedAt "2026-12-03T17:42:11Z"^^xsd:dateTime ;
     tx:follows tx:pr8 ;
     tx:affects tx:repositoryOntologies .
 
@@ -121,7 +123,9 @@ tx:pr10 a tx:PullRequest ;
     rdfs:comment "Proposes signed POST /imports for branch-scoped import and explicit task sync on both hosts, with stable source bindings, conflict policies, transactional authorization and shared acceptance criteria. Reconciles the linked repository ontologies for the proposal." ;
     tx:number 10 ;
     tx:url <https://github.com/Epiphytic/tixology/pull/10> ;
-    tx:state "open" ;
+    tx:mergeCommit <https://github.com/Epiphytic/tixology/commit/1118c20baf06c02a19efdcd4e6a4b9ff4ed3608c> ;
+    tx:state "merged" ;
+    tx:mergedAt "2026-12-03T17:41:53Z"^^xsd:dateTime ;
     tx:follows tx:pr9 ;
     tx:affects tx:specification, tx:runtime, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> .
@@ -308,11 +312,18 @@ tx:releaseAcceptance a tx:Decision ;
 
 tx:linkedRepositoryGraphs a tx:Decision ;
     rdfs:label "Maintain linked specification and history graphs" ;
-    rdfs:comment "Use two linked Turtle graphs and a shared vocabulary so changes can be traced from pull requests and design decisions to implemented capabilities and their evidence. Delegate each catalog to a separate subagent, then validate and integrate the results together." ;
+    rdfs:comment "Use two linked Turtle graphs and a shared vocabulary so changes can be traced from pull requests and design decisions to implemented capabilities and their evidence. Assign an ontology-maintenance subagent to reconcile both graphs for each repository update, and validate the linked evidence before integration." ;
     tx:recordedIn tx:pr9 ;
     tx:affects tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/d871d9f433caf21322b4f9a7bab97a8d8bff1922>,
         <https://github.com/Epiphytic/tixology/blob/d871d9f433caf21322b4f9a7bab97a8d8bff1922/AGENTS.md> .
+
+tx:verifiedFeaturePullRequests a tx:Decision ;
+    rdfs:label "Submit verified feature branches for review" ;
+    rdfs:comment "After verification, push the feature branch and open a pull request against its base unless the user requests another outcome. Leave merging to the reviewers." ;
+    tx:recordedIn tx:pr9 ;
+    tx:affects tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bc2f9fa7a7ecc53143e19e5098850c0c258d0d54/AGENTS.md#branch-finishing-preference> .
 
 tx:scopedImportIdentity a tx:Decision ;
     rdfs:label "Propose stable source bindings for RDF and Beads imports" ;
