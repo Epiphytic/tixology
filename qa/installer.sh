@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+sandbox=$(mktemp -d)
+trap 'rm -rf "$sandbox"' EXIT
+export HOME="$sandbox/home"
+export PATH="$sandbox/tools:$PATH"
+mkdir -p "$HOME" "$sandbox/tools"
+unset TIX_INSTALL_DIR
+
+cat > "$sandbox/tools/uname" <<'UNAME'
+#!/usr/bin/env bash
+case "$1" in
+    -s) printf '%s\n' "$TEST_OS" ;;
+    -m) printf '%s\n' "$TEST_ARCH" ;;
+    *) exit 1 ;;
+esac
+UNAME
+
+# Stand in for the remote GitHub APIs and attestation trust boundary.
+cat > "$sandbox/tools/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+repo=Epiphytic/tixology
+commit=0123456789abcdef0123456789abcdef01234567
+tag_object=abcdef0123456789abcdef0123456789abcdef01
+case "$*" in
+    "api --hostname github.com repos/$repo/releases/latest --jq .tag_name")
+        [[ "$TEST_FAILURE" != auth ]] || exit 1
+        echo v1.2.3
+        ;;
+    "api --hostname github.com repos/$repo/git/ref/tags/v1.2.3 --jq .object | [.type, .sha] | @tsv")
+        case "$TEST_FAILURE" in
+            bad_tag) printf 'commit\tnull\n' ;;
+            wrong_commit) printf 'commit\t%s\n' "$tag_object" ;;
+            *) printf 'tag\t%s\n' "$tag_object" ;;
+        esac
+        ;;
+    "api --hostname github.com repos/$repo/git/tags/$tag_object --jq .object | [.type, .sha] | @tsv")
+        printf 'commit\t%s\n' "$commit"
+        ;;
+    "release download v1.2.3 --repo github.com/$repo --pattern $TEST_ASSET --output "*)
+        [[ "$TEST_FAILURE" != missing_asset ]] || exit 1
+        if [[ "$TEST_FAILURE" == tampered ]]; then
+            printf '#!/bin/sh\necho tampered\n' > "${!#}"
+        else
+            printf '#!/bin/sh\necho verified\n' > "${!#}"
+        fi
+        ;;
+    "attestation verify "*)
+        artifact=$3
+        shift 3
+        [[ "$*" == "--hostname github.com --repo $repo --cert-identity https://github.com/$repo/.github/workflows/release.yml@refs/heads/main --source-ref refs/heads/main --source-digest $commit --deny-self-hosted-runners" ]] || exit 1
+        [[ "$TEST_FAILURE" != missing_attestation ]] || exit 1
+        [[ $(cat "$artifact") == $'#!/bin/sh\necho verified' ]] || exit 1
+        ;;
+    *)
+        printf 'Unexpected GitHub CLI invocation: %s\n' "$*" >&2
+        exit 1
+        ;;
+esac
+GH
+chmod +x "$sandbox/tools/uname" "$sandbox/tools/gh"
+
+: > "$sandbox/output"
+install_script() {
+    bash "$repo_root/setup.sh" > "$sandbox/output" 2>&1
+}
+
+fail() {
+    printf '%s\n' "$*" >&2
+    cat "$sandbox/output" >&2
+    exit 1
+}
+
+export TEST_OS TEST_ARCH TEST_ASSET TEST_FAILURE=
+while read -r TEST_OS TEST_ARCH TEST_ASSET; do
+    install_script || fail "Install failed for $TEST_OS $TEST_ARCH"
+    bin="$HOME/.local/bin"
+    [[ $("$bin/tix") == verified ]] || fail "tix did not execute the verified asset"
+    [[ $("$bin/tixology") == verified ]] || fail "tixology did not execute the verified asset"
+done <<'TARGETS'
+Darwin arm64 tix-aarch64-apple-darwin
+Darwin x86_64 tix-x86_64-apple-darwin
+Linux aarch64 tix-aarch64-unknown-linux-gnu
+Linux x86_64 tix-x86_64-unknown-linux-gnu
+TARGETS
+
+export TEST_OS=Linux TEST_ARCH=x86_64 TEST_ASSET=tix-x86_64-unknown-linux-gnu
+export TIX_INSTALL_DIR="$sandbox/custom directory"
+mkdir -p "$TIX_INSTALL_DIR"
+printf '#!/bin/sh\necho old\n' > "$TIX_INSTALL_DIR/tix"
+chmod +x "$TIX_INSTALL_DIR/tix"
+ln -s tix "$TIX_INSTALL_DIR/tixology"
+for TEST_FAILURE in auth bad_tag missing_asset tampered wrong_commit missing_attestation; do
+    if install_script; then
+        fail "Installation unexpectedly succeeded for $TEST_FAILURE"
+    fi
+    [[ $("$TIX_INSTALL_DIR/tix") == old ]] || fail "Failure replaced tix for $TEST_FAILURE"
+    [[ $("$TIX_INSTALL_DIR/tixology") == old ]] || fail "Failure replaced tixology for $TEST_FAILURE"
+done
+TEST_FAILURE=
+TEST_ARCH=i686
+if install_script; then
+    fail 'Installation unexpectedly succeeded for an unsupported architecture'
+fi
+[[ $("$TIX_INSTALL_DIR/tix") == old ]] || fail 'Unsupported architecture replaced tix'
+
+TEST_ARCH=x86_64
+install_script || fail 'Installation into a directory containing spaces failed'
+[[ $("$TIX_INSTALL_DIR/tix") == verified ]] || fail 'Verified upgrade did not replace tix'
+[[ $("$TIX_INSTALL_DIR/tixology") == verified ]] || fail 'Verified upgrade did not update tixology'
+printf 'Installer checks passed\n'
