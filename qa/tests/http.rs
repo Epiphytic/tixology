@@ -73,3 +73,24 @@ fn recursive_delegation_cannot_escape_or_survive_revocation() {
     assert!(matches!(status, 403 | 404));
     p.check(1, "GET", "/nodes/csv", None, 200);
 }
+
+#[test]
+fn signed_target_preserves_query_encoding_and_order() {
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"q","path":"/spec/q/","title":"Query"})),
+        201,
+    );
+    let target = "/nodes/q?first=%2F&second=2";
+    let header = p.signed(1, "GET", target, b"");
+    assert_eq!(p.send("GET", target, b"", Some(&header)).0, 200);
+    assert_eq!(
+        p.send("GET", "/nodes/q?second=2&first=%2F", b"", Some(&header))
+            .0,
+        401
+    );
+}

@@ -23,3 +23,10 @@ npx --yes wrangler@4.170.0 deploy --dry-run --outdir build/release
 With the reverse-edge index included, Wrangler reported 437.99 KiB raw and 163.91 KiB gzipped. The test-only storage probe is excluded from this measurement.
 
 Run `python3 qa/profile.py --samples 100` to time authenticated node creation and retrieval. Each host uses a fresh project, a release build, one warm-up pair, and a reused loopback HTTP connection. The timer starts after signing and stops after reading the response bytes. It includes signature verification, grant checks, and storage. Worker measurements also include Wrangler's local proxy.
+
+On macOS 26.6 arm64, the phase 2 authenticated fixture over 100 pairs measured the following HTTP latencies. Repeat the command above for a current comparison.
+
+| Runtime | POST p50 / p95 | GET p50 / p95 |
+| --- | --- | --- |
+| Native release | 0.776 / 0.909 ms | 0.449 / 0.518 ms |
+| Local workerd release | 2.328 / 2.763 ms | 2.061 / 2.857 ms |
