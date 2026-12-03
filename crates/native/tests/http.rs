@@ -5,7 +5,8 @@ use std::{
     net::TcpStream,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::Duration,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 struct Server {
@@ -19,6 +20,8 @@ impl Server {
             .arg("--db-dir")
             .arg(dir)
             .args(["--port", "0"])
+            .env("TIXOLOGY_OPERATOR", OPERATOR)
+            .env_remove("TIXOLOGY_ORIGIN")
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -35,13 +38,34 @@ impl Server {
     }
 
     fn request(&self, method: &str, path: &str, body: &str) -> (u16, String) {
+        let header = self.sign(method, path, body);
+        self.send(method, path, body, &format!("Authorization: {header}\r\n"))
+    }
+
+    fn sign(&self, method: &str, path: &str, body: &str) -> String {
+        static NONCE: AtomicU64 = AtomicU64::new(0);
+        tixology_identity::sign(
+            SECRET,
+            &format!("http://{}{path}", self.address),
+            method,
+            body.as_bytes(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64,
+            &NONCE.fetch_add(1, Ordering::Relaxed).to_string(),
+        )
+        .unwrap()
+    }
+
+    fn send(&self, method: &str, path: &str, body: &str, headers: &str) -> (u16, String) {
         let mut stream = TcpStream::connect(&self.address).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
             self.address,
             body.len()
         )
@@ -61,7 +85,23 @@ impl Drop for Server {
     }
 }
 
+const SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000001";
+const OPERATOR: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
 const NODE: &str = r#"{"id":"n1","path":"/task/parser/","title":"Café parser"}"#;
+
+fn bootstrap(server: &Server, project: &str) {
+    let (status, body) = server.request(
+        "POST",
+        &format!("/projects/{project}/bootstrap"),
+        &json!({"recipient": OPERATOR}).to_string(),
+    );
+    assert_eq!(status, 201, "{body}");
+}
+
+fn node_fields(body: &str) -> Value {
+    let value: Value = serde_json::from_str(body).unwrap();
+    json!({"id": value["id"], "path": value["path"], "title": value["title"]})
+}
 
 fn database_files(dir: &Path) -> Vec<PathBuf> {
     dir.read_dir()
@@ -78,10 +118,11 @@ fn database_files(dir: &Path) -> Vec<PathBuf> {
 fn node_survives_a_server_process_restart() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
     let (status, body) = server.request("POST", "/projects/alpha/nodes", NODE);
     assert_eq!(status, 201, "{body}");
     assert_eq!(
-        serde_json::from_str::<Value>(&body).unwrap(),
+        node_fields(&body),
         json!({
             "id": "n1", "path": "/task/parser/", "title": "Café parser"
         })
@@ -92,7 +133,7 @@ fn node_survives_a_server_process_restart() {
     let (status, body) = server.request("GET", "/projects/alpha/nodes/n1", "");
     assert_eq!(status, 200, "{body}");
     assert_eq!(
-        serde_json::from_str::<Value>(&body).unwrap(),
+        node_fields(&body),
         json!({
             "id": "n1", "path": "/task/parser/", "title": "Café parser"
         })
@@ -103,8 +144,10 @@ fn node_survives_a_server_process_restart() {
 fn project_database_names_preserve_case_and_reject_invalid_ids() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path());
+    bootstrap(&server, "Alpha");
     assert_eq!(server.request("POST", "/projects/Alpha/nodes", NODE).0, 201);
     assert_eq!(server.request("GET", "/projects/alpha/nodes/n1", "").0, 404);
+    bootstrap(&server, "alpha");
     assert_eq!(server.request("POST", "/projects/alpha/nodes", NODE).0, 201);
     assert_eq!(
         server.request("POST", "/projects/bad.name/nodes", NODE).0,
@@ -117,6 +160,7 @@ fn project_database_names_preserve_case_and_reject_invalid_ids() {
 fn invalid_and_duplicate_nodes_return_client_errors() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
     let route = "/projects/alpha/nodes";
     assert_eq!(server.request("POST", route, "{").0, 400);
     assert_eq!(
@@ -143,16 +187,17 @@ fn invalid_and_duplicate_nodes_return_client_errors() {
 fn migration_installs_saved_schema_with_fts_and_foreign_keys() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
     assert_eq!(server.request("POST", "/projects/alpha/nodes", NODE).0, 201);
     let connection = Connection::open(&database_files(dir.path())[0]).unwrap();
     let version: i32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     connection
         .execute_batch(
             "CREATE TRIGGER check_connection AFTER INSERT ON nodes BEGIN
-         INSERT INTO edges(from_id, to_id) VALUES (new.id, 'absent'); END;",
+         INSERT INTO edges(from_id, to_id, kind) VALUES (new.id, 'absent', 'references'); END;",
         )
         .unwrap();
     let other = r#"{"id":"n2","path":"/task/other/","title":"Other"}"#;
@@ -174,31 +219,87 @@ fn migration_installs_saved_schema_with_fts_and_foreign_keys() {
     assert_eq!(matches, 1);
 }
 
+fn legacy_database(dir: &Path) -> Connection {
+    use sha2::{Digest, Sha256};
+
+    let digest: String = Sha256::digest("alpha")
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let project = format!("{digest}.sqlite3");
+    let connection = Connection::open(dir.join(project)).unwrap();
+    connection.execute_batch(tixology::MIGRATION_V1).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA user_version = 1;
+             INSERT INTO nodes (id, path, title) VALUES
+               ('v1', '/task/legacy/', 'Legacy task'),
+               ('v1-spec', '/spec/legacy/', 'Legacy specification');
+             INSERT INTO edges (from_id, to_id) VALUES ('v1', 'v1-spec');",
+        )
+        .unwrap();
+    connection
+}
+
+#[test]
+fn migration_keeps_phase_one_nodes_and_edges() {
+    let dir = tempfile::tempdir().unwrap();
+    let connection = legacy_database(dir.path());
+    let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
+    let (status, body) = server.request("GET", "/projects/alpha/nodes/v1", "");
+    assert_eq!(status, 200, "{body}");
+    let node: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(node["title"], "Legacy task");
+    assert_eq!(node["version"], 1);
+    assert!(node["document"].is_null());
+    let kind: String = connection
+        .query_row("SELECT kind FROM edges WHERE from_id = 'v1'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(kind, "references");
+}
+
 #[test]
 fn failed_migration_rolls_back_its_ddl_and_version() {
     let dir = tempfile::tempdir().unwrap();
+    let connection = legacy_database(dir.path());
     let server = Server::start(dir.path());
-    let route = "/projects/alpha/nodes";
-    assert_eq!(server.request("POST", route, NODE).0, 201);
-    let connection = Connection::open(&database_files(dir.path())[0]).unwrap();
     connection
-        .execute_batch("DROP TABLE edges; DROP TABLE nodes; PRAGMA user_version = 0;")
+        .execute_batch("CREATE TABLE grants (conflict TEXT);")
         .unwrap();
 
-    assert_eq!(server.request("POST", route, NODE).0, 500);
-
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                "/projects/alpha/bootstrap",
+                &json!({"recipient": OPERATOR}).to_string()
+            )
+            .0,
+        500
+    );
     let version: i32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 0);
-    let tables: i32 = connection
+    assert_eq!(version, 1);
+    let new_columns: i32 = connection
         .query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE name IN ('nodes', 'edges')",
+            "SELECT count(*) FROM pragma_table_info('nodes') WHERE name IN ('version', 'document')",
             [],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(tables, 0);
+    assert_eq!(new_columns, 0);
+    let edges: i32 = connection
+        .query_row(
+            "SELECT count(*) FROM edges WHERE from_id = 'v1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(edges, 1);
 }
 
 #[test]
@@ -219,4 +320,48 @@ fn bundled_sqlite_supports_strict_returning_and_json() {
         |row| row.get(0)
     ).unwrap();
     assert_eq!(value, 4);
+}
+
+#[test]
+fn unsigned_requests_cannot_create_project_databases() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    assert_eq!(
+        server.send("POST", "/projects/alpha/nodes", NODE, "").0,
+        401
+    );
+    assert!(database_files(dir.path()).is_empty());
+}
+
+#[test]
+fn validates_exact_query_and_ignores_forwarded_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    let target = "/projects/alpha/bootstrap?mode=1";
+    let body = json!({"recipient": OPERATOR}).to_string();
+    let auth = server.sign("POST", target, &body);
+    let headers = format!("Authorization: {auth}\r\nX-Forwarded-Host: malicious.example\r\n");
+    assert_eq!(
+        server
+            .send("POST", "/projects/alpha/bootstrap?mode=2", &body, &headers)
+            .0,
+        401
+    );
+
+    let target = "/projects/alpha/bootstrap";
+    let auth = server.sign("POST", target, &body);
+    let headers = format!("Authorization: {auth}\r\nX-Forwarded-Host: ignored.example\r\n");
+    assert_eq!(server.send("POST", target, &body, &headers).0, 201);
+}
+
+#[test]
+fn request_body_is_bounded_before_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    let body = "x".repeat(64 * 1024 + 1);
+    assert_eq!(
+        server.request("POST", "/projects/alpha/bootstrap", &body).0,
+        413
+    );
+    assert!(database_files(dir.path()).is_empty());
 }

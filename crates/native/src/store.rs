@@ -1,29 +1,17 @@
-use std::{fmt::Write, path::PathBuf, time::Duration};
+use std::{error::Error, fmt::Write, path::PathBuf, time::Duration};
 
 use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, TransactionBehavior,
-    ffi::{SQLITE_CONSTRAINT_PRIMARYKEY, SQLITE_CONSTRAINT_UNIQUE},
-    params,
+    Connection, OpenFlags, TransactionBehavior, params_from_iter,
+    types::{Value as SqlValue, ValueRef},
 };
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use tixology::{MIGRATION_V1, Node};
+use tixology::MIGRATION_V1;
+use tixology_domain::{Db, Failure, MIGRATION_V2, Reply, Request, dispatch};
 
 #[derive(Clone)]
 pub struct Store {
     directory: PathBuf,
-}
-
-pub enum StoreError {
-    Conflict,
-    Io(std::io::Error),
-    Version(u32),
-    Sql(rusqlite::Error),
-}
-
-impl From<rusqlite::Error> for StoreError {
-    fn from(error: rusqlite::Error) -> Self {
-        Self::Sql(error)
-    }
 }
 
 impl Store {
@@ -31,52 +19,48 @@ impl Store {
         Self { directory }
     }
 
-    pub fn create(&self, project: &str, node: Node) -> Result<Node, StoreError> {
-        let mut connection = self.connect(self.path(project), OpenFlags::SQLITE_OPEN_CREATE)?;
-        migrate(&mut connection)?;
-        let inserted = connection.execute(
-            "INSERT INTO nodes (id, path, title) VALUES (?1, ?2, ?3)",
-            params![node.id, node.path, node.title],
-        );
-        match inserted {
-            Ok(_) => Ok(node),
-            Err(rusqlite::Error::SqliteFailure(error, _))
-                if matches!(
-                    error.extended_code,
-                    SQLITE_CONSTRAINT_PRIMARYKEY | SQLITE_CONSTRAINT_UNIQUE
-                ) =>
-            {
-                Err(StoreError::Conflict)
-            }
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    pub fn get(&self, project: &str, id: &str) -> Result<Option<Node>, StoreError> {
+    pub fn request(
+        &self,
+        project: &str,
+        mut request: Request,
+    ) -> Result<Result<Reply, Failure>, Box<dyn Error + Send + Sync>> {
         let path = self.path(project);
-        // Keep missing reads from creating empty project databases.
-        if !path.try_exists().map_err(StoreError::Io)? {
-            return Ok(None);
-        }
-        let mut connection = self.connect(path, OpenFlags::empty())?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let mut connection = if request.method == "POST"
+            && request.route.split('?').next() == Some("/bootstrap")
+            && request.principal == request.operator
+        {
+            Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_CREATE)?
+        } else if path.try_exists()? {
+            Connection::open_with_flags(path, flags)?
+        } else {
+            // Evaluate missing projects under the same rules as an empty Durable Object.
+            Connection::open_in_memory()?
+        };
+        connection.busy_timeout(Duration::from_secs(5))?;
+        connection.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut connection)?;
-        Ok(connection
-            .query_row(
-                "SELECT id, path, title FROM nodes WHERE id = ?1",
-                [id],
-                |row| {
-                    Ok(Node {
-                        id: row.get(0)?,
-                        path: row.get(1)?,
-                        title: row.get(2)?,
-                    })
-                },
-            )
-            .optional()?)
+
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        request.now = crate::unix_seconds();
+        let result = if request.now > request.valid_until {
+            Err(Failure {
+                status: 401,
+                body: serde_json::json!({"error": "authentication event expired"}),
+            })
+        } else {
+            dispatch(&Sqlite(&transaction), &request)
+        };
+        if result.is_ok() {
+            transaction.commit()?;
+        } else {
+            transaction.rollback()?;
+        }
+        Ok(result)
     }
 
     fn path(&self, project: &str) -> PathBuf {
-        // A fixed-width digest keeps distinct case-sensitive IDs distinct on case-insensitive filesystems.
+        // A fixed-width digest keeps case-sensitive IDs distinct on case-insensitive filesystems.
         let mut name = String::with_capacity(72);
         for byte in Sha256::digest(project) {
             write!(name, "{byte:02x}").expect("writing to a string cannot fail");
@@ -84,39 +68,74 @@ impl Store {
         name.push_str(".sqlite3");
         self.directory.join(name)
     }
-
-    fn connect(&self, path: PathBuf, flags: OpenFlags) -> rusqlite::Result<Connection> {
-        let connection = Connection::open_with_flags(
-            path,
-            flags | OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        connection.busy_timeout(Duration::from_secs(5))?;
-        connection.pragma_update(None, "foreign_keys", true)?;
-        Ok(connection)
-    }
 }
 
-fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
-    match schema_version(connection)? {
-        1 => return Ok(()),
-        0 => {}
-        version => return Err(StoreError::Version(version)),
+fn migrate(connection: &mut Connection) -> Result<(), Box<dyn Error + Send + Sync>> {
+    if schema_version(connection)? == 2 {
+        return Ok(());
     }
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Re-read after obtaining the write lock in case another request migrated first.
     match schema_version(&transaction)? {
-        0 => {
-            transaction.execute_batch(MIGRATION_V1)?;
-            transaction.pragma_update(None, "user_version", 1)?;
-        }
+        0 => transaction.execute_batch(MIGRATION_V1)?,
         1 => {}
-        version => return Err(StoreError::Version(version)),
+        2 => return Ok(()),
+        version => return Err(format!("unsupported schema version {version}").into()),
     }
+    transaction.execute_batch(MIGRATION_V2)?;
+    transaction.pragma_update(None, "user_version", 2)?;
     transaction.commit()?;
     Ok(())
 }
 
 fn schema_version(connection: &Connection) -> rusqlite::Result<u32> {
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+struct Sqlite<'a>(&'a Connection);
+
+impl Db for Sqlite<'_> {
+    fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String> {
+        let mut statement = self.0.prepare(sql).map_err(|error| error.to_string())?;
+        let columns: Vec<_> = statement
+            .column_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let parameters = args.iter().map(sql_value).collect::<Result<Vec<_>, _>>()?;
+        let mut cursor = statement
+            .query(params_from_iter(parameters))
+            .map_err(|error| error.to_string())?;
+        let mut result = Vec::new();
+        while let Some(row) = cursor.next().map_err(|error| error.to_string())? {
+            let mut object = Map::new();
+            for (index, column) in columns.iter().enumerate() {
+                let value = row.get_ref(index).map_err(|error| error.to_string())?;
+                let value = match value {
+                    ValueRef::Null => Value::Null,
+                    ValueRef::Integer(value) => Value::from(value),
+                    ValueRef::Real(value) => Value::from(value),
+                    ValueRef::Text(value) => {
+                        Value::from(std::str::from_utf8(value).map_err(|error| error.to_string())?)
+                    }
+                    ValueRef::Blob(_) => return Err("unsupported SQLite blob column".to_owned()),
+                };
+                object.insert(column.clone(), value);
+            }
+            result.push(Value::Object(object));
+        }
+        Ok(result)
+    }
+}
+
+fn sql_value(value: &Value) -> Result<SqlValue, String> {
+    match value {
+        Value::Null => Ok(SqlValue::Null),
+        Value::Bool(value) => Ok(SqlValue::Integer(i64::from(*value))),
+        Value::Number(number) if number.is_i64() => Ok(SqlValue::Integer(number.as_i64().unwrap())),
+        Value::Number(number) if number.is_f64() => Ok(SqlValue::Real(number.as_f64().unwrap())),
+        Value::String(value) => Ok(SqlValue::Text(value.clone())),
+        _ => Err("unsupported SQLite parameter".to_owned()),
+    }
 }

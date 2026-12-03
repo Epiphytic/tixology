@@ -1,61 +1,119 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-use serde::Deserialize;
-use tixology::{MIGRATION_V1, Node, validate_id};
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tixology::{MIGRATION_V1, validate_id};
+use tixology_domain::{Db, MIGRATION_V2, dispatch};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
 #[cfg(feature = "storage-probe")]
 mod probe;
 
+#[derive(Serialize, Deserialize)]
+struct AuthenticatedRequest {
+    method: String,
+    route: String,
+    body: Vec<u8>,
+    principal: String,
+    event_id: String,
+    valid_until: i64,
+    operator: String,
+    #[cfg(feature = "storage-probe")]
+    probe: bool,
+}
+
 #[event(fetch)]
-async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
-    if !env
-        .var("TIXOLOGY_LOCAL_SPIKE")
-        .is_ok_and(|value| value.to_string() == "1")
-        || !matches!(
-            request.url()?.host_str(),
-            Some("127.0.0.1" | "localhost" | "[::1]")
-        )
-    {
-        return Response::error("Not found", 404);
+async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let config = |key| {
+        env.var(key)
+            .ok()
+            .map(|value| value.to_string())
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(origin), Some(operator), Some(header)) = (
+        config("TIXOLOGY_ORIGIN"),
+        config("TIXOLOGY_OPERATOR"),
+        request.headers().get("authorization")?,
+    ) else {
+        return Response::error("Unauthorized", 401);
+    };
+
+    let parsed_origin = Url::parse(&origin).ok();
+    if !parsed_origin.is_some_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && !origin.ends_with('/')
+    }) {
+        return Response::error("Unauthorized", 401);
     }
 
-    let path = request.path();
-    let (project, _) = match route(&path, request.method()) {
-        Some(route) => route,
-        None => return Response::error("Not found", 404),
+    let request_url = request.inner().url();
+    let target = request_url
+        .split_once("://")
+        .and_then(|(_, authority_and_target)| authority_and_target.split_once('/'))
+        .map(|(_, target)| format!("/{target}"))
+        .ok_or_else(|| Error::from("Missing request target"))?;
+    let method = request.method().to_string();
+    let mut body = Vec::new();
+    if request.inner().body().is_some() {
+        let mut stream = request.stream()?;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            if chunk.len() > 64 * 1024 - body.len() {
+                return Response::error("Request body too large", 413);
+            }
+            body.extend(chunk);
+        }
+    }
+    let now = (js_sys::Date::now() / 1000.0) as i64;
+    let Ok(verified) =
+        tixology_identity::verify(&header, &format!("{origin}{target}"), &method, &body, now)
+    else {
+        return Response::error("Unauthorized", 401);
+    };
+
+    let Some((project, route)) = target
+        .strip_prefix("/projects/")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return Response::error("Not found", 404);
     };
     if validate_id(project).is_err() {
         return Response::error("Invalid project ID", 400);
     }
 
-    let namespace = env.durable_object("PROJECTS")?;
-    namespace
+    // This envelope is sent only through the private PROJECTS binding.
+    let payload = AuthenticatedRequest {
+        method,
+        route: format!("/{route}"),
+        body,
+        #[cfg(feature = "storage-probe")]
+        probe: config("TIXOLOGY_LOCAL_SPIKE").as_deref() == Some("1")
+            && matches!(
+                request.url()?.host_str(),
+                Some("127.0.0.1" | "localhost" | "[::1]")
+            )
+            && verified.principal == operator,
+        principal: verified.principal,
+        event_id: verified.event_id,
+        valid_until: verified.valid_until,
+        operator,
+    };
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post)
+        .with_body(Some(JsValue::from_str(&serde_json::to_string(&payload)?)));
+    let internal = Request::new_with_init("https://project.internal/", &init)?;
+    env.durable_object("PROJECTS")?
         .id_from_name(project)?
         .get_stub()?
-        .fetch_with_request(request)
+        .fetch_with_request(internal)
         .await
-}
-
-enum Operation<'a> {
-    Create,
-    Read(&'a str),
-    #[cfg(feature = "storage-probe")]
-    Probe,
-}
-
-fn route(path: &str, method: Method) -> Option<(&str, Operation<'_>)> {
-    let mut segments = path.strip_prefix("/projects/")?.split('/');
-    let project = segments.next()?;
-    let operation = match (method, segments.next()?, segments.next()) {
-        (Method::Post, "nodes", None) => Operation::Create,
-        (Method::Get, "nodes", Some(id)) => Operation::Read(id),
-        #[cfg(feature = "storage-probe")]
-        (Method::Get, "_storage-probe", None) => Operation::Probe,
-        _ => return None,
-    };
-    segments.next().is_none().then_some((project, operation))
 }
 
 #[durable_object]
@@ -73,58 +131,76 @@ impl DurableObject for Project {
     }
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
-        let path = request.path();
-        let Some((_, operation)) = route(&path, request.method()) else {
-            return Response::error("Not found", 404);
-        };
-        let sql = self.storage.sql();
-        match operation {
-            Operation::Create => {
-                let node: Node = match request.json().await {
-                    Ok(node) => node,
-                    Err(_) => return Response::error("Invalid node JSON", 400),
-                };
-                if let Err(error) = node.validate() {
-                    return Response::error(error.to_string(), 400);
-                }
-                self.initialize(&sql)?;
-                let inserted = sql
-                    .exec(
-                        "INSERT INTO nodes (id, path, title) VALUES (?, ?, ?) \
-                         ON CONFLICT DO NOTHING RETURNING id, path, title",
-                        vec![node.id.into(), node.path.into(), node.title.into()],
-                    )?
-                    .to_array::<Node>()?;
-                match inserted.first() {
-                    Some(node) => Ok(Response::from_json(node)?.with_status(201)),
-                    None => Response::error("Node ID or path already exists", 409),
-                }
-            }
-            Operation::Read(id) => {
-                if validate_id(id).is_err() {
-                    return Response::error("Invalid node ID", 400);
-                }
-                self.initialize(&sql)?;
-                let rows = sql
-                    .exec(
-                        "SELECT id, path, title FROM nodes WHERE id = ?",
-                        vec![id.into()],
-                    )?
-                    .to_array::<Node>()?;
-                match rows.first() {
-                    Some(node) => Response::from_json(node),
-                    None => Response::error("Node not found", 404),
-                }
-            }
-            #[cfg(feature = "storage-probe")]
-            Operation::Probe => {
-                self.initialize(&sql)?;
-                match probe::run(&self.storage, &sql) {
-                    Ok(response) => Ok(response),
-                    Err(error) => Response::error(error.to_string(), 500),
-                }
-            }
+        let input: AuthenticatedRequest = request.json().await?;
+        let now = (js_sys::Date::now() / 1000.0) as i64;
+        if now > input.valid_until {
+            return Response::error("Authentication event expired", 401);
         }
+        let sql = self.storage.sql();
+        self.initialize(&sql)?;
+        #[cfg(feature = "storage-probe")]
+        if input.probe && input.method == "GET" && input.route == "/_storage-probe" {
+            return probe::run(&self.storage, &sql);
+        }
+        let input = tixology_domain::Request {
+            method: input.method,
+            route: input.route,
+            body: input.body,
+            principal: input.principal,
+            event_id: input.event_id,
+            valid_until: input.valid_until,
+            now,
+            operator: input.operator,
+        };
+        let result = RefCell::new(None);
+        let transaction = transaction_sync(&self.storage, || {
+            let reply = dispatch(&Sqlite(&sql), &input);
+            let failed = reply.is_err();
+            result.replace(Some(reply));
+            if failed {
+                return Err(Error::from("Request rejected"));
+            }
+            Ok(())
+        });
+        match (transaction, result.into_inner()) {
+            (Ok(()), Some(Ok(reply))) => {
+                Ok(Response::from_json(&reply.body)?.with_status(reply.status))
+            }
+            (Err(_), Some(Err(failure))) => {
+                Ok(Response::from_json(&failure.body)?.with_status(failure.status))
+            }
+            (Err(error), _) => Err(error),
+            _ => Err(Error::from("Missing transaction result")),
+        }
+    }
+}
+
+struct Sqlite<'a>(&'a SqlStorage);
+
+impl Db for Sqlite<'_> {
+    fn query(&self, sql: &str, args: &[Value]) -> std::result::Result<Vec<Value>, String> {
+        let args = args
+            .iter()
+            .map(sql_value)
+            .collect::<Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        self.0
+            .exec(sql, args)
+            .and_then(|cursor| cursor.to_array())
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn sql_value(value: &Value) -> Result<SqlStorageValue> {
+    match value {
+        Value::Null => Ok(SqlStorageValue::Null),
+        Value::Bool(value) => Ok(i32::from(*value).into()),
+        Value::Number(number) if number.is_i64() => {
+            SqlStorageValue::try_from_i64(number.as_i64().unwrap())
+        }
+        Value::Number(number) if number.is_f64() => Ok(number.as_f64().unwrap().into()),
+        Value::String(value) => Ok(value.as_str().into()),
+        _ => Err(Error::from("Unsupported SQLite parameter")),
     }
 }
 
@@ -153,8 +229,11 @@ impl Project {
                     sql.exec("INSERT INTO tixology_schema (version) VALUES (1)", None)?;
                 }
                 [Migration { version: 1 }] => {}
+                [Migration { version: 2 }] => return Ok(()),
                 _ => return Err(Error::from("Unexpected project schema version")),
             }
+            sql.exec(MIGRATION_V2, None)?;
+            sql.exec("UPDATE tixology_schema SET version = 2", None)?;
             Ok(())
         })?;
         self.initialized.set(true);

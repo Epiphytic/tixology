@@ -12,8 +12,12 @@ storage-probe = []
 
 [dependencies]
 worker = "0.9.0"
+futures-util = "0.3"
 tixology = { path = "../.." }
+tixology-domain = { path = "../domain" }
+tixology-identity = { path = "../identity" }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
 wasm-bindgen = "0.2.130"
 
 [profile.release]

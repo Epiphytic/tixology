@@ -6,13 +6,15 @@ publish = false
 
 [dependencies]
 tixology = { path = "../.." }
+tixology-domain = { path = "../domain" }
+tixology-identity = { path = "../identity" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "net", "rt"] }
+serde_json = "1"
 
 [dev-dependencies]
-serde_json = "1"
 tempfile = "3"
 
 [profile.release]

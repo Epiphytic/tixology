@@ -26,7 +26,7 @@ pub fn run(storage: &Storage, sql: &SqlStorage) -> Result<Response> {
             None,
         )?;
         sql.exec(
-            "INSERT INTO edges (from_id, to_id) VALUES ('rolled-back', 'missing')",
+            "INSERT INTO edges (from_id, to_id, kind) VALUES ('rolled-back', 'missing', 'references')",
             None,
         )?;
         Ok(())
