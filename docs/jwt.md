@@ -24,7 +24,7 @@ Copy the complete `jwt:` value into a grant's `recipient` or a handoff's `assign
 
 ## Read and write
 
-On the client, set `TIXOLOGY_ACCESS_TOKEN`, `TIXOLOGY_ORIGIN` and `TIXOLOGY_PROJECT`. Unset `TIXOLOGY_SECRET_KEY` when selecting JWT. An unbound bearer access token can read, search, export, and subscribe to watches. The server checks grants on delivery and ends delivery when the credential expires.
+On the client, set `TIXOLOGY_ACCESS_TOKEN`, `TIXOLOGY_ORIGIN` and `TIXOLOGY_PROJECT`. Unset `TIXOLOGY_SECRET_KEY` when selecting JWT. An unbound bearer access token can read, search, export, and subscribe to watches. The server checks grants on delivery and closes an idle JWT watch with code 4003 when its token expires.
 
 For writes, obtain an access token bound by `cnf.jkt` to the agent's own P-256 proof key. Set `TIXOLOGY_DPOP_SECRET_KEY` to the corresponding 32-byte hexadecimal private scalar. The CLI sends the token under the DPoP authorization scheme and signs a fresh proof for each request, including reads and upgrades with a bound token. Keep the issuer's signing key at the issuer.
 
