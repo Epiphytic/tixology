@@ -4,8 +4,8 @@
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by the ontology and scoped-import pull requests. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
-    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation .
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment and signing-profile changes. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore .
 
 tx:initial a tx:Commit ;
     rdfs:label "Initialize Rust library" ;
@@ -136,7 +136,9 @@ tx:scopedImportsImplementation a tx:PullRequest ;
     tx:number 11 ;
     tx:workItem "tixology-4ke" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/11> ;
-    tx:state "open" ;
+    tx:mergeCommit <https://github.com/Epiphytic/tixology/commit/34d48be41c2be892fa7dc11d4481a669d65e0408> ;
+    tx:state "merged" ;
+    tx:mergedAt "2026-12-03T21:48:00Z"^^xsd:dateTime ;
     tx:follows tx:pr10, tx:pr9 ;
     tx:affects tx:specification, tx:imports, tx:importConflicts, tx:beadsImports, tx:rdfImports, tx:runtime, tx:migrations, tx:nodes, tx:edges, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/157af9cd21008111c8c68a7ed322f8f30f507428>,
@@ -146,6 +148,20 @@ tx:scopedImportsImplementation a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/dbffb0052abdf4be257f310c2ff52588a7058afc/qa/README.md#scoped-import-profile> .
+
+tx:cloudDeployAndKeystore a tx:PullRequest ;
+    rdfs:label "Deploy Cloudflare Workers with Terraform and store CLI signing keys natively" ;
+    rdfs:comment "Adds Terraform deployment for distinct development and production Worker sites, local Nostr signing profiles, and deployment and credential verification. Updates the repository ontologies and reconciles the scoped-import pull request's merge metadata." ;
+    tx:number 12 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/12> ;
+    tx:state "open" ;
+    tx:workItem "tixology-jmd", "tixology-jmd.1", "tixology-jmd.2" ;
+    tx:follows tx:scopedImportsImplementation ;
+    tx:affects tx:release, tx:operations, tx:cloudflareSites, tx:cli, tx:signingProfiles, tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/ff3c3cb0d4487b21b582c3c336d981369bcdf48e>,
+        <https://github.com/Epiphytic/tixology/commit/90566b2ab8d4abe5347a79b3f91014c62a847c0c>,
+        <https://github.com/Epiphytic/tixology/commit/7a3af9b65c6b090a2c277e9cb63580dd22fb2b94>,
+        <https://github.com/Epiphytic/tixology/commit/653de593cf32433e0511d7e77ce19ea8a78db266> .
 
 tx:sharedCore a tx:Decision ;
     rdfs:label "Share project rules across runtimes" ;
@@ -418,3 +434,21 @@ tx:boundedRdfMatching a tx:Decision ;
     tx:recordedIn tx:scopedImportsImplementation ;
     tx:affects tx:rdfImports, tx:verification ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/0d8cf3b5bc2f6b2fcf81aa7b6f47abb3887fd5e1> .
+
+tx:separateCloudflareSites a tx:Decision ;
+    rdfs:label "Provision independent Cloudflare Workers on custom HTTPS domains" ;
+    rdfs:comment "Give development and production separate Worker names, hostnames and local Terraform state. Keep the state outside the checkout to reuse it across worktrees, with a lock for each site. Configure each Worker to verify signed requests for its own canonical HTTPS origin, with public operator verification parameters and an independent SQLite Durable Object namespace." ;
+    tx:recordedIn tx:cloudDeployAndKeystore ;
+    tx:affects tx:operations, tx:cloudflareSites ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/main.tf>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/sites.tftest.hcl> .
+
+tx:nativeSigningProfiles a tx:Decision ;
+    rdfs:label "Use operating system credential storage for CLI signing profiles" ;
+    rdfs:comment "Keep Nostr signing keys in macOS Keychain or Linux Secret Service. Preserve environment credentials for headless use and reject requests that select both an explicit stored profile and environment credentials. Serialize CLI creation on Linux with a non-preemptible D-Bus name while checking and writing the profile." ;
+    tx:recordedIn tx:cloudDeployAndKeystore ;
+    tx:affects tx:cli, tx:signingProfiles ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/90566b2ab8d4abe5347a79b3f91014c62a847c0c>,
+        <https://github.com/Epiphytic/tixology/commit/7a3af9b65c6b090a2c277e9cb63580dd22fb2b94>,
+        <https://github.com/Epiphytic/tixology/commit/653de593cf32433e0511d7e77ce19ea8a78db266> .

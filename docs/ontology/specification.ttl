@@ -285,7 +285,7 @@ tx:watchRecovery a tx:Capability ;
 tx:release a tx:Capability ;
     tx:partOf tx:specification ;
     rdfs:label "Release tooling and operations" ;
-    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. Shared dual-host tests verify a delegated agent claiming a task, updating a specification, recording an approval, completing the task and waking the lead's watcher. The release comparison records artifact size, native idle RSS and timed signed operations against milestone 1." ;
+    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. Operators can provision separate Cloudflare development and production sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a task, updating a specification, recording an approval, completing the task and waking the lead's watcher. The release comparison records artifact size, native idle RSS and timed signed operations against milestone 1." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
@@ -298,7 +298,7 @@ tx:release a tx:Capability ;
 tx:cli a tx:Capability ;
     tx:partOf tx:release ;
     rdfs:label "Agent CLI and transport behavior" ;
-    rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync and RDF timestamp flags. The tixology CLI supports pubkey, jwt-principal, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate." ;
+    rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync and RDF timestamp flags. The tixology CLI supports key generate, key import, pubkey, jwt-principal, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs> ;
@@ -306,10 +306,26 @@ tx:cli a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
 
+tx:signingProfiles a tx:Capability ;
+    tx:partOf tx:cli ;
+    rdfs:label "OS-backed CLI signing profiles" ;
+    rdfs:comment "The key generate and key import commands create a named Nostr signing identity and print its public key. Import reads a 32-byte hex key from redirected standard input. A profile name has 1 to 32 lowercase letters, digits, hyphens or underscores and starts with a letter or digit. Native credentials use macOS Keychain or Linux Secret Service and creation refuses an existing identity. An explicit --profile for pubkey or signed commands conflicts with configured Nostr or JWT environment credentials. With no explicit profile, those commands first use configured environment credentials and otherwise load the default stored profile." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore/macos.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore/linux.rs> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#release-footprint>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#linux-signing-keys> .
+
 tx:operations a tx:Capability ;
     tx:partOf tx:release ;
     rdfs:label "Local backup and Worker deployment" ;
-    rdfs:comment "Native project filenames are lowercase SHA-256 digests of the exact project ID plus .sqlite3. The native operations guide documents SQLite online backup to a snapshot, restore in a fresh directory and integrity verification. The Worker deployment config uses the PROJECTS SQLite binding and disables public previews. Cloudflare point-in-time restore is a deployed-object maintenance operation. Local workerd cannot exercise it." ;
+    rdfs:comment "Native project filenames are lowercase SHA-256 digests of the exact project ID plus .sqlite3. The native operations guide documents SQLite online backup to a snapshot, restore in a fresh directory and integrity verification. The Worker deployment config uses the PROJECTS SQLite binding and disables public previews. Terraform provisions separate development and production Worker sites for custom HTTPS origins. Cloudflare point-in-time restore is a deployed-object maintenance operation. Local workerd cannot exercise it." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/wrangler.toml>,
@@ -318,10 +334,22 @@ tx:operations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> .
 
+tx:cloudflareSites a tx:Capability ;
+    tx:partOf tx:operations ;
+    rdfs:label "Separate Cloudflare development and production sites" ;
+    rdfs:comment "The deployment script builds the locked Worker bundle and runs Terraform plan or apply using separate locked local state for dev and prod under an absolute STATE_DIR outside the checkout. Site configuration supplies distinct hostnames and Worker names, a DNS zone, an operator public key, and optional JWT verification settings. Each Worker version binds its own SQLite Project Durable Object and uses the site's custom HTTPS origin for signed requests. Terraform protects the Worker against replacement and deletion. The Worker subdomain and previews are disabled." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/main.tf>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/operations.md#cloudflare-worker> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/sites.tftest.hcl>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_deploy.py> .
+
 tx:verification a tx:Capability ;
     tx:partOf tx:release ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. make profile measures authenticated native and Worker requests. The QA guide records release conditions and workloads, including separate task, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review." ;
+    rdfs:comment "make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. make profile measures authenticated native and Worker requests. The QA guide records release conditions and workloads, including separate task, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
@@ -336,6 +364,7 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/README.md> .
 
 tx:imports a tx:Capability ;
