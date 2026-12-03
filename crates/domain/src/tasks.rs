@@ -185,7 +185,7 @@ impl Operation<'_> {
         status: &str,
     ) -> Result<Value, Failure> {
         let response = if self.permitted("task", &node.path, READ)? {
-            node.response()?
+            self.visible_task_node(node)?
         } else {
             json!({"id": id})
         };
@@ -261,7 +261,7 @@ impl Operation<'_> {
                 let assignee = row["assignee"].clone();
                 let node: StoredNode =
                     serde_json::from_value(row).map_err(|_| Failure::internal())?;
-                Ok(with_state(node.response()?, assignee, "ready"))
+                Ok(with_state(self.visible_task_node(&node)?, assignee, "ready"))
             })
             .collect::<Result<Vec<_>, Failure>>()?;
         Ok(json!(tasks))
@@ -379,6 +379,7 @@ impl Operation<'_> {
             &[json!(id), json!(self.req.now)],
         )?;
         self.query("UPDATE nodes SET task_open = 0 WHERE id = ?1", &[json!(id)])?;
+        self.advance_import_clock(id)?;
         self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
         self.task_response(id, &node, &self.task_state(id)?, "completed")
     }

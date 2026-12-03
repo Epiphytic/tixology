@@ -231,13 +231,14 @@ fn decode<T: DeserializeOwned>(row: Value) -> Result<T, Failure> {
 type Nodes = BTreeMap<String, StoredNode>;
 
 fn graph(
+    operation: &Operation<'_>,
     nodes: Nodes,
     edges: BTreeSet<Edge>,
     boundaries: BTreeSet<Boundary>,
 ) -> Result<Value, Failure> {
     let nodes = nodes
         .into_values()
-        .map(|node| node.response())
+        .map(|node| operation.visible_task_node(&node))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({"nodes": nodes, "edges": edges, "boundaries": boundaries}))
 }
@@ -374,7 +375,7 @@ impl Operation<'_> {
         if let Some(limit) = history_limit {
             self.add_history(&mut nodes, &mut edges, scope, limit)?;
         }
-        graph(nodes, edges, BTreeSet::new())
+        graph(self, nodes, edges, BTreeSet::new())
     }
 
     fn export_subtree(
@@ -389,7 +390,7 @@ impl Operation<'_> {
             let mut nodes = Nodes::from([(root.id.clone(), root)]);
             let mut edges = BTreeSet::new();
             self.add_history(&mut nodes, &mut edges, scope, limit)?;
-            return graph(nodes, edges, BTreeSet::new());
+            return graph(self, nodes, edges, BTreeSet::new());
         }
         let mut nodes = self.nodes_in_branches(&[root.path])?;
         let selected: Vec<_> = nodes.values().collect();
@@ -410,7 +411,7 @@ impl Operation<'_> {
         if let Some(limit) = history_limit {
             self.add_history(&mut nodes, &mut edges, scope, limit)?;
         }
-        graph(nodes, edges, boundaries)
+        graph(self, nodes, edges, boundaries)
     }
 
     fn neighbors<'a>(
@@ -491,7 +492,7 @@ impl Operation<'_> {
         if let Some(limit) = history_limit {
             self.add_history(&mut nodes, &mut edges, scope, limit)?;
         }
-        let mut result = graph(nodes, edges, boundaries)?;
+        let mut result = graph(self, nodes, edges, boundaries)?;
         result["roots"] = json!(roots);
         Ok(result)
     }
