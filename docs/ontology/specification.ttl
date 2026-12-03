@@ -3,7 +3,7 @@
 
 tx:specification a tx:Specification ;
     rdfs:label "Tixology as-built specification" ;
-    rdfs:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tasks. Deployment authority governs work across project boundaries through working epochs and scoped grants." ;
+    rdfs:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tasks. Deployment authority governs work across project boundaries through working epochs and scoped grants. The agent CLI has a verified binary installer and a local initializer." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/7c29943939bcaf612c68fdb2f06a14cdf74e9522/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> .
 
 tx:runtime a tx:Capability ;
@@ -325,28 +325,71 @@ tx:watchRecovery a tx:Capability ;
 tx:release a tx:Capability ;
     tx:partOf tx:specification ;
     rdfs:label "Release tooling and operations" ;
-    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a task, updating a specification, recording an approval, completing the task and waking the lead's watcher. The release comparison records artifact size, native idle RSS and timed signed operations against milestone 1." ;
+    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. Each eligible pull request merge to main triggers publication of four attested CLI binaries with an Angular-style version increment. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a task, updating a specification, recording an approval, completing the task and waking the lead's watcher. The release comparison records artifact size, native idle RSS and timed signed operations against milestone 1." ;
     tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/scripts/baseline.py> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/README.md> .
+
+tx:cliReleasePublication a tx:Capability ;
+    tx:partOf tx:release ;
+    rdfs:label "Versioned, attested CLI releases from pull request merges" ;
+    rdfs:comment "A main-branch push triggers the workflow for that SHA. Only a GitHub-confirmed pull request merge at the push tip qualifies for publication. The active main ruleset requires pull requests and prohibits non-fast-forward updates and deletion. Version selection starts at 0.1.0 or resumes from a prior published stable tag on main. For each merge it uses the highest increment among the merged commit messages. An Angular feature increments the minor version, an incompatible change marker increments the major version, and other changes increment the patch version. GitHub-hosted runners build and smoke-test the locked tix binary with that version on x86-64 and ARM64 macOS and GNU/Linux. Publication requires GitHub build attestations for every binary, an exact tag-to-commit match, and a draft with the complete checked asset set. Retries preserve published assets. GitHub Enterprise Cloud is required to attest from a private repository." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#trigger-a-cli-release>,
+        <https://github.com/Epiphytic/tixology/rules/28706046> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py> .
+
+tx:cliInstaller a tx:Capability ;
+    tx:partOf tx:release ;
+    rdfs:label "Attestation-verified CLI installation and upgrades" ;
+    rdfs:comment "Run the root setup.sh with authenticated GitHub CLI access to fetch the latest stable vMAJOR.MINOR.PATCH release and select the matching tix target on x86-64 or ARM64 macOS or GNU/Linux. The installer resolves the Git tag to its commit using the GitHub API. Verification requires an attestation for the downloaded bytes from this repository's release.yml on refs/heads/main, with a source digest equal to that tag's commit and with self-hosted runners denied. Only after verification does the installer replace tix and install the tixology alias. The default destination is the user's ~/.local/bin and TIX_INSTALL_DIR overrides it. A missing or rejected attestation leaves an existing executable in place." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/README.md#install-and-initialize-the-cli> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml> .
 
 tx:cli a tx:Capability ;
     tx:partOf tx:release ;
     rdfs:label "Agent CLI and transport behavior" ;
-    rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync and RDF timestamp flags. Setup configures named Cloudflare sites. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate." ;
+    rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync and RDF timestamp flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client or delegates named Cloudflare provisioning to the existing setup command. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate." ;
     tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/tix.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
+
+tx:cliLocalInit a tx:Capability ;
+    tx:partOf tx:cli ;
+    rdfs:label "Initialize a local client outside a checkout" ;
+    rdfs:comment "The init and init local commands resolve the local client configuration under an absolute XDG_CONFIG_HOME or ~/.config. They default to a loopback origin and the demo project, validate user overrides, and save the origin and project for later commands. They create or reuse an OS-backed signing profile and remember its name, or use existing environment credentials without saving a profile name or credentials. The command prints the signing public key or local server configuration and the bootstrap next step. The client configuration file is private. Starting a service and bootstrapping its project require separate commands." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml> .
 
 tx:signingProfiles a tx:Capability ;
     tx:partOf tx:cli ;
@@ -392,13 +435,15 @@ tx:cloudflareSites a tx:Capability ;
 tx:siteSetup a tx:Capability ;
     tx:partOf tx:cloudflareSites ;
     rdfs:label "Named-site setup and initial epoch provisioning" ;
-    rdfs:comment "The setup command defaults to dev and accepts a site name. It prompts for missing site settings and reads a prompted token with terminal echo disabled. Account and token settings are shared across sites in the private ignored environment file. The CLI creates distinct cold and working profiles in the OS credential store and reuses existing settings and keys on retry. Setup presents a saved Terraform plan for confirmation before applying it, verifies the expected cold root over the site’s HTTPS endpoint and issues the initial epoch. Future issuance requires an explicit authority command. Upgrading an existing operator-key deployment requires an explicit Terraform apply before setup can issue its first epoch." ;
+    rdfs:comment "The setup command defaults to dev and accepts a site name. The init deploy command delegates to site setup and can select a source checkout explicitly. It prompts for missing site settings and reads a prompted token with terminal echo disabled. Account and token settings are shared across sites in the private ignored environment file. The CLI creates distinct cold and working profiles in the OS credential store and reuses existing settings and keys on retry. Setup presents a saved Terraform plan for confirmation before applying it, verifies the expected cold root over the site’s HTTPS endpoint and issues the initial epoch. Future issuance requires an explicit authority command. Upgrading an existing operator-key deployment requires an explicit Terraform apply before setup can issue its first epoch." ;
     tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/operations.md> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_deploy.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
@@ -406,14 +451,19 @@ tx:siteSetup a tx:Capability ;
 tx:verification a tx:Capability ;
     tx:partOf tx:release ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. make profile measures authenticated native and Worker requests. The QA guide records release conditions and workloads, including separate task, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The deployment fixture uses the CLI to issue working epochs and exercises signed cross-project grant ancestry, revocation, watch delivery and cold-root recovery across host restarts on native SQLite and local workerd. The local workerd fixture also checks three-page catch-up across restarts, including rejection of a divergent ledger revision. The separate capacity profile measures fresh project bootstrap and 32 signed reads at 128 and 2,048 live deployment grants. The Linux setup fixture uses a disposable credential store and Terraform stand-ins to verify named-site provisioning and retry behavior. It then uses the generated cold and working keys to sign epoch issuance, project bootstrap and reads, and revocation against a native SQLite server. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review." ;
+    rdfs:comment "make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. make profile measures authenticated native and Worker requests. The QA guide records release conditions and workloads, including separate task, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The deployment fixture uses the CLI to issue working epochs and exercises signed cross-project grant ancestry, revocation, watch delivery and cold-root recovery across host restarts on native SQLite and local workerd. The local workerd fixture also checks three-page catch-up across restarts, including rejection of a divergent ledger revision. The separate capacity profile measures fresh project bootstrap and 32 signed reads at 128 and 2,048 live deployment grants. The Linux setup fixture uses a disposable credential store and Terraform stand-ins to verify named-site provisioning and retry behavior. It then uses the generated cold and working keys to sign epoch issuance, project bootstrap and reads, and revocation against a native SQLite server. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review. Pull request release checks exercise installer admission and failure paths, version selection and retry behavior, and source installation and version output for both CLI names. The Linux release checks also run init twice under a disposable Secret Service session and check that both CLI names return the same stored public key." ;
     tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
