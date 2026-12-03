@@ -193,7 +193,7 @@ fn migration_installs_saved_schema_with_fts_and_foreign_keys() {
     let version: i32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     connection
         .execute_batch(
             "CREATE TRIGGER check_connection AFTER INSERT ON nodes BEGIN
@@ -428,4 +428,94 @@ fn malformed_chunked_body_is_a_bad_request() {
     let mut status_line = String::new();
     BufReader::new(stream).read_line(&mut status_line).unwrap();
     assert!(status_line.starts_with("HTTP/1.1 400 "), "{status_line}");
+}
+
+#[test]
+fn task_leases_expire_without_http_traffic() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
+    assert_eq!(server.request("POST", "/projects/alpha/nodes", NODE).0, 201);
+    let (status, body) = server.request(
+        "POST",
+        "/projects/alpha/tasks/n1/claim",
+        r#"{"lease_seconds":1}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+
+    let connection = Connection::open(&database_files(dir.path())[0]).unwrap();
+    assert_reaped(&connection);
+}
+
+#[test]
+fn failed_task_migration_rolls_back_new_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let connection = legacy_database(dir.path());
+    connection
+        .execute_batch(tixology_domain::MIGRATION_V2)
+        .unwrap();
+    connection
+        .execute_batch("PRAGMA user_version = 2; CREATE TABLE task_handoffs (conflict TEXT);")
+        .unwrap();
+    let server = Server::start(dir.path());
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                "/projects/alpha/bootstrap",
+                &json!({"recipient": OPERATOR}).to_string(),
+            )
+            .0,
+        500
+    );
+    let version: i32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    let tables: i32 = connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name IN ('task_state', 'task_leases')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0);
+}
+
+#[test]
+fn startup_scan_recovers_persisted_leases_without_http_traffic() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
+    assert_eq!(server.request("POST", "/projects/alpha/nodes", NODE).0, 201);
+    let (status, body) = server.request(
+        "POST",
+        "/projects/alpha/tasks/n1/claim",
+        r#"{"lease_seconds":60}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    drop(server);
+
+    let connection = Connection::open(&database_files(dir.path())[0]).unwrap();
+    let updated = connection
+        .execute("UPDATE task_leases SET expires_at = unixepoch() - 1", [])
+        .unwrap();
+    assert_eq!(updated, 1);
+    let _server = Server::start(dir.path());
+    assert_reaped(&connection);
+}
+
+fn assert_reaped(connection: &Connection) {
+    connection.busy_timeout(Duration::from_secs(1)).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let leases: i64 = connection
+            .query_row("SELECT count(*) FROM task_leases", [], |row| row.get(0))
+            .unwrap();
+        if leases == 0 {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "lease was not reaped");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

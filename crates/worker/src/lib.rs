@@ -4,7 +4,10 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::{MIGRATION_V1, validate_id};
-use tixology_domain::{Db, MIGRATION_V2, dispatch, parse_root_recipient};
+use tixology_domain::{
+    Db, Failure, MIGRATION_V2, MIGRATION_V3, dispatch, next_deadline, parse_root_recipient,
+    reap_expired,
+};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
@@ -181,17 +184,26 @@ impl DurableObject for Project {
             operator: input.operator,
         };
         let result = RefCell::new(None);
+        let rearm = input.method != "GET";
+        let deadline = Cell::new(None);
         let transaction = transaction_sync(&self.storage, || {
-            let reply = dispatch(&Sqlite(&sql), &input);
+            let db = Sqlite(&sql);
+            let reply = dispatch(&db, &input);
             let failed = reply.is_err();
             result.replace(Some(reply));
             if failed {
                 return Err(Error::from("Request rejected"));
             }
+            if rearm {
+                deadline.set(next_deadline(&db).map_err(database_error)?);
+            }
             Ok(())
         });
         match (transaction, result.into_inner()) {
             (Ok(()), Some(Ok(reply))) => {
+                if rearm {
+                    self.rearm(deadline.get()).await?;
+                }
                 Ok(Response::from_json(&reply.body)?.with_status(reply.status))
             }
             (Err(_), Some(Err(failure))) => {
@@ -201,6 +213,24 @@ impl DurableObject for Project {
             _ => Err(Error::from("Missing transaction result")),
         }
     }
+
+    async fn alarm(&self) -> Result<Response> {
+        let sql = self.storage.sql();
+        self.initialize(&sql)?;
+        let db = Sqlite(&sql);
+        let deadline = Cell::new(None);
+        transaction_sync(&self.storage, || {
+            reap_expired(&db, (js_sys::Date::now() / 1000.0) as i64).map_err(database_error)?;
+            deadline.set(next_deadline(&db).map_err(database_error)?);
+            Ok(())
+        })?;
+        self.rearm(deadline.get()).await?;
+        Response::ok("")
+    }
+}
+
+fn database_error(failure: Failure) -> Error {
+    Error::from(failure.body.to_string())
 }
 
 struct Sqlite<'a>(&'a SqlStorage);
@@ -238,6 +268,19 @@ struct Migration {
 }
 
 impl Project {
+    async fn rearm(&self, deadline: Option<i64>) -> Result<()> {
+        // Invoke the alarm write before yielding. workerd coalesces it with
+        // the preceding SQLite writes, and no other event can choose a
+        // deadline between the query and this write.
+        match deadline {
+            Some(deadline) => {
+                let date = js_sys::Date::new(&JsValue::from_f64(deadline as f64 * 1000.0));
+                self.storage.set_alarm(ScheduledTime::new(date)).await
+            }
+            None => self.storage.delete_alarm().await,
+        }
+    }
+
     fn initialize(&self, sql: &SqlStorage) -> Result<()> {
         if self.initialized.get() {
             return Ok(());
@@ -251,17 +294,25 @@ impl Project {
             let versions = sql
                 .exec("SELECT version FROM tixology_schema", None)?
                 .to_array::<Migration>()?;
-            match versions.as_slice() {
+            let version = match versions.as_slice() {
                 [] => {
                     sql.exec(MIGRATION_V1, None)?;
                     sql.exec("INSERT INTO tixology_schema (version) VALUES (1)", None)?;
+                    1
                 }
-                [Migration { version: 1 }] => {}
-                [Migration { version: 2 }] => return Ok(()),
+                [
+                    Migration {
+                        version: version @ (1 | 2),
+                    },
+                ] => *version,
+                [Migration { version: 3 }] => return Ok(()),
                 _ => return Err(Error::from("Unexpected project schema version")),
+            };
+            if version < 2 {
+                sql.exec(MIGRATION_V2, None)?;
             }
-            sql.exec(MIGRATION_V2, None)?;
-            sql.exec("UPDATE tixology_schema SET version = 2", None)?;
+            sql.exec(MIGRATION_V3, None)?;
+            sql.exec("UPDATE tixology_schema SET version = 3", None)?;
             Ok(())
         })?;
         self.initialized.set(true);

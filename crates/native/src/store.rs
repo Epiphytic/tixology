@@ -1,4 +1,11 @@
-use std::{error::Error, fmt::Write, path::PathBuf, time::Duration};
+use std::{
+    collections::HashMap,
+    error::Error,
+    fmt::Write,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    time::Duration,
+};
 
 use rusqlite::{
     Connection, OpenFlags, TransactionBehavior, params_from_iter,
@@ -7,16 +14,45 @@ use rusqlite::{
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology::MIGRATION_V1;
-use tixology_domain::{Db, Failure, MIGRATION_V2, Reply, Request, dispatch, parse_root_recipient};
+use tixology_domain::{
+    Db, Failure, MIGRATION_V2, MIGRATION_V3, Reply, Request, dispatch, next_deadline,
+    parse_root_recipient, reap_expired,
+};
+
+const OPEN_PROJECT: OpenFlags =
+    OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NOFOLLOW);
 
 #[derive(Clone)]
 pub struct Store {
     directory: PathBuf,
+    lease_changes: Sender<PathBuf>,
 }
 
 impl Store {
-    pub fn new(directory: PathBuf) -> Self {
-        Self { directory }
+    pub fn new(directory: PathBuf) -> std::io::Result<Self> {
+        let mut deadlines = HashMap::new();
+        for entry in directory.read_dir()? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if entry.file_type()?.is_file()
+                && name
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".sqlite3"))
+                    .is_some_and(|stem| {
+                        stem.len() == 64 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+            {
+                deadlines.insert(entry.path(), 0);
+            }
+        }
+        let (lease_changes, changes) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("project-lease-timer".to_owned())
+            .spawn(move || run_lease_timer(deadlines, changes))?;
+        Ok(Self {
+            directory,
+            lease_changes,
+        })
     }
 
     pub fn request(
@@ -25,9 +61,8 @@ impl Store {
         mut request: Request,
     ) -> Result<Result<Reply, Failure>, Box<dyn Error + Send + Sync>> {
         let path = self.path(project);
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let mut connection = if path.try_exists()? {
-            Connection::open_with_flags(path, flags)?
+            open_project(&path, OPEN_PROJECT)?
         } else if request.method == "POST"
             && request.route.split('?').next() == Some("/bootstrap")
             && request.principal == request.operator
@@ -35,7 +70,7 @@ impl Store {
             if let Err(failure) = parse_root_recipient(&request.body) {
                 return Ok(Err(failure));
             }
-            Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_CREATE)?
+            open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE)?
         } else {
             let (status, error) = match request.method.as_str() {
                 "POST" | "PUT" | "PATCH" => (403, "permission denied"),
@@ -46,8 +81,6 @@ impl Store {
                 body: serde_json::json!({"error": error}),
             }));
         };
-        connection.busy_timeout(Duration::from_secs(5))?;
-        connection.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut connection)?;
 
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -62,6 +95,9 @@ impl Store {
         };
         if result.is_ok() {
             transaction.commit()?;
+            if request.method != "GET" {
+                self.lease_changes.send(path)?;
+            }
         } else {
             transaction.rollback()?;
         }
@@ -79,21 +115,92 @@ impl Store {
     }
 }
 
+fn open_project(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
+    let connection = Connection::open_with_flags(path, flags)?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    Ok(connection)
+}
+
+fn run_lease_timer(mut deadlines: HashMap<PathBuf, i64>, changes: Receiver<PathBuf>) {
+    loop {
+        // A notification invalidates our estimate. Fetch the current deadline under
+        // the write lock, even if notifications from concurrent commits arrive out of order.
+        for path in changes.try_iter().take(256) {
+            deadlines.insert(path, 0);
+        }
+        let now = crate::unix_seconds();
+        deadlines.retain(|path, deadline| {
+            if *deadline > now {
+                return true;
+            }
+            match recover_leases(path) {
+                Ok(Some(next)) => *deadline = next,
+                Ok(None) => return false,
+                Err(error) => {
+                    eprintln!("project lease recovery for {}: {error}", path.display());
+                    *deadline = crate::unix_seconds() + 1;
+                }
+            }
+            true
+        });
+
+        let change = match deadlines.values().min() {
+            Some(deadline) => {
+                let until = std::time::UNIX_EPOCH + Duration::from_secs(*deadline as u64);
+                let remaining = until
+                    .duration_since(std::time::SystemTime::now())
+                    .unwrap_or_default();
+                changes.recv_timeout(remaining)
+            }
+            None => changes.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match change {
+            Ok(path) => {
+                deadlines.insert(path, 0);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+fn recover_leases(path: &Path) -> Result<Option<i64>, Box<dyn Error + Send + Sync>> {
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let mut connection = open_project(path, OPEN_PROJECT)?;
+    // Older schemas cannot contain leases. They migrate on demand.
+    if schema_version(&connection)? != 3 {
+        return Ok(None);
+    }
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let db = Sqlite(&transaction);
+    reap_expired(&db, crate::unix_seconds()).map_err(|error| error.body.to_string())?;
+    let next = next_deadline(&db).map_err(|error| error.body.to_string())?;
+    transaction.commit()?;
+    Ok(next)
+}
+
 fn migrate(connection: &mut Connection) -> Result<(), Box<dyn Error + Send + Sync>> {
-    if schema_version(connection)? == 2 {
+    if schema_version(connection)? == 3 {
         return Ok(());
     }
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Re-read after obtaining the write lock in case another request migrated first.
-    match schema_version(&transaction)? {
+    let version = schema_version(&transaction)?;
+    match version {
         0 => transaction.execute_batch(MIGRATION_V1)?,
-        1 => {}
-        2 => return Ok(()),
+        1 | 2 => {}
+        3 => return Ok(()),
         version => return Err(format!("unsupported schema version {version}").into()),
     }
-    transaction.execute_batch(MIGRATION_V2)?;
-    transaction.pragma_update(None, "user_version", 2)?;
+    if version < 2 {
+        transaction.execute_batch(MIGRATION_V2)?;
+    }
+    transaction.execute_batch(MIGRATION_V3)?;
+    transaction.pragma_update(None, "user_version", 3)?;
     transaction.commit()?;
     Ok(())
 }

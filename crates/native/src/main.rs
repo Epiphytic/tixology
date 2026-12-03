@@ -61,7 +61,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Err("TIXOLOGY_ORIGIN must contain only scheme and authority".into());
     }
     let app = Router::new().fallback(handle).with_state(Server {
-        store: Store::new(directory),
+        store: Store::new(directory)?,
         origin,
         operator: std::env::var("TIXOLOGY_OPERATOR").unwrap_or_default(),
     });
