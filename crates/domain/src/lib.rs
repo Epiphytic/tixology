@@ -20,6 +20,18 @@ pub const MIGRATION_V3: &str = include_str!("../../../migrations/0003_tasks.sql"
 
 pub const MIGRATION_V2: &str = include_str!("../../../migrations/0002_authority.sql");
 
+pub const MIGRATION_V4: &str = concat!(
+    include_str!("../../../migrations/0004_history.sql"),
+    "\n",
+    include_str!("../../../migrations/0004_search.sql")
+);
+pub const MIGRATIONS: &[&str] = &[
+    tixology::MIGRATION_V1,
+    MIGRATION_V2,
+    MIGRATION_V3,
+    MIGRATION_V4,
+];
+
 /// Execute SQL against the current project's transaction. Return rows as JSON
 /// objects with SQL column names as keys and SQL integers as JSON numbers.
 pub trait Db {
@@ -37,6 +49,16 @@ pub struct Request {
     pub valid_until: i64,
     pub now: i64,
     pub operator: String,
+}
+
+impl Request {
+    pub fn is_read_only(&self) -> bool {
+        let route = self.route.split('?').next().unwrap_or_default();
+        self.method == "GET"
+            || (self.method == "POST"
+                && (route.starts_with("/exports/")
+                    || matches!(route, "/search" | "/history/query")))
+    }
 }
 
 #[derive(Debug)]

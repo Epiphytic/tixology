@@ -173,6 +173,15 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TRIGGER node_fts_insert;
+            DROP TRIGGER node_fts_update;
+            DROP TRIGGER node_fts_delete;
+            DROP VIEW node_search_source;
+            DROP TABLE node_fts;
+            CREATE VIRTUAL TABLE node_fts USING fts5(title, tokenize='unicode61');
+            DROP INDEX history_timeline;
+            DROP TABLE history_entries;
+            ALTER TABLE edges DROP COLUMN history_recorded_at;
             DROP INDEX grants_parent_id;
             DROP TABLE task_handoff_grants;
             DROP TABLE task_attributions;
@@ -202,7 +211,7 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (3,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (4,)
 
 
 def assert_task_reaped(databases):
