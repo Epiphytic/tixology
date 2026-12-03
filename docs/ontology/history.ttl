@@ -538,7 +538,7 @@ tx:pagedDeploymentRevocations a tx:Decision ;
 
 tx:mainMergeReleaseProvenance a tx:Decision ;
     rdfs:label "Bind release provenance to the main-branch merge" ;
-    rdfs:comment "Use main pushes to attest the exact merge result and GitHub pull request data to identify release-eligible changes. Calculate the version from the strongest change in the merged commit messages. Keep the tag on that commit and publish only after all four binaries have been attested and the draft assets have been checked. The active main ruleset requires a pull request, blocks non-fast-forward updates and deletion, and lists no bypass actors." ;
+    rdfs:comment "Use main pushes to attest the exact merge result and GitHub pull request data to identify release-eligible changes. Retry confirmation while GitHub indexes merge metadata and report a failed release selection if provenance remains unavailable. Calculate the version from the strongest change in the merged commit messages. Keep the tag on that commit and publish only after all four binaries have been attested and the draft assets have been checked. The active main ruleset requires a pull request, blocks non-fast-forward updates and deletion, and lists no bypass actors." ;
     tx:recordedIn tx:attestedCliReleases ;
     tx:affects tx:release, tx:cliReleasePublication ;
     tx:evidence <https://api.github.com/repos/Epiphytic/tixology/rulesets/28706046>,
