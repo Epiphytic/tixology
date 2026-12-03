@@ -8,3 +8,4 @@ target/
 # Local review tooling
 /.claude-flow/
 /.repowise/
+__pycache__/
