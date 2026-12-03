@@ -148,3 +148,64 @@ fn uncapped_exports_preserve_legacy_history_and_hidden_roots_stay_hidden() {
         404,
     );
 }
+
+#[test]
+fn validates_history_limit_for_every_export_mode() {
+    let mut host = fixture();
+    for mut body in [
+        json!({"mode":"forest"}),
+        json!({"mode":"subtree","id":"spec"}),
+        json!({"mode":"neighborhood","roots":[{"id":"spec","depth":0}]}),
+    ] {
+        body["history_limit"] = json!(100);
+        export(&mut host, body.clone());
+        for limit in [101, 4_000_000_000u32] {
+            body["history_limit"] = json!(limit);
+            host.invoke(CHILD, "POST", "/exports/jsonld", body.clone(), 400);
+        }
+    }
+}
+
+#[test]
+fn capped_exports_preserve_edges_between_selected_history_and_structural_nodes() {
+    let mut host = fixture();
+    host.conn
+        .execute_batch(
+            "
+        UPDATE nodes SET path = '/history/visible/tie-a/tie-z/' WHERE id = 'tie-z';
+        INSERT INTO edges(from_id,to_id,kind) VALUES
+            ('spec','tie-z','references'),
+            ('tie-z','spec','references'),
+            ('tie-z','tie-a','references'),
+            ('tie-z','old','references'),
+            ('hidden-spec','tie-z','references');
+    ",
+        )
+        .unwrap();
+
+    for body in [
+        json!({"mode":"forest","history_limit":2}),
+        json!({"mode":"subtree","id":"spec","history_limit":2}),
+        json!({
+            "mode":"neighborhood",
+            "roots":[{"id":"spec","depth":1},{"id":"tie-a","depth":0}],
+            "history_limit":1
+        }),
+    ] {
+        let graph = export(&mut host, body);
+        assert_eq!(
+            graph["edges"],
+            json!([
+                {"from_id":"spec","to_id":"child","kind":"contains"},
+                {"from_id":"spec","to_id":"tie-z","kind":"references"},
+                {"from_id":"tie-a","to_id":"spec","kind":"records"},
+                {"from_id":"tie-a","to_id":"tie-z","kind":"contains"},
+                {"from_id":"tie-z","to_id":"child","kind":"records"},
+                {"from_id":"tie-z","to_id":"spec","kind":"records"},
+                {"from_id":"tie-z","to_id":"spec","kind":"references"},
+                {"from_id":"tie-z","to_id":"tie-a","kind":"references"}
+            ])
+        );
+        assert_eq!(graph["boundaries"], json!([]));
+    }
+}

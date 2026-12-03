@@ -11,6 +11,7 @@ use crate::{
 
 const MAX_ROOTS: usize = 64;
 const MAX_DEPTH: usize = 32;
+const MAX_HISTORY_LIMIT: u32 = 100;
 const BATCH_SIZE: usize = 128;
 
 #[derive(Deserialize)]
@@ -96,6 +97,15 @@ const OUTGOING: &str = "
     SELECT e.from_id, e.to_id, e.kind
     FROM json_each(?1) AS selected
     CROSS JOIN edges e ON e.from_id = selected.value";
+
+const HISTORY_EDGES: &str = "
+    SELECT e.from_id, e.to_id, e.kind
+    FROM json_each(?1) AS history
+    CROSS JOIN edges e ON e.from_id = history.value
+    UNION ALL
+    SELECT e.from_id, e.to_id, e.kind
+    FROM json_each(?1) AS history
+    CROSS JOIN edges e ON e.to_id = history.value";
 
 // Resolve incident typed edges in both directions and canonical parent/child
 // relationships by unique path. Only paths and IDs are needed until a node
@@ -257,10 +267,16 @@ fn partition_facts(
 impl Operation<'_> {
     pub(super) fn export(&self) -> Result<Value, Failure> {
         let input: Export = self.parse()?;
-        match &input {
-            Export::Forest { .. } => {}
-            Export::Subtree { id, .. } => validate_id(id)?,
-            Export::Neighborhood { roots, .. } => {
+        let history_limit = match &input {
+            Export::Forest { history_limit } => *history_limit,
+            Export::Subtree { id, history_limit } => {
+                validate_id(id)?;
+                *history_limit
+            }
+            Export::Neighborhood {
+                roots,
+                history_limit,
+            } => {
                 if roots.is_empty() || roots.len() > MAX_ROOTS {
                     return Err(Failure::bad_request(format!(
                         "neighborhood requires 1 to {MAX_ROOTS} roots"
@@ -274,7 +290,13 @@ impl Operation<'_> {
                         )));
                     }
                 }
+                *history_limit
             }
+        };
+        if history_limit.is_some_and(|limit| limit > MAX_HISTORY_LIMIT) {
+            return Err(Failure::bad_request(format!(
+                "history_limit must be between 0 and {MAX_HISTORY_LIMIT}"
+            )));
         }
         let scope = Scope::new(self.read_branches()?);
         match input {
@@ -348,12 +370,13 @@ impl Operation<'_> {
         scope: &Scope,
         history_limit: Option<u32>,
     ) -> Result<Value, Failure> {
-        if history_limit.is_some() && is_history(&root.path) {
-            return graph(
-                Nodes::from([(root.id.clone(), root)]),
-                BTreeSet::new(),
-                BTreeSet::new(),
-            );
+        if let Some(limit) = history_limit
+            && is_history(&root.path)
+        {
+            let mut nodes = Nodes::from([(root.id.clone(), root)]);
+            let mut edges = BTreeSet::new();
+            self.add_history(&mut nodes, &mut edges, scope, limit)?;
+            return graph(nodes, edges, BTreeSet::new());
         }
         let mut nodes = self.nodes_in_branches(&[root.path])?;
         let selected: Vec<_> = nodes.values().collect();
@@ -509,11 +532,20 @@ impl Operation<'_> {
             attached = self.nodes_by_id(&ids)?;
             history.extend(attached.values());
         }
-        let history_ids: Vec<_> = history.iter().map(|node| node.id.as_str()).collect();
+        let by_path: BTreeMap<_, _> = history
+            .iter()
+            .map(|node| (node.path.as_str(), node.id.as_str()))
+            .collect();
+        edges.extend(by_path.iter().filter_map(|(path, id)| {
+            let parent = parent_path(path)?;
+            Some(Edge::contains(by_path.get(parent)?, id))
+        }));
+        let history_ids: Vec<_> = by_path.into_values().collect();
+        let selected = |id: &str| nodes.contains_key(id) || attached.contains_key(id);
         for batch in history_ids.chunks(BATCH_SIZE) {
-            for row in self.query(OUTGOING, &[json!(batch).to_string().into()])? {
+            for row in self.query(HISTORY_EDGES, &[json!(batch).to_string().into()])? {
                 let edge: Edge = decode(row)?;
-                if edge.kind == "records" && target_ids.contains(edge.to_id.as_str()) {
+                if selected(&edge.from_id) && selected(&edge.to_id) {
                     edges.insert(edge);
                 }
             }
