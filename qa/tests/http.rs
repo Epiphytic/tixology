@@ -94,3 +94,35 @@ fn signed_target_preserves_query_encoding_and_order() {
         401
     );
 }
+
+#[test]
+fn replace_compromised_root_without_reviving_old_delegations() {
+    let p = Project::new();
+    p.check(
+        1,
+        "POST",
+        "/bootstrap",
+        Some(json!({"recipient":pubkey(2)})),
+        201,
+    );
+    p.check(2,"POST","/grants",Some(json!({"id":"observer","parent_id":"root-spec","recipient":pubkey(3),"branch":"/spec/","actions":["read"]})),201);
+    p.check(
+        2,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"design","path":"/spec/design/","title":"Design"})),
+        201,
+    );
+    p.check(3, "GET", "/nodes/design", None, 200);
+    p.check(1, "POST", &format!("/keys/{}/revoke", pubkey(2)), None, 200);
+    let roots = p.check(
+        1,
+        "POST",
+        "/roots/recover",
+        Some(json!({"recipient":pubkey(4)})),
+        201,
+    );
+    assert_eq!(roots["grants"].as_array().unwrap().len(), 3);
+    p.check(3, "GET", "/nodes/design", None, 404);
+    p.check(4, "GET", "/nodes/design", None, 200);
+}
