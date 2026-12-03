@@ -267,14 +267,25 @@ fn dependency_projection(
 }
 
 impl Candidate {
+    fn has_native_completion(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| current.native_completed != 0)
+    }
+
     fn same(&self) -> Result<bool, Failure> {
         let Some(current) = &self.current else {
             return Ok(false);
         };
         let current_document =
             serde_json::from_str(&current.document).map_err(|_| Failure::internal())?;
+        let same_completion = if self.has_native_completion() {
+            current.completed_at.is_some() == self.issue.completed_at.is_some()
+        } else {
+            current.completed_at == self.issue.completed_at.map(completion_seconds)
+        };
         Ok(current.title == self.issue.title
-            && current.completed_at == self.issue.completed_at.map(completion_seconds)
+            && same_completion
             && projection(current_document) == projection(self.issue.document.clone())
             && dependency_projection(&self.before) == dependency_projection(&self.after))
     }
@@ -385,11 +396,7 @@ impl Operation<'_> {
             .map_err(|reason| conflict(&candidate.issue.id, reason))?;
             counts.add(outcome);
             if !matches!(outcome, Outcome::Skipped) {
-                if let Some(current) = &candidate.current
-                    && current.native_completed != 0
-                    && current.completed_at.map(|seconds| seconds * 1_000_000)
-                        != candidate.issue.completed_at
-                {
+                if candidate.has_native_completion() && candidate.issue.completed_at.is_none() {
                     return Err(conflict(
                         &candidate.issue.id,
                         "native completion is immutable",
@@ -510,11 +517,14 @@ impl Operation<'_> {
         if rows.is_empty() {
             return Err(conflict(&issue.id, "node version exhausted"));
         }
-        if completion.is_some()
-            || candidate
-                .current
-                .as_ref()
-                .is_some_and(|current| current.completed_at.is_some())
+        // A source closure still has its own timestamp in the document. The
+        // scheduler keeps the timestamp recorded by the native completion operation.
+        if !candidate.has_native_completion()
+            && (completion.is_some()
+                || candidate
+                    .current
+                    .as_ref()
+                    .is_some_and(|current| current.completed_at.is_some()))
         {
             self.query(
                 "INSERT INTO task_state (task_id, completed_at) VALUES (?1, ?2)

@@ -2210,25 +2210,49 @@ fn native_completion_survives_source_revisions_and_rejects_reopen() {
     assert_eq!(skip["skipped"], 1);
 
     issue["status"] = "closed".into();
-    issue["closed_at"] = "1970-01-01T01:00:10+01:00".into();
+    issue["closed_at"] = "1970-01-01T00:00:11Z".into();
+    issue["updated_at"] = "1970-01-01T00:00:12Z".into();
     issue["description"] = "Imported after native completion".into();
+    let new_issue = json!({"id":"new", "title":"New", "status":"open"});
+    let batch = json!([issue.clone(), new_issue]);
     let update = host.invoke(
         ROOT,
         "POST",
         "/imports",
-        envelope(issue.clone(), "trust_import"),
+        envelope(batch.clone(), "last_updated"),
         200,
     );
-    assert_eq!(update["updated"], 1);
-
-    issue["closed_at"] = "1970-01-01T00:00:11Z".into();
-    host.invoke(
+    assert_eq!(update, json!({"created":1,"updated":1,"skipped":0}));
+    let replay = host.invoke(
         ROOT,
         "POST",
         "/imports",
-        envelope(issue.clone(), "trust_import"),
-        409,
+        envelope(batch, "conflict_on_change"),
+        200,
     );
+    assert_eq!(replay, json!({"created":0,"updated":0,"skipped":2}));
+
+    issue["closed_at"] = "1970-01-01T01:00:11+01:00".into();
+    let equivalent = host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(json!([issue.clone(), new_issue]), "conflict_on_change"),
+        200,
+    );
+    assert_eq!(equivalent["skipped"], 2);
+    let node = host.invoke(ROOT, "GET", &format!("/nodes/{id}"), Value::Null, 200);
+    assert_eq!(node["document"]["closed_at"], "1970-01-01T00:00:11Z");
+    let completed_at: i64 = host
+        .conn
+        .query_row(
+            "SELECT completed_at FROM task_state WHERE task_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(completed_at, 10);
+
     issue["status"] = "open".into();
     issue.as_object_mut().unwrap().remove("closed_at");
     host.invoke(
