@@ -29,3 +29,16 @@ Run `make profile` to measure signed HTTP reads and writes for both local runtim
 ## Repository ontologies
 
 The [as-built specification](docs/ontology/specification.ttl) maps capabilities to implementation and verification. The [repository history](docs/ontology/history.ttl) connects pull requests and design decisions to those same capabilities. Load both Turtle files with the [shared vocabulary](docs/ontology/vocabulary.ttl) to query across them. The [repository instructions](AGENTS.md) describe how to maintain them.
+
+For example, this SPARQL query lists decisions affecting delegated authority and the PR that recorded each one.
+
+```sparql
+PREFIX tx: <urn:tixology:repo:>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT DISTINCT ?decision ?pr WHERE {
+  ?entry a tx:Decision ; rdfs:label ?decision ; tx:affects ?area ; tx:recordedIn ?change .
+  ?area tx:partOf* tx:authority .
+  ?change tx:url ?pr .
+}
+ORDER BY ?pr ?decision
+```

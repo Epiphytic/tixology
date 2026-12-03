@@ -1,20 +1,12 @@
 //! Validate the checked-in repository graphs offline, without starting a host.
 use std::{collections::HashSet, fs, path::Path};
 
-use oxrdf::{NamedOrBlankNode, Quad, Term};
+use oxrdf::{NamedOrBlankNode, Term};
 use oxrdfio::{RdfFormat, RdfParser};
 
 const NS: &str = "urn:tixology:repo:";
 const BLOB: &str = "https://github.com/Epiphytic/tixology/blob/main/";
 const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-
-fn objects<'a>(quads: &'a [Quad], subject: &NamedOrBlankNode, predicate: &str) -> Vec<&'a Term> {
-    quads
-        .iter()
-        .filter(|q| &q.subject == subject && q.predicate.as_str() == predicate)
-        .map(|q| &q.object)
-        .collect()
-}
 
 #[test]
 fn repository_graphs_resolve_vocabulary_capabilities_and_evidence() {
@@ -45,6 +37,17 @@ fn repository_graphs_resolve_vocabulary_capabilities_and_evidence() {
             "missing {required}"
         );
     }
+    let has_class = |iri: &str, class: &str| {
+        quads.iter().any(|q| {
+            matches!(&q.subject, NamedOrBlankNode::NamedNode(subject) if subject.as_str() == iri)
+                && q.predicate.as_str() == TYPE
+                && matches!(&q.object, Term::NamedNode(object) if object.as_str().strip_prefix(NS) == Some(class))
+        })
+    };
+    assert!(
+        !has_class("urn:tixology:repo:history", "Capability"),
+        "repository history and project history entries need distinct IRIs"
+    );
     for q in &quads {
         let p = q.predicate.as_str();
         if p.starts_with(NS) {
@@ -60,6 +63,16 @@ fn repository_graphs_resolve_vocabulary_capabilities_and_evidence() {
                 assert!(root.join(path).is_file(), "missing evidence file in {q}");
             }
         }
+        if p.strip_prefix(NS) == Some("affects") || p.strip_prefix(NS) == Some("partOf") {
+            let Term::NamedNode(target) = &q.object else {
+                panic!("expected a specification subject in {q}")
+            };
+            assert!(
+                has_class(target.as_str(), "Capability")
+                    || has_class(target.as_str(), "Specification"),
+                "expected a specification subject in {q}"
+            );
+        }
         if p != TYPE {
             continue;
         }
@@ -72,12 +85,13 @@ fn repository_graphs_resolve_vocabulary_capabilities_and_evidence() {
         let required: &[&str] = match class {
             "Capability" => &["partOf", "implementedBy", "verifiedBy"],
             "Decision" => &["affects", "recordedIn", "evidence"],
-            "PullRequest" => &["number", "url", "affects"],
+            "PullRequest" => &["number", "url", "state", "affects"],
             _ => continue,
         };
         for name in required {
             assert!(
-                !objects(&quads, &q.subject, &format!("{NS}{name}")).is_empty(),
+                quads.iter().any(|other| other.subject == q.subject
+                    && other.predicate.as_str() == format!("{NS}{name}")),
                 "{} lacks {name}",
                 q.subject
             );
