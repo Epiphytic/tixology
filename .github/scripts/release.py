@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 SEED = (0, 1, 0)
@@ -88,14 +89,26 @@ def published_tags(repo):
     return tagged
 
 
-def commits_for(repo, shas):
-    rebased_messages = {}
-    for sha in shas:
+def merged_pulls(repo, sha, require_tip):
+    # The push event can arrive before GitHub has indexed the merged PR.
+    # Every push to protected main must have provenance before we pick a tag.
+    for delay in (0, 2, 5, 10, 20):
+        if delay:
+            time.sleep(delay)
         pages = github_pages(f"repos/{repo}/commits/{sha}/pulls")
         pulls = [
             pull for page in pages for pull in page
             if pull["merged_at"] and pull["base"]["ref"] == "main"
         ]
+        if pulls and (not require_tip or any(pull["merge_commit_sha"] == sha for pull in pulls)):
+            return pulls
+    raise ValueError(f"GitHub has not confirmed the merged PR for {sha}; rerun this release job")
+
+
+def commits_for(repo, shas):
+    rebased_messages = {}
+    for sha in shas:
+        pulls = merged_pulls(repo, sha, require_tip=sha == shas[-1])
         merged = [pull for pull in pulls if pull["merge_commit_sha"] == sha]
         if len(merged) > 1:
             raise ValueError(f"commit {sha} is the merge result of multiple pull requests")

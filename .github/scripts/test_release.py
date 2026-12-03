@@ -1,9 +1,21 @@
 import unittest
+from unittest.mock import patch
 
-from release import Commit, bump, checkpoint, plan_release
+from release import merged_pulls, Commit, bump, checkpoint, plan_release
 
 
 class ReleaseVersionTests(unittest.TestCase):
+    def test_push_waits_for_the_actual_merged_pr(self):
+        other = {"number": 2, "merged_at": "T", "base": {"ref": "main"}, "merge_commit_sha": "other"}
+        match = {**other, "number": 3, "merge_commit_sha": "tip"}
+        with patch("release.github_pages", side_effect=[[[]], [[other]], [[match]]]), patch("release.time.sleep"):
+            self.assertEqual(merged_pulls("org/repo", "tip", require_tip=True), [match])
+
+    def test_unconfirmed_merge_fails_visibly(self):
+        with patch("release.github_pages", return_value=[[]]), patch("release.time.sleep"):
+            with self.assertRaisesRegex(ValueError, "rerun"):
+                merged_pulls("org/repo", "tip", require_tip=True)
+
     def test_angular_types(self):
         for message, expected in (
             ("feat(cli): install binaries", (1, 5, 0)),
