@@ -42,3 +42,11 @@ On the phase 3 release build (macOS 26.6 arm64), draining the ordered 101-task f
 | Complete | 0.812 / 0.941 ms | 2.115 / 2.549 ms |
 
 The domain test `claim_next_queue_uses_the_granted_path_range` also counts SQLite VM instructions to detect queue scans across unrelated branches. It exercises separate read and claim grants.
+
+For export latency, run `python3 qa/profile.py --samples 100 --exports`. Exporting the same 101 readable nodes produced the following uncompressed sizes and p95 times on macOS 26.6 arm64. Each format was requested 100 times after warm-up on each local host.
+
+| Format | Bytes | Native p95 | Local workerd p95 |
+| --- | ---: | ---: | ---: |
+| JSON-LD | 82,794 | 0.972 ms | 3.564 ms |
+| YAML | 8,607 | 0.721 ms | 2.873 ms |
+| Turtle | 71,293 | 0.767 ms | 2.850 ms |
