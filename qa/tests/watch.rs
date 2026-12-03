@@ -153,3 +153,26 @@ fn watch_delivery_profile() {
         samples[49], samples[94]
     );
 }
+
+#[test]
+fn failed_handoff_publishes_no_transient_child() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "parent");
+    let mut ws = Watch::connect(&p, 1, "/watch?branch=/task/parent/&status=open");
+    let handoff = json!({
+        "idempotency_key":"bad-handoff","parent_id":"parent","assignee":pubkey(2),
+        "task":{"id":"phantom","path":"/task/parent/phantom/","title":"Rollback"},
+        "grants":[{"id":"too-broad","parent_id":"root-task","branch":"/task/","actions":["claim"]}]
+    });
+    p.check(1, "POST", "/tasks/handoff", Some(handoff), 403);
+    p.check(1, "GET", "/nodes/phantom", None, 404);
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"kept","path":"/task/parent/kept/","title":"Committed"})),
+        201,
+    );
+    assert_eq!(ws.event()["id"], "kept");
+}
