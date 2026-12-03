@@ -554,3 +554,39 @@ fn retiring_a_full_epoch_frees_deployment_grant_capacity() {
     );
     command(&mut ledger, OP, &replacement, 201);
 }
+
+#[test]
+fn a_deployment_delegate_cannot_revoke_keys_deployment_wide() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1),
+        201,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/grants",
+            json!({"id":"agent","parent_id":"epoch","recipient":CHILD}),
+            2,
+        ),
+        201,
+    );
+    let revoke = format!("/keys/{GRANDCHILD}/revoke");
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(CHILD, &revoke, json!({}), 3),
+        403,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(ROOT, &revoke, json!({}), 4),
+        200,
+    );
+}

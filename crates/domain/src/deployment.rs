@@ -452,16 +452,10 @@ fn revoke_key(
             || epoch_key
             || operation
                 .query(
-                    &format!(
-                        "{LIVE_DEPLOYMENT}
-                SELECT id FROM live WHERE recipient = ?4 AND project IS NULL AND delegable = 1 LIMIT 1"
-                    ),
-                    &[
-                        json!(generation),
-                        Value::Null,
-                        json!(req.now),
-                        json!(req.principal),
-                    ],
+                    "SELECT 1 FROM deployment_grants
+                     WHERE generation = ?1 AND parent_id IS NULL AND recipient = ?2
+                       AND (expires_at IS NULL OR expires_at > ?3) LIMIT 1",
+                    &[json!(generation), json!(req.principal), json!(req.now)],
                 )?
                 .is_empty()
         {

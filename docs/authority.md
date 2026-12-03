@@ -12,7 +12,7 @@ A deployment grant can cover all projects, one project, or a branch within one p
 
 The returned `roots` map identifies the corresponding project grants by tree. Use the returned ID as `parent_id` in a project-local delegation. Multiple independent grants can authorize the same agent.
 
-The deployment supports 2,048 live deployment grants, counting epochs. Expiring a grant or revoking its key frees capacity. Project-local grants use the project's own store. A live, delegable deployment-wide grant can revoke ordinary agent keys across the deployment. Only the cold root can revoke an epoch key or itself.
+The deployment supports 2,048 live deployment grants, counting epochs. Expiring a grant or revoking its key frees capacity. Project-local grants use the project's own store. The cold root or a live working epoch can revoke ordinary agent keys across the deployment. Other delegates can issue grants within their scope. Only the cold root can revoke an epoch key or itself.
 
 A deployment-wide key revocation removes the key's effective access in every project. It also invalidates every grant that relies on the revoked key anywhere in its ancestry. A descendant retains access where a separate, live chain authorizes it. Open watches recheck authority before sending matching events.
 
