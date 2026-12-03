@@ -1,57 +1,75 @@
-//! Run against a fresh, disposable host with TIXOLOGY_TEST_URL set.
-use serde_json::{Value, json};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-fn request(url: &str, body: Option<&Value>) -> (u16, String) {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--max-time",
-        "10",
-        "--write-out",
-        "\n%{http_code}",
-    ]);
-    if let Some(body) = body {
-        cmd.args([
-            "--header",
-            "Content-Type: application/json",
-            "--data-binary",
-            &body.to_string(),
-        ]);
-    }
-    let response = cmd.arg(url).output().expect("run curl");
-    assert!(
-        response.status.success(),
-        "curl {url}: {}",
-        String::from_utf8_lossy(&response.stderr)
-    );
-    let output = String::from_utf8(response.stdout).unwrap();
-    let (body, status) = output.rsplit_once('\n').unwrap();
-    (status.parse().unwrap(), body.to_owned())
-}
+mod common;
+use common::{Project, pubkey};
+use serde_json::json;
 
 #[test]
 fn create_read_isolate_and_reject_conflicting_nodes() {
-    let host = std::env::var("TIXOLOGY_TEST_URL")
-        .expect("set TIXOLOGY_TEST_URL to a disposable local runtime");
-    let run = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let endpoint = format!("{host}/projects/test-{run}/nodes");
-    let other = format!("{host}/projects/other-{run}/nodes");
+    let p = Project::new();
+    p.bootstrap();
     let node = json!({"id":"csv","path":"/task/parser/csv/","title":"CSV parser"});
-    let (status, body) = request(&endpoint, Some(&node));
-    assert_eq!(status, 201, "{body}");
-    let (status, body) = request(&format!("{endpoint}/csv"), None);
-    assert_eq!(status, 200);
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), node);
-    assert_eq!(request(&format!("{other}/csv"), None).0, 404);
-    let duplicate = json!({"id":"other","path":node["path"],"title":"duplicate path"});
-    assert_eq!(request(&endpoint, Some(&duplicate)).0, 409);
-    assert_eq!(request(&format!("{endpoint}/other"), None).0, 404);
-    let bad = json!({"id":"invalid","path":"/task/../spec/","title":"bad"});
-    assert_eq!(request(&endpoint, Some(&bad)).0, 400);
+    p.check(1, "POST", "/nodes", Some(node.clone()), 201);
+    let saved = p.check(1, "GET", "/nodes/csv", None, 200);
+    for field in ["id", "path", "title"] {
+        assert_eq!(saved[field], node[field]);
+    }
+    let other = Project::new();
+    other.bootstrap();
+    other.check(1, "GET", "/nodes/csv", None, 404);
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"other","path":node["path"],"title":"duplicate"})),
+        409,
+    );
+    p.check(1, "GET", "/nodes/other", None, 404);
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"bad","path":"/task/../spec/","title":"invalid"})),
+        400,
+    );
+}
+
+#[test]
+fn require_authentication_and_reject_mutation_replay() {
+    let p = Project::new();
+    assert_eq!(p.send("GET", "/nodes/secret", b"", None).0, 401);
+    let body = json!({"recipient":pubkey(1)}).to_string();
+    let auth = p.signed(1, "POST", "/bootstrap", body.as_bytes());
+    assert_eq!(
+        p.send("POST", "/bootstrap", body.as_bytes(), Some(&auth)).0,
+        201
+    );
+    let replay = p.send("POST", "/bootstrap", body.as_bytes(), Some(&auth));
+    assert!(matches!(replay.0, 401 | 409), "{replay:?}");
+}
+
+#[test]
+fn recursive_delegation_cannot_escape_or_survive_revocation() {
+    let p = Project::new();
+    p.bootstrap();
+    p.check(1,"POST","/grants",Some(json!({"id":"child","parent_id":"root-task","recipient":pubkey(2),"branch":"/task/parser/","actions":["read","write"]})),201);
+    p.check(2,"POST","/grants",Some(json!({"id":"broad","parent_id":"child","recipient":pubkey(3),"branch":"/task/","actions":["read"]})),403);
+    p.check(2,"POST","/grants",Some(json!({"id":"grandchild","parent_id":"child","recipient":pubkey(3),"branch":"/task/parser/csv/","actions":["read","write"]})),201);
+    p.check(
+        3,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"csv","path":"/task/parser/csv/","title":"Parse CSV"})),
+        201,
+    );
+    p.check(
+        3,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"sibling","path":"/task/parser2/","title":"Sibling"})),
+        403,
+    );
+    p.check(1, "POST", "/grants/child/revoke", None, 200);
+    let auth = p.signed(3, "GET", "/nodes/csv", b"");
+    let (status, _) = p.send("GET", "/nodes/csv", b"", Some(&auth));
+    assert!(matches!(status, 403 | 404));
+    p.check(1, "GET", "/nodes/csv", None, 200);
 }
