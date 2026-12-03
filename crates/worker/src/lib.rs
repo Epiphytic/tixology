@@ -19,6 +19,7 @@ mod probe;
 
 #[derive(Serialize, Deserialize)]
 struct AuthenticatedRequest {
+    project: String,
     method: String,
     route: String,
     body: Vec<u8>,
@@ -107,6 +108,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         )
         && verified.principal == operator;
     let payload = AuthenticatedRequest {
+        project: project.to_owned(),
         method,
         route: format!("/{route}"),
         body,
@@ -189,6 +191,7 @@ impl DurableObject for Project {
         }
         #[cfg(feature = "storage-probe")]
         let fail_alarm = input.fail_alarm;
+        let project = input.project;
         let mut input = tixology_domain::Request {
             method: input.method,
             route: input.route,
@@ -223,8 +226,21 @@ impl DurableObject for Project {
                         return Err(Error::from("Request rejected"));
                     }
                 };
-                let response = Response::from_json(&reply.body)?.with_status(reply.status);
-                if input.method != "GET" {
+                let export = input
+                    .route
+                    .split('?')
+                    .next()
+                    .and_then(|r| r.strip_prefix("/exports/"));
+                let response = if let Some(format) = export {
+                    let (mime, data) = tixology_ontology::render(format, &project, &reply.body)
+                        .map_err(|failure| Error::from(failure.to_string()))?;
+                    let mut response = Response::ok(data)?;
+                    response.headers_mut().set("Content-Type", &mime)?;
+                    response
+                } else {
+                    Response::from_json(&reply.body)?.with_status(reply.status)
+                };
+                if input.method != "GET" && export.is_none() {
                     let deadline = next_deadline(&db).map_err(database_error)?;
                     #[cfg(feature = "storage-probe")]
                     let deadline = if fail_alarm { Some(0) } else { deadline };

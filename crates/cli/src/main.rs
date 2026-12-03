@@ -96,6 +96,12 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         json: Option<std::path::PathBuf>,
     },
+    /// Export the readable graph using a JSON selection file (- for stdin)
+    Export {
+        #[arg(value_parser = ["jsonld", "yaml", "turtle"])]
+        format: String,
+        file: std::path::PathBuf,
+    },
     /// Read a node by ID
     Read { id: String },
     /// Delegate a capability using JSON from a file or standard input (-)
@@ -234,6 +240,11 @@ impl Command {
                 route,
                 json.as_deref().map(read_json).transpose()?,
             ),
+            Self::Export { format, file } => Request::new(
+                Method::POST,
+                format!("/exports/{format}"),
+                Some(read_json(&file)?),
+            ),
             Self::Read { id } => {
                 validate_id(&id)?;
                 Request::new(Method::GET, format!("/nodes/{id}"), None)
@@ -335,6 +346,7 @@ fn read_token(file: Option<&Path>) -> Result<Zeroizing<String>> {
 }
 
 fn send(request: Request, url: Url, secret: &str) -> std::result::Result<(), CliError> {
+    let stream_export = request.route.starts_with("/exports/");
     let mut config = Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
@@ -380,8 +392,8 @@ fn send(request: Request, url: Url, secret: &str) -> std::result::Result<(), Cli
     }
     .map_err(unknown_outcome)?;
     let status = response.status();
-    let body = response.body_mut().read_to_vec().map(Zeroizing::new);
     if !status.is_success() {
+        let body = response.body_mut().read_to_vec().map(Zeroizing::new);
         let details = match body {
             Ok(body) if !body.is_empty() => format!("\n{}", String::from_utf8_lossy(&body)),
             Ok(_) => String::new(),
@@ -389,15 +401,30 @@ fn send(request: Request, url: Url, secret: &str) -> std::result::Result<(), Cli
         };
         return Err(failure(format!("HTTP {status}{details}")));
     }
-    let body = body.map_err(unknown_outcome)?;
-    if !body.is_empty() {
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(&body).map_err(unknown_outcome)?;
-        if !body.ends_with(b"\n") {
-            stdout.write_all(b"\n").map_err(unknown_outcome)?;
+    let mut output = io::stdout().lock();
+    if !stream_export {
+        let body = Zeroizing::new(response.body_mut().read_to_vec().map_err(unknown_outcome)?);
+        output.write_all(&body).map_err(unknown_outcome)?;
+        if !body.is_empty() && !body.ends_with(b"\n") {
+            output.write_all(b"\n").map_err(unknown_outcome)?;
         }
-        stdout.flush().map_err(unknown_outcome)?;
+        return output.flush().map_err(unknown_outcome);
     }
+    let mut input = response.body_mut().as_reader();
+    let mut chunk = Zeroizing::new([0u8; 8192]);
+    let mut last = None;
+    loop {
+        let count = input.read(chunk.as_mut()).map_err(unknown_outcome)?;
+        if count == 0 {
+            break;
+        }
+        output.write_all(&chunk[..count]).map_err(unknown_outcome)?;
+        last = Some(chunk[count - 1]);
+    }
+    if last.is_some_and(|b| b != b'\n') {
+        output.write_all(b"\n").map_err(unknown_outcome)?;
+    }
+    output.flush().map_err(unknown_outcome)?;
     Ok(())
 }
 

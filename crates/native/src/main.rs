@@ -78,7 +78,7 @@ struct Server {
     operator: String,
 }
 
-async fn handle(State(server): State<Server>, request: Request) -> impl IntoResponse {
+async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
     let (parts, body) = request.into_parts();
     let unauthorized = (
         StatusCode::UNAUTHORIZED,
@@ -89,10 +89,10 @@ async fn handle(State(server): State<Server>, request: Request) -> impl IntoResp
         .get("authorization")
         .and_then(|header| header.to_str().ok())
     else {
-        return unauthorized;
+        return unauthorized.into_response();
     };
     if server.operator.is_empty() {
-        return unauthorized;
+        return unauthorized.into_response();
     }
 
     let Some(target) = parts.uri.path_and_query() else {
@@ -105,7 +105,7 @@ async fn handle(State(server): State<Server>, request: Request) -> impl IntoResp
             .iter()
             .any(|dot| segment.eq_ignore_ascii_case(dot))
     }) {
-        return unauthorized;
+        return unauthorized.into_response();
     }
     let body = match to_bytes(body, 64 * 1024).await {
         Ok(body) => body,
@@ -122,7 +122,7 @@ async fn handle(State(server): State<Server>, request: Request) -> impl IntoResp
     let url = format!("{}{target}", server.origin);
     let Ok(verified) = tixology_identity::verify(header, &url, parts.method.as_str(), &body, now)
     else {
-        return unauthorized;
+        return unauthorized.into_response();
     };
 
     let Some((project, route)) = target
@@ -136,7 +136,7 @@ async fn handle(State(server): State<Server>, request: Request) -> impl IntoResp
         return error(StatusCode::BAD_REQUEST, "invalid project id");
     }
 
-    let project = project.to_owned();
+    let project_db = project.to_owned();
     let request = tixology_domain::Request {
         method: parts.method.as_str().to_owned(),
         route: format!("/{route}"),
@@ -147,27 +147,42 @@ async fn handle(State(server): State<Server>, request: Request) -> impl IntoResp
         now,
         operator: server.operator,
     };
-    match tokio::task::spawn_blocking(move || server.store.request(&project, request)).await {
+    match tokio::task::spawn_blocking(move || server.store.request(&project_db, request)).await {
         Ok(Ok(result)) => {
             let (status, body) = match result {
-                Ok(reply) => (reply.status, reply.body),
+                Ok(reply) => {
+                    if let Some(format) = route
+                        .split('?')
+                        .next()
+                        .and_then(|r| r.strip_prefix("exports/"))
+                    {
+                        return match tixology_ontology::render(format, project, &reply.body) {
+                            Ok((mime, data)) => {
+                                ([(axum::http::header::CONTENT_TYPE, mime)], data).into_response()
+                            }
+                            Err(failure) => internal_error(failure),
+                        };
+                    }
+                    (reply.status, reply.body)
+                }
                 Err(failure) => (failure.status, failure.body),
             };
             (
                 StatusCode::from_u16(status).expect("valid domain HTTP status"),
                 Json(body),
             )
+                .into_response()
         }
         Ok(Err(failure)) => internal_error(failure),
         Err(failure) => internal_error(failure),
     }
 }
 
-fn error(status: StatusCode, message: &str) -> (StatusCode, Json<serde_json::Value>) {
-    (status, Json(serde_json::json!({"error": message})))
+fn error(status: StatusCode, message: &str) -> axum::response::Response {
+    (status, Json(serde_json::json!({"error": message}))).into_response()
 }
 
-fn internal_error(failure: impl std::fmt::Display) -> (StatusCode, Json<serde_json::Value>) {
+fn internal_error(failure: impl std::fmt::Display) -> axum::response::Response {
     eprintln!("{failure}");
     error(StatusCode::INTERNAL_SERVER_ERROR, "internal server error")
 }

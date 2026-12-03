@@ -471,3 +471,27 @@ fn oversized_body_is_rejected_before_submission() {
     fs::remove_file(path).unwrap();
     assert_input_error(output, "input exceeds 64 KiB");
 }
+
+#[test]
+fn export_streams_large_results_to_stdout() {
+    let input = br#"{"mode":"forest"}"#;
+    let body = "x".repeat(11 * 1024 * 1024);
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/turtle\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let output = exchange(
+        &["export", "turtle", "-"],
+        input,
+        "POST /projects/sample/exports/turtle HTTP/1.1",
+        input,
+        &response,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout.len(), body.len() + 1);
+}
