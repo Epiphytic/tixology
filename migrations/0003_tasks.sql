@@ -1,5 +1,9 @@
 -- Old task nodes have no assignment, completion or lease rows and can be
 -- claimed without a data backfill.
+ALTER TABLE nodes ADD COLUMN task_open INTEGER NOT NULL DEFAULT 1 CHECK (task_open IN (0, 1));
+CREATE INDEX open_task_paths ON nodes(path)
+    WHERE task_open = 1 AND substr(path, 1, 6) = '/task/';
+
 CREATE TABLE task_state (
     task_id TEXT NOT NULL PRIMARY KEY REFERENCES nodes(id),
     assignee TEXT,

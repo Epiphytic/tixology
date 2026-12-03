@@ -13,9 +13,8 @@ const MAX_LEASE_SECONDS: i64 = 3600;
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const READY_PAGE_SIZE: u16 = 100;
 
-// Find live branches for the caller before scanning their indexed path ranges.
-// '/' falls immediately before '0' in SQLite's BINARY collation.
-const READY_TASKS: &str = "
+// Grant ancestry is bounded by the delegation depth limit.
+const QUEUE_GRANTS: &str = "
 WITH RECURSIVE lineage(leaf, parent_id, depth) AS (
     SELECT id, parent_id, 1 FROM grants
     WHERE recipient = ?2 AND tree = 'task' AND (actions & ?3) != 0
@@ -26,37 +25,71 @@ WITH RECURSIVE lineage(leaf, parent_id, depth) AS (
     WHERE l.depth < 32 AND g.revoked_at IS NULL
       AND (g.expires_at IS NULL OR g.expires_at > ?1)
       AND g.recipient NOT IN (SELECT principal FROM revoked_keys)
-),
-live_branches AS MATERIALIZED (
-    SELECT DISTINCT g.branch, g.actions FROM grants g JOIN lineage l ON g.id = l.leaf
-    WHERE l.parent_id IS NULL
-),
-claimable_branches AS MATERIALIZED (
-    SELECT DISTINCT max(c.branch, r.branch) AS branch
-    FROM live_branches c JOIN live_branches r
-      ON substr(c.branch, 1, length(r.branch)) = r.branch
-      OR substr(r.branch, 1, length(c.branch)) = c.branch
-    WHERE (c.actions & ?4) != 0 AND (r.actions & ?6) != 0
-),
-queue AS (
-    SELECT DISTINCT n.path, n.id, s.assignee
-    FROM claimable_branches c CROSS JOIN nodes n
-      ON n.path >= max(c.branch, ?5) AND n.path < substr(c.branch, 1, length(c.branch)-1) || '0'
-    LEFT JOIN task_state s ON s.task_id = n.id
-    WHERE n.path != ?5 AND s.completed_at IS NULL
-      AND (s.assignee IS NULL OR s.assignee = ?2)
-      AND NOT EXISTS (
-          SELECT 1 FROM task_leases l WHERE l.task_id = n.id AND l.expires_at > ?1
-      )
-      AND NOT EXISTS (
-          SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
-          WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
-      )
-    ORDER BY n.path
-    LIMIT ?7
 )
-SELECT n.id, queue.path, n.title, n.document, n.version, queue.assignee
-FROM queue JOIN nodes n ON n.id = queue.id ORDER BY queue.path";
+SELECT g.branch, g.actions FROM grants g JOIN lineage l ON g.id = l.leaf
+WHERE l.parent_id IS NULL ORDER BY g.branch";
+
+const READY_TASKS: &str = "
+SELECT n.id, n.path, n.title, n.document, n.version, s.assignee
+FROM nodes n INDEXED BY open_task_paths
+LEFT JOIN task_state s ON s.task_id = n.id
+WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
+  AND n.path >= ?3 AND n.path < ?4 AND n.path != ?5
+  AND (s.assignee IS NULL OR s.assignee = ?2)
+  AND NOT EXISTS (
+      SELECT 1 FROM task_leases l WHERE l.task_id = n.id AND l.expires_at > ?1
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
+      WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
+  )
+ORDER BY n.path LIMIT ?6";
+
+#[derive(Deserialize)]
+struct QueueGrant {
+    branch: String,
+    actions: u8,
+}
+
+// In a sorted list, descendant branches immediately follow their ancestor.
+// Remove those redundant ranges before intersecting the two grant sets.
+fn coalesce_branch<'a>(branches: &mut Vec<&'a str>, branch: &'a str) {
+    if !branches
+        .last()
+        .is_some_and(|parent| branch.starts_with(parent))
+    {
+        branches.push(branch);
+    }
+}
+
+fn intersect_branches(grants: &[QueueGrant]) -> Vec<&str> {
+    let mut readable = Vec::new();
+    let mut claimable = Vec::new();
+    for grant in grants {
+        if grant.actions & READ != 0 {
+            coalesce_branch(&mut readable, &grant.branch);
+        }
+        if grant.actions & CLAIM != 0 {
+            coalesce_branch(&mut claimable, &grant.branch);
+        }
+    }
+    let mut intersection = Vec::new();
+    let (mut read, mut claim) = (0, 0);
+    while let (Some(&r), Some(&c)) = (readable.get(read), claimable.get(claim)) {
+        if r.starts_with(c) {
+            intersection.push(r);
+            read += 1;
+        } else if c.starts_with(r) {
+            intersection.push(c);
+            claim += 1;
+        } else if r < c {
+            read += 1;
+        } else {
+            claim += 1;
+        }
+    }
+    intersection
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -160,18 +193,45 @@ impl Operation<'_> {
     }
 
     fn ready_queue(&self, after: &str, limit: u16) -> Result<Vec<Value>, Failure> {
-        self.query(
-            READY_TASKS,
+        let grants = self.query(
+            QUEUE_GRANTS,
             &[
                 json!(self.req.now),
                 json!(self.req.principal),
                 json!(READ | CLAIM),
-                json!(CLAIM),
-                json!(after),
-                json!(READ),
-                json!(limit),
             ],
-        )
+        )?;
+        let grants = grants
+            .into_iter()
+            .map(|grant| serde_json::from_value(grant).map_err(|_| Failure::internal()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut tasks = Vec::new();
+        for branch in intersect_branches(&grants) {
+            // '/' falls immediately before '0' in SQLite's BINARY collation.
+            // Therefore all paths below this grant fit in one range.
+            let upper = format!(
+                "{}0",
+                branch.strip_suffix('/').ok_or_else(Failure::internal)?
+            );
+            if after >= upper.as_str() {
+                continue;
+            }
+            tasks.extend(self.query(
+                READY_TASKS,
+                &[
+                    json!(self.req.now),
+                    json!(self.req.principal),
+                    json!(branch.max(after)),
+                    json!(upper),
+                    json!(after),
+                    json!(usize::from(limit) - tasks.len()),
+                ],
+            )?);
+            if tasks.len() == usize::from(limit) {
+                break;
+            }
+        }
+        Ok(tasks)
     }
 
     pub(super) fn ready_tasks(&self) -> Result<Value, Failure> {
@@ -318,6 +378,7 @@ impl Operation<'_> {
              ON CONFLICT(task_id) DO UPDATE SET completed_at = excluded.completed_at",
             &[json!(id), json!(self.req.now)],
         )?;
+        self.query("UPDATE nodes SET task_open = 0 WHERE id = ?1", &[json!(id)])?;
         self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
         self.task_response(id, &node, &self.task_state(id)?, "completed")
     }
@@ -490,14 +551,56 @@ fn lease_response(task: Value, lease: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::{Connection, StatementStatus, params};
+    use std::cell::Cell;
+
+    use rusqlite::{Connection, StatementStatus, params, params_from_iter, types::ValueRef};
 
     use super::*;
-    use crate::{MIGRATION_V2, MIGRATION_V3};
+    use crate::{MIGRATION_V2, MIGRATION_V3, Request};
 
-    #[test]
-    fn claim_next_queue_uses_the_granted_path_range() {
-        let mut conn = Connection::open_in_memory().unwrap();
+    struct MeasuredDb {
+        conn: Connection,
+        steps: Cell<i32>,
+    }
+
+    impl Db for MeasuredDb {
+        fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String> {
+            let args = args.iter().map(|arg| match arg {
+                Value::String(value) => rusqlite::types::Value::Text(value.clone()),
+                Value::Number(value) => rusqlite::types::Value::Integer(value.as_i64().unwrap()),
+                _ => panic!("unexpected SQL parameter"),
+            });
+            let mut statement = self.conn.prepare(sql).map_err(|error| error.to_string())?;
+            let names: Vec<_> = statement
+                .column_names()
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            let results = statement
+                .query_map(params_from_iter(args), |row| {
+                    let mut result = serde_json::Map::new();
+                    for (column, name) in names.iter().enumerate() {
+                        let value = match row.get_ref(column)? {
+                            ValueRef::Null => Value::Null,
+                            ValueRef::Integer(number) => json!(number),
+                            ValueRef::Text(text) => json!(std::str::from_utf8(text).unwrap()),
+                            _ => panic!("unexpected SQL column"),
+                        };
+                        result.insert(name.clone(), value);
+                    }
+                    Ok(Value::Object(result))
+                })
+                .map_err(|error| error.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| error.to_string())?;
+            self.steps
+                .set(self.steps.get() + statement.get_status(StatementStatus::VmStep));
+            Ok(results)
+        }
+    }
+
+    fn queue_fixture() -> MeasuredDb {
+        let conn = Connection::open_in_memory().unwrap();
         for migration in [tixology::MIGRATION_V1, MIGRATION_V2, MIGRATION_V3] {
             conn.execute_batch(migration).unwrap();
         }
@@ -505,40 +608,100 @@ mod tests {
             "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth)
              VALUES ('claim', 'operator', 'caller', 'task', '/task/', 4, 1, 1),
                     ('read', 'operator', 'caller', 'task', '/task/scope/', 1, 1, 1);
-             INSERT INTO nodes (id, path, title) VALUES ('target', '/task/scope/target/', 'Target');",
-        )
-        .unwrap();
+             INSERT INTO nodes (id, path, title) VALUES ('target', '/task/scope/m-target/', 'Target');",
+        ).unwrap();
+        MeasuredDb {
+            conn,
+            steps: Cell::new(0),
+        }
+    }
 
-        let queue_steps = |conn: &Connection| {
-            let mut statement = conn.prepare(READY_TASKS).unwrap();
-            let mut rows = statement
-                .query(params![10, "caller", READ | CLAIM, CLAIM, "", READ, 1])
-                .unwrap();
-            assert_eq!(
-                rows.next().unwrap().unwrap().get::<_, String>(0).unwrap(),
-                "target"
-            );
-            assert!(rows.next().unwrap().is_none());
-            drop(rows);
-            statement.get_status(StatementStatus::VmStep)
+    fn queue_steps(db: &MeasuredDb) -> i32 {
+        let req = Request {
+            method: "POST".into(),
+            route: "/tasks/claim-next".into(),
+            body: vec![],
+            principal: "caller".into(),
+            event_id: String::new(),
+            valid_until: 10,
+            now: 10,
+            operator: "operator".into(),
         };
-        let baseline = queue_steps(&conn);
-        let transaction = conn.transaction().unwrap();
+        db.steps.set(0);
+        let tasks = Operation { db, req: &req }.ready_queue("", 1).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0]["id"], "target");
+        let steps = db.steps.get();
+        eprintln!("claim queue candidate: {steps} VM steps");
+        steps
+    }
+
+    fn seed_tasks(db: &mut MeasuredDb, prefix: &str, size: u32, open: bool) {
+        let tx = db.conn.transaction().unwrap();
         {
-            let mut insert = transaction
-                .prepare("INSERT INTO nodes (id, path, title) VALUES (?1, ?2, 'Unrelated')")
+            let mut insert = tx
+                .prepare(
+                    "INSERT INTO nodes (id, path, title, task_open) VALUES (?1, ?2, 'Fixture', ?3)",
+                )
                 .unwrap();
-            for id in 0..10_000 {
+            let mut mark_completed = tx
+                .prepare("INSERT INTO task_state (task_id, completed_at) VALUES (?1, 1)")
+                .unwrap();
+            for id in 0..size {
+                let node_id = id.to_string();
                 insert
-                    .execute(params![id.to_string(), format!("/task/other/task-{id}/")])
+                    .execute(params![node_id, format!("{prefix}{id}/"), open])
+                    .unwrap();
+                if !open {
+                    mark_completed.execute([node_id]).unwrap();
+                }
+            }
+        }
+        tx.commit().unwrap();
+    }
+
+    #[test]
+    fn claim_next_queue_uses_the_granted_path_range() {
+        let mut db = queue_fixture();
+        let baseline = queue_steps(&db);
+        seed_tasks(&mut db, "/task/other/task-", 100_000, true);
+        assert!(queue_steps(&db) <= baseline + 20);
+    }
+
+    #[test]
+    fn claim_next_stops_at_the_first_eligible_task() {
+        let mut db = queue_fixture();
+        let baseline = queue_steps(&db);
+        seed_tasks(&mut db, "/task/scope/z-task-", 50_000, true);
+        assert!(queue_steps(&db) <= baseline + 20);
+    }
+
+    #[test]
+    fn claim_next_skips_the_completed_prefix() {
+        let mut db = queue_fixture();
+        let baseline = queue_steps(&db);
+        seed_tasks(&mut db, "/task/scope/a-done-", 10_000, false);
+        assert!(queue_steps(&db) <= baseline + 20);
+    }
+
+    #[test]
+    fn claim_next_combines_grants_without_pairwise_work() {
+        let mut db = queue_fixture();
+        let tx = db.conn.transaction().unwrap();
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth)
+                 VALUES (?1, 'operator', 'caller', 'task', ?2, 5, 1, 1)"
+            ).unwrap();
+            for id in 0..2_000 {
+                insert
+                    .execute(params![id.to_string(), format!("/task/zz-sibling-{id}/")])
                     .unwrap();
             }
         }
-        transaction.commit().unwrap();
-        let with_unrelated = queue_steps(&conn);
-        assert!(
-            with_unrelated <= baseline + 20,
-            "claim candidate VM steps increased from {baseline} to {with_unrelated}"
-        );
+        tx.commit().unwrap();
+        // Each grant contributes to one recursive walk and the final ordered
+        // result. The first intersecting range supplies the sole candidate.
+        assert!(queue_steps(&db) < 200_000);
     }
 }
