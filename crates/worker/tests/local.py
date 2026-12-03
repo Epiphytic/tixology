@@ -267,14 +267,14 @@ def check_cold_pagination(config, signer):
                 db.executescript("""
                     BEGIN IMMEDIATE;
                     WITH RECURSIVE numbers(n) AS (
-                        VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 512
+                        VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 1024
                     )
                     INSERT INTO deployment_revisions
                     SELECT version+n, lower(hex(randomblob(32))) FROM deployment_version, numbers;
                     INSERT INTO deployment_revocations
                     SELECT printf('%064x', version+10000), 1, version FROM deployment_revisions
                     WHERE version > (SELECT version FROM deployment_version);
-                    UPDATE deployment_version SET version=version+512;
+                    UPDATE deployment_version SET version=version+1024;
                     COMMIT;
                 """)
                 break
@@ -283,8 +283,23 @@ def check_cold_pagination(config, signer):
         with running(config, state, enabled=True, cold_root=OPERATOR) as port:
             check(port, "POST", f"/v1/deployment/keys/{public(reader)}/revoke", 200, signer=signer)
             check(port, "GET", f"{project}/nodes/history", 503, signer=signer, secret=reader)
+        with closing(sqlite3.connect(database)) as db:
+            version, revision = db.execute(
+                "SELECT version, revision FROM deployment_revisions ORDER BY version DESC LIMIT 1"
+            ).fetchone()
+            db.execute("UPDATE deployment_revisions SET revision = lower(hex(randomblob(32))) "
+                       "WHERE version = ?", (version,))
+            db.commit()
+        with running(config, state, enabled=True, cold_root=OPERATOR) as port:
+            check(port, "GET", f"{project}/nodes/history", 409, signer=signer, secret=reader)
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("UPDATE deployment_revisions SET revision = ? WHERE version = ?", (revision, version))
+            db.commit()
+        with running(config, state, enabled=True, cold_root=OPERATOR) as port:
+            check(port, "GET", f"{project}/nodes/history", 503, signer=signer, secret=reader)
             check(port, "GET", f"{project}/nodes/history", 403, signer=signer, secret=reader)
-            check(port, "POST", "/projects/new/bootstrap", 503, signer=signer, secret=epoch)
+            for _ in range(2):
+                check(port, "POST", "/projects/new/bootstrap", 503, signer=signer, secret=epoch)
             check(port, "POST", "/projects/new/bootstrap", 201, signer=signer, secret=epoch)
 
 

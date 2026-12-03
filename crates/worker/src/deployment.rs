@@ -25,6 +25,30 @@ struct SnapshotRequest {
     pending: Option<DeploymentProgress>,
 }
 
+#[derive(Debug)]
+pub(super) enum SnapshotError {
+    Conflict(serde_json::Value),
+    Unavailable(Error),
+}
+
+impl From<Error> for SnapshotError {
+    fn from(error: Error) -> Self {
+        Self::Unavailable(error)
+    }
+}
+
+impl SnapshotError {
+    pub(super) fn response(self) -> Result<Response> {
+        match self {
+            Self::Conflict(body) => failure_response(Failure { status: 409, body }),
+            Self::Unavailable(error) => {
+                console_error!("read deployment authority: {error}");
+                error_response("deployment authority unavailable", 503)
+            }
+        }
+    }
+}
+
 pub(super) enum AuthoritySnapshot {
     Legacy,
     Current,
@@ -170,7 +194,7 @@ impl Project {
         &self,
         sql: &SqlStorage,
         project: &str,
-    ) -> Result<AuthoritySnapshot> {
+    ) -> std::result::Result<AuthoritySnapshot, SnapshotError> {
         let mut init = RequestInit::new();
         let has_root = cold_root(&self.env)?.is_some();
         let path = if has_root {
@@ -181,15 +205,20 @@ impl Project {
                 pending: deployment_projection_pending(&Sqlite(sql)).map_err(database_error)?,
             };
             init.with_method(Method::Post)
-                .with_body(Some(JsValue::from_str(&serde_json::to_string(&request)?)));
+                .with_body(Some(JsValue::from_str(
+                    &serde_json::to_string(&request).map_err(Error::from)?,
+                )));
             "/authority-snapshot"
         } else {
             "/authority-mode"
         };
         let internal = Request::new_with_init(&format!("https://project.internal{path}"), &init)?;
         let mut response = deployment_fetch(&self.env, internal).await?;
+        if response.status_code() == 409 {
+            return Err(SnapshotError::Conflict(response.json().await?));
+        }
         if response.status_code() != 200 {
-            return Err(Error::from("Deployment authority unavailable"));
+            return Err(Error::from("Deployment authority unavailable").into());
         }
         if has_root {
             return response
@@ -197,12 +226,14 @@ impl Project {
                 .await
                 .map(|snapshot| {
                     snapshot.map_or(AuthoritySnapshot::Current, AuthoritySnapshot::Updated)
-                });
+                })
+                .map_err(Into::into);
         }
         if response.json::<bool>().await? {
             return Err(Error::from(
                 "TIXOLOGY_COLD_ROOT required for existing deployment authority",
-            ));
+            )
+            .into());
         }
         Ok(AuthoritySnapshot::Legacy)
     }

@@ -352,10 +352,7 @@ impl DurableObject for Project {
         let sql = self.storage.sql();
         let snapshot = match self.current_deployment(&sql, &input.project).await {
             Ok(snapshot) => snapshot,
-            Err(error) => {
-                console_error!("read deployment authority: {error}");
-                return error_response("deployment authority unavailable", 503);
-            }
+            Err(error) => return error.response(),
         };
         if !self.initialized.get()
             && sql
@@ -418,7 +415,7 @@ impl DurableObject for Project {
                 self.publish(&projection_events).await;
                 match self.current_deployment(&sql, &input.project).await {
                     Ok(snapshot) => snapshot,
-                    Err(_) => return error_response("deployment authority unavailable", 503),
+                    Err(error) => return error.response(),
                 }
             };
             return self.subscribe(input, &sql, &snapshot).await;
@@ -516,7 +513,7 @@ impl DurableObject for Project {
             match self.current_deployment(&sql, &project).await {
                 Ok(snapshot) => Some(snapshot),
                 Err(error) => {
-                    console_error!("read deployment authority in alarm: {error}");
+                    console_error!("read deployment authority in alarm: {error:?}");
                     None
                 }
             }
@@ -739,7 +736,7 @@ impl Project {
             }
             let snapshot = match self.current_deployment(sql, &input.project).await {
                 Ok(snapshot) => snapshot,
-                Err(_) => return error_response("deployment authority unavailable", 503),
+                Err(error) => return error.response(),
             };
             if let Err(failure) = self.authorized_watch(sql, &snapshot, &input.principal, &filter) {
                 return failure_response(failure);
@@ -806,7 +803,7 @@ impl Project {
         let snapshot = match self.current_deployment(&sql, &project).await {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                console_error!("refresh watch deployment authority: {error}");
+                console_error!("refresh watch deployment authority: {error:?}");
                 for (socket, _) in watches {
                     let _ = socket.close(Some(4011), Some("watch unavailable"));
                 }
