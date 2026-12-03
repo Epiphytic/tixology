@@ -1,4 +1,5 @@
 mod auth;
+mod init;
 mod keystore;
 mod setup;
 
@@ -84,9 +85,15 @@ fn check_principal(key: &str) -> Result<()> {
     Ok(())
 }
 
+const CLI_VERSION: &str = match option_env!("TIX_RELEASE_VERSION") {
+    Some(version) if !version.is_empty() => version,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser)]
 #[command(
-    name = "tixology",
+    name = env!("CARGO_BIN_NAME"),
+    version = CLI_VERSION,
     about = "Send authenticated requests to a Tixology project"
 )]
 struct Options {
@@ -108,6 +115,8 @@ struct Options {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Set up a local client or deploy a named Cloudflare site
+    Init(init::InitArgs),
     /// Configure and deploy a Cloudflare site, then authorize its first epoch
     Setup(setup::SetupArgs),
     /// Inspect or administer deployment signing authority
@@ -340,6 +349,7 @@ impl Command {
             Self::Pubkey
             | Self::Key(_)
             | Self::JwtPrincipal { .. }
+            | Self::Init(_)
             | Self::Setup(_)
             | Self::Authority(_) => {
                 unreachable!("local command does not use HTTP")
@@ -680,13 +690,16 @@ fn main() -> ExitCode {
     match run(options) {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, error)) => {
-            eprintln!("tixology: {error}");
+            eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
             ExitCode::from(code)
         }
     }
 }
 
-fn run(options: Options) -> std::result::Result<(), CliError> {
+fn run(mut options: Options) -> std::result::Result<(), CliError> {
+    if let Command::Init(args) = &options.command {
+        return init::run(args, &options);
+    }
     if let Command::JwtPrincipal {
         issuer,
         subject,
@@ -724,6 +737,9 @@ fn run(options: Options) -> std::result::Result<(), CliError> {
             ));
         }
         return setup::run(args, options.site);
+    }
+    if options.site.is_none() && !matches!(options.command, Command::Authority(_)) {
+        init::apply_defaults(&mut options)?;
     }
     let site = options
         .site

@@ -2,6 +2,7 @@
 name = "tixology-cli"
 version = "0.1.0"
 edition = "2024"
+default-run = "tixology"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive", "env"] }
@@ -26,6 +27,11 @@ sha2 = "0.10"
 [[bin]]
 name = "tixology"
 path = "src/main.rs"
+
+[[bin]]
+name = "tix"
+path = "src/tix.rs"
+test = false
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"

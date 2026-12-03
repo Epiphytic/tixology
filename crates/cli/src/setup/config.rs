@@ -9,7 +9,7 @@ use crate::{failure, input_error};
 
 use super::Result;
 
-pub(super) struct Config {
+pub(crate) struct Config {
     lines: Vec<String>,
     settings: BTreeMap<String, (usize, String)>,
 }
@@ -51,7 +51,7 @@ impl Config {
         Ok(Self { lines, settings })
     }
 
-    pub(super) fn open(path: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
         match fs::symlink_metadata(path) {
             Ok(metadata) if metadata.is_file() => {
                 Self::parse(fs::read_to_string(path).map_err(failure)?)
@@ -62,14 +62,14 @@ impl Config {
         }
     }
 
-    pub(super) fn get(&self, name: &str) -> Option<&str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.settings
             .get(name)
             .map(|(_, value)| value.as_str())
             .filter(|value| !value.is_empty())
     }
 
-    pub(super) fn set(&mut self, name: &str, value: &str) -> Result<()> {
+    pub(crate) fn set(&mut self, name: &str, value: &str) -> Result<()> {
         if value.contains(['\r', '\n', '\0']) || value.starts_with(['\'', '"']) {
             return Err(input_error(format!("invalid characters in {name}")));
         }
@@ -89,13 +89,19 @@ impl Config {
         Ok(())
     }
 
+    pub(crate) fn remove(&mut self, name: &str) {
+        if let Some((index, _)) = self.settings.remove(name) {
+            self.lines[index].clear();
+        }
+    }
+
     pub(super) fn used_elsewhere(&self, name: &str, suffix: &str, value: &str) -> bool {
         self.settings.iter().any(|(other, (_, selected))| {
             other.ends_with(suffix) && name != other && selected == value
         })
     }
 
-    pub(super) fn save(&self, path: &Path) -> Result<()> {
+    pub(crate) fn save(&self, path: &Path) -> Result<()> {
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce)
             .map_err(|_| failure("could not create temporary dotenv filename"))?;
@@ -124,18 +130,26 @@ impl Config {
 }
 
 pub(super) fn checkout() -> Result<PathBuf> {
-    env::current_dir()
-        .map_err(failure)?
+    checkout_from(env::current_dir().map_err(failure)?)
+}
+
+pub(super) fn checkout_from(start: PathBuf) -> Result<PathBuf> {
+    start
         .ancestors()
         .find(|dir| dir.join("deploy/cloudflare/deploy.sh").is_file())
         .map(Path::to_path_buf)
         .ok_or_else(|| input_error("run this command from a Tixology checkout"))
 }
 
-pub(super) fn lock(path: &Path) -> Result<fs::File> {
-    let path = path.with_file_name(".env.lock");
+pub(crate) fn lock(path: &Path) -> Result<fs::File> {
+    let mut name = path
+        .file_name()
+        .expect("configuration path has a filename")
+        .to_os_string();
+    name.push(".lock");
+    let path = path.with_file_name(name);
     if fs::symlink_metadata(&path).is_ok_and(|metadata| !metadata.is_file()) {
-        return Err(input_error("use a regular .env.lock file in the checkout"));
+        return Err(input_error("use a regular configuration lock file"));
     }
     let mut options = fs::OpenOptions::new();
     options.create(true).write(true).read(true).truncate(false);
@@ -146,7 +160,7 @@ pub(super) fn lock(path: &Path) -> Result<fs::File> {
     }
     let file = options.open(path).map_err(failure)?;
     file.try_lock()
-        .map_err(|error| failure(format!("could not lock .env for update: {error}")))?;
+        .map_err(|error| failure(format!("could not lock configuration for update: {error}")))?;
     Ok(file)
 }
 
