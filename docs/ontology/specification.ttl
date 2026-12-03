@@ -3,13 +3,13 @@
 
 tx:specification a tx:Specification ;
     rdfs:label "Tixology as-built specification" ;
-    rdfs:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tasks." ;
+    rdfs:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tasks. Deployment authority governs work across project boundaries through working epochs and scoped grants." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/7c29943939bcaf612c68fdb2f06a14cdf74e9522/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> .
 
 tx:runtime a tx:Capability ;
     tx:partOf tx:specification ;
     rdfs:label "Project runtimes and forest" ;
-    rdfs:comment "A shared Rust domain serves project-relative HTTP routes beneath /projects/{project}/. The native host runs on loopback and stores one SQLite file per case-sensitive project ID. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its data." ;
+    rdfs:comment "A shared Rust domain serves project-relative HTTP routes beneath /projects/{project}/. The native host runs on loopback and stores one SQLite file per case-sensitive project ID. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses a separate SQLite file on native or a reserved Durable Object per Worker site." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
@@ -23,8 +23,10 @@ tx:runtime a tx:Capability ;
 tx:migrations a tx:Capability ;
     tx:partOf tx:runtime ;
     rdfs:label "Transactional schema migration" ;
-    rdfs:comment "Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds task state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Version 6 binds imported RDF graphs and Beads tasks to sources, tracks revision times and the provenance of dependencies and native task completion. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades." ;
+    rdfs:comment "Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds task state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Version 6 binds imported RDF graphs and Beads tasks to sources, tracks revision times and the provenance of dependencies and native task completion. Version 7 adds project deployment grant depth and projection state. Deployment authority uses its own ledger schema. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades." ;
     tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0007_deployment_projection.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0001_initial.sql>,
@@ -35,6 +37,7 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0005_watch.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0006_imports.sql> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
@@ -69,14 +72,16 @@ tx:edges a tx:Capability ;
 tx:authority a tx:Capability ;
     tx:partOf tx:specification ;
     rdfs:label "Request authentication and delegated authority" ;
-    rdfs:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. The same project-local grants govern Nostr and JWT principals. Signed imports enforce current path mutation grants and reference visibility, including for policy skips." ;
+    rdfs:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. Project-local grants govern Nostr and JWT principals. Deployments can configure a cold root to authorize working epochs and project grant projections across the site or retain project-only operator authority. Signed imports enforce current path mutation grants and reference visibility, including for policy skips." ;
     tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs> .
@@ -111,14 +116,44 @@ tx:jwt a tx:Capability ;
 tx:delegation a tx:Capability ;
     tx:partOf tx:authority ;
     rdfs:label "Root grants, delegation and revocation" ;
-    rdfs:comment "POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr or JWT principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Task roots grant read, write and claim. Spec roots grant read and write. History roots grant read and append. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Retired lineages remain invalid and independent grants remain effective." ;
+    rdfs:comment "In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr or JWT principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Task roots grant read, write and claim. Spec roots grant read and write. History roots grant read and append. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0002_authority.sql> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
+
+tx:deploymentAuthority a tx:Capability ;
+    tx:partOf tx:authority ;
+    rdfs:label "Cold-root working epochs and deployment grants" ;
+    rdfs:comment "With TIXOLOGY_COLD_ROOT, Public GET /v1/deployment reports the configured root, its revocation state, the latest live epoch and whether an epoch has ever been issued in the current generation. Only the live cold Nostr key can issue POST /v1/deployment/epochs to a separate working Nostr principal. NIP-98 protects deployment writes and successful mutations consume their request event. POST /v1/deployment/grants delegates through a live and delegable parent, optionally restricting scope to a project and a branch. Branch grants declare actions for their tree. Scope, actions and expiration can only narrow. Grants can expire and independent chains can coexist. The ledger accepts up to 2,048 grants per cold generation and 32 levels of depth including the epoch and any subsequent project-local delegation. Each supported tree has an opaque projected grant ID." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/authority.md> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs> .
+
+tx:deploymentRecovery a tx:Capability ;
+    tx:partOf tx:deploymentAuthority ;
+    rdfs:label "Deployment revocation, projection and trust-anchor recovery" ;
+    rdfs:comment "POST /v1/deployment/keys/{principal}/revoke globally revokes a principal and ends access along every grant line that depends on that principal. The cold key can revoke itself or an epoch key. A live delegable deployment-wide signer can revoke other principals. Deployment-mode projects reconcile versioned authority before dispatch and watch delivery. Projects reject authority history that is behind, has diverged at a previously observed revision, or belongs to a different ledger. Losing all live claim grants releases affected leases. Configuring a fresh cold public key retires the previous generation and preserves project data. Existing grants require reissuance under fresh authority. Previously projected projects cannot fall back to operator-only authority." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0007_deployment_projection.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/authority.md> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs> .
 
 tx:tasks a tx:Capability ;
     tx:partOf tx:specification ;
@@ -160,7 +195,7 @@ tx:queue a tx:Capability ;
 tx:leaseRecovery a tx:Capability ;
     tx:partOf tx:tasks ;
     rdfs:label "Lease expiry, fencing and completion" ;
-    rdfs:comment "Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive and reclaims produce a fresh token. Spec edits or history appends attributed to a task supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation or root recovery releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines." ;
+    rdfs:comment "Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive and reclaims produce a fresh token. Spec edits or history appends attributed to a task supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
@@ -169,6 +204,8 @@ tx:leaseRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
@@ -271,12 +308,13 @@ tx:watches a tx:Capability ;
 tx:watchRecovery a tx:Capability ;
     tx:partOf tx:watches ;
     rdfs:label "Watch authorization, capacity and refresh" ;
-    rdfs:comment "The hosts recheck live read grants at delivery and close unauthorized matching subscriptions with code 4003. Idle JWT watches close on token expiry. The Worker uses hibernatable sockets and retains subscription identity and scope in attachments. Native permits 64 watchers per project and returns 429 at capacity. A native watcher falling behind its bounded queue closes with 4013. There is no event replay. Reconnect, then use GET /tasks/{id}/status to refresh each known task. Export the branch again to discover tasks created while disconnected." ;
+    rdfs:comment "The hosts recheck live read grants and reconcile current deployment authority at delivery and close unauthorized matching subscriptions with code 4003. Idle JWT watches close on token expiry. The Worker uses hibernatable sockets and retains subscription identity and scope in attachments. Native permits 64 watchers per project and returns 429 at capacity. A native watcher falling behind its bounded queue closes with 4013. There is no event replay. Reconnect, then use GET /tasks/{id}/status to refresh each known task. Export the branch again to discover tasks created while disconnected." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/watch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/watch.rs>,
@@ -285,7 +323,7 @@ tx:watchRecovery a tx:Capability ;
 tx:release a tx:Capability ;
     tx:partOf tx:specification ;
     rdfs:label "Release tooling and operations" ;
-    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. Operators can provision separate Cloudflare development and production sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a task, updating a specification, recording an approval, completing the task and waking the lead's watcher. The release comparison records artifact size, native idle RSS and timed signed operations against milestone 1." ;
+    rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a task, updating a specification, recording an approval, completing the task and waking the lead's watcher. The release comparison records artifact size, native idle RSS and timed signed operations against milestone 1." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
@@ -298,8 +336,10 @@ tx:release a tx:Capability ;
 tx:cli a tx:Capability ;
     tx:partOf tx:release ;
     rdfs:label "Agent CLI and transport behavior" ;
-    rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync and RDF timestamp flags. The tixology CLI supports key generate, key import, pubkey, jwt-principal, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate." ;
+    rdfs:comment "The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync and RDF timestamp flags. Setup configures named Cloudflare sites. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site. The tixology CLI supports key generate, key import, pubkey, jwt-principal, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate." ;
     tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs> ;
     tx:verifiedBy
@@ -309,7 +349,7 @@ tx:cli a tx:Capability ;
 tx:signingProfiles a tx:Capability ;
     tx:partOf tx:cli ;
     rdfs:label "OS-backed CLI signing profiles" ;
-    rdfs:comment "The key generate and key import commands create a named Nostr signing identity and print its public key. Import reads a 32-byte hex key from redirected standard input. A profile name has 1 to 32 lowercase letters, digits, hyphens or underscores and starts with a letter or digit. Native credentials use macOS Keychain or Linux Secret Service and creation refuses an existing identity. An explicit --profile for pubkey or signed commands conflicts with configured Nostr or JWT environment credentials. With no explicit profile, those commands first use configured environment credentials and otherwise load the default stored profile." ;
+    rdfs:comment "The key generate and key import commands create a named Nostr signing identity and print its public key. Import reads a 32-byte hex key from redirected standard input. A profile name has 1 to 32 lowercase letters, digits, hyphens or underscores and starts with a letter or digit. Native credentials use macOS Keychain or Linux Secret Service and setup accepts a dedicated macOS keychain path for the cold profile. Creation refuses an existing identity. An explicit --profile for pubkey or signed commands conflicts with configured Nostr or JWT environment credentials. With no explicit profile, those commands first use configured environment credentials and otherwise load the default stored profile." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
@@ -317,6 +357,7 @@ tx:signingProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore/macos.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore/linux.rs> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/keystore.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#release-footprint>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh>,
@@ -325,7 +366,7 @@ tx:signingProfiles a tx:Capability ;
 tx:operations a tx:Capability ;
     tx:partOf tx:release ;
     rdfs:label "Local backup and Worker deployment" ;
-    rdfs:comment "Native project filenames are lowercase SHA-256 digests of the exact project ID plus .sqlite3. The native operations guide documents SQLite online backup to a snapshot, restore in a fresh directory and integrity verification. The Worker deployment config uses the PROJECTS SQLite binding and disables public previews. Terraform provisions separate development and production Worker sites for custom HTTPS origins. Cloudflare point-in-time restore is a deployed-object maintenance operation. Local workerd cannot exercise it." ;
+    rdfs:comment "Native project filenames are lowercase SHA-256 digests of the exact project ID plus .sqlite3. The native operations guide documents SQLite online backup to a snapshot, restore in a fresh directory and integrity verification. The Worker deployment config uses the PROJECTS SQLite binding and disables public previews. Terraform provisions separate named Worker sites for custom HTTPS origins. Cold-root recovery changes the deployed public trust anchor and requires fresh grants for returning clients. Cloudflare point-in-time restore is a deployed-object maintenance operation. Local workerd cannot exercise it." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/wrangler.toml>,
@@ -336,8 +377,8 @@ tx:operations a tx:Capability ;
 
 tx:cloudflareSites a tx:Capability ;
     tx:partOf tx:operations ;
-    rdfs:label "Separate Cloudflare development and production sites" ;
-    rdfs:comment "The deployment script builds the locked Worker bundle and runs Terraform plan or apply using separate locked local state for dev and prod under an absolute STATE_DIR outside the checkout. Site configuration supplies distinct hostnames and Worker names, a DNS zone, an operator public key, and optional JWT verification settings. Each Worker version binds its own SQLite Project Durable Object and uses the site's custom HTTPS origin for signed requests. Terraform protects the Worker against replacement and deletion. The Worker subdomain and previews are disabled." ;
+    rdfs:label "Separate named Cloudflare Worker sites" ;
+    rdfs:comment "The deployment script builds the locked Worker bundle and runs Terraform using separate locked local state for each site under an absolute STATE_DIR outside the checkout. Site configuration supplies distinct hostnames and Worker names, a DNS zone, the cold public key, and optional JWT verification settings. Each Worker version binds its own SQLite Project Durable Object and uses the site's custom HTTPS origin for signed requests. Terraform protects the Worker against replacement and deletion. The Worker subdomain and previews are disabled." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/main.tf>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh>,
@@ -346,16 +387,33 @@ tx:cloudflareSites a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/sites.tftest.hcl>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_deploy.py> .
 
+tx:siteSetup a tx:Capability ;
+    tx:partOf tx:cloudflareSites ;
+    rdfs:label "Named-site setup and initial epoch provisioning" ;
+    rdfs:comment "The setup command defaults to dev and accepts a site name. It prompts for missing site settings and reads a prompted token with terminal echo disabled. Account and token settings are shared across sites in the private ignored environment file. The CLI creates distinct cold and working profiles in the OS credential store and reuses existing settings and keys on retry. Setup presents a saved Terraform plan for confirmation before applying it, verifies the expected cold root over the site’s HTTPS endpoint and issues the initial epoch. Future issuance requires an explicit authority command. Upgrading an existing operator-key deployment requires an explicit Terraform apply before setup can issue its first epoch." ;
+    tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/operations.md> ;
+    tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_deploy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
+
 tx:verification a tx:Capability ;
     tx:partOf tx:release ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. make profile measures authenticated native and Worker requests. The QA guide records release conditions and workloads, including separate task, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review." ;
+    rdfs:comment "make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. make profile measures authenticated native and Worker requests. The QA guide records release conditions and workloads, including separate task, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The deployment fixture exercises signed cross-project grant ancestry, revocation, watch delivery and cold-root recovery across host restarts on native SQLite and local workerd. It reports signed read timings. The Linux setup fixture uses a disposable credential store and Terraform stand-ins to verify named-site provisioning and retry behavior. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review." ;
     tx:implementedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
