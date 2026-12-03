@@ -2,7 +2,7 @@
 
 Tixology is a Rust task and specification graph for agents. It stores each project in a local SQLite database or a SQLite-backed Durable Object on Cloudflare. The [delivery plan](docs/plan.md) tracks the implemented milestones.
 
-The [CLI reference](crates/cli/README.md) explains how to store named Nostr identities in the OS keystore and lists agent commands, and the [task loop](docs/task-loop.md) walks through a parent-to-child handoff. The [native server guide](crates/native/README.md) covers local startup. The [authority guide](docs/authority.md) shows how to sign requests, bootstrap a project, and delegate a branch to a subagent.
+The [CLI reference](crates/cli/README.md) explains how to store named Nostr identities in the OS keystore and lists agent commands, and the [task loop](docs/task-loop.md) walks through a parent-to-child handoff. The [native server guide](crates/native/README.md) covers local startup. The [authority guide](docs/authority.md) covers deployment-wide cold roots, working epochs, branch delegation, and key revocation.
 
 ## Context exports
 
