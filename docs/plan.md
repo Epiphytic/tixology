@@ -29,3 +29,14 @@ For example, a lead with read, write, and claim access under `/task/parser/` and
 The proposed first usable release ends at milestone 3. The full PDF workflow runs through milestone 7. Local and hosted instances each own their data.
 
 Cloudflare documents the storage transaction surface and the single, retryable alarm per object. [SQLite storage](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) · [Alarms](https://developers.cloudflare.com/durable-objects/api/alarms/)
+
+## Decisions from the plan review
+
+Milestone 3 delivers task handoff and recovery. The full workflow at milestone 7 includes historical decisions. The requirements and the acceptance scenarios above are the repository's reference.
+
+- Give nodes immutable canonical paths. Use lowercase ASCII tree and slug segments, with leading and trailing slashes. Reject dots, percent escapes, empty interior segments and oversized inputs. Update node content with an expected version. Reject stale versions.
+- Bind task-attributed edits and appends to the live lease. Reassignment cancels that lease. Only the assigned key can claim an assigned task. Authenticate WebSocket upgrades and retain the principal in socket attachments.
+- Check the signed absolute URL including its query against the configured external origin and request target. Retain consumed mutation event IDs per project through their full acceptance window. For retried handoffs, persist the caller's idempotency key and request digest in the same transaction as the result.
+- Allow a grant issuer, its authorizing ancestors, or the project operator to revoke it. Default to delegable, allow opting out, and cap chain depth at 32. Provide operator revocation for a compromised key. Test containment, attenuation, overlapping grants, and boundary times with explicit clock inputs.
+- Use runtime transactions and test rollback on each host. Store lease deadlines in SQLite and rearm the single Worker alarm after processing all due leases. Exercise concurrent claims and restart recovery. Use common HTTP fixtures for observable behavior.
+- Use milestone 1 measurements as the comparison point at release. Report the build profile, hardware, sample count, workload and latency distribution alongside artifact sizes and native idle memory. Investigate regressions against that measured baseline. Keep all three exports and the second authentication method in scope.
