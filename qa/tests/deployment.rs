@@ -212,8 +212,44 @@ fn replace_live_root() {
         "/epochs",
         Some(json!({"id":"old","recipient":pubkey(8)})),
     );
-    epoch(13, 10, "replacement");
+    epoch(13, 10, &"r".repeat(128));
     p.check(10, "GET", "/nodes/one", None, 200);
     denied(&p, 8, "GET", "/nodes/one", None);
     denied(&p, 9, "GET", "/nodes/one", None);
+}
+
+#[test]
+#[ignore = "run with python3 qa/deployment.py --profile [native|worker]"]
+fn profile_deployment_grants() {
+    let epoch_key = 2;
+    epoch(11, epoch_key, "profile-epoch");
+    // Use authenticated public requests to fill the authority ledger before each measurement.
+    for count in 2..=2048 {
+        grant(epoch_key, "profile-epoch", 3, &format!("grant-{count}"));
+        if ![128, 2048].contains(&count) {
+            continue;
+        }
+        let p = project(&format!("profile-{count}"));
+        let start = Instant::now();
+        p.check(
+            epoch_key,
+            "POST",
+            "/bootstrap",
+            Some(json!({"recipient":pubkey(epoch_key)})),
+            201,
+        );
+        let bootstrap = start.elapsed();
+        p.check(epoch_key, "POST", "/nodes", Some(node("sample")), 201);
+        let mut samples = Vec::new();
+        for _ in 0..32 {
+            let start = Instant::now();
+            p.check(epoch_key, "GET", "/nodes/sample", None, 200);
+            samples.push(start.elapsed().as_micros());
+        }
+        samples.sort_unstable();
+        println!(
+            "{count} live grants: fresh project bootstrap {bootstrap:?}, 32 signed reads p50={} µs p95={} µs",
+            samples[15], samples[30]
+        );
+    }
 }

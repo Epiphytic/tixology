@@ -24,8 +24,9 @@ TF
 chmod +x "$HOME/bin/"*
 export PATH="$HOME/bin:$PATH"
 export CLOUDFLARE_API_TOKEN=fixture
+export HTTPS_PROXY=http://127.0.0.1:1
 for site in dev prod team-qa; do
-    if printf 'no\n' | "$cli" setup "$site" --url "https://$site.example.org" \
+    if printf 'no\n' | "$cli" setup "$site" --url "https://$site.example.invalid" \
       --account-id aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --zone-id bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; then
         echo "Expected setup to stop after the declined plan" >&2
         exit 1

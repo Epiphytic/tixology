@@ -792,7 +792,7 @@ fn run_authority(
         ..
     } = &command
     {
-        validate_deployment_id(id)?;
+        validate_id(id).map_err(input_error)?;
         return site
             .ok_or_else(|| input_error("--working-profile requires --site"))?
             .rotate(id, working_profile, *expires_at);
@@ -804,7 +804,7 @@ fn run_authority(
             expires_at,
             ..
         } => {
-            validate_deployment_id(&id)?;
+            validate_id(&id).map_err(input_error)?;
             let recipient = recipient.ok_or_else(|| input_error("expected an epoch recipient"))?;
             nostr_public_key(&recipient).map_err(input_error)?;
             setup::epoch_request(&id, &recipient, expires_at)
@@ -835,20 +835,6 @@ fn run_authority(
         setup::verify_live_cold(origin, &credentials)?;
     }
     setup::send_authority(origin, &credentials, request)
-}
-
-fn validate_deployment_id(id: &str) -> std::result::Result<(), CliError> {
-    if id.is_empty()
-        || id.len() > 94
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    {
-        return Err(input_error(
-            "use a deployment ID of 1 to 94 ASCII letters, digits, hyphens, or underscores",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]

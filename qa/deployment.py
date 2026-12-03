@@ -15,10 +15,13 @@ def public_key(scalar):
     ).strip()
 
 
-def exercise(host):
+def exercise(host, profile):
     with tempfile.TemporaryDirectory(prefix="tixology-deployment-") as state:
-        for scalar, test in [(11, "delegate_and_revoke"), (11, "persistent_and_cold_revocation"),
-                             (12, "configuration_recovery"), (13, "replace_live_root")]:
+        phases = [(11, "profile_deployment_grants")] if profile else [
+            (11, "delegate_and_revoke"), (11, "persistent_and_cold_revocation"),
+            (12, "configuration_recovery"), (13, "replace_live_root"),
+        ]
+        for scalar, test in phases:
             with host(state, cold_root=public_key(scalar)) as origin:
                 subprocess.run(
                     ["cargo", "test", "--locked", "--manifest-path", run.ROOT / "qa/Cargo.toml",
@@ -33,6 +36,7 @@ if __name__ == "__main__":
         subprocess.run(["cargo", "build", "--locked", "--manifest-path",
                         run.ROOT / f"crates/{crate}/Cargo.toml"], check=True)
     hosts = {"native": run.native, "worker": run.worker}
-    for name in sys.argv[1:] or hosts:
+    profile = "--profile" in sys.argv[1:]
+    for name in [arg for arg in sys.argv[1:] if arg != "--profile"] or hosts:
         print(f"Checking deployment authority on {name}", flush=True)
-        exercise(hosts[name])
+        exercise(hosts[name], profile)
