@@ -64,22 +64,23 @@ pub(super) fn permitted_for(
 }
 
 #[derive(Deserialize, Serialize)]
-struct Grant {
-    id: String,
-    parent_id: Option<String>,
-    issuer: String,
-    recipient: String,
-    tree: String,
-    branch: String,
-    actions: u8,
-    expires_at: Option<i64>,
-    delegable: u8,
-    depth: u8,
-    revoked_at: Option<i64>,
+pub(super) struct Grant {
+    pub(super) id: String,
+    pub(super) parent_id: Option<String>,
+    pub(super) issuer: String,
+    pub(super) recipient: String,
+    pub(super) tree: String,
+    pub(super) branch: String,
+    pub(super) actions: u8,
+    pub(super) expires_at: Option<i64>,
+    pub(super) delegable: u8,
+    pub(super) depth: u8,
+    pub(super) deployment_depth: Option<u8>,
+    pub(super) revoked_at: Option<i64>,
 }
 
 impl Grant {
-    fn public(&self) -> Value {
+    pub(super) fn public(&self) -> Value {
         let actions: Vec<_> = ACTIONS
             .iter()
             .filter_map(|(name, bit)| (self.actions & bit != 0).then_some(name))
@@ -214,6 +215,13 @@ impl Operation<'_> {
     }
 
     pub(super) fn issue_roots(&self, recover: bool) -> Result<Value, Failure> {
+        if crate::deployment::owns_project(self.db)? {
+            return if recover {
+                Err(Failure::forbidden())
+            } else {
+                crate::deployment::bootstrap(self)
+            };
+        }
         self.require_operator()?;
         let recipient = parse_root_recipient(&self.req.body)?;
         if self.key_revoked(&recipient)? {
@@ -262,6 +270,7 @@ impl Operation<'_> {
                 expires_at: None,
                 delegable: 1,
                 depth: 1,
+                deployment_depth: None,
                 revoked_at: None,
             };
             self.insert_grant(&grant)?;
@@ -288,15 +297,16 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         validate_id(&input.id)?;
         validate_id(&input.parent_id)?;
-        if ["root-task", "root-spec", "root-history"]
-            .iter()
-            .any(|root| {
-                &input.id == root
-                    || input
-                        .id
-                        .strip_prefix(root)
-                        .is_some_and(|suffix| suffix.starts_with('-'))
-            })
+        if crate::deployment::reserved_id(&input.id)
+            || ["root-task", "root-spec", "root-history"]
+                .iter()
+                .any(|root| {
+                    &input.id == root
+                        || input
+                            .id
+                            .strip_prefix(root)
+                            .is_some_and(|suffix| suffix.starts_with('-'))
+                })
         {
             return Err(Failure::bad_request(
                 "grant ID is reserved for project roots",
@@ -315,27 +325,16 @@ impl Operation<'_> {
         if input.tree.as_deref().is_some_and(|value| value != tree) {
             return Err(Failure::bad_request("tree must match the grant branch"));
         }
-        let actions = input.actions.iter().try_fold(0, |mask, action| {
-            let bit = ACTIONS
-                .iter()
-                .find_map(|(name, bit)| (name == action).then_some(bit))
-                .ok_or_else(|| Failure::bad_request("unknown grant action"))?;
-            if mask & bit != 0 {
-                return Err(Failure::bad_request("duplicate grant action"));
-            }
-            Ok(mask | bit)
-        })?;
-        if actions == 0 {
-            return Err(Failure::bad_request("grant requires at least one action"));
-        }
+        let actions = action_mask(&input.actions)?;
 
         let parent = self
             .live_grant(&input.parent_id)?
             .ok_or_else(Failure::forbidden)?;
         let expires_at = input.expires_at.or(parent.expires_at);
+        let depth = parent.deployment_depth.unwrap_or(parent.depth);
         if parent.recipient != self.req.principal
             || parent.delegable == 0
-            || parent.depth >= MAX_DEPTH
+            || depth >= MAX_DEPTH
             || parent.tree != tree
             || !input.branch.starts_with(&parent.branch)
             || (parent.actions & actions) != actions
@@ -359,7 +358,8 @@ impl Operation<'_> {
             actions,
             expires_at,
             delegable: u8::from(input.delegable.unwrap_or(true)),
-            depth: parent.depth + 1,
+            depth: depth + 1,
+            deployment_depth: None,
             revoked_at: None,
         };
         self.insert_grant(&grant)?;
@@ -369,7 +369,11 @@ impl Operation<'_> {
     pub(super) fn revoke_grant(&self, id: &str) -> Result<Value, Failure> {
         self.parse_empty()?;
         validate_id(id)?;
-        let allowed = self.req.principal == self.req.operator
+        if crate::deployment::reserved_id(id) {
+            return Err(Failure::forbidden());
+        }
+        let allowed = (self.req.principal == self.req.operator
+            && !crate::deployment::owns_project(self.db)?)
             || !self
                 .query(
                     "WITH RECURSIVE lineage(id, parent_id, issuer, depth) AS (
@@ -397,6 +401,7 @@ impl Operation<'_> {
     }
 
     pub(super) fn revoke_key(&self, key: &str) -> Result<Value, Failure> {
+        crate::deployment::require_legacy_authority(self.db)?;
         self.require_operator()?;
         self.parse_empty()?;
         validate_principal(key)?;
@@ -431,37 +436,8 @@ impl Operation<'_> {
         )
     }
 
-    // The seed selects affected grants, including retired ones. A lease can
-    // only lose claim authority through a matching grant in this subtree.
     fn release_unclaimable_leases(&self, affected: &str, scope: Value) -> Result<(), Failure> {
-        let candidates = self.query(
-            &format!(
-                "WITH RECURSIVE affected(id, recipient, branch) AS (
-                     SELECT id, recipient, branch FROM grants
-                     WHERE id IN ({affected}) AND tree = 'task' AND (actions & ?3) != 0
-                     UNION
-                     SELECT g.id, g.recipient, g.branch
-                     FROM affected a JOIN grants g ON g.parent_id = a.id
-                     WHERE (g.actions & ?3) != 0
-                 )
-                 SELECT DISTINCT l.task_id, l.owner, n.path
-                 FROM affected a CROSS JOIN task_leases l ON l.owner = a.recipient
-                 JOIN nodes n ON n.id = l.task_id
-                 WHERE l.expires_at > ?1 AND substr(n.path, 1, length(a.branch)) = a.branch"
-            ),
-            &[json!(self.req.now), scope, json!(CLAIM)],
-        )?;
-        for lease in candidates {
-            let owner = lease["owner"].as_str().ok_or_else(Failure::internal)?;
-            let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
-            if !self.permitted_for(owner, "task", path, CLAIM)? {
-                self.query(
-                    "DELETE FROM task_leases WHERE task_id = ?1",
-                    &[lease["task_id"].clone()],
-                )?;
-            }
-        }
-        Ok(())
+        release_unclaimable_leases(self.db, self.req.now, affected, scope)
     }
 
     fn require_operator(&self) -> Result<(), Failure> {
@@ -487,4 +463,62 @@ pub(super) fn validate_principal(principal: &str) -> Result<(), Failure> {
         ));
     }
     Ok(())
+}
+
+// The seed selects affected grants, including retired ones. A lease can
+// only lose claim authority through a matching grant in this subtree.
+pub(super) fn release_unclaimable_leases(
+    db: &dyn Db,
+    now: i64,
+    affected: &str,
+    scope: Value,
+) -> Result<(), Failure> {
+    let candidates = db
+        .query(
+            &format!(
+                "WITH RECURSIVE affected(id, recipient, branch) AS (
+                     SELECT id, recipient, branch FROM grants
+                     WHERE id IN ({affected}) AND tree = 'task' AND (actions & ?3) != 0
+                     UNION
+                     SELECT g.id, g.recipient, g.branch
+                     FROM affected a JOIN grants g ON g.parent_id = a.id
+                     WHERE (g.actions & ?3) != 0
+                 )
+                 SELECT DISTINCT l.task_id, l.owner, n.path
+                 FROM affected a CROSS JOIN task_leases l ON l.owner = a.recipient
+                 JOIN nodes n ON n.id = l.task_id
+                 WHERE l.expires_at > ?1 AND substr(n.path, 1, length(a.branch)) = a.branch"
+            ),
+            &[json!(now), scope, json!(CLAIM)],
+        )
+        .map_err(|_| Failure::internal())?;
+    for lease in candidates {
+        let owner = lease["owner"].as_str().ok_or_else(Failure::internal)?;
+        let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
+        if !permitted_for(db, now, owner, "task", path, CLAIM)? {
+            db.query(
+                "DELETE FROM task_leases WHERE task_id = ?1",
+                &[lease["task_id"].clone()],
+            )
+            .map_err(|_| Failure::internal())?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn action_mask(actions: &[String]) -> Result<u8, Failure> {
+    let mask = actions.iter().try_fold(0, |mask, action| {
+        let bit = ACTIONS
+            .iter()
+            .find_map(|(name, bit)| (name == action).then_some(bit))
+            .ok_or_else(|| Failure::bad_request("unknown grant action"))?;
+        if mask & bit != 0 {
+            return Err(Failure::bad_request("duplicate grant action"));
+        }
+        Ok(mask | bit)
+    })?;
+    if mask == 0 {
+        return Err(Failure::bad_request("grant requires at least one action"));
+    }
+    Ok(mask)
 }

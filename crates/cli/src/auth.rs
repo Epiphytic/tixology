@@ -11,7 +11,7 @@ use ureq::http::{
 use url::Url;
 use zeroize::Zeroizing;
 
-use crate::{CliError, Request, Result, failure, input_error};
+use crate::{CliError, Request, Result, failure, input_error, keystore};
 
 pub(crate) enum Credentials {
     Nostr(Zeroizing<String>),
@@ -22,10 +22,31 @@ pub(crate) enum Credentials {
 }
 
 impl Credentials {
-    pub(crate) fn from_env() -> std::result::Result<Self, CliError> {
+    pub(crate) fn from_env(profile: Option<&str>) -> std::result::Result<Self, CliError> {
         let nostr = secret("TIXOLOGY_SECRET_KEY")?;
         let token = secret("TIXOLOGY_ACCESS_TOKEN")?;
         let dpop_secret = secret("TIXOLOGY_DPOP_SECRET_KEY")?;
+        Self::select(profile, nostr, token, dpop_secret, keystore::load)
+    }
+
+    fn select(
+        profile: Option<&str>,
+        nostr: Option<Zeroizing<String>>,
+        token: Option<Zeroizing<String>>,
+        dpop_secret: Option<Zeroizing<String>>,
+        load: impl FnOnce(&str) -> std::result::Result<Zeroizing<String>, CliError>,
+    ) -> std::result::Result<Self, CliError> {
+        if let Some(name) = profile {
+            if token.is_some() || dpop_secret.is_some() {
+                return Err(input_error("choose either --profile or JWT credentials"));
+            }
+            if nostr.is_some() {
+                return Err(input_error(
+                    "choose either --profile or TIXOLOGY_SECRET_KEY",
+                ));
+            }
+            return Ok(Self::Nostr(load(name)?));
+        }
         match (nostr, token, dpop_secret) {
             (Some(_), _, Some(_)) | (Some(_), Some(_), _) => Err(input_error(
                 "choose either TIXOLOGY_SECRET_KEY or JWT credentials",
@@ -44,16 +65,14 @@ impl Credentials {
             (None, None, Some(_)) => Err(input_error(
                 "set TIXOLOGY_ACCESS_TOKEN to use TIXOLOGY_DPOP_SECRET_KEY",
             )),
-            (None, None, None) => Err(input_error(
-                "set TIXOLOGY_SECRET_KEY or TIXOLOGY_ACCESS_TOKEN",
-            )),
+            (None, None, None) => Ok(Self::Nostr(load(keystore::DEFAULT_PROFILE)?)),
         }
     }
 
     pub(crate) fn public_key(&self) -> Result<String> {
         match self {
             Self::Nostr(secret) => Ok(public_key(secret)?),
-            Self::Jwt { .. } => Err("pubkey requires TIXOLOGY_SECRET_KEY".into()),
+            Self::Jwt { .. } => Err("pubkey requires a Nostr signing key".into()),
         }
     }
 
@@ -133,4 +152,87 @@ fn sensitive_header(value: &str) -> std::result::Result<HeaderValue, CliError> {
     let mut header = HeaderValue::from_str(value).map_err(failure)?;
     header.set_sensitive(true);
     Ok(header)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(scalar: u8) -> Zeroizing<String> {
+        Zeroizing::new(format!("{scalar:064x}"))
+    }
+
+    #[test]
+    fn named_profile_signs_the_exact_request_as_its_own_principal() {
+        let credentials =
+            Credentials::select(Some("operator"), None, None, None, |name| match name {
+                "default" => Ok(fixture(3)),
+                "operator" => Ok(fixture(1)),
+                _ => Err(input_error("profile missing")),
+            })
+            .unwrap();
+        let url = Url::parse("https://example.test/projects/sample/nodes?x=%2F").unwrap();
+        let body = br#"{"id":"node"}"#;
+        let request = Request::new(
+            ureq::http::Method::POST,
+            "/nodes?x=%2F",
+            Some(body.to_vec()),
+        );
+        let mut headers = HeaderMap::new();
+        credentials.headers(&request, &url, &mut headers).unwrap();
+        let (now, _) = signing_inputs().unwrap();
+        let verified = tixology_identity::verify(
+            headers[AUTHORIZATION].to_str().unwrap(),
+            url.as_str(),
+            "POST",
+            body,
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            verified.principal,
+            "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        );
+    }
+
+    #[test]
+    fn missing_named_profile_cannot_fall_back_to_default() {
+        let result = Credentials::select(Some("missing"), None, None, None, |name| {
+            if name == "default" {
+                Ok(fixture(3))
+            } else {
+                Err(input_error("profile missing"))
+            }
+        });
+        assert!(matches!(result, Err((2, _))));
+    }
+
+    #[test]
+    fn no_credentials_selects_the_default_profile() {
+        let credentials = Credentials::select(None, None, None, None, |name| {
+            assert_eq!(name, "default");
+            Ok(fixture(3))
+        })
+        .unwrap();
+        assert_eq!(
+            credentials.public_key().unwrap(),
+            "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+        );
+    }
+
+    #[test]
+    fn existing_environment_credentials_do_not_read_native_storage() {
+        let nostr = Credentials::select(None, Some(fixture(3)), None, None, |_| {
+            panic!("environment signing key should work independently of storage")
+        });
+        assert!(matches!(nostr, Ok(Credentials::Nostr(_))));
+        let jwt = Credentials::select(
+            None,
+            None,
+            Some(Zeroizing::new("a.b.c".to_owned())),
+            None,
+            |_| panic!("JWT should work independently of storage"),
+        );
+        assert!(matches!(jwt, Ok(Credentials::Jwt { .. })));
+    }
 }

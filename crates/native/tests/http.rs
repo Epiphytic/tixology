@@ -19,10 +19,25 @@ struct Server {
 
 impl Server {
     fn start(dir: &Path) -> Self {
-        Self::start_with_jwt(dir, None)
+        Self::start_configured(dir, None, None)
     }
 
     fn start_with_jwt(dir: &Path, jwt: Option<Value>) -> Self {
+        Self::start_configured(dir, jwt, None)
+    }
+
+    fn start_configured(dir: &Path, jwt: Option<Value>, cold_root: Option<&str>) -> Self {
+        let (child, address) = Self::launch(dir, jwt, cold_root);
+        let server = Self { child, address };
+        assert!(
+            server.address.starts_with("127.0.0.1:"),
+            "{}",
+            server.address
+        );
+        server
+    }
+
+    fn launch(dir: &Path, jwt: Option<Value>, cold_root: Option<&str>) -> (Child, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tixology-native"));
         command
             .arg("--db-dir")
@@ -31,32 +46,39 @@ impl Server {
             .env("TIXOLOGY_OPERATOR", OPERATOR)
             .env_remove("TIXOLOGY_ORIGIN")
             .env_remove("TIXOLOGY_JWT_CONFIG")
+            .env_remove("TIXOLOGY_COLD_ROOT")
             .stdout(Stdio::piped());
         if let Some(jwt) = jwt {
             command.env("TIXOLOGY_JWT_CONFIG", jwt.to_string());
+        }
+        if let Some(cold_root) = cold_root {
+            command.env("TIXOLOGY_COLD_ROOT", cold_root);
         }
         let mut child = command.spawn().unwrap();
         let mut address = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut address)
             .unwrap();
-        let server = Self {
-            child,
-            address: address.trim().to_owned(),
-        };
-        assert!(server.address.starts_with("127.0.0.1:"), "{address}");
-        server
+        (child, address.trim().to_owned())
     }
 
     fn request(&self, method: &str, path: &str, body: &str) -> (u16, String) {
-        let header = self.sign(method, path, body);
+        self.request_as(SECRET, method, path, body)
+    }
+
+    fn request_as(&self, secret: &str, method: &str, path: &str, body: &str) -> (u16, String) {
+        let header = self.sign_as(secret, method, path, body);
         self.send(method, path, body, &format!("Authorization: {header}\r\n"))
     }
 
     fn sign(&self, method: &str, path: &str, body: &str) -> String {
+        self.sign_as(SECRET, method, path, body)
+    }
+
+    fn sign_as(&self, secret: &str, method: &str, path: &str, body: &str) -> String {
         static NONCE: AtomicU64 = AtomicU64::new(0);
         tixology_identity::sign(
-            SECRET,
+            secret,
             &format!("http://{}{path}", self.address),
             method,
             body.as_bytes(),
@@ -123,6 +145,201 @@ fn database_files(dir: &Path) -> Vec<PathBuf> {
                 .is_some_and(|extension| extension == "sqlite3")
         })
         .collect()
+}
+
+#[test]
+fn cold_mode_rejects_legacy_bootstrap_without_allocating_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start_configured(dir.path(), None, Some(OPERATOR));
+    let (status, body) = server.request(
+        "POST",
+        "/projects/legacy/bootstrap",
+        &json!({"recipient": OPERATOR}).to_string(),
+    );
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        database_files(dir.path()),
+        [dir.path().join("deployment-authority.sqlite3")]
+    );
+}
+
+fn cold_project(dir: &Path) -> (Server, String) {
+    let server = Server::start_configured(dir, None, Some(OPERATOR));
+    let epoch_secret = format!("{:064x}", 2);
+    let recipient = tixology_identity::public_key(&epoch_secret).unwrap();
+    let (status, body) = server.request(
+        "POST",
+        "/v1/deployment/epochs",
+        &json!({"id": "epoch", "recipient": recipient}).to_string(),
+    );
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = server.request_as(&epoch_secret, "POST", "/projects/alpha/bootstrap", "");
+    assert_eq!(status, 201, "{body}");
+    (server, epoch_secret)
+}
+
+#[test]
+fn cold_authority_outage_blocks_cached_project_permissions_until_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, epoch_secret) = cold_project(dir.path());
+    let (status, body) = server.request_as(&epoch_secret, "POST", "/projects/alpha/nodes", NODE);
+    assert_eq!(status, 201, "{body}");
+
+    let read = || server.request_as(&epoch_secret, "GET", "/projects/alpha/nodes/n1", "");
+    let ledger = dir.path().join("deployment-authority.sqlite3");
+    let unavailable = dir.path().join("deployment-authority.offline");
+    std::fs::rename(&ledger, &unavailable).unwrap();
+    assert_eq!(read().0, 503);
+    assert_eq!(server.send("GET", "/v1/deployment", "", "").0, 503);
+    assert!(!ledger.exists());
+
+    std::fs::rename(&unavailable, &ledger).unwrap();
+    let (status, body) = read();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(node_fields(&body), node_fields(NODE));
+}
+
+#[test]
+fn startup_rejects_a_missing_ledger_after_cold_permissions_were_projected() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, _) = cold_project(dir.path());
+    drop(server);
+
+    std::fs::remove_file(dir.path().join("deployment-authority.sqlite3")).unwrap();
+    let (mut child, address) = Server::launch(dir.path(), None, Some(OPERATOR));
+    if !address.is_empty() {
+        child.kill().unwrap();
+    }
+    assert!(!child.wait().unwrap().success());
+    assert!(address.is_empty(), "server unexpectedly bound {address}");
+    assert!(!dir.path().join("deployment-authority.sqlite3").exists());
+}
+
+#[test]
+fn revoked_request_persists_authority_projection_and_releases_its_lease() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, epoch_secret) = cold_project(dir.path());
+    let (status, body) = server.request_as(&epoch_secret, "POST", "/projects/alpha/nodes", NODE);
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = server.request_as(
+        &epoch_secret,
+        "POST",
+        "/projects/alpha/tasks/n1/claim",
+        r#"{"lease_seconds":60}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+
+    let recipient = tixology_identity::public_key(&epoch_secret).unwrap();
+    let (status, body) = server.request(
+        "POST",
+        &format!("/v1/deployment/keys/{recipient}/revoke"),
+        "",
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = server.request_as(&epoch_secret, "GET", "/projects/alpha/nodes/n1", "");
+    assert_eq!(status, 403, "{body}");
+    let db = database_files(dir.path())
+        .into_iter()
+        .find(|path| path.file_name().unwrap() != "deployment-authority.sqlite3")
+        .unwrap();
+    let count: i64 = Connection::open(db)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM task_leases WHERE task_id = 'n1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn cold_projection_catches_up_before_serving_a_local_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, epoch) = cold_project(dir.path());
+    let (status, body) = server.request_as(&epoch, "POST", "/projects/alpha/bootstrap", "");
+    assert_eq!(status, 201, "{body}");
+    let root = serde_json::from_str::<Value>(&body).unwrap()["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|grant| grant["tree"] == "task")
+        .unwrap()["id"]
+        .clone();
+    let reader = format!("{:064x}", 3);
+    let public = tixology_identity::public_key(&reader).unwrap();
+    let (status, body) = server.request_as(
+        &epoch,
+        "POST",
+        "/projects/alpha/grants",
+        &json!({"id":"reader","parent_id":root,"recipient":public,"branch":"/task/",
+            "actions":["read"]})
+        .to_string(),
+    );
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(
+        server
+            .request_as(&epoch, "POST", "/projects/alpha/nodes", NODE)
+            .0,
+        201
+    );
+    let read = || {
+        server
+            .request_as(&reader, "GET", "/projects/alpha/nodes/n1", "")
+            .0
+    };
+    assert_eq!(read(), 200);
+    let ledger = Connection::open(dir.path().join("deployment-authority.sqlite3")).unwrap();
+    ledger
+        .execute_batch(
+            "BEGIN IMMEDIATE;
+         WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 512)
+         INSERT INTO deployment_revisions
+         SELECT version+n, lower(hex(randomblob(32))) FROM deployment_version, numbers;
+         INSERT INTO deployment_revocations
+         SELECT printf('%064x', version+10000), 1, version FROM deployment_revisions
+         WHERE version > (SELECT version FROM deployment_version);
+         UPDATE deployment_version SET version=version+512;
+         COMMIT;",
+        )
+        .unwrap();
+    assert_eq!(
+        server
+            .request("POST", &format!("/v1/deployment/keys/{public}/revoke"), "")
+            .0,
+        200
+    );
+    assert_eq!(read(), 503);
+    let revision: String = ledger
+        .query_row(
+            "SELECT revision FROM deployment_revisions ORDER BY version DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    ledger
+        .execute(
+            "UPDATE deployment_revisions SET revision = lower(hex(randomblob(32)))
+         WHERE version = (SELECT version FROM deployment_version)",
+            [],
+        )
+        .unwrap();
+    assert_eq!(read(), 409);
+    ledger
+        .execute(
+            "UPDATE deployment_revisions SET revision = ?1
+         WHERE version = (SELECT version FROM deployment_version)",
+            [&revision],
+        )
+        .unwrap();
+    assert_eq!(read(), 403);
+    let bootstrap = || {
+        server
+            .request_as(&epoch, "POST", "/projects/new/bootstrap", "")
+            .0
+    };
+    assert_eq!(bootstrap(), 503);
+    assert_eq!(bootstrap(), 201);
 }
 
 #[test]

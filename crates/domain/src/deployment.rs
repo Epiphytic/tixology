@@ -1,0 +1,910 @@
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+use crate::authority::{
+    APPEND, CLAIM, READ, WRITE, action_mask, is_nostr_principal, validate_principal,
+};
+use crate::{Db, Failure, MAX_BODY_BYTES, Operation, Reply, Request, validate_id};
+
+pub const DEPLOYMENT_MIGRATION: &str = include_str!("../../../migrations/deployment.sql");
+
+const MAX_GRANTS: i64 = 2048;
+const MAX_DEPTH: u8 = 32;
+const PREFIX: &str = "deployment-";
+const TREES: [(&str, &str, u8); 3] = [
+    ("task", "/task/", READ | WRITE | CLAIM),
+    ("spec", "/spec/", READ | WRITE),
+    ("history", "/history/", READ | APPEND),
+];
+
+const LIVE_DEPLOYMENT: &str = "
+WITH RECURSIVE live AS (
+    SELECT * FROM deployment_grants
+    WHERE generation = ?1 AND parent_id IS NULL AND (expires_at IS NULL OR expires_at > ?3)
+      AND NOT EXISTS (SELECT 1 FROM deployment_anchors WHERE generation = ?1 AND revoked_at IS NOT NULL)
+      AND recipient NOT IN (SELECT principal FROM deployment_revocations)
+    UNION ALL
+    SELECT g.* FROM live p
+    CROSS JOIN deployment_grants g INDEXED BY deployment_grants_parent ON g.generation = ?1 AND g.parent_id = p.id
+    WHERE (g.expires_at IS NULL OR g.expires_at > ?3)
+      AND g.recipient NOT IN (SELECT principal FROM deployment_revocations)
+      AND (?2 IS NULL OR g.project IS NULL OR g.project = ?2)
+)
+";
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct EpochRequest {
+    id: String,
+    recipient: String,
+    expires_at: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct GrantRequest {
+    id: String,
+    parent_id: String,
+    recipient: String,
+    project: Option<String>,
+    branch: Option<String>,
+    actions: Option<Vec<String>>,
+    expires_at: Option<i64>,
+    delegable: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct DeploymentGrant {
+    generation: i64,
+    id: String,
+    token: String,
+    parent_id: Option<String>,
+    issuer: String,
+    recipient: String,
+    project: Option<String>,
+    branch: Option<String>,
+    actions: Option<u8>,
+    expires_at: Option<i64>,
+    delegable: u8,
+    depth: u8,
+}
+
+impl DeploymentGrant {
+    fn projected(&self) -> impl Iterator<Item = ProjectGrant> + '_ {
+        TREES.into_iter().filter_map(|(tree, root, actions)| {
+            let branch = self.branch.as_deref().unwrap_or(root);
+            if !branch.starts_with(root) {
+                return None;
+            }
+            Some(ProjectGrant {
+                id: format!("{PREFIX}{}-{tree}", self.token),
+                issuer: self.issuer.clone(),
+                recipient: self.recipient.clone(),
+                tree: tree.into(),
+                branch: branch.into(),
+                actions: self.actions.unwrap_or(actions),
+                expires_at: self.expires_at,
+                delegable: self.delegable,
+                depth: self.depth,
+            })
+        })
+    }
+
+    fn response(&self) -> Value {
+        let roots = self
+            .projected()
+            .map(|p| (p.tree, json!(p.id)))
+            .collect::<serde_json::Map<_, _>>();
+        json!({
+            "id": self.id, "parent_id": self.parent_id, "recipient": self.recipient,
+            "project": self.project, "branch": self.branch, "expires_at": self.expires_at,
+            "delegable": self.delegable != 0, "roots": roots
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct ProjectGrant {
+    id: String,
+    issuer: String,
+    recipient: String,
+    tree: String,
+    branch: String,
+    actions: u8,
+    expires_at: Option<i64>,
+    delegable: u8,
+    depth: u8,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Revocation {
+    version: i64,
+    principal: String,
+    revoked_at: i64,
+}
+
+/// Trusted hosts transfer a snapshot internally from the deployment ledger to a
+/// project transaction. Project callers never supply snapshots.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
+pub struct DeploymentVersion {
+    pub version: i64,
+    pub ledger: String,
+    pub revision: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
+pub struct DeploymentProgress {
+    cursor: i64,
+    #[serde(flatten)]
+    tip: DeploymentVersion,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct DeploymentSnapshot {
+    version: DeploymentVersion,
+    since: Option<DeploymentVersion>,
+    after: Option<DeploymentProgress>,
+    next: Option<i64>,
+    grants: Vec<ProjectGrant>,
+    revocations: Vec<Revocation>,
+}
+
+impl DeploymentSnapshot {
+    pub fn is_complete(&self) -> bool {
+        self.next.is_none()
+    }
+}
+
+const REVOCATION_PAGE_SIZE: usize = 512;
+
+fn query(db: &dyn Db, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> {
+    db.query(sql, args).map_err(|_| Failure::internal())
+}
+
+fn decode<T: DeserializeOwned>(row: Value) -> Result<T, Failure> {
+    serde_json::from_value(row).map_err(|_| Failure::internal())
+}
+
+fn number(row: &Value, field: &str) -> Result<i64, Failure> {
+    row[field].as_i64().ok_or_else(Failure::internal)
+}
+
+/// Read the latest ledger version, observing a new configured anchor atomically.
+pub fn deployment_version(db: &dyn Db, cold: &str, now: i64) -> Result<DeploymentVersion, Failure> {
+    configure(db, cold, now)?;
+    current_version(db)
+}
+
+fn current_version(db: &dyn Db) -> Result<DeploymentVersion, Failure> {
+    query(
+        db,
+        "SELECT v.version, v.ledger, r.revision
+         FROM deployment_version v JOIN deployment_revisions r ON r.version = v.version
+         WHERE v.singleton = 1",
+        &[],
+    )?
+    .pop()
+    .map(decode)
+    .transpose()?
+    .ok_or_else(Failure::internal)
+}
+
+fn advance(db: &dyn Db) -> Result<(), Failure> {
+    query(
+        db,
+        "UPDATE deployment_version SET version = version + 1 WHERE singleton = 1",
+        &[],
+    )?;
+    query(
+        db,
+        "INSERT INTO deployment_revisions (version, revision)
+         SELECT version, lower(hex(randomblob(32))) FROM deployment_version WHERE singleton = 1",
+        &[],
+    )?;
+    Ok(())
+}
+
+fn revoked(db: &dyn Db, principal: &str) -> Result<bool, Failure> {
+    Ok(!query(
+        db,
+        "SELECT principal FROM deployment_revocations WHERE principal = ?1
+         UNION ALL
+         SELECT principal FROM deployment_anchors WHERE principal = ?1 AND revoked_at IS NOT NULL",
+        &[json!(principal)],
+    )?
+    .is_empty())
+}
+
+fn revoke(
+    db: &dyn Db,
+    generation: i64,
+    cold: &str,
+    principal: &str,
+    now: i64,
+) -> Result<(), Failure> {
+    if principal == cold {
+        query(
+            db,
+            "UPDATE deployment_anchors SET revoked_at = ?1 WHERE generation = ?2",
+            &[json!(now), json!(generation)],
+        )?;
+        return advance(db);
+    }
+
+    query(
+        db,
+        "INSERT INTO deployment_revocations (principal, revoked_at, version)
+         SELECT ?1, ?2, version + 1 FROM deployment_version WHERE singleton = 1",
+        &[json!(principal), json!(now)],
+    )?;
+    advance(db)
+}
+
+/// Observe config in the same transaction as the ledger operation. Earlier
+/// anchors stay in the ledger so restoring an old setting cannot revive them.
+fn configure(db: &dyn Db, cold: &str, now: i64) -> Result<i64, Failure> {
+    if !is_nostr_principal(cold) {
+        return Err(Failure::bad_request("invalid deployment cold public key"));
+    }
+    let latest = query(
+        db,
+        "SELECT generation, principal FROM deployment_anchors ORDER BY generation DESC LIMIT 1",
+        &[],
+    )?;
+    if let Some(latest) = latest.first() {
+        if latest["principal"] == cold {
+            return number(latest, "generation");
+        }
+        if revoked(db, cold)? {
+            return Err(Failure::forbidden());
+        }
+        query(
+            db,
+            "UPDATE deployment_anchors SET revoked_at = coalesce(revoked_at, ?1) WHERE generation = ?2",
+            &[json!(now), json!(number(latest, "generation")?)],
+        )?;
+    }
+    let rows = query(
+        db,
+        "INSERT INTO deployment_anchors (principal, configured_version)
+         SELECT ?1, version + 1 FROM deployment_version WHERE singleton = 1 RETURNING generation",
+        &[json!(cold)],
+    )?;
+    advance(db)?;
+    number(&rows[0], "generation")
+}
+
+fn insert(db: &dyn Db, grant: &mut DeploymentGrant, now: i64) -> Result<(), Failure> {
+    let count = query(
+        db,
+        "SELECT count(*) AS total FROM deployment_grants WHERE generation = ?1",
+        &[json!(grant.generation)],
+    )?;
+    if number(&count[0], "total")? >= MAX_GRANTS {
+        let live = query(
+            db,
+            &format!("{LIVE_DEPLOYMENT} SELECT count(*) AS total FROM live"),
+            &[json!(grant.generation), Value::Null, json!(now)],
+        )?;
+        if number(&live[0], "total")? >= MAX_GRANTS {
+            return Err(Failure::new(409, "active deployment grant limit reached"));
+        }
+    }
+    let rows = query(
+        db,
+        "INSERT INTO deployment_grants (
+             generation, id, token, parent_id, issuer, recipient, project, branch, actions,
+             expires_at, delegable, depth
+         ) VALUES (?1, ?2, lower(hex(randomblob(32))), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(generation, id) DO NOTHING RETURNING token",
+        &[
+            json!(grant.generation),
+            json!(grant.id),
+            json!(grant.parent_id),
+            json!(grant.issuer),
+            json!(grant.recipient),
+            json!(grant.project),
+            json!(grant.branch),
+            json!(grant.actions),
+            json!(grant.expires_at),
+            json!(grant.delegable),
+            json!(grant.depth),
+        ],
+    )?;
+    let row = rows
+        .first()
+        .ok_or_else(|| Failure::new(409, "deployment grant ID already exists"))?;
+    grant.token = row["token"].as_str().ok_or_else(Failure::internal)?.into();
+    advance(db)
+}
+
+fn issue_epoch(
+    operation: &Operation<'_>,
+    generation: i64,
+    cold: &str,
+) -> Result<DeploymentGrant, Failure> {
+    let req = operation.req;
+    if req.principal != cold {
+        return Err(Failure::forbidden());
+    }
+    let input: EpochRequest = operation.parse()?;
+    validate_id(&input.id)?;
+    if !is_nostr_principal(&input.recipient) {
+        return Err(Failure::bad_request(
+            "expected a lowercase hex Nostr working key",
+        ));
+    }
+    if input.recipient == cold
+        || revoked(operation.db, &input.recipient)?
+        || input.expires_at.is_some_and(|value| value <= req.now)
+    {
+        return Err(Failure::forbidden());
+    }
+
+    Ok(DeploymentGrant {
+        generation,
+        id: input.id,
+        token: String::new(),
+        parent_id: None,
+        issuer: cold.into(),
+        recipient: input.recipient,
+        project: None,
+        branch: None,
+        actions: None,
+        expires_at: input.expires_at,
+        delegable: 1,
+        depth: 1,
+    })
+}
+
+fn delegate(
+    operation: &Operation<'_>,
+    generation: i64,
+    cold: &str,
+) -> Result<DeploymentGrant, Failure> {
+    let req = operation.req;
+    let input: GrantRequest = operation.parse()?;
+    validate_id(&input.id)?;
+    validate_id(&input.parent_id)?;
+    validate_principal(&input.recipient)?;
+    if let Some(project) = &input.project {
+        validate_id(project)?;
+    }
+    let actions = match (&input.project, &input.branch, &input.actions) {
+        (Some(_), Some(branch), Some(actions)) => {
+            tixology::validate_path(branch)
+                .map_err(|error| Failure::bad_request(error.to_string()))?;
+            let mask = action_mask(actions)?;
+            let supported = TREES
+                .iter()
+                .any(|(_, root, allowed)| branch.starts_with(root) && (allowed & mask) == mask);
+            if !supported {
+                return Err(Failure::bad_request("grant actions do not match its tree"));
+            }
+            Some(mask)
+        }
+        (_, None, None) => None,
+        _ => {
+            return Err(Failure::bad_request(
+                "branch grants require a project, branch and actions",
+            ));
+        }
+    };
+    let parent: DeploymentGrant = operation
+        .query(
+            &format!(
+                "{LIVE_DEPLOYMENT}
+            SELECT * FROM live WHERE id = ?4 AND recipient = ?5 AND delegable = 1"
+            ),
+            &[
+                json!(generation),
+                json!(input.project),
+                json!(req.now),
+                json!(input.parent_id),
+                json!(req.principal),
+            ],
+        )?
+        .pop()
+        .map(decode)
+        .transpose()?
+        .ok_or_else(Failure::forbidden)?;
+    let expires_at = input.expires_at.or(parent.expires_at);
+    if parent.depth >= MAX_DEPTH
+        || parent
+            .project
+            .as_ref()
+            .is_some_and(|scope| input.project.as_ref() != Some(scope))
+        || parent.branch.as_ref().is_some_and(|scope| {
+            input
+                .branch
+                .as_ref()
+                .is_none_or(|branch| !branch.starts_with(scope))
+        })
+        || parent
+            .actions
+            .is_some_and(|allowed| actions.is_none_or(|mask| (allowed & mask) != mask))
+        || expires_at.is_some_and(|value| value <= req.now)
+        || parent
+            .expires_at
+            .zip(expires_at)
+            .is_some_and(|(limit, value)| value > limit)
+        || input.recipient == cold
+        || revoked(operation.db, &input.recipient)?
+    {
+        return Err(Failure::forbidden());
+    }
+    Ok(DeploymentGrant {
+        generation,
+        id: input.id,
+        token: String::new(),
+        parent_id: Some(input.parent_id),
+        issuer: req.principal.clone(),
+        recipient: input.recipient,
+        project: input.project,
+        branch: input.branch,
+        actions,
+        expires_at,
+        delegable: u8::from(input.delegable.unwrap_or(true)),
+        depth: parent.depth + 1,
+    })
+}
+
+fn revoke_key(
+    operation: &Operation<'_>,
+    generation: i64,
+    cold: &str,
+    key: &str,
+) -> Result<Value, Failure> {
+    let req = operation.req;
+    operation.parse_empty()?;
+    validate_principal(key)?;
+    if req.principal != cold {
+        let epoch_key = !operation
+            .query(
+                "SELECT id FROM deployment_grants
+             WHERE generation = ?1 AND recipient = ?2 AND parent_id IS NULL LIMIT 1",
+                &[json!(generation), json!(key)],
+            )?
+            .is_empty();
+        if key == cold
+            || epoch_key
+            || operation
+                .query(
+                    "SELECT 1 FROM deployment_grants
+                     WHERE generation = ?1 AND parent_id IS NULL AND recipient = ?2
+                       AND (expires_at IS NULL OR expires_at > ?3) LIMIT 1",
+                    &[json!(generation), json!(req.principal), json!(req.now)],
+                )?
+                .is_empty()
+        {
+            return Err(Failure::forbidden());
+        }
+    }
+    if !revoked(operation.db, key)? {
+        revoke(operation.db, generation, cold, key, req.now)?;
+    }
+    Ok(json!({"principal": key, "revoked": true}))
+}
+
+/// Run a ledger request inside a host transaction and commit only on success.
+/// The host verifies NIP-98 before dispatching writes.
+pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Reply, Failure> {
+    if req.body.len() > MAX_BODY_BYTES {
+        return Err(Failure::new(413, "request body too large"));
+    }
+    let generation = configure(db, cold, req.now)?;
+    let cold_revoked = revoked(db, cold)?;
+    let operation = Operation::new(db, req, "", 0);
+    if req.method == "GET" && matches!(req.route.as_str(), "" | "/") {
+        let epoch_initialized = !operation.query(
+            "SELECT id FROM deployment_grants WHERE generation = ?1 AND parent_id IS NULL LIMIT 1",
+            &[json!(generation)],
+        )?.is_empty();
+        let epoch = if cold_revoked {
+            Value::Null
+        } else {
+            operation
+                .query(
+                    "SELECT id, recipient, expires_at FROM deployment_grants
+                 WHERE generation = ?1 AND parent_id IS NULL
+                   AND recipient NOT IN (SELECT principal FROM deployment_revocations)
+                   AND (expires_at IS NULL OR expires_at > ?2)
+                 ORDER BY sequence DESC LIMIT 1",
+                    &[json!(generation), json!(req.now)],
+                )?
+                .pop()
+                .unwrap_or(Value::Null)
+        };
+        return Ok(Reply {
+            status: 200,
+            body: json!({"cold_root": cold, "cold_revoked": cold_revoked, "epoch": epoch, "epoch_initialized": epoch_initialized}),
+        });
+    }
+    if req.method != "POST" {
+        return Err(Failure::new(404, "route not found"));
+    }
+    if cold_revoked || revoked(db, &req.principal)? || !is_nostr_principal(&req.principal) {
+        return Err(Failure::forbidden());
+    }
+    operation.consume_event()?;
+    let segments: Vec<_> = req
+        .route
+        .strip_prefix('/')
+        .unwrap_or_default()
+        .split('/')
+        .collect();
+    let mut grant = match segments.as_slice() {
+        ["epochs"] => issue_epoch(&operation, generation, cold)?,
+        ["grants"] => delegate(&operation, generation, cold)?,
+        ["keys", key, "revoke"] => {
+            return revoke_key(&operation, generation, cold, key)
+                .map(|body| Reply { status: 200, body });
+        }
+        _ => return Err(Failure::new(404, "route not found")),
+    };
+    insert(db, &mut grant, req.now)?;
+    Ok(Reply {
+        status: 201,
+        body: grant.response(),
+    })
+}
+
+/// Produce the versioned project projection in a serialized ledger transaction.
+/// Expiration remains part of the projected grants and is evaluated per operation.
+pub fn deployment_snapshot(
+    db: &dyn Db,
+    cold: &str,
+    project: &str,
+    now: i64,
+) -> Result<DeploymentSnapshot, Failure> {
+    deployment_snapshot_since(db, cold, project, now, None)
+}
+
+/// Read a projection and only the revocations added after the applied project
+/// version. A host uses a full snapshot for an uninitialized project.
+pub fn deployment_snapshot_since(
+    db: &dyn Db,
+    cold: &str,
+    project: &str,
+    now: i64,
+    previous: Option<DeploymentVersion>,
+) -> Result<DeploymentSnapshot, Failure> {
+    deployment_snapshot_page(db, cold, project, now, previous, None)
+}
+
+/// Read one bounded page. Both bookmarks must be in the current ledger's
+/// history before any rows are returned.
+pub fn deployment_snapshot_page(
+    db: &dyn Db,
+    cold: &str,
+    project: &str,
+    now: i64,
+    previous: Option<DeploymentVersion>,
+    after: Option<DeploymentProgress>,
+) -> Result<DeploymentSnapshot, Failure> {
+    validate_id(project)?;
+    let generation = configure(db, cold, now)?;
+    let version = current_version(db)?;
+    for bookmark in previous
+        .iter()
+        .chain(after.iter().map(|progress| &progress.tip))
+    {
+        if bookmark.ledger != version.ledger
+            || bookmark.version > version.version
+            || query(
+                db,
+                "SELECT version FROM deployment_revisions WHERE version = ?1 AND revision = ?2",
+                &[json!(bookmark.version), json!(bookmark.revision)],
+            )?
+            .is_empty()
+        {
+            return Err(Failure::new(409, "deployment authority history mismatch"));
+        }
+    }
+    let previous_number = previous.as_ref().map_or(0, |previous| previous.version);
+    let after_number = after.as_ref().map_or(previous_number, |after| after.cursor);
+    if after_number < previous_number {
+        return Err(Failure::new(
+            409,
+            "stale deployment authority snapshot cursor",
+        ));
+    }
+    let mut revocations: Vec<Revocation> = query(
+        db,
+        "SELECT version, principal, revoked_at FROM deployment_revocations WHERE version > ?1
+         UNION ALL
+         SELECT configured_version AS version, principal, coalesce(revoked_at, 0) AS revoked_at
+         FROM deployment_anchors WHERE configured_version > ?1
+         ORDER BY version LIMIT ?2",
+        &[json!(after_number), json!(REVOCATION_PAGE_SIZE + 1)],
+    )?
+    .into_iter()
+    .map(decode)
+    .collect::<Result<_, _>>()?;
+    let next = if revocations.len() > REVOCATION_PAGE_SIZE {
+        revocations.pop();
+        Some(revocations.last().ok_or_else(Failure::internal)?.version)
+    } else {
+        None
+    };
+    let mut grants = Vec::new();
+    // The first page can preflight bootstrap. Intermediate pages only transfer
+    // revocations. The final page reads grants from the exact committed revision.
+    if next.is_none() || (previous.is_none() && after.is_none()) {
+        for row in query(
+            db,
+            &format!("{LIVE_DEPLOYMENT} SELECT * FROM live"),
+            &[json!(generation), json!(project), json!(now)],
+        )? {
+            let grant: DeploymentGrant = decode(row)?;
+            grants.extend(grant.projected());
+        }
+    }
+    Ok(DeploymentSnapshot {
+        version,
+        since: previous,
+        after,
+        next,
+        grants,
+        revocations,
+    })
+}
+
+pub fn deployment_projection_pending(db: &dyn Db) -> Result<Option<DeploymentProgress>, Failure> {
+    if query(
+        db,
+        "SELECT 1 FROM sqlite_schema WHERE name = 'deployment_sync'",
+        &[],
+    )?
+    .is_empty()
+    {
+        return Ok(None);
+    }
+    query(
+        db,
+        "SELECT cursor, version, ledger, revision FROM deployment_sync WHERE singleton = 1",
+        &[],
+    )?
+    .pop()
+    .map(decode)
+    .transpose()
+}
+
+/// Return the last committed authority version, if a projection exists.
+pub fn applied_deployment_version(db: &dyn Db) -> Result<Option<DeploymentVersion>, Failure> {
+    if query(
+        db,
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'deployment_projection'",
+        &[],
+    )?
+    .is_empty()
+    {
+        return Ok(None);
+    }
+    projected_version(db)
+}
+
+fn projected_version(db: &dyn Db) -> Result<Option<DeploymentVersion>, Failure> {
+    query(
+        db,
+        "SELECT version, ledger, revision FROM deployment_projection WHERE singleton = 1",
+        &[],
+    )?
+    .pop()
+    .map(decode)
+    .transpose()
+}
+
+pub(super) fn owns_project(db: &dyn Db) -> Result<bool, Failure> {
+    Ok(applied_deployment_version(db)?.is_some() || deployment_projection_pending(db)?.is_some())
+}
+
+/// A host without live deployment configuration must never serve a previously
+/// projected project with the legacy authority path.
+pub fn require_legacy_authority(db: &dyn Db) -> Result<(), Failure> {
+    if owns_project(db)? {
+        return Err(Failure::forbidden());
+    }
+    Ok(())
+}
+
+pub(super) fn reserved_id(id: &str) -> bool {
+    id.starts_with(PREFIX)
+}
+
+/// Preflight cold-mode bootstrap before a host allocates project storage.
+pub fn authorize_deployment_bootstrap(
+    snapshot: &DeploymentSnapshot,
+    req: &Request,
+) -> Result<(), Failure> {
+    if req.method != "POST" || req.route != "/bootstrap" {
+        return Err(Failure::forbidden());
+    }
+    bootstrap_recipient(req)?;
+    let permitted = TREES.iter().all(|(tree, root, actions)| {
+        snapshot.grants.iter().any(|grant| {
+            grant.recipient == req.principal
+                && grant.tree == *tree
+                && grant.branch == *root
+                && (grant.actions & actions) == *actions
+                && grant.expires_at.is_none_or(|limit| limit > req.now)
+        })
+    });
+    if !permitted {
+        return Err(Failure::forbidden());
+    }
+    Ok(())
+}
+
+fn bootstrap_recipient(req: &Request) -> Result<(), Failure> {
+    if !req.body.is_empty() && crate::parse_root_recipient(&req.body)? != req.principal {
+        return Err(Failure::forbidden());
+    }
+    Ok(())
+}
+
+pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
+    bootstrap_recipient(operation.req)?;
+    let rows = operation.query(
+        "SELECT id, issuer, recipient, tree, branch, actions, expires_at, delegable, deployment_depth AS depth
+         FROM grants WHERE deployment_depth IS NOT NULL
+           AND recipient = ?1 AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > ?2)
+           AND recipient NOT IN (SELECT principal FROM revoked_keys)",
+        &[json!(operation.req.principal), json!(operation.req.now)],
+    )?;
+    let grants: Vec<ProjectGrant> = rows.into_iter().map(decode).collect::<Result<_, _>>()?;
+    if !TREES.iter().all(|(tree, root, actions)| {
+        grants.iter().any(|grant| {
+            grant.tree == *tree && grant.branch == *root && (grant.actions & actions) == *actions
+        })
+    }) {
+        return Err(Failure::forbidden());
+    }
+    let public: Vec<_> = grants
+        .into_iter()
+        .map(|grant| {
+            crate::authority::Grant {
+                id: grant.id,
+                parent_id: None,
+                issuer: grant.issuer,
+                recipient: grant.recipient,
+                tree: grant.tree,
+                branch: grant.branch,
+                actions: grant.actions,
+                expires_at: grant.expires_at,
+                delegable: grant.delegable,
+                depth: grant.depth,
+                deployment_depth: None,
+                revoked_at: None,
+            }
+            .public()
+        })
+        .collect();
+    Ok(json!({"grants": public}))
+}
+
+/// Reconcile only snapshots at least as recent as the last committed
+/// projection. Run this and the project operation in serialized transactions.
+pub fn reconcile_deployment(
+    db: &dyn Db,
+    snapshot: &DeploymentSnapshot,
+    now: i64,
+) -> Result<(), Failure> {
+    if !snapshot.is_complete() {
+        return Err(Failure::new(
+            503,
+            "deployment authority synchronization pending",
+        ));
+    }
+    apply_deployment_page(db, snapshot, now).map(|_| ())
+}
+
+pub fn apply_deployment_page(
+    db: &dyn Db,
+    snapshot: &DeploymentSnapshot,
+    now: i64,
+) -> Result<bool, Failure> {
+    let current = projected_version(db)?;
+    let pending = deployment_projection_pending(db)?;
+    if current.as_ref() == Some(&snapshot.version) && pending.is_none() {
+        return Ok(true);
+    }
+    if current.as_ref().is_some_and(|applied| {
+        applied.ledger != snapshot.version.ledger || applied.version >= snapshot.version.version
+    }) {
+        return Err(Failure::new(409, "deployment authority history mismatch"));
+    }
+    if current != snapshot.since || pending != snapshot.after {
+        return Err(Failure::new(409, "stale deployment authority snapshot"));
+    }
+    let revocations =
+        serde_json::to_string(&snapshot.revocations).map_err(|_| Failure::internal())?;
+    query(
+        db,
+        "INSERT INTO revoked_keys (principal, revoked_at)
+         SELECT value ->> '$.principal', value ->> '$.revoked_at' FROM json_each(?1)
+         WHERE true ON CONFLICT(principal) DO NOTHING",
+        &[json!(revocations)],
+    )?;
+    if let Some(next) = &snapshot.next {
+        // Remember only recipients with project grants. Finalization checks
+        // their leases after the new grant set is in place.
+        query(
+            db,
+            "INSERT INTO deployment_sync_keys (principal)
+             SELECT value ->> '$.principal' FROM json_each(?1)
+             WHERE EXISTS (
+                 SELECT 1 FROM grants WHERE recipient = value ->> '$.principal'
+             )
+             ON CONFLICT(principal) DO NOTHING",
+            &[json!(revocations)],
+        )?;
+        query(
+            db,
+            "INSERT INTO deployment_sync (singleton, cursor, version, ledger, revision) VALUES (1, ?1, ?2, ?3, ?4)
+             ON CONFLICT(singleton) DO UPDATE SET cursor = excluded.cursor, version = excluded.version,
+                                                  revision = excluded.revision",
+            &[json!(next), json!(snapshot.version.version), json!(snapshot.version.ledger),
+              json!(snapshot.version.revision)],
+        )?;
+        return Ok(false);
+    }
+    let grant_ids: Vec<_> = snapshot
+        .grants
+        .iter()
+        .map(|grant| grant.id.as_str())
+        .collect();
+    let grant_ids = serde_json::to_string(&grant_ids).map_err(|_| Failure::internal())?;
+    query(
+        db,
+        "UPDATE grants SET revoked_at = ?1
+         WHERE parent_id IS NULL AND revoked_at IS NULL
+           AND (deployment_depth IS NULL OR id NOT IN (
+               SELECT value FROM json_each(?2)
+           ))",
+        &[json!(now), json!(grant_ids)],
+    )?;
+    for grants in snapshot.grants.chunks(128) {
+        let grants = serde_json::to_string(grants).map_err(|_| Failure::internal())?;
+        query(
+        db,
+        "INSERT INTO grants (
+             id, issuer, recipient, tree, branch, actions, expires_at, delegable, depth, deployment_depth
+         )
+         SELECT value ->> '$.id', value ->> '$.issuer', value ->> '$.recipient',
+                value ->> '$.tree', value ->> '$.branch', value ->> '$.actions',
+                value ->> '$.expires_at', value ->> '$.delegable', 1, value ->> '$.depth'
+         FROM json_each(?1) WHERE true
+         ON CONFLICT(id) DO NOTHING",
+        &[json!(grants)],
+    )?;
+    }
+    query(
+        db,
+        "INSERT INTO deployment_projection (singleton, version, ledger, revision) VALUES (1, ?1, ?2, ?3)
+         ON CONFLICT(singleton) DO UPDATE SET version = excluded.version, revision = excluded.revision",
+        &[json!(snapshot.version.version), json!(snapshot.version.ledger), json!(snapshot.version.revision)],
+    )?;
+
+    let staged_recipients = if pending.is_some() {
+        "UNION SELECT principal FROM deployment_sync_keys"
+    } else {
+        ""
+    };
+    crate::authority::release_unclaimable_leases(
+        db,
+        now,
+        &format!(
+            "SELECT id FROM grants WHERE revoked_at = ?1 OR recipient IN (
+                SELECT value ->> '$.principal' FROM json_each(?2) {staged_recipients}
+            )"
+        ),
+        json!(revocations),
+    )?;
+    if pending.is_some() {
+        query(db, "DELETE FROM deployment_sync_keys", &[])?;
+        query(db, "DELETE FROM deployment_sync", &[])?;
+    }
+    Ok(true)
+}

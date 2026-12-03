@@ -33,15 +33,70 @@ Sign a read at the new origin and verify a known node or decision before switchi
 
 ## Cloudflare Worker
 
-Install the Wasm target and the Worker build tool, then validate the upload bundle locally.
+Use `tixology setup` from a Tixology checkout to configure and deploy the dev site. Use `tixology setup prod` for production. You can also choose a site name such as `tixology setup staging`. Each site has its own Worker, custom domain, Terraform state, and SQLite-backed Durable Object namespace. Both workers.dev and version preview URLs are disabled.
+
+Install Terraform 1.12 or newer, the Wasm target, and the pinned Rust Worker build tool. Build the CLI and put it on your `PATH`.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install worker-build --version 0.9.0 --locked
-cd crates/worker
-npx --yes wrangler@4.170.0 deploy --dry-run --outdir build/release
+cargo install --path crates/cli --locked
 ```
 
-For your account, configure a Worker name and an HTTPS route or custom domain in `wrangler.toml`. The checked-in configuration has public preview URLs disabled. Keep the `PROJECTS` SQLite Durable Object binding and its class migration. Set `TIXOLOGY_ORIGIN` to the public HTTPS origin without a trailing slash and `TIXOLOGY_OPERATOR` to the trusted public key. Optionally configure `TIXOLOGY_JWT_CONFIG` as described in the [JWT guide](jwt.md). Run `npx --yes wrangler@4.170.0 deploy` from the Worker directory to deploy to your account. Bootstrap through the same signed client using the deployed origin. [Workers routes](https://developers.cloudflare.com/workers/configuration/routing/) · [SQLite Durable Objects](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)
+Have your site's HTTPS URL, Cloudflare account and DNS zone IDs, and an API token scoped to that account and zone. The token needs Account > Workers Scripts > Edit and Zone > Workers Routes > Edit. Cloudflare manages DNS and TLS for a Custom Domain. An existing CNAME prevents Cloudflare from attaching the domain. [Cloudflare Workers token permissions](https://developers.cloudflare.com/workers/authorization/workers/) · [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+
+```sh
+tixology setup
+tixology setup prod
+tixology setup staging --url https://staging.example.com
+```
+
+Setup prompts for missing values and reads the token with terminal echo disabled. It also accepts an exported `CLOUDFLARE_API_TOKEN` and optional `--account-id`, `--zone-id`, and `--worker-name` flags. The account and token settings are shared across the checkout's sites. Setup writes them to an ignored, private `.env` file and preserves existing nonempty settings. Each site needs a distinct hostname and Worker name. To use JWTs, add the site's `JWT_CONFIG` with its public verification settings as a single-line JSON object. [JWT configuration](jwt.md)
+
+Setup generates separate `SITE-cold` and `SITE-epoch` signing profiles in the OS credential store. On macOS you can create a dedicated password-protected keychain in Keychain Access and give setup its path with `--cold-keychain FILE` on the first run. Choose your desired lock settings and unlock that keychain for cold-root operations. Without that option the cold profile uses the default OS credential store. Only the cold public key goes into Terraform. [CLI signing profiles](../crates/cli/README.md)
+
+Setup builds the Worker and presents a Terraform plan. Type `yes` to apply that saved plan. Once the HTTPS endpoint reports the configured cold root, setup authorizes the first working epoch. If deployment is interrupted or the certificate is still provisioning, rerun setup for the same site. Setup reuses the saved settings and signing keys. After an epoch has been issued, any later issuance requires an explicit authority command.
+
+Select the site when sending signed requests. Ordinary commands use the site's working epoch and cold administration uses its cold profile. To rotate the site's working key, supply a new epoch ID and an OS profile name. The CLI saves the new working profile for the site after it is authorized. Revoke the old key separately when clients have switched.
+
+```sh
+tixology --site dev authority status
+tixology --site dev --project demo ready
+tixology --site dev authority epoch epoch-2 --working-profile dev-epoch-2
+tixology --site dev authority grant grant.json
+tixology --site dev authority revoke OLD_EPOCH_PUBLIC_KEY --cold
+```
+
+For direct Terraform maintenance, the wrapper also accepts `./deploy/cloudflare/deploy.sh SITE plan` and `./deploy/cloudflare/deploy.sh SITE apply`. It reads literal assignments and comments from `.env`. Set `STATE_DIR` to an absolute directory outside the repository or use the default `$HOME/.local/state/tixology/cloudflare`. Keep the same state directory across clones or worktrees and maintain a secure backup. Terraform protects each Worker against deletion or replacement, including changes to its account or name.
+
+If a site already has Terraform state from an operator-key deployment, setup requires an explicit first deployment with the new cold-root configuration. Review that plan, apply it with `./deploy/cloudflare/deploy.sh SITE deploy`, and rerun setup to authorize the initial epoch.
+
+### Replace a lost or compromised cold root
+
+Generate a fresh cold profile and save its public key. For example, the default OS credential store can hold a replacement called `dev-recovery-cold`.
+
+```sh
+tixology --profile dev-recovery-cold key generate
+```
+
+In `.env` set `DEV_COLD_PROFILE=dev-recovery-cold` and `DEV_COLD_ROOT` to the new public key. Clear `DEV_COLD_KEYCHAIN` if the replacement uses the default credential store. Preserve the existing epoch settings so the CLI can recognize the previous working key. Review and apply the new deployment configuration, then use the new cold profile to authorize a fresh working key.
+
+```sh
+./deploy/cloudflare/deploy.sh dev deploy
+tixology --site dev authority status
+tixology --site dev authority epoch recovery-1 --working-profile dev-recovery-epoch
+```
+
+Repeat the commands with the selected site's name and variable prefix when recovering another site. The server retires the previous cold generation, including its epochs and deployment grants. Issue the grants needed by returning clients under the new epoch.
+
+For offline verification, run the wrapper's tests and the Terraform mock plans. Terraform initialization downloads the pinned provider from its registry.
+
+```sh
+python3 deploy/cloudflare/tests/test_deploy.py
+terraform -chdir=deploy/cloudflare init -backend=false
+terraform -chdir=deploy/cloudflare fmt -check -recursive
+terraform -chdir=deploy/cloudflare validate
+terraform -chdir=deploy/cloudflare test
+```
 
 Cloudflare's point-in-time recovery API operates on one deployed object. Select the object by the project ID used with `PROJECTS.idFromName(project)`. From trusted maintenance code on that object, obtain the desired bookmark with `ctx.storage.getBookmarkForTime(date)`, call `ctx.storage.onNextSessionRestoreBookmark(bookmark)`, save the returned undo bookmark externally, then call `ctx.abort()` to start a fresh session. Verify known records and review intervening revocations before resuming clients. Cloudflare supplies this API on deployed SQLite objects. Local workerd cannot exercise it. [Cloudflare recovery API](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)

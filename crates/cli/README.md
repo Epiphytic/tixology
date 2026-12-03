@@ -7,16 +7,56 @@ cargo build --release --locked --manifest-path crates/cli/Cargo.toml
 export PATH="$PWD/crates/cli/target/release:$PATH"
 ```
 
-For Nostr authentication, set `TIXOLOGY_SECRET_KEY` to the signing identity’s 32-byte hex Nostr secret key before running these commands. `tixology pubkey` derives the public key locally. Avoid putting the secret key in shell history.
+## Nostr signing identities
+
+The CLI stores named Nostr signing keys in macOS Keychain or a Linux Secret
+Service collection. It uses the `default` profile when you supply no
+authentication environment variables or `--profile`. Generate that identity locally.
 
 ```sh
-export TIXOLOGY_ORIGIN=http://127.0.0.1:8787
-export TIXOLOGY_PROJECT=my-project
+tixology key generate
 tixology pubkey
-tixology bootstrap
 ```
 
-For the deployed Worker, set the origin to its canonical public HTTPS origin, with no project path, query, or default port. Plaintext HTTP is limited to loopback hosts. Loopback requests bypass proxies. For other HTTPS requests, the HTTP client uses supported proxy URLs from `ALL_PROXY`, `HTTPS_PROXY`, or `HTTP_PROXY` (including lowercase variants) and honors `NO_PROXY` or `no_proxy`. It verifies the server certificate. `--origin` and `--project` override the environment. Bootstrap requires the configured operator’s Nostr key. It issues root grants to the signer by default or to the Nostr public key or JWT principal you pass as its argument.
+To keep separate signing identities, use `--profile NAME` on both creation and
+subsequent commands. Profile names use 1 to 32 lowercase letters, digits, hyphens
+or underscores and start with a letter or digit.
+
+```sh
+tixology --profile operator key import < /secure/path/operator.hex
+tixology --profile operator pubkey
+export TIXOLOGY_ORIGIN=http://127.0.0.1:8787
+export TIXOLOGY_PROJECT=my-project
+tixology --profile operator bootstrap
+```
+
+Import reads a 32-byte hex Nostr secret from redirected standard input, with an
+optional newline. Both creation commands print only the public key and refuse
+to replace an existing profile. Create or obtain a securely backed-up key and
+import it if you need to recover the identity on another machine, especially
+for a deployed operator. A generated key is recoverable only through the
+credential store and its backups.
+
+To rotate a signing key, create or import a new profile and configure the
+server operator public key or project grants for that new identity. Switch
+your CLI invocations to the new profile after confirming it can perform the
+required operations. Once the old identity is retired and any required backup
+is secured, use Keychain Access on macOS or your Secret Service provider's
+credential manager on Linux to remove its entry. The macOS service is
+`org.tixology.cli.nostr.v1` with the profile as its account. The Linux item is
+labeled `Tixology Nostr signing key (NAME)`.
+
+On macOS the CLI uses the default Keychain. Keychain may ask you to unlock it
+or authorize access, including after rebuilding an ad-hoc-signed development
+binary. On Linux use a session bus and an unlocked Secret Service provider
+with a persistent default collection. For headless use, set
+`TIXOLOGY_SECRET_KEY` in the environment to the 32-byte hex Nostr secret.
+Keep its value out of shell history and omit `--profile`. Explicit profiles
+are incompatible with Nostr or JWT credentials in the environment, and a
+missing, locked, or invalid profile stops the command. The standalone
+`tixology-sign` utility still reads its secrets from the environment.
+
+For the deployed Worker, set the origin to its canonical public HTTPS origin, with no project path, query, or default port. Plaintext HTTP is limited to loopback hosts. Loopback requests bypass proxies. For other HTTPS requests, the HTTP client uses supported proxy URLs from `ALL_PROXY`, `HTTPS_PROXY`, or `HTTP_PROXY` (including lowercase variants) and honors `NO_PROXY` or `no_proxy`. It verifies the server certificate. `--origin` and `--project` override the environment. In cold-root mode, bootstrap a project with an authorized working key, for example `tixology --site dev --project demo bootstrap`. In project-only operator mode, bootstrap uses the configured operator’s Nostr key and can assign the initial grants to a specified recipient.
 
 ```sh
 tixology read requirements
@@ -52,7 +92,7 @@ After exit `3`, a mutation may already have committed. Retry an atomic handoff w
 
 Set `TIXOLOGY_ACCESS_TOKEN` to an access token from the server’s configured
 issuer. Keep the token in your environment and unset `TIXOLOGY_SECRET_KEY`
-when using JWT authentication. Unbound access tokens use Bearer authentication
+when using JWT authentication. Omit `--profile` for JWT commands. Unbound access tokens use Bearer authentication
 for reads, including watches.
 
 For mutations, use an access token bound to your P-256 key and set
@@ -86,7 +126,7 @@ Watches start with future changes and do not replay missed events. TCP keepalive
 
 ## Release footprint
 
-On arm64 macOS with Rust 1.96.1, the stripped release binary occupied 3,175,408 bytes (3.03 MiB). Across 100 fresh processes, `pubkey` took 1.89 ms at the median and 2.10 ms at the 95th percentile. This includes process startup and local public-key derivation with warm filesystem caches.
+On arm64 macOS with Rust 1.96.1, the stripped release binary occupied 3,734,184 bytes (3.56 MiB). Across 100 fresh processes using `TIXOLOGY_SECRET_KEY`, `pubkey` took 3.11 ms at the median and 3.66 ms at the 95th percentile. This includes process startup and local public-key derivation with warm filesystem caches.
 
 Repeat on macOS from the repository root with the release build above.
 
@@ -102,6 +142,9 @@ from time import perf_counter
 
 binary = Path("crates/cli/target/tixology-stripped")
 env = dict(os.environ, TIXOLOGY_SECRET_KEY=f"{3:064x}")  # Public benchmark key
+env.pop("TIXOLOGY_ACCESS_TOKEN", None)
+env.pop("TIXOLOGY_DPOP_SECRET_KEY", None)
+run([binary, "pubkey"], env=env, stdout=DEVNULL, check=True)
 times = []
 for _ in range(100):
     start = perf_counter()
@@ -110,3 +153,14 @@ for _ in range(100):
 print(f"{binary.stat().st_size} bytes, median {median(times):.2f} ms, p95 {sorted(times)[94]:.2f} ms")
 PY
 ```
+
+## Cloudflare sites
+
+Run `tixology setup` for dev, `tixology setup prod` for production, or
+`tixology setup SITE` for a custom site. Setup creates a cold signing profile
+and a working epoch profile, prompts for deployment confirmation, and authorizes
+the epoch live. Use `--site NAME` or `TIXOLOGY_SITE` from the checkout to
+select the site's origin and working profile. `authority epoch` uses the
+site's cold profile. `authority epoch ID --working-profile NAME` creates
+or reuses the named working profile, authorizes its key, and selects it for
+future commands to that site. [Cloudflare setup and operations](../../docs/operations.md)

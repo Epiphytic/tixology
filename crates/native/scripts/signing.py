@@ -18,9 +18,9 @@ def build_signer():
     return IDENTITY / "target" / "release" / "tixology-sign"
 
 
-def authorize(signer, origin, method, target, body):
+def authorize(signer, origin, method, target, body, secret=SECRET):
     return subprocess.check_output(
         [signer, "sign", method, origin + target],
         input=body or b"",
-        env={**os.environ, "TIXOLOGY_SECRET_KEY": SECRET},
+        env={**os.environ, "TIXOLOGY_SECRET_KEY": secret},
     ).decode().strip()

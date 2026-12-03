@@ -4,8 +4,8 @@
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by the ontology and scoped-import pull requests. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
-    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation .
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile and deployment authority changes. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority .
 
 tx:initial a tx:Commit ;
     rdfs:label "Initialize Rust library" ;
@@ -136,7 +136,9 @@ tx:scopedImportsImplementation a tx:PullRequest ;
     tx:number 11 ;
     tx:workItem "tixology-4ke" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/11> ;
-    tx:state "open" ;
+    tx:mergeCommit <https://github.com/Epiphytic/tixology/commit/34d48be41c2be892fa7dc11d4481a669d65e0408> ;
+    tx:state "merged" ;
+    tx:mergedAt "2026-12-03T21:48:00Z"^^xsd:dateTime ;
     tx:follows tx:pr10, tx:pr9 ;
     tx:affects tx:specification, tx:imports, tx:importConflicts, tx:beadsImports, tx:rdfImports, tx:runtime, tx:migrations, tx:nodes, tx:edges, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/157af9cd21008111c8c68a7ed322f8f30f507428>,
@@ -146,6 +148,40 @@ tx:scopedImportsImplementation a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/dbffb0052abdf4be257f310c2ff52588a7058afc/qa/README.md#scoped-import-profile> .
+
+tx:cloudDeployAndKeystore a tx:PullRequest ;
+    rdfs:label "Deploy Cloudflare Workers with Terraform and store CLI signing keys natively" ;
+    rdfs:comment "Adds Terraform deployment for distinct development and production Worker sites, local Nostr signing profiles, and deployment and credential verification. Updates the repository ontologies and reconciles the scoped-import pull request's merge metadata." ;
+    tx:number 12 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/12> ;
+    tx:state "open" ;
+    tx:workItem "tixology-jmd", "tixology-jmd.1", "tixology-jmd.2" ;
+    tx:follows tx:scopedImportsImplementation ;
+    tx:affects tx:release, tx:operations, tx:cloudflareSites, tx:cli, tx:signingProfiles, tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/ff3c3cb0d4487b21b582c3c336d981369bcdf48e>,
+        <https://github.com/Epiphytic/tixology/commit/90566b2ab8d4abe5347a79b3f91014c62a847c0c>,
+        <https://github.com/Epiphytic/tixology/commit/7a3af9b65c6b090a2c277e9cb63580dd22fb2b94>,
+        <https://github.com/Epiphytic/tixology/commit/653de593cf32433e0511d7e77ce19ea8a78db266> .
+
+tx:deploymentEpochAuthority a tx:PullRequest ;
+    rdfs:label "Provision deployment cold roots and revocable working epochs" ;
+    rdfs:comment "Adds deployment-wide working epochs, attenuated grants and principal revocation to native SQLite and workerd. Adds named Cloudflare site setup and cold-root recovery through the CLI and Terraform. Updates the repository specification and history and links the dual-host and local setup checks. The base branch is delivered by pull request 12." ;
+    tx:number 13 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/13> ;
+    tx:state "open" ;
+    tx:workItem "tixology-f49" ;
+    tx:follows tx:cloudDeployAndKeystore ;
+    tx:affects tx:specification, tx:runtime, tx:migrations, tx:authority, tx:delegation, tx:deploymentAuthority, tx:deploymentRecovery, tx:leaseRecovery, tx:watchRecovery, tx:release, tx:cli, tx:signingProfiles, tx:operations, tx:cloudflareSites, tx:siteSetup, tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/b5f08ce28a6bf9339178b84128fd07a7867fab82>,
+        <https://github.com/Epiphytic/tixology/commit/b7c666ef5c506d5f146e96e39633844beb5b4c1c>,
+        <https://github.com/Epiphytic/tixology/commit/2264e1efc166a929dc9317b16c9427135168a2a9>,
+        <https://github.com/Epiphytic/tixology/commit/6675e0dc61ed5e89261204a0f087107bec85b067>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/commit/c48ce27b33937213c0b625e7c88adf9f7d270a02>,
+        <https://github.com/Epiphytic/tixology/commit/e1d1e4aad3a42aaa0d0fa7d648faded46b555368>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl> .
 
 tx:sharedCore a tx:Decision ;
     rdfs:label "Share project rules across runtimes" ;
@@ -418,3 +454,66 @@ tx:boundedRdfMatching a tx:Decision ;
     tx:recordedIn tx:scopedImportsImplementation ;
     tx:affects tx:rdfImports, tx:verification ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/0d8cf3b5bc2f6b2fcf81aa7b6f47abb3887fd5e1> .
+
+tx:separateCloudflareSites a tx:Decision ;
+    rdfs:label "Provision independent Cloudflare Workers on custom HTTPS domains" ;
+    rdfs:comment "Give development and production separate Worker names, hostnames and local Terraform state. Keep the state outside the checkout to reuse it across worktrees, with a lock for each site. Configure each Worker to verify signed requests for its own canonical HTTPS origin, with public operator verification parameters and an independent SQLite Durable Object namespace." ;
+    tx:recordedIn tx:cloudDeployAndKeystore ;
+    tx:affects tx:operations, tx:cloudflareSites ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ee7172c96d9ada173496599e263c7e8157461c17/deploy/cloudflare/main.tf>,
+        <https://github.com/Epiphytic/tixology/blob/ee7172c96d9ada173496599e263c7e8157461c17/deploy/cloudflare/deploy.sh>,
+        <https://github.com/Epiphytic/tixology/blob/ee7172c96d9ada173496599e263c7e8157461c17/deploy/cloudflare/tests/sites.tftest.hcl> .
+
+tx:nativeSigningProfiles a tx:Decision ;
+    rdfs:label "Use operating system credential storage for CLI signing profiles" ;
+    rdfs:comment "Keep Nostr signing keys in macOS Keychain or Linux Secret Service. Preserve environment credentials for headless use and reject requests that select both an explicit stored profile and environment credentials. Serialize CLI creation on Linux with a non-preemptible D-Bus name while checking and writing the profile." ;
+    tx:recordedIn tx:cloudDeployAndKeystore ;
+    tx:affects tx:cli, tx:signingProfiles ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/90566b2ab8d4abe5347a79b3f91014c62a847c0c>,
+        <https://github.com/Epiphytic/tixology/commit/7a3af9b65c6b090a2c277e9cb63580dd22fb2b94>,
+        <https://github.com/Epiphytic/tixology/commit/653de593cf32433e0511d7e77ce19ea8a78db266> .
+
+tx:coldRootWorkingEpochs a tx:Decision ;
+    rdfs:label "Separate the deployment trust anchor from working identities" ;
+    rdfs:comment "Keep one configured cold public key per site. The cold key issues working epochs and can revoke epoch keys or itself. Working epochs can delegate across all projects or narrow a grant to a project and branch. A new cold public key retires the previous generation without replacing project storage. Only the cold key and live working epochs can revoke ordinary principals across the deployment." ;
+    tx:recordedIn tx:deploymentEpochAuthority ;
+    tx:affects tx:authority, tx:deploymentAuthority, tx:deploymentRecovery, tx:operations ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/b5f08ce28a6bf9339178b84128fd07a7867fab82>,
+        <https://github.com/Epiphytic/tixology/commit/996b30304ab968ef084fd764ec564be82435c753>,
+        <https://github.com/Epiphytic/tixology/commit/0c220e20661bccff507f0d52c467da4585165f00>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/authority.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs> .
+
+tx:versionedDeploymentProjection a tx:Decision ;
+    rdfs:label "Project deployment grants from a versioned ledger" ;
+    rdfs:comment "Project scoped grant IDs into the existing project grant model, including deployment ancestry in the same delegation depth limit as project grants. Reconcile grants and principal revocations before authorization and watch delivery. Compare ledger and revision identity before applying a delta so a missing, rolled back or divergent ledger cannot revive older authority." ;
+    tx:recordedIn tx:deploymentEpochAuthority ;
+    tx:affects tx:runtime, tx:migrations, tx:delegation, tx:deploymentAuthority, tx:deploymentRecovery, tx:leaseRecovery, tx:watchRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/1bb1b28c037baa32eec0955507391a924d8554aa>,
+        <https://github.com/Epiphytic/tixology/commit/9c538bc803f213cdb619a158a247f5784522f70b>,
+        <https://github.com/Epiphytic/tixology/commit/60e45830ccf1e3193cda26efc459c678ec39a0c8>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs> .
+
+tx:configuredCloudflareSiteSetup a tx:Decision ;
+    rdfs:label "Provision named sites with a cold public key and an explicit plan" ;
+    rdfs:comment "Keep the independent Worker, HTTPS origin, SQLite namespace and external Terraform state per site. Generalize the site names and configure the Worker with a cold public key. Keep private keys in the OS credential store. Apply a reviewed Terraform plan before initial epoch issuance. Pin site signing profiles to their public keys and verify the active epoch before enabling its working profile. Preserve the explicit issuance path for later rotations." ;
+    tx:recordedIn tx:deploymentEpochAuthority ;
+    tx:supersedes tx:separateCloudflareSites ;
+    tx:affects tx:cli, tx:signingProfiles, tx:operations, tx:cloudflareSites, tx:siteSetup ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/2264e1efc166a929dc9317b16c9427135168a2a9>,
+        <https://github.com/Epiphytic/tixology/commit/98831028f9a1759c1a61b5579f8081ae6968e4f9>,
+        <https://github.com/Epiphytic/tixology/commit/514e49444d07ee576c14e05d255137b21b2dd2f3>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/sites.tftest.hcl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
+
+tx:pagedDeploymentRevocations a tx:Decision ;
+    rdfs:label "Bound deployment revocation catch-up per request" ;
+    rdfs:comment "Transfer at most 512 outstanding revocations per signed project request and persist the project cursor. Verify the ledger history referenced by both the last completed projection and the pending cursor. Existing projections receive refreshed grants only at finalization. Stage recipients who have project grants so finalization can release affected leases without scanning the full revocation history. Test ledger advances and mismatched pages in the domain and verify three-page catch-up across workerd restarts, including rejection of a divergent revision. Pending projects deny normal operations, and watches close instead of delivering an event under incomplete authority." ;
+    tx:recordedIn tx:deploymentEpochAuthority ;
+    tx:affects tx:migrations, tx:deploymentRecovery, tx:leaseRecovery, tx:watchRecovery, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/b51067e0a25d74d3266dd7c81b84bb5771875be9>,
+        <https://github.com/Epiphytic/tixology/commit/bc3a78cfefc46b49b465986112bc8a3a75e56919>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0008_deployment_sync.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> .
