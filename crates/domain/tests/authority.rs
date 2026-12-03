@@ -1,4 +1,6 @@
-use rusqlite::{Connection, params_from_iter, types::ValueRef};
+use std::cell::Cell;
+
+use rusqlite::{Connection, StatementStatus, params_from_iter, types::ValueRef};
 use serde_json::{Map, Value, json};
 use tixology::MIGRATION_V1;
 use tixology_domain::{Db, MIGRATION_V2, MIGRATION_V3, Reply, Request, dispatch};
@@ -8,7 +10,7 @@ const ROOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 const CHILD: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 const GRANDCHILD: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 
-struct Sql<'a>(&'a Connection);
+struct Sql<'a>(&'a Connection, Option<&'a Cell<(usize, i32)>>);
 
 impl Db for Sql<'_> {
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String> {
@@ -39,8 +41,17 @@ impl Db for Sql<'_> {
                 Ok(Value::Object(object))
             })
             .map_err(|error| error.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())
+        let result = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string());
+        if let Some(profile) = self.1 {
+            let (count, steps) = profile.get();
+            profile.set((
+                count + 1,
+                steps + statement.get_status(StatementStatus::VmStep),
+            ));
+        }
+        result
     }
 }
 
@@ -92,7 +103,7 @@ impl Host {
         };
         self.event += 1;
         let tx = self.conn.transaction().unwrap();
-        let reply = match dispatch(&Sql(&tx), &req) {
+        let reply = match dispatch(&Sql(&tx, None), &req) {
             Ok(reply) => {
                 tx.commit().unwrap();
                 reply
@@ -936,19 +947,334 @@ fn reassignment_cancels_active_lease_without_copying_grants() {
         json!({"id":"parser","assignee":GRANDCHILD,"status":"leased"})
     );
     assert_eq!(
-        tixology_domain::next_deadline(&Sql(&host.conn)).unwrap(),
+        tixology_domain::next_deadline(&Sql(&host.conn, None)).unwrap(),
         Some(11)
     );
-    tixology_domain::reap_expired(&Sql(&host.conn), 10).unwrap();
+    tixology_domain::reap_expired(&Sql(&host.conn, None), 10).unwrap();
     assert_eq!(
-        tixology_domain::next_deadline(&Sql(&host.conn)).unwrap(),
+        tixology_domain::next_deadline(&Sql(&host.conn, None)).unwrap(),
         Some(11)
     );
-    tixology_domain::reap_expired(&Sql(&host.conn), 11).unwrap();
+    tixology_domain::reap_expired(&Sql(&host.conn, None), 11).unwrap();
     assert_eq!(
-        tixology_domain::next_deadline(&Sql(&host.conn)).unwrap(),
+        tixology_domain::next_deadline(&Sql(&host.conn, None)).unwrap(),
         None
     );
+}
+
+#[test]
+fn exports_layered_neighborhoods_with_directed_readable_facts() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        ("root", "/task/work/"),
+        ("mid", "/task/work/mid/"),
+        ("leaf", "/task/work/mid/leaf/"),
+        ("omitted", "/task/work/mid/leaf/omitted/"),
+        ("gap", "/task/work/absent/gap/"),
+        ("sibling", "/task/work-other/"),
+        ("spec", "/spec/blueprint/"),
+        ("secret", "/spec/secret/"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    for (from, to, kind) in [
+        ("spec", "mid", "references"),
+        ("leaf", "root", "depends_on"),
+        ("mid", "secret", "references"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/edges",
+            json!({"from_id":from,"to_id":to,"kind":kind}),
+            201,
+        );
+    }
+    for (id, parent, scope) in [
+        ("read-work", "root-task", "/task/work/"),
+        ("read-mid", "root-task", "/task/work/mid/"),
+        ("read-project", "root-spec", "/spec/blueprint/"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/grants",
+            grant(id, parent, CHILD, scope, &["read"]),
+            201,
+        );
+    }
+
+    let graph = host.invoke(CHILD, "POST", "/exports/jsonld", json!({
+        "mode":"neighborhood","roots":[{"id":"mid","depth":0,"layer":"task"},{"id":"spec","depth":2,"layer":"project"}]
+    }), 200);
+    assert_eq!(
+        graph["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["leaf", "mid", "root", "spec"]
+    );
+    assert_eq!(
+        graph["edges"],
+        json!([
+            {"from_id":"leaf","to_id":"root","kind":"depends_on"},
+            {"from_id":"mid","to_id":"leaf","kind":"contains"},
+            {"from_id":"root","to_id":"mid","kind":"contains"},
+            {"from_id":"spec","to_id":"mid","kind":"references"}
+        ])
+    );
+    assert_eq!(
+        graph["boundaries"],
+        json!([{"id":"omitted","from_id":"leaf","kind":"contains","direction":"outgoing"}])
+    );
+
+    assert_eq!(
+        graph["roots"],
+        json!([
+            {"id":"mid","depth":0,"layer":"task"},
+            {"id":"spec","depth":2,"layer":"project"}
+        ])
+    );
+    let continuation = host.invoke(CHILD, "GET", "/nodes/omitted", Value::Null, 200);
+    assert_eq!(continuation["id"], graph["boundaries"][0]["id"]);
+
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/yaml",
+        json!({"mode":"subtree","id":"root"}),
+        200,
+    );
+    assert_eq!(
+        graph["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["gap", "leaf", "mid", "omitted", "root"]
+    );
+    assert_eq!(
+        graph["boundaries"],
+        json!([
+            {"id":"spec","from_id":"mid","kind":"references","direction":"incoming"}
+        ])
+    );
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/turtle",
+        json!({"mode":"forest"}),
+        200,
+    );
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 6);
+    assert!(graph["boundaries"].as_array().unwrap().is_empty());
+
+    for roots in [
+        json!([]),
+        json!([{"id":"mid","depth":33}]),
+        json!([{"id":"mid","depth":-1}]),
+    ] {
+        host.invoke(
+            CHILD,
+            "POST",
+            "/exports/jsonld",
+            json!({"mode":"neighborhood","roots":roots}),
+            400,
+        );
+    }
+    for id in ["secret", "missing"] {
+        host.invoke(
+            CHILD,
+            "POST",
+            "/exports/jsonld",
+            json!({"mode":"neighborhood","roots":[{"id":id,"depth":0}]}),
+            404,
+        );
+    }
+}
+
+#[test]
+fn shallow_exports_do_not_scan_unrelated_or_deep_descendant_branches() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("child", "root-task", CHILD, "/task/scope/", &["read"]),
+        201,
+    );
+    host.conn
+        .execute_batch(
+            "
+        INSERT INTO nodes (id, path, title) VALUES
+            ('root', '/task/scope/', 'Root'),
+            ('branch', '/task/scope/branch/', 'Branch');
+    ",
+        )
+        .unwrap();
+
+    let export = |mode: Value| {
+        let profile = Cell::new((0, 0));
+        let reply = dispatch(
+            &Sql(&host.conn, Some(&profile)),
+            &Request {
+                method: "POST".into(),
+                route: "/exports/jsonld".into(),
+                body: mode.to_string().into_bytes(),
+                principal: CHILD.into(),
+                operator: OP.into(),
+                event_id: "unused".into(),
+                valid_until: 20,
+                now: 10,
+            },
+        )
+        .unwrap();
+        (reply.body, profile.get())
+    };
+
+    let zero = json!({"mode":"neighborhood","roots":[{"id":"root","depth":0}]});
+    let (before, profile_before) = export(zero.clone());
+    host.conn
+        .execute_batch(
+            "
+        WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 5000)
+        INSERT INTO nodes (id, path, title)
+        SELECT 'deep-' || n, '/task/scope/branch/n-' || n || '/', 'Deep' FROM ids
+        UNION ALL
+        SELECT 'outside-' || n, '/task/scope-other/n-' || n || '/', 'Outside' FROM ids;
+    ",
+        )
+        .unwrap();
+    let (after, profile_after) = export(zero);
+    assert_eq!(before, after);
+    assert!(profile_after.0 <= 5, "{profile_after:?}");
+    assert!(
+        profile_after.1 <= profile_before.1 + 400,
+        "VM steps grew from {profile_before:?} to {profile_after:?}"
+    );
+
+    let (forest, profile) = export(json!({"mode":"forest"}));
+    assert_eq!(forest["nodes"].as_array().unwrap().len(), 5002);
+    assert!(
+        forest["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|node| node["path"].as_str().unwrap().starts_with("/task/scope/"))
+    );
+    assert!(profile.0 < 50, "{profile:?}");
+}
+
+#[test]
+fn exports_directional_boundaries_and_preserves_repeated_root_metadata() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        ("hidden", "/task/work/"),
+        ("root", "/task/work/root/"),
+        ("child", "/task/work/root/child/"),
+        ("leaf", "/task/work/root/child/leaf/"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":id}),
+            201,
+        );
+    }
+    for (from, to) in [("root", "child"), ("child", "root")] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/edges",
+            json!({"from_id":from,"to_id":to,"kind":"references"}),
+            201,
+        );
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "read-root",
+            "root-task",
+            CHILD,
+            "/task/work/root/",
+            &["read"],
+        ),
+        201,
+    );
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/jsonld",
+        json!({
+            "mode":"neighborhood","roots":[{"id":"root","depth":0}]
+        }),
+        200,
+    );
+    assert_eq!(graph["roots"], json!([{"id":"root","depth":0}]));
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(graph["edges"], json!([]));
+    assert_eq!(
+        graph["boundaries"],
+        json!([
+            {"id":"child","from_id":"root","kind":"contains","direction":"outgoing"},
+            {"id":"child","from_id":"root","kind":"references","direction":"incoming"},
+            {"id":"child","from_id":"root","kind":"references","direction":"outgoing"}
+        ])
+    );
+
+    let roots =
+        json!([{"id":"root","depth":0,"layer":"task"},{"id":"root","depth":2,"layer":"role"}]);
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/jsonld",
+        json!({
+            "mode":"neighborhood","roots":roots
+        }),
+        200,
+    );
+    assert_eq!(graph["roots"], roots);
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(graph["boundaries"], json!([]));
+
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/jsonld",
+        json!({"mode":"subtree","id":"child"}),
+        200,
+    );
+    assert_eq!(
+        graph["boundaries"],
+        json!([
+            {"id":"root","from_id":"child","kind":"contains","direction":"incoming"},
+            {"id":"root","from_id":"child","kind":"references","direction":"incoming"},
+            {"id":"root","from_id":"child","kind":"references","direction":"outgoing"}
+        ])
+    );
+    let graph = host.invoke(
+        CHILD,
+        "POST",
+        "/exports/jsonld",
+        json!({"mode":"subtree","id":"root"}),
+        200,
+    );
+    assert_eq!(graph["boundaries"], json!([]));
 }
 
 #[test]

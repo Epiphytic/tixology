@@ -63,7 +63,7 @@ struct CreateEdge {
 
 #[derive(Deserialize)]
 pub(super) struct StoredNode {
-    id: String,
+    pub(super) id: String,
     pub(super) path: String,
     title: String,
     document: String,

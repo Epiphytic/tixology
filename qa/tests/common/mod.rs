@@ -66,6 +66,17 @@ impl Project {
         body: &[u8],
         header: Option<&str>,
     ) -> (u16, String) {
+        let (status, _, body) = self.send_with_content_type(method, path, body, header);
+        (status, body)
+    }
+
+    pub fn send_with_content_type(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        header: Option<&str>,
+    ) -> (u16, String, String) {
         let mut cmd = Command::new("curl");
         cmd.args([
             "--silent",
@@ -73,7 +84,7 @@ impl Project {
             "--max-time",
             "10",
             "--write-out",
-            "\n%{http_code}",
+            "\n%{http_code} %{content_type}",
             "--request",
             method,
         ]);
@@ -95,8 +106,9 @@ impl Project {
             String::from_utf8_lossy(&resp.stderr)
         );
         let stdout = String::from_utf8(resp.stdout).unwrap();
-        let (body, status) = stdout.rsplit_once('\n').unwrap();
-        (status.parse().unwrap(), body.to_owned())
+        let (body, metadata) = stdout.rsplit_once('\n').unwrap();
+        let (status, mime) = metadata.split_once(' ').unwrap();
+        (status.parse().unwrap(), mime.to_owned(), body.to_owned())
     }
 
     pub fn check(

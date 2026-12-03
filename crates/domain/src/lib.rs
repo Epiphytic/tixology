@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 mod authority;
 pub use authority::parse_root_recipient;
+mod export;
 mod forest;
 mod tasks;
 
@@ -96,6 +97,9 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
             return operation
                 .ready_tasks()
                 .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["exports", "jsonld" | "yaml" | "turtle"]) => {
+            return operation.export().map(|body| Reply { status: 200, body });
         }
         ("POST", ["tasks", "handoff"]) => true,
         (

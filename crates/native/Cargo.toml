@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 tixology = { path = "../.." }
 tixology-domain = { path = "../domain" }
+tixology-ontology = { path = "../ontology" }
 tixology-identity = { path = "../identity" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 http-body-util = "0.1"

@@ -519,3 +519,23 @@ fn assert_reaped(connection: &Connection) {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+fn export_reads_the_committed_snapshot_while_a_writer_holds_a_reservation() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
+    assert_eq!(server.request("POST", "/projects/alpha/nodes", NODE).0, 201);
+    let writer = Connection::open(&database_files(dir.path())[0]).unwrap();
+    writer
+        .execute_batch("BEGIN IMMEDIATE; UPDATE nodes SET title = 'uncommitted';")
+        .unwrap();
+    let (status, body) = server.request(
+        "POST",
+        "/projects/alpha/exports/yaml",
+        r#"{"mode":"forest"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Café parser"));
+    assert!(!body.contains("uncommitted"));
+}

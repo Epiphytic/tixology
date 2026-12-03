@@ -83,7 +83,14 @@ impl Store {
         };
         migrate(&mut connection)?;
 
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let read_only = request.method == "GET"
+            || (request.method == "POST" && request.route.starts_with("/exports/"));
+        let behavior = if read_only {
+            TransactionBehavior::Deferred
+        } else {
+            TransactionBehavior::Immediate
+        };
+        let transaction = connection.transaction_with_behavior(behavior)?;
         request.now = crate::unix_seconds();
         let result = if request.now > request.valid_until {
             Err(Failure {
@@ -94,7 +101,7 @@ impl Store {
             dispatch(&Sqlite(&transaction), &request)
         };
         if result.is_ok() {
-            if request.method != "GET" {
+            if !read_only {
                 // The scheduler takes the same SQLite write lock before observing changes.
                 // A failed notification therefore aborts this transaction before commit.
                 self.lease_changes.send(path)?;
