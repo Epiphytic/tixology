@@ -136,7 +136,9 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         .query(
             "SELECT s.id, s.path, s.status
          FROM task_watch_dirty d CROSS JOIN task_watch_state s ON s.id = d.task_id
-         WHERE s.status IS NOT d.previous_status ORDER BY s.id",
+         WHERE s.status IS NOT d.previous_status
+            OR (s.status = 'claimed' AND d.reclaimed = 1)
+         ORDER BY s.id",
             &[],
         )
         .map_err(|_| Failure::internal())?;

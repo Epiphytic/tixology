@@ -200,3 +200,51 @@ fn status_refresh_checks_read_access_and_lease_expiry() {
         "open"
     );
 }
+
+#[test]
+fn claiming_an_expired_lease_emits_claimed_with_or_without_reaping_first() {
+    for reap_first in [false, true] {
+        let mut host = fixture();
+        host.invoke(
+            super::OP,
+            "POST",
+            "/bootstrap",
+            json!({"recipient": ROOT}),
+            201,
+        );
+        host.conn
+            .execute(
+                "INSERT INTO task_leases VALUES ('legacy', ?1, 'old', 11)",
+                [ROOT],
+            )
+            .unwrap();
+        drain_watch_events(&Sql(&host.conn, None)).unwrap();
+
+        let tx = host.conn.transaction().unwrap();
+        let db = Sql(&tx, None);
+        if reap_first {
+            reap_expired(&db, 11).unwrap();
+        }
+        let req = tixology_domain::Request {
+            method: "POST".into(),
+            route: "/tasks/legacy/claim".into(),
+            body: br#"{"lease_seconds":10}"#.to_vec(),
+            principal: ROOT.into(),
+            operator: super::OP.into(),
+            event_id: "new-claim".into(),
+            now: 11,
+            valid_until: 11,
+        };
+        tixology_domain::dispatch(&db, &req).unwrap();
+        assert_eq!(
+            drain_watch_events(&db).unwrap(),
+            [WatchEvent {
+                id: "legacy".into(),
+                path: "/task/legacy/".into(),
+                status: "claimed".into()
+            }],
+            "reap_first = {reap_first}",
+        );
+        tx.commit().unwrap();
+    }
+}

@@ -2,7 +2,8 @@
 -- Hosts drain the queue within that transaction and publish after commit.
 CREATE TABLE task_watch_dirty (
     task_id TEXT NOT NULL PRIMARY KEY REFERENCES nodes(id),
-    previous_status TEXT
+    previous_status TEXT,
+    reclaimed INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE VIEW task_watch_state AS
@@ -22,11 +23,24 @@ BEGIN
     ON CONFLICT(task_id) DO NOTHING;
 END;
 
-CREATE TRIGGER task_watch_claim BEFORE INSERT ON task_leases
+CREATE TRIGGER task_watch_claim AFTER INSERT ON task_leases
 BEGIN
     INSERT INTO task_watch_dirty (task_id, previous_status)
-    SELECT id, status FROM task_watch_state WHERE id = new.task_id
-    ON CONFLICT(task_id) DO NOTHING;
+    SELECT id, CASE WHEN status = 'claimed' THEN 'open' ELSE status END
+    FROM task_watch_state WHERE id = new.task_id
+    ON CONFLICT(task_id) DO UPDATE SET reclaimed = 1
+    WHERE previous_status = 'claimed';
+END;
+
+-- Claim can replace a lease that has expired before the reaper runs.
+-- Heartbeat only changes the deadline, so it does not enter this trigger.
+CREATE TRIGGER task_watch_reclaim AFTER UPDATE OF token ON task_leases
+WHEN new.token != old.token
+BEGIN
+    INSERT INTO task_watch_dirty (task_id, previous_status, reclaimed)
+    SELECT id, status, 1 FROM task_watch_state WHERE id = new.task_id
+    ON CONFLICT(task_id) DO UPDATE SET reclaimed = 1
+    WHERE previous_status = 'claimed';
 END;
 
 CREATE TRIGGER task_watch_release BEFORE DELETE ON task_leases
