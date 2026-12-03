@@ -16,7 +16,27 @@ from run import ROOT, native, worker
 SECRET = f"{1:064x}"  # Disposable fixture operator, used only on loopback.
 
 
-def measure(host, count):
+def profile_tasks(call, count):
+    for i in range(count + 1):
+        node_id = f"task{i}"
+        call("POST", "/nodes", {"id": node_id, "path": f"/task/{i:08d}/", "title": node_id}, 201)
+    measurements = {"claim-next": [], "heartbeat": [], "complete": []}
+    for i in range(count + 1):
+        claimed, lease = call("POST", "/tasks/claim-next", {"lease_seconds": 30}, 200)
+        node_id = lease["task"]["id"]
+        if node_id != f"task{i}":
+            raise RuntimeError(f"unexpected claim order: {node_id}")
+        task = f"/tasks/{node_id}"
+        renewed, _ = call("POST", task + "/heartbeat", {"lease_seconds": 30, "token": lease["token"]}, 200)
+        completed, _ = call("POST", task + "/complete", {"token": lease["token"]}, 200)
+        if i:
+            measurements["claim-next"].append(claimed)
+            measurements["heartbeat"].append(renewed)
+            measurements["complete"].append(completed)
+    return measurements
+
+
+def measure(host, count, task_workload):
     manifest = ROOT / "crates/identity/Cargo.toml"
     signer = manifest.parent / "target/release/tixology-sign"
     env = {**os.environ, "TIXOLOGY_SECRET_KEY": SECRET}
@@ -50,9 +70,12 @@ def measure(host, count):
                 if i:
                     writes.append(write)
                     reads.append(read)
+            measurements = {"POST": writes, "GET": reads}
+            if task_workload:
+                measurements.update(profile_tasks(call, count))
         finally:
             client.close()
-    for label, values in (("POST", writes), ("GET", reads)):
+    for label, values in measurements.items():
         p95 = sorted(values)[math.ceil(0.95 * len(values)) - 1]
         print(f"{host.__name__} signed {label} n={count} p50={statistics.median(values):.3f} ms p95={p95:.3f} ms", flush=True)
 
@@ -60,6 +83,7 @@ def measure(host, count):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--samples", type=int, default=100)
+    parser.add_argument("--tasks", action="store_true", help="also measure draining a queue with claims, heartbeats and completions")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
@@ -67,4 +91,4 @@ if __name__ == "__main__":
     subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "crates/identity/Cargo.toml"], check=True)
     # Native must use the release profile for a meaningful comparison.
     for host in (native, worker):
-        measure(host, args.samples)
+        measure(host, args.samples, args.tasks)

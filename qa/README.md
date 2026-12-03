@@ -30,3 +30,5 @@ On macOS 26.6 arm64, the phase 2 authenticated fixture over 100 pairs measured t
 | --- | --- | --- |
 | Native release | 0.776 / 0.909 ms | 0.449 / 0.518 ms |
 | Local workerd release | 2.328 / 2.763 ms | 2.061 / 2.857 ms |
+
+For the task loop, use `python3 qa/profile.py --samples 100 --tasks`. This seeds 101 tasks with distinct ordered paths, verifies the claim order, renews and completes each lease, and reports each operation separately. The first claim, renewal, and completion serve as warm-up.
