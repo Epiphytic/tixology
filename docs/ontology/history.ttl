@@ -5,7 +5,7 @@
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
     rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by the ontology and scoped-import design pull requests. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
-    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10 .
+    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation .
 
 tx:initial a tx:Commit ;
     rdfs:label "Initialize Rust library" ;
@@ -127,8 +127,19 @@ tx:pr10 a tx:PullRequest ;
     tx:state "merged" ;
     tx:mergedAt "2026-12-03T17:41:53Z"^^xsd:dateTime ;
     tx:follows tx:pr9 ;
-    tx:affects tx:specification, tx:runtime, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
+    tx:affects tx:specification, tx:imports, tx:runtime, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> .
+
+tx:scopedImportsImplementation a tx:Change ;
+    rdfs:label "Implement branch-scoped RDF and Beads imports" ;
+    rdfs:comment "Adds signed scoped imports and source graph exports on native SQLite and the Worker, CLI uploads, task projection and provenance, conflict clocks, shared conformance and an import profiling workload. Records the build and review preferences and reconciles both repository ontologies, including prior merge metadata." ;
+    tx:follows tx:pr10, tx:pr9 ;
+    tx:affects tx:specification, tx:imports, tx:importConflicts, tx:beadsImports, tx:rdfImports, tx:runtime, tx:migrations, tx:nodes, tx:edges, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/157af9cd21008111c8c68a7ed322f8f30f507428>,
+        <https://github.com/Epiphytic/tixology/commit/e4e5bb5330d5d2280a71dd2cd038daf2a1ef89fc>,
+        <https://github.com/Epiphytic/tixology/commit/795a97c122546fe7746c66dea5468bf9c2d24401>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py> .
 
 tx:sharedCore a tx:Decision ;
     rdfs:label "Share project rules across runtimes" ;
@@ -347,3 +358,26 @@ tx:scopedImportBoundaries a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#boundaries-and-lifecycle>,
         <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#acceptance>,
         <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md#protocol-and-matching-decisions> .
+
+
+tx:scopedImportStorage a tx:Decision ;
+    rdfs:label "Keep source bindings, projections and revisions inside project transactions" ;
+    rdfs:comment "Store RDF documents and Beads identity mappings by destination and source in the project's database. Keep effective revision clocks with the imported projection and distinguish independently native dependencies from import-created edges. Use the shared policy dispatcher and existing host transactions." ;
+    tx:recordedIn tx:scopedImportsImplementation ;
+    tx:affects tx:imports, tx:importConflicts, tx:beadsImports, tx:rdfImports, tx:migrations, tx:edges ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/157af9cd21008111c8c68a7ed322f8f30f507428/migrations/0006_imports.sql>,
+        <https://github.com/Epiphytic/tixology/blob/157af9cd21008111c8c68a7ed322f8f30f507428/crates/domain/src/imports.rs> .
+
+tx:implementationReviewWorkflow a tx:Decision ;
+    rdfs:label "Track and verify implementation phases before integration" ;
+    rdfs:comment "Track phases in Beads, give Sol Rust subagents separate worktrees and defined ownership, establish failing tests before implementation, verify affected host behavior and profile bounded workloads. Use Claude auto-mode review to check plans and implementation phases, then verify pertinent fixes before submitting the feature pull request. Integrate into main only with user authorization." ;
+    tx:recordedIn tx:scopedImportsImplementation ;
+    tx:affects tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a385a1cf775aef208ca792976d7a67115ce87baa/AGENTS.md#build-and-review-preferences> .
+
+tx:immutableImportedHistory a tx:Decision ;
+    rdfs:label "Append RDF history assertions through distinct source bindings" ;
+    rdfs:comment "Allow a history graph to be added or replayed, and reject policy-selected replacements of its assertions. A separate source binding can append new history facts." ;
+    tx:recordedIn tx:scopedImportsImplementation ;
+    tx:affects tx:rdfImports, tx:authority, tx:memory ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/5604ea692751ec0422b30bc9f90669fde536d271> .
