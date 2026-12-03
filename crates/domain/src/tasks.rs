@@ -633,7 +633,9 @@ mod tests {
             operator: "operator".into(),
         };
         db.steps.set(0);
-        let tasks = Operation { db, req: &req }.ready_queue("", 1).unwrap();
+        let tasks = Operation::new(db, &req, "", req.now.saturating_mul(1_000_000))
+            .ready_queue("", 1)
+            .unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0]["id"], "target");
         let steps = db.steps.get();

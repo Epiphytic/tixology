@@ -278,7 +278,7 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn require_mutation(&self, path: &str) -> Result<(), Failure> {
+    pub(super) fn require_mutation(&self, path: &str) -> Result<(), Failure> {
         let tree = tree(path);
         if self.permitted(tree, path, mutation_action(tree))? {
             return Ok(());

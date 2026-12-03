@@ -6,6 +6,7 @@ pub use authority::{is_nostr_principal, parse_root_recipient};
 mod export;
 mod forest;
 mod history;
+mod imports;
 mod search;
 mod tasks;
 mod watch;
@@ -29,12 +30,15 @@ pub const MIGRATION_V4: &str = concat!(
 );
 pub const MIGRATION_V5: &str = include_str!("../../../migrations/0005_watch.sql");
 
+pub const MIGRATION_V6: &str = include_str!("../../../migrations/0006_imports.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
     MIGRATION_V3,
     MIGRATION_V4,
     MIGRATION_V5,
+    MIGRATION_V6,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -113,10 +117,20 @@ impl Failure {
 /// Run one authenticated operation. Commit on success and roll back on error.
 /// SQLite transactions must serialize concurrent writers (or fail closed).
 pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
+    dispatch_project(db, req, "", req.now.saturating_mul(1_000_000))
+}
+
+/// Run an operation with the host's project ID and committed revision clock.
+pub fn dispatch_project(
+    db: &dyn Db,
+    req: &Request,
+    project: &str,
+    now_micros: i64,
+) -> Result<Reply, Failure> {
     if req.body.len() > MAX_BODY_BYTES {
         return Err(Failure::new(413, "request body too large"));
     }
-    let operation = Operation { db, req };
+    let operation = Operation::new(db, req, project, now_micros);
     if operation.key_revoked(&req.principal)? {
         return Err(Failure::forbidden());
     }
@@ -162,7 +176,7 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
         ("POST", ["search"]) => {
             return operation.search().map(|body| Reply { status: 200, body });
         }
-        ("POST", ["search", "rebuild"]) => false,
+        ("POST", ["imports"] | ["search", "rebuild"]) => false,
         ("POST", ["tasks", "handoff"]) => true,
         (
             "POST",
@@ -187,6 +201,7 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
         ["history"] => operation.append_history(),
         ["nodes", id] => operation.update_node(id),
         ["edges"] => operation.create_edge(),
+        ["imports"] => operation.import(),
         ["search", "rebuild"] => operation.rebuild_search(),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "claim-next"] => operation.claim_next(),
@@ -205,9 +220,20 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
 struct Operation<'a> {
     db: &'a dyn Db,
     req: &'a Request,
+    project: &'a str,
+    now_micros: i64,
 }
 
-impl Operation<'_> {
+impl<'a> Operation<'a> {
+    fn new(db: &'a dyn Db, req: &'a Request, project: &'a str, now_micros: i64) -> Self {
+        Self {
+            db,
+            req,
+            project,
+            now_micros,
+        }
+    }
+
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> {
         self.db.query(sql, args).map_err(|_| Failure::internal())
     }

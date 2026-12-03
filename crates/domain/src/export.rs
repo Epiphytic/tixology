@@ -17,6 +17,10 @@ const BATCH_SIZE: usize = 128;
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 enum Export {
+    Import {
+        destination: String,
+        source: String,
+    },
     Forest {
         history_limit: Option<u32>,
     },
@@ -267,7 +271,15 @@ fn partition_facts(
 impl Operation<'_> {
     pub(super) fn export(&self) -> Result<Value, Failure> {
         let input: Export = self.parse()?;
+        if let Export::Import {
+            destination,
+            source,
+        } = &input
+        {
+            return self.export_import(destination, source);
+        }
         let history_limit = match &input {
+            Export::Import { .. } => unreachable!("import graph handled before native export"),
             Export::Forest { history_limit } => *history_limit,
             Export::Subtree { id, history_limit } => {
                 validate_id(id)?;
@@ -300,6 +312,7 @@ impl Operation<'_> {
         }
         let scope = Scope::new(self.read_branches()?);
         match input {
+            Export::Import { .. } => unreachable!("import graph handled before native export"),
             Export::Forest { history_limit } => self.export_forest(&scope, history_limit),
             Export::Subtree { id, history_limit } => {
                 let root = self.load_node(&id)?;
