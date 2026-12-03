@@ -2,9 +2,9 @@ use std::cell::RefCell;
 
 use serde::{Deserialize, Serialize};
 use tixology_domain::{
-    DEPLOYMENT_MIGRATION, Db, DeploymentSnapshot, Failure, WatchFilter, applied_deployment_version,
-    authorize_watch, deployment_snapshot, deployment_version, dispatch_deployment,
-    is_nostr_principal, reconcile_deployment, require_legacy_authority,
+    DEPLOYMENT_MIGRATION, Db, DeploymentSnapshot, DeploymentVersion, Failure, WatchFilter,
+    applied_deployment_version, authorize_watch, deployment_snapshot_since, deployment_version,
+    dispatch_deployment, is_nostr_principal, reconcile_deployment, require_legacy_authority,
 };
 use wasm_bindgen::JsValue;
 use worker::*;
@@ -20,7 +20,7 @@ pub(super) const DEPLOYMENT_OBJECT: &str = "/v1/deployment";
 #[derive(Serialize, Deserialize)]
 struct SnapshotRequest {
     project: String,
-    version: Option<i64>,
+    version: Option<DeploymentVersion>,
 }
 
 pub(super) enum AuthoritySnapshot {
@@ -113,17 +113,21 @@ impl Project {
             let db = Sqlite(&sql);
             let reply = if let Some(request) = &snapshot_request {
                 let now = unix_seconds();
-                let result = if let Some(version) = request.version {
-                    deployment_version(&db, &root, now).and_then(|latest| {
-                        if version == latest {
-                            Ok(None)
-                        } else {
-                            deployment_snapshot(&db, &root, &request.project, now).map(Some)
-                        }
-                    })
-                } else {
-                    deployment_snapshot(&db, &root, &request.project, now).map(Some)
-                };
+                let result = (|| {
+                    if let Some(version) = &request.version
+                        && deployment_version(&db, &root, now)? == *version
+                    {
+                        return Ok(None);
+                    }
+                    deployment_snapshot_since(
+                        &db,
+                        &root,
+                        &request.project,
+                        now,
+                        request.version.clone(),
+                    )
+                    .map(Some)
+                })();
                 result.map(|snapshot| Response::from_json(&snapshot))
             } else if let Some(command) = &command {
                 dispatch_deployment(&db, command, &root)

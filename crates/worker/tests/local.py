@@ -20,19 +20,21 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 QA_ROOT = ROOT.parents[1] / "qa"
 sys.path.insert(0, str(ROOT.parent / "native" / "scripts"))
-from signing import OPERATOR, authorize, build_signer
+from signing import OPERATOR, SECRET, authorize, build_signer
 
 WRANGLER = ["npx", "--yes", "wrangler@4.170.0"]
 NODE = {"id": "worker-1", "path": "/spec/formats/", "title": "Café CSV"}
 
 
-def request(port, method, path, node=None, signer=None, *, fail_alarm=False):
+def request(port, method, path, node=None, signer=None, *, fail_alarm=False, secret=SECRET):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         body = json.dumps(node).encode() if node is not None else None
         headers = {"Content-Type": "application/json"}
         if signer:
-            headers["Authorization"] = authorize(signer, f"http://127.0.0.1:{port}", method, path, body)
+            headers["Authorization"] = authorize(
+                signer, f"http://127.0.0.1:{port}", method, path, body, secret
+            )
         if fail_alarm:
             headers["X-Tixology-Test-Fail-Alarm"] = "1"
         connection.request(method, path, body, headers)
@@ -42,8 +44,8 @@ def request(port, method, path, node=None, signer=None, *, fail_alarm=False):
         connection.close()
 
 
-def check(port, method, path, status, node=None, response_node=None, signer=None):
-    actual, body = request(port, method, path, node, signer)
+def check(port, method, path, status, node=None, response_node=None, signer=None, *, secret=SECRET):
+    actual, body = request(port, method, path, node, signer, secret=secret)
     assert actual == status, f"{method} {path}: expected {status}, got {actual}: {body!r}"
     if response_node is not None:
         value = json.loads(body)
@@ -134,6 +136,7 @@ def main():
                 check(port, "GET", "/projects/legacy/nodes/worker-1", 404, signer=signer)
                 check(port, "GET", "/v1/deployment", 200,
                       response_node={"cold_root": OPERATOR, "epoch": None})
+                check_cold_revocation_releases_lease(port, cold_state, signer)
             with running(test_config.name, cold_state, enabled=True) as port:
                 check(port, "POST", "/projects/legacy/bootstrap", 503,
                       {"recipient": OPERATOR}, signer=signer)
@@ -203,6 +206,33 @@ def main():
     print(f"workerd SQLite {versions.pop()}: authenticated HTTP persistence, project isolation, "
           "lease alarms, watch hibernation, rollback, foreign keys, FTS5 unicode61, "
           "STRICT, RETURNING, and JSON passed")
+
+
+def check_cold_revocation_releases_lease(port, state, signer):
+    secret = f"{2:064x}"
+    recipient = subprocess.check_output(
+        [signer, "pubkey"], env={**os.environ, "TIXOLOGY_SECRET_KEY": secret}
+    ).decode().strip()
+    check(port, "POST", "/v1/deployment/epochs", 201,
+          {"id": "epoch", "recipient": recipient}, signer=signer)
+    project = "/projects/cold"
+    check(port, "POST", f"{project}/bootstrap", 201, signer=signer, secret=secret)
+    check(port, "POST", f"{project}/nodes", 201,
+          {"id": "cold-task", "path": "/task/cold/", "title": "Cold task"},
+          signer=signer, secret=secret)
+    check(port, "POST", f"{project}/tasks/cold-task/claim", 200,
+          {"lease_seconds": 60}, signer=signer, secret=secret)
+    check(port, "POST", f"/v1/deployment/keys/{recipient}/revoke", 200, signer=signer)
+    check(port, "GET", f"{project}/nodes/cold-task", 403, signer=signer, secret=secret)
+    for database in Path(state).rglob("*.sqlite"):
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
+            if not db.execute("SELECT name FROM sqlite_schema WHERE name = 'task_leases'").fetchone():
+                continue
+            assert db.execute(
+                "SELECT count(*) FROM task_leases WHERE task_id = 'cold-task'"
+            ).fetchone() == (0,)
+            return
+    raise AssertionError("cold project database missing")
 
 
 def check_scoped_imports(port, signer):
@@ -343,7 +373,7 @@ def check_upgrade(config, state, database, signer):
         db.executescript("""
             DROP TABLE import_tasks;
             DROP TABLE deployment_projection;
-            ALTER TABLE grants DROP COLUMN deployment;
+            ALTER TABLE grants DROP COLUMN deployment_depth;
             DROP TABLE import_graphs;
             ALTER TABLE edges DROP COLUMN native;
             DROP TRIGGER task_watch_create;

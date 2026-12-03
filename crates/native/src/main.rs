@@ -231,7 +231,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         now,
         operator: server.operator,
     };
-    if request.method == "GET" && request.route.split('?').next() == Some("/watch") {
+    if !deployment && request.method == "GET" && request.route.split('?').next() == Some("/watch") {
         return watch::upgrade(parts, server.store, project_db, request, jwt_expires_at).await;
     }
     match tokio::task::spawn_blocking(move || {

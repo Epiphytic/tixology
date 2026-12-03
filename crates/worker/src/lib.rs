@@ -268,7 +268,14 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     }
     if deployment {
         let internal = Request::new_with_init("https://project.internal/authority", &init)?;
-        return deployment_fetch(&env, internal).await;
+        return match deployment_fetch(&env, internal).await {
+            Ok(response) if response.status_code() < 500 => Ok(response),
+            Ok(_) => error_response("deployment authority unavailable", 503),
+            Err(error) => {
+                console_error!("deployment authority request: {error}");
+                error_response("deployment authority unavailable", 503)
+            }
+        };
     }
     let internal = Request::new_with_init("https://project.internal/", &init)?;
     env.durable_object("PROJECTS")?
@@ -400,14 +407,23 @@ impl DurableObject for Project {
         if input.probe && input.method == "GET" && input.route == "/_watch-instance" {
             return Response::from_json(&self.watch_instance);
         }
+        let (snapshot, mut projection_events) = self.persist_authority(snapshot).await?;
         if input.method == "GET" && input.route.split('?').next() == Some("/watch") {
+            let snapshot = if projection_events.is_empty() {
+                snapshot
+            } else {
+                self.publish(&projection_events).await;
+                match self.current_deployment(&sql, &input.project).await {
+                    Ok(snapshot) => snapshot,
+                    Err(_) => return error_response("deployment authority unavailable", 503),
+                }
+            };
             return self.subscribe(input, &sql, &snapshot).await;
         }
         let project = input.project.clone();
         let jwt_expires_at = input.jwt_expires_at;
         let mut input = input.into_domain(now);
-        let project_write =
-            !input.is_read_only() || matches!(snapshot, AuthoritySnapshot::Updated(_));
+        let project_write = !input.is_read_only();
         let watch_deadline = if !project_write {
             None
         } else {
@@ -474,23 +490,36 @@ impl DurableObject for Project {
             })
             .await;
         let outcome = result.borrow_mut().take();
-        match (transaction, outcome) {
+        let response = match (transaction, outcome) {
             (Ok(()), Some(Ok((response, events)))) => {
-                self.publish(&events).await;
+                projection_events.extend(events);
                 Ok(response)
             }
-            (Err(_), Some(Err(failure))) => {
-                Ok(Response::from_json(&failure.body)?.with_status(failure.status))
-            }
+            (Err(_), Some(Err(failure))) => failure_response(failure),
             (Err(error), _) => Err(error),
             _ => Err(Error::from("Missing transaction result")),
-        }
+        };
+        self.publish(&projection_events).await;
+        response
     }
 
     async fn alarm(&self) -> Result<Response> {
         let _order = self.transaction_order.lock().await;
         let sql = self.storage.sql();
         self.initialize(&sql)?;
+        let snapshot = if cold_root(&self.env).is_ok_and(|root| root.is_some())
+            && let Some(project) = self.state.id().name()
+        {
+            match self.current_deployment(&sql, &project).await {
+                Ok(snapshot) => Some(snapshot),
+                Err(error) => {
+                    console_error!("read deployment authority in alarm: {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let now = unix_seconds();
         let watch_deadline = self
             .expiring_watches()
@@ -510,12 +539,27 @@ impl DurableObject for Project {
             .transaction(move |_| async move {
                 let db = Sqlite(&sql);
                 let now = unix_seconds();
-                let mut deadline = next_deadline(&db).map_err(database_error)?;
-                if deadline.is_some_and(|deadline| deadline <= now) {
+                let reconciled = if let Some(AuthoritySnapshot::Updated(snapshot)) = snapshot {
+                    AuthoritySnapshot::Updated(snapshot)
+                        .reconcile(&db, now)
+                        .map_err(database_error)?;
+                    true
+                } else {
+                    false
+                };
+                let lease_deadline = next_deadline(&db).map_err(database_error)?;
+                let expired = lease_deadline.is_some_and(|deadline| deadline <= now);
+                if expired {
                     reap_expired(&db, now).map_err(database_error)?;
-                    outcome.replace(drain_watch_events(&db).map_err(database_error)?);
-                    deadline = next_deadline(&db).map_err(database_error)?;
                 }
+                if reconciled || expired {
+                    outcome.replace(drain_watch_events(&db).map_err(database_error)?);
+                }
+                let deadline = if expired {
+                    next_deadline(&db).map_err(database_error)?
+                } else {
+                    lease_deadline
+                };
                 rearm(&storage, deadline, watch_deadline).await?;
                 Ok(())
             })
@@ -632,6 +676,34 @@ fn live_watches(sockets: Vec<WebSocket>) -> impl Iterator<Item = (WebSocket, Sub
 }
 
 impl Project {
+    async fn persist_authority(
+        &self,
+        snapshot: AuthoritySnapshot,
+    ) -> Result<(AuthoritySnapshot, Vec<WatchEvent>)> {
+        if !matches!(snapshot, AuthoritySnapshot::Updated(_)) {
+            return Ok((snapshot, Vec::new()));
+        }
+        // Authority changes and lease releases survive a rejected request.
+        let storage = Rc::clone(&self.storage);
+        let watch_deadline = self.next_watch_deadline();
+        let outcome = Rc::new(RefCell::new(Vec::new()));
+        let events = Rc::clone(&outcome);
+        self.storage
+            .transaction(move |_| async move {
+                let sql = storage.sql();
+                let db = Sqlite(&sql);
+                snapshot
+                    .reconcile(&db, unix_seconds())
+                    .map_err(database_error)?;
+                let deadline = next_deadline(&db).map_err(database_error)?;
+                events.replace(drain_watch_events(&db).map_err(database_error)?);
+                rearm(&storage, deadline, watch_deadline).await?;
+                Ok(())
+            })
+            .await?;
+        Ok((AuthoritySnapshot::Current, outcome.take()))
+    }
+
     async fn subscribe(
         &self,
         input: AuthenticatedRequest,
