@@ -14,12 +14,16 @@ use rusqlite::{
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
-    Db, Failure, MIGRATIONS, Reply, Request, WatchFilter, authorize_watch, dispatch_project,
-    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
+    DEPLOYMENT_MIGRATION, Db, DeploymentSnapshot, Failure, MIGRATIONS, Reply, Request, WatchFilter,
+    applied_deployment_version, authorize_deployment_bootstrap, authorize_watch,
+    deployment_snapshot, deployment_version, dispatch_deployment, dispatch_project,
+    drain_watch_events, next_deadline, parse_root_recipient, reap_expired, reconcile_deployment,
+    require_legacy_authority,
 };
 
 use crate::watch::{Subscription, WatchHub};
 
+const DEPLOYMENT_DB: &str = "deployment-authority.sqlite3";
 const WATCH_SCHEMA_VERSION: u32 = 5;
 type StoreResult<T> = Result<Result<T, Failure>, Box<dyn Error + Send + Sync>>;
 
@@ -31,10 +35,34 @@ pub struct Store {
     directory: PathBuf,
     lease_changes: Sender<PathBuf>,
     watches: WatchHub,
+    cold_root: Option<String>,
 }
 
 impl Store {
-    pub fn new(directory: PathBuf) -> std::io::Result<Self> {
+    #[cfg(test)]
+    fn new(directory: PathBuf) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        Self::with_authority(directory, None)
+    }
+
+    pub fn with_authority(
+        directory: PathBuf,
+        cold_root: Option<String>,
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        let authority_path = directory.join(DEPLOYMENT_DB);
+        if cold_root.is_some() {
+            let mut connection = open_project(
+                &authority_path,
+                OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE,
+            )?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            transaction.execute_batch(DEPLOYMENT_MIGRATION)?;
+            transaction.commit()?;
+        } else if authority_path.try_exists()? {
+            return Err(
+                "TIXOLOGY_COLD_ROOT is required for an existing deployment authority".into(),
+            );
+        }
         let mut deadlines = HashMap::new();
         for entry in directory.read_dir()? {
             let entry = entry?;
@@ -60,7 +88,83 @@ impl Store {
             directory,
             lease_changes,
             watches,
+            cold_root,
         })
+    }
+
+    pub fn deployment_request(&self, mut request: Request) -> StoreResult<Reply> {
+        let Some(cold_root) = self.cold_root.as_deref() else {
+            return Ok(Err(project_failure(404, "route not found")));
+        };
+        let mut connection = open_project(&self.directory.join(DEPLOYMENT_DB), OPEN_PROJECT)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        request.now = crate::unix_seconds();
+        if request.now > request.valid_until {
+            return Ok(Err(project_failure(401, "authentication event expired")));
+        }
+        let result = dispatch_deployment(&Sqlite(&transaction), &request, cold_root);
+        if result.is_ok() {
+            transaction.commit()?;
+        }
+        Ok(result)
+    }
+
+    fn deployment_snapshot(
+        &self,
+        project: &str,
+        applied_version: Option<i64>,
+    ) -> Result<Option<DeploymentSnapshot>, Failure> {
+        let path = self.directory.join(DEPLOYMENT_DB);
+        let Some(cold_root) = self.cold_root.as_deref() else {
+            return match path.try_exists() {
+                Ok(false) => Ok(None),
+                _ => Err(project_failure(503, "deployment authority unavailable")),
+            };
+        };
+        let snapshot = || -> StoreResult<Option<DeploymentSnapshot>> {
+            let mut connection = open_project(&path, OPEN_PROJECT)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let db = Sqlite(&transaction);
+            let now = crate::unix_seconds();
+            let result = match applied_version {
+                Some(applied) => deployment_version(&db, cold_root, now).and_then(|latest| {
+                    if latest == applied {
+                        Ok(None)
+                    } else {
+                        deployment_snapshot(&db, cold_root, project, now).map(Some)
+                    }
+                }),
+                None => deployment_snapshot(&db, cold_root, project, now).map(Some),
+            };
+            if result.is_ok() {
+                transaction.commit()?;
+            }
+            Ok(result)
+        };
+        snapshot().map_err(|error| {
+            eprintln!("read deployment authority: {error}");
+            project_failure(503, "deployment authority unavailable")
+        })?
+    }
+
+    fn reconcile_project(&self, db: &dyn Db, project: &str) -> Result<bool, Failure> {
+        let version = if self.cold_root.is_some() {
+            applied_deployment_version(db)?
+        } else {
+            None
+        };
+        match self.deployment_snapshot(project, version)? {
+            Some(snapshot) => {
+                reconcile_deployment(db, &snapshot, crate::unix_seconds())?;
+                Ok(true)
+            }
+            None if self.cold_root.is_some() => Ok(false),
+            None => {
+                require_legacy_authority(db)?;
+                Ok(false)
+            }
+        }
     }
 
     pub fn request(
@@ -72,50 +176,56 @@ impl Store {
         let path = self.path(project);
         let mut connection = if path.try_exists()? {
             open_project(&path, OPEN_PROJECT)?
-        } else if request.method == "POST"
-            && request.route.split('?').next() == Some("/bootstrap")
-            && request.principal == request.operator
-        {
-            if let Err(failure) = parse_root_recipient(&request.body) {
+        } else {
+            let bootstrap =
+                request.method == "POST" && request.route.split('?').next() == Some("/bootstrap");
+            if !bootstrap {
+                return Ok(Err(missing_project(&request.method)));
+            }
+            request.now = crate::unix_seconds();
+            if request.now > request.valid_until
+                || jwt_expires_at.is_some_and(|expires| request.now >= expires)
+            {
+                return Ok(Err(project_failure(401, "authentication event expired")));
+            }
+            let authorized = match self.deployment_snapshot(project, None) {
+                Ok(Some(snapshot)) => authorize_deployment_bootstrap(&snapshot, &request),
+                Err(failure) => Err(failure),
+                Ok(None) if request.principal == request.operator => {
+                    parse_root_recipient(&request.body).map(|_| ())
+                }
+                Ok(None) => Err(missing_project(&request.method)),
+            };
+            if let Err(failure) = authorized {
                 return Ok(Err(failure));
             }
             open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE)?
-        } else {
-            let (status, error) = match request.method.as_str() {
-                "POST" | "PUT" | "PATCH" => (403, "permission denied"),
-                _ => (404, "project not found"),
-            };
-            return Ok(Err(Failure {
-                status,
-                body: serde_json::json!({"error": error}),
-            }));
         };
         migrate(&mut connection)?;
 
         let read_only = request.is_read_only();
-        let behavior = if read_only {
+        let behavior = if read_only && self.cold_root.is_none() {
             TransactionBehavior::Deferred
         } else {
             TransactionBehavior::Immediate
         };
         let transaction = connection.transaction_with_behavior(behavior)?;
-        let now_micros = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_micros() as i64;
-        request.now = now_micros / 1_000_000;
-        let result = if request.now > request.valid_until
-            || jwt_expires_at.is_some_and(|expires| request.now >= expires)
-        {
-            Err(Failure {
-                status: 401,
-                body: serde_json::json!({"error": "authentication event expired"}),
-            })
-        } else {
-            dispatch_project(&Sqlite(&transaction), &request, project, now_micros)
-        };
-        if result.is_ok() {
-            if !read_only {
+        let db = Sqlite(&transaction);
+        let result = self.reconcile_project(&db, project).and_then(|reconciled| {
+            let now_micros = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_micros() as i64;
+            request.now = now_micros / 1_000_000;
+            if request.now > request.valid_until
+                || jwt_expires_at.is_some_and(|expires| request.now >= expires)
+            {
+                return Err(project_failure(401, "authentication event expired"));
+            }
+            dispatch_project(&db, &request, project, now_micros).map(|reply| (reply, reconciled))
+        });
+        if let Ok((reply, reconciled)) = result {
+            if !read_only || reconciled {
                 // The scheduler takes the same SQLite write lock before observing changes.
                 // A failed notification therefore aborts this transaction before commit.
                 self.lease_changes.send(path.clone())?;
@@ -125,10 +235,11 @@ impl Store {
             } else {
                 transaction.commit()?;
             }
+            Ok(Ok(reply))
         } else {
             transaction.rollback()?;
+            Ok(result.map(|(reply, _)| reply))
         }
-        Ok(result)
     }
 
     pub(crate) fn subscribe_watch(
@@ -149,10 +260,16 @@ impl Store {
         let mut connection = open_project(&path, OPEN_PROJECT)?;
         migrate(&mut connection)?;
         drop(connection);
-        let mut reader = WatchReader(open_project(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY.union(OpenFlags::SQLITE_OPEN_NOFOLLOW),
-        )?);
+        let flags = if self.cold_root.is_some() {
+            OPEN_PROJECT
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_ONLY.union(OpenFlags::SQLITE_OPEN_NOFOLLOW)
+        };
+        let mut reader = WatchReader {
+            connection: open_project(&path, flags)?,
+            store: self.clone(),
+            project: project.to_owned(),
+        };
         let now = crate::unix_seconds();
         if now > valid_until || jwt_expires_at.is_some_and(|expires| now >= expires) {
             return Ok(Err(Failure {
@@ -185,7 +302,25 @@ impl Store {
     }
 }
 
-pub(crate) struct WatchReader(Connection);
+fn project_failure(status: u16, error: &str) -> Failure {
+    Failure {
+        status,
+        body: serde_json::json!({"error": error}),
+    }
+}
+
+fn missing_project(method: &str) -> Failure {
+    match method {
+        "POST" | "PUT" | "PATCH" => project_failure(403, "permission denied"),
+        _ => project_failure(404, "project not found"),
+    }
+}
+
+pub(crate) struct WatchReader {
+    connection: Connection,
+    store: Store,
+    project: String,
+}
 
 impl WatchReader {
     pub(crate) fn authorize(
@@ -195,19 +330,24 @@ impl WatchReader {
     ) -> Result<(), Failure> {
         // Reuse the connection and prepared statements, with a fresh snapshot
         // for every authorization. The transaction ends before socket I/O.
-        let transaction = self.0.transaction().map_err(|error| {
-            eprintln!("begin watch delivery authorization: {error}");
-            Failure {
-                status: 500,
-                body: serde_json::json!({"error": "project database error"}),
-            }
-        })?;
-        authorize_watch(
-            &Sqlite(&transaction),
-            principal,
-            filter,
-            crate::unix_seconds(),
-        )
+        let behavior = if self.store.cold_root.is_some() {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        };
+        let transaction = self
+            .connection
+            .transaction_with_behavior(behavior)
+            .map_err(|error| {
+                eprintln!("begin watch delivery authorization: {error}");
+                Failure {
+                    status: 500,
+                    body: serde_json::json!({"error": "project database error"}),
+                }
+            })?;
+        let db = Sqlite(&transaction);
+        self.store.reconcile_project(&db, &self.project)?;
+        authorize_watch(&db, principal, filter, crate::unix_seconds())
     }
 }
 
@@ -424,6 +564,7 @@ mod scheduler_tests {
             directory: directory.path().canonicalize().unwrap(),
             lease_changes,
             watches: WatchHub::default(),
+            cold_root: None,
         };
         let key = "a".repeat(64);
         let req = Request {

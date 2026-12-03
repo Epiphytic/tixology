@@ -52,7 +52,7 @@ def check(port, method, path, status, node=None, response_node=None, signer=None
 
 
 @contextmanager
-def running(config, state, enabled, jwt_config=None):
+def running(config, state, enabled, jwt_config=None, cold_root=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -71,6 +71,8 @@ def running(config, state, enabled, jwt_config=None):
             ]
         if jwt_config is not None:
             command += ["--var", f"TIXOLOGY_JWT_CONFIG:{jwt_config}"]
+        if cold_root is not None:
+            command += ["--var", f"TIXOLOGY_COLD_ROOT:{cold_root}"]
         runtime = subprocess.Popen(
             command,
             cwd=ROOT,
@@ -125,6 +127,16 @@ def main():
     ):
         test_config.write(config)
         test_config.flush()
+        with tempfile.TemporaryDirectory(prefix="tixology-cold-workerd-") as cold_state:
+            with running(test_config.name, cold_state, enabled=True, cold_root=OPERATOR) as port:
+                check(port, "POST", "/projects/legacy/bootstrap", 403,
+                      {"recipient": OPERATOR}, signer=signer)
+                check(port, "GET", "/projects/legacy/nodes/worker-1", 404, signer=signer)
+                check(port, "GET", "/v1/deployment", 200,
+                      response_node={"cold_root": OPERATOR, "epoch": None})
+            with running(test_config.name, cold_state, enabled=True) as port:
+                check(port, "POST", "/projects/legacy/bootstrap", 503,
+                      {"recipient": OPERATOR}, signer=signer)
         with running(test_config.name, state, enabled=False) as port:
             check(port, "POST", "/projects/demo/bootstrap", 401, {"recipient": OPERATOR}, signer=signer)
         with running(test_config.name, state, enabled=True, jwt_config=jwt_config) as port:
@@ -330,6 +342,8 @@ def check_upgrade(config, state, database, signer):
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
             DROP TABLE import_tasks;
+            DROP TABLE deployment_projection;
+            ALTER TABLE grants DROP COLUMN deployment;
             DROP TABLE import_graphs;
             ALTER TABLE edges DROP COLUMN native;
             DROP TRIGGER task_watch_create;
@@ -378,7 +392,7 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (6,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (7,)
 
 
 def assert_task_reaped(databases):

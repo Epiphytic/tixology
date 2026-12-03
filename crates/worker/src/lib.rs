@@ -8,18 +8,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, WatchEvent, WatchFilter, authorize_watch,
-    dispatch_project, drain_watch_events, is_nostr_principal, is_read_only, next_deadline,
-    parse_root_recipient, reap_expired,
+    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, WatchEvent, WatchFilter,
+    authorize_deployment_bootstrap, dispatch_project, drain_watch_events, is_nostr_principal,
+    is_read_only, next_deadline, parse_root_recipient, reap_expired,
 };
 use tixology_identity::{JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
+mod deployment;
+use deployment::{AuthoritySnapshot, DEPLOYMENT_OBJECT, cold_root, deployment_fetch};
+
 #[cfg(feature = "storage-probe")]
 mod probe;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct AuthenticatedRequest {
     project: String,
     method: String,
@@ -36,6 +39,25 @@ struct AuthenticatedRequest {
     probe: bool,
     #[cfg(feature = "storage-probe")]
     fail_alarm: bool,
+}
+
+impl AuthenticatedRequest {
+    fn to_domain(&self, now: i64) -> tixology_domain::Request {
+        self.clone().into_domain(now)
+    }
+
+    fn into_domain(self, now: i64) -> tixology_domain::Request {
+        tixology_domain::Request {
+            method: self.method,
+            route: self.route,
+            body: self.body,
+            principal: self.principal,
+            event_id: self.event_id,
+            valid_until: self.valid_until,
+            now,
+            operator: self.operator,
+        }
+    }
 }
 
 thread_local! {
@@ -68,12 +90,22 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             .map(|value| value.to_string())
             .filter(|value| !value.is_empty())
     };
-    let (Some(origin), Some(operator), Some(header)) = (
-        config("TIXOLOGY_ORIGIN"),
-        config("TIXOLOGY_OPERATOR").filter(|operator| is_nostr_principal(operator)),
-        request.headers().get("authorization")?,
-    ) else {
+    let root = match cold_root(&env) {
+        Ok(root) => root,
+        Err(_) => return error_response("invalid deployment authority configuration", 503),
+    };
+    let Some(origin) = config("TIXOLOGY_ORIGIN") else {
         return error_response("unauthorized", 401);
+    };
+    let operator = if root.is_some() {
+        String::new()
+    } else {
+        let Some(operator) =
+            config("TIXOLOGY_OPERATOR").filter(|operator| is_nostr_principal(operator))
+        else {
+            return error_response("unauthorized", 401);
+        };
+        operator
     };
 
     let parsed_origin = Url::parse(&origin).ok();
@@ -114,35 +146,67 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         .strip_prefix("/projects/")
         .and_then(|rest| rest.split_once('/'));
     let (project, route) = selection.unwrap_or_default();
-    let relative_route = format!("/{route}");
-    let proof = request.headers().get("dpop")?;
-    let verified = JWT_CONFIG.with(|cached| {
-        let Ok(jwt) = cached.get_or_init(|| configured_jwt(&env)) else {
-            return Err(());
-        };
-        Ok(verify_http(
-            &header,
-            proof.as_deref(),
-            jwt.as_ref(),
-            project,
-            &format!("{origin}{target}"),
-            &method,
-            &body,
-            now,
-            is_read_only(&method, &relative_route),
-        ))
-    });
-    let verified = match verified {
-        Ok(Ok(verified)) => verified,
-        Ok(Err(_)) => return error_response("unauthorized", 401),
-        Err(_) => return error_response("invalid JWT configuration", 500),
-    };
-
-    if selection.is_none() {
-        return Response::error("Not found", 404);
+    let deployment = target == "/v1/deployment" || target.starts_with("/v1/deployment/");
+    if deployment && root.is_none() {
+        return error_response("route not found", 404);
     }
-    if validate_id(project).is_err() {
-        return Response::error("Invalid project ID", 400);
+    let relative_route = if deployment {
+        target["/v1/deployment".len()..].to_owned()
+    } else {
+        format!("/{route}")
+    };
+    let proof = request.headers().get("dpop")?;
+    let (principal, event_id, valid_until, jwt_expires_at) =
+        if method == "GET" && target == "/v1/deployment" && body.is_empty() {
+            (String::new(), String::new(), now + 60, None)
+        } else {
+            let Some(header) = request.headers().get("authorization")? else {
+                return error_response("unauthorized", 401);
+            };
+            let verify = |jwt: Option<&JwtConfig>| {
+                verify_http(
+                    &header,
+                    proof.as_deref(),
+                    jwt,
+                    project,
+                    &format!("{origin}{target}"),
+                    &method,
+                    &body,
+                    now,
+                    is_read_only(&method, &relative_route),
+                )
+            };
+            let verified = if deployment {
+                Ok(verify(None))
+            } else {
+                JWT_CONFIG.with(|cached| {
+                    cached
+                        .get_or_init(|| configured_jwt(&env))
+                        .as_ref()
+                        .map_err(|_| ())
+                        .map(|jwt| verify(jwt.as_ref()))
+                })
+            };
+            let verified = match verified {
+                Ok(Ok(verified)) => verified,
+                Ok(Err(_)) => return error_response("unauthorized", 401),
+                Err(_) => return error_response("invalid JWT configuration", 500),
+            };
+            (
+                verified.principal,
+                verified.event_id,
+                verified.valid_until,
+                verified.jwt_expires_at,
+            )
+        };
+
+    if !deployment {
+        if selection.is_none() {
+            return Response::error("Not found", 404);
+        }
+        if validate_id(project).is_err() {
+            return Response::error("Invalid project ID", 400);
+        }
     }
 
     // This envelope is sent only through the private PROJECTS binding.
@@ -152,7 +216,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             request.url()?.host_str(),
             Some("127.0.0.1" | "localhost" | "[::1]")
         )
-        && verified.principal == operator;
+        && principal == operator;
     let upgrade = method == "GET"
         && route.split('?').next() == Some("watch")
         && request
@@ -173,10 +237,10 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
                 .get("x-tixology-test-fail-alarm")?
                 .as_deref()
                 == Some("1"),
-        principal: verified.principal,
-        event_id: verified.event_id,
-        valid_until: verified.valid_until,
-        jwt_expires_at: verified.jwt_expires_at,
+        principal,
+        event_id,
+        valid_until,
+        jwt_expires_at,
         operator,
         upgrade,
     };
@@ -202,6 +266,10 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         init.with_method(Method::Post)
             .with_body(Some(JsValue::from_str(&payload)));
     }
+    if deployment {
+        let internal = Request::new_with_init("https://project.internal/authority", &init)?;
+        return deployment_fetch(&env, internal).await;
+    }
     let internal = Request::new_with_init("https://project.internal/", &init)?;
     env.durable_object("PROJECTS")?
         .id_from_name(project)?
@@ -218,6 +286,8 @@ const JWT_WATCH_TAG: &str = "jwt-expiry";
 
 #[derive(Serialize, Deserialize)]
 struct Subscription {
+    #[serde(default)]
+    project: String,
     principal: String,
     filter: WatchFilter,
     #[serde(default)]
@@ -226,6 +296,7 @@ struct Subscription {
 
 #[durable_object]
 pub struct Project {
+    env: Env,
     state: State,
     storage: Rc<Storage>,
     initialized: Cell<bool>,
@@ -237,8 +308,9 @@ pub struct Project {
 }
 
 impl DurableObject for Project {
-    fn new(state: State, _env: Env) -> Self {
+    fn new(state: State, env: Env) -> Self {
         Self {
+            env,
             storage: Rc::new(state.storage()),
             state,
             initialized: Cell::new(false),
@@ -249,6 +321,13 @@ impl DurableObject for Project {
     }
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
+        if request.path() != "/" {
+            let namespace = self.env.durable_object("PROJECTS")?;
+            if self.state.id() != namespace.id_from_name(DEPLOYMENT_OBJECT)? {
+                return error_response("route not found", 404);
+            }
+            return self.handle_authority(request).await;
+        }
         let input: AuthenticatedRequest = if request.method() == Method::Get {
             let payload = request
                 .headers()
@@ -264,6 +343,13 @@ impl DurableObject for Project {
             return error_response("authentication event expired", 401);
         }
         let sql = self.storage.sql();
+        let snapshot = match self.current_deployment(&sql, &input.project).await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                console_error!("read deployment authority: {error}");
+                return error_response("deployment authority unavailable", 503);
+            }
+        };
         if !self.initialized.get()
             && sql
                 .exec(
@@ -273,18 +359,35 @@ impl DurableObject for Project {
                 .count()
                 == 0
         {
-            let bootstrap = input.method == "POST"
-                && input.route.split('?').next() == Some("/bootstrap")
-                && input.principal == input.operator;
-            if !bootstrap {
+            let bootstrap =
+                input.method == "POST" && input.route.split('?').next() == Some("/bootstrap");
+            if !bootstrap
+                || (matches!(snapshot, AuthoritySnapshot::Legacy)
+                    && input.principal != input.operator)
+            {
                 return match input.method.as_str() {
                     "POST" | "PUT" | "PATCH" => error_response("permission denied", 403),
                     _ => error_response("project not found", 404),
                 };
             }
-            if let Err(failure) = parse_root_recipient(&input.body) {
-                return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
+            let authorized = match &snapshot {
+                AuthoritySnapshot::Updated(snapshot) => {
+                    // Evaluate the current snapshot before allocating durable project tables.
+                    let request = input.to_domain(unix_seconds());
+                    authorize_deployment_bootstrap(snapshot, &request)
+                }
+                AuthoritySnapshot::Legacy => parse_root_recipient(&input.body).map(|_| ()),
+                AuthoritySnapshot::Current => {
+                    return error_response("project authority unavailable", 503);
+                }
+            };
+            if let Err(failure) = authorized {
+                return failure_response(failure);
             }
+        }
+        let now = unix_seconds();
+        if now > input.valid_until || input.jwt_expires_at.is_some_and(|expiry| now >= expiry) {
+            return error_response("authentication event expired", 401);
         }
         self.initialize(&sql)?;
         #[cfg(feature = "storage-probe")]
@@ -298,21 +401,14 @@ impl DurableObject for Project {
             return Response::from_json(&self.watch_instance);
         }
         if input.method == "GET" && input.route.split('?').next() == Some("/watch") {
-            return self.subscribe(input, &sql, now).await;
+            return self.subscribe(input, &sql, &snapshot).await;
         }
-        let project = input.project;
+        let project = input.project.clone();
         let jwt_expires_at = input.jwt_expires_at;
-        let mut input = tixology_domain::Request {
-            method: input.method,
-            route: input.route,
-            body: input.body,
-            principal: input.principal,
-            event_id: input.event_id,
-            valid_until: input.valid_until,
-            now,
-            operator: input.operator,
-        };
-        let watch_deadline = if input.is_read_only() {
+        let mut input = input.into_domain(now);
+        let project_write =
+            !input.is_read_only() || matches!(snapshot, AuthoritySnapshot::Updated(_));
+        let watch_deadline = if !project_write {
             None
         } else {
             self.next_watch_deadline()
@@ -335,7 +431,10 @@ impl DurableObject for Project {
                     return Ok(());
                 }
                 let db = Sqlite(&sql);
-                let reply = match dispatch_project(&db, &input, &project, now_millis * 1_000) {
+                let reply = match snapshot
+                    .reconcile(&db, input.now)
+                    .and_then(|()| dispatch_project(&db, &input, &project, now_millis * 1_000))
+                {
                     Ok(reply) => reply,
                     Err(failure) => {
                         outcome.replace(Some(Err(failure)));
@@ -360,7 +459,7 @@ impl DurableObject for Project {
                 } else {
                     Response::from_json(&reply.body)?.with_status(reply.status)
                 };
-                let events = if input.is_read_only() {
+                let events = if !project_write {
                     Vec::new()
                 } else {
                     let events = drain_watch_events(&db).map_err(database_error)?;
@@ -377,7 +476,7 @@ impl DurableObject for Project {
         let outcome = result.borrow_mut().take();
         match (transaction, outcome) {
             (Ok(()), Some(Ok((response, events)))) => {
-                self.publish(&events);
+                self.publish(&events).await;
                 Ok(response)
             }
             (Err(_), Some(Err(failure))) => {
@@ -421,7 +520,8 @@ impl DurableObject for Project {
                 Ok(())
             })
             .await?;
-        self.publish(&events.borrow());
+        let events = events.take();
+        self.publish(&events).await;
         Response::ok("")
     }
 
@@ -457,6 +557,10 @@ impl DurableObject for Project {
         let _ = ws.close(Some(1011), None::<&str>);
         self.rearm_after_watch_close(&ws).await
     }
+}
+
+fn failure_response(failure: Failure) -> Result<Response> {
+    Ok(Response::from_json(&failure.body)?.with_status(failure.status))
 }
 
 fn database_error(failure: Failure) -> Error {
@@ -532,13 +636,13 @@ impl Project {
         &self,
         input: AuthenticatedRequest,
         sql: &SqlStorage,
-        now: i64,
+        snapshot: &AuthoritySnapshot,
     ) -> Result<Response> {
         if !input.upgrade {
             return error_response("WebSocket upgrade required", 426);
         }
         let filter = match WatchFilter::parse(&input.route).and_then(|filter| {
-            authorize_watch(&Sqlite(sql), &input.principal, &filter, now)?;
+            self.authorized_watch(sql, snapshot, &input.principal, &filter)?;
             Ok(filter)
         }) {
             Ok(filter) => filter,
@@ -555,11 +659,15 @@ impl Project {
             if after_rearm >= expiry || after_rearm > input.valid_until {
                 return error_response("authentication event expired", 401);
             }
-            if after_rearm != now
-                && let Err(failure) =
-                    authorize_watch(&Sqlite(sql), &input.principal, &filter, after_rearm)
-            {
-                return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
+            let snapshot = match self.current_deployment(sql, &input.project).await {
+                Ok(snapshot) => snapshot,
+                Err(_) => return error_response("deployment authority unavailable", 503),
+            };
+            if let Err(failure) = self.authorized_watch(sql, &snapshot, &input.principal, &filter) {
+                return failure_response(failure);
+            }
+            if unix_seconds() >= expiry || unix_seconds() > input.valid_until {
+                return error_response("authentication event expired", 401);
             }
         }
         let pair = WebSocketPair::new()?;
@@ -570,6 +678,7 @@ impl Project {
             self.state.accept_web_socket(&pair.server);
         }
         pair.server.serialize_attachment(Subscription {
+            project: input.project,
             principal: input.principal,
             filter,
             jwt_expires_at: input.jwt_expires_at,
@@ -600,25 +709,41 @@ impl Project {
         rearm(&self.storage, lease_deadline, self.next_watch_deadline()).await
     }
 
-    fn publish(&self, events: &[WatchEvent]) {
+    async fn publish(&self, events: &[WatchEvent]) {
         if events.is_empty() {
             return;
         }
+        let mut watches = live_watches(self.state.get_websockets())
+            .filter(|(_, watch)| events.iter().any(|event| watch.filter.matches(event)))
+            .peekable();
+        let Some((_, watch)) = watches.peek() else {
+            return;
+        };
+        let project = self
+            .state
+            .id()
+            .name()
+            .unwrap_or_else(|| watch.project.clone());
         let sql = self.storage.sql();
-        let db = Sqlite(&sql);
-        for (socket, subscription) in live_watches(self.state.get_websockets()) {
-            let mut matches = events
-                .iter()
-                .filter(|event| subscription.filter.matches(event))
-                .peekable();
-            if matches.peek().is_none() {
-                continue;
+        let snapshot = match self.current_deployment(&sql, &project).await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                console_error!("refresh watch deployment authority: {error}");
+                for (socket, _) in watches {
+                    let _ = socket.close(Some(4011), Some("watch unavailable"));
+                }
+                return;
             }
-            if let Err(error) = authorize_watch(
-                &db,
+        };
+        for (socket, subscription) in watches {
+            let matches = events
+                .iter()
+                .filter(|event| subscription.filter.matches(event));
+            if let Err(error) = self.authorized_watch(
+                &sql,
+                &snapshot,
                 &subscription.principal,
                 &subscription.filter,
-                unix_seconds(),
             ) {
                 let (code, reason) = if error.status == 403 {
                     (4003, "access ended")

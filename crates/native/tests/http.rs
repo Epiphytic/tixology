@@ -19,10 +19,14 @@ struct Server {
 
 impl Server {
     fn start(dir: &Path) -> Self {
-        Self::start_with_jwt(dir, None)
+        Self::start_configured(dir, None, None)
     }
 
     fn start_with_jwt(dir: &Path, jwt: Option<Value>) -> Self {
+        Self::start_configured(dir, jwt, None)
+    }
+
+    fn start_configured(dir: &Path, jwt: Option<Value>, cold_root: Option<&str>) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tixology-native"));
         command
             .arg("--db-dir")
@@ -31,9 +35,13 @@ impl Server {
             .env("TIXOLOGY_OPERATOR", OPERATOR)
             .env_remove("TIXOLOGY_ORIGIN")
             .env_remove("TIXOLOGY_JWT_CONFIG")
+            .env_remove("TIXOLOGY_COLD_ROOT")
             .stdout(Stdio::piped());
         if let Some(jwt) = jwt {
             command.env("TIXOLOGY_JWT_CONFIG", jwt.to_string());
+        }
+        if let Some(cold_root) = cold_root {
+            command.env("TIXOLOGY_COLD_ROOT", cold_root);
         }
         let mut child = command.spawn().unwrap();
         let mut address = String::new();
@@ -123,6 +131,22 @@ fn database_files(dir: &Path) -> Vec<PathBuf> {
                 .is_some_and(|extension| extension == "sqlite3")
         })
         .collect()
+}
+
+#[test]
+fn cold_mode_rejects_legacy_bootstrap_without_allocating_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start_configured(dir.path(), None, Some(OPERATOR));
+    let (status, body) = server.request(
+        "POST",
+        "/projects/legacy/bootstrap",
+        &json!({"recipient": OPERATOR}).to_string(),
+    );
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        database_files(dir.path()),
+        [dir.path().join("deployment-authority.sqlite3")]
+    );
 }
 
 #[test]

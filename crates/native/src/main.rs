@@ -25,7 +25,7 @@ const USAGE: &str = "Usage: tixology-native [--port PORT] [--db-dir DIRECTORY]\n
     Default: 127.0.0.1:8787, database directory ./tixology-data";
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut port = 8787;
     let mut directory = PathBuf::from("tixology-data");
     let mut args = std::env::args_os().skip(1);
@@ -64,11 +64,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if origin != format!("{scheme}://{authority}") || authority.as_str().contains('@') {
         return Err("TIXOLOGY_ORIGIN must contain only scheme and authority".into());
     }
-    let operator = match std::env::var("TIXOLOGY_OPERATOR") {
-        Ok(operator) if is_nostr_principal(&operator) => operator,
-        Ok(_) => return Err("TIXOLOGY_OPERATOR must be a lowercase hex Nostr public key".into()),
-        Err(std::env::VarError::NotPresent) => String::new(),
+    let cold_root = match std::env::var("TIXOLOGY_COLD_ROOT") {
+        Ok(root) if is_nostr_principal(&root) => Some(root),
+        Ok(_) => return Err("TIXOLOGY_COLD_ROOT must be a lowercase hex Nostr public key".into()),
+        Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
+    };
+    let operator = if cold_root.is_some() {
+        String::new()
+    } else {
+        match std::env::var("TIXOLOGY_OPERATOR") {
+            Ok(operator) if is_nostr_principal(&operator) => operator,
+            Ok(_) => {
+                return Err("TIXOLOGY_OPERATOR must be a lowercase hex Nostr public key".into());
+            }
+            Err(std::env::VarError::NotPresent) => String::new(),
+            Err(error) => return Err(error.into()),
+        }
     };
     let jwt = match std::env::var("TIXOLOGY_JWT_CONFIG") {
         Ok(config) => Some(Arc::new(JwtConfig::from_json(&config)?)),
@@ -76,7 +88,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(error) => return Err(error.into()),
     };
     let app = Router::new().fallback(handle).with_state(Server {
-        store: Store::new(directory)?,
+        store: Store::with_authority(directory, cold_root.clone())?,
+        cold_mode: cold_root.is_some(),
         origin,
         operator,
         jwt,
@@ -90,6 +103,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 #[derive(Clone)]
 struct Server {
     store: Store,
+    cold_mode: bool,
     origin: String,
     operator: String,
     jwt: Option<Arc<JwtConfig>>,
@@ -107,14 +121,11 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     {
         return unauthorized.into_response();
     }
-    let Some(header) = parts
+    let header = parts
         .headers
         .get("authorization")
-        .and_then(|header| header.to_str().ok())
-    else {
-        return unauthorized.into_response();
-    };
-    if server.operator.is_empty() {
+        .and_then(|header| header.to_str().ok());
+    if !server.cold_mode && server.operator.is_empty() {
         return unauthorized.into_response();
     }
 
@@ -148,7 +159,16 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         .strip_prefix("/projects/")
         .and_then(|rest| rest.split_once('/'));
     let (project, route) = selection.unwrap_or_default();
-    let relative_route = format!("/{route}");
+    let deployment =
+        target.as_str() == "/v1/deployment" || target.as_str().starts_with("/v1/deployment/");
+    if deployment && !server.cold_mode {
+        return error(StatusCode::NOT_FOUND, "route not found");
+    }
+    let relative_route = if deployment {
+        target.as_str()["/v1/deployment".len()..].to_owned()
+    } else {
+        format!("/{route}")
+    };
     let proof = match parts
         .headers
         .get("dpop")
@@ -159,36 +179,55 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         Err(_) => return unauthorized.into_response(),
     };
     let method = parts.method.as_str();
-    let Ok(verified) = tixology_identity::verify_http(
-        header,
-        proof,
-        server.jwt.as_deref(),
-        project,
-        &url,
-        method,
-        &body,
-        now,
-        is_read_only(method, &relative_route),
-    ) else {
-        return unauthorized.into_response();
-    };
+    let (principal, event_id, valid_until, jwt_expires_at) =
+        if method == "GET" && target.as_str() == "/v1/deployment" && body.is_empty() {
+            (String::new(), String::new(), i64::MAX, None)
+        } else {
+            let Some(header) = header else {
+                return unauthorized.into_response();
+            };
+            let Ok(verified) = tixology_identity::verify_http(
+                header,
+                proof,
+                if deployment {
+                    None
+                } else {
+                    server.jwt.as_deref()
+                },
+                project,
+                &url,
+                method,
+                &body,
+                now,
+                is_read_only(method, &relative_route),
+            ) else {
+                return unauthorized.into_response();
+            };
+            (
+                verified.principal,
+                verified.event_id,
+                verified.valid_until,
+                verified.jwt_expires_at,
+            )
+        };
 
-    if selection.is_none() {
-        return error(StatusCode::NOT_FOUND, "route not found");
-    }
-    if validate_id(project).is_err() {
-        return error(StatusCode::BAD_REQUEST, "invalid project id");
+    if !deployment {
+        if selection.is_none() {
+            return error(StatusCode::NOT_FOUND, "route not found");
+        }
+        if validate_id(project).is_err() {
+            return error(StatusCode::BAD_REQUEST, "invalid project id");
+        }
     }
 
-    let jwt_expires_at = verified.jwt_expires_at;
     let project_db = project.to_owned();
     let request = tixology_domain::Request {
         method: parts.method.as_str().to_owned(),
         route: relative_route,
         body: body.to_vec(),
-        principal: verified.principal,
-        event_id: verified.event_id,
-        valid_until: verified.valid_until,
+        principal,
+        event_id,
+        valid_until,
         now,
         operator: server.operator,
     };
@@ -196,7 +235,11 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         return watch::upgrade(parts, server.store, project_db, request, jwt_expires_at).await;
     }
     match tokio::task::spawn_blocking(move || {
-        server.store.request(&project_db, request, jwt_expires_at)
+        if deployment {
+            server.store.deployment_request(request)
+        } else {
+            server.store.request(&project_db, request, jwt_expires_at)
+        }
     })
     .await
     {
