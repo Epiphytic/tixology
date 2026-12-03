@@ -508,10 +508,11 @@ tx:configuredCloudflareSiteSetup a tx:Decision ;
 
 tx:pagedDeploymentRevocations a tx:Decision ;
     rdfs:label "Bound deployment revocation catch-up per request" ;
-    rdfs:comment "Transfer at most 512 outstanding revocations per signed project request and persist the project cursor. Verify the ledger history referenced by both the last completed projection and the pending cursor. Pending projects deny normal operations, and watches close instead of delivering an event under incomplete authority." ;
+    rdfs:comment "Transfer at most 512 outstanding revocations per signed project request and persist the project cursor. Verify the ledger history referenced by both the last completed projection and the pending cursor. Existing projections receive refreshed grants only at finalization. Stage recipients who have project grants so finalization can release affected leases without scanning the full revocation history. Test ledger advances and mismatched pages in the domain and verify three-page catch-up across workerd restarts, including rejection of a divergent revision. Pending projects deny normal operations, and watches close instead of delivering an event under incomplete authority." ;
     tx:recordedIn tx:deploymentEpochAuthority ;
-    tx:affects tx:migrations, tx:deploymentRecovery, tx:watchRecovery ;
+    tx:affects tx:migrations, tx:deploymentRecovery, tx:leaseRecovery, tx:watchRecovery, tx:verification ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/b51067e0a25d74d3266dd7c81b84bb5771875be9>,
+        <https://github.com/Epiphytic/tixology/commit/bc3a78cfefc46b49b465986112bc8a3a75e56919>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0008_deployment_sync.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
