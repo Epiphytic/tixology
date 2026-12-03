@@ -51,9 +51,27 @@ case "$*" in
     "attestation verify "*)
         artifact=$3
         shift 3
-        [[ "$*" == "--hostname github.com --repo $repo --cert-identity https://github.com/$repo/.github/workflows/release.yml@refs/heads/main --source-ref refs/heads/main --source-digest $commit --deny-self-hosted-runners" ]] || exit 1
         [[ "$TEST_FAILURE" != missing_attestation ]] || exit 1
         [[ $(cat "$artifact") == $'#!/bin/sh\necho verified' ]] || exit 1
+        identity="--hostname github.com --repo $repo --cert-identity https://github.com/$repo/.github/workflows/release.yml@refs/heads/main"
+        source="--source-ref refs/heads/main --source-digest $commit"
+        [[ "$#" == 16 && "${*:1:15}" == "$identity --cert-oidc-issuer https://token.actions.githubusercontent.com $source --format json --jq" ]] || exit 1
+        if [[ "$TEST_FAILURE" == verification_error ]]; then
+            printf 'true\n'
+            exit 1
+        fi
+        case "$TEST_FAILURE" in
+            hosted_runner) certificate='{"runnerEnvironment":"github-hosted"}' ;;
+            missing_runner) certificate='{}' ;;
+            malformed_runner) certificate='{"runnerEnvironment":["self-hosted"]}' ;;
+            *) certificate='{"runnerEnvironment":"self-hosted"}' ;;
+        esac
+        if [[ "$TEST_FAILURE" == empty_attestations ]]; then
+            printf '[]\n'
+        else
+            # The predicate is workflow-controlled and must not satisfy the runner policy.
+            printf '[{"verificationResult":{"signature":{"certificate":%s},"statement":{"predicate":{"runnerEnvironment":"self-hosted"}}}}]\n' "$certificate"
+        fi | jq "${!#}"
         ;;
     *)
         printf 'Unexpected GitHub CLI invocation: %s\n' "$*" >&2
@@ -93,7 +111,8 @@ mkdir -p "$TIX_INSTALL_DIR"
 printf '#!/bin/sh\necho old\n' > "$TIX_INSTALL_DIR/tix"
 chmod +x "$TIX_INSTALL_DIR/tix"
 ln -s tix "$TIX_INSTALL_DIR/tixology"
-for TEST_FAILURE in auth bad_tag missing_asset tampered wrong_commit missing_attestation; do
+for TEST_FAILURE in auth bad_tag missing_asset tampered wrong_commit missing_attestation verification_error \
+    hosted_runner missing_runner malformed_runner empty_attestations; do
     if install_script; then
         fail "Installation unexpectedly succeeded for $TEST_FAILURE"
     fi

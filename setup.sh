@@ -70,14 +70,20 @@ main() {
 
     gh release download "$tag" --repo "$host/$repo" --pattern "$asset" --output "$stage/$asset" ||
         fail "Cannot download $asset from $tag. Check that the release includes the asset and your credentials can read it."
-    gh attestation verify "$stage/$asset" \
+    # Require the runner environment from a verified signing certificate.
+    local self_hosted
+    self_hosted=$(gh attestation verify "$stage/$asset" \
         --hostname "$host" \
         --repo "$repo" \
         --cert-identity "https://$host/$repo/.github/workflows/release.yml@$source_ref" \
+        --cert-oidc-issuer https://token.actions.githubusercontent.com \
         --source-ref "$source_ref" \
         --source-digest "$object_sha" \
-        --deny-self-hosted-runners ||
+        --format json \
+        --jq 'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == "self-hosted")') ||
         fail "Attestation verification failed for $asset at $tag ($object_sha). Check your GitHub access and upgrade gh if it does not recognize a verification flag."
+    [[ "$self_hosted" == true ]] ||
+        fail "No verified attestation for $asset at $tag ($object_sha) came from a self-hosted runner."
 
     chmod 0755 "$stage/$asset" || fail "Cannot make the verified binary executable."
     ln -s tix "$stage/tixology" || fail "Cannot prepare the tixology alias."

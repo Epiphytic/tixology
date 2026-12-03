@@ -1,0 +1,66 @@
+"""Validate release runner routing, build baselines, and checkout trust."""
+
+from pathlib import Path
+import unittest
+
+import yaml
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
+BEL = ["self-hosted", "Linux", "X64", "bel-ci"]
+LINUX_ARM = ["self-hosted", "Linux", "ARM64", "laptop-ci"]
+MAC = ["self-hosted", "macOS", "ARM64", "laptop-ci"]
+
+
+def workflow(name):
+    return yaml.load((WORKFLOWS / name).read_text(), Loader=yaml.BaseLoader)
+
+
+class ReleaseWorkflows(unittest.TestCase):
+    def test_release_checks_run_trusted_same_repository_heads_on_bel(self):
+        checks = workflow("release-checks.yml")
+        self.assertEqual(set(checks["on"]), {"pull_request_target"})
+        self.assertEqual(checks["on"]["pull_request_target"]["branches"], ["main"])
+        job = checks["jobs"]["install"]
+        self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
+        self.assertEqual(
+            job["if"],
+            "github.event.pull_request.head.repo.full_name == github.repository"
+            """ && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), """
+            "github.event.pull_request.author_association)",
+        )
+        self.assertEqual(checks["permissions"], {"contents": "read"})
+        checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.head.sha }}")
+        self.assertEqual(checkout["with"]["persist-credentials"], "false")
+
+    def test_release_selector_allows_its_checked_out_workspace_in_the_container(self):
+        select = workflow("release.yml")["jobs"]["select"]
+        version = next(step for step in select["steps"] if step.get("id") == "version")
+        self.assertEqual(version["env"]["GIT_CONFIG_COUNT"], "1")
+        self.assertEqual(version["env"]["GIT_CONFIG_KEY_0"], "safe.directory")
+        self.assertIn('GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"', version["run"])
+
+    def test_release_builds_for_four_targets_on_the_organization_runners(self):
+        release = workflow("release.yml")
+        self.assertEqual(release["on"], {"push": {"branches": ["main"]}})
+        jobs = release["jobs"]
+        for name in ("select", "publish"):
+            with self.subTest(job=name):
+                self.assertEqual(jobs[name]["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
+        build = jobs["build"]
+        self.assertEqual(build["runs-on"], {
+            "group": "epiphytic-ci", "labels": "${{ matrix.labels }}",
+        })
+        self.assertEqual({
+            row["target"]: (row["labels"], row.get("image"))
+            for row in build["strategy"]["matrix"]["include"]
+        }, {
+            "x86_64-unknown-linux-gnu": (BEL, "ubuntu:22.04"),
+            "aarch64-unknown-linux-gnu": (LINUX_ARM, "ubuntu:22.04"),
+            "x86_64-apple-darwin": (MAC, None),
+            "aarch64-apple-darwin": (MAC, None),
+        })
+        for job in jobs.values():
+            checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+            self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
+            self.assertEqual(checkout["with"]["persist-credentials"], "false")

@@ -13,7 +13,14 @@ concurrency:
 
 jobs:
   select:
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: epiphytic-ci
+      labels: [self-hosted, Linux, X64, bel-ci]
+    container: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
@@ -21,18 +28,26 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       pull: ${{ steps.version.outputs.pull }}
     steps:
+      - name: Install release tooling dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl git jq python3-yaml
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Install GitHub CLI
+        run: bash .github/scripts/runner-gh.sh
       - name: Test release version selection
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
       - name: Select release version
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/release.py
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: safe.directory
+        run: GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" python3 .github/scripts/release.py
 
   build:
     needs: select
@@ -42,19 +57,32 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-22.04
+            image: ubuntu:22.04
+            labels: [self-hosted, Linux, X64, bel-ci]
           - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-22.04-arm
+            image: ubuntu:22.04
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
           - target: x86_64-apple-darwin
-            runner: macos-15-intel
+            labels: [self-hosted, macOS, ARM64, laptop-ci]
           - target: aarch64-apple-darwin
-            runner: macos-15
-    runs-on: ${{ matrix.runner }}
+            labels: [self-hosted, macOS, ARM64, laptop-ci]
+    runs-on:
+      group: epiphytic-ci
+      labels: ${{ matrix.labels }}
+    # The native Linux container keeps the previous glibc 2.35 baseline.
+    container: ${{ matrix.image || '' }}
+    timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
       attestations: write
     steps:
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -66,12 +94,24 @@ jobs:
         shell: bash
         run: |
           export TIX_RELEASE_VERSION="${TAG#v}"
-          rustup update stable --no-self-update
-          cargo +stable build --locked --release --manifest-path crates/cli/Cargo.toml \
+          source .github/scripts/runner-rust.sh
+          rustup target add "$TARGET"
+          cargo build --locked --release --manifest-path crates/cli/Cargo.toml \
             --bin tix --target "$TARGET" --target-dir target
           mkdir dist
           asset="dist/tix-$TARGET"
           cp "target/$TARGET/release/tix" "$asset"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            mac_arch=${TARGET%%-*}
+            if [[ "$mac_arch" == aarch64 ]]; then
+              mac_arch=arm64
+            fi
+            xcrun lipo -verify_arch "$mac_arch" "$asset"
+            if [[ "$TARGET" == x86_64-apple-darwin ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+              echo "Rosetta is unavailable; verified the Intel Mach-O architecture."
+              exit 0
+            fi
+          fi
           test "$("$asset" --version)" = "tix $TIX_RELEASE_VERSION"
       - name: Attest release binary
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -88,14 +128,27 @@ jobs:
 
   publish:
     needs: [select, build]
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: epiphytic-ci
+      labels: [self-hosted, Linux, X64, bel-ci]
+    container: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
+      - name: Install publication tooling dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl git jq
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Install GitHub CLI
+        run: bash .github/scripts/runner-gh.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: tix-*

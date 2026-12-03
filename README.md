@@ -6,16 +6,13 @@ The [CLI reference](crates/cli/README.md) explains how to store named Nostr iden
 
 ## Install and initialize the CLI
 
-Once the first signed release is published, use GitHub CLI authenticated to an account that can read this repository to download the installer from `main` and run it after the download succeeds. The installer selects the release binary for your operating system and architecture, checks its GitHub build attestation, and installs `tix` and the compatible `tixology` name in `~/.local/bin`.
+Download the installer from `main`. It selects the release binary for your operating system and architecture and verifies that Epiphytic’s self-hosted release workflow signed it at the commit identified by the release tag. It installs `tix` and its `tixology` alias in `~/.local/bin`. The verification step requires an authenticated GitHub CLI with `gh attestation verify --source-digest` support.
 
 ```sh
-gh api --hostname github.com 'repos/Epiphytic/tixology/contents/setup.sh?ref=main' \
-  -H 'Accept: application/vnd.github.raw+json' > setup.sh && bash setup.sh
+curl -fsSLo setup.sh https://raw.githubusercontent.com/Epiphytic/tixology/main/setup.sh && bash setup.sh
 export PATH="$HOME/.local/bin:$PATH"
 tix init
 ```
-
-The installer requires a GitHub CLI with `gh attestation verify --source-digest` support. Publishing attestations from a private repository requires GitHub Enterprise Cloud. [GitHub artifact attestation availability](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
 
 Release binaries target GNU/Linux (Ubuntu 22.04, glibc 2.35) and macOS on x86-64 and ARM64. Installing from a checkout also provides both commands with `cargo install --locked --path crates/cli`. For Cloudflare provisioning from a checkout, use `tix init deploy dev` or `tix init deploy prod`. See the [CLI reference](crates/cli/README.md) for local configuration and the [operations guide](docs/operations.md) for deployment.
 
