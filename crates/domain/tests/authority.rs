@@ -3,7 +3,7 @@ use std::cell::Cell;
 use rusqlite::{Connection, StatementStatus, params_from_iter, types::ValueRef};
 use serde_json::{Map, Value, json};
 use tixology::MIGRATION_V1;
-use tixology_domain::{Db, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, Reply, Request, dispatch};
+use tixology_domain::{Db, MIGRATION_HISTORY, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, Reply, Request, dispatch};
 
 const OP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ROOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -65,6 +65,7 @@ struct Host {
 impl Host {
     fn new() -> Self {
         let host = Self::version_three();
+        host.conn.execute_batch(MIGRATION_HISTORY).unwrap();
         host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
         host
     }
@@ -1733,4 +1734,219 @@ fn project_search_profiles_authorization_before_scoring_and_limit() {
         ),
         json!([])
     );
+}
+
+fn history(id: &str, affected: &[&str]) -> Value {
+    json!({
+        "id": id, "path": format!("/history/{id}/"), "kind": "adr",
+        "title": format!("Decision {id}"), "commit": "a".repeat(40), "affected": affected,
+        "document": {"summary": "Retry policy", "aliases": ["backoff"]},
+    })
+}
+
+#[test]
+fn history_timeline_paginates_ties_and_preserves_superseded_decisions() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(ROOT, "POST", "/history", history("first", &["legacy"]), 201);
+    let mut replacement = history("second", &["legacy"]);
+    replacement["supersedes"] = json!("first");
+    host.invoke(ROOT, "POST", "/history", replacement, 201);
+    host.now += 1;
+    host.invoke(
+        ROOT,
+        "POST",
+        "/history",
+        history("newest", &["legacy"]),
+        201,
+    );
+    let page = host.invoke(
+        ROOT,
+        "POST",
+        "/history/query",
+        json!({"affected": "legacy", "limit": 2}),
+        200,
+    );
+    assert_eq!(page["entries"][0]["id"], "newest");
+    assert_eq!(page["entries"][1]["id"], "second");
+    assert_eq!(page["entries"][1]["supersedes"], "first");
+    let next = host.invoke(
+        ROOT,
+        "POST",
+        "/history/query",
+        json!({"affected": "legacy", "limit": 2, "cursor": page["next_cursor"]}),
+        200,
+    );
+    assert_eq!(next["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(next["entries"][0]["id"], "first");
+    assert!(next["next_cursor"].is_null());
+    let first = host.invoke(ROOT, "GET", "/history/first", Value::Null, 200);
+    assert_eq!(first["recorded_at"], 10);
+    assert_eq!(first["kind"], "adr");
+    assert_eq!(first["affected"], json!(["legacy"]));
+    assert_eq!(first["document"]["summary"], "Retry policy");
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/first",
+        json!({"expected_version": 1, "title": "Edited"}),
+        403,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"from_id": "first", "to_id": "second", "kind": "records"}),
+        403,
+    );
+}
+
+#[test]
+fn history_checks_link_scopes_atomically_and_hides_unreadable_relations() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/history",
+        history("hidden", &["legacy"]),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "history-child",
+            "root-history",
+            CHILD,
+            "/history/visible/",
+            &["read", "append"],
+        ),
+        201,
+    );
+    let mut decision = history("visible", &["legacy"]);
+    host.invoke(CHILD, "POST", "/history", decision.clone(), 404);
+    host.invoke(ROOT, "GET", "/nodes/visible", Value::Null, 404);
+    decision["supersedes"] = json!("hidden");
+    host.invoke(ROOT, "POST", "/history", decision, 201);
+    let read = host.invoke(CHILD, "GET", "/history/visible", Value::Null, 200);
+    assert_eq!(read["affected"], json!([]));
+    assert!(read["supersedes"].is_null());
+    let raw = host.invoke(CHILD, "GET", "/nodes/visible", Value::Null, 200);
+    assert_eq!(raw["document"]["summary"], "Retry policy");
+    assert_eq!(raw["document"]["aliases"], json!(["backoff"]));
+    assert_eq!(raw["document"]["kind"], "adr");
+    assert!(!raw.to_string().contains("legacy"));
+    assert!(!raw.to_string().contains("hidden"));
+    host.invoke(
+        CHILD,
+        "POST",
+        "/history/query",
+        json!({"affected": "legacy"}),
+        404,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "legacy-read",
+            "root-task",
+            CHILD,
+            "/task/legacy/",
+            &["read"],
+        ),
+        201,
+    );
+    host.now += 1;
+    host.invoke(
+        ROOT,
+        "POST",
+        "/history",
+        history("latest-hidden", &["legacy"]),
+        201,
+    );
+    let page = host.invoke(
+        CHILD,
+        "POST",
+        "/history/query",
+        json!({"affected": "legacy", "limit": 1}),
+        200,
+    );
+    assert_eq!(page["entries"][0]["id"], "visible");
+    assert!(page["next_cursor"].is_null());
+}
+
+#[test]
+fn attributed_history_requires_a_current_lease() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let claim = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds": 2}),
+        200,
+    );
+    let mut decision = history("approval", &["legacy"]);
+    decision["kind"] = json!("approval");
+    decision["task_id"] = json!("legacy");
+    decision["lease_token"] = json!("wrong-token");
+    host.invoke(ROOT, "POST", "/history", decision.clone(), 409);
+
+    decision["lease_token"] = claim["token"].clone();
+    let recorded = host.invoke(ROOT, "POST", "/history", decision.clone(), 201);
+    assert_eq!(recorded["task_id"], "legacy");
+    assert!(recorded.get("lease_token").is_none());
+
+    host.now += 2;
+    decision["id"] = json!("expired");
+    decision["path"] = json!("/history/expired/");
+    host.invoke(ROOT, "POST", "/history", decision, 409);
+    host.invoke(ROOT, "GET", "/nodes/expired", Value::Null, 404);
+}
+
+#[test]
+fn history_timeline_seeks_to_deep_cursor_within_timestamp_ties() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.conn
+        .execute_batch(
+            "
+             WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n < 5000)
+             INSERT INTO nodes (id, path, title)
+             SELECT printf('entry-%04d', n), printf('/history/entry-%04d/', n), 'Decision' FROM ids;
+             INSERT INTO history_entries (id, kind, commit_hash, recorded_at)
+             SELECT id, 'pr', 'abc123', 10 FROM nodes WHERE id != 'legacy';
+             INSERT INTO edges (from_id, to_id, kind, history_recorded_at)
+             SELECT id, 'legacy', 'records', 10 FROM history_entries;",
+        )
+        .unwrap();
+
+    let profile = Cell::new((0, 0));
+    let reply = dispatch(
+        &Sql(&host.conn, Some(&profile)),
+        &Request {
+            method: "POST".into(),
+            route: "/history/query".into(),
+            body: json!({
+                "affected": "legacy", "limit": 1, "cursor": {"recorded_at": 10, "id": "entry-0010"}
+            })
+            .to_string()
+            .into_bytes(),
+            principal: ROOT.into(),
+            operator: OP.into(),
+            event_id: "unused".into(),
+            valid_until: 20,
+            now: 10,
+        },
+    )
+    .unwrap();
+    assert_eq!(reply.body["entries"][0]["id"], "entry-0009");
+    assert_eq!(
+        reply.body["next_cursor"],
+        json!({"recorded_at": 10, "id": "entry-0009"}),
+    );
+    assert!(profile.get().1 < 2_000, "VM steps: {:?}", profile.get());
 }

@@ -6,6 +6,7 @@ pub use authority::parse_root_recipient;
 mod export;
 mod forest;
 mod search;
+mod history;
 mod tasks;
 
 pub use tasks::{next_deadline, reap_expired};
@@ -13,6 +14,7 @@ pub use tasks::{next_deadline, reap_expired};
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
 
 pub const MIGRATION_SEARCH: &str = include_str!("../../../migrations/0004_search.sql");
+pub const MIGRATION_HISTORY: &str = include_str!("../../../migrations/0004_history.sql");
 
 pub const MIGRATION_V3: &str = include_str!("../../../migrations/0003_tasks.sql");
 
@@ -96,6 +98,16 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
                 .get_node(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["history", id]) => {
+            return operation
+                .get_history(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["history", "query"]) => {
+            return operation
+                .query_history()
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", "ready"]) => {
             return operation
                 .ready_tasks()
@@ -113,7 +125,10 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
             "POST",
             ["tasks", "claim-next"] | ["tasks", _, "claim" | "heartbeat" | "complete" | "reassign"],
         ) => false,
-        ("POST", ["bootstrap" | "grants" | "nodes" | "edges"] | ["roots", "recover"]) => true,
+        (
+            "POST",
+            ["bootstrap" | "grants" | "nodes" | "edges" | "history"] | ["roots", "recover"],
+        ) => true,
         ("POST", ["grants" | "keys", _, "revoke"]) | ("PUT" | "PATCH", ["nodes", _]) => false,
         _ => return Err(Failure::new(404, "route not found")),
     };
@@ -126,6 +141,7 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
         ["grants", id, "revoke"] => operation.revoke_grant(id),
         ["keys", key, "revoke"] => operation.revoke_key(key),
         ["nodes"] => operation.create_node(),
+        ["history"] => operation.append_history(),
         ["nodes", id] => operation.update_node(id),
         ["edges"] => operation.create_edge(),
         ["search", "rebuild"] => operation.rebuild_search(),

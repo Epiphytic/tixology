@@ -16,8 +16,8 @@ pub(super) struct CreateNode {
     pub(super) title: String,
     #[serde(default)]
     pub(super) document: Value,
-    task_id: Option<String>,
-    lease_token: Option<String>,
+    pub(super) task_id: Option<String>,
+    pub(super) lease_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -203,6 +203,12 @@ impl Operation<'_> {
         let from = self.load_node(&input.from_id)?;
         let from_tree = tree(&from.path);
         if !self.permitted(from_tree, &from.path, mutation_action(from_tree))? {
+            return Err(self.denied_node_mutation(&from.path)?);
+        }
+        if from_tree == "history"
+            && matches!(input.kind, EdgeKind::Records)
+            && self.is_structured_history(&from.id)?
+        {
             return Err(self.denied_node_mutation(&from.path)?);
         }
         let to = self.load_node(&input.to_id)?;
