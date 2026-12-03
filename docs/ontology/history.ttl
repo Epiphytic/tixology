@@ -138,8 +138,10 @@ tx:scopedImportsImplementation a tx:Change ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/157af9cd21008111c8c68a7ed322f8f30f507428>,
         <https://github.com/Epiphytic/tixology/commit/e4e5bb5330d5d2280a71dd2cd038daf2a1ef89fc>,
         <https://github.com/Epiphytic/tixology/commit/795a97c122546fe7746c66dea5468bf9c2d24401>,
+        <https://github.com/Epiphytic/tixology/commit/57108241cdc19e4e4aeafb24e0f39580f7eab425>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/dbffb0052abdf4be257f310c2ff52588a7058afc/qa/README.md#scoped-import-profile> .
 
 tx:sharedCore a tx:Decision ;
     rdfs:label "Share project rules across runtimes" ;
@@ -381,3 +383,17 @@ tx:immutableImportedHistory a tx:Decision ;
     tx:recordedIn tx:scopedImportsImplementation ;
     tx:affects tx:rdfImports, tx:authority, tx:memory ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/5604ea692751ec0422b30bc9f90669fde536d271> .
+
+tx:nativeCompletionProvenance a tx:Decision ;
+    rdfs:label "Preserve completion recorded by the native task lifecycle" ;
+    rdfs:comment "Track native completion provenance separately from source-owned closures and revision clocks. Require subsequent source edits to retain a native completion instant even after an intervening accepted source revision." ;
+    tx:recordedIn tx:scopedImportsImplementation ;
+    tx:affects tx:beadsImports, tx:importConflicts, tx:migrations, tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/4617636ef467c8070143bd43d7b992a48ff9e65d> .
+
+tx:boundedRdfMatching a tx:Decision ;
+    rdfs:label "Match adjacent blank nodes within a fixed comparison budget" ;
+    rdfs:comment "Use already-mapped neighbors to narrow possible blank-node matches before backtracking. Exercise an RDF collection with a long blank-node chain on local workerd while retaining a fixed search limit." ;
+    tx:recordedIn tx:scopedImportsImplementation ;
+    tx:affects tx:rdfImports, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/0d8cf3b5bc2f6b2fcf81aa7b6f47abb3887fd5e1> .

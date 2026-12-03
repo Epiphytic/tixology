@@ -4,7 +4,7 @@
 tx:specification a tx:Specification ;
     rdfs:label "Tixology as-built specification" ;
     rdfs:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tasks." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> .
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/7c29943939bcaf612c68fdb2f06a14cdf74e9522/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> .
 
 tx:runtime a tx:Capability ;
     tx:partOf tx:specification ;
@@ -23,7 +23,7 @@ tx:runtime a tx:Capability ;
 tx:migrations a tx:Capability ;
     tx:partOf tx:runtime ;
     rdfs:label "Transactional schema migration" ;
-    rdfs:comment "Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds task state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Version 6 binds imported RDF graphs and Beads tasks to sources, tracks revision times and distinguishes source-managed from native dependency edges. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades." ;
+    rdfs:comment "Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds task state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Version 6 binds imported RDF graphs and Beads tasks to sources, tracks revision times and the provenance of dependencies and native task completion. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
@@ -321,7 +321,7 @@ tx:operations a tx:Capability ;
 tx:verification a tx:Capability ;
     tx:partOf tx:release ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:comment "make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. make profile measures authenticated native and Worker requests. The QA guide records release conditions and workloads, including separate task, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review." ;
+    rdfs:comment "make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. make profile measures authenticated native and Worker requests. The QA guide records release conditions and workloads, including separate task, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
@@ -367,24 +367,26 @@ tx:importConflicts a tx:Capability ;
 tx:beadsImports a tx:Capability ;
     tx:partOf tx:imports ;
     rdfs:label "Beads task materialization and dependency ownership" ;
-    rdfs:comment "Import a single issue, an issue array or an issue-per-line JSONL file under the task tree. Match an external issue ID within its project, destination and source. Derive its native ID from the length-prefixed identity tuple and place it directly below the destination. Unrelated ID or path collisions return 409. Preserve issue fields and dependency metadata, materialize blocking dependencies, and store source completion times at the scheduler's second precision. Missing issues leave existing tasks in place. An explicit dependency list replaces that issue's imported links, and omission preserves them. Native edges retain independent provenance. Resolve same-source issues before exact native task IDs, check target visibility and filter dependency metadata on reads and exports. Actual writes require no active lease on the affected task and preserve dependency readiness and acyclicity." ;
+    rdfs:comment "Import a single issue, an issue array or an issue-per-line JSONL file under the task tree. Each request accepts up to 512 issues and 2,048 dependency entries and rejects duplicate JSON object keys. Match an external issue ID within its project, destination and source. Derive its opaque native ID with a namespace-separated SHA-256 digest over the length-prefixed identity tuple and place it directly below the destination. Unrelated ID or path collisions return 409. Preserve issue fields and dependency metadata, materialize blocking dependencies, and retain the original completion timestamp alongside the scheduler's second-precision completion time. Missing issues leave existing tasks in place. An explicit dependency list replaces that issue's imported links, and omission preserves them. Native edges retain independent provenance. Resolve same-source issues before exact native task IDs, check target visibility and filter dependency metadata on reads and exports. If that filter removes dependencies, any displayed dependency_count reflects the visible entries. Actual writes require no active lease on the affected task and preserve dependency readiness and acyclicity. On natively completed tasks, imports may update other fields only with the same completion instant." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/beads.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0006_imports.sql> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
 
 tx:rdfImports a tx:Capability ;
     tx:partOf tx:imports ;
     rdfs:label "Source-owned RDF assertions and scoped Turtle export" ;
-    rdfs:comment "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes." ;
+    rdfs:comment "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Graph matching allows up to 65,536 search steps." ;
     tx:implementedBy
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0006_imports.sql> ;
     tx:verifiedBy
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
 
 tx:repositoryOntologies a tx:Capability ;
