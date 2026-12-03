@@ -18,14 +18,14 @@ const TREES: [(&str, &str, u8); 3] = [
 ];
 
 const LIVE_DEPLOYMENT: &str = "
-WITH RECURSIVE live(id) AS (
-    SELECT id FROM deployment_grants
+WITH RECURSIVE live AS (
+    SELECT * FROM deployment_grants
     WHERE generation = ?1 AND parent_id IS NULL
       AND NOT EXISTS (SELECT 1 FROM deployment_anchors WHERE generation = ?1 AND revoked_at IS NOT NULL)
       AND recipient NOT IN (SELECT principal FROM deployment_revocations)
     UNION ALL
-    SELECT g.id FROM live p
-    JOIN deployment_grants g ON g.generation = ?1 AND g.parent_id = p.id
+    SELECT g.* FROM live p
+    CROSS JOIN deployment_grants g INDEXED BY deployment_grants_parent ON g.generation = ?1 AND g.parent_id = p.id
     WHERE g.recipient NOT IN (SELECT principal FROM deployment_revocations)
       AND (?2 IS NULL OR g.project IS NULL OR g.project = ?2)
 )
@@ -56,6 +56,7 @@ struct GrantRequest {
 struct DeploymentGrant {
     generation: i64,
     id: String,
+    token: String,
     parent_id: Option<String>,
     issuer: String,
     recipient: String,
@@ -75,7 +76,7 @@ impl DeploymentGrant {
                 return None;
             }
             Some(ProjectGrant {
-                id: format!("{PREFIX}{}-{}-{tree}", self.generation, self.id),
+                id: format!("{PREFIX}{}-{tree}", self.token),
                 issuer: self.issuer.clone(),
                 recipient: self.recipient.clone(),
                 tree: tree.into(),
@@ -122,10 +123,17 @@ struct Revocation {
 
 /// Trusted hosts transfer a snapshot internally from the deployment ledger to a
 /// project transaction. Project callers never supply snapshots.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
+pub struct DeploymentVersion {
+    pub version: i64,
+    pub ledger: String,
+    pub revision: String,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct DeploymentSnapshot {
-    version: i64,
-    since: Option<i64>,
+    version: DeploymentVersion,
+    since: Option<DeploymentVersion>,
     grants: Vec<ProjectGrant>,
     revocations: Vec<Revocation>,
 }
@@ -143,24 +151,35 @@ fn number(row: &Value, field: &str) -> Result<i64, Failure> {
 }
 
 /// Read the latest ledger version, observing a new configured anchor atomically.
-pub fn deployment_version(db: &dyn Db, cold: &str, now: i64) -> Result<i64, Failure> {
+pub fn deployment_version(db: &dyn Db, cold: &str, now: i64) -> Result<DeploymentVersion, Failure> {
     configure(db, cold, now)?;
     current_version(db)
 }
 
-fn current_version(db: &dyn Db) -> Result<i64, Failure> {
-    let rows = query(
+fn current_version(db: &dyn Db) -> Result<DeploymentVersion, Failure> {
+    query(
         db,
-        "SELECT version FROM deployment_version WHERE singleton = 1",
+        "SELECT v.version, v.ledger, r.revision
+         FROM deployment_version v JOIN deployment_revisions r ON r.version = v.version
+         WHERE v.singleton = 1",
         &[],
-    )?;
-    number(&rows[0], "version")
+    )?
+    .pop()
+    .map(decode)
+    .transpose()?
+    .ok_or_else(Failure::internal)
 }
 
 fn advance(db: &dyn Db) -> Result<(), Failure> {
     query(
         db,
         "UPDATE deployment_version SET version = version + 1 WHERE singleton = 1",
+        &[],
+    )?;
+    query(
+        db,
+        "INSERT INTO deployment_revisions (version, revision)
+         SELECT version, lower(hex(randomblob(32))) FROM deployment_version WHERE singleton = 1",
         &[],
     )?;
     Ok(())
@@ -244,7 +263,7 @@ fn validate_grant_id(id: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn insert(db: &dyn Db, grant: &DeploymentGrant) -> Result<(), Failure> {
+fn insert(db: &dyn Db, grant: &mut DeploymentGrant) -> Result<(), Failure> {
     let count = query(
         db,
         "SELECT count(*) AS total FROM deployment_grants WHERE generation = ?1",
@@ -256,10 +275,10 @@ fn insert(db: &dyn Db, grant: &DeploymentGrant) -> Result<(), Failure> {
     let rows = query(
         db,
         "INSERT INTO deployment_grants (
-             generation, id, parent_id, issuer, recipient, project, branch, actions,
+             generation, id, token, parent_id, issuer, recipient, project, branch, actions,
              expires_at, delegable, depth
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-         ON CONFLICT(generation, id) DO NOTHING RETURNING id",
+         ) VALUES (?1, ?2, lower(hex(randomblob(32))), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(generation, id) DO NOTHING RETURNING token",
         &[
             json!(grant.generation),
             json!(grant.id),
@@ -274,9 +293,10 @@ fn insert(db: &dyn Db, grant: &DeploymentGrant) -> Result<(), Failure> {
             json!(grant.depth),
         ],
     )?;
-    if rows.is_empty() {
-        return Err(Failure::new(409, "deployment grant ID already exists"));
-    }
+    let row = rows
+        .first()
+        .ok_or_else(|| Failure::new(409, "deployment grant ID already exists"))?;
+    grant.token = row["token"].as_str().ok_or_else(Failure::internal)?.into();
     advance(db)
 }
 
@@ -306,6 +326,7 @@ fn issue_epoch(
     Ok(DeploymentGrant {
         generation,
         id: input.id,
+        token: String::new(),
         parent_id: None,
         issuer: cold.into(),
         recipient: input.recipient,
@@ -355,9 +376,8 @@ fn delegate(
         .query(
             &format!(
                 "{LIVE_DEPLOYMENT}
-            SELECT g.* FROM live JOIN deployment_grants g ON g.generation = ?1 AND live.id = g.id
-            WHERE g.id = ?3 AND g.recipient = ?4 AND g.delegable = 1
-              AND (g.expires_at IS NULL OR g.expires_at > ?5)"
+            SELECT * FROM live WHERE id = ?3 AND recipient = ?4 AND delegable = 1
+              AND (expires_at IS NULL OR expires_at > ?5)"
             ),
             &[
                 json!(generation),
@@ -399,6 +419,7 @@ fn delegate(
     Ok(DeploymentGrant {
         generation,
         id: input.id,
+        token: String::new(),
         parent_id: Some(input.parent_id),
         issuer: req.principal.clone(),
         recipient: input.recipient,
@@ -428,13 +449,24 @@ fn revoke_key(
                 &[json!(generation), json!(key)],
             )?
             .is_empty();
-        if key == cold || epoch_key || operation.query(
-            &format!("{LIVE_DEPLOYMENT}
-                SELECT g.id FROM live JOIN deployment_grants g ON g.generation = ?1 AND live.id = g.id
-                WHERE g.recipient = ?3 AND g.project IS NULL AND g.delegable = 1
-                  AND (g.expires_at IS NULL OR g.expires_at > ?4) LIMIT 1"),
-            &[json!(generation), Value::Null, json!(req.principal), json!(req.now)],
-        )?.is_empty() {
+        if key == cold
+            || epoch_key
+            || operation
+                .query(
+                    &format!(
+                        "{LIVE_DEPLOYMENT}
+                SELECT id FROM live WHERE recipient = ?3 AND project IS NULL AND delegable = 1
+                  AND (expires_at IS NULL OR expires_at > ?4) LIMIT 1"
+                    ),
+                    &[
+                        json!(generation),
+                        Value::Null,
+                        json!(req.principal),
+                        json!(req.now),
+                    ],
+                )?
+                .is_empty()
+        {
             return Err(Failure::forbidden());
         }
     }
@@ -486,7 +518,7 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
     }
     operation.consume_event()?;
     let segments: Vec<_> = req.route.trim_start_matches('/').split('/').collect();
-    let grant = match segments.as_slice() {
+    let mut grant = match segments.as_slice() {
         ["epochs"] => issue_epoch(&operation, generation, cold)?,
         ["grants"] => delegate(&operation, generation, cold)?,
         ["keys", key, "revoke"] => {
@@ -495,7 +527,7 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         }
         _ => return Err(Failure::new(404, "route not found")),
     };
-    insert(db, &grant)?;
+    insert(db, &mut grant)?;
     Ok(Reply {
         status: 201,
         body: grant.response(),
@@ -520,24 +552,28 @@ pub fn deployment_snapshot_since(
     cold: &str,
     project: &str,
     now: i64,
-    previous: Option<i64>,
+    previous: Option<DeploymentVersion>,
 ) -> Result<DeploymentSnapshot, Failure> {
     validate_id(project)?;
     let generation = configure(db, cold, now)?;
     let version = current_version(db)?;
-    if previous.is_some_and(|previous| previous < 0 || previous > version) {
-        return Err(Failure::new(
-            409,
-            "invalid previous deployment authority version",
-        ));
+    if let Some(previous) = &previous {
+        let matches = previous.ledger == version.ledger
+            && previous.version <= version.version
+            && !query(
+                db,
+                "SELECT version FROM deployment_revisions WHERE version = ?1 AND revision = ?2",
+                &[json!(previous.version), json!(previous.revision)],
+            )?
+            .is_empty();
+        if !matches {
+            return Err(Failure::new(409, "deployment authority history mismatch"));
+        }
     }
     let mut grants = Vec::new();
     for row in query(
         db,
-        &format!(
-            "{LIVE_DEPLOYMENT}
-            SELECT g.* FROM live JOIN deployment_grants g ON g.generation = ?1 AND live.id = g.id"
-        ),
+        &format!("{LIVE_DEPLOYMENT} SELECT * FROM live"),
         &[json!(generation), json!(project)],
     )? {
         let grant: DeploymentGrant = decode(row)?;
@@ -549,7 +585,9 @@ pub fn deployment_snapshot_since(
          UNION ALL
          SELECT principal, coalesce(revoked_at, 0) AS revoked_at
          FROM deployment_anchors WHERE configured_version > ?1",
-        &[json!(previous.unwrap_or_default())],
+        &[json!(
+            previous.as_ref().map_or(0, |previous| previous.version)
+        )],
     )?
     .into_iter()
     .map(decode)
@@ -563,7 +601,7 @@ pub fn deployment_snapshot_since(
 }
 
 /// Return the last committed authority version, if a projection exists.
-pub fn applied_deployment_version(db: &dyn Db) -> Result<Option<i64>, Failure> {
+pub fn applied_deployment_version(db: &dyn Db) -> Result<Option<DeploymentVersion>, Failure> {
     if query(
         db,
         "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'deployment_projection'",
@@ -573,13 +611,17 @@ pub fn applied_deployment_version(db: &dyn Db) -> Result<Option<i64>, Failure> {
     {
         return Ok(None);
     }
+    projected_version(db)
+}
+
+fn projected_version(db: &dyn Db) -> Result<Option<DeploymentVersion>, Failure> {
     query(
         db,
-        "SELECT version FROM deployment_projection WHERE singleton = 1",
+        "SELECT version, ledger, revision FROM deployment_projection WHERE singleton = 1",
         &[],
     )?
-    .first()
-    .map(|row| number(row, "version"))
+    .pop()
+    .map(decode)
     .transpose()
 }
 
@@ -675,29 +717,17 @@ pub fn reconcile_deployment(
     snapshot: &DeploymentSnapshot,
     now: i64,
 ) -> Result<(), Failure> {
-    let versions = query(
-        db,
-        "SELECT version FROM deployment_projection WHERE singleton = 1",
-        &[],
-    )?;
-    let current = versions
-        .first()
-        .map(|row| number(row, "version"))
-        .transpose()?;
-    if current == Some(snapshot.version) {
+    let current = projected_version(db)?;
+    if current.as_ref() == Some(&snapshot.version) {
         return Ok(());
     }
-    if current.is_some_and(|current| current > snapshot.version) {
-        return Err(Failure::new(409, "stale deployment authority snapshot"));
+    if current.as_ref().is_some_and(|applied| {
+        applied.ledger != snapshot.version.ledger || applied.version >= snapshot.version.version
+    }) {
+        return Err(Failure::new(409, "deployment authority history mismatch"));
     }
-    if snapshot
-        .since
-        .is_some_and(|start| current.is_none_or(|version| version < start))
-    {
-        return Err(Failure::new(
-            409,
-            "missing deployment authority snapshot version",
-        ));
+    if current != snapshot.since {
+        return Err(Failure::new(409, "stale deployment authority snapshot"));
     }
     let grant_ids: Vec<_> = snapshot
         .grants
@@ -747,9 +777,9 @@ pub fn reconcile_deployment(
     }
     query(
         db,
-        "INSERT INTO deployment_projection (singleton, version) VALUES (1, ?1)
-         ON CONFLICT(singleton) DO UPDATE SET version = excluded.version",
-        &[json!(snapshot.version)],
+        "INSERT INTO deployment_projection (singleton, version, ledger, revision) VALUES (1, ?1, ?2, ?3)
+         ON CONFLICT(singleton) DO UPDATE SET version = excluded.version, revision = excluded.revision",
+        &[json!(snapshot.version.version), json!(snapshot.version.ledger), json!(snapshot.version.revision)],
     )?;
 
     crate::authority::release_unclaimable_leases(

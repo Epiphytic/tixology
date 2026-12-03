@@ -5,7 +5,7 @@ mod authority;
 pub use authority::{is_nostr_principal, parse_root_recipient};
 mod deployment;
 pub use deployment::{
-    DEPLOYMENT_MIGRATION, DeploymentSnapshot, applied_deployment_version,
+    DEPLOYMENT_MIGRATION, DeploymentSnapshot, DeploymentVersion, applied_deployment_version,
     authorize_deployment_bootstrap, deployment_snapshot, deployment_snapshot_since,
     deployment_version, dispatch_deployment, reconcile_deployment, require_legacy_authority,
 };

@@ -7,14 +7,22 @@ CREATE TABLE IF NOT EXISTS deployment_anchors (
 
 CREATE TABLE IF NOT EXISTS deployment_version (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    version INTEGER NOT NULL
+    version INTEGER NOT NULL,
+    ledger TEXT NOT NULL
 );
-INSERT INTO deployment_version VALUES (1, 0) ON CONFLICT(singleton) DO NOTHING;
+INSERT INTO deployment_version VALUES (1, 0, lower(hex(randomblob(32)))) ON CONFLICT(singleton) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS deployment_revisions (
+    version INTEGER PRIMARY KEY,
+    revision TEXT NOT NULL
+);
+INSERT INTO deployment_revisions VALUES (0, lower(hex(randomblob(32)))) ON CONFLICT(version) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS deployment_grants (
     sequence INTEGER PRIMARY KEY,
     generation INTEGER NOT NULL REFERENCES deployment_anchors(generation),
     id TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
     parent_id TEXT,
     issuer TEXT NOT NULL,
     recipient TEXT NOT NULL,

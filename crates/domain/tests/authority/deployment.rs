@@ -1,6 +1,7 @@
 use super::*;
 use tixology_domain::{
-    DEPLOYMENT_MIGRATION, MIGRATION_V7, deployment_snapshot, dispatch_deployment, dispatch_project,
+    DEPLOYMENT_MIGRATION, MIGRATION_V7, applied_deployment_version, deployment_snapshot,
+    deployment_snapshot_since, deployment_version, dispatch_deployment, dispatch_project,
     reconcile_deployment,
 };
 
@@ -17,14 +18,18 @@ fn deployment_req(principal: &str, route: &str, body: Value, id: u8) -> Request 
     }
 }
 
-fn command(ledger: &mut Connection, cold: &str, req: &Request, expected: u16) {
+fn command(ledger: &mut Connection, cold: &str, req: &Request, expected: u16) -> Value {
     let tx = ledger.transaction().unwrap();
     match dispatch_deployment(&Sql(&tx, None), req, cold) {
         Ok(reply) => {
             assert_eq!(reply.status, expected, "{}", reply.body);
             tx.commit().unwrap();
+            reply.body
         }
-        Err(error) => assert_eq!(error.status, expected, "{}", error.body),
+        Err(error) => {
+            assert_eq!(error.status, expected, "{}", error.body);
+            error.body
+        }
     }
 }
 
@@ -98,7 +103,9 @@ fn epochs_revoke_across_projects_keep_independent_chains_and_cold_never_revives(
         200,
     );
     for (project, host) in [("red", &mut red), ("blue", &mut blue)] {
-        let snapshot = deployment_snapshot(&Sql(&ledger, None), cold, project, 10).unwrap();
+        let previous = applied_deployment_version(&Sql(&host.conn, None)).unwrap();
+        let snapshot =
+            deployment_snapshot_since(&Sql(&ledger, None), cold, project, 10, previous).unwrap();
         let tx = host.conn.transaction().unwrap();
         let db = Sql(&tx, None);
         reconcile_deployment(&db, &snapshot, 10).unwrap();
@@ -152,6 +159,7 @@ fn projection_enforces_total_depth_scope_and_replay() {
     let epoch = deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1);
     command(&mut ledger, OP, &epoch, 201);
     command(&mut ledger, OP, &epoch, 409);
+    let mut parents = Vec::new();
     for level in 2..=32 {
         let parent_id = if level == 2 {
             "epoch".into()
@@ -162,12 +170,13 @@ fn projection_enforces_total_depth_scope_and_replay() {
             "id": format!("g{level}"), "parent_id": parent_id, "recipient": ROOT,
             "project": "red", "branch": "/task/team/", "actions": ["read", "write"]
         });
-        command(
+        let grant = command(
             &mut ledger,
             OP,
             &deployment_req(ROOT, "/grants", input, level),
             201,
         );
+        parents.push(grant["roots"]["task"].clone());
     }
     command(
         &mut ledger,
@@ -221,7 +230,7 @@ fn projection_enforces_total_depth_scope_and_replay() {
         ROOT,
         "/grants",
         json!({
-            "id": "local-too-deep", "parent_id": "deployment-1-g32-task", "recipient": CHILD,
+            "id": "local-too-deep", "parent_id": parents[30], "recipient": CHILD,
             "branch": "/task/team/", "actions": ["read"]
         }),
         37,
@@ -233,7 +242,7 @@ fn projection_enforces_total_depth_scope_and_replay() {
         403
     );
     local.body = serde_json::to_vec(&json!({
-        "id": "local-scoped", "parent_id": "deployment-1-g31-task", "recipient": CHILD,
+        "id": "local-scoped", "parent_id": parents[29], "recipient": CHILD,
         "branch": "/task/team/", "actions": ["read"]
     }))
     .unwrap();
@@ -258,13 +267,11 @@ fn projection_enforces_total_depth_scope_and_replay() {
 
 #[test]
 fn revocation_delta_invalidates_locally_issued_grants_and_denies_legacy_fallback() {
-    use tixology_domain::{
-        applied_deployment_version, deployment_snapshot_since, require_legacy_authority,
-    };
+    use tixology_domain::require_legacy_authority;
 
     let mut ledger = Connection::open_in_memory().unwrap();
     ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
-    command(
+    let epoch = command(
         &mut ledger,
         OP,
         &deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1),
@@ -292,7 +299,7 @@ fn revocation_delta_invalidates_locally_issued_grants_and_denies_legacy_fallback
         ROOT,
         "/grants",
         json!({
-            "id":"local", "parent_id":"deployment-1-epoch-task","branch":"/task/","actions":["read"],"recipient":CHILD
+            "id":"local", "parent_id":epoch["roots"]["task"],"branch":"/task/","actions":["read"],"recipient":CHILD
         }),
         3,
     );
@@ -351,7 +358,6 @@ fn revocation_delta_invalidates_locally_issued_grants_and_denies_legacy_fallback
 #[ignore = "run explicitly in release mode to measure wall time"]
 fn deployment_projection_wall_time() {
     use std::time::Instant;
-    use tixology_domain::{applied_deployment_version, deployment_version};
 
     for size in [128, 2048] {
         let mut ledger = Connection::open_in_memory().unwrap();
@@ -366,8 +372,8 @@ fn deployment_projection_wall_time() {
         tx.execute(
             "WITH RECURSIVE counts(n) AS (VALUES (2) UNION ALL SELECT n + 1 FROM counts WHERE n < ?1)
             INSERT INTO deployment_grants (
-                generation, id, parent_id, issuer, recipient, delegable, depth
-            ) SELECT 1, printf('g%d', n), 'epoch', ?2, printf('%064x', n), 1, 2 FROM counts",
+                generation, id, token, parent_id, issuer, recipient, delegable, depth
+            ) SELECT 1, printf('g%d', n), lower(hex(randomblob(32))), 'epoch', ?2, printf('%064x', n), 1, 2 FROM counts",
             rusqlite::params![size, ROOT],
         ).unwrap();
         tx.execute(
@@ -378,6 +384,11 @@ fn deployment_projection_wall_time() {
         ).unwrap();
         tx.execute("UPDATE deployment_version SET version = ?1", [2 + size])
             .unwrap();
+        tx.execute(
+            "INSERT INTO deployment_revisions VALUES (?1, lower(hex(randomblob(32))))",
+            [2 + size],
+        )
+        .unwrap();
         tx.commit().unwrap();
         let central_profile = Cell::new((0, 0));
         let started = Instant::now();
@@ -406,4 +417,70 @@ fn deployment_projection_wall_time() {
             project_profile.get()
         );
     }
+}
+
+#[test]
+fn rejects_ledger_reset_and_divergence_at_same_version() {
+    let dir = std::env::temp_dir();
+    let nonce = uuid_like().unwrap();
+    let original_path = dir.join(format!("tixology-ledger-a-{nonce}.sqlite"));
+    let clone_path = dir.join(format!("tixology-ledger-b-{nonce}.sqlite"));
+    let mut original = Connection::open(&original_path).unwrap();
+    original.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    command(
+        &mut original,
+        OP,
+        &deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1),
+        201,
+    );
+    std::fs::copy(&original_path, &clone_path).unwrap();
+    let mut clone = Connection::open(&clone_path).unwrap();
+    let same_grant = deployment_req(
+        ROOT,
+        "/grants",
+        json!({"id":"grant","parent_id":"epoch","recipient":CHILD}),
+        2,
+    );
+    let original_grant = command(&mut original, OP, &same_grant, 201);
+    let clone_grant = command(&mut clone, OP, &same_grant, 201);
+    assert_ne!(
+        original_grant["roots"]["task"],
+        clone_grant["roots"]["task"]
+    );
+
+    let project = Host::new();
+    project.conn.execute_batch(MIGRATION_V7).unwrap();
+    let db = Sql(&project.conn, None);
+    let snapshot = deployment_snapshot(&Sql(&original, None), OP, "red", 10).unwrap();
+    reconcile_deployment(&db, &snapshot, 10).unwrap();
+    let previous = applied_deployment_version(&db).unwrap().unwrap();
+    let diverged = deployment_version(&Sql(&clone, None), OP, 10).unwrap();
+    assert_eq!(previous.ledger, diverged.ledger);
+    assert_eq!(previous.version, diverged.version);
+    assert_ne!(previous.revision, diverged.revision);
+    assert_eq!(
+        deployment_snapshot_since(&Sql(&clone, None), OP, "red", 10, Some(previous.clone()))
+            .unwrap_err()
+            .status,
+        409
+    );
+    let recreated = Connection::open_in_memory().unwrap();
+    recreated.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let new_snapshot = deployment_snapshot(&Sql(&recreated, None), OP, "red", 10).unwrap();
+    assert_eq!(
+        reconcile_deployment(&db, &new_snapshot, 10)
+            .unwrap_err()
+            .status,
+        409
+    );
+
+    drop(original);
+    drop(clone);
+    std::fs::remove_file(original_path).unwrap();
+    std::fs::remove_file(clone_path).unwrap();
+}
+
+fn uuid_like() -> rusqlite::Result<String> {
+    Connection::open_in_memory()?
+        .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
 }
