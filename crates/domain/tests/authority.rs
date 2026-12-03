@@ -2247,3 +2247,73 @@ fn native_completion_survives_source_revisions_and_rejects_reopen() {
     );
     assert_eq!(status["status"], "completed");
 }
+
+#[test]
+fn native_title_is_the_authoritative_import_projection() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let mut issue = json!({
+        "id":"issue", "title":"Original", "status":"open",
+        "updated_at":"1970-01-01T00:00:01Z"
+    });
+    let envelope = |issue: &Value| {
+        json!({
+            "destination":"/task/imported/", "source":"beads", "format":"beads",
+            "content":issue.to_string()
+        })
+    };
+    host.invoke(ROOT, "POST", "/imports", envelope(&issue), 200);
+    let id: String = host
+        .conn
+        .query_row("SELECT task_id FROM import_tasks", [], |row| row.get(0))
+        .unwrap();
+    let route = format!("/nodes/{id}");
+    let updated = host.invoke(
+        ROOT,
+        "PATCH",
+        &route,
+        json!({"expected_version":1,"title":"Native edit"}),
+        200,
+    );
+    assert_eq!(updated["document"]["title"], "Original");
+    issue["title"] = "Native edit".into();
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/imports", envelope(&issue), 200)["skipped"],
+        1
+    );
+}
+
+#[test]
+fn updating_source_revision_metadata_locally_does_not_advance_the_import_clock() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let mut issue = json!({
+        "id":"issue", "title":"Original", "status":"open",
+        "updated_at":"1970-01-01T00:00:01Z"
+    });
+    let envelope = |issue: &Value| {
+        json!({
+            "destination":"/task/imported/", "source":"beads", "format":"beads",
+            "content":issue.to_string(), "policy":"last_updated"
+        })
+    };
+    host.invoke(ROOT, "POST", "/imports", envelope(&issue), 200);
+    let id: String = host
+        .conn
+        .query_row("SELECT task_id FROM import_tasks", [], |row| row.get(0))
+        .unwrap();
+    let route = format!("/nodes/{id}");
+    issue["updated_at"] = "1970-01-01T00:00:02Z".into();
+    host.invoke(
+        ROOT,
+        "PATCH",
+        &route,
+        json!({"expected_version":1,"document":issue}),
+        200,
+    );
+    issue["title"] = "Fresh source".into();
+    assert_eq!(
+        host.invoke(ROOT, "POST", "/imports", envelope(&issue), 200)["updated"],
+        1
+    );
+}

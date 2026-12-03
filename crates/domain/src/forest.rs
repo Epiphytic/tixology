@@ -182,7 +182,6 @@ impl Operation<'_> {
             }
             None => current.document.clone(),
         };
-        let changed = title_changed || document != current.document;
         let rows = self.query(
             "UPDATE nodes SET title = ?2, document = ?3, version = version + 1
              WHERE id = ?1 AND version = ?4 AND version < 9007199254740991
@@ -200,8 +199,8 @@ impl Operation<'_> {
             .ok_or_else(|| Failure::new(409, "node version conflict"))?;
         let stored: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
         self.record_attribution(attribution, &stored.id, stored.version)?;
-        if changed && tree(&stored.path) == "task" {
-            self.record_local_import_revision(id, false)?;
+        if tree(&stored.path) == "task" {
+            self.record_local_document_revision(id, title_changed, &current.document, &document)?;
         }
         if self.permitted(tree(&stored.path), &stored.path, READ)? {
             self.visible_task_node(&stored)

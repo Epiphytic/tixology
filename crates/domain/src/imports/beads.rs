@@ -239,6 +239,7 @@ fn decode_issues(content: &str) -> Result<Vec<Issue>, Failure> {
 
 fn projection(mut document: Value) -> Value {
     if let Some(fields) = document.as_object_mut() {
+        fields.remove("title");
         fields.remove("updated_at");
         if let Some(Value::String(timestamp)) = fields.get_mut("closed_at")
             && let Ok(instant) = parse_time(timestamp)
@@ -621,6 +622,24 @@ impl Operation<'_> {
                 &candidate.issue.id,
                 "leased or completed tasks require completed dependencies",
             ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn record_local_document_revision(
+        &self,
+        id: &str,
+        title_changed: bool,
+        before: &str,
+        after: &str,
+    ) -> Result<(), Failure> {
+        let parse = |document| {
+            serde_json::from_str(document)
+                .map(projection)
+                .map_err(|_| Failure::internal())
+        };
+        if title_changed || (before != after && parse(before)? != parse(after)?) {
+            self.record_local_import_revision(id, false)?;
         }
         Ok(())
     }
