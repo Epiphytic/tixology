@@ -41,6 +41,8 @@ tixology complete csv
 unset TIXOLOGY_LEASE_TOKEN
 ```
 
-`claim-next` combines selection and checkout. The server selects eligible tasks in path order, checks dependencies, and verifies branch permissions. Renew before the deadline. Expiry and reassignment invalidate the token. A later claim returns a fresh one. Grant revocation is checked again on heartbeat and completion.
+`claim-next` combines selection and checkout. The server selects eligible tasks in path order, checks dependencies, and verifies branch permissions. Renew before the deadline. Expiry and reassignment invalidate the token. A later claim returns a fresh one. Revoking a grant or key, or recovering the project roots, releases affected leases immediately when the owner loses claim access. Another live claim grant covering the task keeps the lease active.
 
 When editing a specification or appending history on behalf of a task, include `task_id` and `lease_token` in the mutation. The server checks the task lease and the permission on the destination branch in the same transaction.
+
+An authorized parent can reassign a task with `tixology reassign csv "$NEW_ASSIGNEE_PUBKEY"`. Reassignment cancels its lease and revokes every grant issued by that task’s handoff, including spec and history grants and their descendants. Independent grants stay valid. Give the new assignee claim access before they claim the task. Completion ends the lease and preserves the handoff grants.

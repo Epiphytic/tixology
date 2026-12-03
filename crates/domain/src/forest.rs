@@ -217,6 +217,7 @@ impl Operation<'_> {
                     "dependencies require distinct task nodes",
                 ));
             }
+            EdgeKind::DependsOn => self.check_dependency(&from.id, &to.id)?,
             EdgeKind::Records if from_tree != "history" => {
                 return Err(Failure::bad_request(
                     "record edges require a history source",
@@ -234,6 +235,41 @@ impl Operation<'_> {
             .into_iter()
             .next()
             .ok_or_else(|| Failure::new(409, "edge already exists"))
+    }
+
+    fn check_dependency(&self, from: &str, to: &str) -> Result<(), Failure> {
+        let args = [json!(from), json!(to), json!(self.req.now)];
+        let blocked = self.query(
+            "SELECT 1 AS blocked
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM task_state WHERE task_id = ?2 AND completed_at IS NOT NULL
+             ) AND (
+                 EXISTS (SELECT 1 FROM task_state WHERE task_id = ?1 AND completed_at IS NOT NULL)
+                 OR EXISTS (SELECT 1 FROM task_leases WHERE task_id = ?1 AND expires_at > ?3)
+             )",
+            &args,
+        )?;
+        if !blocked.is_empty() {
+            return Err(Failure::new(
+                409,
+                "leased or completed tasks require completed dependencies",
+            ));
+        }
+
+        let cycle = self.query(
+            "WITH RECURSIVE dependencies(id) AS (
+                 SELECT ?2
+                 UNION
+                 SELECT e.to_id FROM dependencies d JOIN edges e ON e.from_id = d.id
+                 WHERE e.kind = 'depends_on'
+             )
+             SELECT id FROM dependencies WHERE id = ?1 LIMIT 1",
+            &args[..2],
+        )?;
+        if !cycle.is_empty() {
+            return Err(Failure::new(409, "task dependency would form a cycle"));
+        }
+        Ok(())
     }
 
     fn require_mutation(&self, path: &str) -> Result<(), Failure> {

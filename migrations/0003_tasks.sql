@@ -36,3 +36,14 @@ CREATE TABLE task_attributions (
     recorded_at INTEGER NOT NULL,
     PRIMARY KEY (node_id, node_version)
 );
+
+-- Record each handoff-issued grant independently of its tree or branch.
+CREATE TABLE task_handoff_grants (
+    task_id TEXT NOT NULL REFERENCES nodes(id),
+    grant_id TEXT NOT NULL REFERENCES grants(id),
+    PRIMARY KEY (task_id, grant_id)
+);
+
+-- Resolve revocation subtrees and find their current lease owners by index.
+CREATE INDEX grants_parent_id ON grants(parent_id);
+CREATE INDEX task_leases_owner ON task_leases(owner);

@@ -652,6 +652,7 @@ fn assigned_task_loop_and_exact_deadline() {
         200,
     );
     assert_eq!(complete["status"], "completed");
+    host.invoke(CHILD, "GET", "/nodes/parser", Value::Null, 200);
 }
 
 #[test]
@@ -901,7 +902,7 @@ fn reassignment_cancels_active_lease_without_copying_grants() {
         "POST",
         "/tasks/parser/complete",
         json!({"token":lease["token"]}),
-        409,
+        404,
     );
     host.invoke(
         GRANDCHILD,
@@ -948,4 +949,253 @@ fn reassignment_cancels_active_lease_without_copying_grants() {
         tixology_domain::next_deadline(&Sql(&host.conn)).unwrap(),
         None
     );
+}
+
+#[test]
+fn revocation_releases_a_descendant_lease_when_its_last_claim_grant_is_lost() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, issuer, parent, recipient) in [
+        ("child", ROOT, "root-task", CHILD),
+        ("grandchild", CHILD, "child", GRANDCHILD),
+        ("independent", ROOT, "root-task", GRANDCHILD),
+    ] {
+        host.invoke(
+            issuer,
+            "POST",
+            "/grants",
+            grant(id, parent, recipient, "/task/legacy/", &["read", "claim"]),
+            201,
+        );
+    }
+    let lease = host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    host.invoke(ROOT, "POST", "/grants/independent/revoke", Value::Null, 200);
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/tasks/legacy/heartbeat",
+        json!({"lease_seconds":10,"token":lease["token"]}),
+        200,
+    );
+    host.invoke(ROOT, "POST", "/grants/child/revoke", Value::Null, 200);
+    let replacement = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    assert_ne!(replacement["token"], lease["token"]);
+}
+
+#[test]
+fn revoking_an_intermediate_key_releases_the_descendant_lease() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, issuer, parent, recipient) in [
+        ("child", ROOT, "root-task", CHILD),
+        ("grandchild", CHILD, "child", GRANDCHILD),
+    ] {
+        host.invoke(
+            issuer,
+            "POST",
+            "/grants",
+            grant(id, parent, recipient, "/task/legacy/", &["claim"]),
+            201,
+        );
+    }
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    host.invoke(
+        OP,
+        "POST",
+        &format!("/keys/{CHILD}/revoke"),
+        Value::Null,
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":10}),
+        200,
+    );
+}
+
+#[test]
+fn root_recovery_releases_a_lease_backed_by_retired_roots() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    host.invoke(
+        OP,
+        "POST",
+        "/roots/recover",
+        json!({"recipient":CHILD}),
+        201,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":10}),
+        200,
+    );
+}
+
+#[test]
+fn reassignment_revokes_handoff_grant_lineages_and_preserves_independent_authority() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"context","path":"/spec/context/","title":"Context"}),
+        201,
+    );
+    host.invoke(ROOT, "POST", "/tasks/handoff", json!({
+        "idempotency_key":"handoff-work",
+        "parent_id":"legacy",
+        "task":{"id":"work","path":"/task/legacy/work/","title":"Work"},
+        "assignee":CHILD,
+        "grants":[
+            {"id":"work-task","parent_id":"root-task","branch":"/task/legacy/work/","actions":["claim"]},
+            {"id":"work-spec","parent_id":"root-spec","branch":"/spec/context/","actions":["read"]},
+            {"id":"work-history","parent_id":"root-history","branch":"/history/work/","actions":["append"]}
+        ]
+    }), 201);
+    host.invoke(
+        CHILD,
+        "POST",
+        "/grants",
+        grant(
+            "descendant-spec",
+            "work-spec",
+            GRANDCHILD,
+            "/spec/context/",
+            &["read"],
+        ),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "independent",
+            "root-task",
+            CHILD,
+            "/task/legacy/work/",
+            &["read"],
+        ),
+        201,
+    );
+    host.invoke(GRANDCHILD, "GET", "/nodes/context", Value::Null, 200);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/work/reassign",
+        json!({"assignee":GRANDCHILD}),
+        200,
+    );
+    host.invoke(GRANDCHILD, "GET", "/nodes/context", Value::Null, 404);
+    host.invoke(CHILD, "GET", "/nodes/work", Value::Null, 200);
+    host.invoke(
+        CHILD,
+        "POST",
+        "/nodes",
+        json!({"id":"note","path":"/history/work/note/","title":"Note"}),
+        403,
+    );
+}
+
+#[test]
+fn dependencies_cannot_form_transitive_cycles() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for id in ["second", "third"] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":format!("/task/{id}/"),"title":id}),
+            201,
+        );
+    }
+    for (from, to, status) in [
+        ("legacy", "second", 201),
+        ("second", "third", 201),
+        ("third", "legacy", 409),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/edges",
+            json!({"kind":"depends_on","from_id":from,"to_id":to}),
+            status,
+        );
+    }
+}
+
+#[test]
+fn a_leased_or_completed_task_cannot_gain_an_unfinished_dependency() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"other","path":"/task/other/","title":"Other"}),
+        201,
+    );
+    let edge = json!({"kind":"depends_on","from_id":"legacy","to_id":"other"});
+    let lease = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    host.invoke(ROOT, "POST", "/edges", edge.clone(), 409);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/complete",
+        json!({"token":lease["token"]}),
+        200,
+    );
+    host.invoke(ROOT, "POST", "/edges", edge.clone(), 409);
+    let dependency = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/other/claim",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/other/complete",
+        json!({"token":dependency["token"]}),
+        200,
+    );
+    host.invoke(ROOT, "POST", "/edges", edge, 201);
 }

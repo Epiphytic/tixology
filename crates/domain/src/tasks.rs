@@ -410,6 +410,7 @@ impl Operation<'_> {
         }
         self.assign(id, &input.assignee)?;
         self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
+        self.revoke_handoff_grants(id)?;
         self.task_response(id, &node, &self.task_state(id)?, "ready")
     }
 
@@ -470,6 +471,10 @@ impl Operation<'_> {
                 && grant["actions"]
                     .as_array()
                     .is_some_and(|actions| actions.contains(&json!("claim")));
+            self.query(
+                "INSERT INTO task_handoff_grants (task_id, grant_id) VALUES (?1, ?2)",
+                &[json!(id), grant["id"].clone()],
+            )?;
             grants.push(grant);
         }
         if !grants_task_claim {

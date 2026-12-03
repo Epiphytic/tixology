@@ -111,12 +111,22 @@ impl Operation<'_> {
     }
 
     pub(super) fn permitted(&self, tree: &str, path: &str, action: u8) -> Result<bool, Failure> {
+        self.permitted_for(&self.req.principal, tree, path, action)
+    }
+
+    fn permitted_for(
+        &self,
+        principal: &str,
+        tree: &str,
+        path: &str,
+        action: u8,
+    ) -> Result<bool, Failure> {
         Ok(!self
             .query(
                 LIVE_GRANTS,
                 &[
                     json!(self.req.now),
-                    json!(self.req.principal),
+                    json!(principal),
                     json!(tree),
                     json!(action),
                     json!(path),
@@ -221,6 +231,12 @@ impl Operation<'_> {
             };
             self.insert_grant(&grant)?;
             grants.push(grant.public());
+        }
+        if recover {
+            self.release_unclaimable_leases(
+                "SELECT id FROM grants WHERE parent_id IS NULL AND revoked_at = ?2",
+                json!(self.req.now),
+            )?;
         }
         Ok(json!({"grants": grants}))
     }
@@ -341,6 +357,7 @@ impl Operation<'_> {
         let row = rows
             .first()
             .ok_or_else(|| Failure::new(404, "grant not found"))?;
+        self.release_unclaimable_leases("SELECT id FROM grants WHERE id = ?2", json!(id))?;
         Ok(json!({"id": id, "revoked_at": row["revoked_at"]}))
     }
 
@@ -358,7 +375,58 @@ impl Operation<'_> {
              ON CONFLICT(principal) DO NOTHING",
             &[json!(key), json!(self.req.now)],
         )?;
+        self.release_unclaimable_leases(
+            "SELECT id FROM grants WHERE recipient = ?2 AND tree = 'task'",
+            json!(key),
+        )?;
         Ok(json!({"principal": key, "revoked": true}))
+    }
+
+    pub(super) fn revoke_handoff_grants(&self, task_id: &str) -> Result<(), Failure> {
+        self.query(
+            "UPDATE grants SET revoked_at = ?2
+             WHERE revoked_at IS NULL AND id IN (
+                 SELECT grant_id FROM task_handoff_grants WHERE task_id = ?1
+             )",
+            &[json!(task_id), json!(self.req.now)],
+        )?;
+        self.release_unclaimable_leases(
+            "SELECT grant_id FROM task_handoff_grants WHERE task_id = ?2",
+            json!(task_id),
+        )
+    }
+
+    // The seed selects affected grants, including retired ones. A lease can
+    // only lose claim authority through a matching grant in this subtree.
+    fn release_unclaimable_leases(&self, affected: &str, scope: Value) -> Result<(), Failure> {
+        let candidates = self.query(
+            &format!(
+                "WITH RECURSIVE affected(id, recipient, branch) AS (
+                     SELECT id, recipient, branch FROM grants
+                     WHERE id IN ({affected}) AND tree = 'task' AND (actions & ?3) != 0
+                     UNION
+                     SELECT g.id, g.recipient, g.branch
+                     FROM affected a JOIN grants g ON g.parent_id = a.id
+                     WHERE (g.actions & ?3) != 0
+                 )
+                 SELECT DISTINCT l.task_id, l.owner, n.path
+                 FROM affected a CROSS JOIN task_leases l ON l.owner = a.recipient
+                 JOIN nodes n ON n.id = l.task_id
+                 WHERE l.expires_at > ?1 AND substr(n.path, 1, length(a.branch)) = a.branch"
+            ),
+            &[json!(self.req.now), scope, json!(CLAIM)],
+        )?;
+        for lease in candidates {
+            let owner = lease["owner"].as_str().ok_or_else(Failure::internal)?;
+            let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
+            if !self.permitted_for(owner, "task", path, CLAIM)? {
+                self.query(
+                    "DELETE FROM task_leases WHERE task_id = ?1",
+                    &[lease["task_id"].clone()],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn require_operator(&self) -> Result<(), Failure> {
