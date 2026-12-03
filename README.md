@@ -17,7 +17,7 @@ tix init
 
 The installer requires a GitHub CLI with `gh attestation verify --source-digest` support. Publishing attestations from a private repository requires GitHub Enterprise Cloud. [GitHub artifact attestation availability](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
 
-Release binaries target Linux and macOS on x86-64 and ARM64. Installing from a checkout also provides both commands with `cargo install --locked --path crates/cli`. For Cloudflare provisioning from a checkout, use `tix init deploy dev` or `tix init deploy prod`. See the [CLI reference](crates/cli/README.md) for local configuration and the [operations guide](docs/operations.md) for deployment.
+Release binaries target GNU/Linux (Ubuntu 22.04, glibc 2.35) and macOS on x86-64 and ARM64. Installing from a checkout also provides both commands with `cargo install --locked --path crates/cli`. For Cloudflare provisioning from a checkout, use `tix init deploy dev` or `tix init deploy prod`. See the [CLI reference](crates/cli/README.md) for local configuration and the [operations guide](docs/operations.md) for deployment.
 
 ## Context exports
 
