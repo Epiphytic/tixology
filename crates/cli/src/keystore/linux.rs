@@ -4,12 +4,16 @@ use secret_service::{
     EncryptionType, Error,
     blocking::{Item, SecretService},
 };
-use zbus::blocking::Connection;
+use zbus::{
+    blocking::Connection,
+    fdo::{RequestNameFlags, RequestNameReply},
+};
 use zeroize::Zeroizing;
 
 use super::Secret;
 
 const UNAVAILABLE: &str = "could not connect to Secret Service. For headless use, omit --profile and set TIXOLOGY_SECRET_KEY";
+const CREATION_NAME: &str = "org.tixology.CliSigningKeyCreate";
 const LOCKED: &str = "Secret Service collection locked or access denied";
 
 fn attributes(name: &str) -> HashMap<&str, &str> {
@@ -40,26 +44,35 @@ fn find<'a>(service: &'a SecretService<'a>, name: &str) -> Result<Option<Item<'a
     }
 }
 
-pub(super) fn load(name: &str) -> Result<Secret, &'static str> {
+pub(super) fn load(name: &str) -> Result<Option<Secret>, &'static str> {
     let service = SecretService::connect(EncryptionType::Dh).map_err(|_| UNAVAILABLE)?;
-    let item =
-        find(&service, name)?.ok_or("key not found. Create it with key generate or key import")?;
+    let Some(item) = find(&service, name)? else {
+        return Ok(None);
+    };
     let data = Zeroizing::new(item.get_secret().map_err(native_error)?);
     let mut secret = Secret::default();
     if data.len() != secret.len() {
         return Err("stored signing key has the wrong length");
     }
     secret.copy_from_slice(&data);
-    Ok(secret)
+    Ok(Some(secret))
+}
+
+fn reserve_creation(connection: &Connection) -> Result<(), &'static str> {
+    // Secret Service's replace=false still allows duplicates. Claim a name on
+    // the same bus as the provider through discovery, insertion and readback.
+    match connection.request_name_with_flags(CREATION_NAME, RequestNameFlags::DoNotQueue.into()) {
+        Ok(RequestNameReply::PrimaryOwner) => Ok(()),
+        Err(zbus::Error::NameTaken) | Ok(RequestNameReply::Exists) => {
+            Err("another signing key creation is running. Retry after it exits")
+        }
+        _ => Err("could not reserve signing key creation on the session bus"),
+    }
 }
 
 pub(super) fn create(name: &str, secret: &Secret) -> Result<(), &'static str> {
     let connection = Connection::session().map_err(|_| UNAVAILABLE)?;
-    // Secret Service's replace=false still allows duplicates. Claim a name on
-    // the same bus as the provider through discovery, insertion and readback.
-    connection.request_name("org.tixology.CliSigningKeyCreate").map_err(|_| {
-        "could not reserve signing key creation on the session bus. If another key creation is running, retry after it exits"
-    })?;
+    reserve_creation(&connection)?;
     let service = SecretService::connect_with_existing(EncryptionType::Dh, connection)
         .map_err(|_| UNAVAILABLE)?;
     if find(&service, name)?.is_some() {
@@ -99,4 +112,28 @@ pub(super) fn create(name: &str, secret: &Secret) -> Result<(), &'static str> {
         let _ = created.delete();
     }
     checked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires an isolated session bus. Run under dbus-run-session"]
+    fn creation_reservation_cannot_be_preempted() {
+        let creator = Connection::session().unwrap();
+        let contender = Connection::session().unwrap();
+        reserve_creation(&creator).unwrap();
+        assert!(reserve_creation(&contender).is_err());
+        assert!(
+            contender
+                .request_name_with_flags(
+                    CREATION_NAME,
+                    RequestNameFlags::ReplaceExisting | RequestNameFlags::DoNotQueue,
+                )
+                .is_err()
+        );
+        assert!(creator.release_name(CREATION_NAME).unwrap());
+        reserve_creation(&contender).unwrap();
+    }
 }

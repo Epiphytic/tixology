@@ -18,7 +18,7 @@ use macos as native;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod native {
     use super::Secret;
-    pub(super) fn load(_: &str) -> Result<Secret, &'static str> {
+    pub(super) fn load(_: &str) -> Result<Option<Secret>, &'static str> {
         Err("native signing key storage requires macOS Keychain or Linux Secret Service")
     }
     pub(super) fn create(_: &str, _: &Secret) -> Result<(), &'static str> {
@@ -48,7 +48,18 @@ pub(crate) fn profile_name(name: &str) -> Result<&str, CliError> {
 
 pub(crate) fn load(name: &str) -> Result<Zeroizing<String>, CliError> {
     let secret = native::load(profile_name(name)?)
-        .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
+        .map_err(|error| input_error(format!("signing profile {name}: {error}")))?
+        .ok_or_else(|| {
+            if name == DEFAULT_PROFILE {
+                input_error(
+                    "default signing key not found. Run tixology key generate or tixology key import, or omit --profile and set TIXOLOGY_SECRET_KEY or TIXOLOGY_ACCESS_TOKEN",
+                )
+            } else {
+                input_error(format!(
+                    "signing profile {name} not found. Run tixology --profile {name} key generate or tixology --profile {name} key import"
+                ))
+            }
+        })?;
     // Fail before entering a request path on corrupt provider data.
     k256::SecretKey::from_slice(secret.as_ref())
         .map_err(|_| input_error("stored signing key is invalid"))?;

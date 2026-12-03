@@ -37,6 +37,15 @@ import it if you need to recover the identity on another machine, especially
 for a deployed operator. A generated key is recoverable only through the
 credential store and its backups.
 
+To rotate a signing key, create or import a new profile and configure the
+server operator public key or project grants for that new identity. Switch
+your CLI invocations to the new profile after confirming it can perform the
+required operations. Once the old identity is retired and any required backup
+is secured, use Keychain Access on macOS or your Secret Service provider's
+credential manager on Linux to remove its entry. The macOS service is
+`org.tixology.cli.nostr.v1` with the profile as its account. The Linux item is
+labeled `Tixology Nostr signing key (NAME)`.
+
 On macOS the CLI uses the default Keychain. Keychain may ask you to unlock it
 or authorize access, including after rebuilding an ad-hoc-signed development
 binary. On Linux use a session bus and an unlocked Secret Service provider
