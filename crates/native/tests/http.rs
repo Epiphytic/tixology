@@ -539,3 +539,71 @@ fn export_reads_the_committed_snapshot_while_a_writer_holds_a_reservation() {
     assert!(body.contains("Café parser"));
     assert!(!body.contains("uncommitted"));
 }
+
+#[test]
+fn online_backup_restores_nodes_grants_and_the_search_index() {
+    let source = tempfile::tempdir().unwrap();
+    let restored = tempfile::tempdir().unwrap();
+    let snapshots = tempfile::tempdir().unwrap();
+    let live = Server::start(source.path());
+    assert_eq!(
+        live.request(
+            "POST",
+            "/projects/demo/bootstrap",
+            &format!(r#"{{"recipient":"{OPERATOR}"}}"#)
+        )
+        .0,
+        201
+    );
+    assert_eq!(
+        live.request(
+            "POST",
+            "/projects/demo/nodes",
+            r#"{"id":"format","path":"/spec/format/","title":"Delimited text"}"#
+        )
+        .0,
+        201
+    );
+    let project = database_files(source.path()).remove(0);
+    let snapshot = snapshots.path().join("snapshot.sqlite3");
+    assert!(
+        Command::new("sqlite3")
+            .arg("-bail")
+            .arg(&project)
+            .arg(format!(".backup '{}'", snapshot.display()))
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        live.request(
+            "POST",
+            "/projects/demo/nodes",
+            r#"{"id":"later","path":"/spec/later/","title":"Later"}"#
+        )
+        .0,
+        201
+    );
+    let destination = restored.path().join(project.file_name().unwrap());
+    assert!(
+        Command::new("sqlite3")
+            .arg("-bail")
+            .arg(&destination)
+            .arg(format!(".restore '{}'", snapshot.display()))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let copy = Server::start(restored.path());
+    assert_eq!(
+        copy.request("GET", "/projects/demo/nodes/format", "").0,
+        200
+    );
+    assert_eq!(copy.request("GET", "/projects/demo/nodes/later", "").0, 404);
+    let (status, body) = copy.request("POST", "/projects/demo/search", r#"{"query":"delimited"}"#);
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()[0]["id"],
+        "format"
+    );
+}
