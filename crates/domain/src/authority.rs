@@ -25,8 +25,8 @@ WITH RECURSIVE lineage(leaf, id, parent_id, live, depth) AS (
                AND recipient NOT IN (SELECT principal FROM revoked_keys),
            1
     FROM grants
-    WHERE (recipient = ?2 AND tree = ?3 AND (actions & ?4) = ?4
-           AND substr(?5, 1, length(branch)) = branch) OR id = ?6
+    WHERE (recipient = ?2 AND (?3 IS NULL OR tree = ?3) AND (actions & ?4) = ?4
+           AND (?5 IS NULL OR substr(?5, 1, length(branch)) = branch)) OR id = ?6
     UNION ALL
     SELECT l.leaf, g.id, g.parent_id,
            l.live AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?1)
@@ -36,7 +36,8 @@ WITH RECURSIVE lineage(leaf, id, parent_id, live, depth) AS (
     WHERE l.live AND l.depth < 32
 )
 SELECT g.* FROM grants g JOIN lineage l ON g.id = l.leaf
-WHERE l.parent_id IS NULL AND l.live LIMIT 1";
+WHERE l.parent_id IS NULL AND l.live
+LIMIT CASE WHEN ?3 IS NULL AND ?6 IS NULL THEN -1 ELSE 1 END";
 
 #[derive(Deserialize, Serialize)]
 struct Grant {
@@ -134,6 +135,28 @@ impl Operation<'_> {
                 ],
             )?
             .is_empty())
+    }
+
+    pub(super) fn read_branches(&self) -> Result<Vec<String>, Failure> {
+        self.query(
+            LIVE_GRANTS,
+            &[
+                json!(self.req.now),
+                json!(self.req.principal),
+                Value::Null,
+                json!(READ),
+                Value::Null,
+                Value::Null,
+            ],
+        )?
+        .into_iter()
+        .map(|row| {
+            row["branch"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(Failure::internal)
+        })
+        .collect()
     }
 
     fn live_grant(&self, id: &str) -> Result<Option<Grant>, Failure> {
