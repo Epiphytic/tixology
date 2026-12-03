@@ -1,8 +1,10 @@
 use base64::{
     Engine, alphabet,
-    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
+    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use k256::schnorr::{Signature, SigningKey, VerifyingKey};
+use k256::schnorr::{Signature, VerifyingKey};
+#[cfg(not(target_arch = "wasm32"))]
+use k256::{elliptic_curve::zeroize::Zeroizing, schnorr::SigningKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -33,6 +35,7 @@ pub enum Error {
     Request,
     Signature,
     SecretKey,
+    Randomness,
 }
 
 impl fmt::Display for Error {
@@ -44,6 +47,7 @@ impl fmt::Display for Error {
             Self::Request => "NIP-98 event does not authorize this request",
             Self::Signature => "invalid NIP-98 signature",
             Self::SecretKey => "invalid Nostr secret key",
+            Self::Randomness => "could not generate signing randomness",
         })
     }
 }
@@ -107,7 +111,9 @@ fn event_hex<const N: usize>(hex: &str) -> Result<[u8; N], Error> {
     Ok(bytes)
 }
 
-/// Verify a NIP-98 header against the original request URL, method, and bytes.
+/// Verify a NIP-98 header against the exact absolute URL, method, and body.
+/// Pass the original path and query with the externally visible scheme and authority
+/// from the request or a trusted public-origin configuration.
 /// Callers enforce mutation replay protection using the returned ID and expiry.
 pub fn verify(
     header: &str,
@@ -123,7 +129,9 @@ pub fn verify(
     if !scheme.eq_ignore_ascii_case("Nostr") {
         return Err(Error::Header);
     }
-    let decoded = NOSTR_BASE64.decode(encoded).map_err(|_| Error::Header)?;
+    let decoded = NOSTR_BASE64
+        .decode(encoded.trim_start_matches(' '))
+        .map_err(|_| Error::Header)?;
     let event: Event = serde_json::from_slice(&decoded).map_err(|_| Error::Event)?;
     if event.kind != KIND || !event.content.is_empty() || event.tags.len() > MAX_TAGS {
         return Err(Error::Event);
@@ -162,13 +170,15 @@ pub fn verify(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn signing_key(secret_hex: &str) -> Result<SigningKey, Error> {
-    let mut bytes = k256::elliptic_curve::zeroize::Zeroizing::new([0; 32]);
+    let mut bytes = Zeroizing::new([0; 32]);
     hex::decode_to_slice(secret_hex, bytes.as_mut()).map_err(|_| Error::SecretKey)?;
     SigningKey::from_bytes(bytes.as_ref()).map_err(|_| Error::SecretKey)
 }
 
 /// Derive the lowercase Nostr public key represented by a 32-byte hex secret.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn public_key(secret_hex: &str) -> Result<String, Error> {
     Ok(hex::encode(
         signing_key(secret_hex)?.verifying_key().to_bytes(),
@@ -179,7 +189,9 @@ fn valid_nonce(nonce: &str) -> bool {
     !nonce.is_empty() && nonce.len() <= MAX_NONCE_BYTES
 }
 
-/// Sign a request. Supply a fresh nonce for every attempt, including retries.
+/// Sign a request using its exact absolute public URL, including any query.
+/// Supply a fresh nonce for every attempt, including retries.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn sign(
     secret_hex: &str,
     url: &str,
@@ -212,14 +224,14 @@ pub fn sign(
     };
     let digest = event.digest()?;
     event.id = hex::encode(digest);
-    // BIP-340 supports deterministic signatures with all-zero auxiliary input.
-    // The independently generated request nonce is signed as part of the event.
+    let mut auxiliary = Zeroizing::new([0; 32]);
+    getrandom::fill(auxiliary.as_mut()).map_err(|_| Error::Randomness)?;
     event.sig = hex::encode(
-        key.sign_raw(&digest, &[0; 32])
+        key.sign_raw(&digest, &auxiliary)
             .map_err(|_| Error::Signature)?
             .to_bytes(),
     );
-    let encoded = STANDARD.encode(serde_json::to_vec(&event).map_err(|_| Error::Event)?);
+    let encoded = NOSTR_BASE64.encode(serde_json::to_vec(&event).map_err(|_| Error::Event)?);
     let header = format!("Nostr {encoded}");
     if header.len() > MAX_HEADER_BYTES {
         return Err(Error::Header);

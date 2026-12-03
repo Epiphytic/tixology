@@ -1,3 +1,5 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use k256::schnorr::SigningKey;
 use serde_json::{Value, json};
@@ -181,4 +183,80 @@ fn distinct_nonces_produce_distinct_event_ids_in_the_same_second() {
     let second = verify(&retry, URL, "POST", BODY, NOW).unwrap();
     assert_eq!(first.principal, second.principal);
     assert_ne!(first.event_id, second.event_id);
+}
+
+#[test]
+fn accepts_multiple_ascii_spaces_after_authorization_scheme() {
+    let encoded = CONFORMANT.trim_end().strip_prefix("Nostr ").unwrap();
+    let header = format!("nOsTr   {encoded}");
+    assert!(verify(&header, OFFICIAL_URL, "GET", b"", NOW).is_ok());
+}
+
+#[test]
+fn rejects_negative_timestamps_even_within_the_clock_window() {
+    let mut event = decode_header(&header());
+    event["created_at"] = json!(-1);
+    assert_eq!(
+        verify(&resign(&mut event), URL, "POST", BODY, 0),
+        Err(Error::Timestamp)
+    );
+    assert_eq!(
+        verify(
+            &sign(&secret(1), URL, "POST", BODY, 0, "nonce").unwrap(),
+            URL,
+            "POST",
+            BODY,
+            -1
+        ),
+        Err(Error::Timestamp)
+    );
+}
+
+#[test]
+fn validates_an_explicit_payload_digest_for_an_empty_body() {
+    let mut event = decode_header(&sign(&secret(1), URL, "POST", b"", NOW, "nonce").unwrap());
+    event["tags"].as_array_mut().unwrap().push(json!([
+        "payload",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ]));
+    let explicit_digest = resign(&mut event);
+    assert!(verify(&explicit_digest, URL, "POST", b"", NOW).is_ok());
+    assert_eq!(
+        verify(&explicit_digest, URL, "POST", BODY, NOW),
+        Err(Error::Request)
+    );
+}
+
+#[test]
+fn rejects_malformed_url_tags_even_when_signed() {
+    for tag in [json!(["u"]), json!(["u", URL, "extra"])] {
+        let mut event = decode_header(&header());
+        event["tags"][0] = tag;
+        assert_eq!(
+            verify(&resign(&mut event), URL, "POST", BODY, NOW),
+            Err(Error::Event)
+        );
+    }
+}
+
+#[test]
+fn rejects_noncanonical_uppercase_event_ids() {
+    let mut event = decode_header(&header());
+    event["id"] = json!(event["id"].as_str().unwrap().to_ascii_uppercase());
+    assert_eq!(
+        verify(&encode_header(&event), URL, "POST", BODY, NOW),
+        Err(Error::Event)
+    );
+}
+
+#[test]
+fn signs_with_fresh_auxiliary_randomness_without_changing_event_id() {
+    let first = header();
+    let second = header();
+    let first_event = decode_header(&first);
+    let second_event = decode_header(&second);
+    assert_eq!(first_event["id"], second_event["id"]);
+    assert_ne!(first_event["sig"], second_event["sig"]);
+    assert!(verify(&first, URL, "POST", BODY, NOW).is_ok());
+    assert!(verify(&second, URL, "POST", BODY, NOW).is_ok());
 }
