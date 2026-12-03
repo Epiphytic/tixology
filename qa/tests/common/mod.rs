@@ -77,6 +77,17 @@ impl Project {
         body: &[u8],
         header: Option<&str>,
     ) -> (u16, String, String) {
+        self.send_headers(method, path, body, header, None)
+    }
+
+    pub fn send_headers(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        header: Option<&str>,
+        proof: Option<&str>,
+    ) -> (u16, String, String) {
         let mut cmd = Command::new("curl");
         cmd.args([
             "--silent",
@@ -90,6 +101,9 @@ impl Project {
         ]);
         if let Some(header) = header {
             cmd.args(["--header", &format!("Authorization: {header}")]);
+        }
+        if let Some(proof) = proof {
+            cmd.args(["--header", &format!("DPoP: {proof}")]);
         }
         if !body.is_empty() {
             cmd.args([

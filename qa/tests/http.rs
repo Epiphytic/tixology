@@ -50,28 +50,9 @@ fn require_authentication_and_reject_mutation_replay() {
 fn recursive_delegation_cannot_escape_or_survive_revocation() {
     let p = Project::new();
     p.bootstrap();
-    p.check(1,"POST","/grants",Some(json!({"id":"child","parent_id":"root-task","recipient":pubkey(2),"branch":"/task/parser/","actions":["read","write"]})),201);
-    p.check(2,"POST","/grants",Some(json!({"id":"broad","parent_id":"child","recipient":pubkey(3),"branch":"/task/","actions":["read"]})),403);
-    p.check(2,"POST","/grants",Some(json!({"id":"grandchild","parent_id":"child","recipient":pubkey(3),"branch":"/task/parser/csv/","actions":["read","write"]})),201);
-    p.check(
-        3,
-        "POST",
-        "/nodes",
-        Some(json!({"id":"csv","path":"/task/parser/csv/","title":"Parse CSV"})),
-        201,
-    );
-    p.check(
-        3,
-        "POST",
-        "/nodes",
-        Some(json!({"id":"sibling","path":"/task/parser2/","title":"Sibling"})),
-        403,
-    );
-    p.check(1, "POST", "/grants/child/revoke", None, 200);
-    let auth = p.signed(3, "GET", "/nodes/csv", b"");
-    let (status, _) = p.send("GET", "/nodes/csv", b"", Some(&auth));
-    assert!(matches!(status, 403 | 404));
-    p.check(1, "GET", "/nodes/csv", None, 200);
+    delegation::exercise(pubkey, |k, m, path, b, status| {
+        p.check(k, m, path, b, status);
+    });
 }
 
 #[test]
@@ -126,3 +107,6 @@ fn replace_compromised_root_without_reviving_old_delegations() {
     p.check(3, "GET", "/nodes/design", None, 404);
     p.check(4, "GET", "/nodes/design", None, 200);
 }
+
+#[path = "common/delegation.rs"]
+mod delegation;

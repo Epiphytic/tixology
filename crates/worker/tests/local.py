@@ -50,7 +50,7 @@ def check(port, method, path, status, node=None, response_node=None, signer=None
 
 
 @contextmanager
-def running(config, state, enabled):
+def running(config, state, enabled, jwt_config=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -67,6 +67,8 @@ def running(config, state, enabled):
                 "--var", f"TIXOLOGY_ORIGIN:http://127.0.0.1:{port}",
                 "--var", f"TIXOLOGY_OPERATOR:{OPERATOR}",
             ]
+        if jwt_config is not None:
+            command += ["--var", f"TIXOLOGY_JWT_CONFIG:{jwt_config}"]
         runtime = subprocess.Popen(
             command,
             cwd=ROOT,
