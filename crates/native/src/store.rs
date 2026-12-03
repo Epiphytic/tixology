@@ -14,9 +14,14 @@ use rusqlite::{
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
-    Db, Failure, MIGRATIONS, Reply, Request, dispatch, next_deadline, parse_root_recipient,
-    reap_expired,
+    Db, Failure, MIGRATIONS, Reply, Request, WatchFilter, authorize_watch, dispatch,
+    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
 };
+
+use crate::watch::{Subscription, WatchHub};
+
+const WATCH_SCHEMA_VERSION: u32 = 5;
+type StoreResult<T> = Result<Result<T, Failure>, Box<dyn Error + Send + Sync>>;
 
 const OPEN_PROJECT: OpenFlags =
     OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NOFOLLOW);
@@ -25,6 +30,7 @@ const OPEN_PROJECT: OpenFlags =
 pub struct Store {
     directory: PathBuf,
     lease_changes: Sender<PathBuf>,
+    watches: WatchHub,
 }
 
 impl Store {
@@ -45,20 +51,19 @@ impl Store {
             }
         }
         let (lease_changes, changes) = mpsc::channel();
+        let watches = WatchHub::default();
+        let timer_watches = watches.clone();
         std::thread::Builder::new()
             .name("project-lease-timer".to_owned())
-            .spawn(move || run_lease_timer(deadlines, changes))?;
+            .spawn(move || run_lease_timer(deadlines, changes, timer_watches))?;
         Ok(Self {
             directory,
             lease_changes,
+            watches,
         })
     }
 
-    pub fn request(
-        &self,
-        project: &str,
-        mut request: Request,
-    ) -> Result<Result<Reply, Failure>, Box<dyn Error + Send + Sync>> {
+    pub fn request(&self, project: &str, mut request: Request) -> StoreResult<Reply> {
         let path = self.path(project);
         let mut connection = if path.try_exists()? {
             open_project(&path, OPEN_PROJECT)?
@@ -102,13 +107,46 @@ impl Store {
             if !read_only {
                 // The scheduler takes the same SQLite write lock before observing changes.
                 // A failed notification therefore aborts this transaction before commit.
-                self.lease_changes.send(path)?;
+                self.lease_changes.send(path.clone())?;
+                let events = drain_watch_events(&Sqlite(&transaction))
+                    .map_err(|error| error.body.to_string())?;
+                self.watches.commit(transaction, &path, events)?;
+            } else {
+                transaction.commit()?;
             }
-            transaction.commit()?;
         } else {
             transaction.rollback()?;
         }
         Ok(result)
+    }
+
+    pub(crate) fn subscribe_watch(
+        &self,
+        project: &str,
+        principal: &str,
+        filter: &WatchFilter,
+        valid_until: i64,
+    ) -> StoreResult<Subscription> {
+        let path = self.path(project);
+        if !path.try_exists()? {
+            return Ok(Err(Failure {
+                status: 404,
+                body: serde_json::json!({"error": "project not found"}),
+            }));
+        }
+        let mut connection = open_project(&path, OPEN_PROJECT)?;
+        migrate(&mut connection)?;
+        let now = crate::unix_seconds();
+        if now > valid_until {
+            return Ok(Err(Failure {
+                status: 401,
+                body: serde_json::json!({"error": "authentication event expired"}),
+            }));
+        }
+        Ok(
+            authorize_watch(&Sqlite(&connection), principal, filter, now)
+                .map(|()| self.watches.subscribe(path)),
+        )
     }
 
     fn path(&self, project: &str) -> PathBuf {
@@ -122,6 +160,26 @@ impl Store {
     }
 }
 
+pub(crate) fn authorized_delivery(
+    path: &Path,
+    principal: &str,
+    filter: &WatchFilter,
+) -> Result<(), Failure> {
+    let connection = open_project(path, OPEN_PROJECT).map_err(|error| {
+        eprintln!("open project for watch delivery: {error}");
+        Failure {
+            status: 500,
+            body: serde_json::json!({"error": "project database error"}),
+        }
+    })?;
+    authorize_watch(
+        &Sqlite(&connection),
+        principal,
+        filter,
+        crate::unix_seconds(),
+    )
+}
+
 fn open_project(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
     let connection = Connection::open_with_flags(path, flags)?;
     connection.busy_timeout(Duration::from_secs(5))?;
@@ -129,7 +187,11 @@ fn open_project(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
     Ok(connection)
 }
 
-fn run_lease_timer(mut deadlines: HashMap<PathBuf, i64>, changes: Receiver<PathBuf>) {
+fn run_lease_timer(
+    mut deadlines: HashMap<PathBuf, i64>,
+    changes: Receiver<PathBuf>,
+    watches: WatchHub,
+) {
     loop {
         // A notification invalidates our estimate. Fetch the current deadline under
         // the write lock, even if notifications from concurrent commits arrive out of order.
@@ -141,7 +203,7 @@ fn run_lease_timer(mut deadlines: HashMap<PathBuf, i64>, changes: Receiver<PathB
             if *deadline > now {
                 return true;
             }
-            match recover_leases(path) {
+            match recover_leases(path, &watches) {
                 Ok(Some(next)) => *deadline = next,
                 Ok(None) => return false,
                 Err(error) => {
@@ -172,7 +234,10 @@ fn run_lease_timer(mut deadlines: HashMap<PathBuf, i64>, changes: Receiver<PathB
     }
 }
 
-fn recover_leases(path: &Path) -> Result<Option<i64>, Box<dyn Error + Send + Sync>> {
+fn recover_leases(
+    path: &Path,
+    watches: &WatchHub,
+) -> Result<Option<i64>, Box<dyn Error + Send + Sync>> {
     if !path.try_exists()? {
         return Ok(None);
     }
@@ -185,7 +250,12 @@ fn recover_leases(path: &Path) -> Result<Option<i64>, Box<dyn Error + Send + Syn
     let db = Sqlite(&transaction);
     reap_expired(&db, crate::unix_seconds()).map_err(|error| error.body.to_string())?;
     let next = next_deadline(&db).map_err(|error| error.body.to_string())?;
-    transaction.commit()?;
+    let events = if schema_version(&transaction)? >= WATCH_SCHEMA_VERSION {
+        drain_watch_events(&db).map_err(|error| error.body.to_string())?
+    } else {
+        Vec::new()
+    };
+    watches.commit(transaction, path, events)?;
     Ok(next)
 }
 
@@ -272,6 +342,7 @@ mod scheduler_tests {
         let store = Store {
             directory: directory.path().canonicalize().unwrap(),
             lease_changes,
+            watches: WatchHub::default(),
         };
         let key = "a".repeat(64);
         let req = Request {

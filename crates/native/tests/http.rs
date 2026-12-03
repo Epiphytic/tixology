@@ -193,7 +193,7 @@ fn migration_installs_saved_schema_with_fts_and_foreign_keys() {
     let version: i32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version as usize, tixology_domain::MIGRATIONS.len());
     connection
         .execute_batch(
             "CREATE TRIGGER check_connection AFTER INSERT ON nodes BEGIN

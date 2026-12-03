@@ -9,11 +9,11 @@ tixology = { path = "../.." }
 tixology-domain = { path = "../domain" }
 tixology-ontology = { path = "../ontology" }
 tixology-identity = { path = "../identity" }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
 http-body-util = "0.1"
 rusqlite = { version = "0.40", features = ["bundled"] }
 sha2 = "0.11"
-tokio = { version = "1", features = ["macros", "net", "rt"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 serde_json = "1"
 
 [dev-dependencies]

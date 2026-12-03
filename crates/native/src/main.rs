@@ -1,4 +1,5 @@
 mod store;
+mod watch;
 
 use std::{
     error::Error,
@@ -95,7 +96,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         return unauthorized.into_response();
     }
 
-    let Some(target) = parts.uri.path_and_query() else {
+    let Some(target) = parts.uri.path_and_query().cloned() else {
         return error(StatusCode::BAD_REQUEST, "missing request target");
     };
     // Workerd's URL parser resolves literal and percent-encoded dot segments.
@@ -147,6 +148,9 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         now,
         operator: server.operator,
     };
+    if request.method == "GET" && request.route.split('?').next() == Some("/watch") {
+        return watch::upgrade(parts, server.store, project_db, request).await;
+    }
     match tokio::task::spawn_blocking(move || server.store.request(&project_db, request)).await {
         Ok(Ok(result)) => {
             let (status, body) = match result {
@@ -165,7 +169,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
                     }
                     (reply.status, reply.body)
                 }
-                Err(failure) => (failure.status, failure.body),
+                Err(failure) => return domain_error(failure),
             };
             (
                 StatusCode::from_u16(status).expect("valid domain HTTP status"),
@@ -176,6 +180,14 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         Ok(Err(failure)) => internal_error(failure),
         Err(failure) => internal_error(failure),
     }
+}
+
+fn domain_error(failure: tixology_domain::Failure) -> axum::response::Response {
+    (
+        StatusCode::from_u16(failure.status).expect("valid domain HTTP status"),
+        Json(failure.body),
+    )
+        .into_response()
 }
 
 fn error(status: StatusCode, message: &str) -> axum::response::Response {
