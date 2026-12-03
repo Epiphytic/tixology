@@ -5,7 +5,7 @@ use crate::{Failure, Operation, validate_id};
 
 pub(super) const READ: u8 = 1;
 pub(super) const WRITE: u8 = 2;
-const CLAIM: u8 = 4;
+pub(super) const CLAIM: u8 = 4;
 pub(super) const APPEND: u8 = 8;
 const MAX_DEPTH: u8 = 32;
 
@@ -83,15 +83,21 @@ pub fn parse_root_recipient(body: &[u8]) -> Result<String, Failure> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Delegation {
-    id: String,
+pub(super) struct GrantRequest {
+    pub(super) id: String,
     parent_id: String,
-    recipient: String,
-    branch: String,
+    pub(super) branch: String,
     actions: Vec<String>,
     tree: Option<String>,
     expires_at: Option<i64>,
     delegable: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct Delegation {
+    recipient: String,
+    #[serde(flatten)]
+    grant: GrantRequest,
 }
 
 impl Operation<'_> {
@@ -221,6 +227,14 @@ impl Operation<'_> {
 
     pub(super) fn delegate(&self) -> Result<Value, Failure> {
         let input: Delegation = self.parse()?;
+        self.delegate_grant(input.grant, &input.recipient)
+    }
+
+    pub(super) fn delegate_grant(
+        &self,
+        input: GrantRequest,
+        recipient: &str,
+    ) -> Result<Value, Failure> {
         validate_id(&input.id)?;
         validate_id(&input.parent_id)?;
         if ["root-task", "root-spec", "root-history"]
@@ -237,7 +251,7 @@ impl Operation<'_> {
                 "grant ID is reserved for project roots",
             ));
         }
-        validate_key(&input.recipient)?;
+        validate_key(recipient)?;
         // Reuse the baseline's exact canonical path validation.
         tixology::Node {
             id: input.id.clone(),
@@ -279,7 +293,7 @@ impl Operation<'_> {
                 .expires_at
                 .zip(expires_at)
                 .is_some_and(|(parent, child)| child > parent)
-            || self.key_revoked(&input.recipient)?
+            || self.key_revoked(recipient)?
         {
             return Err(Failure::forbidden());
         }
@@ -288,7 +302,7 @@ impl Operation<'_> {
             id: input.id,
             parent_id: Some(input.parent_id),
             issuer: self.req.principal.clone(),
-            recipient: input.recipient,
+            recipient: recipient.into(),
             tree: tree.into(),
             branch: input.branch,
             actions,
@@ -355,7 +369,7 @@ impl Operation<'_> {
     }
 }
 
-fn validate_key(key: &str) -> Result<(), Failure> {
+pub(super) fn validate_key(key: &str) -> Result<(), Failure> {
     if key.len() != 64
         || !key
             .bytes()
