@@ -342,13 +342,63 @@ fn equivalent(left: &HashSet<Triple>, right: &HashSet<Triple>) -> Result<bool, F
         occupied: HashSet::new(),
         budget: MAX_ISOMORPHISM_STEPS,
     }
-    .search(&assignments)
+    .search(&connected_order(assignments))
 }
 
 struct Assignment<'a, 'b> {
     node: BlankNodeRef<'a>,
     triples: Vec<TripleRef<'a>>,
     candidates: &'b [BlankNodeRef<'a>],
+}
+
+// Use the most selective node to begin each blank-node component. Walking
+// adjacent nodes makes mapped triples constrain each choice immediately,
+// even when many nodes in a list have identical local signatures.
+fn connected_order<'a, 'b>(assignments: Vec<Assignment<'a, 'b>>) -> Vec<Assignment<'a, 'b>> {
+    let ranks: HashMap<_, _> = assignments
+        .iter()
+        .enumerate()
+        .map(|(rank, assignment)| (assignment.node, rank))
+        .collect();
+    let mut unordered: Vec<_> = assignments.into_iter().map(Some).collect();
+    let mut ordered = Vec::with_capacity(unordered.len());
+    let mut next = Vec::new();
+    for root in 0..unordered.len() {
+        next.push(root);
+        while let Some(rank) = next.pop() {
+            if let Some(assignment) = unordered[rank].take() {
+                let mut adjacent: Vec<_> = assignment
+                    .triples
+                    .iter()
+                    .flat_map(|triple| blank_nodes(*triple))
+                    .map(|node| ranks[&node])
+                    .filter(|&rank| unordered[rank].is_some())
+                    .collect();
+                adjacent.sort_unstable_by(|a, b| b.cmp(a));
+                adjacent.dedup();
+                next.extend(adjacent);
+                ordered.push(assignment);
+            }
+        }
+    }
+    ordered
+}
+
+fn triple_bytes(triple: TripleRef<'_>) -> usize {
+    let subject = match triple.subject {
+        NamedOrBlankNodeRef::NamedNode(node) => node.as_str().len(),
+        NamedOrBlankNodeRef::BlankNode(node) => node.as_str().len(),
+    };
+    let object = match triple.object {
+        TermRef::NamedNode(iri) => iri.as_str().len(),
+        TermRef::BlankNode(node) => node.as_str().len(),
+        TermRef::Literal(literal) => {
+            literal.value().len()
+                + literal.datatype().as_str().len()
+                + literal.language().map_or(0, str::len)
+        }
+    };
+    subject + triple.predicate.as_str().len() + object
 }
 
 struct Isomorphism<'a, 'b> {
@@ -359,24 +409,34 @@ struct Isomorphism<'a, 'b> {
 }
 
 impl<'a> Isomorphism<'a, '_> {
+    fn charge(&mut self, term_bytes: usize) -> Result<(), Failure> {
+        // Bound hashing of expanded IRIs and long literal values during search.
+        self.budget = self
+            .budget
+            .checked_sub(1 + term_bytes / 128)
+            .ok_or_else(rdf_limit)?;
+        Ok(())
+    }
+
     fn search(&mut self, remaining: &[Assignment<'a, '_>]) -> Result<bool, Failure> {
         let Some((assignment, remaining)) = remaining.split_first() else {
             return Ok(true);
         };
         for &candidate in assignment.candidates {
-            self.budget = self.budget.checked_sub(1).ok_or_else(rdf_limit)?;
+            self.charge(assignment.node.as_str().len() + candidate.as_str().len())?;
             if !self.occupied.insert(candidate) {
                 continue;
             }
             self.mapping.insert(assignment.node, candidate);
             let mut consistent = true;
             for &triple in &assignment.triples {
-                self.budget = self.budget.checked_sub(1).ok_or_else(rdf_limit)?;
-                if let Some(mapped) = relabel(triple, |node| self.mapping.get(&node).copied())
-                    && !self.right.contains(&mapped)
-                {
-                    consistent = false;
-                    break;
+                self.charge(blank_nodes(triple).map(|node| node.as_str().len()).sum())?;
+                if let Some(mapped) = relabel(triple, |node| self.mapping.get(&node).copied()) {
+                    self.charge(triple_bytes(mapped))?;
+                    if !self.right.contains(&mapped) {
+                        consistent = false;
+                        break;
+                    }
                 }
             }
             if consistent && self.search(remaining)? {

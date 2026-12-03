@@ -209,6 +209,15 @@ def check_scoped_imports(port, signer):
     body = check(port, "POST", f"{project}/exports/turtle", 200, export, signer=signer)
     assert '<urn:test:name> "café"@fr' in body.decode(), body
 
+    # Parsing the same collection generates new anonymous blank-node labels.
+    collection = {**graph, "source": "list", "content": (
+        '<urn:test:root> <urn:test:list> (' + ' "x"' * 100 + ' ) .'
+    )}
+    check(port, "POST", f"{project}/imports", 200, collection,
+          {"created": 1, "updated": 0, "skipped": 0}, signer)
+    check(port, "POST", f"{project}/imports", 200, collection,
+          {"created": 0, "updated": 0, "skipped": 1}, signer)
+
 
 def check_history_imports(port, signer):
     project = "/projects/demo"
