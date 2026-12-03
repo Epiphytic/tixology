@@ -859,3 +859,24 @@ fn imported_beads_fixture_materializes_closed_dependency_chain_once() {
     original.sort();
     assert_eq!(completed, original);
 }
+
+#[test]
+fn beads_import_rejects_ambiguous_json_identifiers() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
+    for content in [
+        "  \n\t",
+        r#"{"id":"first","id":"second","title":"Ambiguous","status":"open"}"#,
+        r#"{"id":"first","title":"Ambiguous","status":"open","dependencies":[{"depends_on_id":"missing","depends_on_id":"other","type":"blocks"}]}"#,
+    ] {
+        let body = json!({
+            "destination": "/task/imports/",
+            "source": "ambiguous",
+            "format": "beads",
+            "content": content
+        });
+        let (status, reply) = server.request("POST", "/projects/alpha/imports", &body.to_string());
+        assert_eq!(status, 400, "{reply}");
+    }
+}

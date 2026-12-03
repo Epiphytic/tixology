@@ -1,7 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{Error, MapAccess, SeqAccess, Visitor},
+};
+use serde_json::{Map, Value, json};
 
 use super::{Counts, Import, Outcome, conflict, decide, import_id, parse_time};
 use crate::{
@@ -45,6 +51,7 @@ struct Current {
     local_time: Option<i64>,
     completed_at: Option<i64>,
     dependencies: Option<String>,
+    lease_deadline: Option<i64>,
 }
 
 struct Candidate {
@@ -79,18 +86,83 @@ fn optional_time(value: &Value, key: &str) -> Result<Option<i64>, Failure> {
     }
 }
 
+// Reject ambiguous keys before untyped JSON can collapse them into a single value.
+struct UniqueJson(Value);
+
+impl<'de> Deserialize<'de> for UniqueJson {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct JsonVisitor;
+
+        impl<'de> Visitor<'de> for JsonVisitor {
+            type Value = UniqueJson;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("JSON without duplicate object keys")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+                let mut object = Map::new();
+                while let Some((key, UniqueJson(value))) = input.next_entry()? {
+                    if object.insert(key, value).is_some() {
+                        return Err(A::Error::custom("duplicate JSON object key"));
+                    }
+                }
+                Ok(UniqueJson(Value::Object(object)))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+                let mut array = Vec::new();
+                while let Some(UniqueJson(value)) = input.next_element()? {
+                    array.push(value);
+                }
+                Ok(UniqueJson(Value::Array(array)))
+            }
+
+            fn visit_bool<E: Error>(self, value: bool) -> Result<Self::Value, E> {
+                Ok(UniqueJson(value.into()))
+            }
+
+            fn visit_i64<E: Error>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(UniqueJson(value.into()))
+            }
+
+            fn visit_u64<E: Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(UniqueJson(value.into()))
+            }
+
+            fn visit_f64<E: Error>(self, value: f64) -> Result<Self::Value, E> {
+                Ok(UniqueJson(value.into()))
+            }
+
+            fn visit_str<E: Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(UniqueJson(value.into()))
+            }
+
+            fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
+                Ok(UniqueJson(Value::Null))
+            }
+        }
+
+        deserializer.deserialize_any(JsonVisitor)
+    }
+}
+
 fn decode_issues(content: &str) -> Result<Vec<Issue>, Failure> {
     let invalid = |_| Failure::bad_request("invalid Beads JSON");
     if content.trim().is_empty() {
         return Err(Failure::bad_request("Beads content is empty"));
     }
-    let values = match serde_json::from_str::<Value>(content) {
-        Ok(Value::Array(values)) => values,
-        Ok(value) => vec![value],
+    let values = match serde_json::from_str::<UniqueJson>(content) {
+        Ok(UniqueJson(Value::Array(values))) => values,
+        Ok(UniqueJson(value)) => vec![value],
         Err(_) => content
             .lines()
             .filter(|line| !line.trim().is_empty())
-            .map(|line| serde_json::from_str(line).map_err(invalid))
+            .map(|line| {
+                serde_json::from_str(line)
+                    .map(|UniqueJson(value)| value)
+                    .map_err(invalid)
+            })
             .collect::<Result<Vec<_>, _>>()?,
     };
     if values.len() > MAX_ISSUES {
@@ -311,11 +383,12 @@ impl Operation<'_> {
             .map_err(|reason| conflict(&candidate.issue.id, reason))?;
             counts.add(outcome);
             if !matches!(outcome, Outcome::Skipped) {
-                let leased = self.query(
-                    "SELECT 1 AS leased FROM task_leases WHERE task_id = ?1 AND expires_at > ?2",
-                    &[json!(candidate.id), json!(self.req.now)],
-                )?;
-                if !leased.is_empty() {
+                if candidate
+                    .current
+                    .as_ref()
+                    .and_then(|current| current.lease_deadline)
+                    .is_some_and(|deadline| deadline > self.req.now)
+                {
                     return Err(conflict(&candidate.issue.id, "task has an active lease"));
                 }
                 writes.push(candidate);
@@ -338,9 +411,10 @@ impl Operation<'_> {
     fn imported_task(&self, input: &Import, external: &str) -> Result<Option<Current>, Failure> {
         self.query(
             "SELECT i.task_id, n.path, n.title, n.document, i.source_time, i.local_time,
-                    s.completed_at, i.dependencies
+                    s.completed_at, i.dependencies, l.expires_at AS lease_deadline
              FROM import_tasks i JOIN nodes n ON n.id = i.task_id
              LEFT JOIN task_state s ON s.task_id = n.id
+             LEFT JOIN task_leases l ON l.task_id = n.id
              WHERE i.destination = ?1 AND i.source = ?2 AND i.external_id = ?3",
             &[
                 json!(input.destination),
@@ -437,10 +511,17 @@ impl Operation<'_> {
             )?;
         }
         // Expired leases are no longer active and must not mask a newly imported lifecycle.
-        self.query(
-            "DELETE FROM task_leases WHERE task_id = ?1 AND expires_at <= ?2",
-            &[json!(candidate.id), json!(self.req.now)],
-        )?;
+        if candidate
+            .current
+            .as_ref()
+            .and_then(|current| current.lease_deadline)
+            .is_some()
+        {
+            self.query(
+                "DELETE FROM task_leases WHERE task_id = ?1 AND expires_at <= ?2",
+                &[json!(candidate.id), json!(self.req.now)],
+            )?;
+        }
         let baseline = json!({
             "title": issue.title,
             "document": &issue.document,
@@ -480,22 +561,35 @@ impl Operation<'_> {
     }
 
     fn validate_imported_task(&self, candidate: &Candidate) -> Result<(), Failure> {
+        let adds_blocker = blocking(&candidate.after)
+            .difference(&blocking(&candidate.before))
+            .next()
+            .is_some();
+        let changes_existing_lifecycle = candidate.current.as_ref().is_some_and(|current| {
+            current.completed_at.is_some() != candidate.issue.completed_at.is_some()
+        });
+        if !adds_blocker && !changes_existing_lifecycle {
+            return Ok(());
+        }
+
         let id = json!(candidate.id);
-        let cycle = self.query(
-            "WITH RECURSIVE reachable(id) AS (
-                 SELECT to_id FROM edges WHERE from_id = ?1 AND kind = 'depends_on'
-                 UNION
-                 SELECT e.to_id FROM reachable r JOIN edges e ON e.from_id = r.id
-                 WHERE e.kind = 'depends_on'
-             )
-             SELECT 1 AS cycle FROM reachable WHERE id = ?1 LIMIT 1",
-            std::slice::from_ref(&id),
-        )?;
-        if !cycle.is_empty() {
-            return Err(conflict(
-                &candidate.issue.id,
-                "task dependency would form a cycle",
-            ));
+        if adds_blocker {
+            let cycle = self.query(
+                "WITH RECURSIVE reachable(id) AS (
+                     SELECT to_id FROM edges WHERE from_id = ?1 AND kind = 'depends_on'
+                     UNION
+                     SELECT e.to_id FROM reachable r JOIN edges e ON e.from_id = r.id
+                     WHERE e.kind = 'depends_on'
+                 )
+                 SELECT 1 AS cycle FROM reachable WHERE id = ?1 LIMIT 1",
+                std::slice::from_ref(&id),
+            )?;
+            if !cycle.is_empty() {
+                return Err(conflict(
+                    &candidate.issue.id,
+                    "task dependency would form a cycle",
+                ));
+            }
         }
         let blocked = self.query(
             "WITH affected AS (
