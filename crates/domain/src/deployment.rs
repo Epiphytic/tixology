@@ -20,13 +20,14 @@ const TREES: [(&str, &str, u8); 3] = [
 const LIVE_DEPLOYMENT: &str = "
 WITH RECURSIVE live AS (
     SELECT * FROM deployment_grants
-    WHERE generation = ?1 AND parent_id IS NULL
+    WHERE generation = ?1 AND parent_id IS NULL AND (expires_at IS NULL OR expires_at > ?3)
       AND NOT EXISTS (SELECT 1 FROM deployment_anchors WHERE generation = ?1 AND revoked_at IS NOT NULL)
       AND recipient NOT IN (SELECT principal FROM deployment_revocations)
     UNION ALL
     SELECT g.* FROM live p
     CROSS JOIN deployment_grants g INDEXED BY deployment_grants_parent ON g.generation = ?1 AND g.parent_id = p.id
-    WHERE g.recipient NOT IN (SELECT principal FROM deployment_revocations)
+    WHERE (g.expires_at IS NULL OR g.expires_at > ?3)
+      AND g.recipient NOT IN (SELECT principal FROM deployment_revocations)
       AND (?2 IS NULL OR g.project IS NULL OR g.project = ?2)
 )
 ";
@@ -255,14 +256,21 @@ fn configure(db: &dyn Db, cold: &str, now: i64) -> Result<i64, Failure> {
     number(&rows[0], "generation")
 }
 
-fn insert(db: &dyn Db, grant: &mut DeploymentGrant) -> Result<(), Failure> {
+fn insert(db: &dyn Db, grant: &mut DeploymentGrant, now: i64) -> Result<(), Failure> {
     let count = query(
         db,
         "SELECT count(*) AS total FROM deployment_grants WHERE generation = ?1",
         &[json!(grant.generation)],
     )?;
     if number(&count[0], "total")? >= MAX_GRANTS {
-        return Err(Failure::new(409, "deployment grant limit reached"));
+        let live = query(
+            db,
+            &format!("{LIVE_DEPLOYMENT} SELECT count(*) AS total FROM live"),
+            &[json!(grant.generation), Value::Null, json!(now)],
+        )?;
+        if number(&live[0], "total")? >= MAX_GRANTS {
+            return Err(Failure::new(409, "active deployment grant limit reached"));
+        }
     }
     let rows = query(
         db,
@@ -368,15 +376,14 @@ fn delegate(
         .query(
             &format!(
                 "{LIVE_DEPLOYMENT}
-            SELECT * FROM live WHERE id = ?3 AND recipient = ?4 AND delegable = 1
-              AND (expires_at IS NULL OR expires_at > ?5)"
+            SELECT * FROM live WHERE id = ?4 AND recipient = ?5 AND delegable = 1"
             ),
             &[
                 json!(generation),
                 json!(input.project),
+                json!(req.now),
                 json!(input.parent_id),
                 json!(req.principal),
-                json!(req.now),
             ],
         )?
         .pop()
@@ -447,14 +454,13 @@ fn revoke_key(
                 .query(
                     &format!(
                         "{LIVE_DEPLOYMENT}
-                SELECT id FROM live WHERE recipient = ?3 AND project IS NULL AND delegable = 1
-                  AND (expires_at IS NULL OR expires_at > ?4) LIMIT 1"
+                SELECT id FROM live WHERE recipient = ?4 AND project IS NULL AND delegable = 1 LIMIT 1"
                     ),
                     &[
                         json!(generation),
                         Value::Null,
-                        json!(req.principal),
                         json!(req.now),
+                        json!(req.principal),
                     ],
                 )?
                 .is_empty()
@@ -524,7 +530,7 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         }
         _ => return Err(Failure::new(404, "route not found")),
     };
-    insert(db, &mut grant)?;
+    insert(db, &mut grant, req.now)?;
     Ok(Reply {
         status: 201,
         body: grant.response(),
@@ -571,7 +577,7 @@ pub fn deployment_snapshot_since(
     for row in query(
         db,
         &format!("{LIVE_DEPLOYMENT} SELECT * FROM live"),
-        &[json!(generation), json!(project)],
+        &[json!(generation), json!(project), json!(now)],
     )? {
         let grant: DeploymentGrant = decode(row)?;
         grants.extend(grant.projected());

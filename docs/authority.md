@@ -12,9 +12,13 @@ A deployment grant can cover all projects, one project, or a branch within one p
 
 The returned `roots` map identifies the corresponding project grants by tree. Use the returned ID as `parent_id` in a project-local delegation. Multiple independent grants can authorize the same agent.
 
+The deployment supports 2,048 live deployment grants, counting epochs. Expiring a grant or revoking its key frees capacity. Project-local grants use the project's own store. A live, delegable deployment-wide grant can revoke ordinary agent keys across the deployment. Only the cold root can revoke an epoch key or itself.
+
 A deployment-wide key revocation removes the key's effective access in every project. It also invalidates every grant that relies on the revoked key anywhere in its ancestry. A descendant retains access where a separate, live chain authorizes it. Open watches recheck authority before sending matching events.
 
 To rotate a working key, authorize a new epoch, reissue the grants you want to keep, then revoke the old epoch. To recover after loss of the cold key, configure a **fresh** cold public key in the deployment and authorize a fresh epoch. Projects retain their data. Old grants do not transfer to the new authority, even when grant names are reused. Keep access to the deployment configuration secured independently of the signing keys.
+
+The native authority ledger is `deployment-authority.sqlite3` in the server's database directory. On Cloudflare it lives in the `PROJECTS` SQLite Durable Object named `/v1/deployment`. Back up this ledger alongside the projects. A project remembers the ledger identity and revision it authorized against. If a restored ledger has a conflicting history, the project fails closed. Recover using a compatible ledger backup, then change the configured cold key if needed.
 
 See the [deployment setup](operations.md) and [CLI reference](../crates/cli/README.md) for key creation and signing commands.
 

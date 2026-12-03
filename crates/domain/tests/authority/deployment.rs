@@ -527,3 +527,30 @@ fn status_reports_latest_active_epoch_and_exact_expiry() {
     assert_eq!(after_expiry["epoch"], first["epoch"]);
     assert_eq!(after_expiry["epoch_initialized"], true);
 }
+
+#[test]
+fn retiring_a_full_epoch_frees_deployment_grant_capacity() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, "/epochs", json!({"id":"old","recipient":ROOT}), 1),
+        201,
+    );
+    ledger.execute(
+        "WITH RECURSIVE n(i) AS (VALUES (2) UNION ALL SELECT i+1 FROM n WHERE i < 2048)
+         INSERT INTO deployment_grants (generation,id,token,parent_id,issuer,recipient,delegable,depth)
+         SELECT 1, printf('g%d',i), lower(hex(randomblob(32))), 'old', ?1, ?2, 1, 2 FROM n",
+        rusqlite::params![ROOT, CHILD],
+    ).unwrap();
+    let replacement = deployment_req(OP, "/epochs", json!({"id":"new","recipient":CHILD}), 2);
+    command(&mut ledger, OP, &replacement, 409);
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, &format!("/keys/{ROOT}/revoke"), json!({}), 3),
+        200,
+    );
+    command(&mut ledger, OP, &replacement, 201);
+}
