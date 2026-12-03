@@ -94,10 +94,12 @@ impl Store {
             dispatch(&Sqlite(&transaction), &request)
         };
         if result.is_ok() {
-            transaction.commit()?;
             if request.method != "GET" {
+                // The scheduler takes the same SQLite write lock before observing changes.
+                // A failed notification therefore aborts this transaction before commit.
                 self.lease_changes.send(path)?;
             }
+            transaction.commit()?;
         } else {
             transaction.rollback()?;
         }
@@ -253,5 +255,39 @@ fn sql_value(value: &Value) -> Result<SqlValue, String> {
         Value::Number(number) if number.is_f64() => Ok(SqlValue::Real(number.as_f64().unwrap())),
         Value::String(value) => Ok(SqlValue::Text(value.clone())),
         _ => Err("unsupported SQLite parameter".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod scheduler_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn scheduler_failure_does_not_commit_a_reported_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let (lease_changes, receiver) = mpsc::channel();
+        drop(receiver);
+        let store = Store {
+            directory: directory.path().canonicalize().unwrap(),
+            lease_changes,
+        };
+        let key = "a".repeat(64);
+        let req = Request {
+            method: "POST".into(),
+            route: "/bootstrap".into(),
+            principal: key.clone(),
+            operator: key.clone(),
+            body: json!({"recipient":key}).to_string().into_bytes(),
+            event_id: "1".repeat(64),
+            now: 0,
+            valid_until: i64::MAX,
+        };
+        assert!(store.request("scheduler", req).is_err());
+        let db = Connection::open(store.path("scheduler")).unwrap();
+        let grants: i64 = db
+            .query_row("SELECT count(*) FROM grants", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(grants, 0);
     }
 }
