@@ -208,3 +208,58 @@ fn signed_request_verification_profile() {
         );
     }
 }
+#[test]
+fn lease_and_idle_jwt_expirations_each_wake_watchers() {
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"jwt-task","parent_id":"root-task","branch":"/task/",
+            "recipient":principal(&p,1),"actions":["read"]
+        })),
+        201,
+    );
+    for task in ["first", "second"] {
+        p.check(
+            1,
+            "POST",
+            "/nodes",
+            Some(json!({
+                "id":task,"path":format!("/task/{task}/"),"title":task
+            })),
+            201,
+        );
+    }
+    let mut control = socket::Watch::connect(&p, 1, "/watch?branch=/task/&status=open");
+    let mut short = socket::Watch::with_header(
+        &p,
+        "/watch?branch=/task/&status=completed",
+        &format!("Bearer {}", token(1, false, now() + 3)),
+    );
+    let mut long = socket::Watch::with_header(
+        &p,
+        "/watch?branch=/task/&status=completed",
+        &format!("Bearer {}", token(1, false, now() + 5)),
+    );
+    p.check(
+        1,
+        "POST",
+        "/tasks/first/claim",
+        Some(json!({"lease_seconds":1})),
+        200,
+    );
+    p.check(
+        1,
+        "POST",
+        "/tasks/second/claim",
+        Some(json!({"lease_seconds":7})),
+        200,
+    );
+    assert_eq!(control.event()["id"], "first");
+    short.expect_access_ended();
+    long.expect_access_ended();
+    assert_eq!(control.event()["id"], "second");
+}
