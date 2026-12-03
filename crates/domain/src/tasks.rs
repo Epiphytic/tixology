@@ -31,17 +31,20 @@ live_branches AS MATERIALIZED (
     SELECT DISTINCT g.branch, g.actions FROM grants g JOIN lineage l ON g.id = l.leaf
     WHERE l.parent_id IS NULL
 ),
+claimable_branches AS MATERIALIZED (
+    SELECT DISTINCT max(c.branch, r.branch) AS branch
+    FROM live_branches c JOIN live_branches r
+      ON substr(c.branch, 1, length(r.branch)) = r.branch
+      OR substr(r.branch, 1, length(c.branch)) = c.branch
+    WHERE (c.actions & ?4) != 0 AND (r.actions & ?6) != 0
+),
 queue AS (
     SELECT DISTINCT n.path, n.id, s.assignee
-    FROM live_branches c JOIN nodes n
+    FROM claimable_branches c CROSS JOIN nodes n
       ON n.path >= max(c.branch, ?5) AND n.path < substr(c.branch, 1, length(c.branch)-1) || '0'
     LEFT JOIN task_state s ON s.task_id = n.id
-    WHERE (c.actions & ?4) != 0 AND n.path != ?5 AND s.completed_at IS NULL
+    WHERE n.path != ?5 AND s.completed_at IS NULL
       AND (s.assignee IS NULL OR s.assignee = ?2)
-      AND EXISTS (
-          SELECT 1 FROM live_branches r
-          WHERE (r.actions & ?6) != 0 AND substr(n.path, 1, length(r.branch)) = r.branch
-      )
       AND NOT EXISTS (
           SELECT 1 FROM task_leases l WHERE l.task_id = n.id AND l.expires_at > ?1
       )
@@ -500,7 +503,8 @@ mod tests {
         }
         conn.execute_batch(
             "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth)
-             VALUES ('claim', 'operator', 'caller', 'task', '/task/scope/', 5, 1, 1);
+             VALUES ('claim', 'operator', 'caller', 'task', '/task/', 4, 1, 1),
+                    ('read', 'operator', 'caller', 'task', '/task/scope/', 1, 1, 1);
              INSERT INTO nodes (id, path, title) VALUES ('target', '/task/scope/target/', 'Target');",
         )
         .unwrap();

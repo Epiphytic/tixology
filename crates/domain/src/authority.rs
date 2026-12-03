@@ -84,7 +84,7 @@ pub fn parse_root_recipient(body: &[u8]) -> Result<String, Failure> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GrantRequest {
-    pub(super) id: String,
+    id: String,
     parent_id: String,
     pub(super) branch: String,
     actions: Vec<String>,
