@@ -2,6 +2,7 @@
 
 import base64
 from contextlib import closing, contextmanager
+import hashlib
 import http.client
 import json
 import os
@@ -141,6 +142,8 @@ def main():
             check(port, "POST", "/projects/other/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)
             check(port, "POST", "/projects/other/nodes", 201, NODE, NODE, signer=signer)
             check(port, "GET", "/projects/demo/_storage-probe", 200, signer=signer)
+            check_scoped_imports(port, signer)
+            check_import_watches(port, signer)
             # Both fixtures use independent projects so their idle intervals can overlap.
             with subprocess.Popen(
                 ["cargo", "test", "--locked", "--manifest-path", str(QA_ROOT / "Cargo.toml"),
@@ -187,6 +190,50 @@ def main():
     print(f"workerd SQLite {versions.pop()}: authenticated HTTP persistence, project isolation, "
           "lease alarms, watch hibernation, rollback, foreign keys, FTS5 unicode61, "
           "STRICT, RETURNING, and JSON passed")
+
+
+def check_scoped_imports(port, signer):
+    project = "/projects/demo"
+    destination = "/spec/import-test/"
+    content = '@prefix ex: <urn:test:> . _:a ex:next [ ex:name "café"@fr ] .'
+    graph = {"destination": destination, "source": "Ontology fixture #1", "format": "turtle",
+             "content": content}
+    check(port, "POST", f"{project}/imports", 401, graph)
+    check(port, "POST", f"{project}/imports", 200, graph,
+          {"created": 1, "updated": 0, "skipped": 0}, signer)
+    equivalent = '_:c <urn:test:name> "café"@fr . _:b <urn:test:next> _:c .'
+    check(port, "POST", f"{project}/imports", 200, {**graph, "content": equivalent},
+          {"created": 0, "updated": 0, "skipped": 1}, signer)
+    export = {"mode": "import", "destination": destination, "source": graph["source"]}
+    body = check(port, "POST", f"{project}/exports/turtle", 200, export, signer=signer)
+    assert '<urn:test:name> "café"@fr' in body.decode(), body
+
+
+def check_import_watches(port, signer):
+    project = "demo"
+    destination = "/task/import-watch/"
+    source = "watch fixture"
+    external_id = "issue-1"
+    parts = [value.encode() for value in (project, destination, source, external_id)]
+    digest = hashlib.sha256(b"tixology:import:beads:v1\0")
+    for part in parts:
+        digest.update(len(part).to_bytes(8, "big"))
+        digest.update(part)
+    task_id = f"import-{digest.hexdigest()}"
+    path = f"/projects/{project}"
+    payload = {"destination": destination, "source": source, "format": "beads",
+               "content": json.dumps({"id": external_id, "title": "Imported task", "status": "open"})}
+    with watch_socket(port, f"{path}/watch?branch={destination}", signer) as (sock, stream):
+        status, body = request(port, "POST", f"{path}/imports", payload, signer, fail_alarm=True)
+        assert status == 500, body
+        check(port, "GET", f"{path}/nodes/{task_id}", 404, signer=signer)
+        assert not select.select([sock], [], [], 0.2)[0], "Rolled-back import sent a watch frame"
+        check(port, "POST", f"{path}/imports", 200, payload,
+              {"created": 1, "updated": 0, "skipped": 0}, signer)
+        check_watch_frame(stream, task_id, destination + task_id + "/", "open")
+        check(port, "POST", f"{path}/imports", 200, payload,
+              {"created": 0, "updated": 0, "skipped": 1}, signer)
+        assert not select.select([sock], [], [], 0.2)[0], "Unchanged import sent a watch frame"
 
 
 @contextmanager
@@ -244,7 +291,9 @@ def check_watch_frame(stream, task, path, status):
         return data
 
     opcode, length = read_exactly(2)
-    assert opcode == 0x81 and length < 126, (opcode, length)
+    assert opcode == 0x81 and length <= 126, (opcode, length)
+    if length == 126:
+        length = int.from_bytes(read_exactly(2), "big")
     assert json.loads(read_exactly(length)) == {"id": task, "path": path, "status": status}
 
 
@@ -252,6 +301,9 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TABLE import_tasks;
+            DROP TABLE import_graphs;
+            ALTER TABLE edges DROP COLUMN native;
             DROP TRIGGER task_watch_create;
             DROP TRIGGER task_watch_claim;
             DROP TRIGGER task_watch_reclaim;
@@ -298,7 +350,7 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (5,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (6,)
 
 
 def assert_task_reaped(databases):
