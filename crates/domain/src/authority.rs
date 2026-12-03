@@ -36,7 +36,7 @@ WITH RECURSIVE lineage(leaf, id, parent_id, live, depth) AS (
     WHERE l.live AND l.depth < 32
 )
 SELECT g.* FROM grants g JOIN lineage l ON g.id = l.leaf
-WHERE l.parent_id IS NULL AND l.live";
+WHERE l.parent_id IS NULL AND l.live LIMIT 1";
 
 #[derive(Deserialize, Serialize)]
 struct Grant {
@@ -70,7 +70,7 @@ impl Grant {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Bootstrap {
+struct RootRecipient {
     recipient: String,
 }
 
@@ -155,13 +155,37 @@ impl Operation<'_> {
         Ok(())
     }
 
-    pub(super) fn bootstrap(&self) -> Result<Value, Failure> {
+    pub(super) fn issue_roots(&self, recover: bool) -> Result<Value, Failure> {
         self.require_operator()?;
-        let input: Bootstrap = self.parse()?;
+        let input: RootRecipient = self.parse()?;
         validate_key(&input.recipient)?;
         if self.key_revoked(&input.recipient)? {
             return Err(Failure::forbidden());
         }
+
+        let generation = if recover {
+            // Retire prior roots in place. Their descendants keep their original
+            // parent pointers and never inherit authority from the replacement.
+            let bootstrapped = !self
+                .query(
+                    "SELECT id FROM grants WHERE id = 'root-task' AND parent_id IS NULL",
+                    &[],
+                )?
+                .is_empty();
+            if !bootstrapped {
+                return Err(Failure::new(
+                    409,
+                    "project must be bootstrapped before recovery",
+                ));
+            }
+            self.query(
+                "UPDATE grants SET revoked_at = ?1 WHERE parent_id IS NULL AND revoked_at IS NULL",
+                &[json!(self.req.now)],
+            )?;
+            format!("-{}", self.req.event_id)
+        } else {
+            String::new()
+        };
 
         let roots = [
             ("task", READ | WRITE | CLAIM),
@@ -171,7 +195,7 @@ impl Operation<'_> {
         let mut grants = Vec::with_capacity(roots.len());
         for (tree, actions) in roots {
             let grant = Grant {
-                id: format!("root-{tree}"),
+                id: format!("root-{tree}{generation}"),
                 parent_id: None,
                 issuer: self.req.principal.clone(),
                 recipient: input.recipient.clone(),
@@ -193,6 +217,20 @@ impl Operation<'_> {
         let input: Delegation = self.parse()?;
         validate_id(&input.id)?;
         validate_id(&input.parent_id)?;
+        if ["root-task", "root-spec", "root-history"]
+            .iter()
+            .any(|root| {
+                &input.id == root
+                    || input
+                        .id
+                        .strip_prefix(root)
+                        .is_some_and(|suffix| suffix.starts_with('-'))
+            })
+        {
+            return Err(Failure::bad_request(
+                "grant ID is reserved for project roots",
+            ));
+        }
         validate_key(&input.recipient)?;
         // Reuse the baseline's exact canonical path validation.
         tixology::Node {
@@ -269,7 +307,7 @@ impl Operation<'_> {
                  SELECT g.id, g.parent_id, g.issuer, l.depth + 1
                  FROM lineage l JOIN grants g ON l.parent_id = g.id WHERE l.depth < 32
              )
-             SELECT id FROM lineage WHERE issuer = ?2 LIMIT 1",
+             SELECT id FROM lineage WHERE parent_id IS NOT NULL AND issuer = ?2 LIMIT 1",
                     &[json!(id), json!(self.req.principal)],
                 )?
                 .is_empty();

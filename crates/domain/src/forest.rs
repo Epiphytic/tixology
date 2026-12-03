@@ -150,7 +150,7 @@ impl Operation<'_> {
         if tree(&current.path) == "history"
             || !self.permitted(tree(&current.path), &current.path, WRITE)?
         {
-            return Err(Failure::forbidden());
+            return Err(self.denied_node_mutation(&current.path)?);
         }
         let node = Node {
             id: current.id,
@@ -188,10 +188,29 @@ impl Operation<'_> {
     pub(super) fn create_edge(&self) -> Result<Value, Failure> {
         let input: CreateEdge = self.parse()?;
         let from = self.load_node(&input.from_id)?;
-        self.require_mutation(&from.path)?;
+        let from_tree = tree(&from.path);
+        if !self.permitted(from_tree, &from.path, mutation_action(from_tree))? {
+            return Err(self.denied_node_mutation(&from.path)?);
+        }
         let to = self.load_node(&input.to_id)?;
-        self.require_mutation(&to.path)?;
+        let to_tree = tree(&to.path);
+        if !self.permitted(to_tree, &to.path, READ)? {
+            return Err(not_found());
+        }
 
+        match input.kind {
+            EdgeKind::DependsOn if from_tree != "task" || to_tree != "task" || from.id == to.id => {
+                return Err(Failure::bad_request(
+                    "dependencies require distinct task nodes",
+                ));
+            }
+            EdgeKind::Records if from_tree != "history" => {
+                return Err(Failure::bad_request(
+                    "record edges require a history source",
+                ));
+            }
+            _ => {}
+        }
         let kind = input.kind.name();
         let inserted = self.query(
             "INSERT INTO edges (from_id, to_id, kind) VALUES (?1, ?2, ?3)
@@ -206,10 +225,20 @@ impl Operation<'_> {
 
     fn require_mutation(&self, path: &str) -> Result<(), Failure> {
         let tree = tree(path);
-        let action = if tree == "history" { APPEND } else { WRITE };
-        if self.permitted(tree, path, action)? {
+        if self.permitted(tree, path, mutation_action(tree))? {
             return Ok(());
         }
         Err(Failure::forbidden())
     }
+
+    fn denied_node_mutation(&self, path: &str) -> Result<Failure, Failure> {
+        if self.permitted(tree(path), path, READ)? {
+            return Ok(Failure::forbidden());
+        }
+        Ok(not_found())
+    }
+}
+
+fn mutation_action(tree: &str) -> u8 {
+    if tree == "history" { APPEND } else { WRITE }
 }

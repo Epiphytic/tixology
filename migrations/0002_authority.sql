@@ -5,6 +5,7 @@ CREATE TABLE typed_edges (
     from_id TEXT NOT NULL REFERENCES nodes(id),
     to_id TEXT NOT NULL REFERENCES nodes(id),
     kind TEXT NOT NULL CHECK (kind IN ('depends_on', 'references', 'records')),
+    CHECK (kind != 'depends_on' OR from_id != to_id),
     PRIMARY KEY (from_id, to_id, kind)
 );
 INSERT INTO typed_edges (from_id, to_id, kind)
@@ -26,7 +27,12 @@ CREATE TABLE grants (
     expires_at INTEGER,
     delegable INTEGER NOT NULL CHECK (delegable IN (0, 1)),
     depth INTEGER NOT NULL CHECK (depth BETWEEN 1 AND 32),
-    revoked_at INTEGER
+    revoked_at INTEGER,
+    CHECK ((parent_id IS NULL) = (depth = 1)),
+    CHECK (substr(branch, 1, length(tree) + 2) = '/' || tree || '/'),
+    CHECK (substr(branch, -1) = '/'),
+    CHECK (CASE tree WHEN 'task' THEN actions <= 7 WHEN 'spec' THEN actions <= 3
+        WHEN 'history' THEN actions IN (1, 8, 9) END)
 );
 CREATE INDEX grants_recipient ON grants(recipient, tree);
 CREATE TABLE revoked_keys (

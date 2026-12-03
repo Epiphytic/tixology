@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 mod authority;
 mod forest;
 
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
+
 pub const MIGRATION_V2: &str = include_str!("../../../migrations/0002_authority.sql");
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -61,6 +63,9 @@ impl Failure {
 /// Run one authenticated operation. Commit on success and roll back on error.
 /// SQLite transactions must serialize concurrent writers (or fail closed).
 pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
+    if req.body.len() > MAX_BODY_BYTES {
+        return Err(Failure::new(413, "request body too large"));
+    }
     let operation = Operation { db, req };
     if operation.key_revoked(&req.principal)? {
         return Err(Failure::forbidden());
@@ -81,14 +86,15 @@ pub fn dispatch(db: &dyn Db, req: &Request) -> Result<Reply, Failure> {
                 .get_node(id)
                 .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["bootstrap" | "grants" | "nodes" | "edges"]) => true,
+        ("POST", ["bootstrap" | "grants" | "nodes" | "edges"] | ["roots", "recover"]) => true,
         ("POST", ["grants" | "keys", _, "revoke"]) | ("PUT" | "PATCH", ["nodes", _]) => false,
         _ => return Err(Failure::new(404, "route not found")),
     };
 
     operation.consume_event()?;
     let body = match parts.as_slice() {
-        ["bootstrap"] => operation.bootstrap(),
+        ["bootstrap"] => operation.issue_roots(false),
+        ["roots", "recover"] => operation.issue_roots(true),
         ["grants"] => operation.delegate(),
         ["grants", id, "revoke"] => operation.revoke_grant(id),
         ["keys", key, "revoke"] => operation.revoke_key(key),

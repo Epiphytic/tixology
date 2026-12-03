@@ -47,6 +47,7 @@ impl Db for Sql<'_> {
 struct Host {
     conn: Connection,
     now: i64,
+    operator: String,
     event: u32,
 }
 
@@ -61,6 +62,7 @@ impl Host {
         Self {
             conn,
             now: 10,
+            operator: OP.into(),
             event: 0,
         }
     }
@@ -82,7 +84,7 @@ impl Host {
                 serde_json::to_vec(&body).unwrap()
             },
             principal: principal.into(),
-            operator: OP.into(),
+            operator: self.operator.clone(),
             event_id: format!("{:064x}", self.event),
             valid_until: 20,
             now: self.now,
@@ -300,7 +302,7 @@ fn versions_and_replay_protect_mutations_and_require_edge_authority_at_both_ends
         201,
     );
     let edge = json!({"from_id":"legacy","to_id":"spec","kind":"references"});
-    host.invoke(CHILD, "POST", "/edges", edge.clone(), 403);
+    host.invoke(CHILD, "POST", "/edges", edge.clone(), 404);
     host.invoke(ROOT, "POST", "/edges", edge, 201);
     host.invoke(CHILD, "GET", "/nodes/spec", Value::Null, 404);
 }
@@ -426,4 +428,161 @@ fn write_only_updates_do_not_disclose_existing_content() {
         200,
     );
     assert_eq!(result, json!({"id":"secret","version":2}));
+}
+
+#[test]
+fn operator_recovery_rotates_all_roots_and_keeps_compromised_descendants_invalid() {
+    let mut host = Host::new();
+    let recover = json!({"recipient": GRANDCHILD});
+    host.invoke(OP, "POST", "/roots/recover", recover.clone(), 409);
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("child", "root-task", CHILD, "/task/", &["read"]),
+        201,
+    );
+    host.invoke(ROOT, "POST", "/roots/recover", recover.clone(), 403);
+    host.invoke(
+        OP,
+        "POST",
+        &format!("/keys/{ROOT}/revoke"),
+        Value::Null,
+        200,
+    );
+    host.invoke(
+        OP,
+        "POST",
+        "/roots/recover",
+        json!({"recipient": ROOT}),
+        403,
+    );
+    let replacement = host.invoke(OP, "POST", "/roots/recover", recover, 201);
+    let task_root = replacement["grants"][0]["id"].as_str().unwrap();
+    assert_ne!(task_root, "root-task");
+    assert!(task_root.starts_with("root-task-"));
+    host.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 200);
+    host.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 404);
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/grants",
+        grant("root-task-reserved", task_root, CHILD, "/task/", &["read"]),
+        400,
+    );
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/grants",
+        grant("new-child", task_root, CHILD, "/task/", &["read"]),
+        201,
+    );
+    host.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 200);
+
+    let next = host.invoke(
+        OP,
+        "POST",
+        "/roots/recover",
+        json!({"recipient": GRANDCHILD}),
+        201,
+    );
+    assert_ne!(next["grants"][0]["id"], task_root);
+    host.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 200);
+    host.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 404);
+}
+
+#[test]
+fn former_operator_cannot_revoke_grants_it_only_issued_as_operator() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("child", "root-task", CHILD, "/task/", &["read"]),
+        201,
+    );
+    host.operator = GRANDCHILD.into();
+    host.invoke(OP, "POST", "/grants/root-task/revoke", Value::Null, 403);
+    host.invoke(OP, "POST", "/grants/child/revoke", Value::Null, 403);
+    host.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 200);
+    host.invoke(GRANDCHILD, "POST", "/grants/child/revoke", Value::Null, 200);
+}
+
+#[test]
+fn invisible_node_mutations_use_the_same_response_as_missing_nodes() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let patch = json!({"expected_version":1,"title":"Changed"});
+    let hidden = host.invoke(CHILD, "PATCH", "/nodes/legacy", patch.clone(), 404);
+    let missing = host.invoke(CHILD, "PATCH", "/nodes/missing", patch, 404);
+    assert_eq!(hidden, missing);
+    let from_hidden = json!({"from_id":"legacy","to_id":"legacy","kind":"references"});
+    let from_missing = json!({"from_id":"missing","to_id":"legacy","kind":"references"});
+    let hidden = host.invoke(CHILD, "POST", "/edges", from_hidden, 404);
+    let missing = host.invoke(CHILD, "POST", "/edges", from_missing, 404);
+    assert_eq!(hidden, missing);
+}
+
+#[test]
+fn edges_require_mutable_source_and_readable_target_and_check_types() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"spec","path":"/spec/format/","title":"Format"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "child-task",
+            "root-task",
+            CHILD,
+            "/task/",
+            &["read", "write"],
+        ),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("child-spec", "root-spec", CHILD, "/spec/", &["read"]),
+        201,
+    );
+    for (from, to, kind, status) in [
+        ("legacy", "spec", "references", 201),
+        ("spec", "legacy", "references", 403),
+        ("legacy", "legacy", "depends_on", 400),
+        ("legacy", "spec", "depends_on", 400),
+        ("legacy", "spec", "records", 400),
+    ] {
+        host.invoke(
+            CHILD,
+            "POST",
+            "/edges",
+            json!({"from_id":from,"to_id":to,"kind":kind}),
+            status,
+        );
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"from_id":"spec","to_id":"legacy","kind":"references"}),
+        201,
+    );
+}
+
+#[test]
+fn rejects_oversized_bodies_at_the_shared_domain_boundary() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(ROOT, "POST", "/nodes", json!({"id":"oversize","path":"/task/big/","title":"Big","document":"x".repeat(tixology_domain::MAX_BODY_BYTES)}), 413);
 }
