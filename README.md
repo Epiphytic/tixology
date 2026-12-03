@@ -1,0 +1,11 @@
+# Tixology
+
+Tixology is a Rust task and specification graph for agents. It stores each project in a local SQLite database or a SQLite-backed Durable Object on Cloudflare. The [delivery plan](docs/plan.md) tracks the implemented milestones.
+
+The [native server guide](crates/native/README.md) covers local startup. The [authority guide](docs/authority.md) shows how to sign requests, bootstrap a project, and delegate a branch to a subagent.
+
+## Verification
+
+Run `make check` to execute Rust tests, lint the native and Wasm targets, exercise restart and rollback, and run the same signed HTTP fixture against the native server and local workerd. Install Rust and Clippy, the wasm32-unknown-unknown target, SQLite with FTS5, Python 3, Node.js with npx, curl, and worker-build 0.9.0. The [conformance guide](qa/README.md) includes individual commands and the footprint baseline.
+
+Run `make profile` to measure signed HTTP reads and writes for both local runtimes.

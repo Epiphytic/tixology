@@ -1,0 +1,19 @@
+.PHONY: check unit runtime profile
+
+check: unit runtime
+
+unit:
+	@set -e; for crate in . crates/identity crates/domain crates/native; do \
+		cargo fmt --manifest-path $$crate/Cargo.toml -- --check; \
+		cargo test --locked --manifest-path $$crate/Cargo.toml; \
+		cargo clippy --locked --manifest-path $$crate/Cargo.toml --all-targets -- -D warnings; \
+	done
+	cargo fmt --manifest-path crates/worker/Cargo.toml -- --check
+	cargo clippy --locked --manifest-path crates/worker/Cargo.toml --target wasm32-unknown-unknown --all-features -- -D warnings
+
+runtime:
+	python3 crates/worker/tests/local.py
+	python3 qa/run.py
+
+profile:
+	python3 qa/profile.py
