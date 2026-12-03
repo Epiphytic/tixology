@@ -14,6 +14,7 @@ CREATE TABLE import_tasks (
     task_id TEXT NOT NULL UNIQUE REFERENCES nodes(id),
     source_time INTEGER,
     local_time INTEGER,
+    native_completed INTEGER NOT NULL DEFAULT 0 CHECK (native_completed IN (0, 1)),
     baseline TEXT NOT NULL,
     dependencies TEXT,
     PRIMARY KEY (destination, source, external_id)

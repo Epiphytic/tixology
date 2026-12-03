@@ -201,7 +201,7 @@ impl Operation<'_> {
         let stored: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
         self.record_attribution(attribution, &stored.id, stored.version)?;
         if changed && tree(&stored.path) == "task" {
-            self.advance_import_clock(id)?;
+            self.record_local_import_revision(id, false)?;
         }
         if self.permitted(tree(&stored.path), &stored.path, READ)? {
             self.visible_task_node(&stored)

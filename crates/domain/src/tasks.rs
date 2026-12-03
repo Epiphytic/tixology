@@ -383,7 +383,7 @@ impl Operation<'_> {
             &[json!(id), json!(self.req.now)],
         )?;
         self.query("UPDATE nodes SET task_open = 0 WHERE id = ?1", &[json!(id)])?;
-        self.advance_import_clock(id)?;
+        self.record_local_import_revision(id, true)?;
         self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
         self.task_response(id, &node, &self.task_state(id)?, "completed")
     }

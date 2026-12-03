@@ -4,8 +4,8 @@ use rusqlite::{Connection, StatementStatus, params_from_iter, types::ValueRef};
 use serde_json::{Map, Value, json};
 use tixology::MIGRATION_V1;
 use tixology_domain::{
-    Db, MIGRATION_HISTORY, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, MIGRATION_V6, Reply,
-    Request, dispatch,
+    Db, MIGRATION_HISTORY, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, MIGRATION_V5,
+    MIGRATION_V6, Reply, Request, dispatch,
 };
 
 const OP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -70,6 +70,8 @@ impl Host {
         let host = Self::version_three();
         host.conn.execute_batch(MIGRATION_HISTORY).unwrap();
         host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
+        host.conn.execute_batch(MIGRATION_V5).unwrap();
+        host.conn.execute_batch(MIGRATION_V6).unwrap();
         host
     }
 
@@ -81,7 +83,6 @@ impl Host {
             .unwrap();
         conn.execute_batch(MIGRATION_V2).unwrap();
         conn.execute_batch(MIGRATION_V3).unwrap();
-        conn.execute_batch(MIGRATION_V6).unwrap();
         Self {
             conn,
             now: 10,
@@ -1546,6 +1547,7 @@ fn project_search_indexes_edits_backfills_and_rebuilds() {
         )
         .unwrap();
     host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
+    host.conn.execute_batch(MIGRATION_V6).unwrap();
     host.bootstrap();
 
     host.invoke(ROOT, "POST", "/nodes", json!({
@@ -2160,4 +2162,88 @@ fn imported_dependency_metadata_and_count_follow_current_read_grants() {
     assert_eq!(filtered["document"]["dependencies"], json!([]));
     assert_eq!(filtered["document"]["dependency_count"], 0);
     assert!(!filtered.to_string().contains("secret"));
+}
+
+#[test]
+fn native_completion_survives_source_revisions_and_rejects_reopen() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let envelope = |issue: Value, policy| {
+        json!({
+            "destination":"/task/imported/", "source":"beads", "format":"beads",
+            "content":issue.to_string(), "policy":policy
+        })
+    };
+    let mut issue = json!({
+        "id":"issue", "title":"Imported", "status":"open",
+        "updated_at":"1970-01-01T00:00:01Z"
+    });
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(issue.clone(), "conflict_on_change"),
+        200,
+    );
+    let lease = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    let id = lease["task"]["id"].as_str().unwrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        &format!("/tasks/{id}/complete"),
+        json!({"token":lease["token"]}),
+        200,
+    );
+    let skip = host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(issue.clone(), "last_updated"),
+        200,
+    );
+    assert_eq!(skip["skipped"], 1);
+
+    issue["status"] = "closed".into();
+    issue["closed_at"] = "1970-01-01T01:00:10+01:00".into();
+    issue["description"] = "Imported after native completion".into();
+    let update = host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(issue.clone(), "trust_import"),
+        200,
+    );
+    assert_eq!(update["updated"], 1);
+
+    issue["closed_at"] = "1970-01-01T00:00:11Z".into();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(issue.clone(), "trust_import"),
+        409,
+    );
+    issue["status"] = "open".into();
+    issue.as_object_mut().unwrap().remove("closed_at");
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        envelope(issue, "trust_import"),
+        409,
+    );
+    let status = host.invoke(
+        ROOT,
+        "GET",
+        &format!("/tasks/{id}/status"),
+        Value::Null,
+        200,
+    );
+    assert_eq!(status["status"], "completed");
 }

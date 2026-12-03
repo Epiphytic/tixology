@@ -50,6 +50,7 @@ struct Current {
     source_time: Option<i64>,
     local_time: Option<i64>,
     completed_at: Option<i64>,
+    native_completed: i64,
     dependencies: Option<String>,
     lease_deadline: Option<i64>,
 }
@@ -383,6 +384,16 @@ impl Operation<'_> {
             .map_err(|reason| conflict(&candidate.issue.id, reason))?;
             counts.add(outcome);
             if !matches!(outcome, Outcome::Skipped) {
+                if let Some(current) = &candidate.current
+                    && current.native_completed != 0
+                    && current.completed_at.map(|seconds| seconds * 1_000_000)
+                        != candidate.issue.completed_at
+                {
+                    return Err(conflict(
+                        &candidate.issue.id,
+                        "native completion is immutable",
+                    ));
+                }
                 if candidate
                     .current
                     .as_ref()
@@ -411,7 +422,7 @@ impl Operation<'_> {
     fn imported_task(&self, input: &Import, external: &str) -> Result<Option<Current>, Failure> {
         self.query(
             "SELECT i.task_id, n.path, n.title, n.document, i.source_time, i.local_time,
-                    s.completed_at, i.dependencies, l.expires_at AS lease_deadline
+                    s.completed_at, i.native_completed, i.dependencies, l.expires_at AS lease_deadline
              FROM import_tasks i JOIN nodes n ON n.id = i.task_id
              LEFT JOIN task_state s ON s.task_id = n.id
              LEFT JOIN task_leases l ON l.task_id = n.id
@@ -614,10 +625,19 @@ impl Operation<'_> {
         Ok(())
     }
 
-    pub(crate) fn advance_import_clock(&self, id: &str) -> Result<(), Failure> {
+    pub(crate) fn record_local_import_revision(
+        &self,
+        id: &str,
+        completed: bool,
+    ) -> Result<(), Failure> {
         self.query(
-            "UPDATE import_tasks SET local_time = ?2 WHERE task_id = ?1",
-            &[json!(id), json!(self.now_micros)],
+            "UPDATE import_tasks SET local_time = ?2, native_completed = max(native_completed, ?3)
+             WHERE task_id = ?1",
+            &[
+                json!(id),
+                json!(self.now_micros),
+                json!(u8::from(completed)),
+            ],
         )?;
         Ok(())
     }
