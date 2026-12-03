@@ -5,3 +5,7 @@ CREATE TABLE deployment_sync (
     ledger TEXT NOT NULL,
     revision TEXT NOT NULL
 );
+
+CREATE TABLE deployment_sync_keys (
+    principal TEXT PRIMARY KEY NOT NULL
+);

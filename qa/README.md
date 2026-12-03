@@ -150,4 +150,4 @@ To run the SQLite projection benchmark, use the following command.
 cargo test --release --locked --manifest-path crates/domain/Cargo.toml --test authority deployment::deployment_projection_wall_time -- --ignored --exact --nocapture
 ```
 
-With 2,048 live deployment grants and 100,000 historical key revocations, the benchmark applied 196 pages of at most 512 revocations. The largest serialized page was 2,109,069 bytes, including the projected grants. On the measured local run, reading all pages took 30.1 ms and applying them took 91.4 ms. The average check for an unchanged revision was 11.0 µs over 1,000 iterations. These measurements exclude HTTP and Durable Object round trips.
+With 2,048 live deployment grants and 100,000 historical key revocations, the benchmark applied 196 pages of at most 512 revocations. The largest serialized page was 2,109,069 bytes, including the projected grants. On the measured local run, reading all pages took 28.9 ms and applying them took 108.4 ms. The average check for an unchanged revision was 10.8 µs over 1,000 iterations. These measurements exclude HTTP and Durable Object round trips.

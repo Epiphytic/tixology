@@ -440,6 +440,7 @@ def check_upgrade(config, state, database, signer):
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
             DROP TABLE import_tasks;
+            DROP TABLE deployment_sync_keys;
             DROP TABLE deployment_sync;
             DROP TABLE deployment_projection;
             ALTER TABLE grants DROP COLUMN deployment_depth;

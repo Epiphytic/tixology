@@ -630,7 +630,7 @@ pub fn deployment_snapshot_page(
     let mut grants = Vec::new();
     // The first page can preflight bootstrap. Intermediate pages only transfer
     // revocations. The final page reads grants from the exact committed revision.
-    if after.is_none() || next.is_none() {
+    if next.is_none() || (previous.is_none() && after.is_none()) {
         for row in query(
             db,
             &format!("{LIVE_DEPLOYMENT} SELECT * FROM live"),
@@ -828,6 +828,18 @@ pub fn apply_deployment_page(
         &[json!(revocations)],
     )?;
     if let Some(next) = &snapshot.next {
+        // Remember only recipients with project grants. Finalization checks
+        // their leases after the new grant set is in place.
+        query(
+            db,
+            "INSERT INTO deployment_sync_keys (principal)
+             SELECT value ->> '$.principal' FROM json_each(?1)
+             WHERE EXISTS (
+                 SELECT 1 FROM grants WHERE recipient = value ->> '$.principal'
+             )
+             ON CONFLICT(principal) DO NOTHING",
+            &[json!(revocations)],
+        )?;
         query(
             db,
             "INSERT INTO deployment_sync (singleton, cursor, version, ledger, revision) VALUES (1, ?1, ?2, ?3, ?4)
@@ -868,9 +880,6 @@ pub fn apply_deployment_page(
         &[json!(grants)],
     )?;
     }
-    if pending.is_some() {
-        query(db, "DELETE FROM deployment_sync", &[])?;
-    }
     query(
         db,
         "INSERT INTO deployment_projection (singleton, version, ledger, revision) VALUES (1, ?1, ?2, ?3)
@@ -878,11 +887,24 @@ pub fn apply_deployment_page(
         &[json!(snapshot.version.version), json!(snapshot.version.ledger), json!(snapshot.version.revision)],
     )?;
 
+    let staged_recipients = if pending.is_some() {
+        "UNION SELECT principal FROM deployment_sync_keys"
+    } else {
+        ""
+    };
     crate::authority::release_unclaimable_leases(
         db,
         now,
-        "SELECT id FROM grants WHERE revoked_at = ?2 OR recipient IN (SELECT principal FROM revoked_keys)",
-        json!(now),
+        &format!(
+            "SELECT id FROM grants WHERE revoked_at = ?1 OR recipient IN (
+                SELECT value ->> '$.principal' FROM json_each(?2) {staged_recipients}
+            )"
+        ),
+        json!(revocations),
     )?;
+    if pending.is_some() {
+        query(db, "DELETE FROM deployment_sync_keys", &[])?;
+        query(db, "DELETE FROM deployment_sync", &[])?;
+    }
     Ok(true)
 }

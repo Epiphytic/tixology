@@ -356,6 +356,128 @@ fn revocation_delta_invalidates_locally_issued_grants_and_denies_legacy_fallback
 }
 
 #[test]
+fn paged_projection_resumes_a_moving_tip_and_releases_earlier_revoked_leases() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let epoch = command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1),
+        201,
+    );
+    let mut host = Host::new();
+    host.conn.execute_batch(MIGRATION_V7).unwrap();
+    host.conn.execute_batch(MIGRATION_V8).unwrap();
+    let project = Sql(&host.conn, None);
+    let initial = deployment_snapshot(&Sql(&ledger, None), OP, "red", 10).unwrap();
+    reconcile_deployment(&project, &initial, 10).unwrap();
+    let previous = applied_deployment_version(&project).unwrap();
+    for request in [
+        deployment_req(
+            ROOT,
+            "/grants",
+            json!({
+                "id":"local", "parent_id":epoch["roots"]["task"],"branch":"/task/",
+                "actions":["read","claim"],"recipient":CHILD
+            }),
+            2,
+        ),
+        deployment_req(
+            ROOT,
+            "/nodes",
+            json!({
+                "id":"task","path":"/task/paged/","title":"Paged reconciliation"
+            }),
+            3,
+        ),
+        deployment_req(CHILD, "/tasks/task/claim", json!({"lease_seconds":60}), 4),
+    ] {
+        dispatch_project(&project, &request, "red", 10_000_000).unwrap();
+    }
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, &format!("/keys/{CHILD}/revoke"), json!({}), 5),
+        200,
+    );
+    ledger
+        .execute_batch(
+            "BEGIN;
+         WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n < 512)
+         INSERT INTO deployment_revisions
+         SELECT version+n, lower(hex(randomblob(32))) FROM deployment_version, numbers;
+         INSERT INTO deployment_revocations
+         SELECT printf('%064x', version+10000), 10, version FROM deployment_revisions
+         WHERE version > (SELECT version FROM deployment_version);
+         UPDATE deployment_version SET version=version+512;
+         COMMIT;",
+        )
+        .unwrap();
+    let first =
+        deployment_snapshot_page(&Sql(&ledger, None), OP, "red", 10, previous.clone(), None)
+            .unwrap();
+    assert!(!first.is_complete());
+    assert!(
+        serde_json::to_value(&first).unwrap()["grants"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let tx = host.conn.transaction().unwrap();
+    assert!(!apply_deployment_page(&Sql(&tx, None), &first, 10).unwrap());
+    assert_eq!(
+        tx.query_row("SELECT count(*) FROM task_leases", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    tx.commit().unwrap();
+
+    let project = Sql(&host.conn, None);
+    let saved = deployment_projection_pending(&project).unwrap();
+    assert_eq!(
+        apply_deployment_page(&project, &first, 10)
+            .unwrap_err()
+            .status,
+        409
+    );
+    assert_eq!(deployment_projection_pending(&project).unwrap(), saved);
+    assert_eq!(applied_deployment_version(&project).unwrap(), previous);
+
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, &format!("/keys/{GRANDCHILD}/revoke"), json!({}), 6),
+        200,
+    );
+    let current = deployment_version(&Sql(&ledger, None), OP, 11).unwrap();
+    let last =
+        deployment_snapshot_page(&Sql(&ledger, None), OP, "red", 11, previous, saved).unwrap();
+    assert!(last.is_complete());
+    let tx = host.conn.transaction().unwrap();
+    let db = Sql(&tx, None);
+    assert!(apply_deployment_page(&db, &last, 11).unwrap());
+    assert_eq!(applied_deployment_version(&db).unwrap(), Some(current));
+    assert!(deployment_projection_pending(&db).unwrap().is_none());
+    assert_eq!(
+        tx.query_row("SELECT count(*) FROM task_leases", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        tx.query_row(
+            "SELECT count(*) FROM revoked_keys WHERE principal = ?1",
+            [GRANDCHILD],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    tx.commit().unwrap();
+}
+
+#[test]
 #[ignore = "run explicitly in release mode to measure wall time"]
 fn deployment_projection_wall_time() {
     use std::time::Instant;
