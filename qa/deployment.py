@@ -1,0 +1,36 @@
+"""Exercise the deployment authority against fresh and restarted native/workerd hosts."""
+import os
+import subprocess
+import sys
+import tempfile
+
+import run
+
+
+def public_key(scalar):
+    signer = run.ROOT / "crates/identity/target/debug/tixology-sign"
+    return subprocess.check_output(
+        [signer, "pubkey"], text=True,
+        env={**os.environ, "TIXOLOGY_SECRET_KEY": f"{scalar:064x}"},
+    ).strip()
+
+
+def exercise(host):
+    with tempfile.TemporaryDirectory(prefix="tixology-deployment-") as state:
+        for scalar, test in [(11, "delegate_and_revoke"), (11, "persistent_and_cold_revocation"),
+                             (12, "configuration_recovery"), (13, "replace_live_root")]:
+            with host(state, cold_root=public_key(scalar)) as origin:
+                subprocess.run(
+                    ["cargo", "test", "--locked", "--manifest-path", run.ROOT / "qa/Cargo.toml",
+                     "--test", "deployment", "--", "--ignored", "--exact", test, "--nocapture"],
+                    env={**os.environ, "TIXOLOGY_TEST_URL": origin}, check=True,
+                )
+
+
+if __name__ == "__main__":
+    subprocess.run(["cargo", "build", "--locked", "--manifest-path",
+                    run.ROOT / "crates/identity/Cargo.toml"], check=True)
+    hosts = {"native": run.native, "worker": run.worker}
+    for name in sys.argv[1:] or hosts:
+        print(f"Checking deployment authority on {name}", flush=True)
+        exercise(hosts[name])

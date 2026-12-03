@@ -16,6 +16,7 @@ unit:
 runtime:
 	python3 crates/worker/tests/local.py
 	python3 qa/run.py
+	python3 qa/deployment.py
 
 profile:
 	python3 qa/profile.py

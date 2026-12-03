@@ -1,0 +1,193 @@
+#[allow(dead_code)] // Shared project fixtures also cover the legacy bootstrap flow.
+mod common;
+#[path = "common/socket.rs"]
+mod socket;
+
+use common::{Project, pubkey};
+use serde_json::{Value, json};
+use socket::Watch;
+use std::time::Instant;
+
+fn endpoint(path: &str) -> Project {
+    Project(format!(
+        "{}{path}",
+        std::env::var("TIXOLOGY_TEST_URL").unwrap()
+    ))
+}
+fn authority() -> Project {
+    endpoint("/v1/deployment")
+}
+fn project(name: &str) -> Project {
+    endpoint(&format!("/projects/{name}"))
+}
+fn epoch(cold: u8, working: u8, id: &str) {
+    authority().check(
+        cold,
+        "POST",
+        "/epochs",
+        Some(json!({"id": id, "recipient": pubkey(working)})),
+        201,
+    );
+}
+fn grant(signer: u8, parent: &str, recipient: u8, id: &str) -> Value {
+    authority().check(
+        signer,
+        "POST",
+        "/grants",
+        Some(json!({"id":id,"parent_id":parent,"recipient":pubkey(recipient)})),
+        201,
+    )
+}
+fn revoke(signer: u8, target: u8) {
+    authority().check(
+        signer,
+        "POST",
+        &format!("/keys/{}/revoke", pubkey(target)),
+        None,
+        200,
+    );
+}
+fn denied(p: &Project, signer: u8, method: &str, route: &str, body: Option<Value>) {
+    let payload = body.map(|v| v.to_string()).unwrap_or_default();
+    let auth = p.signed(signer, method, route, payload.as_bytes());
+    let (status, result) = p.send(method, route, payload.as_bytes(), Some(&auth));
+    assert!(
+        matches!(status, 403 | 404),
+        "{method} {route}: {status} {result}"
+    );
+}
+fn node(id: &str) -> Value {
+    json!({"id":id,"path":format!("/task/{id}/"),"title":id})
+}
+
+#[test]
+#[ignore = "run by qa/deployment.py against isolated cold-root hosts"]
+fn delegate_and_revoke() {
+    let registry = authority();
+    let projects = [project("first"), project("second")];
+    denied(
+        &registry,
+        2,
+        "POST",
+        "/epochs",
+        Some(json!({"id":"fake","recipient":pubkey(2)})),
+    );
+    epoch(11, 2, "working");
+    let intermediary = grant(2, "working", 3, "intermediary");
+    grant(3, "intermediary", 4, "descendant");
+    grant(2, "working", 5, "other");
+    grant(5, "other", 4, "independent");
+
+    for p in &projects {
+        denied(
+            p,
+            1,
+            "POST",
+            "/bootstrap",
+            Some(json!({"recipient":pubkey(1)})),
+        );
+        p.check(
+            2,
+            "POST",
+            "/bootstrap",
+            Some(json!({"recipient":pubkey(2)})),
+            201,
+        );
+        p.check(3, "POST", "/nodes", Some(node("one")), 201);
+        p.check(4, "GET", "/nodes/one", None, 200);
+        p.check(
+            3,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":"local-reader", "parent_id":intermediary["roots"]["task"],
+                "recipient":pubkey(9), "branch":"/task/", "actions":["read"]
+            })),
+            201,
+        );
+        p.check(9, "GET", "/nodes/one", None, 200);
+    }
+    registry.check(3,"POST","/grants",Some(json!({"id":"limited","parent_id":"intermediary","recipient":pubkey(6),"project":"first","branch":"/task/one/","actions":["read"]})),201);
+    projects[0].check(6, "GET", "/nodes/one", None, 200);
+    denied(&projects[1], 6, "GET", "/nodes/one", None);
+    let mut ws = Watch::connect(&projects[0], 3, "/watch?branch=/task/");
+    projects[0].check(4, "POST", "/nodes", Some(node("before-revocation")), 201);
+    assert_eq!(ws.event()["id"], "before-revocation");
+    denied(
+        &registry,
+        3,
+        "POST",
+        &format!("/keys/{}/revoke", pubkey(2)),
+        None,
+    );
+    revoke(2, 3);
+    for p in &projects {
+        denied(p, 3, "GET", "/nodes/one", None);
+        denied(p, 9, "GET", "/nodes/one", None);
+        denied(p, 6, "GET", "/nodes/one", None);
+        p.check(4, "GET", "/nodes/one", None, 200);
+    }
+    projects[0].check(4, "POST", "/nodes", Some(node("two")), 201);
+    ws.expect_access_ended();
+    epoch(11, 7, "next");
+    revoke(11, 2);
+    for p in &projects {
+        denied(p, 4, "GET", "/nodes/one", None);
+        p.check(7, "GET", "/nodes/one", None, 200);
+    }
+}
+
+#[test]
+#[ignore = "requires persisted state from delegate_and_revoke"]
+fn persistent_and_cold_revocation() {
+    let p = project("first");
+    p.check(7, "GET", "/nodes/one", None, 200);
+    denied(&p, 4, "GET", "/nodes/one", None);
+    let mut ms = Vec::new();
+    for _ in 0..32 {
+        let start = Instant::now();
+        p.check(7, "GET", "/nodes/one", None, 200);
+        ms.push(start.elapsed().as_micros());
+    }
+    ms.sort_unstable();
+    println!(
+        "32 signed reads, including curl startup: p50={} us p95={} us",
+        ms[15], ms[30]
+    );
+    revoke(11, 11);
+    denied(&p, 7, "GET", "/nodes/one", None);
+}
+#[test]
+#[ignore = "requires a restart with a replacement cold root"]
+fn configuration_recovery() {
+    let p = project("first");
+    denied(&p, 7, "GET", "/nodes/one", None);
+    denied(
+        &authority(),
+        11,
+        "POST",
+        "/epochs",
+        Some(json!({"id":"resurrect","recipient":pubkey(2)})),
+    );
+    epoch(12, 8, "replacement");
+    p.check(8, "GET", "/nodes/one", None, 200);
+    denied(&p, 4, "GET", "/nodes/one", None);
+}
+
+#[test]
+#[ignore = "requires persisted live grants and a configuration-only cold root change"]
+fn replace_live_root() {
+    let p = project("first");
+    denied(&p, 8, "GET", "/nodes/one", None);
+    denied(
+        &authority(),
+        12,
+        "POST",
+        "/epochs",
+        Some(json!({"id":"old","recipient":pubkey(8)})),
+    );
+    epoch(13, 10, "replacement");
+    p.check(10, "GET", "/nodes/one", None, 200);
+    denied(&p, 8, "GET", "/nodes/one", None);
+    denied(&p, 9, "GET", "/nodes/one", None);
+}
