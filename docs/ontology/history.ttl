@@ -469,10 +469,12 @@ tx:nativeSigningProfiles a tx:Decision ;
 
 tx:coldRootWorkingEpochs a tx:Decision ;
     rdfs:label "Separate the deployment trust anchor from working identities" ;
-    rdfs:comment "Keep one configured cold public key per site. The cold key issues working epochs and can revoke epoch keys or itself. Working epochs can delegate across all projects or narrow a grant to a project and branch. A new cold public key retires the previous generation without replacing project storage." ;
+    rdfs:comment "Keep one configured cold public key per site. The cold key issues working epochs and can revoke epoch keys or itself. Working epochs can delegate across all projects or narrow a grant to a project and branch. A new cold public key retires the previous generation without replacing project storage. Only the cold key and live working epochs can revoke ordinary principals across the deployment." ;
     tx:recordedIn tx:deploymentEpochAuthority ;
     tx:affects tx:authority, tx:deploymentAuthority, tx:deploymentRecovery, tx:operations ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/b5f08ce28a6bf9339178b84128fd07a7867fab82>,
+        <https://github.com/Epiphytic/tixology/commit/996b30304ab968ef084fd764ec564be82435c753>,
+        <https://github.com/Epiphytic/tixology/commit/0c220e20661bccff507f0d52c467da4585165f00>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/authority.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs> .
 
@@ -483,14 +485,16 @@ tx:versionedDeploymentProjection a tx:Decision ;
     tx:affects tx:runtime, tx:migrations, tx:delegation, tx:deploymentAuthority, tx:deploymentRecovery, tx:leaseRecovery, tx:watchRecovery ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/1bb1b28c037baa32eec0955507391a924d8554aa>,
         <https://github.com/Epiphytic/tixology/commit/9c538bc803f213cdb619a158a247f5784522f70b>,
+        <https://github.com/Epiphytic/tixology/commit/60e45830ccf1e3193cda26efc459c678ec39a0c8>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs> .
 
 tx:configuredCloudflareSiteSetup a tx:Decision ;
     rdfs:label "Provision named sites with a cold public key and an explicit plan" ;
-    rdfs:comment "Keep the independent Worker, HTTPS origin, SQLite namespace and external Terraform state per site. Generalize the site names and configure the Worker with a cold public key. Keep private keys in the OS credential store. Apply a reviewed Terraform plan before initial epoch issuance and preserve the explicit issuance path for later rotations." ;
+    rdfs:comment "Keep the independent Worker, HTTPS origin, SQLite namespace and external Terraform state per site. Generalize the site names and configure the Worker with a cold public key. Keep private keys in the OS credential store. Apply a reviewed Terraform plan before initial epoch issuance. Pin site signing profiles to their public keys and preserve the explicit issuance path for later rotations." ;
     tx:recordedIn tx:deploymentEpochAuthority ;
     tx:supersedes tx:separateCloudflareSites ;
     tx:affects tx:cli, tx:signingProfiles, tx:operations, tx:cloudflareSites, tx:siteSetup ;
     tx:evidence <https://github.com/Epiphytic/tixology/commit/2264e1efc166a929dc9317b16c9427135168a2a9>,
+        <https://github.com/Epiphytic/tixology/commit/98831028f9a1759c1a61b5579f8081ae6968e4f9>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/sites.tftest.hcl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
