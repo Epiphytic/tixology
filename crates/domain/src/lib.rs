@@ -2,6 +2,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 mod authority;
+pub use authority::parse_root_recipient;
 mod forest;
 
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -120,8 +121,7 @@ impl Operation<'_> {
     }
 
     fn parse<T: DeserializeOwned>(&self) -> Result<T, Failure> {
-        serde_json::from_slice(&self.req.body)
-            .map_err(|error| Failure::bad_request(format!("invalid request body: {error}")))
+        parse_body(&self.req.body)
     }
 
     fn consume_event(&self) -> Result<(), Failure> {
@@ -157,4 +157,9 @@ impl Operation<'_> {
 
 fn validate_id(id: &str) -> Result<(), Failure> {
     tixology::validate_id(id).map_err(|error| Failure::bad_request(error.to_string()))
+}
+
+fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
+    serde_json::from_slice(body)
+        .map_err(|error| Failure::bad_request(format!("invalid request body: {error}")))
 }

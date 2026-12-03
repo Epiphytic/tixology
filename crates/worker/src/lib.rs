@@ -4,7 +4,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::{MIGRATION_V1, validate_id};
-use tixology_domain::{Db, MIGRATION_V2, dispatch};
+use tixology_domain::{Db, MIGRATION_V2, dispatch, parse_root_recipient};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
@@ -37,7 +37,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         config("TIXOLOGY_OPERATOR"),
         request.headers().get("authorization")?,
     ) else {
-        return Response::error("Unauthorized", 401);
+        return error_response("unauthorized", 401);
     };
 
     let parsed_origin = Url::parse(&origin).ok();
@@ -50,7 +50,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             && url.fragment().is_none()
             && !origin.ends_with('/')
     }) {
-        return Response::error("Unauthorized", 401);
+        return error_response("unauthorized", 401);
     }
 
     let request_url = request.inner().url();
@@ -64,9 +64,11 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     if request.inner().body().is_some() {
         let mut stream = request.stream()?;
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk?;
+            let Ok(chunk) = chunk else {
+                return error_response("invalid request body", 400);
+            };
             if chunk.len() > 64 * 1024 - body.len() {
-                return Response::error("Request body too large", 413);
+                return error_response("request body too large", 413);
             }
             body.extend(chunk);
         }
@@ -75,7 +77,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     let Ok(verified) =
         tixology_identity::verify(&header, &format!("{origin}{target}"), &method, &body, now)
     else {
-        return Response::error("Unauthorized", 401);
+        return error_response("unauthorized", 401);
     };
 
     let Some((project, route)) = target
@@ -116,6 +118,10 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         .await
 }
 
+fn error_response(message: &str, status: u16) -> Result<Response> {
+    Ok(Response::from_json(&serde_json::json!({"error": message}))?.with_status(status))
+}
+
 #[durable_object]
 pub struct Project {
     storage: Storage,
@@ -134,21 +140,32 @@ impl DurableObject for Project {
         let input: AuthenticatedRequest = request.json().await?;
         let now = (js_sys::Date::now() / 1000.0) as i64;
         if now > input.valid_until {
-            return Response::error("Authentication event expired", 401);
+            return error_response("authentication event expired", 401);
         }
         let sql = self.storage.sql();
-        let allow_create = input.method == "POST"
-            && input.route.split('?').next() == Some("/bootstrap")
-            && input.principal == input.operator;
-        if !self.initialize(&sql, allow_create)? {
-            let (status, error) = match input.method.as_str() {
-                "POST" | "PUT" | "PATCH" => (403, "permission denied"),
-                _ => (404, "project not found"),
-            };
-            return Ok(
-                Response::from_json(&serde_json::json!({"error": error}))?.with_status(status)
-            );
+        if !self.initialized.get()
+            && sql
+                .exec(
+                    "SELECT name FROM sqlite_schema WHERE name = 'tixology_schema'",
+                    None,
+                )?
+                .count()
+                == 0
+        {
+            let bootstrap = input.method == "POST"
+                && input.route.split('?').next() == Some("/bootstrap")
+                && input.principal == input.operator;
+            if !bootstrap {
+                return match input.method.as_str() {
+                    "POST" | "PUT" | "PATCH" => error_response("permission denied", 403),
+                    _ => error_response("project not found", 404),
+                };
+            }
+            if let Err(failure) = parse_root_recipient(&input.body) {
+                return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
+            }
         }
+        self.initialize(&sql)?;
         #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "GET" && input.route == "/_storage-probe" {
             return probe::run(&self.storage, &sql);
@@ -221,21 +238,9 @@ struct Migration {
 }
 
 impl Project {
-    fn initialize(&self, sql: &SqlStorage, allow_create: bool) -> Result<bool> {
+    fn initialize(&self, sql: &SqlStorage) -> Result<()> {
         if self.initialized.get() {
-            return Ok(true);
-        }
-
-        if !allow_create
-            && sql
-                .exec(
-                    "SELECT name FROM sqlite_schema WHERE name = 'tixology_schema'",
-                    None,
-                )?
-                .count()
-                == 0
-        {
-            return Ok(false);
+            return Ok(());
         }
 
         transaction_sync(&self.storage, || {
@@ -260,7 +265,7 @@ impl Project {
             Ok(())
         })?;
         self.initialized.set(true);
-        Ok(true)
+        Ok(())
     }
 }
 

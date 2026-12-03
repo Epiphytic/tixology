@@ -126,6 +126,7 @@ def main():
             check(port, "POST", "/projects/demo/nodes", 400, {**NODE, "path": "/invalid/"}, signer=signer)
             check(port, "GET", "/projects/unopened/nodes/worker-1", 404, signer=signer)
             check(port, "POST", "/projects/unopened/nodes", 403, NODE, signer=signer)
+            check(port, "POST", "/projects/unopened/bootstrap", 400, {"recipient": "invalid"}, signer=signer)
             check(port, "GET", "/projects/unopened/_storage-probe", 404, signer=signer)
             check(port, "GET", "/projects/other/nodes/worker-1", 404, signer=signer)
             check(port, "POST", "/projects/other/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)

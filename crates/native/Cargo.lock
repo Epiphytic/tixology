@@ -898,6 +898,7 @@ name = "tixology-native"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "http-body-util",
  "rusqlite",
  "serde_json",
  "sha2 0.11.3",

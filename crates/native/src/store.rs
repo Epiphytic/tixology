@@ -7,7 +7,7 @@ use rusqlite::{
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology::MIGRATION_V1;
-use tixology_domain::{Db, Failure, MIGRATION_V2, Reply, Request, dispatch};
+use tixology_domain::{Db, Failure, MIGRATION_V2, Reply, Request, dispatch, parse_root_recipient};
 
 #[derive(Clone)]
 pub struct Store {
@@ -26,13 +26,16 @@ impl Store {
     ) -> Result<Result<Reply, Failure>, Box<dyn Error + Send + Sync>> {
         let path = self.path(project);
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-        let mut connection = if request.method == "POST"
+        let mut connection = if path.try_exists()? {
+            Connection::open_with_flags(path, flags)?
+        } else if request.method == "POST"
             && request.route.split('?').next() == Some("/bootstrap")
             && request.principal == request.operator
         {
+            if let Err(failure) = parse_root_recipient(&request.body) {
+                return Ok(Err(failure));
+            }
             Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_CREATE)?
-        } else if path.try_exists()? {
-            Connection::open_with_flags(path, flags)?
         } else {
             let (status, error) = match request.method.as_str() {
                 "POST" | "PUT" | "PATCH" => (403, "permission denied"),

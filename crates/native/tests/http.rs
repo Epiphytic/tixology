@@ -374,3 +374,58 @@ fn signed_requests_to_unknown_projects_do_not_create_database_files() {
     assert_eq!(server.request("POST", "/projects/alpha/nodes", NODE).0, 403);
     assert!(database_files(dir.path()).is_empty());
 }
+
+#[test]
+fn rejects_signed_dot_segments_and_accepts_query_escapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    bootstrap(&server, "alpha");
+    assert_eq!(server.request("POST", "/projects/alpha/nodes", NODE).0, 201);
+    for target in [
+        "/projects/alpha/./nodes/n1",
+        "/projects/alpha/nodes/../nodes/n1",
+        "/projects/alpha/%2E/nodes/n1",
+        "/projects/alpha/nodes/.%2e/nodes/n1",
+    ] {
+        assert_eq!(server.request("GET", target, "").0, 401, "{target}");
+    }
+    assert_eq!(
+        server
+            .request("GET", "/projects/alpha/nodes/n1?ref=a%2Fb", "")
+            .0,
+        200
+    );
+}
+
+#[test]
+fn malformed_bootstrap_does_not_create_a_database_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    for body in ["{", r#"{"recipient":"invalid"}"#] {
+        assert_eq!(
+            server.request("POST", "/projects/alpha/bootstrap", body).0,
+            400
+        );
+        assert!(database_files(dir.path()).is_empty());
+    }
+}
+
+#[test]
+fn malformed_chunked_body_is_a_bad_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path());
+    let route = "/projects/alpha/bootstrap";
+    let auth = server.sign("POST", route, "");
+    let mut stream = TcpStream::connect(&server.address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    write!(
+        stream,
+        "POST {route} HTTP/1.1\r\nHost: {}\r\nAuthorization: {auth}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\ninvalid\r\n",
+        server.address,
+    ).unwrap();
+    let mut status_line = String::new();
+    BufReader::new(stream).read_line(&mut status_line).unwrap();
+    assert!(status_line.starts_with("HTTP/1.1 400 "), "{status_line}");
+}

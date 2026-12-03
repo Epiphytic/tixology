@@ -98,9 +98,25 @@ async fn handle(State(server): State<Server>, request: Request) -> impl IntoResp
     let Some(target) = parts.uri.path_and_query() else {
         return error(StatusCode::BAD_REQUEST, "missing request target");
     };
+    // Workerd's URL parser resolves literal and percent-encoded dot segments.
+    // Reject those path spellings before matching the signed target.
+    if target.path().split('/').any(|segment| {
+        [".", "..", "%2e", ".%2e", "%2e.", "%2e%2e"]
+            .iter()
+            .any(|dot| segment.eq_ignore_ascii_case(dot))
+    }) {
+        return unauthorized;
+    }
     let body = match to_bytes(body, 64 * 1024).await {
         Ok(body) => body,
-        Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"),
+        Err(err)
+            if err
+                .source()
+                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>()) =>
+        {
+            return error(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
+        }
+        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid request body"),
     };
     let now = unix_seconds();
     let url = format!("{}{target}", server.origin);

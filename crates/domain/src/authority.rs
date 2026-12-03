@@ -74,6 +74,13 @@ struct RootRecipient {
     recipient: String,
 }
 
+/// Parse and validate a recipient before allocating storage for a new project.
+pub fn parse_root_recipient(body: &[u8]) -> Result<String, Failure> {
+    let input: RootRecipient = crate::parse_body(body)?;
+    validate_key(&input.recipient)?;
+    Ok(input.recipient)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Delegation {
@@ -157,9 +164,8 @@ impl Operation<'_> {
 
     pub(super) fn issue_roots(&self, recover: bool) -> Result<Value, Failure> {
         self.require_operator()?;
-        let input: RootRecipient = self.parse()?;
-        validate_key(&input.recipient)?;
-        if self.key_revoked(&input.recipient)? {
+        let recipient = parse_root_recipient(&self.req.body)?;
+        if self.key_revoked(&recipient)? {
             return Err(Failure::forbidden());
         }
 
@@ -198,7 +204,7 @@ impl Operation<'_> {
                 id: format!("root-{tree}{generation}"),
                 parent_id: None,
                 issuer: self.req.principal.clone(),
-                recipient: input.recipient.clone(),
+                recipient: recipient.clone(),
                 tree: tree.to_owned(),
                 branch: format!("/{tree}/"),
                 actions,
