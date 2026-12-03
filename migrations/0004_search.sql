@@ -1,13 +1,14 @@
 -- Replace the tokenizer probe from version 1 with the project memory index.
 DROP TABLE node_fts;
 CREATE VIRTUAL TABLE node_fts USING fts5(
-    title, summary, aliases, scope,
+    title, summary, aliases, scope, path UNINDEXED,
     tokenize = 'unicode61 remove_diacritics 2',
     prefix = '2 3 4'
 );
 
--- Hex encoding keeps each canonical path in one token so scope queries can
--- intersect branch prefixes with text matches inside FTS5.
+-- Index one exact term per ancestor (including the node itself). Intersect
+-- scope and content posting lists without expanding a prefix over distinct paths.
+-- Hex encoding preserves segment boundaries through the tokenizer.
 CREATE VIEW node_search_source AS
     SELECT rowid, title,
            CASE json_type(document, '$.summary')
@@ -24,19 +25,30 @@ CREATE VIEW node_search_source AS
                )
                WHERE type = 'text'
            ), '') AS aliases,
-           hex(path) AS scope
+           (
+               WITH RECURSIVE ancestors(end_pos) AS (
+                   SELECT instr(substr(nodes.path, 2), '/') + 1
+                   UNION ALL
+                   SELECT end_pos + NULLIF(instr(substr(nodes.path, end_pos + 1), '/'), 0)
+                   FROM ancestors
+                   WHERE end_pos < length(nodes.path)
+               )
+               SELECT group_concat(hex(substr(nodes.path, 1, end_pos)), ' ')
+               FROM ancestors
+           ) AS scope,
+           path
     FROM nodes
     WHERE (path >= '/spec/' AND path < '/spec0')
        OR (path >= '/history/' AND path < '/history0');
 
-INSERT INTO node_fts(rowid, title, summary, aliases, scope)
-    SELECT rowid, title, summary, aliases, scope FROM node_search_source;
+INSERT INTO node_fts(rowid, title, summary, aliases, scope, path)
+    SELECT rowid, title, summary, aliases, scope, path FROM node_search_source;
 
 CREATE TRIGGER node_fts_insert AFTER INSERT ON nodes
 WHEN substr(new.path, 1, 6) = '/spec/' OR substr(new.path, 1, 9) = '/history/'
 BEGIN
-    INSERT INTO node_fts(rowid, title, summary, aliases, scope)
-        SELECT rowid, title, summary, aliases, scope
+    INSERT INTO node_fts(rowid, title, summary, aliases, scope, path)
+        SELECT rowid, title, summary, aliases, scope, path
         FROM node_search_source WHERE rowid = new.rowid;
 END;
 
@@ -45,8 +57,8 @@ WHEN (substr(new.path, 1, 6) = '/spec/' OR substr(new.path, 1, 9) = '/history/')
     AND (old.title != new.title OR old.document != new.document)
 BEGIN
     DELETE FROM node_fts WHERE rowid = old.rowid;
-    INSERT INTO node_fts(rowid, title, summary, aliases, scope)
-        SELECT rowid, title, summary, aliases, scope
+    INSERT INTO node_fts(rowid, title, summary, aliases, scope, path)
+        SELECT rowid, title, summary, aliases, scope, path
         FROM node_search_source WHERE rowid = new.rowid;
 END;
 

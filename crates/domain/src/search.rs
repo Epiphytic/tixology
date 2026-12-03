@@ -9,6 +9,8 @@ const MAX_QUERY_BYTES: usize = 512;
 
 // Weight fields by their relevance to a hit. Corpus statistics such as IDF
 // would let inaccessible documents change the result seen by the caller.
+// Check the indexed path before returning a match in case a database restore
+// reassigned the implicit rowids.
 const SEARCH: &str = "
 SELECT n.id, n.path, n.title, n.version,
        CASE substr(n.path, 1, 6) WHEN '/spec/' THEN 'spec' ELSE 'history' END AS tree,
@@ -17,7 +19,7 @@ SELECT n.id, n.path, n.title, n.version,
            (highlight(node_fts, 2, '[', ']') != node_fts.aliases) AS score
 FROM node_fts
 CROSS JOIN nodes n ON n.rowid = node_fts.rowid
-WHERE node_fts MATCH ?1
+WHERE node_fts MATCH ?1 AND n.path = node_fts.path
 ORDER BY score DESC, n.path
 LIMIT ?2";
 
@@ -58,7 +60,7 @@ impl Operation<'_> {
         }
         let scope_terms = scopes
             .iter()
-            .map(|scope| format!("{}*", hex_path(scope)))
+            .map(|scope| hex_path(scope))
             .collect::<Vec<_>>()
             .join(" OR ");
         let query = format!("{{title summary aliases}} : ({terms}) AND scope : ({scope_terms})");
@@ -73,8 +75,8 @@ impl Operation<'_> {
         self.parse_empty()?;
         self.query("DELETE FROM node_fts", &[])?;
         self.query(
-            "INSERT INTO node_fts(rowid, title, summary, aliases, scope)
-             SELECT rowid, title, summary, aliases, scope FROM node_search_source",
+            "INSERT INTO node_fts(rowid, title, summary, aliases, scope, path)
+             SELECT rowid, title, summary, aliases, scope, path FROM node_search_source",
             &[],
         )?;
         Ok(json!({"rebuilt": true}))

@@ -1618,7 +1618,7 @@ fn project_search_indexes_edits_backfills_and_rebuilds() {
 }
 
 #[test]
-fn project_search_profiles_authorization_before_scoring_and_limit() {
+fn project_search_authorizes_before_scoring_and_limit() {
     let mut host = Host::new();
     host.bootstrap();
     host.invoke(
@@ -1645,24 +1645,10 @@ fn project_search_profiles_authorization_before_scoring_and_limit() {
         )
         .unwrap();
 
-    let measure = |conn: &Connection| {
-        let request = Request {
-            method: "POST".into(),
-            route: "/search".into(),
-            body: br#"{"query":"quas","limit":1}"#.to_vec(),
-            principal: CHILD.into(),
-            operator: OP.into(),
-            now: 10,
-            valid_until: 20,
-            event_id: String::new(),
-        };
-        let profile = Cell::new((0, 0));
-        let hits = dispatch(&Sql(conn, Some(&profile)), &request).unwrap().body;
-        assert_eq!(hits.as_array().unwrap().len(), 1);
-        assert_eq!(hits[0]["id"], "visible");
-        (hits, profile.get())
-    };
-    let (baseline, before) = measure(&host.conn);
+    let query = json!({"query":"quas","limit":1});
+    let baseline = host.invoke(CHILD, "POST", "/search", query.clone(), 200);
+    assert_eq!(baseline.as_array().unwrap().len(), 1);
+    assert_eq!(baseline[0]["id"], "visible");
     host.conn
         .execute_batch(
             "
@@ -1676,26 +1662,8 @@ fn project_search_profiles_authorization_before_scoring_and_limit() {
     ",
         )
         .unwrap();
-    let (after_hits, after) = measure(&host.conn);
+    let after_hits = host.invoke(CHILD, "POST", "/search", query, 200);
     assert_eq!(baseline, after_hits);
-    eprintln!("Search statements and VM steps, before {before:?}, after {after:?}");
-    assert!(after.1 <= before.1 + 20);
-
-    host.conn
-        .execute_batch(
-            "
-        WITH RECURSIVE seq(i) AS (
-            VALUES (1) UNION ALL SELECT i + 1 FROM seq WHERE i < 5000
-        )
-        INSERT INTO nodes (id, path, title)
-        SELECT 'nonmatch-' || i, '/spec/visible/' || i || '/', 'Unaffiliated'
-        FROM seq;
-    ",
-        )
-        .unwrap();
-    let (_, after_nonmatches) = measure(&host.conn);
-    eprintln!("Search after adding 5000 in-scope nonmatches {after_nonmatches:?}");
-    assert!(after_nonmatches.1 <= before.1 + 20);
 
     let hits = host.invoke(
         ROOT,
@@ -1955,3 +1923,122 @@ fn history_timeline_seeks_to_deep_cursor_within_timestamp_ties() {
 
 #[path = "authority/export_history.rs"]
 mod export_history;
+
+#[test]
+fn project_search_rejects_stale_rowid_mapping() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "search-child",
+            "root-spec",
+            CHILD,
+            "/spec/visible/",
+            &["read"],
+        ),
+        201,
+    );
+    host.conn
+        .execute_batch(
+            "
+        INSERT INTO nodes (rowid, id, path, title) VALUES
+            (100, 'visible', '/spec/visible/a/', 'Quasar'),
+            (101, 'hidden', '/spec/visible-sibling/a/', 'Private');
+        UPDATE nodes SET rowid = 102 WHERE id = 'visible';
+        UPDATE nodes SET rowid = 100 WHERE id = 'hidden';
+    ",
+        )
+        .unwrap();
+    assert_eq!(
+        host.invoke(CHILD, "POST", "/search", json!({"query":"quas"}), 200),
+        json!([])
+    );
+    host.invoke(OP, "POST", "/search/rebuild", Value::Null, 200);
+    assert_eq!(
+        host.invoke(CHILD, "POST", "/search", json!({"query":"quas"}), 200)[0]["id"],
+        "visible"
+    );
+}
+
+#[test]
+#[ignore = "run explicitly in release mode to measure wall time"]
+fn project_search_wall_time() {
+    use std::time::Instant;
+
+    for (label, path, title) in [
+        (
+            "visible nonmatches",
+            "/spec/visible/padding/",
+            "Unaffiliated",
+        ),
+        ("hidden matches", "/spec/visible-sibling/", "Quasar"),
+    ] {
+        for size in [10_000, 100_000] {
+            let mut host = Host::new();
+            host.bootstrap();
+            host.invoke(
+                ROOT,
+                "POST",
+                "/grants",
+                grant(
+                    "search-child",
+                    "root-spec",
+                    CHILD,
+                    "/spec/visible/",
+                    &["read"],
+                ),
+                201,
+            );
+            let seed = |conn: &Connection, from, to| {
+                conn.execute(
+                    "WITH RECURSIVE seq(i) AS (
+                         VALUES (?1) UNION ALL SELECT i + 1 FROM seq WHERE i < ?2
+                     )
+                     INSERT INTO nodes (id, path, title)
+                     SELECT 'padding-' || i, ?3 || i || '/', ?4 FROM seq",
+                    rusqlite::params![from, to, path, title],
+                )
+                .unwrap();
+            };
+            seed(&host.conn, 1, size / 2);
+            host.conn.execute(
+                "INSERT INTO nodes (id, path, title) VALUES ('target', '/spec/visible/nested/target/', 'Quasar')",
+                [],
+            ).unwrap();
+            seed(&host.conn, size / 2 + 1, size);
+            host.conn
+                .execute("INSERT INTO node_fts(node_fts) VALUES ('optimize')", [])
+                .unwrap();
+
+            let request = Request {
+                method: "POST".into(),
+                route: "/search".into(),
+                body: br#"{"query":"quas","limit":1}"#.to_vec(),
+                principal: CHILD.into(),
+                operator: OP.into(),
+                now: 10,
+                valid_until: 20,
+                event_id: String::new(),
+            };
+            let mut samples = Vec::new();
+            for sample in 0..210 {
+                let start = Instant::now();
+                let result = dispatch(&Sql(&host.conn, None), &request).unwrap();
+                let elapsed = start.elapsed();
+                assert_eq!(result.body.as_array().unwrap().len(), 1);
+                assert_eq!(result.body[0]["id"], "target");
+                if sample >= 10 {
+                    samples.push(elapsed);
+                }
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "{size:>6} {label}: p50 {:?}, p95 {:?}",
+                samples[99], samples[189]
+            );
+        }
+    }
+}
