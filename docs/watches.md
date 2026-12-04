@@ -21,3 +21,5 @@ Reconnect by opening a new subscription, then call `GET /tasks/{id}/status` for 
 Creating a task emits an `open` event. If a matching change arrives after the read grant expires or is revoked, the server closes the socket with code 4003. A native subscriber that falls behind its bounded queue receives 4013 and should reconnect and refresh. For a disconnected branch subscription, export the branch again to discover newly created tasks, then refresh their statuses.
 
 The native host permits 64 simultaneous watchers per project and returns HTTP 429 at capacity. Disconnecting frees a slot.
+
+Queue workers subscribe to `/watch?queue=tasks` and reviewers subscribe to `/watch?queue=approvals`. Use `tix next-task --wait` or `tix approvals list --wait` for a single result. Each client checks again after subscribing and reconnecting. Approval notifications contain only `{"status":"approvals"}`. Fetch the pending queue to see what the current signer can review. Each decision runs a fresh authorization and version check. Inspect an outcome by proposal ID, or query `GET /history/proposals/outcomes` for the scoped audit.

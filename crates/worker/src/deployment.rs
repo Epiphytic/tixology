@@ -3,9 +3,9 @@ use std::cell::RefCell;
 use serde::{Deserialize, Serialize};
 use tixology_domain::{
     DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot, DeploymentVersion, Failure,
-    WatchFilter, applied_deployment_version, authorize_watch, deployment_projection_pending,
-    deployment_snapshot_page, deployment_version, dispatch_deployment, is_nostr_principal,
-    reconcile_deployment, require_legacy_authority,
+    WatchEvent, WatchFilter, applied_deployment_version, authorize_watch, authorize_watch_event,
+    deployment_projection_pending, deployment_snapshot_page, deployment_version,
+    dispatch_deployment, is_nostr_principal, reconcile_deployment, require_legacy_authority,
 };
 use wasm_bindgen::JsValue;
 use worker::*;
@@ -244,13 +244,15 @@ impl Project {
         snapshot: &AuthoritySnapshot,
         principal: &str,
         filter: &WatchFilter,
-    ) -> std::result::Result<(), Failure> {
+        event: Option<&WatchEvent>,
+    ) -> std::result::Result<bool, Failure> {
         let db = Sqlite(sql);
         let authorize = || {
             let now = unix_seconds();
-            snapshot
-                .reconcile(&db, now)
-                .and_then(|()| authorize_watch(&db, principal, filter, now))
+            snapshot.reconcile(&db, now).and_then(|()| match event {
+                Some(event) => authorize_watch_event(&db, principal, filter, event, now),
+                None => authorize_watch(&db, principal, filter, now).map(|()| true),
+            })
         };
         if !matches!(snapshot, AuthoritySnapshot::Updated(_)) {
             return authorize();

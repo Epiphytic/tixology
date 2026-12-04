@@ -52,3 +52,16 @@ CREATE TABLE IF NOT EXISTS consumed_events (
     valid_until INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS consumed_events_valid_until ON consumed_events(valid_until);
+
+-- Implicit deployment grants inherit the new project action set. Advance the
+-- ledger once so existing projections refresh from the original grant masks.
+CREATE TABLE IF NOT EXISTS deployment_schema (
+    version INTEGER PRIMARY KEY
+);
+UPDATE deployment_version SET version = version + 1
+    WHERE version > 0 AND NOT EXISTS (SELECT 1 FROM deployment_schema WHERE version = 1);
+INSERT INTO deployment_revisions
+    SELECT version, lower(hex(randomblob(32))) FROM deployment_version
+    WHERE NOT EXISTS (SELECT 1 FROM deployment_schema WHERE version = 1)
+    ON CONFLICT(version) DO NOTHING;
+INSERT INTO deployment_schema VALUES (1) ON CONFLICT(version) DO NOTHING;

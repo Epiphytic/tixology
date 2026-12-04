@@ -1,0 +1,131 @@
+# Tixology agent turn plugin
+
+The plugin records a ticket comment when Codex, Claude Code, or Google Antigravity finishes a turn. A regular turn leaves the ticket's state unchanged. The hook sends the host turn identifier and a short comment using `tix turn-update --stdin`. Prompts, assistant responses, and transcripts stay with the host. Antigravity reads local transcript metadata to distinguish separate user turns that contain the same prompt text.
+
+The hook needs a recent Tixology CLI with `claim-next --turn-binding`, `turn-update`, and `credentials`, plus Python 3 on a POSIX host. Use an authenticated Tixology keychain profile and a signed-in agent host. Keep the plugin checkout and launch settings under your control.
+
+## Install
+
+Set `tix_repo` to the absolute path of a trusted Tixology checkout. Install only the integrations you use.
+
+```sh
+plugin="$tix_repo/integrations/agent-turn"
+
+# Codex
+codex plugin marketplace add "$tix_repo"
+codex plugin add agent-turn@tixology
+
+# Claude Code loads the plugin at launch.
+claude --plugin-dir "$plugin"
+
+# Antigravity CLI
+agy plugin install "$plugin"
+```
+
+In Codex, use `/hooks` to review and trust the installed Stop command. Review changes when Codex asks you to trust a new hook definition. Claude Code detects the plugin's Stop hook when you pass `--plugin-dir`. Antigravity installs the named `tixology-turn` hook from the plugin's root hook configuration.
+
+The host mechanisms are documented by [OpenAI](https://developers.openai.com/docs/hooks), [Anthropic](https://code.claude.com/docs/en/hooks), and [Google](https://antigravity.google/docs/hooks).
+
+## Claim and launch
+
+From a trusted shell outside the agent workspace, select the Tixology profile and a fresh filename in a private persistent directory for the claim binding. The claim binds the hook to one project, ticket, and lease incarnation. The file holds a non-secret claim reference. Keep it with its outbox until all updates have been delivered or inspected. Use a new binding filename for a new lease incarnation.
+
+```sh
+umask 077
+mkdir -p "$HOME/.local/state/tixology/agent-turns"
+turn_dir=$(mktemp -d "$HOME/.local/state/tixology/agent-turns/claim.XXXXXXXX")
+export TIXOLOGY_PROFILE=my-agent
+export TIXOLOGY_TURN_BINDING="$turn_dir/binding.json"
+tix claim-next --lease-seconds 900 --turn-binding "$TIXOLOGY_TURN_BINDING"
+```
+
+Check the returned ticket and its current status before beginning work. A no-work response has no binding to launch.
+
+In the agent workspace, run the matching command with the exported profile and binding.
+
+```sh
+python3 "$plugin/scripts/agent-launch.py" -- codex
+python3 "$plugin/scripts/agent-launch.py" -- claude --plugin-dir "$plugin"
+python3 "$plugin/scripts/agent-launch.py" -- agy
+```
+
+For a provisioned identity pointer, unset `TIXOLOGY_PROFILE` and explicitly export
+`TIXOLOGY_IDENTITY_FILE=/absolute/private/worker-identity.json` before claiming and launching. The CLI verifies the pointer's pinned public key.
+
+The launcher registers the host PID before the host runs and invokes `tix credentials gc` after it exits. A delivered completion also triggers credential collection. Later runs can collect credentials left after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher uses `tix` from its trusted `PATH`. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
+
+## Explicit completion and a fresh session
+
+After verifying the work, a trusted launcher can set `TIXOLOGY_TURN_STATE=completed` for a dedicated one-prompt review run on the current binding. The opt-in applies to the first distinct Stop update in that run and is consumed once per binding. Keep this variable unset for ordinary sessions. Use `TIXOLOGY_TURN_COMMENT` to set a comment you intend to share with ticket readers.
+
+```sh
+TIXOLOGY_TURN_STATE=completed TIXOLOGY_TURN_COMMENT='Verified the requested work.' \
+  python3 "$plugin/scripts/agent-launch.py" -- claude --plugin-dir "$plugin" -p 'Summarize the verified work.'
+```
+
+Confirm accepted delivery and `completed` in `tix status TICKET_ID` before starting a new ticket. A new host process without a resume flag starts a fresh context. To continue the existing conversation, use the host's normal resume command with the original binding while the claim remains live.
+
+## Run a headless worker
+
+Select a scoped worker identity and a private state directory outside the
+checkout. Launch your chosen host's ordinary noninteractive command without a
+resume or continuation flag.
+
+```sh
+mkdir -p -m 700 "$HOME/.local/state/tixology/worker"
+python3 "$plugin/scripts/agent-launch.py" --loop "$HOME/.local/state/tixology/worker" -- \
+  claude --plugin-dir "$plugin" -p \
+  'Read $TIXOLOGY_CLAIM_CONTEXT and check the ticket status. Perform the task and verify the result. When it is done, call python3 "$TIXOLOGY_TURN_HOOK" prepare-completion "Summarize the verified result here." Then finish the turn.'
+```
+
+The supervisor waits using `claim-next --wait` and provides the claim context
+as a private file. The agent explicitly prepares completion for its current
+binding after verifying the work. The Stop hook records the prepared result.
+The supervisor checks the local outbox and authoritative task status before
+claiming a successor and starting a fresh host process. It retains an
+incomplete claim's binding and context path for resumption. After successful
+delivery it removes its own per-ticket state files. The signer stays attached
+to the supervisor across host sessions. Use `--max-tickets N` before `--` to
+stop after a finite number of accepted completions.
+
+A fresh process with a fresh conversation gives the successor an empty prior
+conversation. The Stop hook protocols provide responses to allow or continue
+a turn. For interactive context management, Claude Code offers `/compact`
+and `/clear`, with separate before and after compaction hooks. Antigravity
+offers `/compact` and `/clear` as host commands. Codex App Server exposes
+`thread/compact/start` to the client controlling the thread. The worker
+uses fresh host sessions after verifying completion.
+[Claude Code hooks](https://code.claude.com/docs/en/hooks),
+[Claude Code context commands](https://code.claude.com/docs/en/troubleshooting),
+[Antigravity compaction](https://antigravity.google/docs/commands/compact/),
+[Antigravity CLI controls](https://antigravity.google/docs/cli/using),
+[Codex App Server](https://developers.openai.com/codex/app-server).
+
+## Inspect or retry updates
+
+```sh
+python3 "$plugin/scripts/turn-update.py" status
+python3 "$plugin/scripts/turn-update.py" retry
+```
+
+Use the same profile and binding as the failed run. The outbox keeps the original comment and state for retries. Later Stop hooks also attempt pending updates. The service deduplicates repeated delivery. A transport failure, rate limit, or unavailable service leaves an update pending. Invalid input or an application rejection stays visible as `rejected` in `status`. A stale or reassigned lease will reject a new update even if the same ticket is claimed again later.
+
+The `tix turn-update --stdin` exit status is 0 for acknowledgement, 1 for an application error, 2 for invalid input, and 3 for a retryable failure. The hook records acknowledged updates as `accepted`. Check `status` when the host reports a hook error.
+
+## Verification
+
+Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. The live test uses the installed host binaries and disposable native service and keystore.
+
+```sh
+python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native
+```
+
+The live test runs on macOS with signed-in Codex, Claude Code, and Antigravity. Select a subset with one `--host` flag per host. It stages Codex in a disposable configuration, uses a per-launch Claude plugin, and installs and removes a temporary Antigravity plugin. Use it when Antigravity's `agent-turn` plugin is absent. Add `--worker-loop` to exercise two fresh Claude Code sessions under one supervised scoped identity.
+
+Run the live delegation test on the same binaries with signed-in Codex and Claude Code.
+
+```sh
+python3 qa/live_agent_workflow.py /absolute/path/to/tix /absolute/path/to/tixology-native
+```
+
+A fresh Codex session uses a suggest-only profile and runs `tix suggest`. A fresh Claude Code session uses an approve-only profile and lists and approves the proposal. The test verifies both signers in the service audit, confirms the pending proposal cannot be claimed, and checks that a separate worker can claim the approved follow-up.

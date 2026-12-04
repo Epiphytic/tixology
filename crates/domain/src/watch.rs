@@ -3,8 +3,9 @@ use serde_json::{Value, json};
 
 use crate::{
     Db, Failure, Operation,
-    authority::{READ, permitted_for},
+    authority::{CLAIM, READ, has_review_overlap, permitted_for},
     forest::{not_found, tree},
+    tasks::accessible_queue_branches,
     validate_id,
 };
 
@@ -19,6 +20,8 @@ pub struct WatchFilter {
 enum Scope {
     Task(String),
     Branch(String),
+    Approvals,
+    TaskQueue,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -50,9 +53,15 @@ impl WatchFilter {
     /// Parse the exact signed request route. Watch query values are canonical
     /// IDs and paths, so they need no URL decoding.
     pub fn parse(route: &str) -> Result<Self, Failure> {
+        if route == "/watch?queue=approvals" {
+            return Ok(Self {
+                scope: Scope::Approvals,
+                status: None,
+            });
+        }
         let bad_filter = || {
             Failure::bad_request(
-                "watch requires a task ID or task branch and accepts an optional status",
+                "watch requires a task ID, task branch, or queue and accepts an optional status",
             )
         };
         let query = route.strip_prefix("/watch?").ok_or_else(bad_filter)?;
@@ -73,6 +82,7 @@ impl WatchFilter {
                     }
                     scope = Some(Scope::Branch(value.into()));
                 }
+                "queue" if scope.is_none() && value == "tasks" => scope = Some(Scope::TaskQueue),
                 "status" if status.is_none() => {
                     status = Some(match value {
                         "open" => Status::Open,
@@ -95,8 +105,20 @@ impl WatchFilter {
             .as_ref()
             .is_none_or(|status| status.as_str() == event.status)
             && match &self.scope {
-                Scope::Task(id) => *id == event.id,
-                Scope::Branch(path) => event.path.starts_with(path),
+                Scope::Task(id) => {
+                    event.path.starts_with("/task/")
+                        && *id == event.id
+                        && !matches!(event.status.as_str(), "ready" | "authority")
+                }
+                Scope::Branch(path) => {
+                    event.path.starts_with(path)
+                        && !matches!(event.status.as_str(), "ready" | "authority")
+                }
+                Scope::TaskQueue => {
+                    event.path.starts_with("/task/")
+                        && matches!(event.status.as_str(), "open" | "ready" | "authority")
+                }
+                Scope::Approvals => event.path == "/approvals/",
             }
     }
 }
@@ -122,6 +144,20 @@ pub fn authorize_watch(
             .ok_or_else(Failure::internal)?
             .to_owned(),
         Scope::Branch(path) => path.clone(),
+        Scope::Approvals => {
+            return if has_review_overlap(db, now, principal)? {
+                Ok(())
+            } else {
+                Err(Failure::forbidden())
+            };
+        }
+        Scope::TaskQueue => {
+            return if accessible_queue_branches(db, now, principal)?.is_empty() {
+                Err(Failure::forbidden())
+            } else {
+                Ok(())
+            };
+        }
     };
     if !permitted_for(db, now, principal, "task", &path, READ)? {
         return Err(Failure::forbidden());
@@ -129,10 +165,35 @@ pub fn authorize_watch(
     Ok(())
 }
 
+/// Queue wakeups authorize the individual task. Skip events outside the
+/// subscriber's scope without letting an unrelated task close the socket.
+pub fn authorize_watch_event(
+    db: &dyn Db,
+    principal: &str,
+    filter: &WatchFilter,
+    event: &WatchEvent,
+    now: i64,
+) -> Result<bool, Failure> {
+    if matches!(filter.scope, Scope::Approvals) {
+        authorize_watch(db, principal, filter, now)?;
+        return authorize_approval_event(db, principal, event, now);
+    }
+    if matches!(filter.scope, Scope::TaskQueue) {
+        if event.status != "authority"
+            && permitted_for(db, now, principal, "task", &event.path, READ)?
+            && permitted_for(db, now, principal, "task", &event.path, CLAIM)?
+        {
+            return Ok(true);
+        }
+        return authorize_watch(db, principal, filter, now).map(|()| false);
+    }
+    authorize_watch(db, principal, filter, now).map(|()| true)
+}
+
 /// Drain transaction-local status changes. Hosts must commit successfully
 /// before publishing these events.
 pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
-    let rows = db
+    let mut rows = db
         .query(
             "SELECT s.id, s.path, s.status
          FROM task_watch_dirty d CROSS JOIN task_watch_state s ON s.id = d.task_id
@@ -144,9 +205,71 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         .map_err(|_| Failure::internal())?;
     db.query("DELETE FROM task_watch_dirty", &[])
         .map_err(|_| Failure::internal())?;
+    if !db
+        .query(
+            "SELECT 1 FROM sqlite_schema WHERE name = 'proposal_watch_dirty'",
+            &[],
+        )
+        .map_err(|_| Failure::internal())?
+        .is_empty()
+    {
+        rows.extend(
+            db.query(
+                "DELETE FROM proposal_watch_dirty WHERE true
+         RETURNING proposal_id AS id, '/approvals/' AS path, 'approvals' AS status",
+                &[],
+            )
+            .map_err(|_| Failure::internal())?,
+        );
+    }
+    // The native background reaper also opens unmigrated legacy projects.
+    if !db
+        .query(
+            "SELECT name FROM sqlite_schema WHERE name = 'task_queue_dirty'",
+            &[],
+        )
+        .map_err(|_| Failure::internal())?
+        .is_empty()
+    {
+        rows.extend(
+            db.query(
+                "SELECT n.id, n.path, 'ready' AS status
+             FROM task_queue_dirty changed JOIN nodes n ON n.id = changed.task_id
+             WHERE n.task_open = 1
+               AND NOT EXISTS (SELECT 1 FROM task_leases l WHERE l.task_id = n.id)
+               AND NOT EXISTS (
+                   SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
+                   WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL
+               )
+             ORDER BY n.id",
+                &[],
+            )
+            .map_err(|_| Failure::internal())?,
+        );
+        rows.extend(
+            db.query(
+                "DELETE FROM task_queue_authority_dirty WHERE true
+             RETURNING '' AS id, '/task/' AS path, 'authority' AS status",
+                &[],
+            )
+            .map_err(|_| Failure::internal())?,
+        );
+        db.query("DELETE FROM task_queue_dirty", &[])
+            .map_err(|_| Failure::internal())?;
+    }
     rows.into_iter()
         .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
         .collect()
+}
+
+/// Check current authorization before delivering a proposal wake.
+pub fn authorize_approval_event(
+    db: &dyn Db,
+    principal: &str,
+    event: &WatchEvent,
+    now: i64,
+) -> Result<bool, Failure> {
+    crate::proposals::can_receive_proposal(db, now, principal, &event.id)
 }
 
 impl Operation<'_> {

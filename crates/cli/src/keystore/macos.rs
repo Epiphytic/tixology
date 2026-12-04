@@ -15,8 +15,21 @@ fn native_error(error: Error) -> &'static str {
     }
 }
 
+fn selected_keychain(path: Option<&Path>) -> Result<SecKeychain, &'static str> {
+    match path {
+        Some(path) if path.is_absolute() => SecKeychain::open(path).map_err(native_error),
+        Some(_) => Err("TIXOLOGY_KEYCHAIN requires an absolute path"),
+        None => SecKeychain::default().map_err(native_error),
+    }
+}
+
+fn current_keychain() -> Result<SecKeychain, &'static str> {
+    let selected = std::env::var_os("TIXOLOGY_KEYCHAIN");
+    selected_keychain(selected.as_deref().map(Path::new))
+}
+
 pub(super) fn load(name: &str) -> Result<Option<Secret>, &'static str> {
-    load_from(&SecKeychain::default().map_err(native_error)?, name)
+    load_from(&current_keychain()?, name)
 }
 
 fn load_from(keychain: &SecKeychain, name: &str) -> Result<Option<Secret>, &'static str> {
@@ -34,7 +47,7 @@ fn load_from(keychain: &SecKeychain, name: &str) -> Result<Option<Secret>, &'sta
 }
 
 pub(super) fn create(name: &str, secret: &Secret) -> Result<(), &'static str> {
-    create_in(&SecKeychain::default().map_err(native_error)?, name, secret)
+    create_in(&current_keychain()?, name, secret)
 }
 
 fn create_in(keychain: &SecKeychain, name: &str, secret: &Secret) -> Result<(), &'static str> {
@@ -138,5 +151,27 @@ mod tests {
             .unwrap();
         assert!(default_before.stdout == default_after.stdout);
         assert!(search_before.stdout == search_after.stdout);
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+    #[test]
+    fn signer_keychain_override_requires_an_absolute_path() {
+        assert!(selected_keychain(Some(Path::new("untrusted.keychain"))).is_err());
+    }
+}
+
+pub(super) fn delete(name: &str) -> Result<(), &'static str> {
+    let keychain = current_keychain()?;
+    match keychain.find_generic_password(SERVICE, name) {
+        Ok((_, item)) => item.delete(),
+        Err(err) if err.code() == -25300 => return Ok(()),
+        Err(err) => return Err(native_error(err)),
+    }
+    match keychain.find_generic_password(SERVICE, name) {
+        Err(err) if err.code() == -25300 => Ok(()),
+        _ => Err("macOS Keychain item was not deleted"),
     }
 }

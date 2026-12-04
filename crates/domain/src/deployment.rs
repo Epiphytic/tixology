@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::authority::{
-    APPEND, CLAIM, READ, WRITE, action_mask, is_nostr_principal, validate_principal,
+    APPEND, APPROVE, CLAIM, READ, SUGGEST, WRITE, action_mask, is_nostr_principal,
+    validate_principal,
 };
 use crate::{Db, Failure, MAX_BODY_BYTES, Operation, Reply, Request, validate_id};
 
@@ -12,8 +13,8 @@ const MAX_GRANTS: i64 = 2048;
 const MAX_DEPTH: u8 = 32;
 const PREFIX: &str = "deployment-";
 const TREES: [(&str, &str, u8); 3] = [
-    ("task", "/task/", READ | WRITE | CLAIM),
-    ("spec", "/spec/", READ | WRITE),
+    ("task", "/task/", READ | WRITE | CLAIM | SUGGEST | APPROVE),
+    ("spec", "/spec/", READ | WRITE | SUGGEST | APPROVE),
     ("history", "/history/", READ | APPEND),
 ];
 
@@ -722,11 +723,12 @@ pub fn authorize_deployment_bootstrap(
     }
     bootstrap_recipient(req)?;
     let permitted = TREES.iter().all(|(tree, root, actions)| {
+        let actions = actions & !(SUGGEST | APPROVE);
         snapshot.grants.iter().any(|grant| {
             grant.recipient == req.principal
                 && grant.tree == *tree
                 && grant.branch == *root
-                && (grant.actions & actions) == *actions
+                && (grant.actions & actions) == actions
                 && grant.expires_at.is_none_or(|limit| limit > req.now)
         })
     });
@@ -755,8 +757,9 @@ pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
     )?;
     let grants: Vec<ProjectGrant> = rows.into_iter().map(decode).collect::<Result<_, _>>()?;
     if !TREES.iter().all(|(tree, root, actions)| {
+        let actions = actions & !(SUGGEST | APPROVE);
         grants.iter().any(|grant| {
-            grant.tree == *tree && grant.branch == *root && (grant.actions & actions) == *actions
+            grant.tree == *tree && grant.branch == *root && (grant.actions & actions) == actions
         })
     }) {
         return Err(Failure::forbidden());
@@ -876,7 +879,8 @@ pub fn apply_deployment_page(
                 value ->> '$.tree', value ->> '$.branch', value ->> '$.actions',
                 value ->> '$.expires_at', value ->> '$.delegable', 1, value ->> '$.depth'
          FROM json_each(?1) WHERE true
-         ON CONFLICT(id) DO NOTHING",
+         ON CONFLICT(id) DO UPDATE SET actions = excluded.actions
+         WHERE grants.actions != excluded.actions AND grants.deployment_depth IS NOT NULL",
         &[json!(grants)],
     )?;
     }

@@ -7,13 +7,17 @@ pub(super) const READ: u8 = 1;
 pub(super) const WRITE: u8 = 2;
 pub(super) const CLAIM: u8 = 4;
 pub(super) const APPEND: u8 = 8;
+pub(super) const SUGGEST: u8 = 16;
+pub(super) const APPROVE: u8 = 32;
 const MAX_DEPTH: u8 = 32;
 
-const ACTIONS: [(&str, u8); 4] = [
+pub(super) const ACTIONS: [(&str, u8); 6] = [
     ("read", READ),
     ("write", WRITE),
     ("claim", CLAIM),
     ("append", APPEND),
+    ("suggest", SUGGEST),
+    ("approve", APPROVE),
 ];
 
 // Walk from the relevant grant(s) toward the root. The bounded depth keeps
@@ -37,6 +41,8 @@ WITH RECURSIVE lineage(leaf, id, parent_id, live, depth) AS (
 )
 SELECT g.* FROM grants g JOIN lineage l ON g.id = l.leaf
 WHERE l.parent_id IS NULL AND l.live
+  AND (?7 = 0 OR (g.delegable = 1 AND coalesce(g.deployment_depth, g.depth) < 32))
+ORDER BY CASE WHEN g.expires_at IS NULL THEN 0 ELSE 1 END, g.expires_at DESC, g.id
 LIMIT CASE WHEN ?3 IS NULL AND ?6 IS NULL THEN -1 ELSE 1 END";
 
 pub(super) fn permitted_for(
@@ -57,10 +63,67 @@ pub(super) fn permitted_for(
                 json!(action),
                 json!(path),
                 Value::Null,
+                json!(0),
             ],
         )
         .map_err(|_| Failure::internal())?
         .is_empty())
+}
+
+pub(super) fn scoped_actions(
+    db: &dyn Db,
+    now: i64,
+    principal: &str,
+) -> Result<Vec<(String, u8)>, Failure> {
+    db.query(
+        LIVE_GRANTS,
+        &[
+            json!(now),
+            json!(principal),
+            Value::Null,
+            json!(0),
+            Value::Null,
+            Value::Null,
+            json!(0),
+        ],
+    )
+    .map_err(|_| Failure::internal())?
+    .into_iter()
+    .map(|row| {
+        let branch = row["branch"].as_str().ok_or_else(Failure::internal)?;
+        let actions = row["actions"].as_u64().ok_or_else(Failure::internal)? as u8;
+        Ok((branch.to_owned(), actions))
+    })
+    .collect()
+}
+
+pub(super) fn has_review_overlap(db: &dyn Db, now: i64, principal: &str) -> Result<bool, Failure> {
+    let branches = scoped_actions(db, now, principal)?;
+    let mut readable = Vec::new();
+    let mut reviewable = Vec::new();
+    for (branch, actions) in &branches {
+        if actions & READ != 0 {
+            readable.push(branch);
+        }
+        if actions & (APPROVE | WRITE) != 0 {
+            reviewable.push(branch);
+        }
+    }
+    readable.sort_unstable();
+    reviewable.sort_unstable();
+    let mut readable = readable.into_iter().peekable();
+    let mut reviewable = reviewable.into_iter().peekable();
+    while let (Some(&read), Some(&review)) = (readable.peek(), reviewable.peek()) {
+        if read.starts_with(review) || review.starts_with(read) {
+            return Ok(true);
+        }
+        if read < review {
+            readable.next();
+        } else {
+            reviewable.next();
+        }
+    }
+    Ok(false)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -80,6 +143,18 @@ pub(super) struct Grant {
 }
 
 impl Grant {
+    pub(super) fn can_delegate(&self) -> bool {
+        self.delegable != 0 && self.deployment_depth.unwrap_or(self.depth) < MAX_DEPTH
+    }
+
+    pub(super) fn scope(&self) -> Value {
+        let actions: Vec<_> = ACTIONS
+            .iter()
+            .filter_map(|(name, bit)| (self.actions & bit != 0).then_some(name))
+            .collect();
+        json!({"branch":self.branch, "actions":actions, "expires_at":self.expires_at, "delegable":self.can_delegate()})
+    }
+
     pub(super) fn public(&self) -> Value {
         let actions: Vec<_> = ACTIONS
             .iter()
@@ -110,13 +185,13 @@ pub fn parse_root_recipient(body: &[u8]) -> Result<String, Failure> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GrantRequest {
-    id: String,
-    parent_id: String,
+    pub(super) id: String,
+    pub(super) parent_id: String,
     pub(super) branch: String,
-    actions: Vec<String>,
-    tree: Option<String>,
-    expires_at: Option<i64>,
-    delegable: Option<bool>,
+    pub(super) actions: Vec<String>,
+    pub(super) tree: Option<String>,
+    pub(super) expires_at: Option<i64>,
+    pub(super) delegable: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -140,7 +215,7 @@ impl Operation<'_> {
         self.permitted_for(&self.req.principal, tree, path, action)
     }
 
-    fn permitted_for(
+    pub(super) fn permitted_for(
         &self,
         principal: &str,
         tree: &str,
@@ -148,6 +223,24 @@ impl Operation<'_> {
         action: u8,
     ) -> Result<bool, Failure> {
         permitted_for(self.db, self.req.now, principal, tree, path, action)
+    }
+
+    pub(super) fn effective_grants(&self) -> Result<Vec<Grant>, Failure> {
+        self.query(
+            LIVE_GRANTS,
+            &[
+                json!(self.req.now),
+                json!(self.req.principal),
+                Value::Null,
+                json!(0),
+                Value::Null,
+                Value::Null,
+                json!(0),
+            ],
+        )?
+        .into_iter()
+        .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
+        .collect()
     }
 
     pub(super) fn read_branches(&self) -> Result<Vec<String>, Failure> {
@@ -160,6 +253,7 @@ impl Operation<'_> {
                 json!(READ),
                 Value::Null,
                 Value::Null,
+                json!(0),
             ],
         )?
         .into_iter()
@@ -182,10 +276,38 @@ impl Operation<'_> {
                 Value::Null,
                 Value::Null,
                 json!(id),
+                json!(0),
             ],
         )?
         .pop()
         .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
+        .transpose()
+    }
+
+    pub(super) fn delegable_parent(
+        &self,
+        path: &str,
+        action: u8,
+    ) -> Result<Option<String>, Failure> {
+        self.query(
+            LIVE_GRANTS,
+            &[
+                json!(self.req.now),
+                json!(self.req.principal),
+                json!(crate::forest::tree(path)),
+                json!(action),
+                json!(path),
+                Value::Null,
+                json!(1),
+            ],
+        )?
+        .pop()
+        .map(|row| {
+            row["id"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(Failure::internal)
+        })
         .transpose()
     }
 
@@ -253,8 +375,8 @@ impl Operation<'_> {
         };
 
         let roots = [
-            ("task", READ | WRITE | CLAIM),
-            ("spec", READ | WRITE),
+            ("task", READ | WRITE | CLAIM | SUGGEST | APPROVE),
+            ("spec", READ | WRITE | SUGGEST | APPROVE),
             ("history", READ | APPEND),
         ];
         let mut grants = Vec::with_capacity(roots.len());

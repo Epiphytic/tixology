@@ -1,0 +1,79 @@
+"""Wait for tickets and give each verified successor a fresh host process."""
+
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+
+
+def read_result(command, env=None, timeout=30):
+    response = subprocess.run(
+        command, env=env, timeout=timeout, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, text=True, check=True,
+    )
+    return json.loads(response.stdout)
+
+
+def serve(binary, directory, max_tickets, launch):
+    if not directory.is_absolute():
+        raise ValueError("worker state directory must be absolute")
+    metadata = directory.stat()
+    if metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise ValueError("worker state directory must be private and user-owned")
+    os.umask(0o077)
+    subprocess.run(
+        [binary, "credentials", "attach", "--pid", str(os.getpid())],
+        check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    )
+
+    def terminate(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        signal.signal(signum, terminate)
+
+    hook = Path(__file__).with_name("turn-update.py")
+    launched = 0
+    for key in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_TURN_BINDING",
+                "TIXOLOGY_CLAIM_CONTEXT", "TIXOLOGY_TURN_HOOK"):
+        os.environ.pop(key, None)
+    while max_tickets is None or launched < max_tickets:
+        state = Path(tempfile.mkdtemp(prefix="claim-", dir=directory))
+        binding = state / "binding.json"
+        context = state / "context.json"
+        try:
+            claim = read_result(
+                [binary, "claim-next", "--wait", "--lease-seconds", "900", "--turn-binding", binding],
+                timeout=None,
+            )
+            if claim is None:
+                raise ValueError("claim-next --wait returned without claiming a ticket")
+            ticket = json.loads(binding.read_text(encoding="utf-8"))["ticket"]
+            if claim["task"]["id"] != ticket:
+                raise ValueError("claimed task does not match its turn binding")
+            context.write_text(json.dumps(claim), encoding="utf-8")
+            turn_env = {**os.environ, "TIXOLOGY_TURN_BINDING": str(binding),
+                        "TIXOLOGY_CLAIM_CONTEXT": str(context), "TIXOLOGY_TURN_HOOK": str(hook)}
+            if launch(turn_env) != 0:
+                raise ValueError("agent host failed")
+            updates = read_result([sys.executable, hook, "status"], env=turn_env)
+            if (not updates or updates[-1]["state"] != "completed"
+                    or any(update["delivery"] != "accepted" for update in updates)):
+                raise ValueError("the host did not finish with acknowledged completion")
+            if read_result([binary, "status", ticket])["status"] != "completed":
+                raise ValueError("the service did not confirm completion")
+        except BaseException:
+            if binding.exists():
+                print(f"Worker stopped. Resume with binding {binding}", file=sys.stderr)
+            elif not any(state.iterdir()):
+                state.rmdir()
+            raise
+        for file in (context, binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.lock"), binding):
+            file.unlink(missing_ok=True)
+        if not any(state.iterdir()):
+            state.rmdir()
+        launched += 1
+    return 0

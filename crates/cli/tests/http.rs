@@ -995,3 +995,104 @@ fn authority_revoke_accepts_a_jwt_principal_as_the_target() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn agent_proposal_commands_use_authenticated_scoped_routes() {
+    let body = br#"{"kind":"follow_up","parent_id":"root","expected_version":1,"id":"child","title":"Test follow-up"}"#;
+    let response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+    let submitted = exchange(
+        &["suggest", "-"],
+        body,
+        "POST /projects/sample/proposals HTTP/1.1",
+        body,
+        response,
+    );
+    assert!(submitted.status.success());
+    for (args, route) in [
+        (
+            vec!["approve", "p1"],
+            "POST /projects/sample/proposals/p1/approve HTTP/1.1",
+        ),
+        (
+            vec!["reject", "p1"],
+            "POST /projects/sample/proposals/p1/reject HTTP/1.1",
+        ),
+        (
+            vec!["approvals", "show", "p1"],
+            "GET /projects/sample/proposals/p1 HTTP/1.1",
+        ),
+    ] {
+        let result = exchange(&args, b"", route, b"", response);
+        assert!(result.status.success());
+    }
+}
+
+#[test]
+fn one_shot_next_task_exits_cleanly_on_empty_queue() {
+    let result = exchange(
+        &["next-task"],
+        b"",
+        "POST /projects/sample/tasks/claim-next HTTP/1.1",
+        br#"{"lease_seconds":60}"#,
+        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nnull",
+    );
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"null\n");
+}
+
+#[test]
+fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut child = cli()
+        .env(
+            "TIXOLOGY_ORIGIN",
+            format!("http://{}", listener.local_addr().unwrap()),
+        )
+        .env("TIXOLOGY_PROJECT", "sample")
+        .args(["next-task", "--wait"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    for response in [
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+    ] {
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        child.try_wait().unwrap().is_none(),
+                        "worker exited instead of retrying"
+                    );
+                    assert!(std::time::Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let mut reader = BufReader::new(&mut stream);
+        let mut line = String::new();
+        let mut length = 0;
+        loop {
+            line.clear();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((key, value)) = line.split_once(':')
+                && key.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        stream.write_all(response.as_bytes()).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+}

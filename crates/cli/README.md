@@ -11,7 +11,7 @@ tix --version
 `tix init` from any directory. It creates or reuses your native signing profile
 and saves the origin and project under `$XDG_CONFIG_HOME/tixology/client.env`
 or `$HOME/.config/tixology/client.env`. The defaults are
-`http://127.0.0.1:8787` and project `demo`. Pass `--origin`, `--project`, or
+`http://127.0.0.1:8787` and a project ID formed from the hostname and final two directory names (for example, `atlas-repos-tixology`). Pass `--origin`, `--project`, or
 `--profile` to select other settings. Environment credentials still take precedence
 over the saved profile. If you initialize with `TIXOLOGY_SECRET_KEY`, keep it
 available in the signing shell for later commands.
@@ -185,3 +185,18 @@ select the site's origin and working profile. `authority epoch` uses the
 site's cold profile. `authority epoch ID --working-profile NAME` creates
 or reuses the named working profile, authorizes its key, and selects it for
 future commands to that site. [Cloudflare setup and operations](../../docs/operations.md)
+
+The [agent workflow guide](../../docs/task-loop.md#predetermined-workflow) covers worker provisioning, resumable claims, scoped proposals, approval queues and credential collection. The [turn hook guide](../../integrations/agent-turn/README.md) covers Codex, Claude Code and Antigravity.
+
+| Command | Project API |
+| --- | --- |
+| `claim-next`, `next-task` | `POST /tasks/claim-next` |
+| `subagent new`, `subagent revoke KEY` | `POST /tasks/provision`, `POST /tasks/provision/KEY/revoke` |
+| `suggest FILE` | `POST /proposals` |
+| `approvals list`, `approvals show ID` | `GET /proposals`, `GET /proposals/ID` |
+| `approve ID`, `reject ID` | `POST /proposals/ID/approve`, `POST /proposals/ID/reject` |
+| `turn-update --stdin` | `POST /tasks/ID/turn` |
+
+A proposal may edit a ticket's title or description, create a direct child, or replace scoped RDF bindings using Turtle. Provide an expected version for every target. An RDF edit uses `{"kind":"ontology_edit","edits":[{"destination":"/spec/project/","source":"rules","expected_version":0,"content":"<urn:a> <urn:b> <urn:c> ."}]}`; version zero proposes a new binding. Review the result's outcome (`approved`, `rejected`, `stale` or `ineligible`). The proposal audit retains both signer identities.
+
+Managed subagent profiles remember the issuing origin and project. From a fresh directory, `tix --profile NAME claim-next` uses those defaults. `tix approvals list --after ID` fetches the next queue page. A proposal ID from the last response's `next` field is a valid cursor. Use `tix request GET /history/proposals/outcomes` for settled outcomes.

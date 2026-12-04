@@ -1,9 +1,9 @@
 use super::*;
 use tixology_domain::{
-    DEPLOYMENT_MIGRATION, MIGRATION_V7, MIGRATION_V8, applied_deployment_version,
-    apply_deployment_page, deployment_projection_pending, deployment_snapshot,
-    deployment_snapshot_page, deployment_snapshot_since, deployment_version, dispatch_deployment,
-    dispatch_project, reconcile_deployment,
+    DEPLOYMENT_MIGRATION, applied_deployment_version, apply_deployment_page,
+    deployment_projection_pending, deployment_snapshot, deployment_snapshot_page,
+    deployment_snapshot_since, deployment_version, dispatch_deployment, dispatch_project,
+    reconcile_deployment,
 };
 
 fn deployment_req(principal: &str, route: &str, body: Value, id: u8) -> Request {
@@ -72,7 +72,6 @@ fn epochs_revoke_across_projects_keep_independent_chains_and_cold_never_revives(
     let mut red = Host::new();
     let mut blue = Host::new();
     for (project, host) in [("red", &mut red), ("blue", &mut blue)] {
-        host.conn.execute_batch(MIGRATION_V7).unwrap();
         let snapshot = deployment_snapshot(&Sql(&ledger, None), cold, project, 10).unwrap();
         let tx = host.conn.transaction().unwrap();
         let db = Sql(&tx, None);
@@ -222,7 +221,6 @@ fn projection_enforces_total_depth_scope_and_replay() {
     );
 
     let mut red = Host::new();
-    red.conn.execute_batch(MIGRATION_V7).unwrap();
     let snapshot = deployment_snapshot(&Sql(&ledger, None), OP, "red", 10).unwrap();
     let tx = red.conn.transaction().unwrap();
     let db = Sql(&tx, None);
@@ -281,7 +279,6 @@ fn revocation_delta_invalidates_locally_issued_grants_and_denies_legacy_fallback
 
     let mut host = Host::new();
     host.invoke(OP, "POST", "/bootstrap", json!({"recipient":CHILD}), 201);
-    host.conn.execute_batch(MIGRATION_V7).unwrap();
     let full = deployment_snapshot(&Sql(&ledger, None), OP, "red", 10).unwrap();
     let tx = host.conn.transaction().unwrap();
     let db = Sql(&tx, None);
@@ -366,8 +363,6 @@ fn paged_projection_resumes_a_moving_tip_and_releases_earlier_revoked_leases() {
         201,
     );
     let mut host = Host::new();
-    host.conn.execute_batch(MIGRATION_V7).unwrap();
-    host.conn.execute_batch(MIGRATION_V8).unwrap();
     let project = Sql(&host.conn, None);
     let initial = deployment_snapshot(&Sql(&ledger, None), OP, "red", 10).unwrap();
     reconcile_deployment(&project, &initial, 10).unwrap();
@@ -518,8 +513,6 @@ fn deployment_projection_wall_time() {
         tx.commit().unwrap();
         let central_profile = Cell::new((0, 0));
         let mut project = Host::new();
-        project.conn.execute_batch(MIGRATION_V7).unwrap();
-        project.conn.execute_batch(MIGRATION_V8).unwrap();
         let project_profile = Cell::new((0, 0));
         let mut pages = 0;
         let mut maximum_wire_bytes = 0;
@@ -606,7 +599,6 @@ fn rejects_ledger_reset_and_divergence_at_same_version() {
     );
 
     let project = Host::new();
-    project.conn.execute_batch(MIGRATION_V7).unwrap();
     let db = Sql(&project.conn, None);
     let snapshot = deployment_snapshot(&Sql(&original, None), OP, "red", 10).unwrap();
     reconcile_deployment(&db, &snapshot, 10).unwrap();

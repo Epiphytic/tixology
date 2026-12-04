@@ -151,3 +151,19 @@ cargo test --release --locked --manifest-path crates/domain/Cargo.toml --test au
 ```
 
 With 2,048 live deployment grants and 100,000 historical key revocations, the benchmark applied 196 pages of at most 512 revocations. The largest serialized page was 2,109,069 bytes, including the projected grants. On the measured local run, reading all pages took 28.9 ms and applying them took 108.4 ms. The average check for an unchanged revision was 10.8 µs over 1,000 iterations. These measurements exclude HTTP and Durable Object round trips.
+
+## Agent workflow verification
+
+`python3 qa/run.py` runs the HTTP and CLI contracts on disposable native SQLite and local workerd instances. It drives the interactive approval terminal with a PTY. The worker-pool fixture starts four independent CLI processes, admits a suggested child through a separate reviewer, and verifies that exactly one worker receives it before more work is added.
+
+`python3 qa/agent_turn.py` runs deterministic adapter tests. With the host CLIs signed in, use [the plugin verification commands](../integrations/agent-turn/README.md#verification) to exercise real agent sessions. Model-provider latency varies. The tests verify server-side signer identity and ticket state directly.
+
+For macOS credential tests, build the CLI and native service, then run:
+
+```sh
+python3 qa/credential_gc.py crates/cli/target/debug/tix crates/native/target/debug/tixology-native
+```
+
+On Linux, `bash qa/secret-service.sh crates/cli/target/debug/tix crates/native/target/debug/tixology-native` starts its own D-Bus session and keyring. Install gnome-keyring, D-Bus, libsecret-tools, procps and Python 3. The fixture checks managed and unmanaged profiles, active and crashed worker processes, lease renewal and expiration, and subsequent-run collection.
+
+On Apple Silicon, a 100-sample local run of `python3 qa/profile.py --tasks --samples 100` measured signed HTTP claim-next at 1.79 ms median and 1.97 ms p95 on the native release build, and 3.79 ms median and 5.37 ms p95 on local workerd. Each sample claimed, renewed and completed one ticket from a 101-ticket queue. The first sample was discarded. These measurements cover the configured local service and exclude model time and CLI startup.

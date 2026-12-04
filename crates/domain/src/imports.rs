@@ -13,6 +13,7 @@ use crate::{
 
 mod beads;
 mod rdf;
+pub(super) use rdf::{PreparedRdf, RdfEdit};
 #[cfg(test)]
 mod tests;
 
@@ -134,7 +135,7 @@ fn conflict(id: &str, reason: &str) -> Failure {
     }
 }
 
-fn validate_binding(destination: &str, source: &str) -> Result<(), Failure> {
+pub(super) fn validate_binding(destination: &str, source: &str) -> Result<(), Failure> {
     tixology::validate_path(destination)
         .map_err(|error| Failure::bad_request(error.to_string()))?;
     if source.len() > 1024 || source.trim().is_empty() || source.chars().any(char::is_control) {

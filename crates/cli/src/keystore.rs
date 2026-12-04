@@ -18,6 +18,9 @@ use macos as native;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod native {
     use super::Secret;
+    pub(super) fn delete(_: &str) -> Result<(), &'static str> {
+        Err("unsupported platform")
+    }
     pub(super) fn load(_: &str) -> Result<Option<Secret>, &'static str> {
         Err("native signing key storage requires macOS Keychain or Linux Secret Service")
     }
@@ -98,12 +101,21 @@ pub(crate) fn generate(name: &str) -> Result<String, CliError> {
 }
 
 pub(crate) fn generate_in(name: &str, keychain: Option<&Path>) -> Result<String, CliError> {
+    generate_recorded(name, keychain, |_| Ok(()))
+}
+
+pub(crate) fn generate_recorded(
+    name: &str,
+    keychain: Option<&Path>,
+    record: impl FnOnce(&str) -> Result<(), CliError>,
+) -> Result<String, CliError> {
     let name = profile_name(name)?;
     let mut secret = Secret::default();
     loop {
         getrandom::fill(secret.as_mut())
             .map_err(|_| failure("could not generate a Nostr signing key"))?;
         if let Ok(public) = public_key(&Zeroizing::new(hex::encode(secret.as_ref()))) {
+            record(&public)?;
             return store(name, &secret, public, keychain);
         }
     }
@@ -153,4 +165,75 @@ fn store(
     }
     .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
     Ok(public)
+}
+
+// The colon prefix is outside the profile-name alphabet, so lease entries
+// cannot be selected as signing identities.
+pub(crate) fn lease_entry(origin: &str, project: &str, claim: &str) -> Result<String, CliError> {
+    use sha2::{Digest, Sha256};
+    crate::validate_id(claim).map_err(input_error)?;
+    Ok(format!(
+        "lease:{}",
+        hex::encode(Sha256::digest(
+            serde_json::json!([origin, project, claim])
+                .to_string()
+                .as_bytes()
+        ))
+    ))
+}
+
+pub(crate) fn save_lease(
+    origin: &str,
+    project: &str,
+    claim: &str,
+    token: &str,
+) -> Result<(), CliError> {
+    let entry = lease_entry(origin, project, claim)?;
+    let mut secret = Secret::default();
+    hex::decode_to_slice(token, secret.as_mut())
+        .map_err(|_| input_error("invalid server lease token"))?;
+    if let Err(error) = native::create(&entry, &secret) {
+        let existing = native::load(&entry).map_err(failure)?;
+        if existing.as_deref() != Some(&*secret) {
+            return Err(failure(error));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn load_lease(
+    origin: &str,
+    project: &str,
+    claim: &str,
+) -> Result<Option<Zeroizing<String>>, CliError> {
+    let entry = lease_entry(origin, project, claim)?;
+    Ok(native::load(&entry)
+        .map_err(failure)?
+        .map(|s| Zeroizing::new(hex::encode(s.as_ref()))))
+}
+
+pub(crate) fn delete_lease(entry: &str) -> Result<(), CliError> {
+    if !entry
+        .strip_prefix("lease:")
+        .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(input_error("invalid managed lease reference"));
+    }
+    native::delete(entry).map_err(failure)
+}
+
+pub(crate) fn delete_worker(profile: &str, pinned: &str) -> Result<(), CliError> {
+    if !profile
+        .strip_prefix("agent-")
+        .is_some_and(|s| s.len() == 26 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(input_error("invalid managed worker reference"));
+    }
+    if let Some(secret) = find(profile, None)? {
+        if public_key(&secret).map_err(input_error)? != pinned {
+            return Err(input_error("refusing to remove a replaced worker identity"));
+        }
+        native::delete(profile).map_err(failure)?;
+    }
+    Ok(())
 }

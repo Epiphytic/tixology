@@ -1,0 +1,11 @@
+{
+  "tixology-turn": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./scripts/turn-update.py stop",
+        "timeout": 45
+      }
+    ]
+  }
+}

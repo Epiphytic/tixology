@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 mod authority;
 pub use authority::{is_nostr_principal, parse_root_recipient};
+mod context;
 mod deployment;
 pub use deployment::{
     DEPLOYMENT_MIGRATION, DeploymentProgress, DeploymentSnapshot, DeploymentVersion,
@@ -15,12 +16,16 @@ mod export;
 mod forest;
 mod history;
 mod imports;
+mod proposals;
+mod provision;
 mod search;
 mod tasks;
 mod watch;
 
 pub use tasks::{next_deadline, reap_expired};
-pub use watch::{WatchEvent, WatchFilter, authorize_watch, drain_watch_events};
+pub use watch::{
+    WatchEvent, WatchFilter, authorize_watch, authorize_watch_event, drain_watch_events,
+};
 
 pub use tixology::MAX_BODY_BYTES;
 
@@ -44,6 +49,9 @@ pub const MIGRATION_V7: &str = include_str!("../../../migrations/0007_deployment
 
 pub const MIGRATION_V8: &str = include_str!("../../../migrations/0008_deployment_sync.sql");
 
+pub const MIGRATION_PROPOSALS: &str = include_str!("../../../migrations/0009_proposals.sql");
+pub const MIGRATION_V10: &str = include_str!("../../../migrations/0010_agent_claims.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
@@ -53,6 +61,8 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_V6,
     MIGRATION_V7,
     MIGRATION_V8,
+    MIGRATION_PROPOSALS,
+    MIGRATION_V10,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -159,6 +169,16 @@ pub fn dispatch_project(
         .split('/')
         .collect();
     let created = match (req.method.as_str(), parts.as_slice()) {
+        ("GET", ["proposals"] | ["history", "proposals", "outcomes"]) => {
+            return operation
+                .list_proposals(parts[0] == "history")
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["proposals", id]) => {
+            return operation
+                .inspect_proposal(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["nodes", id]) => {
             return operation
                 .get_node(id)
@@ -179,6 +199,16 @@ pub fn dispatch_project(
                 .get_task_status(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", id, "turns"]) => {
+            return operation
+                .list_turn_updates(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "context"]) => {
+            return operation
+                .get_claim_context(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", "ready"]) => {
             return operation
                 .ready_tasks()
@@ -191,10 +221,17 @@ pub fn dispatch_project(
             return operation.search().map(|body| Reply { status: 200, body });
         }
         ("POST", ["imports"] | ["search", "rebuild"]) => false,
-        ("POST", ["tasks", "handoff"]) => true,
+        ("POST", ["tasks", "handoff" | "provision"] | ["proposals"]) => true,
+        ("POST", ["tasks", "provision", _, "revoke"]) => false,
+        ("POST", ["proposals", _, "approve" | "reject"]) => false,
         (
             "POST",
-            ["tasks", "claim-next"] | ["tasks", _, "claim" | "heartbeat" | "complete" | "reassign"],
+            ["tasks", "claim-next"]
+            | [
+                "tasks",
+                _,
+                "claim" | "heartbeat" | "complete" | "reassign" | "turn",
+            ],
         ) => false,
         (
             "POST",
@@ -206,6 +243,8 @@ pub fn dispatch_project(
 
     operation.consume_event()?;
     let body = match parts.as_slice() {
+        ["proposals"] => operation.propose(),
+        ["proposals", id, action] => operation.review_proposal(id, *action == "approve"),
         ["bootstrap"] => operation.issue_roots(false),
         ["roots", "recover"] => operation.issue_roots(true),
         ["grants"] => operation.delegate(),
@@ -218,6 +257,9 @@ pub fn dispatch_project(
         ["imports"] => operation.import(),
         ["search", "rebuild"] => operation.rebuild_search(),
         ["tasks", "handoff"] => operation.handoff(),
+        ["tasks", "provision"] => operation.provision(),
+        ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),
+        ["tasks", id, "turn"] => operation.update_turn(id),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),
         ["tasks", id, "heartbeat"] => operation.heartbeat(id),

@@ -32,7 +32,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential ca-certificates curl dbus-daemon git gnome-keyring jq python3-yaml
+            build-essential ca-certificates curl dbus-daemon git gnome-keyring libsecret-tools procps jq python3-yaml
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -49,6 +49,9 @@ jobs:
           test "$(cli/bin/tix --version)" = 'tix 9.8.7'
           test "$(cli/bin/tixology --version)" = 'tixology 9.8.7'
           cli/bin/tix init --help
+          cd "$GITHUB_WORKSPACE"
+          cargo build --locked --manifest-path crates/native/Cargo.toml
+          bash qa/secret-service.sh "$RUNNER_TEMP/cli/bin/tix" crates/native/target/debug/tixology-native
       - name: Initialize twice against a disposable Linux keyring
         run: |
           mkdir -m 700 "$RUNNER_TEMP/client" "$RUNNER_TEMP/client/run"

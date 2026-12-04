@@ -13,7 +13,50 @@ use crate::{
 };
 
 const DEFAULT_ORIGIN: &str = "http://127.0.0.1:8787";
-const DEFAULT_PROJECT: &str = "demo";
+fn project_name(host: &str, directory: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let mut parts = directory
+        .iter()
+        .rev()
+        .filter_map(|s| s.to_str())
+        .filter(|s| *s != "/")
+        .take(2)
+        .collect::<Vec<_>>();
+    parts.push(host.trim());
+    parts.reverse();
+    let raw = parts.join("-");
+    let mut id = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+    if id.len() > 128 {
+        let digest = hex::encode(Sha256::digest(raw.as_bytes()));
+        id.truncate(111);
+        id.push('-');
+        id.push_str(&digest[..16]);
+    }
+    id
+}
+
+fn default_project() -> Result<String, CliError> {
+    let host = std::process::Command::new("/usr/bin/uname")
+        .arg("-n")
+        .output()
+        .map_err(failure)?;
+    if !host.status.success() {
+        return Err(input_error("could not determine hostname; pass --project"));
+    }
+    Ok(project_name(
+        std::str::from_utf8(&host.stdout).map_err(input_error)?,
+        &env::current_dir().map_err(failure)?,
+    ))
+}
 const AUTH_ENV: [&str; 3] = [
     "TIXOLOGY_SECRET_KEY",
     "TIXOLOGY_ACCESS_TOKEN",
@@ -116,8 +159,8 @@ pub(crate) fn run(args: &InitArgs, options: &Options) -> Result<(), CliError> {
         .project
         .as_deref()
         .or_else(|| config.get("PROJECT"))
-        .unwrap_or(DEFAULT_PROJECT)
-        .to_owned();
+        .map(str::to_owned)
+        .map_or_else(default_project, Ok)?;
     validate_id(&project).map_err(input_error)?;
 
     let key = if has_env_credentials() {
@@ -163,4 +206,22 @@ pub(crate) fn run(args: &InitArgs, options: &Options) -> Result<(), CliError> {
         "Once the server is running and this key is authorized, run tix bootstrap."
     )
     .map_err(failure)
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+    #[test]
+    fn derives_valid_id_from_host_and_last_two_directories() {
+        assert_eq!(
+            project_name("atlas", Path::new("/src/repos/tixology")),
+            "atlas-repos-tixology"
+        );
+        assert_eq!(
+            project_name("atlas.example", Path::new("/")),
+            "atlas-example"
+        );
+        assert_eq!(project_name("atlas", Path::new("/a b/f")), "atlas-a-b-f");
+        assert!(validate_id(&project_name(&"a".repeat(100), Path::new(&"b".repeat(100)))).is_ok());
+    }
 }
