@@ -38,7 +38,9 @@ impl Project {
         if !input.upgrade {
             return error_response("WebSocket upgrade required", 426);
         }
-        if input.credential_expires_at.is_some() || !is_nostr_principal(&input.principal) {
+        if input.mechanism != tixology_identity::CredentialMechanism::Nostr
+            || !is_nostr_principal(&input.principal)
+        {
             return error_response("permission denied", 403);
         }
         let now = unix_seconds();

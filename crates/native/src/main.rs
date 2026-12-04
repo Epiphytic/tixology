@@ -18,7 +18,7 @@ use axum::{
 };
 use tixology::validate_id;
 use tixology_domain::{MAX_BODY_BYTES, SecretTransport, is_nostr_principal, is_read_only};
-use tixology_identity::JwtConfig;
+use tixology_identity::{CredentialMechanism, JwtConfig};
 
 use store::Store;
 
@@ -182,9 +182,15 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         Err(_) => return unauthorized.into_response(),
     };
     let method = parts.method.as_str();
-    let (principal, event_id, valid_until, credential_expires_at) =
+    let (principal, event_id, valid_until, mechanism, credential_expires_at) =
         if method == "GET" && target.as_str() == "/v1/deployment" && body.is_empty() {
-            (String::new(), String::new(), i64::MAX, None)
+            (
+                String::new(),
+                String::new(),
+                i64::MAX,
+                CredentialMechanism::Nostr,
+                None,
+            )
         } else {
             let Some(header) = header else {
                 return unauthorized.into_response();
@@ -210,7 +216,8 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
                 verified.principal,
                 verified.event_id,
                 verified.valid_until,
-                verified.jwt_expires_at,
+                verified.mechanism,
+                verified.credential_expires_at,
             )
         };
 
@@ -246,6 +253,9 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     }
     let project_url = format!("{}/projects/{project}", server.origin);
     if !deployment && request.method == "GET" && request.route == "/secrets/relay" {
+        if mechanism != CredentialMechanism::Nostr {
+            return error(StatusCode::FORBIDDEN, "permission denied");
+        }
         return relay::upgrade(
             parts,
             server.store,

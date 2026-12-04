@@ -13,7 +13,7 @@ use tixology_domain::{
     drain_watch_events, is_nostr_principal, is_read_only, next_deadline, parse_root_recipient,
     reap_expired,
 };
-use tixology_identity::{JwtConfig, verify_http};
+use tixology_identity::{CredentialMechanism, JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
@@ -34,6 +34,8 @@ struct AuthenticatedRequest {
     principal: String,
     event_id: String,
     valid_until: i64,
+    #[serde(default)]
+    mechanism: CredentialMechanism,
     #[serde(default, alias = "jwt_expires_at")]
     credential_expires_at: Option<i64>,
     operator: String,
@@ -159,9 +161,15 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         format!("/{route}")
     };
     let proof = request.headers().get("dpop")?;
-    let (principal, event_id, valid_until, credential_expires_at) =
+    let (principal, event_id, valid_until, mechanism, credential_expires_at) =
         if method == "GET" && target == "/v1/deployment" && body.is_empty() {
-            (String::new(), String::new(), now + 60, None)
+            (
+                String::new(),
+                String::new(),
+                now + 60,
+                CredentialMechanism::Nostr,
+                None,
+            )
         } else {
             let Some(header) = request.headers().get("authorization")? else {
                 return error_response("unauthorized", 401);
@@ -199,7 +207,8 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
                 verified.principal,
                 verified.event_id,
                 verified.valid_until,
-                verified.jwt_expires_at,
+                verified.mechanism,
+                verified.credential_expires_at,
             )
         };
 
@@ -244,6 +253,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         principal,
         event_id,
         valid_until,
+        mechanism,
         credential_expires_at,
         operator,
         upgrade,
@@ -302,6 +312,8 @@ struct Subscription {
     project: String,
     principal: String,
     filter: WatchFilter,
+    #[serde(default)]
+    mechanism: Option<CredentialMechanism>,
     #[serde(default, alias = "jwt_expires_at")]
     credential_expires_at: Option<i64>,
 }
@@ -791,6 +803,7 @@ impl Project {
             project: input.project,
             principal: input.principal,
             filter,
+            mechanism: Some(input.mechanism),
             credential_expires_at: input.credential_expires_at,
         })?;
         Response::from_websocket(pair.client)
@@ -967,5 +980,16 @@ mod federation_tests {
         let watch: Subscription = serde_json::from_value(old).unwrap();
         let saved = serde_json::to_value(watch).unwrap();
         assert_eq!(saved["credential_expires_at"], 123);
+        assert_eq!(saved["mechanism"], serde_json::Value::Null);
+
+        let current = serde_json::json!({
+            "principal": "spiffe:example",
+            "filter": saved["filter"],
+            "mechanism": "jwt_svid",
+            "credential_expires_at": 321,
+        });
+        let watch: Subscription = serde_json::from_value(current).unwrap();
+        assert_eq!(watch.mechanism, Some(CredentialMechanism::JwtSvid));
+        assert_eq!(watch.credential_expires_at, Some(321));
     }
 }
