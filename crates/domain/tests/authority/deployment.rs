@@ -792,6 +792,13 @@ fn project_local_disable_cascades_through_projected_grants_and_releases_leases()
     }
 
     red.invoke(
+        CHILD,
+        "POST",
+        &format!("/principals/{ROOT}/disable"),
+        Value::Null,
+        403,
+    );
+    red.invoke(
         ROOT,
         "POST",
         &format!("/principals/{CHILD}/disable"),
@@ -827,4 +834,30 @@ fn project_local_disable_cascades_through_projected_grants_and_releases_leases()
     reconcile_deployment(&Sql(&red.conn, None), &updated, 10).unwrap();
     red.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 403);
     red.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 404);
+}
+
+#[test]
+fn ledger_secret_designation_uses_live_deployment_ancestry() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1),
+        201,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/secrets/designate",
+            json!({
+                "scope_kind":"root","scope_path":"","reference":"registry-read",
+                "manager":CHILD,"purpose":"Pull the project image","max_ttl":120,"recipients":[ROOT],
+            }),
+            2,
+        ),
+        200,
+    );
 }

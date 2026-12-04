@@ -2574,8 +2574,16 @@ fn pool_baseline_and_individual_lease_authority_are_independent() {
         200,
         Some(&rotated_evidence),
     );
+    host.invoke_with_evidence(
+        &w17,
+        "GET",
+        "/nodes/spec",
+        Value::Null,
+        200,
+        Some(&evidence),
+    );
     let audit = Sql(&host.conn, None).query(
-        "SELECT actor, grant_id, binding_id, mechanism FROM pool_audit WHERE action = 'read' AND actor = ?1 ORDER BY sequence LIMIT 1",
+        "SELECT actor, grant_id, binding_id, mechanism FROM pool_audit WHERE action = 'read' AND actor = ?1 AND grant_id = 'pool-spec'",
         &[json!(w17)],
     ).unwrap();
     assert_eq!(

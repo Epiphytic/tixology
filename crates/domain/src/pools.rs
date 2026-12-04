@@ -220,6 +220,7 @@ impl Operation<'_> {
                     && grant.branch == branch
                     && grant.actions & actions == actions
                     && grant.parent_id.is_none()
+                    && grant.deployment_depth.unwrap_or(grant.depth) == 1
                     && grant.can_delegate()
             })
         }) {
@@ -334,7 +335,10 @@ impl Operation<'_> {
     ) -> Result<(), Failure> {
         self.query(
             "INSERT INTO pool_audit(at, actor, action, target, grant_id, binding_id, mechanism)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(actor, grant_id, binding_id, mechanism) WHERE action = 'read'
+             DO UPDATE SET at = excluded.at
+             WHERE excluded.at > pool_audit.at",
             &[
                 json!(self.req.now),
                 json!(self.req.principal),

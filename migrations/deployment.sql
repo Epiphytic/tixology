@@ -108,3 +108,8 @@ INSERT INTO deployment_revisions
     WHERE NOT EXISTS (SELECT 1 FROM deployment_schema WHERE version = 2)
     ON CONFLICT(version) DO NOTHING;
 INSERT INTO deployment_schema VALUES (2) ON CONFLICT(version) DO NOTHING;
+
+-- The ledger's grants view already carries each deployment parent. The
+-- shared ancestry query uses this relation only for flattened project rows.
+CREATE VIEW IF NOT EXISTS projected_grant_parents AS
+SELECT NULL AS grant_id, NULL AS parent_id WHERE 0;

@@ -24,6 +24,11 @@ CREATE TABLE pool_audit (
     mechanism TEXT
 );
 
+-- Track the latest use of each authorization path without creating a new
+-- row for every read. Management actions retain their individual entries.
+CREATE UNIQUE INDEX pool_read_audit_path ON pool_audit(actor, grant_id, binding_id, mechanism)
+    WHERE action = 'read';
+
 CREATE INDEX projected_grant_children ON projected_grant_parents(parent_id);
 
 CREATE TRIGGER pool_binding_removed AFTER UPDATE OF removed_at ON pool_bindings
