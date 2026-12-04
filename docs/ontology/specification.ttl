@@ -90,7 +90,7 @@
 :federatedTrust a :Capability ;
   :partOf :authority ;
   r:label "Bounded federated issuer and workload trust" ;
-  r:comment "TIXOLOGY_FEDERATED_AUTH_CONFIG defines named OIDC and JWT-SVID profiles. Tixology-Auth-Profile selects one configured verifier. Requests without a selector keep legacy routing. Profiles use pinned trust or operator-configured HTTPS endpoints. OIDC discovery must return the exact configured issuer and an approved JWKS origin. SPIFFE bundles are bound to their configured trust domain and use jwt-svid signing keys. Fetches reject redirects, cap documents at 64 KiB and keys at 16, and time out in five seconds. Refreshes are coalesced and rate-limited. Worker Durable Objects coordinate refreshes and reject overlapping keys across active sources. Cache entries expire within five minutes." ;
+  r:comment "TIXOLOGY_FEDERATED_AUTH_CONFIG defines named OIDC and JWT-SVID profiles. Tixology-Auth-Profile selects one configured verifier. Requests without a selector keep legacy routing. Profiles use pinned trust or operator-configured HTTPS endpoints. OIDC discovery must return the exact configured issuer and an approved JWKS origin. SPIFFE bundles are bound to their configured trust domain and use jwt-svid signing keys. Fetches reject redirects, cap documents at 64 KiB and keys at 16, and time out in five seconds. Both hosts coalesce and rate-limit refreshes and reject overlapping active source keys. Worker Durable Objects coordinate across isolates. Cache entries expire within five minutes." ;
   :implementedBy id:trust.rs, n:federation.rs, w:federation.rs, <deploy/cloudflare/main.tf> ;
   :verifiedBy it:federated.rs, nt:http.rs, q:jwt.rs, <deploy/cloudflare/tests/sites.tftest.hcl> .
 
@@ -310,7 +310,7 @@
 :cloudflareSites a :Capability ;
   :partOf :operations ;
   r:label "Separate named Cloudflare Worker sites" ;
-  r:comment "The deployment script builds the locked Worker bundle and runs Terraform using separate locked local state for each site under an absolute STATE_DIR outside the checkout. Site configuration supplies distinct hostnames and Worker names, a DNS zone, the cold public key, and optional JWT verification settings. Each Worker version binds its own SQLite Project Durable Object and uses the site's custom HTTPS origin for signed requests. Terraform protects the Worker against replacement and deletion. The Worker subdomain and previews are disabled." ;
+  r:comment "The deployment script builds the locked Worker bundle and runs Terraform using separate locked local state for each site under an absolute STATE_DIR outside the checkout. Site configuration supplies distinct hostnames and Worker names, a DNS zone, the cold public key, and optional legacy JWT and public federated verification profiles. Each Worker version binds its own SQLite Project Durable Object and uses the site's custom HTTPS origin for signed requests. Terraform protects the Worker against replacement and deletion. The Worker subdomain and previews are disabled." ;
   :implementedBy <deploy/cloudflare/main.tf>, <deploy/cloudflare/deploy.sh>,
     <docs/operations.md#cloudflare-worker> ;
   :verifiedBy <deploy/cloudflare/tests/sites.tftest.hcl>, <deploy/cloudflare/tests/test_deploy.py> .

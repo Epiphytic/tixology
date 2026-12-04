@@ -855,7 +855,7 @@ r:label "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants";
 :workItem "tixology-78t";
 :follows :federatedAuthPlan;
 :affects :authority, :jwt, :federatedTrust, :spiffe, :delegation, :federatedPools, :migrations,
-:runtime, :cliFederatedProfiles, :signingProfiles, :watches, :watchRecovery, :verification, :repositoryOntologies;
+:runtime, :cliFederatedProfiles, :signingProfiles, :cloudflareSites, :queue, :watches, :watchRecovery, :verification, :repositoryOntologies;
 :evidence <pull/22/files>, ontology:specification.ttl, ontology:history.ttl, test:repository_ontology.rs.
 
 :enforceFederatedCredentialBoundaries a :Decision;
