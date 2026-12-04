@@ -1059,7 +1059,7 @@ mod agent_command_tests {
             vec!["withdraw", "ticket", "--revision", "2"],
             vec!["complete", "ticket", "--revision", "2"],
             vec!["revise", "ticket", "--revision", "1", "--json", "-"],
-            vec!["revision", "ticket", "1"],
+            vec!["revision", "ticket", "1", "--cursor", "page"],
             vec!["comment", "ticket", "For information"],
             vec!["comments", "ticket", "--after", "7"],
             vec!["secrets", "designate", "-"],

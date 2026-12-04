@@ -29,7 +29,12 @@ pub(crate) enum TicketCommand {
         revision: u64,
     },
     /// Read a specific ticket revision
-    Revision { id: String, revision: u64 },
+    Revision {
+        id: String,
+        revision: u64,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// Append an informational comment
     Comment { id: String, comment: String },
     /// Read one page of comments and turn updates after a sequence
@@ -93,8 +98,18 @@ impl TicketCommand {
             Self::Withdraw { revision, .. } => {
                 Request::post(format!("{task}/withdraw"), json!({"revision":revision}))
             }
-            Self::Revision { revision, .. } => {
-                Request::new(Method::GET, format!("{task}/revision/{revision}"), None)
+            Self::Revision {
+                revision, cursor, ..
+            } => {
+                let mut route = format!("{task}/revision/{revision}");
+                if let Some(cursor) = cursor {
+                    let query = url::form_urlencoded::Serializer::new(String::new())
+                        .append_pair("cursor", &cursor)
+                        .finish();
+                    route.push('?');
+                    route.push_str(&query);
+                }
+                Request::new(Method::GET, route, None)
             }
             Self::Comment { comment, .. } => {
                 Request::post(format!("{task}/comment"), json!({"comment":comment}))
