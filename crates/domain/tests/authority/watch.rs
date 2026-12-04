@@ -104,7 +104,7 @@ fn drain_coalesces_transitions_and_respects_transactions() {
     tx.execute_batch(
         "
         INSERT INTO nodes (id, path, title) VALUES ('new', '/task/new/', 'New');
-        INSERT INTO task_leases VALUES ('new', 'owner', 'token', 20)
+        INSERT INTO task_leases (task_id, owner, token, expires_at) VALUES ('new', 'owner', 'token', 20)
     ",
     )
     .unwrap();
@@ -143,7 +143,7 @@ fn drain_coalesces_transitions_and_respects_transactions() {
         "
         INSERT INTO task_state (task_id, completed_at) VALUES ('new', 29);
         DELETE FROM task_leases WHERE task_id = 'new';
-        INSERT INTO task_leases VALUES ('legacy', 'owner', 'token', 20);
+        INSERT INTO task_leases (task_id, owner, token, expires_at) VALUES ('legacy', 'owner', 'token', 20);
         DELETE FROM task_leases WHERE task_id = 'legacy';
     ",
     )
@@ -178,7 +178,7 @@ fn status_refresh_checks_read_access_and_lease_expiry() {
     );
     host.conn
         .execute(
-            "INSERT INTO task_leases VALUES ('legacy', ?1, 'private', 11)",
+            "INSERT INTO task_leases (task_id, owner, token, expires_at) VALUES ('legacy', ?1, 'private', 11)",
             [ROOT],
         )
         .unwrap();
@@ -206,7 +206,7 @@ fn claiming_an_expired_lease_emits_claimed_with_or_without_reaping_first() {
         );
         host.conn
             .execute(
-                "INSERT INTO task_leases VALUES ('legacy', ?1, 'old', 11)",
+                "INSERT INTO task_leases (task_id, owner, token, expires_at) VALUES ('legacy', ?1, 'old', 11)",
                 [ROOT],
             )
             .unwrap();

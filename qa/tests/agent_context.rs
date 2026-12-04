@@ -324,3 +324,125 @@ fn context_exports_readable_project_rdf_and_resolves_typed_local_spec_links() {
             .any(|spec| spec["id"] == "rdf-linked")
     );
 }
+
+#[test]
+fn simultaneous_same_signer_claim_next_resumes_one_claim() {
+    let p = Project::new();
+    p.bootstrap();
+    create(&p, "first", "/task/a-first/");
+    create(&p, "second", "/task/b-second/");
+    let replies = concurrent_claims(&p, &[1, 1, 1, 1]);
+    assert_eq!(
+        replies
+            .iter()
+            .filter(|reply| reply["resumed"] == false)
+            .count(),
+        1
+    );
+    assert!(replies.iter().all(|reply| reply["task"]["id"] == "first"));
+    assert!(
+        replies
+            .iter()
+            .all(|reply| reply["token"] == replies[0]["token"])
+    );
+}
+
+#[test]
+fn four_independent_queue_workers_contend_for_one_ticket() {
+    let p = Project::new();
+    p.bootstrap();
+    create(&p, "race", "/task/race/");
+    for key in 2..=5 {
+        p.check(1, "POST", "/tasks/provision", Some(json!({
+            "idempotency_key":format!("worker-{key}"), "assignee":pubkey(key),
+            "grants":[{"action":"read","branch":"/task/race/"},{"action":"claim","branch":"/task/race/"}]
+        })), 201);
+    }
+    let replies = concurrent_claims(&p, &[2, 3, 4, 5]);
+    assert_eq!(
+        replies
+            .iter()
+            .filter(|reply| reply["task"]["id"] == "race")
+            .count(),
+        1
+    );
+    assert_eq!(replies.iter().filter(|reply| reply.is_null()).count(), 3);
+}
+
+fn concurrent_claims(p: &Project, signers: &[u8]) -> Vec<Value> {
+    let gate = std::sync::Barrier::new(signers.len());
+    std::thread::scope(|scope| {
+        let gate = &gate;
+        let workers: Vec<_> = signers
+            .iter()
+            .map(|&signer| {
+                scope.spawn(move || {
+                    let target = "/tasks/claim-next";
+                    let body = br#"{"lease_seconds":60}"#;
+                    let header = p.signed(signer, "POST", target, body);
+                    gate.wait();
+                    let (status, reply) = p.send("POST", target, body, Some(&header));
+                    assert_eq!(status, 200, "{reply}");
+                    serde_json::from_str(&reply).unwrap()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect()
+    })
+}
+
+#[test]
+#[ignore = "context profiling fixture, run against each local host explicitly"]
+fn claim_context_profile() {
+    use std::time::Instant;
+    const SPEC_COUNT: usize = 2048;
+    for count in [128, SPEC_COUNT] {
+        let p = Project::new();
+        p.bootstrap();
+        create(&p, "profile", "/task/profile/");
+        for index in 0..count {
+            create(
+                &p,
+                &format!("spec-{index:04}"),
+                &format!("/spec/project/spec-{index:04}/"),
+            );
+        }
+        let start = Instant::now();
+        let lease = p.check(
+            1,
+            "POST",
+            "/tasks/claim-next",
+            Some(json!({"lease_seconds":3600})),
+            200,
+        );
+        let initial = start.elapsed();
+        let mut context = lease["context"].clone();
+        let mut observed = 0;
+        let mut pages = 0;
+        let mut longest = initial;
+        loop {
+            observed += context["specifications"].as_array().unwrap().len();
+            pages += 1;
+            let Some(cursor) = context["next_cursor"].as_str() else {
+                break;
+            };
+            let start = Instant::now();
+            context = p.check(
+                1,
+                "GET",
+                &format!("/tasks/profile/context?cursor={cursor}"),
+                None,
+                200,
+            );
+            longest = longest.max(start.elapsed());
+        }
+        assert_eq!(observed, count);
+        eprintln!(
+            "context {count} views, {pages} pages: first {initial:?}, max {longest:?}, elapsed {:?}",
+            start.elapsed()
+        );
+    }
+}

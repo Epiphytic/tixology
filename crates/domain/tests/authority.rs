@@ -3,10 +3,7 @@ use std::cell::Cell;
 use rusqlite::{Connection, StatementStatus, params_from_iter, types::ValueRef};
 use serde_json::{Map, Value, json};
 use tixology::MIGRATION_V1;
-use tixology_domain::{
-    Db, MIGRATION_HISTORY, MIGRATION_PROPOSALS, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3,
-    MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, MIGRATION_V8, Reply, Request, dispatch,
-};
+use tixology_domain::{Db, MIGRATION_V2, MIGRATION_V3, MIGRATIONS, Reply, Request, dispatch};
 
 const OP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ROOT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -68,14 +65,14 @@ struct Host {
 impl Host {
     fn new() -> Self {
         let host = Self::version_three();
-        host.conn.execute_batch(MIGRATION_HISTORY).unwrap();
-        host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
-        host.conn.execute_batch(MIGRATION_V5).unwrap();
-        host.conn.execute_batch(MIGRATION_V6).unwrap();
-        host.conn.execute_batch(MIGRATION_V7).unwrap();
-        host.conn.execute_batch(MIGRATION_V8).unwrap();
-        host.conn.execute_batch(MIGRATION_PROPOSALS).unwrap();
+        host.migrate_from_three();
         host
+    }
+
+    fn migrate_from_three(&self) {
+        for migration in &MIGRATIONS[3..] {
+            self.conn.execute_batch(migration).unwrap();
+        }
     }
 
     fn version_three() -> Self {
@@ -1549,11 +1546,7 @@ fn project_search_indexes_edits_backfills_and_rebuilds() {
              VALUES ('search-legacy', '/spec/search-legacy/', 'V3 document', '{\"summary\":\"Search backfill\"}')",
         )
         .unwrap();
-    host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
-    host.conn.execute_batch(MIGRATION_V6).unwrap();
-    host.conn.execute_batch(MIGRATION_V7).unwrap();
-    host.conn.execute_batch(MIGRATION_V8).unwrap();
-    host.conn.execute_batch(MIGRATION_PROPOSALS).unwrap();
+    host.migrate_from_three();
     host.bootstrap();
 
     host.invoke(ROOT, "POST", "/nodes", json!({

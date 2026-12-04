@@ -49,33 +49,35 @@ CREATE TABLE task_queue_dirty (
 CREATE TRIGGER task_queue_assigned AFTER UPDATE OF assignee ON task_state
 WHEN new.assignee IS NOT old.assignee
 BEGIN
-    INSERT OR IGNORE INTO task_queue_dirty (task_id) VALUES (new.task_id);
+    INSERT INTO task_queue_dirty (task_id) VALUES (new.task_id) ON CONFLICT(task_id) DO NOTHING;
 END;
 
 CREATE TRIGGER task_queue_assigned_insert AFTER INSERT ON task_state
 WHEN new.assignee IS NOT NULL
 BEGIN
-    INSERT OR IGNORE INTO task_queue_dirty (task_id) VALUES (new.task_id);
+    INSERT INTO task_queue_dirty (task_id) VALUES (new.task_id) ON CONFLICT(task_id) DO NOTHING;
 END;
 
 CREATE TRIGGER task_queue_dependency_completed AFTER UPDATE OF completed_at ON task_state
 WHEN new.completed_at IS NOT NULL AND old.completed_at IS NULL
 BEGIN
-    INSERT OR IGNORE INTO task_queue_dirty (task_id)
-    SELECT from_id FROM edges WHERE to_id = new.task_id AND kind = 'depends_on';
+    INSERT INTO task_queue_dirty (task_id)
+    SELECT from_id FROM edges WHERE to_id = new.task_id AND kind = 'depends_on'
+    ON CONFLICT(task_id) DO NOTHING;
 END;
 
 CREATE TRIGGER task_queue_dependency_completed_insert AFTER INSERT ON task_state
 WHEN new.completed_at IS NOT NULL
 BEGIN
-    INSERT OR IGNORE INTO task_queue_dirty (task_id)
-    SELECT from_id FROM edges WHERE to_id = new.task_id AND kind = 'depends_on';
+    INSERT INTO task_queue_dirty (task_id)
+    SELECT from_id FROM edges WHERE to_id = new.task_id AND kind = 'depends_on'
+    ON CONFLICT(task_id) DO NOTHING;
 END;
 
 CREATE TRIGGER task_queue_dependency_removed AFTER DELETE ON edges
 WHEN old.kind = 'depends_on'
 BEGIN
-    INSERT OR IGNORE INTO task_queue_dirty (task_id) VALUES (old.from_id);
+    INSERT INTO task_queue_dirty (task_id) VALUES (old.from_id) ON CONFLICT(task_id) DO NOTHING;
 END;
 
 CREATE TRIGGER agent_context_graph_insert AFTER INSERT ON import_graphs

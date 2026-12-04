@@ -371,7 +371,7 @@ impl Operation<'_> {
         let lease = self
             .query(
                 "INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at)
-             VALUES (?1, ?2, lower(hex(randomblob(32))), ?3, ?4)
+             VALUES (?1, ?2, lower(hex(randomblob(32))), ?3, ?5)
              ON CONFLICT(task_id) DO UPDATE SET owner = excluded.owner,
                  token = excluded.token, expires_at = excluded.expires_at,
                  claimed_at = excluded.claimed_at
@@ -382,6 +382,7 @@ impl Operation<'_> {
                     json!(self.req.principal),
                     json!(deadline),
                     json!(self.req.now),
+                    json!(self.now_micros),
                 ],
             )?
             .pop()
