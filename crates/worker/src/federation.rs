@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
+use futures_util::{StreamExt, future, pin_mut};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tixology_identity::{
@@ -33,7 +33,21 @@ thread_local! {
 struct LocalTrust {
     snapshot: Option<(i64, TrustKeys)>,
     last_attempt: Option<i64>,
-    refresh: Rc<Mutex<()>>,
+}
+
+struct LocalRefresh<'a> {
+    profile: &'a str,
+    started_at: i64,
+}
+
+impl Drop for LocalRefresh<'_> {
+    fn drop(&mut self) {
+        LOCAL.with(|local| {
+            let mut local = local.borrow_mut();
+            let cache = local.entry(self.profile.to_owned()).or_default();
+            cache.last_attempt = Some(cache.last_attempt.unwrap_or(0).max(self.started_at));
+        });
+    }
 }
 
 fn configured(env: &Env) -> std::result::Result<Option<Configuration>, ()> {
@@ -166,43 +180,36 @@ pub(crate) async fn keys(
     let kid = profile
         .token_key_id(authorization)
         .map_err(identity_error)?;
-    let fresh_keys = || {
-        let now = unix_seconds();
-        LOCAL.with(|local| {
-            let local = local.borrow();
-            let (fetched_at, keys) = local.get(name)?.snapshot.as_ref()?;
-            (fresh(*fetched_at, now) && kid.as_deref().is_none_or(|kid| keys.contains_key(kid)))
-                .then(|| keys.clone())
-        })
-    };
-    if let Some(keys) = fresh_keys() {
-        return Ok(Some(keys));
-    }
-    let refresh = LOCAL.with(|local| {
-        local
-            .borrow_mut()
-            .entry(name.to_owned())
-            .or_default()
-            .refresh
-            .clone()
-    });
-    let _refresh = refresh.lock().await;
-    if let Some(keys) = fresh_keys() {
-        return Ok(Some(keys));
-    }
-    LOCAL.with(|local| {
-        let mut local = local.borrow_mut();
-        let cache = local.entry(name.to_owned()).or_default();
-        let now = unix_seconds();
+    let now = unix_seconds();
+    let cached = LOCAL.with(|local| {
+        let local = local.borrow();
+        let Some(cache) = local.get(name) else {
+            return Ok(None);
+        };
+        if let Some((fetched_at, keys)) = &cache.snapshot
+            && fresh(*fetched_at, now)
+            && kid.as_deref().is_none_or(|kid| keys.contains_key(kid))
+        {
+            return Ok(Some(keys.clone()));
+        }
         if cache
             .last_attempt
             .is_some_and(|last| now < last.saturating_add(TRUST_REFRESH_INTERVAL_SECONDS))
         {
             return Err(Error::from("Trust key unavailable"));
         }
-        cache.last_attempt = Some(now);
-        Ok(())
+        Ok(None)
     })?;
+    if cached.is_some() {
+        return Ok(cached);
+    }
+    // Concurrent misses each make their own workerd I/O call. The shared
+    // Durable Object coalesces upstream fetches, while subsequent misses on
+    // this isolate are gated by the cooldown after the first call completes.
+    let _refresh = LocalRefresh {
+        profile: name,
+        started_at: now,
+    };
     let mut reply = internal_fetch(
         env,
         &object_name("trust", name)?,
@@ -245,7 +252,7 @@ fn fresh(fetched_at: i64, now: i64) -> bool {
 }
 
 #[derive(Default)]
-pub(crate) struct RemoteTrust(Mutex<TrustCache<(TrustKeys, Snapshot)>>);
+pub(crate) struct RemoteTrust(Rc<RefCell<TrustCache<(TrustKeys, Snapshot)>>>);
 
 impl Project {
     pub(crate) async fn trust_fetch(&self, mut request: Request) -> Result<Response> {
@@ -259,53 +266,60 @@ impl Project {
         let Ok(Some(profile)) = profile(&self.env, &input.profile) else {
             return error_response("route not found", 404);
         };
-        let Some(source) = profile.source() else {
+        if profile.source().is_none() {
             return error_response("route not found", 404);
-        };
+        }
         let projects = self.env.durable_object("PROJECTS")?;
         if self.state.id() != projects.id_from_name(&object_name("trust", &input.profile)?)? {
             return error_response("route not found", 404);
         }
 
-        let mut cache = self.remote_trust.0.lock().await;
         let now = unix_seconds();
-        let kid = input.kid.as_deref();
         let lookup = |(keys, _): &(TrustKeys, Snapshot), kid: &str| keys.contains_key(kid);
-        if let Some((_, snapshot)) = cache.lookup(now, kid, lookup) {
-            return Response::from_json(snapshot);
-        }
-        if cache.begin_refresh(now) {
-            // The lock coalesces refreshes even if this request is canceled.
-            cache.finish_failed();
-            if let Ok((keys, snapshot)) = refresh(&profile, source).await
-                && permits_snapshot(&input.profile, &keys)
-            {
-                let registration = Registration {
-                    profile: input.profile,
-                    fetched_at: snapshot.fetched_at,
-                    fingerprints: keys
-                        .key_fingerprints()
-                        .into_iter()
-                        .map(hex::encode)
-                        .collect(),
-                };
-                let response = internal_fetch(
-                    &self.env,
-                    &object_name("trust-registry", "")?,
-                    REGISTRY_PATH,
-                    &registration,
-                )
-                .await?;
-                if response.status_code() == 200 {
-                    cache.replace(snapshot.fetched_at, (keys, snapshot));
-                }
+        {
+            let mut cache = self.remote_trust.0.borrow_mut();
+            if let Some((_, snapshot)) = cache.lookup(now, input.kid.as_deref(), lookup) {
+                return Response::from_json(snapshot);
             }
+            if !cache.begin_refresh(now) {
+                return snapshot_response(&cache);
+            }
+            cache.finish_failed();
         }
-        // Send the new snapshot even if it removed the requested key.
-        match cache.lookup(unix_seconds(), None, lookup) {
-            Some((_, snapshot)) => Response::from_json(snapshot),
-            None => error_response("trust snapshot unavailable", 503),
-        }
+        let cache = self.remote_trust.0.clone();
+        let env = self.env.clone();
+        // Let the runtime gate delivery to this object while the source
+        // refreshes. Threads waiting in other isolates keep their own DO I/O.
+        self.state
+            .block_concurrency_while(async move {
+                if let Ok((keys, snapshot)) = refresh(&profile, profile.source().unwrap()).await
+                    && permits_snapshot(&input.profile, &keys)
+                {
+                    let registration = Registration {
+                        profile: input.profile,
+                        fetched_at: snapshot.fetched_at,
+                        fingerprints: keys
+                            .key_fingerprints()
+                            .into_iter()
+                            .map(hex::encode)
+                            .collect(),
+                    };
+                    let registry = object_name("trust-registry", "");
+                    if let Ok(registry) = registry
+                        && let Ok(response) =
+                            internal_fetch(&env, &registry, REGISTRY_PATH, &registration).await
+                        && response.status_code() == 200
+                    {
+                        cache
+                            .borrow_mut()
+                            .replace(snapshot.fetched_at, (keys, snapshot));
+                    }
+                }
+                // Return errors as values, so an upstream outage does not reset
+                // this object's cache or its refresh interval.
+                Ok(snapshot_response(&cache.borrow()))
+            })
+            .await?
     }
 
     async fn register_trust(&self, registration: Registration) -> Result<Response> {
@@ -377,6 +391,14 @@ impl Project {
     }
 }
 
+fn snapshot_response(cache: &TrustCache<(TrustKeys, Snapshot)>) -> Result<Response> {
+    // Send the new snapshot even if it removed the requested key.
+    match cache.lookup(unix_seconds(), None, |_, _| true) {
+        Some((_, snapshot)) => Response::from_json(snapshot),
+        None => error_response("trust snapshot unavailable", 503),
+    }
+}
+
 pub(crate) fn internal_trust_path(path: &str) -> bool {
     matches!(path, TRUST_PATH | REGISTRY_PATH)
 }
@@ -418,7 +440,9 @@ fn identity_error(error: tixology_identity::Error) -> Error {
 
 async fn document(url: &str, signal: &AbortSignal) -> Result<String> {
     let init = RequestInit {
-        redirect: RequestRedirect::Error,
+        // Workerd accepts manual mode here. A redirect is a non-2xx
+        // response and is rejected below without following its Location.
+        redirect: RequestRedirect::Manual,
         ..RequestInit::default()
     };
     let request = Request::new_with_init(url, &init)?;

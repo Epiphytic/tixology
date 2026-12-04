@@ -119,6 +119,11 @@ def main():
         cwd=ROOT,
         check=True,
     )
+    subprocess.run(
+        ["npx", "--yes", f"--package={WRANGLER[-1]}", "--", "node", "tests/federation.cjs"],
+        cwd=ROOT,
+        check=True,
+    )
     # Keep Wrangler's bundling for the JS/Wasm imports and skip its usual rebuild.
     config = (
         (ROOT / "wrangler.toml").read_text()
