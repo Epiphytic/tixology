@@ -358,7 +358,14 @@ def exercise(cli, native):
                         "actions": ["read", "claim", "write"],
                     },
                 )
-                assert json.loads(call(worker + ["claim-next"]))["task"]["id"] == "task"
+                binding = directory / "turn.json"
+                env["XDG_STATE_HOME"] = str(directory / "state")
+                result = json.loads(
+                    call(worker + ["claim-next", "--turn-binding", str(binding)])
+                )
+                assert result["task"]["id"] == "task" and "token" not in result
+                env["TIXOLOGY_TURN_BINDING"] = str(binding)
+                call(worker + ["heartbeat", "task"])
                 assert issuer.refreshes == 1
                 call(worker + ["logout"])
                 call(worker + ["read", "task"], ok=False)

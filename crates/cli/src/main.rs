@@ -957,7 +957,7 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
         .as_deref()
         .map(setup::SiteConfig::load)
         .transpose()?;
-    let origin = match (&site, options.origin) {
+    let mut origin = match (&site, options.origin) {
         (Some(site), Some(origin)) if origin.trim_end_matches('/') != site.origin => {
             return Err(input_error(
                 "--origin must match the selected site's configured origin",
@@ -991,7 +991,11 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
     }
     let credentials = match (&site, options.profile.as_deref()) {
         (Some(site), None) => site.credentials(false)?,
-        (_, Some(name)) if let Some(profile) = federation::Profile::load(name)? => {
+        (_, Some(name))
+            if options.identity_file.is_none()
+                && let Some(profile) = federation::Profile::load(name)? =>
+        {
+            origin.get_or_insert_with(|| profile.origin().to_owned());
             profile.credentials(name, origin.as_deref())?
         }
         (_, profile) => Credentials::from_env(profile)?,

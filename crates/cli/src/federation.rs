@@ -23,6 +23,12 @@ pub(crate) enum Profile {
 }
 
 impl Profile {
+    pub(crate) fn origin(&self) -> &str {
+        match self {
+            Self::JwtSvid { origin, .. } | Self::X509Svid { origin, .. } => origin,
+            Self::Oidc(config) => &config.origin,
+        }
+    }
     pub(crate) fn load(name: &str) -> Result<Option<Self>> {
         keystore::profile_name(name)?;
         let Some(path) = profile_path(name) else {

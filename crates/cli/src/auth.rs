@@ -17,6 +17,8 @@ pub(crate) enum Credentials {
     Nostr(Zeroizing<String>),
     X509(Box<crate::workload_tls::Transport>),
     Oidc {
+        issuer: String,
+        subject: String,
         token: Zeroizing<String>,
         dpop_secret: Option<Zeroizing<String>>,
         origin: String,
@@ -90,6 +92,18 @@ impl Credentials {
         }
     }
 
+    pub(crate) fn working_principal(&self, project: &str) -> Result<String> {
+        match self {
+            Self::Oidc {
+                issuer, subject, ..
+            } => Ok(tixology_identity::jwt_principal(issuer, subject, project)),
+            Self::X509(tls) => Ok(tixology_identity::spiffe_principal(&tls.id, project)?),
+            Self::Nostr(_) => self.public_key(),
+            Self::Jwt { .. } | Self::Workload { .. } => {
+                Err("managed leases require a named signing profile or a Nostr key".into())
+            }
+        }
+    }
     pub(crate) fn headers(
         &self,
         request: &Request,

@@ -17,7 +17,7 @@ type Result<T> = std::result::Result<T, CliError>;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
-    origin: String,
+    pub(crate) origin: String,
     server_profile: String,
     issuer: String,
     client_id: String,
@@ -571,6 +571,8 @@ impl Config {
             )?;
         }
         Ok(Credentials::Oidc {
+            subject: std::mem::take(&mut s.subject),
+            issuer: self.issuer.clone(),
             token: Zeroizing::new(std::mem::take(&mut s.access)),
             dpop_secret: s.proof.take().map(Zeroizing::new),
             origin: canonical_origin(&self.origin)

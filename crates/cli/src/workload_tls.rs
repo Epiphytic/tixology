@@ -10,6 +10,7 @@ type Result<T> = std::result::Result<T, CliError>;
 
 pub(crate) struct Transport {
     pub origin: String,
+    pub id: String,
     pub http: TlsConfig,
     pub socket: Arc<ClientConfig>,
 }
@@ -100,6 +101,7 @@ impl Transport {
                 .with_client_auth_cert(chain, PrivatePkcs8KeyDer::from(private.to_vec()).into())
                 .map_err(failure)?;
         Ok(Self {
+            id: id.to_owned(),
             origin: expected.to_owned(),
             http: http.build(),
             socket: Arc::new(socket),
