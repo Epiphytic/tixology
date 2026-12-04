@@ -924,7 +924,7 @@ ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spi
 
 :proposeExternalRecordReferences a :Decision ;
   r:label "Propose common external references and scoped context" ;
-  r:comment "Use one origin-owned reference representation across RDF, API and CLI with a typed relation, absolute target and label. Retain Geas passage version, selector and digest where applicable. Imports can attach references only to their source-owned subjects. Targets remain unfetched. Show stable pages of references from pinned claim origins and recheck current read authority. Plan round-trip, pinned passage and zero-fetch checks on SQLite and local workerd." ;
+  r:comment "Use one origin-owned reference representation across RDF, API and CLI with a typed relation, absolute target and label. Retain Geas passage version, selector and digest where applicable. Imports can attach references only to their source-owned subjects. Targets remain unfetched. Page references from the last acknowledged ticket revision and pinned project context under current read authority. Plan round-trip, pinned passage and zero-fetch checks on SQLite and local workerd." ;
   in: :externalReferencePlan ;
   on: :nodes, :edges, :context, :claimContext, :rdfImports ;
   ev: main:docs\/superpowers\/plans\/2026-12-04-scoped-knowledge-graphs.md\#external-references .
