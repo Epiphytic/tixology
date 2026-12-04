@@ -1,0 +1,607 @@
+use super::{
+    bundle::{Bundle, open},
+    *,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    fs,
+    io::BufRead,
+    os::unix::{
+        fs::DirBuilderExt,
+        net::{UnixListener, UnixStream},
+    },
+    process::{Command, Stdio},
+    thread,
+    time::Instant,
+};
+use subtle::ConstantTimeEq;
+
+const SESSION: &str = "TIXOLOGY_SECRET_SESSION";
+const CAPABILITY: &str = "TIXOLOGY_SECRET_CAPABILITY";
+const MAX_ENTRIES: usize = 128;
+const IPC_LIMIT: usize = MAX_BODY + 1024;
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+    Fetch { reference: String, refresh: bool },
+    Get { reference: String },
+    Evict,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LocalRequest {
+    capability: String,
+    worker: String,
+    deployment: String,
+    action: Action,
+}
+
+impl Drop for LocalRequest {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.capability.zeroize();
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum LocalResponse {
+    Ok,
+    Delivery { frame: Box<SecretFrame> },
+    Unavailable,
+}
+
+struct Cached {
+    frame: SecretFrame,
+    expires_at: i64,
+}
+
+struct Worker<'a> {
+    ticket: String,
+    generation: String,
+    target: &'a Target<'a>,
+    cache: HashMap<String, Cached>,
+    pending: HashMap<String, SecretFrame>,
+}
+
+#[derive(Deserialize)]
+struct Catalog {
+    catalog: Vec<CatalogEntry>,
+}
+
+#[derive(Deserialize)]
+struct CatalogEntry {
+    reference: String,
+    available: bool,
+    manager: Option<String>,
+    checkout_generation: Option<String>,
+    checkout_expires_at: Option<i64>,
+    max_ttl: i64,
+}
+
+impl Worker<'_> {
+    fn valid_for_claim(&self, binding: &SecretBinding) -> bool {
+        binding.worker == self.target.key
+            && binding.deployment == self.target.deployment
+            && binding.ticket == self.ticket
+            && binding.lease_generation == self.generation
+    }
+
+    fn accept(&mut self, frame: SecretFrame) -> Output<()> {
+        let binding = frame.binding();
+        if !self.valid_for_claim(binding) {
+            return Err(failure(
+                "secret delivery does not belong to the active claim",
+            ));
+        }
+        let verified = open(self.target, &frame)?;
+        let expiry = verified.expires_at.min(self.target.check(binding)?);
+        let reference = binding.reference.clone();
+        if let Some(current) = self.cache.get(&reference) {
+            let old = current.frame.binding();
+            if old.manager == binding.manager
+                && old.checkout_generation == binding.checkout_generation
+                && old.lease_generation == binding.lease_generation
+                && current.expires_at >= expiry
+            {
+                if let SecretFrame::Delivery { event, .. } = &frame {
+                    eprintln!(
+                        "{}",
+                        json!({
+                            "outcome":"discarded", "request_id":binding.request_id, "event_id":event.id(),
+                            "at":now().ok(),
+                        })
+                    );
+                }
+                return Ok(());
+            }
+            if let SecretFrame::Delivery { event, .. } = &current.frame {
+                eprintln!(
+                    "{}",
+                    json!({
+                        "outcome":"discarded", "request_id":old.request_id, "event_id":event.id(),
+                        "at":now().ok(),
+                    })
+                );
+            }
+        }
+        self.cache.insert(
+            reference,
+            Cached {
+                frame,
+                expires_at: expiry,
+            },
+        );
+        Ok(())
+    }
+
+    fn get(&mut self, reference: &str) -> Output<SecretFrame> {
+        let current = self
+            .cache
+            .get(reference)
+            .ok_or_else(|| failure("secret reference is absent from this session"))?;
+        if current.expires_at <= now()? || self.target.check(current.frame.binding()).is_err() {
+            self.cache.remove(reference);
+            return Err(failure("secret authorization expired"));
+        }
+        Ok(current.frame.clone())
+    }
+
+    fn make_request(&self, reference: &str, preemptive: bool) -> Output<SecretFrame> {
+        let catalog: Catalog = self.target.request(Request::new(
+            Method::GET,
+            format!(
+                "/tasks/{}/secrets?lease_generation={}",
+                self.ticket, self.generation
+            ),
+            None,
+        ))?;
+        let entry = catalog
+            .catalog
+            .into_iter()
+            .find(|entry| entry.reference == reference && entry.available)
+            .ok_or_else(|| failure("secret reference has no available manager"))?;
+        let time = now()?;
+        let mut request_id = random_id()?;
+        if preemptive {
+            request_id.insert_str(0, "preemptive-");
+        }
+        let binding = SecretBinding {
+            deployment: self.target.deployment.clone(),
+            ticket: self.ticket.clone(),
+            worker: self.target.key.clone(),
+            lease_generation: self.generation.clone(),
+            reference: reference.into(),
+            manager: entry
+                .manager
+                .ok_or_else(|| failure("missing secret manager"))?,
+            checkout_generation: entry
+                .checkout_generation
+                .ok_or_else(|| failure("missing checkout generation"))?,
+            request_id,
+            expires_at: entry
+                .checkout_expires_at
+                .ok_or_else(|| failure("missing checkout deadline"))?
+                .min(time.saturating_add(entry.max_ttl.clamp(1, 3600))),
+        };
+        if binding.expires_at <= time {
+            return Err(failure("secret manager checkout expired"));
+        }
+        let event = self.target.sign(&binding, "")?;
+        Ok(SecretFrame::Request { binding, event })
+    }
+
+    fn fetch(&mut self, reference: &str, refresh: bool, preemptive: bool) -> Output<()> {
+        if refresh {
+            self.pending.remove(reference);
+        } else if self.get(reference).is_ok() {
+            return Ok(());
+        }
+        if self.cache.len() + self.pending.len() >= MAX_ENTRIES
+            && !self.pending.contains_key(reference)
+        {
+            return Err(failure("worker secret cache is full"));
+        }
+        let request = match self
+            .pending
+            .get(reference)
+            .filter(|frame| frame.binding().request_id.starts_with("preemptive-") == preemptive)
+        {
+            Some(frame) => frame.clone(),
+            None => {
+                let frame = self.make_request(reference, preemptive)?;
+                self.pending.insert(reference.into(), frame.clone());
+                frame
+            }
+        };
+        let duration = if preemptive {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_secs(40)
+        };
+        let limit = Instant::now() + duration;
+        while Instant::now() < limit && now()? < request.binding().expires_at {
+            if let Ok(mut socket) = self.target.connect() {
+                if transmit(&mut socket, &request).is_ok() {
+                    let mut forwarded = false;
+                    while Instant::now() < limit {
+                        match receive(&mut socket) {
+                            Ok(Incoming::Frame(frame)) => {
+                                let requested = frame.binding() == request.binding();
+                                if self.accept(frame).is_ok() && requested {
+                                    self.pending.remove(reference);
+                                    return Ok(());
+                                }
+                            }
+                            Ok(Incoming::Rejected) => {
+                                self.pending.remove(reference);
+                                return Err(failure("secret request was rejected"));
+                            }
+                            Ok(Incoming::Accepted { forwarded: true }) => forwarded = true,
+                            Ok(Incoming::Accepted { forwarded: false }) => break,
+                            Ok(Incoming::Idle) if forwarded => (),
+                            Ok(Incoming::Idle) | Err(_) => break,
+                            _ => (),
+                        }
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        Err(failure(
+            "secret delivery is unavailable within the wait window",
+        ))
+    }
+
+    fn prune(&mut self, check: bool) {
+        if let Ok(time) = now() {
+            self.cache.retain(|_, value| {
+                value.expires_at > time
+                    && (!check || self.target.check(value.frame.binding()).is_ok())
+            });
+            self.pending
+                .retain(|_, frame| frame.binding().expires_at > time);
+        } else {
+            self.cache.clear();
+            self.pending.clear();
+        }
+    }
+
+    fn handle(&mut self, request: LocalRequest) -> Output<LocalResponse> {
+        match &request.action {
+            Action::Fetch { reference, refresh } => {
+                validate_id(reference).map_err(input_error)?;
+                self.fetch(reference, *refresh, false)?;
+                Ok(LocalResponse::Ok)
+            }
+            Action::Get { reference } => {
+                validate_id(reference).map_err(input_error)?;
+                let frame = Box::new(self.get(reference)?);
+                Ok(LocalResponse::Delivery { frame })
+            }
+            Action::Evict => {
+                self.cache.clear();
+                self.pending.clear();
+                Ok(LocalResponse::Ok)
+            }
+        }
+    }
+}
+
+fn require_native_key() -> Output<()> {
+    if env::var_os("TIXOLOGY_SECRET_KEY").is_some() {
+        return Err(input_error(
+            "secret session decryption requires a native signing profile",
+        ));
+    }
+    Ok(())
+}
+
+struct SocketDirectory(PathBuf);
+
+impl Drop for SocketDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.0.join("sock"));
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+fn socket_directory() -> Output<SocketDirectory> {
+    let random = random_id()?;
+    let directory = Path::new("/tmp").join(format!("tix-s-{}", &random[..32]));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&directory)
+        .map_err(failure)?;
+    Ok(SocketDirectory(directory))
+}
+
+#[cfg(target_os = "macos")]
+fn same_account(stream: &UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: both pointers reference valid writable UID/GID storage, and the socket is live.
+    unsafe {
+        libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::geteuid()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn same_account(stream: &UnixStream) -> bool {
+    use std::{mem, os::fd::AsRawFd};
+    let mut credentials: libc::ucred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut size = mem::size_of_val(&credentials) as libc::socklen_t;
+    // SAFETY: both outputs reference valid writable storage sized as required by SO_PEERCRED.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut credentials as *mut libc::ucred).cast(),
+            &mut size,
+        )
+    };
+    // SAFETY: geteuid has no preconditions and only reads the effective UID.
+    result == 0
+        && size as usize == mem::size_of_val(&credentials)
+        && credentials.uid == unsafe { libc::geteuid() }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn same_account(_: &UnixStream) -> bool {
+    false
+}
+
+fn read_frame<T: serde::de::DeserializeOwned>(stream: &UnixStream) -> Output<T> {
+    let mut line = Zeroizing::new(Vec::new());
+    io::BufReader::new(stream)
+        .take(IPC_LIMIT as u64 + 1)
+        .read_until(b'\n', &mut line)
+        .map_err(|_| failure("could not read worker secret session message"))?;
+    if line.len() > IPC_LIMIT || line.last() != Some(&b'\n') {
+        return Err(failure("invalid worker secret session message"));
+    }
+    serde_json::from_slice(&line).map_err(|_| failure("invalid worker secret session message"))
+}
+
+fn write_frame(mut stream: &UnixStream, frame: &impl Serialize) -> Output<()> {
+    let bytes = Zeroizing::new(
+        serde_json::to_vec(frame).map_err(|_| failure("invalid worker secret session message"))?,
+    );
+    if bytes.len() + 1 > IPC_LIMIT {
+        return Err(failure("worker secret session message exceeds size limit"));
+    }
+    stream
+        .write_all(&bytes)
+        .and_then(|()| stream.write_all(b"\n"))
+        .map_err(|_| failure("could not write worker secret session message"))
+}
+
+fn handle_connection(worker: &mut Worker<'_>, stream: UnixStream, capability: &str) -> Output<()> {
+    if !same_account(&stream) {
+        return Err(failure("worker secret session account mismatch"));
+    }
+    stream
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .map_err(failure)?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(1)))
+        .map_err(failure)?;
+    let request: LocalRequest = read_frame(&stream)?;
+    if !bool::from(request.capability.as_bytes().ct_eq(capability.as_bytes()))
+        || request.worker != worker.target.key
+        || request.deployment != worker.target.deployment
+    {
+        return Err(failure("worker secret session authentication failed"));
+    }
+    let reply = worker.handle(request).unwrap_or(LocalResponse::Unavailable);
+    write_frame(&stream, &reply)
+}
+
+pub(super) fn has_session() -> bool {
+    env::var_os(SESSION).is_some()
+}
+
+pub(super) fn session(
+    target: &Target<'_>,
+    profile: Option<&str>,
+    ticket: String,
+    generation: String,
+    prefetch: &[String],
+    command: &[OsString],
+) -> Output<()> {
+    require_native_key()?;
+    validate_id(&ticket).map_err(input_error)?;
+    validate_id(&generation).map_err(input_error)?;
+    if prefetch.len() > MAX_ENTRIES {
+        return Err(input_error("too many secret prefetch references"));
+    }
+    for reference in prefetch {
+        validate_id(reference).map_err(input_error)?;
+    }
+    let directory = socket_directory()?;
+    let socket = directory.0.join("sock");
+    let listener = UnixListener::bind(&socket).map_err(failure)?;
+    listener.set_nonblocking(true).map_err(failure)?;
+    let capability = Zeroizing::new(random_id()?);
+    let mut process = Command::new(&command[0]);
+    process
+        .args(&command[1..])
+        .env(SESSION, &socket)
+        .env(CAPABILITY, capability.as_str())
+        .env("TIXOLOGY_ORIGIN", target.origin)
+        .env("TIXOLOGY_PROJECT", target.project);
+    if let Some(profile) = profile {
+        process
+            .env("TIXOLOGY_PROFILE", profile)
+            .env_remove("TIXOLOGY_IDENTITY_FILE");
+    }
+    lifecycle::attach(profile, std::process::id())?;
+    let mut child = process.spawn().map_err(failure)?;
+    let result = (|| {
+        if let Err(error) = lifecycle::attach(profile, child.id()) {
+            if child.try_wait().map_err(failure)?.is_none() {
+                return Err(error);
+            }
+        }
+        let mut worker = Worker {
+            ticket,
+            generation,
+            target,
+            cache: HashMap::new(),
+            pending: HashMap::new(),
+        };
+        for reference in prefetch {
+            let _ = worker.fetch(reference, false, true);
+        }
+        let mut last_check = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().map_err(failure)? {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(failure("worker secret session child failed"))
+                };
+            }
+            let check = last_check.elapsed() >= Duration::from_secs(5);
+            worker.prune(check);
+            if check {
+                last_check = Instant::now();
+            }
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = handle_connection(&mut worker, stream, &capability);
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => return Err(failure(error)),
+            }
+        }
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _ = lifecycle::collect(false);
+    result
+}
+
+fn local(target: &Target<'_>, action: Action) -> Output<LocalResponse> {
+    let socket =
+        env::var_os(SESSION).ok_or_else(|| input_error("no active worker secret session"))?;
+    let capability = env::var(CAPABILITY)
+        .map_err(|_| input_error("no active worker secret session capability"))?;
+    require_native_key()?;
+    let stream =
+        UnixStream::connect(socket).map_err(|_| failure("worker secret session is unavailable"))?;
+    if !same_account(&stream) {
+        return Err(failure("worker secret session account mismatch"));
+    }
+    stream
+        .set_read_timeout(Some(Duration::from_secs(75)))
+        .map_err(failure)?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .map_err(failure)?;
+    write_frame(
+        &stream,
+        &LocalRequest {
+            capability,
+            worker: target.key.clone(),
+            deployment: target.deployment.clone(),
+            action,
+        },
+    )?;
+    read_frame(&stream)
+}
+
+pub(super) fn fetch(target: &Target<'_>, reference: String, refresh: bool) -> Output<()> {
+    match local(target, Action::Fetch { reference, refresh })? {
+        LocalResponse::Ok => Ok(()),
+        _ => Err(failure("secret delivery unavailable")),
+    }
+}
+
+pub(super) fn evict(target: &Target<'_>) -> Output<()> {
+    match local(target, Action::Evict)? {
+        LocalResponse::Ok => Ok(()),
+        _ => Err(failure("could not evict worker secret session cache")),
+    }
+}
+
+pub(super) fn execute(target: &Target<'_>, reference: String, command: &[OsString]) -> Output<()> {
+    let LocalResponse::Delivery { frame } = local(
+        target,
+        Action::Get {
+            reference: reference.clone(),
+        },
+    )?
+    else {
+        return Err(failure("secret is unavailable in this session"));
+    };
+    if frame.binding().reference != reference {
+        return Err(failure(
+            "worker secret session returned a different reference",
+        ));
+    }
+    let plain = open(target, &frame)?;
+    let deadline = plain.expires_at.min(target.check(&plain.binding)?);
+    if deadline <= now()? {
+        return Err(failure("secret credential expired"));
+    }
+    let mut command = {
+        let mut process = Command::new(&command[0]);
+        process
+            .args(&command[1..])
+            .env_clear()
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        process
+    };
+    match &plain.bundle {
+        Bundle::Value { .. } => {
+            command.stdin(Stdio::piped());
+        }
+        Bundle::Env { env } => {
+            command.envs(env).stdin(Stdio::null());
+        }
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|_| failure("could not start secret consumer"))?;
+    drop(command);
+    if let Bundle::Value { value } = &plain.bundle {
+        let written = child
+            .stdin
+            .take()
+            .expect("piped consumer input")
+            .write_all(value.as_bytes());
+        if written.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(failure("secret consumer closed its input"));
+        }
+    }
+    drop(plain);
+    let status = child
+        .wait()
+        .map_err(|_| failure("could not wait for secret consumer"))?;
+    if !status.success() {
+        return Err((
+            status
+                .code()
+                .and_then(|code| u8::try_from(code).ok())
+                .unwrap_or(1),
+            "secret consumer failed".into(),
+        ));
+    }
+    Ok(())
+}
