@@ -6,13 +6,14 @@ use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    CLOCK_WINDOW, CredentialMechanism, Error, MAX_HEADER_BYTES, Verified, framed_hash, valid_nonce,
-    verify,
+    CLOCK_WINDOW, CredentialMechanism, Error, FederatedEvidence, MAX_HEADER_BYTES, Verified,
+    framed_hash, valid_nonce, verify,
 };
 
 const MAX_CONFIG_BYTES: usize = 64 * 1024;
 const MAX_KEYS: usize = 16;
 
+#[derive(Clone)]
 pub struct JwtConfig {
     issuer: String,
     audience: String,
@@ -30,7 +31,7 @@ struct Config {
     max_token_lifetime_seconds: i64,
 }
 
-fn default_token_lifetime() -> i64 {
+pub(crate) fn default_token_lifetime() -> i64 {
     3600
 }
 
@@ -91,11 +92,11 @@ impl JwtConfig {
     }
 }
 
-fn valid_identifier(value: &str, max_bytes: usize) -> bool {
+pub(crate) fn valid_identifier(value: &str, max_bytes: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
 }
 
-fn public_key(kty: &str, crv: &str, x: &str, y: &str) -> Option<VerifyingKey> {
+pub(crate) fn public_key(kty: &str, crv: &str, x: &str, y: &str) -> Option<VerifyingKey> {
     if kty != "EC" || crv != "P-256" || x.len() != 43 || y.len() != 43 {
         return None;
     }
@@ -106,15 +107,15 @@ fn public_key(kty: &str, crv: &str, x: &str, y: &str) -> Option<VerifyingKey> {
     VerifyingKey::from_sec1_bytes(&point).ok()
 }
 
-struct Compact<'a> {
+pub(crate) struct Compact<'a> {
     signed: &'a str,
-    header: &'a str,
-    payload: &'a str,
+    pub(crate) header: &'a str,
+    pub(crate) payload: &'a str,
     signature: &'a str,
 }
 
 impl<'a> Compact<'a> {
-    fn parse(value: &'a str) -> Option<Self> {
+    pub(crate) fn parse(value: &'a str) -> Option<Self> {
         if value.len() > MAX_HEADER_BYTES {
             return None;
         }
@@ -132,7 +133,7 @@ impl<'a> Compact<'a> {
         })
     }
 
-    fn verify(&self, key: &VerifyingKey) -> Option<()> {
+    pub(crate) fn verify(&self, key: &VerifyingKey) -> Option<()> {
         let mut raw = [0; 64];
         BASE64URL.decode_slice(self.signature, &mut raw).ok()?;
         let signature = Signature::from_slice(&raw).ok()?;
@@ -140,13 +141,13 @@ impl<'a> Compact<'a> {
     }
 }
 
-fn decode<T: DeserializeOwned>(input: &str) -> Option<T> {
+pub(crate) fn decode<T: DeserializeOwned>(input: &str) -> Option<T> {
     serde_json::from_slice(&BASE64URL.decode(input).ok()?).ok()
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AccessHeader {
+pub(crate) struct AccessHeader {
     typ: String,
     alg: String,
     kid: String,
@@ -154,13 +155,13 @@ struct AccessHeader {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Audience {
+pub(crate) enum Audience {
     Single(String),
     Multiple(Vec<String>),
 }
 
 impl Audience {
-    fn includes(&self, audience: &str) -> bool {
+    pub(crate) fn includes(&self, audience: &str) -> bool {
         match self {
             Self::Single(value) => value == audience,
             Self::Multiple(values) => values.iter().any(|value| value == audience),
@@ -181,7 +182,7 @@ struct AccessClaims {
     cnf: Option<Confirmation>,
 }
 
-fn optional_claim<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn optional_claim<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
@@ -258,23 +259,63 @@ pub fn verify_http(
     }
     let token = token.trim_start_matches(' ');
     let config = config.ok_or(Error::Jwt)?;
+    verify_access(
+        scheme,
+        token,
+        proof,
+        &config.issuer,
+        &config.audience,
+        &config.keys,
+        config.max_token_lifetime_seconds,
+        project,
+        url,
+        method,
+        body,
+        now,
+        read_only,
+        None,
+    )
+}
+
+pub(crate) fn access_key_id(token: &str) -> Result<String, Error> {
     let compact = Compact::parse(token).ok_or(Error::Jwt)?;
-    let access_header: AccessHeader = decode(compact.header).ok_or(Error::Jwt)?;
-    if access_header.alg != "ES256" || access_header.typ != "at+jwt" {
+    let header: AccessHeader = decode(compact.header).ok_or(Error::Jwt)?;
+    if header.alg != "ES256" || header.typ != "at+jwt" || !valid_identifier(&header.kid, 128) {
         return Err(Error::Jwt);
     }
-    let key = config.keys.get(&access_header.kid).ok_or(Error::Jwt)?;
+    Ok(header.kid)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_access(
+    scheme: &str,
+    token: &str,
+    proof: Option<&str>,
+    issuer: &str,
+    audience: &str,
+    keys: &BTreeMap<String, VerifyingKey>,
+    max_token_lifetime_seconds: i64,
+    project: &str,
+    url: &str,
+    method: &str,
+    body: &[u8],
+    now: i64,
+    read_only: bool,
+    group_claims: Option<&[String]>,
+) -> Result<Verified, Error> {
+    let compact = Compact::parse(token).ok_or(Error::Jwt)?;
+    let key = keys.get(&access_key_id(token)?).ok_or(Error::Jwt)?;
     compact.verify(key).ok_or(Error::Jwt)?;
     let claims: AccessClaims = decode(compact.payload).ok_or(Error::Jwt)?;
-    if claims.iss != config.issuer
-        || !claims.aud.includes(&config.audience)
+    if claims.iss != issuer
+        || !claims.aud.includes(audience)
         || !valid_identifier(&claims.sub, 1024)
         || now < 0
         || claims.iat < 0
         || claims.iat > now.saturating_add(CLOCK_WINDOW)
         || claims.exp <= now
         || claims.exp <= claims.iat
-        || claims.exp - claims.iat > config.max_token_lifetime_seconds
+        || claims.exp - claims.iat > max_token_lifetime_seconds
         || claims.nbf.is_some_and(|nbf| {
             nbf < 0 || nbf >= claims.exp || nbf > now.saturating_add(CLOCK_WINDOW)
         })
@@ -313,10 +354,68 @@ pub fn verify_http(
         principal,
         event_id,
         valid_until,
+        evidence: group_claims.map(|names| FederatedEvidence::Oidc {
+            issuer: issuer.to_owned(),
+            audience: audience.to_owned(),
+            claims: signed_groups(compact.payload, names),
+        }),
         mechanism,
         credential_expires_at: Some(claims.exp),
         jwt_expires_at: Some(claims.exp),
     })
+}
+
+fn signed_groups(payload: &str, names: &[String]) -> BTreeMap<String, Vec<String>> {
+    use serde::de::{MapAccess, Visitor};
+    use serde_json::Value;
+    use std::{collections::BTreeSet, fmt};
+
+    struct GroupClaims<'a>(&'a [String]);
+
+    impl<'de> Visitor<'de> for GroupClaims<'_> {
+        type Value = BTreeMap<String, Vec<String>>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a JSON object of access token claims")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut seen = BTreeSet::new();
+            let mut groups = BTreeMap::new();
+            while let Some(name) = map.next_key::<String>()? {
+                if !self.0.contains(&name) {
+                    map.next_value::<serde::de::IgnoredAny>()?;
+                    continue;
+                }
+                let value = map.next_value::<Value>()?;
+                if !seen.insert(name.clone()) {
+                    groups.remove(&name);
+                    continue;
+                }
+                if let Ok(values) = serde_json::from_value::<Vec<String>>(value)
+                    && values.len() <= 256
+                    && values.iter().all(|value| valid_identifier(value, 512))
+                {
+                    groups.insert(name, values);
+                }
+            }
+            if groups.values().map(Vec::len).sum::<usize>() > 256 {
+                groups.clear();
+            }
+            Ok(groups)
+        }
+    }
+
+    if names.is_empty() {
+        return BTreeMap::new();
+    }
+    let Ok(payload) = BASE64URL.decode(payload) else {
+        return BTreeMap::new();
+    };
+    let mut decoder = serde_json::Deserializer::from_slice(&payload);
+    decoder
+        .deserialize_map(GroupClaims(names))
+        .unwrap_or_default()
 }
 
 struct ProofRequest<'a> {
