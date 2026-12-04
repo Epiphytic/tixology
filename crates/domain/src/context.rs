@@ -18,7 +18,7 @@ const CONTEXT: &str = "
 WITH RECURSIVE
 branches(path) AS (SELECT value FROM json_each(?2)),
 rdf_links(source, target) AS (
-    SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?6)
+    SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?4)
 ),
 specs(id) AS (
     SELECT n.id FROM nodes n
@@ -28,8 +28,8 @@ specs(id) AS (
       AND EXISTS (SELECT 1 FROM branches b WHERE substr(n.path, 1, length(b.path)) = b.path)
     UNION
     SELECT n.id
-    FROM edges e JOIN nodes n ON n.id = e.to_id
-    WHERE e.from_id = ?1 AND e.kind = 'references' AND substr(n.path, 1, 6) = '/spec/'
+    FROM json_each(?5) e JOIN nodes n ON n.id = e.value
+    WHERE substr(n.path, 1, 6) = '/spec/'
       AND EXISTS (SELECT 1 FROM branches b WHERE substr(n.path, 1, length(b.path)) = b.path)
     UNION
     SELECT n.id
@@ -50,12 +50,6 @@ specs(id) AS (
 ),
 targets(id) AS (SELECT ?1 UNION SELECT id FROM specs),
 entries(kind, id) AS (
-    SELECT 'effective_grants', CAST(key AS TEXT) FROM json_each(?8)
-    UNION ALL
-    SELECT 'notes', CAST(rowid AS TEXT) FROM task_turn_updates WHERE task_id = ?1
-    UNION ALL
-    SELECT 'project_ontologies', CAST(key AS TEXT) FROM json_each(?7)
-    UNION
     SELECT CASE WHEN n.path GLOB '/spec/rules/*' OR json_extract(n.document, '$.kind') = 'rule'
                 THEN 'rules' ELSE 'specifications' END, n.id
     FROM specs s JOIN nodes n ON n.id = s.id
@@ -65,10 +59,30 @@ entries(kind, id) AS (
     WHERE e.kind = 'records' AND substr(n.path, 1, 9) = '/history/'
       AND EXISTS (SELECT 1 FROM branches b WHERE substr(n.path, 1, length(b.path)) = b.path)
 )
-SELECT kind, id, (SELECT count(*) FROM specs) AS spec_count
-FROM entries
+SELECT e.kind, e.id, n.path, n.title, n.document, n.version,
+       (SELECT count(*) FROM specs) AS spec_count
+FROM entries e JOIN nodes n ON n.id = e.id
+ORDER BY e.kind, e.id";
+
+const PINNED_CONTEXT: &str = "
+WITH RECURSIVE grants(index_id) AS (
+    SELECT 0 WHERE ?4 > 0
+    UNION ALL SELECT index_id + 1 FROM grants WHERE index_id + 1 < ?4
+),
+entries(kind, id, content) AS (
+    SELECT 'effective_grants', CAST(index_id AS TEXT), NULL FROM grants
+    UNION ALL
+    SELECT 'notes', CAST(rowid AS TEXT), NULL FROM task_turn_updates WHERE task_id = ?1
+    UNION ALL
+    SELECT kind, item_id, content FROM task_revision_context snapshot
+    WHERE task_id = ?1 AND revision = ?2 AND EXISTS (
+        SELECT 1 FROM json_each(?3)
+        WHERE substr(snapshot.path, 1, length(value)) = value
+    )
+)
+SELECT kind, id, content FROM entries
 ORDER BY kind, CASE WHEN kind = 'notes' THEN CAST(id AS INTEGER) END DESC, id
-LIMIT ?4 OFFSET ?5";
+LIMIT ?5 OFFSET ?6";
 
 impl Operation<'_> {
     pub(super) fn get_claim_context(&self, id: &str) -> Result<Value, Failure> {
@@ -103,6 +117,39 @@ impl Operation<'_> {
         token: &str,
         cursor: Option<&str>,
     ) -> Result<Value, Failure> {
+        let revision = self.effective_work_revision(id)?;
+        self.claim_context_page(id, token, cursor, revision)
+    }
+
+    pub(super) fn pin_revision_context(&self, id: &str, revision: i64) -> Result<(), Failure> {
+        let content = self.work_revision_content(id, revision)?;
+        let references: Vec<_> = content["edges"]
+            .as_array()
+            .ok_or_else(Failure::internal)?
+            .iter()
+            .filter(|edge| edge["kind"] == "references")
+            .map(|edge| &edge["to_id"])
+            .collect();
+        let branches = json!(self.read_branches()?).to_string();
+        let entries = self.live_context_entries(id, &branches, &json!(references).to_string())?;
+        for row in entries {
+            self.query(
+                "INSERT INTO task_revision_context (task_id, revision, kind, item_id, path, content)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                &[json!(id), json!(revision), row["kind"].clone(), row["id"].clone(),
+                  row["path"].clone(), row["content"].clone()],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn claim_context_page(
+        &self,
+        id: &str,
+        token: &str,
+        cursor: Option<&str>,
+        pinned_revision: Option<i64>,
+    ) -> Result<Value, Failure> {
         let task = self.load_node(id)?;
         let grants = self.effective_grants()?;
         let mut branches: Vec<_> = grants
@@ -113,14 +160,17 @@ impl Operation<'_> {
         let scopes: Vec<_> = grants.iter().map(|grant| grant.scope()).collect();
         branches.sort_unstable();
         branches.dedup();
-        let revision = self
-            .query(
+        let revision = if let Some(pinned_revision) = pinned_revision {
+            json!(pinned_revision)
+        } else {
+            self.query(
                 "SELECT revision FROM agent_context_revision WHERE id = 1",
                 &[],
             )?
             .pop()
             .ok_or_else(Failure::internal)?["revision"]
-            .clone();
+                .clone()
+        };
         let task_references = self.query(
             "SELECT to_id FROM edges WHERE from_id = ?1 AND kind = 'references' ORDER BY to_id",
             &[json!(id)],
@@ -227,6 +277,87 @@ impl Operation<'_> {
             "next_cursor":null
         });
         let branches = serde_json::to_string(&branches).map_err(|_| Failure::internal())?;
+        let rows = if let Some(revision) = pinned_revision {
+            self.query(
+                PINNED_CONTEXT,
+                &[
+                    json!(id),
+                    json!(revision),
+                    json!(branches),
+                    json!(scopes.len()),
+                    json!(PAGE_SIZE + 1),
+                    json!(offset),
+                ],
+            )?
+        } else {
+            // Leases created before migration have no pinned context until
+            // their holder resumes them through the transactional claim path.
+            let references: Vec<_> = task_references.iter().map(|row| &row["to_id"]).collect();
+            let mut entries =
+                self.live_context_entries(id, &branches, &json!(references).to_string())?;
+            entries.extend(
+                scopes
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| json!({"kind":"effective_grants","id":index.to_string()})),
+            );
+            let notes = self.query(
+                "SELECT CAST(rowid AS TEXT) AS id, 'notes' AS kind FROM task_turn_updates
+                 WHERE task_id = ?1 ORDER BY rowid DESC",
+                &[json!(id)],
+            )?;
+            entries.extend(notes);
+            entries.sort_by(|a, b| a["kind"].as_str().cmp(&b["kind"].as_str()));
+            entries
+                .into_iter()
+                .skip(offset)
+                .take(PAGE_SIZE + 1)
+                .collect()
+        };
+        let mut bytes = 0;
+        for (index, row) in rows.into_iter().enumerate() {
+            let item_id = row["id"].as_str().ok_or_else(Failure::internal)?;
+            let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
+            let index_of = || item_id.parse::<usize>().map_err(|_| Failure::internal());
+            let item = if let Some(content) = row["content"].as_str() {
+                serde_json::from_str(content).map_err(|_| Failure::internal())?
+            } else {
+                match kind {
+                "effective_grants" => scopes
+                    .get(index_of()?)
+                    .cloned()
+                    .ok_or_else(Failure::internal)?,
+                "notes" => self
+                    .query(
+                        "SELECT rowid AS sequence, kind, task_id, owner, claim_id, turn_id, comment, state, recorded_at
+                     FROM task_turn_updates WHERE task_id = ?1 AND rowid = ?2",
+                        &[json!(id), json!(index_of()?)],
+                    )?
+                    .pop()
+                    .ok_or_else(Failure::internal)?,
+                _ => return Err(Failure::internal()),
+            }
+            };
+            bytes += item.to_string().len();
+            if index == PAGE_SIZE || (index != 0 && bytes > PAGE_BYTES) {
+                response["next_cursor"] = json!(cursor_for(offset + index));
+                break;
+            }
+            response[kind]
+                .as_array_mut()
+                .ok_or_else(Failure::internal)?
+                .push(item);
+        }
+        self.describe_work_state(id, &mut response)?;
+        Ok(response)
+    }
+    fn live_context_entries(
+        &self,
+        id: &str,
+        branches: &str,
+        references: &str,
+    ) -> Result<Vec<Value>, Failure> {
+        let mut entries = Vec::new();
         let graph_bindings = self.query(
             "SELECT destination, source FROM import_graphs g
              WHERE (destination = '/spec/' OR destination GLOB '/spec/project/*'
@@ -243,7 +374,6 @@ impl Operation<'_> {
                 "claim context exceeds 16 project ontologies",
             ));
         }
-        let mut ontologies = Vec::new();
         let mut rdf_links = std::collections::BTreeSet::new();
         for graph in graph_bindings {
             let destination = graph["destination"]
@@ -255,7 +385,9 @@ impl Operation<'_> {
             rdf_links.extend(self.rdf_spec_links(turtle)?);
             export["destination"] = json!(destination);
             export["source"] = json!(source);
-            ontologies.push(export);
+            entries.push(json!({"kind":"project_ontologies",
+                "id":json!([destination, source]).to_string(), "path":destination,
+                "content":export.to_string()}));
         }
         let rows = self.query(
             CONTEXT,
@@ -263,17 +395,8 @@ impl Operation<'_> {
                 json!(id),
                 json!(branches),
                 json!(MAX_SPECIFICATIONS + 1),
-                json!(PAGE_SIZE + 1),
-                json!(offset),
-                json!(serde_json::to_string(&rdf_links).map_err(|_| Failure::internal())?),
-                json!(
-                    serde_json::to_string(&(0..ontologies.len()).collect::<Vec<_>>())
-                        .map_err(|_| Failure::internal())?
-                ),
-                json!(
-                    serde_json::to_string(&(0..scopes.len()).collect::<Vec<_>>())
-                        .map_err(|_| Failure::internal())?
-                ),
+                json!(json!(rdf_links).to_string()),
+                json!(references),
             ],
         )?;
         if rows
@@ -285,40 +408,13 @@ impl Operation<'_> {
                 "claim context exceeds 2048 reachable specifications",
             ));
         }
-        let mut bytes = 0;
-        for (index, row) in rows.into_iter().enumerate() {
-            let item_id = row["id"].as_str().ok_or_else(Failure::internal)?;
-            let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
-            let index_of = || item_id.parse::<usize>().map_err(|_| Failure::internal());
-            let item = match kind {
-                "project_ontologies" => ontologies
-                    .get_mut(index_of()?)
-                    .ok_or_else(Failure::internal)?
-                    .take(),
-                "effective_grants" => scopes
-                    .get(index_of()?)
-                    .cloned()
-                    .ok_or_else(Failure::internal)?,
-                "notes" => self
-                    .query(
-                        "SELECT owner, claim_id, turn_id, comment, state, recorded_at
-                     FROM task_turn_updates WHERE task_id = ?1 AND rowid = ?2",
-                        &[json!(id), json!(index_of()?)],
-                    )?
-                    .pop()
-                    .ok_or_else(Failure::internal)?,
-                _ => self.load_node(item_id)?.response()?,
-            };
-            bytes += item.to_string().len();
-            if index == PAGE_SIZE || (index != 0 && bytes > PAGE_BYTES) {
-                response["next_cursor"] = json!(cursor_for(offset + index));
-                break;
-            }
-            response[kind]
-                .as_array_mut()
-                .ok_or_else(Failure::internal)?
-                .push(item);
+        for row in rows {
+            let kind = row["kind"].clone();
+            let node: crate::forest::StoredNode =
+                serde_json::from_value(row).map_err(|_| Failure::internal())?;
+            entries.push(json!({"kind":kind, "id":node.id, "path":node.path,
+                "content":node.response()?.to_string()}));
         }
-        Ok(response)
+        Ok(entries)
     }
 }

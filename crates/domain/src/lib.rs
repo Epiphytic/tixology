@@ -19,6 +19,7 @@ mod imports;
 mod proposals;
 mod provision;
 mod search;
+mod task_revisions;
 mod tasks;
 mod watch;
 
@@ -52,6 +53,8 @@ pub const MIGRATION_V8: &str = include_str!("../../../migrations/0008_deployment
 pub const MIGRATION_PROPOSALS: &str = include_str!("../../../migrations/0009_proposals.sql");
 pub const MIGRATION_V10: &str = include_str!("../../../migrations/0010_agent_claims.sql");
 
+pub const MIGRATION_V11: &str = include_str!("../../../migrations/0011_claim_revisions.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
@@ -63,6 +66,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_V8,
     MIGRATION_PROPOSALS,
     MIGRATION_V10,
+    MIGRATION_V11,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -204,6 +208,11 @@ pub fn dispatch_project(
                 .list_turn_updates(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", id, "revision", revision]) => {
+            return operation
+                .get_work_revision(id, revision)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "context"]) => {
             return operation
                 .get_claim_context(id)
@@ -230,7 +239,8 @@ pub fn dispatch_project(
             | [
                 "tasks",
                 _,
-                "claim" | "heartbeat" | "complete" | "reassign" | "turn",
+                "claim" | "force" | "heartbeat" | "complete" | "reassign" | "turn" | "ack"
+                | "comment",
             ],
         ) => false,
         (
@@ -262,6 +272,9 @@ pub fn dispatch_project(
         ["tasks", id, "turn"] => operation.update_turn(id),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),
+        ["tasks", id, "force"] => operation.force_claim(id),
+        ["tasks", id, "ack"] => operation.ack_work_revision(id),
+        ["tasks", id, "comment"] => operation.comment_task(id),
         ["tasks", id, "heartbeat"] => operation.heartbeat(id),
         ["tasks", id, "complete"] => operation.complete_task(id),
         ["tasks", id, "reassign"] => operation.reassign_task(id),

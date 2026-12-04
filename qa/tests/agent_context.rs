@@ -223,7 +223,7 @@ fn context_pages_are_bound_to_the_claim_and_graph_snapshot() {
     create(&p, "unrelated", "/task/unrelated/");
     p.check(1, "GET", &page, None, 200);
     create(&p, "spec-new", "/spec/project/spec-new/");
-    p.check(1, "GET", &page, None, 409);
+    assert_eq!(p.check(1, "GET", &page, None, 200), second);
 }
 
 #[test]
@@ -491,7 +491,14 @@ fn accepted_turn_replay_survives_reassignment_of_provisioned_child() {
         1,
         "POST",
         "/tasks/child/reassign",
-        Some(json!({"assignee": pubkey(3)})),
+        Some(json!({"assignee":pubkey(3),"revision":lease["revision"]})),
+        200,
+    );
+    p.check(
+        2,
+        "POST",
+        "/tasks/child/ack",
+        Some(json!({"token":lease["token"],"revision":2})),
         200,
     );
     update.as_object_mut().unwrap().remove("token");

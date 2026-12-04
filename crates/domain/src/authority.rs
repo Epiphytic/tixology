@@ -266,7 +266,7 @@ impl Operation<'_> {
         .collect()
     }
 
-    fn live_grant(&self, id: &str) -> Result<Option<Grant>, Failure> {
+    pub(super) fn live_grant(&self, id: &str) -> Result<Option<Grant>, Failure> {
         self.query(
             LIVE_GRANTS,
             &[

@@ -1,0 +1,475 @@
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    Failure, Operation, Request,
+    authority::{CLAIM, READ},
+    forest::{StoredNode, not_found, tree},
+};
+
+#[derive(Deserialize)]
+pub(super) struct WorkState {
+    pub(super) effective_revision: i64,
+    pub(super) pending_revision: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ack {
+    token: String,
+    revision: i64,
+}
+
+impl Operation<'_> {
+    pub(super) fn work_state(&self, id: &str) -> Result<Option<WorkState>, Failure> {
+        self.query(
+            "SELECT effective_revision, pending_revision FROM task_work_state WHERE task_id = ?1",
+            &[json!(id)],
+        )?
+        .pop()
+        .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
+        .transpose()
+    }
+
+    pub(super) fn effective_work_revision(&self, id: &str) -> Result<Option<i64>, Failure> {
+        Ok(self.work_state(id)?.map(|state| state.effective_revision))
+    }
+
+    pub(super) fn active_work_lease(&self, id: &str) -> Result<Option<Value>, Failure> {
+        Ok(self
+            .query(
+                "SELECT owner, generation, claim_grant_id, claim_lineage, expires_at
+             FROM task_leases WHERE task_id = ?1 AND expires_at > ?2",
+                &[json!(id), json!(self.req.now)],
+            )?
+            .pop())
+    }
+
+    pub(super) fn claim_authority(&self, path: &str) -> Result<(String, String), Failure> {
+        let grant = self
+            .effective_grants()?
+            .into_iter()
+            .filter(|grant| grant.actions & CLAIM != 0 && path.starts_with(&grant.branch))
+            .min_by(|a, b| {
+                b.branch
+                    .len()
+                    .cmp(&a.branch.len())
+                    .then_with(|| a.id.cmp(&b.id))
+            })
+            .ok_or_else(Failure::forbidden)?;
+        let lineage = self.claim_lineage(&grant.id)?;
+        Ok((grant.id, lineage.to_string()))
+    }
+
+    fn claim_lineage(&self, grant_id: &str) -> Result<Value, Failure> {
+        Ok(json!(self.query(
+            "WITH RECURSIVE lineage(id, parent_id, issuer, recipient, depth) AS (
+                 SELECT id, parent_id, issuer, recipient, 1 FROM grants WHERE id = ?1
+                 UNION ALL
+                 SELECT g.id, g.parent_id, g.issuer, g.recipient, l.depth + 1
+                 FROM lineage l JOIN grants g ON g.id = l.parent_id WHERE l.depth < 32
+             )
+             SELECT id, parent_id, issuer, recipient FROM lineage ORDER BY depth",
+            &[json!(grant_id)],
+        )?))
+    }
+
+    fn claim_ancestor(&self, lease: &Value) -> Result<bool, Failure> {
+        let (Some(grant), Some(lineage)) = (
+            lease["claim_grant_id"].as_str(),
+            lease["claim_lineage"].as_str(),
+        ) else {
+            return Ok(false);
+        };
+        if self.live_grant(grant)?.is_none() {
+            return Ok(false);
+        }
+        let saved: Value = serde_json::from_str(lineage).map_err(|_| Failure::internal())?;
+        if saved != self.claim_lineage(grant)? {
+            return Ok(false);
+        }
+        Ok(saved
+            .as_array()
+            .ok_or_else(Failure::internal)?
+            .iter()
+            .any(|entry| entry["issuer"] == self.req.principal))
+    }
+
+    fn current_work_content(&self, node: &StoredNode) -> Result<Value, Failure> {
+        let assignee = self
+            .query(
+                "SELECT assignee FROM task_state WHERE task_id = ?1",
+                &[json!(node.id)],
+            )?
+            .pop()
+            .map_or(Value::Null, |row| row["assignee"].clone());
+        let edges = self.query(
+            "SELECT e.kind, e.to_id, n.path FROM edges e JOIN nodes n ON n.id = e.to_id
+             WHERE e.from_id = ?1 ORDER BY e.kind, e.to_id",
+            &[json!(node.id)],
+        )?;
+        let mut content = node.response()?;
+        content["assignee"] = assignee;
+        content["edges"] = json!(edges);
+        Ok(content)
+    }
+
+    fn store_work_revision(&self, id: &str, revision: i64, content: &Value) -> Result<(), Failure> {
+        self.query(
+            "INSERT INTO task_work_revisions (task_id, revision, author, recorded_at, content)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            &[
+                json!(id),
+                json!(revision),
+                json!(self.req.principal),
+                json!(self.req.now),
+                json!(content.to_string()),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn ensure_work_revision(&self, node: &StoredNode) -> Result<(), Failure> {
+        if self.work_state(&node.id)?.is_some() {
+            return Ok(());
+        }
+        self.store_work_revision(&node.id, node.version, &self.current_work_content(node)?)?;
+        self.pin_revision_context(&node.id, node.version)?;
+        self.query(
+            "INSERT INTO task_work_state (task_id, effective_revision) VALUES (?1, ?2)",
+            &[json!(node.id), json!(node.version)],
+        )?;
+        Ok(())
+    }
+
+    fn revision_row(&self, id: &str, revision: i64) -> Result<Value, Failure> {
+        self.query(
+            "SELECT revision, author, recorded_at, content FROM task_work_revisions
+             WHERE task_id = ?1 AND revision = ?2",
+            &[json!(id), json!(revision)],
+        )?
+        .pop()
+        .ok_or_else(not_found)
+    }
+
+    pub(super) fn work_revision_content(&self, id: &str, revision: i64) -> Result<Value, Failure> {
+        self.revision_content(&self.revision_row(id, revision)?)
+    }
+
+    fn revision_content(&self, row: &Value) -> Result<Value, Failure> {
+        serde_json::from_str(row["content"].as_str().ok_or_else(Failure::internal)?)
+            .map_err(|_| Failure::internal())
+    }
+
+    fn visible_revision(&self, row: &Value) -> Result<Value, Failure> {
+        let mut task = self.revision_content(row)?;
+        let branches = self.read_branches()?;
+        let edges = task["edges"].as_array_mut().ok_or_else(Failure::internal)?;
+        edges.retain(|edge| {
+            edge["path"]
+                .as_str()
+                .is_some_and(|path| branches.iter().any(|branch| path.starts_with(branch)))
+        });
+        for edge in edges {
+            edge.as_object_mut()
+                .ok_or_else(Failure::internal)?
+                .remove("path");
+        }
+        Ok(
+            json!({"revision":row["revision"], "author":row["author"], "recorded_at":row["recorded_at"], "task":task}),
+        )
+    }
+
+    pub(super) fn describe_work_state(&self, id: &str, reply: &mut Value) -> Result<(), Failure> {
+        let Some(state) = self.work_state(id)? else {
+            return Ok(());
+        };
+        reply["revision"] = json!(state.effective_revision);
+        reply["pending_revision"] = match state.pending_revision {
+            Some(revision) => self.visible_revision(&self.revision_row(id, revision)?)?,
+            None => Value::Null,
+        };
+        Ok(())
+    }
+
+    pub(super) fn get_work_revision(&self, id: &str, revision: &str) -> Result<Value, Failure> {
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        let revision = revision.parse::<i64>().map_err(|_| not_found())?;
+        let mut result = self.visible_revision(&self.revision_row(id, revision)?)?;
+        result["completion"] = self
+            .query(
+                "SELECT generation, owner, completed_at FROM task_revision_completions
+             WHERE task_id = ?1 AND revision = ?2",
+                &[json!(id), json!(revision)],
+            )?
+            .pop()
+            .unwrap_or(Value::Null);
+        let branches = json!(self.read_branches()?).to_string();
+        let mut context =
+            json!({"specifications":[], "rules":[], "project_ontologies":[], "decisions":[]});
+        for row in self.query(
+            "SELECT kind, content FROM task_revision_context snapshot
+             WHERE task_id = ?1 AND revision = ?2 AND EXISTS (
+                 SELECT 1 FROM json_each(?3) WHERE substr(snapshot.path, 1, length(value)) = value
+             ) ORDER BY kind, item_id",
+            &[json!(id), json!(revision), json!(branches)],
+        )? {
+            let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
+            let item = self.revision_content(&row)?;
+            context[kind]
+                .as_array_mut()
+                .ok_or_else(Failure::internal)?
+                .push(item);
+        }
+        result["context"] = context;
+        Ok(result)
+    }
+
+    pub(super) fn revise_claimed_content(
+        &self,
+        node: &StoredNode,
+        expected: Option<i64>,
+        token: Option<&str>,
+        edit: impl FnOnce(&mut Value) -> Result<(), Failure>,
+    ) -> Result<Value, Failure> {
+        let lease = self
+            .active_work_lease(&node.id)?
+            .ok_or_else(|| Failure::new(409, "acquire the ticket before revising it"))?;
+        let owner = lease["owner"].as_str().ok_or_else(Failure::internal)?;
+        let holder = owner == self.req.principal;
+        if holder {
+            self.check_lease(
+                &node.id,
+                token.ok_or_else(|| {
+                    Failure::new(409, "revision requires the current lease token")
+                })?,
+            )?;
+        } else if token.is_some() {
+            return Err(Failure::new(409, "lease is no longer current"));
+        } else if !self.claim_ancestor(&lease)? {
+            return Err(Failure::new(409, "task is held by another claimant"));
+        }
+        self.ensure_work_revision(node)?;
+        let state = self.work_state(&node.id)?.ok_or_else(Failure::internal)?;
+        self.query(
+            "UPDATE task_claim_acquisitions SET acquired_revision = ?2
+             WHERE generation = ?1 AND acquired_revision IS NULL",
+            &[lease["generation"].clone(), json!(state.effective_revision)],
+        )?;
+        let head = state.pending_revision.unwrap_or(state.effective_revision);
+        if expected != Some(head) {
+            return Err(work_conflict(head, "ticket revision conflict"));
+        }
+        if holder && state.pending_revision.is_some() {
+            return Err(work_conflict(
+                head,
+                "acknowledge the pending revision before editing",
+            ));
+        }
+
+        let mut content = self.revision_content(&self.revision_row(&node.id, head)?)?;
+        if state.pending_revision.is_none() {
+            content["assignee"] = self.current_work_content(node)?["assignee"].clone();
+            content
+                .as_object_mut()
+                .ok_or_else(Failure::internal)?
+                .remove("assignment_change");
+        }
+        edit(&mut content)?;
+        let revision = head
+            .checked_add(1)
+            .filter(|revision| *revision <= 9_007_199_254_740_991)
+            .ok_or_else(|| work_conflict(head, "ticket revision exhausted"))?;
+        content["version"] = json!(node.version + 1);
+        self.store_work_revision(&node.id, revision, &content)?;
+        if holder {
+            self.apply_work_content(node, &content)?;
+            self.pin_revision_context(&node.id, revision)?;
+        } else {
+            let req = Request {
+                method: self.req.method.clone(),
+                route: self.req.route.clone(),
+                body: Vec::new(),
+                principal: owner.to_owned(),
+                event_id: String::new(),
+                valid_until: self.req.valid_until,
+                now: self.req.now,
+                operator: self.req.operator.clone(),
+            };
+            Operation::new(self.db, &req, self.project, self.now_micros)
+                .pin_revision_context(&node.id, revision)?;
+        }
+        self.query(
+            if holder {
+                "UPDATE task_work_state SET effective_revision = ?2 WHERE task_id = ?1"
+            } else {
+                "UPDATE task_work_state SET pending_revision = ?2 WHERE task_id = ?1"
+            },
+            &[json!(node.id), json!(revision)],
+        )?;
+        let mut reply = if self.permitted("task", &node.path, READ)? {
+            let mut reply = self.visible_task_node(&self.load_node(&node.id)?)?;
+            self.describe_work_state(&node.id, &mut reply)?;
+            reply
+        } else {
+            json!({"id":node.id, "revision":revision})
+        };
+        if holder {
+            reply["revision"] = json!(revision);
+        }
+        Ok(reply)
+    }
+
+    fn apply_work_content(&self, node: &StoredNode, content: &Value) -> Result<(), Failure> {
+        if content["assignment_change"] == true {
+            let assignee = content["assignee"].as_str().ok_or_else(Failure::internal)?;
+            if self.key_revoked(assignee)? {
+                return Err(Failure::forbidden());
+            }
+            let state = self.task_state(&node.id)?;
+            if state.assignee.as_deref() != Some(assignee) {
+                self.assign(&node.id, assignee)?;
+                if self
+                    .active_work_lease(&node.id)?
+                    .is_some_and(|lease| lease["owner"] != assignee)
+                {
+                    self.query(
+                        "DELETE FROM task_leases WHERE task_id = ?1",
+                        &[json!(node.id)],
+                    )?;
+                }
+                self.revoke_handoff_grants(&node.id)?;
+            }
+        }
+        let mut dependencies_changed = false;
+        for edge in content["edges"].as_array().ok_or_else(Failure::internal)? {
+            let kind = edge["kind"].as_str().ok_or_else(Failure::internal)?;
+            let target = edge["to_id"].as_str().ok_or_else(Failure::internal)?;
+            if kind == "depends_on" {
+                self.check_dependency_cycle(&node.id, target)?;
+            }
+            let inserted = self.query(
+                "INSERT INTO edges (from_id, to_id, kind) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(from_id, to_id, kind) DO NOTHING RETURNING kind",
+                &[json!(node.id), json!(target), json!(kind)],
+            )?;
+            dependencies_changed |= kind == "depends_on" && !inserted.is_empty();
+        }
+        if dependencies_changed {
+            self.query(
+                "DELETE FROM task_leases WHERE task_id = ?1 AND EXISTS (
+                     SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
+                     WHERE e.from_id = ?1 AND e.kind = 'depends_on' AND d.completed_at IS NULL
+                 )",
+                &[json!(node.id)],
+            )?;
+        }
+        let title = content["title"].as_str().ok_or_else(Failure::internal)?;
+        let document = content["document"].to_string();
+        let updated = self.query(
+            "UPDATE nodes SET title = ?2, document = ?3, version = version + 1
+             WHERE id = ?1 AND version < 9007199254740991 RETURNING version",
+            &[json!(node.id), json!(title), json!(document)],
+        )?;
+        if updated.is_empty() {
+            return Err(Failure::new(409, "node version exhausted"));
+        }
+        self.record_local_document_revision(
+            &node.id,
+            node.title != title,
+            &node.document,
+            &document,
+        )
+    }
+
+    pub(super) fn ack_work_revision(&self, id: &str) -> Result<Value, Failure> {
+        let Ack { token, revision } = self.parse()?;
+        let node = self.check_lease(id, &token)?;
+        if !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        let state = self
+            .work_state(id)?
+            .ok_or_else(|| Failure::new(409, "no pending revision"))?;
+        if state.pending_revision != Some(revision) {
+            return Err(work_conflict(
+                state.pending_revision.unwrap_or(state.effective_revision),
+                "no matching pending revision",
+            ));
+        }
+        let content = self.revision_content(&self.revision_row(id, revision)?)?;
+        self.apply_work_content(&node, &content)?;
+        self.query(
+            "UPDATE task_work_state SET effective_revision = ?2, pending_revision = NULL WHERE task_id = ?1",
+            &[json!(id), json!(revision)],
+        )?;
+        let mut reply = self.visible_task_node(&self.load_node(id)?)?;
+        self.describe_work_state(id, &mut reply)?;
+        Ok(reply)
+    }
+
+    pub(super) fn reject_claimed_mutation(&self, node: &StoredNode) -> Result<(), Failure> {
+        if tree(&node.path) == "task"
+            && (self.active_work_lease(&node.id)?.is_some()
+                || (self.work_state(&node.id)?.is_some()
+                    && self.task_state(&node.id)?.completed_at.is_none()))
+        {
+            let state = self.work_state(&node.id)?;
+            let revision = state.map_or(node.version, |state| {
+                state.pending_revision.unwrap_or(state.effective_revision)
+            });
+            return Err(work_conflict(
+                revision,
+                "task has an active lease; use an explicit ticket revision",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_work_completion(
+        &self,
+        node: &StoredNode,
+        expected: Option<i64>,
+    ) -> Result<(), Failure> {
+        self.ensure_work_revision(node)?;
+        let state = self.work_state(&node.id)?.ok_or_else(Failure::internal)?;
+        if let Some(pending) = state.pending_revision {
+            return Err(work_conflict(
+                pending,
+                "acknowledge the pending revision before completing",
+            ));
+        }
+        let acquired = self
+            .query(
+                "SELECT a.acquired_revision FROM task_leases l
+             JOIN task_claim_acquisitions a ON a.generation = l.generation WHERE l.task_id = ?1",
+                &[json!(node.id)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let expected = expected
+            .or_else(|| acquired["acquired_revision"].as_i64())
+            .unwrap_or(state.effective_revision);
+        if expected != state.effective_revision {
+            return Err(work_conflict(
+                state.effective_revision,
+                "ticket revision conflict",
+            ));
+        }
+        self.query(
+            "INSERT INTO task_revision_completions (task_id, revision, generation, owner, completed_at)
+             SELECT ?1, ?2, generation, owner, ?3 FROM task_leases WHERE task_id = ?1",
+            &[json!(node.id), json!(state.effective_revision), json!(self.req.now)],
+        )?;
+        Ok(())
+    }
+}
+
+fn work_conflict(revision: i64, error: &str) -> Failure {
+    let mut failure = Failure::new(409, error);
+    failure.body["revision"] = json!(revision);
+    failure
+}

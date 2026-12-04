@@ -1,0 +1,305 @@
+use super::*;
+
+fn fixture() -> Host {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "worker",
+            "root-task",
+            CHILD,
+            "/task/legacy/",
+            &["read", "write", "claim"],
+        ),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "peer",
+            "root-task",
+            GRANDCHILD,
+            "/task/legacy/",
+            &["read", "write", "claim"],
+        ),
+        201,
+    );
+    host
+}
+
+#[test]
+fn pending_revision_requires_exact_ack_and_survives_force_takeover() {
+    let mut host = fixture();
+    let worker = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds": 60}),
+        200,
+    );
+    assert_eq!(worker["revision"], 1);
+    assert_eq!(worker["claim_grant_id"], "worker");
+    assert_ne!(worker["generation"], worker["token"]);
+    host.invoke(
+        GRANDCHILD,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":1,"title":"Peer edit"}),
+        409,
+    );
+    let first = host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":1,"title":"New instruction"}),
+        200,
+    );
+    assert_eq!(first["pending_revision"]["revision"], 2);
+    let stale = host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":1,"title":"Stale"}),
+        409,
+    );
+    assert_eq!(stale["revision"], 2);
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":2,"title":"Latest instruction"}),
+        200,
+    );
+    assert_eq!(
+        host.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 200)["title"],
+        "Legacy"
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/complete",
+        json!({"token":worker["token"],"revision":1}),
+        409,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/ack",
+        json!({"token":worker["token"],"revision":2}),
+        409,
+    );
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/tasks/legacy/comment",
+        json!({"comment":"Peer note"}),
+        200,
+    );
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":60}),
+        409,
+    );
+    let peer = host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/tasks/legacy/force",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    assert_ne!(peer["generation"], worker["generation"]);
+    assert_eq!(peer["revision"], 1);
+    assert_eq!(peer["pending_revision"]["revision"], 3);
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/heartbeat",
+        json!({"token":worker["token"],"lease_seconds":60}),
+        409,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/ack",
+        json!({"token":worker["token"],"revision":3}),
+        409,
+    );
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/tasks/legacy/ack",
+        json!({"token":peer["token"],"revision":3}),
+        200,
+    );
+    let turns = host.invoke(
+        GRANDCHILD,
+        "GET",
+        "/tasks/legacy/turns?after=0",
+        Value::Null,
+        200,
+    );
+    assert_eq!(turns["updates"][0]["kind"], "comment");
+    assert_eq!(turns["updates"][0]["sequence"], turns["cursor"]);
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/tasks/legacy/complete",
+        json!({"token":peer["token"],"revision":3}),
+        200,
+    );
+    let revision = host.invoke(ROOT, "GET", "/tasks/legacy/revision/3", Value::Null, 200);
+    assert_eq!(revision["task"]["title"], "Latest instruction");
+    assert_eq!(revision["completion"]["owner"], GRANDCHILD);
+}
+
+#[test]
+fn claim_pins_spec_versions_until_holder_revision() {
+    let mut host = fixture();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"rules","path":"/spec/project/example/","title":"Original rules"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "rules-read",
+            "root-spec",
+            CHILD,
+            "/spec/project/",
+            &["read"],
+        ),
+        201,
+    );
+    let lease = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    assert_eq!(lease["context"]["specifications"][0]["version"], 1);
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/rules",
+        json!({"expected_version":1,"title":"Revised rules"}),
+        200,
+    );
+    let resumed = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    assert_eq!(
+        resumed["context"]["specifications"][0]["title"],
+        "Original rules"
+    );
+    assert_eq!(resumed["generation"], lease["generation"]);
+    let updated = host.invoke(
+        CHILD,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":1,"lease_token":lease["token"],"title":"Replanned"}),
+        200,
+    );
+    assert_eq!(updated["revision"], 2);
+    let refreshed = host.invoke(CHILD, "GET", "/tasks/legacy/context", Value::Null, 200);
+    assert_eq!(refreshed["specifications"][0]["version"], 2);
+    let revision = host.invoke(CHILD, "GET", "/tasks/legacy/revision/1", Value::Null, 200);
+    assert_eq!(revision["context"]["specifications"][0]["version"], 1);
+}
+
+#[test]
+fn completion_without_a_revision_cannot_skip_a_same_lease_change() {
+    let mut host = fixture();
+    let lease = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    host.invoke(
+        CHILD,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":1,"lease_token":lease["token"],"title":"New revision"}),
+        200,
+    );
+    let conflict = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/complete",
+        json!({"token":lease["token"]}),
+        409,
+    );
+    assert_eq!(conflict["revision"], 2);
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/complete",
+        json!({"token":lease["token"],"revision":2}),
+        200,
+    );
+}
+
+#[test]
+fn acknowledging_a_new_unfinished_dependency_releases_the_claim() {
+    let mut host = fixture();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"prep","path":"/task/prep/","title":"Prepare"}),
+        201,
+    );
+    let lease = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/edges",
+        json!({"from_id":"legacy","to_id":"prep","kind":"depends_on","revision":1}),
+        201,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/ack",
+        json!({"revision":2,"token":lease["token"]}),
+        200,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/complete",
+        json!({"token":lease["token"],"revision":2}),
+        409,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":60}),
+        409,
+    );
+}

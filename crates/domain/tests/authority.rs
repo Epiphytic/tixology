@@ -888,7 +888,7 @@ fn ready_respects_dependency_completion_scope_order_and_overlapping_grants() {
 }
 
 #[test]
-fn reassignment_cancels_active_lease_without_copying_grants() {
+fn acknowledged_reassignment_releases_the_lease_without_copying_grants() {
     let mut host = Host::new();
     host.bootstrap();
     let handoff = json!({
@@ -917,7 +917,14 @@ fn reassignment_cancels_active_lease_without_copying_grants() {
         ROOT,
         "POST",
         "/tasks/parser/reassign",
-        json!({"assignee":GRANDCHILD}),
+        json!({"assignee":GRANDCHILD,"revision":lease["revision"]}),
+        200,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/parser/ack",
+        json!({"revision":2,"token":lease["token"]}),
         200,
     );
     host.invoke(
@@ -2346,3 +2353,6 @@ mod deployment;
 
 #[path = "authority/proposals.rs"]
 mod proposals;
+
+#[path = "authority/claimed_revisions.rs"]
+mod claimed_revisions;
