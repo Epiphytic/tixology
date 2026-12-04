@@ -1,3 +1,4 @@
+mod agent;
 mod auth;
 mod init;
 mod keystore;
@@ -107,8 +108,11 @@ struct Options {
     #[arg(long, global = true, env = "TIXOLOGY_PROJECT")]
     project: Option<String>,
     /// Use a Nostr signing identity from native credential storage
-    #[arg(long, global = true)]
+    #[arg(long, global = true, env = "TIXOLOGY_PROFILE")]
     profile: Option<String>,
+    /// Explicitly selected non-secret signer pointer
+    #[arg(long, global = true, env = "TIXOLOGY_IDENTITY_FILE")]
+    identity_file: Option<std::path::PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -199,7 +203,13 @@ enum Command {
         status: Option<String>,
     },
     /// Claim the next available task
+    #[command(visible_alias = "next-task")]
     ClaimNext {
+        #[arg(long)]
+        wait: bool,
+        /// Write public hook binding and save lease in the native keystore
+        #[arg(long)]
+        turn_binding: Option<std::path::PathBuf>,
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
     },
@@ -224,6 +234,27 @@ enum Command {
         /// Read the token from a file or standard input (-), overriding TIXOLOGY_LEASE_TOKEN
         #[arg(long, value_name = "FILE")]
         token_file: Option<std::path::PathBuf>,
+    },
+    /// Propose a scoped ticket or ontology change (JSON file or -)
+    Suggest { file: std::path::PathBuf },
+    /// Inspect and review pending proposals
+    Approvals {
+        #[command(subcommand)]
+        command: Option<agent::QueueCommand>,
+        #[arg(long, global = true)]
+        wait: bool,
+    },
+    /// Accept a pending proposal
+    Approve { id: String },
+    /// Reject a pending proposal
+    Reject { id: String },
+    /// Provision or revoke a scoped Nostr identity
+    #[command(subcommand, visible_alias = "subagents")]
+    Subagent(agent::SubagentCommand),
+    /// Apply an authenticated hook update from standard input
+    TurnUpdate {
+        #[arg(long, required = true)]
+        stdin: bool,
     },
     /// Assign a task to a new principal
     Reassign { id: String, assignee: String },
@@ -346,7 +377,16 @@ impl Request {
 impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
-            Self::Pubkey
+            Self::Approve { id } | Self::Reject { id } => {
+                unreachable!("review command {id} handled separately")
+            }
+            Self::Suggest { file } => {
+                Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
+            }
+            Self::Subagent(_)
+            | Self::Approvals { .. }
+            | Self::TurnUpdate { .. }
+            | Self::Pubkey
             | Self::Key(_)
             | Self::JwtPrincipal { .. }
             | Self::Init(_)
@@ -464,7 +504,7 @@ impl Command {
                 }
                 Request::new(Method::GET, route, None)
             }
-            Self::ClaimNext { lease_seconds } => {
+            Self::ClaimNext { lease_seconds, .. } => {
                 Request::lease("/tasks/claim-next", None, Some(lease_seconds))?
             }
             Self::Claim { id, lease_seconds } => {
@@ -556,11 +596,13 @@ fn configure_watch_keepalive(stream: &MaybeTlsStream<TcpStream>) -> io::Result<(
     SockRef::from(tcp).set_tcp_keepalive(&keepalive)
 }
 
-fn watch(
+type WatchSocket = tungstenite::WebSocket<MaybeTlsStream<TcpStream>>;
+
+fn connect_watch(
     request: Request,
     mut url: Url,
     credentials: &Credentials,
-) -> std::result::Result<(), CliError> {
+) -> std::result::Result<WatchSocket, CliError> {
     // Authenticate the HTTP upgrade target, including its query.
     let http_url = url.clone();
     let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
@@ -571,13 +613,28 @@ fn watch(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_BODY))
         .max_frame_size(Some(MAX_BODY));
-    let (mut socket, _) =
+    let (socket, _) =
         connect_with_config(outgoing, Some(config), 0).map_err(|error| match error {
+            tungstenite::Error::Http(response)
+                if response.status().is_server_error() || response.status().as_u16() == 429 =>
+            {
+                unknown_outcome(format!("watch HTTP {}", response.status()))
+            }
             tungstenite::Error::Http(response) => failure(format!("HTTP {}", response.status())),
+            tungstenite::Error::Io(_) => unknown_outcome(error),
             _ => failure(error),
         })?;
     configure_watch_keepalive(socket.get_ref()).map_err(failure)?;
 
+    Ok(socket)
+}
+
+fn watch(
+    request: Request,
+    url: Url,
+    credentials: &Credentials,
+) -> std::result::Result<(), CliError> {
+    let mut socket = connect_watch(request, url, credentials)?;
     let mut output = io::stdout().lock();
     loop {
         match socket.read().map_err(failure)? {
@@ -616,12 +673,11 @@ fn http_agent(url: &Url, timeout: Duration) -> Agent {
     Agent::new_with_config(config.build())
 }
 
-fn send(
+fn response(
     request: Request,
     url: Url,
     credentials: &Credentials,
-) -> std::result::Result<(), CliError> {
-    let stream_export = request.route.starts_with("/exports/");
+) -> std::result::Result<http::Response<ureq::Body>, CliError> {
     let agent = http_agent(&url, Duration::from_secs(30));
     let body = request.body.as_ref().map(|bytes| bytes.as_slice());
 
@@ -656,8 +712,23 @@ fn send(
             Ok(_) => String::new(),
             Err(error) => format!(" (could not read error response: {error})"),
         };
-        return Err(failure(format!("HTTP {status}{details}")));
+        let message = format!("HTTP {status}{details}");
+        return Err(if status.is_server_error() || status.as_u16() == 429 {
+            unknown_outcome(message)
+        } else {
+            failure(message)
+        });
     }
+    Ok(response)
+}
+
+fn send(
+    request: Request,
+    url: Url,
+    credentials: &Credentials,
+) -> std::result::Result<(), CliError> {
+    let stream_export = request.route.starts_with("/exports/");
+    let mut response = response(request, url, credentials)?;
     let mut output = io::stdout().lock();
     if !stream_export {
         let body = Zeroizing::new(response.body_mut().read_to_vec().map_err(unknown_outcome)?);
@@ -697,6 +768,19 @@ fn main() -> ExitCode {
 }
 
 fn run(mut options: Options) -> std::result::Result<(), CliError> {
+    let pointer = if options.profile.is_none() {
+        options
+            .identity_file
+            .as_deref()
+            .map(agent::read_pointer)
+            .transpose()?
+    } else {
+        None
+    };
+    if let Some(pointer) = &pointer {
+        options.profile = Some(pointer.profile.clone());
+        agent::verify_pointer(pointer)?;
+    }
     if let Command::Init(args) = &options.command {
         return init::run(args, &options);
     }
@@ -772,8 +856,12 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
-    let is_watch = matches!(options.command, Command::Watch { .. });
-    let request = options.command.request(&credentials).map_err(input_error)?;
+    let command = agent::dispatch(options.command, &origin, &project, &credentials)?;
+    let Some(command) = command else {
+        return Ok(());
+    };
+    let is_watch = matches!(command, Command::Watch { .. });
+    let request = command.request(&credentials).map_err(input_error)?;
     let url = request.url(&origin, &project).map_err(input_error)?;
     if is_watch {
         watch(request, url, &credentials)
@@ -886,5 +974,45 @@ mod tests {
         );
         assert_eq!(options.tcp_keepalive_retries().unwrap(), 3);
         assert_eq!(client.read_timeout().unwrap(), None);
+    }
+}
+
+#[cfg(test)]
+mod agent_command_tests {
+    use super::*;
+    #[test]
+    fn agent_commands_accept_documented_invocations() {
+        for command in [
+            vec!["next-task", "--wait", "--turn-binding", "/tmp/binding"],
+            vec!["approvals", "list"],
+            vec!["approvals", "--wait"],
+            vec!["approve", "p1"],
+            vec!["suggest", "-"],
+            vec!["turn-update", "--stdin"],
+            vec![
+                "subagent",
+                "new",
+                "--tix",
+                "-",
+                "--parent",
+                "parent",
+                "--newkey",
+                "--nogrants",
+            ],
+            vec![
+                "subagent",
+                "new",
+                "--grant",
+                "read:/task/",
+                "--grant",
+                "claim:/task/work/",
+            ],
+            vec!["subagent", "revoke", "worker"],
+        ] {
+            assert!(
+                Options::try_parse_from(std::iter::once("tix").chain(command.clone())).is_ok(),
+                "{command:?}"
+            );
+        }
     }
 }

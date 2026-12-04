@@ -11,7 +11,7 @@ tix --version
 `tix init` from any directory. It creates or reuses your native signing profile
 and saves the origin and project under `$XDG_CONFIG_HOME/tixology/client.env`
 or `$HOME/.config/tixology/client.env`. The defaults are
-`http://127.0.0.1:8787` and project `demo`. Pass `--origin`, `--project`, or
+`http://127.0.0.1:8787` and a project ID formed from the hostname and final two directory names (for example, `atlas-repos-tixology`). Pass `--origin`, `--project`, or
 `--profile` to select other settings. Environment credentials still take precedence
 over the saved profile. If you initialize with `TIXOLOGY_SECRET_KEY`, keep it
 available in the signing shell for later commands.

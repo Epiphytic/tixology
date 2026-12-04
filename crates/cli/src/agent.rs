@@ -1,0 +1,368 @@
+use super::*;
+use clap::Args;
+use serde::Deserialize;
+use std::path::PathBuf;
+
+#[derive(Subcommand)]
+pub(crate) enum QueueCommand {
+    List,
+    Show { id: String },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum SubagentCommand {
+    New(NewAgent),
+    Revoke { key: String },
+}
+
+#[derive(Args)]
+pub(crate) struct NewAgent {
+    /// Stable retry ID. Generated and printed before provisioning if omitted.
+    #[arg(long)]
+    operation: Option<String>,
+    #[arg(long, requires = "tix")]
+    parent: Option<String>,
+    /// Direct child ticket object or - for stdin
+    #[arg(long, requires = "parent")]
+    tix: Option<PathBuf>,
+    /// Create the child signer (default)
+    #[arg(long)]
+    newkey: bool,
+    /// Repeat for each action:path, for example claim:/task/jobs/
+    #[arg(long)]
+    grant: Vec<String>,
+    #[arg(long)]
+    nogrants: bool,
+    /// Write an explicitly selectable, public signer reference
+    #[arg(long)]
+    identity_out: Option<PathBuf>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pointer {
+    pub(crate) profile: String,
+    public_key: String,
+}
+
+pub(crate) fn read_pointer(path: &Path) -> std::result::Result<Pointer, CliError> {
+    let pointer: Pointer =
+        serde_json::from_slice(&read_input(path).map_err(input_error)?).map_err(input_error)?;
+    keystore::profile_name(&pointer.profile)?;
+    nostr_public_key(&pointer.public_key).map_err(input_error)?;
+    Ok(pointer)
+}
+
+pub(crate) fn verify_pointer(pointer: &Pointer) -> std::result::Result<(), CliError> {
+    let key = Credentials::from_env(Some(&pointer.profile))?
+        .public_key()
+        .map_err(input_error)?;
+    if key != pointer.public_key {
+        return Err(input_error(
+            "selected identity does not match the pinned public key",
+        ));
+    }
+    Ok(())
+}
+
+type Output<T> = std::result::Result<T, CliError>;
+
+struct Client<'a> {
+    origin: &'a str,
+    project: &'a str,
+    credentials: &'a Credentials,
+}
+
+impl Client<'_> {
+    fn query(&self, request: Request) -> Output<Value> {
+        let url = request
+            .url(self.origin, self.project)
+            .map_err(input_error)?;
+        let mut res = response(request, url, self.credentials)?;
+        let body = Zeroizing::new(res.body_mut().read_to_vec().map_err(unknown_outcome)?);
+        serde_json::from_slice(&body).map_err(unknown_outcome)
+    }
+
+    fn watch_queue(&self, queue: &str) -> Output<WatchSocket> {
+        let watch = Request::new(Method::GET, format!("/watch?queue={queue}"), None);
+        let url = watch.url(self.origin, self.project).map_err(input_error)?;
+        connect_watch(watch, url, self.credentials)
+    }
+
+    fn wait_for(
+        &self,
+        queue: &str,
+        wait: bool,
+        mut check: impl FnMut() -> Output<Option<Value>>,
+    ) -> Output<Value> {
+        let mut delay = 1;
+        loop {
+            if let Some(value) = check()? {
+                return Ok(value);
+            }
+            if !wait {
+                return Ok(Value::Null);
+            }
+            let mut socket = match self.watch_queue(queue) {
+                Ok(socket) => socket,
+                Err((3, _)) => {
+                    std::thread::sleep(Duration::from_secs(delay));
+                    delay = (delay * 2).min(8);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            // Catch changes between the first queue check and subscription.
+            if let Some(value) = check()? {
+                return Ok(value);
+            }
+            loop {
+                match socket.read() {
+                    Ok(Message::Text(_)) => {
+                        delay = 1;
+                        if let Some(value) = check()? {
+                            return Ok(value);
+                        }
+                    }
+                    Ok(Message::Ping(_)) => {
+                        if socket.flush().is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Message::Close(_)) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+            std::thread::sleep(Duration::from_secs(delay));
+            delay = (delay * 2).min(8);
+        }
+    }
+
+    fn decision(&self, id: &str, decision: &str) -> Output<Value> {
+        validate_id(id).map_err(input_error)?;
+        self.query(Request::new(
+            Method::POST,
+            format!("/proposals/{id}/{decision}"),
+            None,
+        ))
+    }
+
+    fn approvals(&self, command: Option<QueueCommand>, wait: bool) -> Output<()> {
+        if let Some(QueueCommand::Show { id }) = &command {
+            validate_id(id).map_err(input_error)?;
+            return print_json(&self.query(Request::new(
+                Method::GET,
+                format!("/proposals/{id}"),
+                None,
+            ))?);
+        }
+        let interactive = command.is_none() && io::stdin().is_terminal();
+        loop {
+            let value = self.wait_for("approvals", wait, || {
+                let v = self.query(Request::new(Method::GET, "/proposals", None))?;
+                let rows = v["proposals"]
+                    .as_array()
+                    .ok_or_else(|| failure("invalid approvals response"))?;
+                Ok((!wait || !rows.is_empty()).then_some(v))
+            })?;
+            if !interactive {
+                return print_json(&value);
+            }
+            let rows = value["proposals"]
+                .as_array()
+                .ok_or_else(|| failure("invalid approvals response"))?;
+            if rows.is_empty() {
+                eprintln!("No pending proposals.");
+                return Ok(());
+            }
+            for row in rows {
+                let id = field(row, "id")?;
+                let detail =
+                    self.query(Request::new(Method::GET, format!("/proposals/{id}"), None))?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&detail).map_err(failure)?
+                );
+                eprint!("[a]pprove  [r]eject  [s]kip  [q]uit > ");
+                io::stderr().flush().map_err(failure)?;
+                let mut choice = String::new();
+                if io::stdin().read_line(&mut choice).map_err(failure)? == 0 {
+                    return Ok(());
+                }
+                match choice.trim() {
+                    "a" => print_json(&self.decision(id, "approve")?)?,
+                    "r" => print_json(&self.decision(id, "reject")?)?,
+                    "q" => return Ok(()),
+                    _ => {}
+                }
+            }
+            if !wait {
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn field<'a>(v: &'a Value, name: &str) -> Output<&'a str> {
+    v[name]
+        .as_str()
+        .ok_or_else(|| input_error(format!("missing string field {name}")))
+}
+
+fn print_json(value: &Value) -> Output<()> {
+    writeln!(io::stdout().lock(), "{value}").map_err(failure)
+}
+
+pub(crate) fn dispatch(
+    command: Command,
+    origin: &str,
+    project: &str,
+    credentials: &Credentials,
+) -> Output<Option<Command>> {
+    let c = Client {
+        origin,
+        project,
+        credentials,
+    };
+    match command {
+        Command::Approvals { command, wait } => c.approvals(command, wait)?,
+        Command::Approve { id } => print_json(&c.decision(&id, "approve")?)?,
+        Command::Reject { id } => print_json(&c.decision(&id, "reject")?)?,
+        Command::ClaimNext {
+            wait,
+            lease_seconds,
+            turn_binding,
+        } => {
+            let mut claim = c.wait_for("tasks", wait, || {
+                let value = c.query(
+                    Request::lease("/tasks/claim-next", None, Some(lease_seconds))
+                        .map_err(input_error)?,
+                )?;
+                Ok((!value.is_null()).then_some(value))
+            })?;
+            if let Some(path) = turn_binding
+                && !claim.is_null()
+            {
+                let ticket = field(&claim["task"], "id")?;
+                let reference = field(&claim, "claim_id")?;
+                let token = field(&claim, "token")?;
+                keystore::save_lease(origin, project, reference, token)?;
+                write_reference(
+                    &path,
+                    &json!({"project":project,"ticket":ticket,"claim":reference}),
+                )?;
+                claim.as_object_mut().unwrap().remove("token");
+            }
+            print_json(&claim)?;
+        }
+        Command::TurnUpdate { .. } => {
+            let mut input: Value =
+                serde_json::from_slice(&read_json(Path::new("-")).map_err(input_error)?)
+                    .map_err(input_error)?;
+            if field(&input, "project")? != project {
+                return Err(input_error("hook binding belongs to another project"));
+            }
+            let id = field(&input, "ticket")?.to_owned();
+            validate_id(&id).map_err(input_error)?;
+            let token = keystore::load_lease(origin, project, field(&input, "claim")?)?;
+            let fields = input
+                .as_object_mut()
+                .ok_or_else(|| input_error("expected turn update object"))?;
+            fields.remove("project");
+            fields.remove("ticket");
+            fields.insert("token".into(), Value::String(token.to_string()));
+            print_json(&c.query(Request::post(format!("/tasks/{id}/turn"), input))?)?;
+        }
+        Command::Subagent(SubagentCommand::Revoke { key }) => {
+            nostr_public_key(&key).map_err(input_error)?;
+            print_json(&c.query(Request::new(
+                Method::POST,
+                format!("/tasks/provision/{key}/revoke"),
+                None,
+            ))?)?;
+        }
+        Command::Subagent(SubagentCommand::New(args)) => provision(&c, args)?,
+        other => return Ok(Some(other)),
+    }
+    Ok(None)
+}
+
+fn write_reference(path: &Path, value: &Value) -> Output<()> {
+    use std::fs::OpenOptions;
+    let parent = path
+        .parent()
+        .ok_or_else(|| input_error("invalid reference path"))?;
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|_| failure("random source unavailable"))?;
+    let tmp = parent.join(format!(".tix-{}.tmp", hex::encode(nonce)));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(failure)?;
+    let result = (|| {
+        writeln!(file, "{value}")?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result.map_err(failure)
+}
+
+fn provision(client: &Client, args: NewAgent) -> Output<()> {
+    use sha2::{Digest, Sha256};
+    let mut grants = Vec::new();
+    for grant in args.grant {
+        let (action, branch) = grant
+            .split_once(':')
+            .ok_or_else(|| input_error("expected --grant action:/tree/path/"))?;
+        validate_path(branch).map_err(input_error)?;
+        grants.push(json!({"action":action,"branch":branch}));
+    }
+    if args.tix.is_none() && grants.is_empty() {
+        return Err(input_error("supply a ticket or queue-worker grants"));
+    }
+    let task = args
+        .tix
+        .as_deref()
+        .map(read_json)
+        .transpose()
+        .map_err(input_error)?
+        .map(|b| serde_json::from_slice::<Value>(&b))
+        .transpose()
+        .map_err(input_error)?;
+    let operation = match args.operation {
+        Some(op) => {
+            validate_id(&op).map_err(input_error)?;
+            op
+        }
+        None => {
+            let mut nonce = [0u8; 16];
+            getrandom::fill(&mut nonce).map_err(|_| failure("random source unavailable"))?;
+            hex::encode(nonce)
+        }
+    };
+    eprintln!("Provisioning operation {operation}. Reuse --operation {operation} to retry.");
+    let scope = json!([
+        client.origin,
+        client.project,
+        client.credentials.public_key().map_err(input_error)?,
+        operation
+    ]);
+    let digest = hex::encode(Sha256::digest(scope.to_string().as_bytes()));
+    let profile = format!("agent-{}", &digest[..26]);
+    let public = setup::get_profile(&profile, None, None)?;
+    let mut body = json!({"idempotency_key":operation,"assignee":public,"grants":grants,"nogrants":args.nogrants});
+    if let Some(task) = task {
+        body["task"] = task;
+        body["parent_id"] = args.parent.into();
+    }
+    let result = client.query(Request::post("/tasks/provision", body))?;
+    let pointer = json!({"profile":profile,"public_key":public});
+    if let Some(path) = args.identity_out {
+        write_reference(&path, &pointer)?;
+    }
+    print_json(&json!({"identity":pointer,"operation":operation,"result":result}))
+}

@@ -995,3 +995,47 @@ fn authority_revoke_accepts_a_jwt_principal_as_the_target() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn agent_proposal_commands_use_authenticated_scoped_routes() {
+    let body = br#"{"kind":"follow_up","parent_id":"root","expected_version":1,"id":"child","title":"Test follow-up"}"#;
+    let response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+    let submitted = exchange(
+        &["suggest", "-"],
+        body,
+        "POST /projects/sample/proposals HTTP/1.1",
+        body,
+        response,
+    );
+    assert!(submitted.status.success());
+    for (args, route) in [
+        (
+            vec!["approve", "p1"],
+            "POST /projects/sample/proposals/p1/approve HTTP/1.1",
+        ),
+        (
+            vec!["reject", "p1"],
+            "POST /projects/sample/proposals/p1/reject HTTP/1.1",
+        ),
+        (
+            vec!["approvals", "show", "p1"],
+            "GET /projects/sample/proposals/p1 HTTP/1.1",
+        ),
+    ] {
+        let result = exchange(&args, b"", route, b"", response);
+        assert!(result.status.success());
+    }
+}
+
+#[test]
+fn one_shot_next_task_exits_cleanly_on_empty_queue() {
+    let result = exchange(
+        &["next-task"],
+        b"",
+        "POST /projects/sample/tasks/claim-next HTTP/1.1",
+        br#"{"lease_seconds":60}"#,
+        "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nnull",
+    );
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"null\n");
+}

@@ -4,6 +4,12 @@ Tixology is a Rust task and specification graph for agents. It stores each proje
 
 The [CLI reference](crates/cli/README.md) explains how to store named Nostr identities in the OS keystore and lists agent commands, and the [task loop](docs/task-loop.md) walks through a parent-to-child handoff. The [native server guide](crates/native/README.md) covers local startup. The [authority guide](docs/authority.md) covers deployment-wide cold roots, working epochs, branch delegation, and key revocation.
 
+## Why Tixology exists
+
+An agent starting in an empty worktree needs to know what it can work on, which rules apply, and why earlier decisions were made. Tixology gives it that context alongside its next ticket. As work progresses, agents record decisions, comments and completed tasks in the same project graph. Scoped delegation lets a lead assign work under separate identities and trace who proposed, approved and completed each change.
+
+A **predetermined workflow** starts with a task tree and known dependencies. A **dynamic worker pool** can start with one ticket: workers suggest follow-ups, reviewers approve them, and waiting workers claim newly eligible work. Both use the same ticket and authority model.
+
 ## Install and initialize the CLI
 
 Download the installer from `main`. It selects the release binary for your operating system and architecture and verifies that Epiphytic’s self-hosted release workflow signed it at the commit identified by the release tag. It installs `tix` and its `tixology` alias in `~/.local/bin`. The verification step requires an authenticated GitHub CLI with `gh attestation verify --source-digest` support.

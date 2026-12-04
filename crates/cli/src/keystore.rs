@@ -154,3 +154,49 @@ fn store(
     .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
     Ok(public)
 }
+
+// The colon prefix is outside the profile-name alphabet, so lease entries
+// cannot be selected as signing identities.
+fn lease_entry(origin: &str, project: &str, claim: &str) -> Result<String, CliError> {
+    use sha2::{Digest, Sha256};
+    crate::validate_id(claim).map_err(input_error)?;
+    Ok(format!(
+        "lease:{}",
+        hex::encode(Sha256::digest(
+            serde_json::json!([origin, project, claim])
+                .to_string()
+                .as_bytes()
+        ))
+    ))
+}
+
+pub(crate) fn save_lease(
+    origin: &str,
+    project: &str,
+    claim: &str,
+    token: &str,
+) -> Result<(), CliError> {
+    let entry = lease_entry(origin, project, claim)?;
+    let mut secret = Secret::default();
+    hex::decode_to_slice(token, secret.as_mut())
+        .map_err(|_| input_error("invalid server lease token"))?;
+    if let Err(error) = native::create(&entry, &secret) {
+        let existing = native::load(&entry).map_err(failure)?;
+        if existing.as_deref() != Some(&*secret) {
+            return Err(failure(error));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn load_lease(
+    origin: &str,
+    project: &str,
+    claim: &str,
+) -> Result<Zeroizing<String>, CliError> {
+    let entry = lease_entry(origin, project, claim)?;
+    let secret = native::load(&entry)
+        .map_err(failure)?
+        .ok_or_else(|| input_error("bound claim credential missing"))?;
+    Ok(Zeroizing::new(hex::encode(secret.as_ref())))
+}
