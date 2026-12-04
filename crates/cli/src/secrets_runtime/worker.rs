@@ -134,7 +134,7 @@ impl Worker<'_> {
             let old = current.frame.binding();
             let same_scope = same_issuance_scope(old, binding);
             if same_scope
-                && current.expires_at >= expiry
+                && current.expires_at.min(old.expires_at) >= expiry.min(binding.expires_at)
                 && authorize(self.target, old).is_ok_and(|deadline| {
                     deadline.min(current.expires_at) > now().unwrap_or(i64::MAX)
                 })
@@ -447,6 +447,12 @@ fn reap_abandoned(base: &Path) {
         if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
             continue;
         }
+        // SAFETY: positive pid and signal 0 query liveness without sending a signal.
+        if unsafe { libc::kill(pid, 0) } == 0
+            || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+        {
+            continue;
+        }
         let socket = dir.join("sock");
         match fs::symlink_metadata(&socket) {
             Ok(metadata) if metadata.file_type().is_socket() && metadata.uid() == uid => {
@@ -457,12 +463,7 @@ fn reap_abandoned(base: &Path) {
                     let _ = fs::remove_dir(dir);
                 }
             }
-            Err(error)
-                if error.kind() == io::ErrorKind::NotFound
-                // SAFETY: positive pid and signal 0 query liveness without sending a signal.
-                && unsafe { libc::kill(pid, 0) } < 0
-                    && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) =>
-            {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let _ = fs::remove_dir(dir);
             }
             _ => (),
@@ -835,7 +836,7 @@ mod tests {
             pending: HashMap::new(),
         };
         let time = now().unwrap();
-        let make = |request_id: &str, expires_at| {
+        let make = |request_id: &str, expires_at, binding_expiry| {
             let binding = SecretBinding {
                 deployment: target.deployment.clone(),
                 ticket: "t".into(),
@@ -845,7 +846,7 @@ mod tests {
                 manager: manager.key.clone(),
                 checkout_generation: "c".into(),
                 request_id: request_id.into(),
-                expires_at: time + 90,
+                expires_at: binding_expiry,
             };
             let plain = Envelope {
                 binding: binding.clone(),
@@ -864,13 +865,34 @@ mod tests {
             }
         };
         worker
-            .accept(make("later", time + 80), |_, _| Ok(time + 30))
+            .accept(make("later", time + 80, time + 90), |_, _| Ok(time + 30))
             .unwrap();
         worker
-            .accept(make("earlier", time + 50), |_, _| Ok(time + 70))
+            .accept(make("earlier", time + 50, time + 90), |_, _| Ok(time + 70))
             .unwrap();
         let winning = open(&target, &worker.cache["deploy"].frame).unwrap();
         assert!(matches!(&winning.bundle, Bundle::Value { value } if value == "later"));
+        worker
+            .accept(make("longer-request", time + 80, time + 100), |_, _| {
+                Ok(time + 100)
+            })
+            .unwrap();
+        let winning = open(&target, &worker.cache["deploy"].frame).unwrap();
+        assert!(matches!(&winning.bundle, Bundle::Value { value } if value == "later"));
+
+        worker.cache.clear();
+        worker
+            .accept(make("short-request", time + 80, time + 40), |_, _| {
+                Ok(time + 40)
+            })
+            .unwrap();
+        worker
+            .accept(make("long-request", time + 80, time + 60), |_, _| {
+                Ok(time + 60)
+            })
+            .unwrap();
+        let winning = open(&target, &worker.cache["deploy"].frame).unwrap();
+        assert!(matches!(&winning.bundle, Bundle::Value { value } if value == "long-request"));
     }
 
     #[test]
@@ -888,8 +910,16 @@ mod tests {
     #[test]
     fn removes_abandoned_sockets_without_touching_a_live_session() {
         let base = socket_directory().unwrap();
-        let abandoned = base.0.join("tix-s-987654-12345678901234567890123456789012");
-        let live = base.0.join("tix-s-987655-12345678901234567890123456789012");
+        let mut finished = Command::new("/usr/bin/true").spawn().unwrap();
+        let finished_pid = finished.id();
+        assert!(finished.wait().unwrap().success());
+        let abandoned = base.0.join(format!(
+            "tix-s-{finished_pid}-12345678901234567890123456789012"
+        ));
+        let live = base.0.join(format!(
+            "tix-s-{}-12345678901234567890123456789012",
+            std::process::id()
+        ));
         for dir in [&abandoned, &live] {
             fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
         }

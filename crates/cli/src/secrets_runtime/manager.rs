@@ -487,13 +487,13 @@ fn prune(
     issued: &mut HashMap<String, Issued>,
     time: i64,
 ) {
-    let mut retired = Vec::new();
+    let mut retired = BTreeSet::new();
     for (id, current) in issued.iter() {
         let binding = current.frame.binding();
         let expired = current.expires_at <= time;
         let Some(handle) = current.revoke_handle.as_ref() else {
             if expired {
-                retired.push(id.clone());
+                retired.insert(id.clone());
             }
             continue;
         };
@@ -515,22 +515,45 @@ fn prune(
                     }),
             }
         };
-        if !retire {
-            continue;
+        if retire {
+            retired.insert(id.clone());
         }
-        let shared_live = issued.iter().any(|(other_id, other)| {
-            id != other_id
-                && other.expires_at > time
-                && other.revoke_handle.as_ref() == Some(handle)
-        });
-        if !shared_live && let Some(recipe) = recipes.get(&binding.reference) {
-            recipe.revoke(Some(handle), &current.operation);
+    }
+    for current in revocations(issued, &retired, time) {
+        if let Some(recipe) = recipes.get(&current.frame.binding().reference) {
+            recipe.revoke(
+                current.revoke_handle.as_ref().map(|handle| handle.as_str()),
+                &current.operation,
+            );
         }
-        retired.push(id.clone());
     }
     for id in retired {
         issued.remove(&id);
     }
+}
+
+fn revocations<'a>(
+    issued: &'a HashMap<String, Issued>,
+    retired: &BTreeSet<String>,
+    time: i64,
+) -> Vec<&'a Issued> {
+    let active_handles: BTreeSet<_> = issued
+        .iter()
+        .filter(|(id, current)| !retired.contains(*id) && current.expires_at > time)
+        .filter_map(|(_, current)| current.revoke_handle.as_ref().map(|handle| handle.as_str()))
+        .collect();
+    let mut queued = BTreeSet::new();
+    retired
+        .iter()
+        .filter_map(|id| issued.get(id))
+        .filter(|current| {
+            current.revoke_handle.as_ref().is_some_and(|handle| {
+                let binding = current.frame.binding();
+                !active_handles.contains(handle.as_str())
+                    && queued.insert((binding.reference.as_str(), handle.as_str()))
+            })
+        })
+        .collect()
 }
 
 pub(super) fn serve(target: &Target<'_>, path: &Path) -> Output<()> {
@@ -565,6 +588,41 @@ pub(super) fn serve(target: &Target<'_>, path: &Path) -> Output<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retiring_all_issuances_revokes_their_shared_provider_handle_once() {
+        let credentials = Credentials::Nostr(Zeroizing::new("01".repeat(32)));
+        let target = Target::new("http://127.0.0.1:1", "p", &credentials).unwrap();
+        let time = now().unwrap();
+        let mut issued = HashMap::new();
+        for request_id in ["a", "b"] {
+            let binding = SecretBinding {
+                deployment: target.deployment.clone(),
+                ticket: "t".into(),
+                worker: target.key.clone(),
+                lease_generation: "g".into(),
+                reference: "deploy".into(),
+                manager: target.key.clone(),
+                checkout_generation: "c".into(),
+                request_id: request_id.into(),
+                expires_at: time + 60,
+            };
+            let event = target.sign(&binding, "").unwrap();
+            issued.insert(
+                request_id.into(),
+                Issued {
+                    frame: SecretFrame::Request { binding, event },
+                    expires_at: time + 60,
+                    revoke_handle: Some(Zeroizing::new("same".into())),
+                    operation: request_id.into(),
+                },
+            );
+        }
+        let one = BTreeSet::from(["a".into()]);
+        assert!(revocations(&issued, &one, time).is_empty());
+        let both = BTreeSet::from(["a".into(), "b".into()]);
+        assert_eq!(revocations(&issued, &both, time).len(), 1);
+    }
 
     #[test]
     fn discard_revokes_a_distinct_handle_only() {
