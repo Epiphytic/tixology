@@ -204,3 +204,71 @@ fn cache_coalesces_refreshes_and_does_not_extend_stale_keys_on_failure() {
     assert!(cache.lookup(NOW + 299, Some("first"), matches).is_some());
     assert!(cache.lookup(NOW + 300, Some("first"), matches).is_none());
 }
+
+#[test]
+fn legacy_profile_and_federated_workloads_cannot_share_audience_or_keys() {
+    use tixology_identity::JwtConfig;
+
+    let config = FederatedConfig::from_json(&configuration().to_string()).unwrap();
+    let legacy = |audience, key| {
+        JwtConfig::from_json(
+            &json!({"issuer":"https://legacy.example", "audience":audience,
+                    "jwks":{"keys":[jwk(key, "sig")]}})
+            .to_string(),
+        )
+        .unwrap()
+    };
+    assert!(config.validate_legacy(&legacy("legacy", 4)).is_ok());
+    assert!(config.validate_legacy(&legacy("svid", 4)).is_err());
+    assert!(config.validate_legacy(&legacy("legacy", 1)).is_err());
+
+    let profile = config.profile("teams").unwrap();
+    let snapshot = profile
+        .trust_keys(&json!({"keys":[jwk(4, "sig")]}).to_string())
+        .unwrap();
+    assert!(snapshot.overlaps_legacy(&legacy("legacy", 4)));
+    assert!(!snapshot.overlaps_legacy(&legacy("legacy", 5)));
+}
+
+#[test]
+fn abandoned_refresh_releases_its_slot_at_the_retry_deadline() {
+    let mut cache = TrustCache::<String>::default();
+    assert!(cache.begin_refresh(NOW));
+    assert!(!cache.begin_refresh(NOW + 9));
+    assert!(cache.begin_refresh(NOW + 10));
+}
+
+#[test]
+fn rejects_reserved_group_claims_and_bundle_entries_without_key_id() {
+    let mut config = configuration();
+    config["profiles"]["teams"]["group_claims"] = json!(["aud"]);
+    assert!(FederatedConfig::from_json(&config.to_string()).is_err());
+    config["profiles"]["teams"]["group_claims"] = json!(["groups"]);
+    config["profiles"]["workload"]["jwks"]["keys"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("kid");
+    assert!(FederatedConfig::from_json(&config.to_string()).is_err());
+}
+
+#[test]
+fn detects_signing_key_sharing_between_discovered_sources() {
+    let mut config = configuration();
+    let spiffe = config["profiles"]["workload"].as_object_mut().unwrap();
+    spiffe.remove("jwks");
+    spiffe.insert("bundle_url".into(), json!("https://spire.example/bundle"));
+    let config = FederatedConfig::from_json(&config.to_string()).unwrap();
+    let oidc = config
+        .profile("teams")
+        .unwrap()
+        .trust_keys(&json!({"keys":[jwk(1, "sig")]}).to_string())
+        .unwrap();
+    let mut same_key = jwk(1, "jwt-svid");
+    same_key["kid"] = json!("workload-key");
+    let spiffe = config
+        .profile("workload")
+        .unwrap()
+        .trust_keys(&json!({"keys":[same_key]}).to_string())
+        .unwrap();
+    assert!(oidc.overlaps(&spiffe));
+}

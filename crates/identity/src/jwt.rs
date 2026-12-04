@@ -16,8 +16,8 @@ const MAX_KEYS: usize = 16;
 #[derive(Clone)]
 pub struct JwtConfig {
     issuer: String,
-    audience: String,
-    keys: BTreeMap<String, VerifyingKey>,
+    pub(crate) audience: String,
+    pub(crate) keys: BTreeMap<String, VerifyingKey>,
     max_token_lifetime_seconds: i64,
 }
 
@@ -547,7 +547,12 @@ pub fn sign_token_endpoint_dpop(
     jti: &str,
     nonce: Option<&str>,
 ) -> Result<String, Error> {
-    if htu.len() > MAX_HEADER_BYTES || htu.contains('#') {
+    if htu.len() > MAX_HEADER_BYTES
+        || htu.contains('#')
+        || htu
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control() || byte == b'\\')
+    {
         return Err(Error::Dpop);
     }
     let url = url::Url::parse(htu).map_err(|_| Error::Dpop)?;

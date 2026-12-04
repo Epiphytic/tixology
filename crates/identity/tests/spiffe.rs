@@ -34,3 +34,10 @@ fn spiffe_principal_rejects_malformed_or_noncanonical_spiffe_ids() {
         assert!(spiffe_principal(id, "alpha").is_err(), "{id}");
     }
 }
+
+#[test]
+fn a_trust_domain_locator_has_no_workload_principal() {
+    let locator = "spiffe://example.org";
+    assert_eq!(spiffe_trust_domain(locator).unwrap(), "example.org");
+    assert!(spiffe_principal(locator, "alpha").is_err());
+}

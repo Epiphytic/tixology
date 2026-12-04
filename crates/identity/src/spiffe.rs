@@ -39,7 +39,10 @@ pub fn spiffe_trust_domain(id: &str) -> Result<&str, Error> {
 
 /// Derive a project-local principal shared by the JWT and X.509 SVID formats.
 pub fn spiffe_principal(id: &str, project: &str) -> Result<String, Error> {
-    spiffe_trust_domain(id)?;
+    let domain = spiffe_trust_domain(id)?;
+    if id.len() == "spiffe://".len() + domain.len() {
+        return Err(Error::SpiffeId);
+    }
     Ok(framed_hash(
         "spiffe",
         b"tixology/spiffe-principal/v1",

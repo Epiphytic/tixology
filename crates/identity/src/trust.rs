@@ -6,8 +6,8 @@ use serde_json::Value;
 use url::Url;
 
 use crate::{
-    CLOCK_WINDOW, CredentialMechanism, Error, FederatedEvidence, MAX_HEADER_BYTES, Verified,
-    framed_hash,
+    CLOCK_WINDOW, CredentialMechanism, Error, FederatedEvidence, JwtConfig, MAX_HEADER_BYTES,
+    Verified, framed_hash,
     jwt::{self, Audience, Compact, decode, default_token_lifetime, valid_identifier},
     spiffe::{spiffe_principal, spiffe_trust_domain, valid_trust_domain},
 };
@@ -18,6 +18,19 @@ pub const TRUST_CACHE_MAX_AGE_SECONDS: i64 = 300;
 pub const TRUST_REFRESH_INTERVAL_SECONDS: i64 = 10;
 const MAX_PROFILES: usize = 16;
 const MAX_KEYS: usize = 16;
+const RESERVED_GROUP_CLAIMS: &[&str] = &[
+    "iss",
+    "sub",
+    "aud",
+    "iat",
+    "nbf",
+    "exp",
+    "jti",
+    "client_id",
+    "cnf",
+    "azp",
+    "scope",
+];
 
 #[derive(Clone)]
 pub struct FederatedConfig {
@@ -69,9 +82,17 @@ impl TrustKeys {
     }
 
     pub fn overlaps(&self, other: &Self) -> bool {
+        self.overlaps_keys(&other.keys)
+    }
+
+    pub fn overlaps_legacy(&self, legacy: &JwtConfig) -> bool {
+        self.overlaps_keys(&legacy.keys)
+    }
+
+    fn overlaps_keys(&self, other: &BTreeMap<String, VerifyingKey>) -> bool {
         self.keys
             .values()
-            .any(|key| other.keys.values().any(|other| other == key))
+            .any(|key| other.values().any(|other| other == key))
     }
 }
 
@@ -140,6 +161,21 @@ impl FederatedConfig {
         self.profiles.get(name)
     }
 
+    /// Keep the original JWT verifier separate from configured SVID profiles.
+    pub fn validate_legacy(&self, legacy: &JwtConfig) -> Result<(), Error> {
+        if self.profiles.values().any(|profile| {
+            matches!(profile.kind, ProfileKind::JwtSvid { .. })
+                && (profile.audience == legacy.audience
+                    || profile
+                        .pinned
+                        .as_ref()
+                        .is_some_and(|keys| keys.overlaps_legacy(legacy)))
+        }) {
+            return Err(Error::TrustConfig);
+        }
+        Ok(())
+    }
+
     /// Check a fetched snapshot against the other profiles' pinned key material.
     pub fn permits_snapshot(&self, selected: &str, snapshot: &TrustKeys) -> bool {
         self.profiles.iter().all(|(name, profile)| {
@@ -168,7 +204,10 @@ impl TrustProfile {
                 if issuer_url.query().is_some()
                     || group_claims.len() > 16
                     || group_claims.iter().collect::<BTreeSet<_>>().len() != group_claims.len()
-                    || group_claims.iter().any(|name| !valid_identifier(name, 512))
+                    || group_claims.iter().any(|name| {
+                        !valid_identifier(name, 512)
+                            || RESERVED_GROUP_CLAIMS.contains(&name.as_str())
+                    })
                 {
                     return Err(Error::TrustConfig);
                 }
@@ -307,10 +346,7 @@ impl TrustProfile {
                 continue;
             }
             let kid = key.kid.unwrap_or_default();
-            if (!kid.is_empty() && !valid_identifier(&kid, 128))
-                || (kid.is_empty() && matches!(self.kind, ProfileKind::Oidc { .. }))
-                || key.d.is_some()
-            {
+            if !valid_identifier(&kid, 128) || key.d.is_some() {
                 return Err(Error::TrustConfig);
             }
             let key = jwt::public_key(
@@ -564,7 +600,6 @@ pub fn same_https_origin(candidate: &str, approved: &str) -> bool {
 pub struct TrustCache<T> {
     entry: Option<(i64, T)>,
     last_attempt: Option<i64>,
-    refreshing: bool,
 }
 
 impl<T> Default for TrustCache<T> {
@@ -572,7 +607,6 @@ impl<T> Default for TrustCache<T> {
         Self {
             entry: None,
             last_attempt: None,
-            refreshing: false,
         }
     }
 }
@@ -594,25 +628,23 @@ impl<T> TrustCache<T> {
         Some(entry)
     }
 
+    /// Claim a bounded refresh slot. A dropped fetch releases the slot when
+    /// the retry interval elapses, even if its caller cannot report failure.
     pub fn begin_refresh(&mut self, now: i64) -> bool {
-        if self.refreshing
-            || self
-                .last_attempt
-                .is_some_and(|last| now < last.saturating_add(TRUST_REFRESH_INTERVAL_SECONDS))
+        if self
+            .last_attempt
+            .is_some_and(|last| now < last.saturating_add(TRUST_REFRESH_INTERVAL_SECONDS))
         {
             return false;
         }
         self.last_attempt = Some(now);
-        self.refreshing = true;
         true
     }
 
     pub fn replace(&mut self, fetched_at: i64, value: T) {
         self.entry = Some((fetched_at, value));
-        self.refreshing = false;
     }
 
-    pub fn finish_failed(&mut self) {
-        self.refreshing = false;
-    }
+    /// A failed fetch preserves the last good snapshot and retry interval.
+    pub fn finish_failed(&mut self) {}
 }

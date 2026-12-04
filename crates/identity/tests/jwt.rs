@@ -90,6 +90,7 @@ fn reuses_a_pinned_bearer_token_for_reads_with_a_project_local_identity() {
     assert_eq!(first.principal.len(), 68);
     assert_eq!(first.mechanism, CredentialMechanism::JwtBearer);
     assert_eq!(first.credential_expires_at, Some(NOW + 20));
+    assert_eq!(first.jwt_expires_at, Some(NOW + 20));
     assert_eq!(first.valid_until, NOW + 19);
 
     let header = format!("Bearer {token}");
@@ -245,6 +246,7 @@ fn dpop_binds_token_key_method_exact_target_and_body() {
     assert_eq!(result.valid_until, NOW + 19);
     assert_eq!(result.mechanism, CredentialMechanism::JwtDpop);
     assert_eq!(result.credential_expires_at, Some(NOW + 20));
+    assert_eq!(result.jwt_expires_at, Some(NOW + 20));
     assert!(result.event_id.starts_with("jwt:"));
     assert_eq!(
         verify(&header, Some(&proof), TARGET, "POST", BODY, NOW, false)
@@ -374,6 +376,28 @@ fn signs_token_endpoint_proof_and_resource_proof_with_separate_nonce_claims() {
             false
         )
         .is_ok()
+    );
+    let proof_header = decode(proof.split('.').next().unwrap());
+    let mut malformed_payload = payload;
+    malformed_payload["nonce"] = json!("invalid nonce");
+    let malformed_proof = compact(&proof_header, &malformed_payload, 3);
+    assert!(
+        verify_http(
+            &format!("DPoP {access}"),
+            Some(&malformed_proof),
+            Some(&config()),
+            "demo",
+            TARGET,
+            "PUT",
+            BODY,
+            NOW,
+            false
+        )
+        .is_err()
+    );
+    assert!(
+        sign_token_endpoint_dpop(&secret, "https://issuer.example/to\tken", NOW, jti, None)
+            .is_err()
     );
     for invalid in ["", "space separated", "back\\slash", "\"quote"] {
         assert!(sign_token_endpoint_dpop(&secret, endpoint, NOW, jti, Some(invalid)).is_err());
