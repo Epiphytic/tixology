@@ -69,8 +69,11 @@ fn is_loopback(url: &Url) -> bool {
 }
 
 fn check_principal(key: &str) -> Result<()> {
-    const INVALID_KEY: &str = "expected a valid Nostr public key or a jwt: principal";
-    if let Some(digest) = key.strip_prefix("jwt:") {
+    const INVALID_KEY: &str = "expected a valid Nostr public key or a jwt: or spiffe: principal";
+    if let Some(digest) = key
+        .strip_prefix("jwt:")
+        .or_else(|| key.strip_prefix("spiffe:"))
+    {
         if digest.len() == 64
             && digest
                 .bytes()
@@ -143,6 +146,8 @@ enum Command {
         subject: String,
         project: String,
     },
+    /// Derive a project principal from a canonical SPIFFE workload ID
+    SpiffePrincipal { spiffe_id: String, project: String },
     /// Initialize a project and issue its root grants
     Bootstrap {
         /// Root-grant recipient, defaulting to the signing public key
@@ -331,7 +336,7 @@ fn canonical_origin(origin: &str) -> Result<(&str, Url)> {
 }
 
 fn nostr_public_key(key: &str) -> Result<()> {
-    if key.starts_with("jwt:") {
+    if key.contains(':') {
         return Err("expected a valid Nostr public key".into());
     }
     check_principal(key)
@@ -411,6 +416,7 @@ impl Command {
             | Self::TurnUpdate { .. }
             | Self::Pubkey
             | Self::Key(_)
+            | Self::SpiffePrincipal { .. }
             | Self::JwtPrincipal { .. }
             | Self::Init(_)
             | Self::Setup(_)
@@ -831,6 +837,12 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
     }
     if let Command::Init(args) = &options.command {
         return init::run(args, &options);
+    }
+    if let Command::SpiffePrincipal { spiffe_id, project } = &options.command {
+        validate_id(project).map_err(input_error)?;
+        let principal =
+            tixology_identity::spiffe_principal(spiffe_id, project).map_err(input_error)?;
+        return writeln!(io::stdout().lock(), "{principal}").map_err(failure);
     }
     if let Command::JwtPrincipal {
         issuer,

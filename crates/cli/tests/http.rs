@@ -1096,3 +1096,27 @@ fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
 }
+
+#[test]
+fn spiffe_principal_is_local_project_scoped_and_validated() {
+    let derive = |id, project| {
+        cli()
+            .env_remove("TIXOLOGY_SECRET_KEY")
+            .args(["spiffe-principal", id, project])
+            .output()
+            .unwrap()
+    };
+    let alpha = derive("spiffe://example.org/worker/17", "alpha");
+    assert!(alpha.status.success(), "{alpha:?}");
+    let text = std::str::from_utf8(&alpha.stdout).unwrap().trim();
+    assert!(text.starts_with("spiffe:") && text.len() == 71);
+    assert_ne!(
+        alpha.stdout,
+        derive("spiffe://example.org/worker/17", "beta").stdout
+    );
+    assert!(
+        !derive("spiffe://example.org/../17", "alpha")
+            .status
+            .success()
+    );
+}
