@@ -53,6 +53,7 @@ tx:authority a tx:Capability ;
   rdfs:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. Project-local grants govern Nostr and JWT principals. Secret designation and checkout use independent scoped Nostr authority. Deployments can configure a cold root to authorize working epochs and project grant projections across the site or retain project-only operator authority. Signed imports enforce current path mutation grants and reference visibility, including for policy skips." ;
   tx:implementedBy <crates/domain/src/deployment.rs>, <crates/identity/src/lib.rs>, <crates/domain/src/lib.rs>,
     <crates/domain/src/authority.rs>, <crates/native/src/main.rs>, <crates/worker/src/lib.rs> ;
+  rdfs:seeAlso <docs/superpowers/plans/2026-12-04-federated-auth.md> ;
   tx:verifiedBy <qa/tests/deployment.rs>, <qa/tests/http.rs>, <qa/tests/jwt.rs>, <crates/native/tests/http.rs> .
 
 tx:nostr a tx:Capability ;
