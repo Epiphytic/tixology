@@ -221,6 +221,8 @@ struct ProofClaims<'a> {
     ath: String,
     target: std::borrow::Cow<'a, str>,
     body_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nonce: Option<std::borrow::Cow<'a, str>>,
 }
 
 /// Map one exact issuer and subject to a project-local principal.
@@ -439,6 +441,7 @@ impl ProofRequest<'_> {
             ath: BASE64URL.encode(Sha256::digest(self.token)),
             target: self.url.into(),
             body_sha256: hex::encode(Sha256::digest(self.body)),
+            nonce: None,
         }
     }
 
@@ -470,11 +473,23 @@ impl ProofRequest<'_> {
             || claims.ath != expected.ath
             || claims.target != expected.target
             || claims.body_sha256 != expected.body_sha256
+            || claims
+                .nonce
+                .as_deref()
+                .is_some_and(|nonce| !valid_dpop_nonce(nonce))
         {
             return Err(Error::Dpop);
         }
         Ok((claims.jti.into_owned(), deadline))
     }
+}
+
+fn valid_dpop_nonce(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 1024
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
 }
 
 /// Sign a compact ES256 DPoP proof for one exact request, including its query
@@ -489,15 +504,94 @@ pub fn sign_dpop(
     now: i64,
     jti: &str,
 ) -> Result<String, Error> {
-    use p256::ecdsa::{SigningKey, signature::Signer};
-    use zeroize::Zeroizing;
+    sign_dpop_with_nonce(secret_hex, token, method, url, body, now, jti, None)
+}
 
+/// Sign a resource proof including an optional nonce supplied by that resource.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub fn sign_dpop_with_nonce(
+    secret_hex: &str,
+    token: &str,
+    method: &str,
+    url: &str,
+    body: &[u8],
+    now: i64,
+    jti: &str,
+    nonce: Option<&str>,
+) -> Result<String, Error> {
     if Compact::parse(token).is_none()
-        || !valid_nonce(jti)
         || url.len() > MAX_HEADER_BYTES
         || url.contains('#')
         || !valid_identifier(method, 64)
+    {
+        return Err(Error::Dpop);
+    }
+    let request = ProofRequest {
+        url,
+        method,
+        body,
+        token,
+    };
+    let mut claims = request.claims(now, jti);
+    claims.nonce = nonce.map(Into::into);
+    sign_proof(secret_hex, now, jti, nonce, &claims)
+}
+
+/// Sign a DPoP proof for an authorization server's token endpoint.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign_token_endpoint_dpop(
+    secret_hex: &str,
+    htu: &str,
+    now: i64,
+    jti: &str,
+    nonce: Option<&str>,
+) -> Result<String, Error> {
+    if htu.len() > MAX_HEADER_BYTES || htu.contains('#') {
+        return Err(Error::Dpop);
+    }
+    let url = url::Url::parse(htu).map_err(|_| Error::Dpop)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(Error::Dpop);
+    }
+    #[derive(serde::Serialize)]
+    struct TokenProofClaims<'a> {
+        htm: &'a str,
+        htu: &'a str,
+        iat: i64,
+        jti: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        nonce: Option<&'a str>,
+    }
+    let htu = htu.split_once('?').map_or(htu, |(url, _)| url);
+    let claims = TokenProofClaims {
+        htm: "POST",
+        htu,
+        iat: now,
+        jti,
+        nonce,
+    };
+    sign_proof(secret_hex, now, jti, nonce, &claims)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sign_proof(
+    secret_hex: &str,
+    now: i64,
+    jti: &str,
+    nonce: Option<&str>,
+    claims: &impl serde::Serialize,
+) -> Result<String, Error> {
+    use p256::ecdsa::{SigningKey, signature::Signer};
+    use zeroize::Zeroizing;
+
+    if !valid_nonce(jti)
         || crate::event_expiry(now).is_err()
+        || nonce.is_some_and(|value| !valid_dpop_nonce(value))
     {
         return Err(Error::Dpop);
     }
@@ -505,28 +599,20 @@ pub fn sign_dpop(
     hex::decode_to_slice(secret_hex, secret.as_mut()).map_err(|_| Error::DpopSecretKey)?;
     let key = SigningKey::from_slice(secret.as_ref()).map_err(|_| Error::DpopSecretKey)?;
     let point = key.verifying_key().to_encoded_point(false);
-    let jwk = PublicJwk {
-        crv: "P-256".into(),
-        kty: "EC".into(),
-        x: BASE64URL.encode(point.x().ok_or(Error::DpopSecretKey)?),
-        y: BASE64URL.encode(point.y().ok_or(Error::DpopSecretKey)?),
-    };
     let header = ProofHeader {
         typ: "dpop+jwt".into(),
         alg: "ES256".into(),
-        jwk,
+        jwk: PublicJwk {
+            crv: "P-256".into(),
+            kty: "EC".into(),
+            x: BASE64URL.encode(point.x().ok_or(Error::DpopSecretKey)?),
+            y: BASE64URL.encode(point.y().ok_or(Error::DpopSecretKey)?),
+        },
     };
-    let request = ProofRequest {
-        url,
-        method,
-        body,
-        token,
-    };
-    let claims = request.claims(now, jti);
     let message = format!(
         "{}.{}",
         BASE64URL.encode(serde_json::to_vec(&header).map_err(|_| Error::Dpop)?),
-        BASE64URL.encode(serde_json::to_vec(&claims).map_err(|_| Error::Dpop)?),
+        BASE64URL.encode(serde_json::to_vec(claims).map_err(|_| Error::Dpop)?),
     );
     let signature: Signature = key.sign(message.as_bytes());
     let proof = format!("{message}.{}", BASE64URL.encode(signature.to_bytes()));

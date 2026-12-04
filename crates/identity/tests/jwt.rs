@@ -310,3 +310,72 @@ fn dpop_binds_token_key_method_exact_target_and_body() {
         .is_err()
     );
 }
+
+#[test]
+fn signs_token_endpoint_proof_and_resource_proof_with_separate_nonce_claims() {
+    use p256::ecdsa::signature::Verifier;
+    use tixology_identity::{sign_dpop_with_nonce, sign_token_endpoint_dpop};
+
+    let secret = format!("{:064x}", 3);
+    let jti = "nonce-retry";
+    let endpoint = "https://issuer.example/token?tenant=work";
+    let binding = thumbprint(3);
+    let proof =
+        sign_token_endpoint_dpop(&secret, endpoint, NOW, jti, Some("issuer.nonce")).unwrap();
+    let (signed, raw_signature) = proof.rsplit_once('.').unwrap();
+    let (header, payload) = signed.split_once('.').unwrap();
+    let decode =
+        |input: &str| -> Value { serde_json::from_slice(&B64.decode(input).unwrap()).unwrap() };
+    let header = decode(header);
+    assert_eq!(header["typ"], "dpop+jwt");
+    assert_eq!(header["alg"], "ES256");
+    assert_eq!(header["jwk"], jwk(3));
+    key(3)
+        .verifying_key()
+        .verify(
+            signed.as_bytes(),
+            &Signature::from_slice(&B64.decode(raw_signature).unwrap()).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        decode(payload),
+        json!({"htm":"POST","htu":"https://issuer.example/token","iat":NOW,
+        "jti":jti,"nonce":"issuer.nonce"})
+    );
+
+    let mut access_claims = claims();
+    access_claims["cnf"] = json!({"jkt":binding});
+    let access = compact(&access_header(), &access_claims, 2);
+    let proof = sign_dpop_with_nonce(
+        &secret,
+        &access,
+        "PUT",
+        TARGET,
+        BODY,
+        NOW,
+        jti,
+        Some("resource.nonce"),
+    )
+    .unwrap();
+    let payload = decode(proof.split('.').nth(1).unwrap());
+    assert_eq!(payload["nonce"], "resource.nonce");
+    assert_eq!(payload["target"], TARGET);
+    assert_eq!(payload["ath"], B64.encode(Sha256::digest(&access)));
+    assert!(
+        verify_http(
+            &format!("DPoP {access}"),
+            Some(&proof),
+            Some(&config()),
+            "demo",
+            TARGET,
+            "PUT",
+            BODY,
+            NOW,
+            false
+        )
+        .is_ok()
+    );
+    for invalid in ["", "space separated", "back\\slash", "\"quote"] {
+        assert!(sign_token_endpoint_dpop(&secret, endpoint, NOW, jti, Some(invalid)).is_err());
+    }
+}

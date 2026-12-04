@@ -12,9 +12,9 @@ use std::fmt;
 mod jwt;
 mod spiffe;
 mod trust;
-#[cfg(not(target_arch = "wasm32"))]
-pub use jwt::sign_dpop;
 pub use jwt::{JwtConfig, jwt_principal, verify_http};
+#[cfg(not(target_arch = "wasm32"))]
+pub use jwt::{sign_dpop, sign_dpop_with_nonce, sign_token_endpoint_dpop};
 pub use spiffe::{spiffe_principal, spiffe_trust_domain};
 pub use trust::{
     FederatedConfig, MAX_TRUST_DOCUMENT_BYTES, TRUST_CACHE_MAX_AGE_SECONDS,
