@@ -860,19 +860,19 @@ r:label "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants";
 
 :enforceFederatedCredentialBoundaries a :Decision;
 r:label "Separate credential proof, project identity and grant authority";
-r:comment "Keep existing DPoP semantics. Select trust profiles explicitly and reject shared keys across active sources. Use native mTLS for SPIFFE writes and retain replay IDs across certificate rotation. Workers permit JWT-SVID reads pending edge mTLS qualification. Preserve credential deadlines through socket upgrades";
+r:comment "Keep existing DPoP semantics. Select trust profiles explicitly, reject overlapping keys and coalesce Workerd fetches across isolates. Use native mTLS for SPIFFE writes and retain replay IDs across certificate rotation. Workers permit JWT-SVID reads pending edge mTLS qualification. Preserve credential deadlines through socket upgrades";
 :recordedIn :federatedAuthentication;
 :affects :authority, :federatedTrust, :spiffe, :jwt, :watchRecovery;
-:evidence main:crates\/identity\/src\/trust.rs, main:crates\/native\/src\/x509.rs, main:crates\/native\/tests\/http.rs;
+:evidence main:crates\/identity\/src\/trust.rs, main:crates\/native\/src\/x509.rs, main:crates\/worker\/tests\/federation.cjs;
 r:seeAlso :proposeFederatedPrincipalMapping, :proposeFederatedWriteProof.
 
 :implementPoolReadsAndDisable a :Decision;
 r:label "Keep pool reads and individual claim authority independent";
-r:comment "Resolve verified membership through indexed bindings. Reauthorize delivery, preserve independent grants and require root authority for administration. Audit credential mechanism and authorizing grant. Update last use for repeated reads.";
+r:comment "Resolve verified membership through indexed bindings. Reauthorize delivery, preserve individual grants across pool members and require root authority for administration. Audit credential mechanism and authorizing grant. Update last use for repeated reads.";
 :recordedIn :federatedAuthentication;
 :affects :federatedPools, :delegation, :queue, :watchRecovery;
 :evidence c:db3dd0b6f091843bf57a1265af4f78c63dd8231b, ms:0013_federated_pools.sql,
-main:crates\/domain\/tests\/authority.rs, test:jwt.rs;
+main:crates\/domain\/tests\/authority.rs, main:crates\/native\/tests\/http.rs, test:jwt.rs;
 r:seeAlso :proposePoolReadGrants.
 
 :useBoundCliFederatedProfiles a :Decision;
