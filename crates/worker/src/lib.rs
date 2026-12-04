@@ -36,7 +36,7 @@ struct AuthenticatedRequest {
     valid_until: i64,
     #[serde(default)]
     mechanism: CredentialMechanism,
-    #[serde(default, alias = "jwt_expires_at")]
+    #[serde(default, rename = "jwt_expires_at", alias = "credential_expires_at")]
     credential_expires_at: Option<i64>,
     operator: String,
     upgrade: bool,
@@ -314,7 +314,7 @@ struct Subscription {
     filter: WatchFilter,
     #[serde(default)]
     mechanism: Option<CredentialMechanism>,
-    #[serde(default, alias = "jwt_expires_at")]
+    #[serde(default, rename = "jwt_expires_at", alias = "credential_expires_at")]
     credential_expires_at: Option<i64>,
 }
 
@@ -979,7 +979,7 @@ mod federation_tests {
         });
         let watch: Subscription = serde_json::from_value(old).unwrap();
         let saved = serde_json::to_value(watch).unwrap();
-        assert_eq!(saved["credential_expires_at"], 123);
+        assert_eq!(saved["jwt_expires_at"], 123);
         assert_eq!(saved["mechanism"], serde_json::Value::Null);
 
         let current = serde_json::json!({
