@@ -1,3 +1,5 @@
+use std::{cell::RefCell, collections::BTreeSet};
+
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -397,6 +399,7 @@ struct Operation<'a> {
     now_micros: i64,
     evidence: Option<&'a PoolEvidence>,
     mechanism: Option<&'static str>,
+    audited_mutations: RefCell<BTreeSet<(&'static str, String, String)>>,
 }
 
 impl<'a> Operation<'a> {
@@ -408,6 +411,7 @@ impl<'a> Operation<'a> {
             now_micros,
             evidence: None,
             mechanism: None,
+            audited_mutations: RefCell::default(),
         }
     }
 

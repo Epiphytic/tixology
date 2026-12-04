@@ -2986,3 +2986,104 @@ fn successful_agent_mutations_record_the_selected_grant() {
         ]
     );
 }
+
+#[test]
+fn legacy_writes_preserve_storage_without_suppressing_pool_management_audit() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for i in 1..=32 {
+        host.invoke_with_credential(ROOT, "POST", "/nodes",
+            json!({"id":format!("legacy-{i}"), "path":format!("/task/legacy-{i}/"), "title":"Legacy"}),
+            201, None, Some("nostr"));
+    }
+    let jwt = format!("jwt:{CHILD}");
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("static-writer", "root-task", &jwt, "/task/", &["write"]),
+        201,
+    );
+    host.invoke_with_credential(
+        &jwt,
+        "POST",
+        "/nodes",
+        json!({"id":"static","path":"/task/static/","title":"Legacy static JWT"}),
+        201,
+        None,
+        Some("jwt_dpop"),
+    );
+    add_oidc_workers(&mut host);
+    let audit = Sql(&host.conn, None)
+        .query(
+            "SELECT action, mechanism FROM pool_audit ORDER BY sequence",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(audit, vec![json!({"action":"bind","mechanism":"nostr"})]);
+}
+
+#[test]
+fn one_federated_mutation_records_each_grant_check_once() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let agent = format!("jwt:{CHILD}");
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "agent-grant",
+            "root-task",
+            &agent,
+            "/task/",
+            &["read", "claim", "write"],
+        ),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/reassign",
+        json!({"assignee":GRANDCHILD}),
+        200,
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/tasks/legacy/force",
+        json!({"lease_seconds":30}),
+        200,
+        None,
+        Some("oidc_dpop"),
+    );
+    let audit = Sql(&host.conn, None).query(
+        "SELECT action, target, grant_id, mechanism FROM pool_audit WHERE actor = ?1 ORDER BY sequence",
+        &[json!(agent)],
+    ).unwrap();
+    assert_eq!(
+        audit,
+        vec![
+            json!({"action":"write","target":"/task/legacy/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+            json!({"action":"write","target":"/task/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+            json!({"action":"claim","target":"/task/legacy/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+        ]
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/tasks/legacy/force",
+        json!({"lease_seconds":30}),
+        200,
+        None,
+        Some("oidc_dpop"),
+    );
+    let repeated = Sql(&host.conn, None)
+        .query(
+            "SELECT count(*) AS count FROM pool_audit WHERE actor = ?1 AND action = 'claim'
+         AND target = '/task/legacy/' AND grant_id = 'agent-grant'",
+            &[json!(agent)],
+        )
+        .unwrap();
+    assert_eq!(repeated, vec![json!({"count":2})]);
+}

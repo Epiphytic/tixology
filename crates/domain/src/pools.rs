@@ -328,11 +328,22 @@ impl Operation<'_> {
 
     pub(super) fn audit_mutation(
         &self,
-        action: &str,
+        action: &'static str,
         target: &str,
         grant: &str,
     ) -> Result<(), Failure> {
-        if (self.mechanism.is_some() || self.evidence.is_some()) && !self.req.is_read_only() {
+        let federated = match self.mechanism {
+            Some(mechanism) => matches!(mechanism, "oidc_dpop" | "x509_svid"),
+            None => self.evidence.is_some(),
+        };
+        if federated
+            && !self.req.is_read_only()
+            && self.audited_mutations.borrow_mut().insert((
+                action,
+                target.to_owned(),
+                grant.to_owned(),
+            ))
+        {
             self.audit_pool(action, target, Some(grant), None)?;
         }
         Ok(())
