@@ -94,7 +94,18 @@ def verify(tix, server, root):
         assert not token_exists()
         assert inventory()["workers"] == {} and inventory()["leases"] == {}
         call("pubkey", profile=worker, ok=False)
-        print("Verified live-worker retention, acknowledged completion and retry, and subsequent-run cleanup of an expired lease and orphaned key.")
+        unlaunched = new_worker("never-launched")
+        lookalike = "agent-" + "f" * 26
+        unmanaged = call("key", "generate", profile=lookalike)
+        call("credentials", "gc")
+        assert call("pubkey", profile=unlaunched)
+        data = inventory()
+        data["workers"][unlaunched]["created"] -= 86401
+        registry.write_text(json.dumps(data))
+        call("credentials", "gc")
+        call("pubkey", profile=unlaunched, ok=False)
+        assert call("pubkey", profile=lookalike) == unmanaged and call("pubkey") == operator
+        print("Verified live-worker and operator retention, completion and retry, heartbeat renewal, expired-token cleanup, and orphaned or never-launched key collection.")
 
 
 if __name__ == "__main__":
