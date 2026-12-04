@@ -111,6 +111,13 @@ class CredentialTests(unittest.TestCase):
                 c.configure_dev(config, self.account, api, '/tokens', self.groups, repo)
         api.assert_not_called()
 
+    def test_local_delivery_validates_issuer_response_id_before_persisting(self):
+        api = Mock(return_value={'status':'active','id':self.worker})
+        with patch.object(c, 'cloudflare', return_value=api):
+            with self.assertRaisesRegex(ValueError, 'verification'):
+                c.verify_identity(self.account, {'value':'child', 'id':self.zone})
+        self.assertEqual(api.call_args.args, ('GET', f'/accounts/{self.account}/tokens/verify'))
+
     def test_tag_environment_policy_is_insufficient(self):
         with self.assertRaises(ValueError):
             c.require_main_only({'deployment_branch_policy': {'custom_branch_policies':True,

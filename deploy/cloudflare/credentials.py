@@ -91,6 +91,12 @@ def issue(api, path, name, grants, deliver):
         raise
 
 
+def verify_identity(account, token):
+    identity = cloudflare(token['value'])('GET', f'/accounts/{account}/tokens/verify')
+    if identity.get('status') != 'active' or identity.get('id') != token['id']:
+        raise ValueError('Issued token failed identity verification')
+
+
 def r2_credentials(token):
     return {'R2_ACCESS_KEY_ID': hex_id(token['id']),
             'R2_SECRET_ACCESS_KEY': hashlib.sha256(token['value'].encode()).hexdigest()}
@@ -229,6 +235,7 @@ def configure_dev(config, account, api, path, groups, repo):
         gh('variable', 'set', key, '--env', 'dev', '--repo', repo, '--body', value)
 
     def deliver(token):
+        verify_identity(account, token)
         gh('secret', 'set', SECRET, '--env', 'dev', '--repo', repo, data=token['value'])
 
     issue(api, path, f'{repo} dev release', grants, deliver)
@@ -270,8 +277,10 @@ def onboard(args):
     elif args.command == 'terraform':
         zones = {value for key, value in config.items() if key.endswith('_ZONE_ID') and value}
         grants = policies('terraform', account, groups, zones=zones)
-        issue(api, tokens, 'Tixology local Terraform', grants,
-              lambda token: save_env(path, raw, {SECRET: token['value']}))
+        def deliver_terraform(token):
+            verify_identity(account, token)
+            save_env(path, raw, {SECRET: token['value']})
+        issue(api, tokens, 'Tixology local Terraform', grants, deliver_terraform)
     else:
         bucket = bucket_name(config.get('R2_STATE_BUCKET'))
         bootstrap = os.getenv('CLOUDFLARE_R2_BOOTSTRAP_TOKEN')
