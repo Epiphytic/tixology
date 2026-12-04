@@ -1,0 +1,179 @@
+"""Adapter regression tests with a controlled tix process at the delivery boundary."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+PLUGIN = Path(__file__).resolve().parents[1] / "integrations/agent-turn"
+HOOK = PLUGIN / "scripts/turn-update.py"
+
+
+class AgentTurn(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name).resolve()
+        self.binding = self.directory / "binding.json"
+        self.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": "c"}))
+        self.lifecycle_log = self.directory / "lifecycle.jsonl"
+        self.binary_log = self.directory / "deliveries.jsonl"
+        binary = self.directory / "tix"
+        binary.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys, time\n"
+            "if sys.argv[1] == 'credentials':\n"
+            "    with open(os.environ['TEST_LIFECYCLE_LOG'], 'a') as output:\n"
+            "        print(json.dumps(sys.argv[2:]), file=output)\n"
+            "    sys.exit(0)\n"
+            "from pathlib import Path\n"
+            "assert sys.argv[1:] == ['turn-update', '--stdin']\n"
+            "with Path(os.environ['TEST_BINARY_LOG']).open('a') as output:\n"
+            "    print(json.dumps([os.environ['TIXOLOGY_PROFILE'], json.load(sys.stdin)]), file=output)\n"
+            "time.sleep(float(os.environ.get('TEST_DELAY', '0')))\n"
+            "sys.exit(int(os.environ.get('TEST_EXIT_STATUS', '0')))\n"
+        )
+        binary.chmod(0o700)
+        self.env = {
+            **os.environ,
+            "TIXOLOGY_PROFILE": "fixture",
+            "TIXOLOGY_TURN_BINDING": str(self.binding),
+            "TIXOLOGY_TURN_BINARY": str(binary),
+            "TEST_BINARY_LOG": str(self.binary_log),
+            "TEST_LIFECYCLE_LOG": str(self.lifecycle_log),
+        }
+        for option in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT"):
+            self.env.pop(option, None)
+        self.codex = {
+            "hook_event_name": "Stop",
+            "turn_id": "codex-turn-1",
+            "last_assistant_message": "private response",
+        }
+
+    def invoke(self, event=None, mode="stop", **overrides):
+        return subprocess.run(
+            [sys.executable, str(HOOK), mode],
+            input=json.dumps(event or self.codex),
+            env={**self.env, **overrides}, cwd=self.directory,
+            capture_output=True, text=True,
+        )
+
+    def deliveries(self):
+        if self.binary_log.exists():
+            return [json.loads(line) for line in self.binary_log.read_text().splitlines()]
+        return []
+
+    def test_stop_sends_one_comment_without_assistant_text_or_state(self):
+        for _ in range(2):
+            result = self.invoke()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {})
+        self.assertEqual(self.deliveries(), [["fixture", {
+            "project": "p", "ticket": "t", "claim": "c", "turn_id": "codex:codex-turn-1",
+            "comment": "Codex turn finished.",
+        }]])
+
+    def test_claude_distinguishes_two_prompts_in_one_session(self):
+        for prompt in ("first", "second"):
+            response = self.invoke({"hook_event_name": "Stop", "session_id": "claude-session", "prompt_id": prompt})
+            self.assertEqual(response.returncode, 0, response.stderr)
+        self.assertEqual([payload["turn_id"] for _, payload in self.deliveries()], [
+            "claude:claude-session:first", "claude:claude-session:second",
+        ])
+
+    def test_antigravity_ignores_background_stop_and_distinguishes_identical_prompts(self):
+        transcript = self.directory / "transcript.jsonl"
+        event = {
+            "hookEventName": "Stop", "conversationId": "antigravity-session",
+            "transcriptPath": str(transcript), "fullyIdle": False,
+        }
+        self.assertEqual(self.invoke(event).returncode, 0)
+        self.assertEqual(self.deliveries(), [])
+        event["fullyIdle"] = True
+        steps = [
+            {"type": "USER_INPUT", "step_index": 0, "created_at": "23:50", "content": "same"},
+            {"type": "PLANNER_RESPONSE", "step_index": 1},
+            {"type": "USER_INPUT", "step_index": 2, "created_at": "23:51", "content": "same"},
+        ]
+        for index in (1, 1, 3):
+            transcript.write_text("".join(json.dumps(step) + "\n" for step in steps[:index]))
+            response = self.invoke(event)
+            self.assertEqual(response.returncode, 0, response.stderr)
+        deliveries = self.deliveries()
+        self.assertEqual(len(deliveries), 2)
+        self.assertNotEqual(deliveries[0][1]["turn_id"], deliveries[1][1]["turn_id"])
+
+    def test_network_retry_replays_frozen_payload_and_explicit_state_is_one_use(self):
+        attempt = self.invoke(TEST_EXIT_STATUS="3", TIXOLOGY_TURN_STATE="completed", TIXOLOGY_TURN_COMMENT="verified")
+        self.assertNotEqual(attempt.returncode, 0)
+        self.assertIn("pending", attempt.stderr)
+        attempt = self.invoke(mode="retry")
+        self.assertEqual(attempt.returncode, 0, attempt.stderr)
+        response = self.invoke({**self.codex, "turn_id": "codex-turn-2"}, TIXOLOGY_TURN_STATE="completed")
+        self.assertEqual(response.returncode, 0, response.stderr)
+        deliveries = self.deliveries()
+        self.assertEqual(deliveries[0], deliveries[1])
+        self.assertEqual(deliveries[1][1]["state"], "completed")
+        self.assertEqual(deliveries[1][1]["comment"], "verified")
+        self.assertNotIn("state", deliveries[2][1])
+
+    def test_concurrent_stop_is_durable_while_another_delivery_runs(self):
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            first = executor.submit(self.invoke, TEST_DELAY="1")
+            for _ in range(50):
+                if len(self.deliveries()) == 1:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(len(self.deliveries()), 1)
+            second = self.invoke({**self.codex, "turn_id": "codex-turn-2"})
+            self.assertIn("pending", second.stderr)
+            self.assertEqual(first.result().returncode, 0)
+        self.assertEqual([payload["turn_id"] for _, payload in self.deliveries()],
+                         ["codex:codex-turn-1", "codex:codex-turn-2"])
+
+    def test_launcher_attaches_exact_host_pid_and_collects_after_exit(self):
+        launcher = HOOK.with_name("agent-launch.py")
+        host_pid = self.directory / "host.pid"
+        fake_host = "import os,sys; open(sys.argv[1], 'w').write(str(os.getpid()))"
+        result = subprocess.run(
+            [sys.executable, str(launcher), "--", sys.executable, "-c", fake_host, str(host_pid)],
+            capture_output=True, text=True, env=self.env, cwd=self.directory,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lifecycle = [json.loads(line) for line in self.lifecycle_log.read_text().splitlines()]
+        self.assertEqual(lifecycle, [["attach", "--pid", host_pid.read_text()], ["gc"]])
+
+    def test_rejection_is_reported_and_never_retried(self):
+        attempt = self.invoke(TEST_EXIT_STATUS="1")
+        self.assertNotEqual(attempt.returncode, 0)
+        self.assertIn("rejected", attempt.stderr)
+        status = self.invoke(mode="status")
+        self.assertEqual(json.loads(status.stdout), [{
+            "turn_id": "codex:codex-turn-1", "state": None, "delivery": "rejected",
+        }])
+        self.assertEqual(self.invoke(mode="retry").returncode, 0)
+        self.assertEqual(len(self.deliveries()), 1)
+
+    def test_outbox_cannot_retry_for_different_profile_or_claim(self):
+        self.invoke(TEST_EXIT_STATUS="3")
+        retry = self.invoke(mode="retry", TIXOLOGY_PROFILE="different")
+        self.assertNotEqual(retry.returncode, 0)
+        self.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": "another"}))
+        retry = self.invoke(mode="retry")
+        self.assertNotEqual(retry.returncode, 0)
+        self.assertEqual(len(self.deliveries()), 1)
+
+    def test_opt_out_does_not_read_binding_or_call_tix(self):
+        self.binding.unlink()
+        response = self.invoke(TIXOLOGY_TURN_BINDING="")
+        self.assertEqual(response.returncode, 0, response.stderr)
+        self.assertEqual(self.deliveries(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
