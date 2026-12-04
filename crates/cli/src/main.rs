@@ -1,5 +1,6 @@
 mod agent;
 mod auth;
+mod claim_commands;
 mod init;
 mod keystore;
 mod lifecycle;
@@ -217,9 +218,17 @@ enum Command {
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
     },
+    #[command(flatten)]
+    Ticket(claim_commands::TicketCommand),
+    /// Manage scoped secret providers and retrieve the worker catalog
+    #[command(subcommand)]
+    Secrets(claim_commands::SecretsCommand),
     /// Claim a particular task
     Claim {
         id: String,
+        /// Take over a live claim
+        #[arg(long)]
+        force: bool,
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
     },
@@ -387,7 +396,9 @@ impl Command {
             Self::Suggest { file } => {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
-            Self::Credentials(_)
+            Self::Secrets(cmd) => cmd.request()?,
+            Self::Ticket(_)
+            | Self::Credentials(_)
             | Self::Subagent(_)
             | Self::Approvals { .. }
             | Self::TurnUpdate { .. }
@@ -512,9 +523,14 @@ impl Command {
             Self::ClaimNext { lease_seconds, .. } => {
                 Request::lease("/tasks/claim-next", None, Some(lease_seconds))?
             }
-            Self::Claim { id, lease_seconds } => {
+            Self::Claim {
+                id,
+                lease_seconds,
+                force,
+            } => {
                 validate_id(&id)?;
-                Request::lease(format!("/tasks/{id}/claim"), None, Some(lease_seconds))?
+                let action = if force { "force" } else { "claim" };
+                Request::lease(format!("/tasks/{id}/{action}"), None, Some(lease_seconds))?
             }
             Self::Heartbeat {
                 id,
@@ -1020,6 +1036,14 @@ mod agent_command_tests {
     fn agent_commands_accept_documented_invocations() {
         for command in [
             vec!["next-task", "--wait", "--turn-binding", "/tmp/binding"],
+            vec!["claim", "ticket", "--force"],
+            vec!["ack", "ticket", "--revision", "2"],
+            vec!["revise", "ticket", "--revision", "1", "--json", "-"],
+            vec!["revision", "ticket", "1"],
+            vec!["comment", "ticket", "For information"],
+            vec!["comments", "ticket", "--after", "7"],
+            vec!["secrets", "designate", "-"],
+            vec!["secrets", "catalog", "ticket", "--generation", "generation"],
             vec!["approvals", "list"],
             vec!["approvals", "--wait"],
             vec!["approve", "p1"],
