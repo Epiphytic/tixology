@@ -1,8 +1,26 @@
 # Generate deployment credentials
 
-From a Tixology checkout, copy `.env.example` to `.env` if this is your first setup. Set mode 0600. Fill in `CLOUDFLARE_ACCOUNT_ID`, the sites’ `*_ZONE_ID`, `*_HOSTNAME` and `*_WORKER_NAME`, and `R2_STATE_BUCKET` (a dedicated bucket name in the default jurisdiction). Site values belong in this ignored file. The credential script preserves existing assignments, quotes, and comments.
+## Sign in and discover the deployment settings
 
-The one-time issuer is an operator credential with **Account API Tokens Write** on that account, whose principal can select the permission groups described below. Obtain it from your authorized administrator or the account’s API Tokens dashboard. Each command prompts without echo, or reads the issuer from `CLOUDFLARE_TOKEN_ISSUER` set by your credential manager. The issuer stays local to the script. Cloudflare verifies the authority to mint each child. [Cloudflare token creation](https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/)
+Install Node.js 22.12 or later with npm. The commands below use `npx` to download the same Wrangler version used in Tixology’s Worker tests. Use a shell with exported Cloudflare API tokens unset. Run the login commands outside the checkout so Wrangler uses your personal session even if the repository already has a Terraform token in its `.env`. Wrangler opens a browser for authorization. Select the account that owns the Worker sites and grant access to read its accounts and zones. Use `whoami` to confirm the expected account is listed. [Install Node.js](https://nodejs.org/en/download) · [Cloudflare’s Wrangler installation guide](https://developers.cloudflare.com/workers/wrangler/install-and-update/) · [Wrangler login and whoami](https://developers.cloudflare.com/workers/wrangler/commands/general/)
+
+```sh
+npx --yes wrangler@4.170.0 --version
+npx --yes wrangler@4.170.0 login
+npx --yes wrangler@4.170.0 whoami
+```
+
+From the repository root, run the discovery command. It reads the Wrangler login, offers the accessible accounts when a choice is needed, and asks for any missing site hostnames. For each hostname it looks up the most specific matching active Cloudflare zone in the chosen account. It also offers a default R2 state bucket name on first setup. It records the settings in the private, ignored `.env`; bucket creation happens later in the `r2` step. Discovery can run before you have a token issuer.
+
+```sh
+python3 deploy/cloudflare/credentials.py discover
+```
+
+For a noninteractive run, pass missing hostnames as `--dev-hostname` and `--prod-hostname`. Use `--account-id` to select among multiple accessible accounts and `--state-bucket` to choose a bucket name. Existing values are checked before the file is updated.
+
+## Issue the scoped credentials
+
+The one-time issuer is an operator credential with **Account API Tokens Write** on that account, whose principal can select the permission groups described below. If you have API Token Provisioning or Super Administrator access, select the discovered account in the Cloudflare dashboard and open **Manage account → Account API tokens → Create Token**. Otherwise ask your account administrator to supply the issuer through your credential manager. Each command prompts without echo, or reads the issuer from `CLOUDFLARE_TOKEN_ISSUER` set by your credential manager. The issuer stays local to the script. Cloudflare verifies the authority to mint each child. [Cloudflare account API token setup](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/)
 
 ```sh
 python3 deploy/cloudflare/credentials.py terraform

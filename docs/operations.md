@@ -43,9 +43,10 @@ cargo install worker-build --version 0.9.0 --locked
 cargo install --path crates/cli --locked
 ```
 
-From the checkout, create the private `.env` from `.env.example` if needed. Set the Cloudflare account ID, site zone IDs, hostnames, Worker names and a dedicated `R2_STATE_BUCKET`. Use the credential onboarding commands to issue the local Terraform credential and the bucket-scoped state credentials. The issuer credential is entered separately. [Credential onboarding](../deploy/cloudflare/credentials.md)
+Sign in to Cloudflare with Wrangler, then run discovery from the checkout. It fills the private `.env` with the selected account and site zone IDs. The next two commands provision the credentials for Terraform and its private R2 state bucket. [Install Wrangler, sign in, and issue deployment credentials](../deploy/cloudflare/credentials.md)
 
 ```sh
+python3 deploy/cloudflare/credentials.py discover
 python3 deploy/cloudflare/credentials.py terraform
 python3 deploy/cloudflare/credentials.py r2
 tix init deploy dev
