@@ -368,7 +368,8 @@
   r:comment "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Graph matching allows up to 65,536 search steps." ;
   :implementedBy d:imports\/rdf.rs, d:export.rs,
     n:main.rs, w:lib.rs, m:0006_imports.sql ;
-  :verifiedBy wt:local.py, q:imports.rs .
+  :verifiedBy wt:local.py, q:imports.rs ;
+  r:seeAlso :scopedKnowledgePlan .
 
 :repositoryOntologies a :Capability ;
   :partOf :specification ;

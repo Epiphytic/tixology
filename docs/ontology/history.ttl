@@ -23,7 +23,7 @@
 :history a :History;
 r:label "Tixology repository history";
 r:comment "Initial commit and pull requests 1 through 8 on main, followed by capability changes. The scoped-import design reached main through the ontology PR. Merge dates come from GitHub.";
-:includes :initial, :pr1, :pr2, :pr3, :pr4, :pr5, :pr6, :pr7, :pr8, :pr9, :pr10, :scopedImportsImplementation, :cloudDeployAndKeystore, :deploymentEpochAuthority, :attestedCliReleases, :orgRunnerFleet, :agentTicketWorkflowDesign, :agentTicketWorkflowImplementation, :claimedRevisionsAndSecretsDesign, :claimedRevisionsAndSecretsImplementation, :federatedAuthPlan, :federatedAuthentication.
+:includes :initial, :pr1, :pr2, :pr3, :pr4, :pr5, :pr6, :pr7, :pr8, :pr9, :pr10, :scopedImportsImplementation, :cloudDeployAndKeystore, :deploymentEpochAuthority, :attestedCliReleases, :orgRunnerFleet, :agentTicketWorkflowDesign, :agentTicketWorkflowImplementation, :claimedRevisionsAndSecretsDesign, :claimedRevisionsAndSecretsImplementation, :federatedAuthPlan, :scopedKnowledgePlan, :federatedAuthentication.
 
 :initial a :Commit;
 r:label "Initialize Rust library";
@@ -818,15 +818,17 @@ r:comment "Use pull_request instead of pull_request_target. Compare head and bas
 :evidence <pull/19/files>, <actions/runs/47277767477>, checks:release-checks.yml, ci:test_workflows.py.
 
 :federatedAuthPlan a :PullRequest;
-r:label "docs: plan OIDC and SPIFFE authentication";
+r:label "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants";
 :number 20 ; :url <pull/20> ; :state "open";
-r:comment "Proposes six Beads phases for principal mapping, trust rotation, interactive login, workload reads and writes, and cross-host verification. Adds a proposed pool and individual-grant pattern. Reconciles the repository graphs, including PR 16 closure and PR 19 merge metadata.";
+r:comment "Introduces the OIDC and SPIFFE plan and integrates the implementation from PR 22 into main. Includes principal mapping, trust rotation, interactive login, workload reads and writes, pool reads, individual mutation grants and cross-host verification. Reconciles both repository graphs with the scoped knowledge plan merged in PR 21.";
 :workItem "tixology-78t";
 :follows :claimedRevisionsAndSecretsImplementation;
-:affects :authority, :jwt, :delegation, :runtime, :cli, :signingProfiles, :watches, :queue, :claimResume, :verification, :repositoryOntologies;
+:affects :authority, :jwt, :federatedTrust, :spiffe, :delegation, :federatedPools, :migrations,
+:runtime, :cli, :cliFederatedProfiles, :signingProfiles, :cloudflareSites, :queue, :claimResume, :watches, :watchRecovery, :verification, :repositoryOntologies;
 :evidence <pull/20/files>, c:aa66e3605780221023faecc31722c49d8e7da729,
 main:docs\/superpowers\/plans\/2026-12-04-federated-auth.md, main:\.beads\/issues.jsonl,
-<pull/16>, <pull/19>, ontology:specification.ttl, ontology:history.ttl, ontology:vocabulary.ttl.
+<pull/16>, <pull/19>, <pull/21>, <pull/22>, main:docs\/federated-auth.md, main:docs\/federated-auth-performance.md,
+ontology:specification.ttl, ontology:history.ttl, ontology:vocabulary.ttl, test:repository_ontology.rs.
 
 :proposeFederatedPrincipalMapping a :Decision;
 r:label "Propose project-scoped federated principals and explicit grants";
@@ -849,9 +851,21 @@ r:comment "Bind project-local pools to verified membership. Limit pool grants to
 :affects :authority, :delegation, :queue, :claimResume, :watches, :verification;
 :evidence federated:recommended-pattern-for-pools-and-individual-agents.
 
+:scopedKnowledgePlan a :PullRequest ;
+  r:label "docs: plan scoped knowledge graphs and custom schemas" ;
+  :number 21 ; :url <pull/21> ; :state "merged" ;
+  :mergeCommit c:49f57ad84442774cd7dc6e110ff5e06183376c35 ;
+  :mergedAt "2026-12-04T15:50:09Z"^^xsd:dateTime ;
+  :follows :claimedRevisionsAndSecretsImplementation ;
+  :affects :rdfImports, :search, :claimContext, :repositoryOntologies ;
+  r:comment "Proposes source-owned assertions, permission-filtered traversal and versioned project shapes. Geas remains authoritative for accepted research snapshots. Includes cross-host fixtures and a profiling plan." ;
+  :evidence <pull/21/files>, <blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md> .
+
 :federatedAuthentication a :PullRequest;
 r:label "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants";
-:number 22; :url <pull/22>; :state "open";
+:number 22; :url <pull/22>; :state "merged";
+:mergeCommit c:37885b42b02a330364d31489095f40c77dfc215c;
+:mergedAt "2026-12-04T17:19:19Z"^^xsd:dateTime;
 :workItem "tixology-78t";
 :follows :federatedAuthPlan;
 :affects :authority, :jwt, :federatedTrust, :spiffe, :delegation, :federatedPools, :migrations,
