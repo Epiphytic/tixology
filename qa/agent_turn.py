@@ -32,9 +32,24 @@ class AgentTurn(unittest.TestCase):
             "        print(json.dumps(sys.argv[2:]), file=output)\n"
             "    sys.exit(0)\n"
             "from pathlib import Path\n"
+            "calls = Path(os.environ['TEST_BINARY_LOG']).with_suffix('.claims')\n"
+            "if sys.argv[1] == 'claim-next':\n"
+            "    assert '--wait' in sys.argv\n"
+            "    path = Path(sys.argv[sys.argv.index('--turn-binding') + 1])\n"
+            "    with calls.open('a') as log: print(path, file=log)\n"
+            "    ticket = 'ticket-' + str(len(calls.read_text().splitlines()))\n"
+            "    path.write_text(json.dumps(dict(project='p', ticket=ticket, claim=ticket)))\n"
+            "    print(json.dumps(dict(task=dict(id=ticket))))\n"
+            "    sys.exit(0)\n"
+            "if sys.argv[1] == 'status':\n"
+            "    rows = [json.loads(row)[1] for row in Path(os.environ['TEST_BINARY_LOG']).read_text().splitlines()]\n"
+            "    done = any(row['ticket'] == sys.argv[2] and row.get('state') == 'completed' for row in rows)\n"
+            "    print(json.dumps(dict(status='completed' if done else 'claimed')))\n"
+            "    sys.exit(0)\n"
             "assert sys.argv[1:] == ['turn-update', '--stdin']\n"
             "with Path(os.environ['TEST_BINARY_LOG']).open('a') as output:\n"
-            "    print(json.dumps([os.environ['TIXOLOGY_PROFILE'], json.load(sys.stdin)]), file=output)\n"
+            "    profile = os.environ.get('TIXOLOGY_PROFILE') or json.loads(Path(os.environ['TIXOLOGY_IDENTITY_FILE']).read_text())['profile']\n"
+            "    print(json.dumps([profile, json.load(sys.stdin)]), file=output)\n"
             "time.sleep(float(os.environ.get('TEST_DELAY', '0')))\n"
             "sys.exit(int(os.environ.get('TEST_EXIT_STATUS', '0')))\n"
         )
@@ -148,6 +163,48 @@ class AgentTurn(unittest.TestCase):
         lifecycle = [json.loads(line) for line in self.lifecycle_log.read_text().splitlines()]
         self.assertEqual(lifecycle, [["attach", "--pid", host_pid.read_text()], ["gc"]])
 
+    def worker_loop(self, complete):
+        launcher = HOOK.with_name("agent-launch.py")
+        state_dir = self.directory / "worker"
+        state_dir.mkdir(mode=0o700)
+        fake_host = self.directory / "fake-host.py"
+        fake_host.write_text("""
+import json, os, subprocess, sys
+from pathlib import Path
+hook = sys.argv[1]
+assert Path(os.environ["TIXOLOGY_CLAIM_CONTEXT"]).is_file()
+if sys.argv[2] == "complete":
+    subprocess.run([sys.executable, hook, "prepare-completion", "Verified fixture."], check=True)
+subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
+               input=json.dumps(dict(hook_event_name="Stop", turn_id=str(os.getpid()))))
+""")
+        result = subprocess.run(
+            [sys.executable, launcher, "--loop", state_dir, "--max-tickets", "2", "--",
+             sys.executable, fake_host, HOOK, "complete" if complete else "comment"],
+            env=self.env, cwd=self.directory, text=True, capture_output=True,
+        )
+        return result, state_dir
+
+    def test_worker_loop_waits_for_accepted_completion_then_launches_a_fresh_host(self):
+        result, state_dir = self.worker_loop(complete=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payloads = [payload for _, payload in self.deliveries()]
+        self.assertEqual([(p["ticket"], p["state"], p["comment"]) for p in payloads], [
+            ("ticket-1", "completed", "Verified fixture."), ("ticket-2", "completed", "Verified fixture."),
+        ])
+        self.assertNotEqual(payloads[0]["turn_id"], payloads[1]["turn_id"])
+        self.assertEqual(list(state_dir.iterdir()), [])
+
+    def test_worker_loop_stops_with_original_binding_if_turn_does_not_complete(self):
+        result, state_dir = self.worker_loop(complete=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.deliveries()), 1)
+        self.assertNotIn("state", self.deliveries()[0][1])
+        retained = list(state_dir.glob("*/binding.json"))
+        self.assertEqual(len(retained), 1)
+        self.assertIn(str(retained[0]), result.stderr)
+        self.assertEqual(json.loads(retained[0].read_text())["ticket"], "ticket-1")
+
     def test_rejection_is_reported_and_never_retried(self):
         attempt = self.invoke(TEST_EXIT_STATUS="1")
         self.assertNotEqual(attempt.returncode, 0)
@@ -167,6 +224,19 @@ class AgentTurn(unittest.TestCase):
         retry = self.invoke(mode="retry")
         self.assertNotEqual(retry.returncode, 0)
         self.assertEqual(len(self.deliveries()), 1)
+
+    def test_explicit_pointer_can_select_profile_without_overriding_the_pin(self):
+        pointer = self.directory / "identity.json"
+        identity = {"profile": "pinned-profile", "public_key": "a" * 64}
+        pointer.write_text(json.dumps(identity))
+        self.env.pop("TIXOLOGY_PROFILE")
+        options = {"TIXOLOGY_IDENTITY_FILE": str(pointer)}
+        response = self.invoke(**options)
+        self.assertEqual(response.returncode, 0, response.stderr)
+        self.assertEqual(self.deliveries()[0][0], "pinned-profile")
+        identity["public_key"] = "b" * 64
+        pointer.write_text(json.dumps(identity))
+        self.assertNotEqual(self.invoke(mode="retry", **options).returncode, 0)
 
     def test_opt_out_does_not_read_binding_or_call_tix(self):
         self.binding.unlink()

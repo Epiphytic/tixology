@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-from tix_command import tix_binary
+from tix_command import identity_selection, tix_binary
 
 
 def identifier(fields, key):
@@ -53,7 +53,7 @@ def host_turn(event):
     raise ValueError("expected a host Stop event")
 
 
-def bind_outbox(database, binding, profile):
+def bind_outbox(database, binding, selection):
     with database:
         database.execute("BEGIN IMMEDIATE")
         database.execute("CREATE TABLE IF NOT EXISTS binding (value TEXT NOT NULL)")
@@ -65,7 +65,8 @@ def bind_outbox(database, binding, profile):
                 delivery TEXT NOT NULL DEFAULT 'pending'
             )
         """)
-        identity = json.dumps([profile, binding], sort_keys=True)
+        database.execute("CREATE TABLE IF NOT EXISTS completion_request (comment TEXT NOT NULL)")
+        identity = json.dumps([selection, binding], sort_keys=True)
         entry = database.execute("SELECT value FROM binding").fetchone()
         if entry is None:
             database.execute("INSERT INTO binding VALUES (?)", (identity,))
@@ -73,19 +74,37 @@ def bind_outbox(database, binding, profile):
             raise ValueError("outbox belongs to a different claim or profile")
 
 
-def enqueue(database, binding, host, turn_id):
-    payload = {
-        **binding, "turn_id": turn_id,
-        "comment": os.environ.get("TIXOLOGY_TURN_COMMENT") or f"{host} turn finished.",
-    }
+def request_completion(database, comment):
     with database:
         database.execute("BEGIN IMMEDIATE")
-        state = os.environ.get("TIXOLOGY_TURN_STATE")
-        if state and not database.execute("SELECT 1 FROM updates WHERE state IS NOT NULL").fetchone():
+        if database.execute("SELECT 1 FROM updates WHERE state IS NOT NULL").fetchone():
+            raise ValueError("a state transition was already recorded for this binding")
+        previous = database.execute("SELECT comment FROM completion_request").fetchone()
+        if previous is None:
+            database.execute("INSERT INTO completion_request VALUES (?)", (comment,))
+        elif previous[0] != comment:
+            raise ValueError("a different completion is already prepared for this binding")
+
+
+def enqueue(database, binding, host, turn_id):
+    comment = os.environ.get("TIXOLOGY_TURN_COMMENT") or f"{host} turn finished."
+    state = None
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        if database.execute("SELECT 1 FROM updates WHERE turn_id = ?", (turn_id,)).fetchone():
+            return
+        prepared = database.execute("SELECT comment FROM completion_request").fetchone()
+        if prepared is not None:
+            comment, state = prepared[0], "completed"
+            database.execute("DELETE FROM completion_request")
+        elif not database.execute("SELECT 1 FROM updates WHERE state IS NOT NULL").fetchone():
+            state = os.environ.get("TIXOLOGY_TURN_STATE") or None
+        payload = {**binding, "turn_id": turn_id, "comment": comment}
+        if state:
             payload["state"] = state
         database.execute(
-            "INSERT OR IGNORE INTO updates (turn_id, payload, state) VALUES (?, ?, ?)",
-            (turn_id, json.dumps(payload), payload.get("state")),
+            "INSERT INTO updates (turn_id, payload, state) VALUES (?, ?, ?)",
+            (turn_id, json.dumps(payload), state),
         )
 
 
@@ -163,14 +182,14 @@ def read_binding(path):
     return {field: identifier(binding, field) for field in ("project", "ticket", "claim")}
 
 
-def run(mode):
+def run(mode, comment):
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
     if mode == "stop" and not selected:
         print("{}")
         return 0
-    profile = os.environ.get("TIXOLOGY_PROFILE")
-    if not selected or not profile:
-        raise ValueError("set TIXOLOGY_TURN_BINDING and TIXOLOGY_PROFILE")
+    if not selected:
+        raise ValueError("set TIXOLOGY_TURN_BINDING")
+    selection = identity_selection()
     path = Path(selected)
     if not path.is_absolute():
         raise ValueError("TIXOLOGY_TURN_BINDING must be an absolute path")
@@ -182,7 +201,12 @@ def run(mode):
     binding = read_binding(path)
     os.umask(0o077)
     with closing(sqlite3.connect(path.with_suffix(path.suffix + ".sqlite3"), timeout=8)) as database:
-        bind_outbox(database, binding, profile)
+        bind_outbox(database, binding, selection)
+        if mode == "prepare-completion":
+            if not comment or not comment.strip():
+                raise ValueError("prepare-completion requires a non-empty comment")
+            request_completion(database, comment)
+            return 0
         if mode == "status":
             database.row_factory = sqlite3.Row
             rows = database.execute("SELECT turn_id, state, delivery FROM updates ORDER BY rowid")
@@ -198,10 +222,11 @@ def run(mode):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("stop", "retry", "status"))
+    parser.add_argument("mode", choices=("stop", "retry", "status", "prepare-completion"))
+    parser.add_argument("comment", nargs="?")
     options = parser.parse_args()
     try:
-        sys.exit(run(options.mode))
+        sys.exit(run(options.mode, options.comment))
     except (OSError, ValueError, AttributeError, sqlite3.Error) as error:
         print(f"tix turn hook: {error}", file=sys.stderr)
         sys.exit(1)

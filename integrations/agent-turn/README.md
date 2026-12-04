@@ -49,6 +49,9 @@ python3 "$plugin/scripts/agent-launch.py" -- claude --plugin-dir "$plugin"
 python3 "$plugin/scripts/agent-launch.py" -- agy
 ```
 
+For a provisioned identity pointer, unset `TIXOLOGY_PROFILE` and explicitly export
+`TIXOLOGY_IDENTITY_FILE=/absolute/private/worker-identity.json` before claiming and launching. The CLI verifies the pointer's pinned public key.
+
 The launcher registers the host PID before the host runs and invokes `tix credentials gc` after it exits. A delivered completion also triggers credential collection. Later runs can collect credentials left after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher uses `tix` from its trusted `PATH`. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
 
 ## Explicit completion and a fresh session
@@ -61,6 +64,42 @@ TIXOLOGY_TURN_STATE=completed TIXOLOGY_TURN_COMMENT='Verified the requested work
 ```
 
 Confirm accepted delivery and `completed` in `tix status TICKET_ID` before starting a new ticket. A new host process without a resume flag starts a fresh context. To continue the existing conversation, use the host's normal resume command with the original binding while the claim remains live.
+
+## Run a headless worker
+
+Select a scoped worker identity and a private state directory outside the
+checkout. Launch your chosen host's ordinary noninteractive command without a
+resume or continuation flag.
+
+```sh
+mkdir -p -m 700 "$HOME/.local/state/tixology/worker"
+python3 "$plugin/scripts/agent-launch.py" --loop "$HOME/.local/state/tixology/worker" -- \
+  claude --plugin-dir "$plugin" -p \
+  'Read $TIXOLOGY_CLAIM_CONTEXT and check the ticket status. Perform the task and verify the result. When it is done, call python3 "$TIXOLOGY_TURN_HOOK" prepare-completion "Summarize the verified result here." Then finish the turn.'
+```
+
+The supervisor waits using `claim-next --wait` and provides the claim context
+as a private file. The agent explicitly prepares completion for its current
+binding after verifying the work. The Stop hook records the prepared result.
+The supervisor checks the local outbox and authoritative task status before
+claiming a successor and starting a fresh host process. It retains an
+incomplete claim's binding and context path for resumption. After successful
+delivery it removes its own per-ticket state files. The signer stays attached
+to the supervisor across host sessions. Use `--max-tickets N` before `--` to
+stop after a finite number of accepted completions.
+
+A fresh process with a fresh conversation gives the successor an empty prior
+conversation. The Stop hook protocols provide responses to allow or continue
+a turn. For interactive context management, Claude Code offers `/compact`
+and `/clear`, with separate before and after compaction hooks. Antigravity
+offers `/compact` and `/clear` as host commands. Codex App Server exposes
+`thread/compact/start` to the client controlling the thread. The worker
+uses fresh host sessions after verifying completion.
+[Claude Code hooks](https://code.claude.com/docs/en/hooks),
+[Claude Code context commands](https://code.claude.com/docs/en/troubleshooting),
+[Antigravity compaction](https://antigravity.google/docs/commands/compact/),
+[Antigravity CLI controls](https://antigravity.google/docs/cli/using),
+[Codex App Server](https://developers.openai.com/codex/app-server).
 
 ## Inspect or retry updates
 
@@ -81,7 +120,7 @@ Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. T
 python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native
 ```
 
-The live test runs on macOS with signed-in Codex, Claude Code, and Antigravity. Omit any host by repeating `--host` for only the hosts to exercise. It stages Codex in a disposable configuration, uses a per-launch Claude plugin, and installs and removes a temporary Antigravity plugin. Use it when Antigravity's `agent-turn` plugin is absent.
+The live test runs on macOS with signed-in Codex, Claude Code, and Antigravity. Select a subset with one `--host` flag per host. It stages Codex in a disposable configuration, uses a per-launch Claude plugin, and installs and removes a temporary Antigravity plugin. Use it when Antigravity's `agent-turn` plugin is absent. Add `--worker-loop` to exercise two fresh Claude Code sessions under one supervised scoped identity.
 
 Run the live delegation test on the same binaries with signed-in Codex and Claude Code.
 

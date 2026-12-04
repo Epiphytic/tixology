@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Attach a Tixology profile to the host process for its credential lifecycle."""
 
+import argparse
 import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
 
-from tix_command import tix_binary
+from tix_command import identity_selection, tix_binary
+from worker_loop import serve
 
 
 def attached_host(binary, command):
@@ -21,18 +23,22 @@ def attached_host(binary, command):
     os.execvp(command[0], command)
 
 
-def launch(binary, command):
-    child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--attached-host", *command])
+def launch(binary, runner, command, env=None):
+    child = subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), runner, *command], env=env,
+    )
 
     def forward(signum, _frame):
         if child.poll() is None:
             child.send_signal(signum)
 
-    for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
-        signal.signal(signum, forward)
+    handlers = {signum: signal.signal(signum, forward)
+                for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)}
     try:
         status = child.wait()
     finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
         try:
             gc = subprocess.run(
                 [binary, "credentials", "gc"], check=False, timeout=15, stdin=subprocess.DEVNULL,
@@ -45,14 +51,35 @@ def launch(binary, command):
     return status if status >= 0 else 128 - status
 
 
+def main(arguments):
+    identity_selection()
+    binary = tix_binary()
+    if arguments and arguments[0] == "--attached-host":
+        return attached_host(binary, arguments[1:])
+    supervised = bool(arguments and arguments[0] == "--supervised-loop")
+    if supervised:
+        arguments = arguments[1:]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--loop", type=Path, metavar="PRIVATE_STATE_DIRECTORY")
+    parser.add_argument("--max-tickets", type=int)
+    separator = arguments.index("--") if "--" in arguments else len(arguments)
+    options = parser.parse_args(arguments[:separator])
+    host = arguments[separator + 1:]
+    if not host:
+        parser.error("provide a host command after --")
+    if options.max_tickets is not None and (not options.loop or options.max_tickets < 1):
+        parser.error("--max-tickets requires --loop and a positive count")
+    if supervised:
+        return serve(binary, options.loop, options.max_tickets,
+                     lambda env: launch(binary, "--attached-host", host, env))
+    if options.loop:
+        return launch(binary, "--supervised-loop", arguments)
+    return launch(binary, "--attached-host", host)
+
+
 if __name__ == "__main__":
     try:
-        if len(sys.argv) < 3 or sys.argv[1] not in {"--", "--attached-host"}:
-            raise ValueError("usage: agent-launch.py -- <host> [arguments]")
-        if not os.environ.get("TIXOLOGY_PROFILE"):
-            raise ValueError("set TIXOLOGY_PROFILE before starting the host")
-        runner = attached_host if sys.argv[1] == "--attached-host" else launch
-        sys.exit(runner(tix_binary(), sys.argv[2:]))
-    except (OSError, ValueError) as error:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"tix agent launcher: {error}", file=sys.stderr)
         sys.exit(1)
