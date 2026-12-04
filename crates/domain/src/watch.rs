@@ -105,7 +105,9 @@ impl WatchFilter {
             .as_ref()
             .is_none_or(|status| status.as_str() == event.status)
             && match &self.scope {
-                Scope::Task(id) => event.path.starts_with("/task/") && *id == event.id && event.status != "ready",
+                Scope::Task(id) => {
+                    event.path.starts_with("/task/") && *id == event.id && event.status != "ready"
+                }
                 Scope::Branch(path) => event.path.starts_with(path) && event.status != "ready",
                 Scope::TaskQueue => {
                     event.path.starts_with("/task/")
@@ -167,7 +169,9 @@ pub fn authorize_watch_event(
     event: &WatchEvent,
     now: i64,
 ) -> Result<bool, Failure> {
-    if matches!(filter.scope,Scope::Approvals){return authorize_approval_event(db,principal,event,now);}
+    if matches!(filter.scope, Scope::Approvals) {
+        return authorize_approval_event(db, principal, event, now);
+    }
     if matches!(filter.scope, Scope::TaskQueue) {
         return Ok(
             permitted_for(db, now, principal, "task", &event.path, READ)?
@@ -192,15 +196,22 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         .map_err(|_| Failure::internal())?;
     db.query("DELETE FROM task_watch_dirty", &[])
         .map_err(|_| Failure::internal())?;
-    if !db.query("SELECT 1 FROM sqlite_schema WHERE name = 'proposal_watch_dirty'", &[]).map_err(|_|Failure::internal())?.is_empty(){
-    rows.extend(
-        db.query(
-            "DELETE FROM proposal_watch_dirty WHERE true
-         RETURNING proposal_id AS id, '/approvals/' AS path, 'approvals' AS status",
+    if !db
+        .query(
+            "SELECT 1 FROM sqlite_schema WHERE name = 'proposal_watch_dirty'",
             &[],
         )
-        .map_err(|_| Failure::internal())?,
-    );
+        .map_err(|_| Failure::internal())?
+        .is_empty()
+    {
+        rows.extend(
+            db.query(
+                "DELETE FROM proposal_watch_dirty WHERE true
+         RETURNING proposal_id AS id, '/approvals/' AS path, 'approvals' AS status",
+                &[],
+            )
+            .map_err(|_| Failure::internal())?,
+        );
     }
     // The native background reaper also opens unmigrated legacy projects.
     if !db

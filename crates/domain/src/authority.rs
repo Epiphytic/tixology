@@ -84,6 +84,7 @@ pub(super) fn scoped_actions(
             json!(0),
             Value::Null,
             Value::Null,
+            json!(0),
         ],
     )
     .map_err(|_| Failure::internal())?
