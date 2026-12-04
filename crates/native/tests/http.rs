@@ -1153,6 +1153,11 @@ fn x509_listener_requires_peer_proof_and_consumes_each_mutation_once() {
         ExtendedKeyUsagePurpose::ClientAuth,
         ExtendedKeyUsagePurpose::ServerAuth,
     ];
+    let sibling_id = "spiffe://example.org/agents/w2";
+    let sibling_key = KeyPair::generate().unwrap();
+    let mut sibling_params = client_cert.clone();
+    sibling_params.subject_alt_names = vec![SanType::URI(sibling_id.try_into().unwrap())];
+    let sibling_cert = sibling_params.signed_by(&sibling_key, &ca).unwrap();
     let renewed_key = KeyPair::generate().unwrap();
     let renewed_cert = client_cert.signed_by(&renewed_key, &ca).unwrap();
     let expires_at = epoch_seconds() + 8;
@@ -1215,6 +1220,13 @@ fn x509_listener_requires_peer_proof_and_consumes_each_mutation_once() {
             PrivateKeyDer::try_from(renewed_key.serialize_der()).unwrap(),
         )
         .unwrap();
+    let sibling = ClientConfig::builder()
+        .with_root_certificates(roots.clone())
+        .with_client_auth_cert(
+            vec![sibling_cert.der().clone()],
+            PrivateKeyDer::try_from(sibling_key.serialize_der()).unwrap(),
+        )
+        .unwrap();
     let anonymous = ClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth();
@@ -1269,6 +1281,11 @@ fn x509_listener_requires_peer_proof_and_consumes_each_mutation_once() {
     }
     assert!(post(client, issued_at).is_err());
     assert_eq!(post(renewed.clone(), issued_at).unwrap(), 409);
+    exercise_mtls_ticket_pool(
+        &server,
+        tls_address,
+        [(peer_id, renewed.clone()), (sibling_id, sibling)],
+    );
     if std::env::var_os("TIXOLOGY_PROFILE_X509").is_some() {
         let tcp = TcpStream::connect(tls_address).unwrap();
         tcp.set_nodelay(true).unwrap();
@@ -1279,6 +1296,95 @@ fn x509_listener_requires_peer_proof_and_consumes_each_mutation_once() {
         )
         .unwrap();
         profile_x509(&server, BufReader::new(StreamOwned::new(connection, tcp)));
+    }
+}
+
+fn exercise_mtls_ticket_pool(
+    server: &Server,
+    address: std::net::SocketAddr,
+    peers: [(&str, rustls::ClientConfig); 2],
+) {
+    use rustls::{ClientConnection, StreamOwned, pki_types::ServerName};
+    let project = "team";
+    bootstrap(server, project);
+    let admin = |path: &str, body: Value| {
+        let (status, text) =
+            server.request("POST", &format!("/projects/team{path}"), &body.to_string());
+        assert_eq!(status, 201, "{path}: {text}");
+    };
+    admin(
+        "/nodes",
+        json!({"id":"spec","path":"/spec/shared/","title":"Shared"}),
+    );
+    admin(
+        "/grants",
+        json!({"id":"spec-read","recipient":"pool:workers","parent_id":"root-spec","branch":"/spec/","actions":["read"],"delegable":false}),
+    );
+    for ((id, _), ticket) in peers.iter().zip(["one", "two"]) {
+        admin(
+            "/pool-bindings",
+            json!({"id":ticket,"pool":"workers","membership":{"kind":"spiffe","id":id}}),
+        );
+        let branch = format!("/task/{ticket}/");
+        admin("/nodes", json!({"id":ticket,"path":branch,"title":ticket}));
+        admin(
+            "/grants",
+            json!({"id":ticket,"recipient":tixology_identity::spiffe_principal(id,project).unwrap(),"parent_id":"root-task","branch":branch,"actions":["claim","read","write"],"delegable":false}),
+        );
+    }
+    let mut seq = 0;
+    for ((_, config), (own, other)) in peers.into_iter().zip([("one", "two"), ("two", "one")]) {
+        let config = std::sync::Arc::new(config);
+        let mut call = |method: &str, route: &str, body: &str| {
+            seq += 1;
+            let connection =
+                ClientConnection::new(config.clone(), ServerName::try_from("localhost").unwrap())
+                    .unwrap();
+            let stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut socket = StreamOwned::new(connection, stream);
+            write!(socket,"{method} /projects/team{route} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\nTixology-Mutation-Id: pool-{seq}\r\nTixology-Issued-At: {}\r\n\r\n{body}",body.len(),epoch_seconds()).unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let status = line
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<u16>()
+                .unwrap();
+            let mut size = 0;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.strip_prefix("content-length: ") {
+                    size = v.trim().parse().unwrap();
+                }
+            }
+            let mut data = vec![0; size];
+            reader.read_exact(&mut data).unwrap();
+            (status, serde_json::from_slice::<Value>(&data).unwrap())
+        };
+        assert_eq!(call("GET", "/nodes/spec", "").0, 200);
+        assert!(matches!(
+            call(
+                "POST",
+                &format!("/tasks/{other}/claim"),
+                r#"{"lease_seconds":60}"#
+            )
+            .0,
+            403 | 404
+        ));
+        let (status, claim) = call("POST", "/tasks/claim-next", r#"{"lease_seconds":60}"#);
+        assert_eq!(status, 200, "{claim}");
+        assert_eq!(claim["task"]["id"], own);
+        let child=json!({"id":format!("edit-{own}"),"path":format!("/task/{other}/sub/"),"title":"unexpected"}).to_string();
+        assert!(matches!(call("POST", "/nodes", &child).0, 403 | 404));
     }
 }
 
