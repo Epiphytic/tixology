@@ -177,13 +177,11 @@ def profile_artifact_sizes(baseline_cli, baseline_worker):
     manifest = ROOT / "crates/cli/Cargo.toml"
     subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", manifest], check=True)
     cli = manifest.parent / "target/release/tixology"
-    worker_bundle = ROOT / "crates/worker/build/worker"
+    worker_bundle = ROOT / "crates/worker/build"
 
     def worker_gzip(bundle):
-        modules = [path for path in bundle.iterdir() if path.suffix in {".wasm", ".mjs", ".js"}]
-        if not any(path.suffix == ".wasm" for path in modules):
-            raise RuntimeError(f"Worker bundle contains no Wasm module: {bundle}")
-        return sum(len(gzip.compress(path.read_bytes(), mtime=0)) for path in modules)
+        modules = ("index.js", "index_bg.wasm", "worker/shim.mjs")
+        return sum(len(gzip.compress((bundle / module).read_bytes(), mtime=0)) for module in modules)
 
     metrics = [
         ("CLI executable", cli.stat().st_size, baseline_cli.stat().st_size if baseline_cli else None),

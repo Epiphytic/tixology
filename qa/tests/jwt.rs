@@ -476,7 +476,74 @@ fn federated_oidc_pool_preserves_individual_authority_and_rechecks_live_watches(
     };
     let one = member(1);
     let two = member(2);
+    let wrong_issuer = sign(
+        2,
+        json!({"alg":"ES256","typ":"at+jwt","kid":"oidc-current"}),
+        json!({"iss":"https://sibling.tixology.test","aud":[OIDC_AUDIENCE],
+            "sub":"agent-1","iat":now()-1,"exp":now()+120,"groups":["workers"]}),
+    );
+    expect_selected(
+        &p,
+        "GET",
+        "/nodes/first",
+        Value::Null,
+        &format!("Bearer {wrong_issuer}"),
+        None,
+        Some(OIDC_PROFILE),
+        401,
+    );
+    let isolated = Project::new();
+    isolated.bootstrap();
+    pool_task_read(&isolated, "pool-read");
+    isolated.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({
+            "id":"first","path":"/task/first/","title":"Isolated"
+        })),
+        201,
+    );
+    expect_selected(
+        &isolated,
+        "GET",
+        "/nodes/first",
+        Value::Null,
+        &one,
+        None,
+        Some(OIDC_PROFILE),
+        404,
+    );
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({
+            "id":"spec","path":"/spec/shared/","title":"Shared specification"
+        })),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"spec-read","parent_id":"root-spec","recipient":"pool:workers",
+            "branch":"/spec/","actions":["read"],"delegable":false
+        })),
+        201,
+    );
     for auth in [&one, &two] {
+        expect_selected(
+            &p,
+            "GET",
+            "/nodes/spec",
+            Value::Null,
+            auth,
+            None,
+            Some(OIDC_PROFILE),
+            200,
+        );
         expect_selected(
             &p,
             "GET",
@@ -569,6 +636,48 @@ fn federated_oidc_pool_preserves_individual_authority_and_rechecks_live_watches(
         false,
         403,
     );
+
+    // An independent proof key with the same issuer and subject resumes
+    // the same lease. Key possession and claimant identity are separate checks.
+    let same_subject = sign(
+        4,
+        json!({"alg":"ES256","typ":"at+jwt","kid":"oidc-next"}),
+        json!({"iss":OIDC_ISSUER,"aud":[OIDC_AUDIENCE],"sub":"agent-1",
+            "iat":now()-1,"exp":now()+120,"groups":["workers"],
+            "cnf":{"jkt":B64.encode(Sha256::digest(public(13).to_string()))}}),
+    );
+    let path = "/tasks/first/heartbeat";
+    let payload = renew(&lease1["token"]);
+    let another_key = proof(
+        3,
+        &same_subject,
+        "POST",
+        &format!("{}{path}", p.0),
+        &payload.to_string(),
+    );
+    expect_selected(
+        &p,
+        "POST",
+        path,
+        payload,
+        &format!("DPoP {same_subject}"),
+        Some(&another_key),
+        Some(OIDC_PROFILE),
+        200,
+    );
+    p.check(1, "POST", "/grants/spec-read/revoke", None, 200);
+    for auth in [&one, &two] {
+        expect_selected(
+            &p,
+            "GET",
+            "/nodes/spec",
+            Value::Null,
+            auth,
+            None,
+            Some(OIDC_PROFILE),
+            404,
+        );
+    }
 
     let mut watch = socket::Watch::with_profile(
         &p,
