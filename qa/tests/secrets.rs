@@ -448,10 +448,8 @@ fn verify_delayed_delivery(take_over_ticket: bool) {
         p.check(
             4,
             "POST",
-            "/tasks/worker/claim",
-            Some(json!({
-                "force":true,"lease_seconds":30
-            })),
+            "/tasks/worker/force",
+            Some(json!({"lease_seconds":30})),
             200,
         );
     } else {
