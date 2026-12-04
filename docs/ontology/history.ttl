@@ -880,4 +880,4 @@ r:label "Use separate API tokens and workload profiles in the CLI";
 r:comment "Validate the OIDC login callback and ID token for the client. Use the API access-token subject for project identity. Store session secrets in the OS keystore and fetch workload credentials from the local Workload API. The disposable HTTPS provider and macOS Keychain fixture exercised login, nonce retry, a DPoP claim, refresh and logout.";
 :recordedIn :federatedAuthentication;
 :affects :cliFederatedProfiles, :signingProfiles, :spiffe;
-:evidence cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py.
+:evidence cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spiffe_session.py.
