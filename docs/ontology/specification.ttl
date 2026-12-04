@@ -1,6 +1,9 @@
 @base <https://github.com/Epiphytic/tixology/blob/main/> .
 @prefix : <urn:tixology:repo:> .
+@prefix mirror: <urn:tixology:repo:proposeOutboundGitHubMirror> .
 @prefix refs: <urn:tixology:repo:proposeExternalRecordReferences> .
+@prefix docs: <docs/> .
+@prefix turn: <integrations/agent-turn/> .
 @prefix r: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix d: <crates/domain/src/> .
 @prefix dt: <crates/domain/tests/> .
@@ -29,24 +32,18 @@
   :partOf :specification ;
   r:label "Project runtimes and forest" ;
   r:comment "A shared Rust domain serves project-relative HTTP routes beneath /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
-  :implementedBy n:main.rs, n:store.rs, w:lib.rs,
-    d:lib.rs ;
+  :implementedBy n:main.rs, n:store.rs, w:lib.rs, d:lib.rs ;
   :verifiedBy q:http.rs, nt:http.rs, wt:local.py .
 
 :migrations a :Capability ;
   :partOf :runtime ;
   r:label "Transactional schema migration" ;
   r:comment "Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds task state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Version 6 binds imported RDF graphs and Beads tasks to sources, tracks revision times and the provenance of dependencies and native task completion. Version 7 adds project deployment grant depth and projection state. Version 8 persists the project’s progress through outstanding deployment revocations and the affected grant recipients needed for lease reconciliation. Version 9 adds proposals and independent suggest and approve action bits while preserving existing explicit grants. Version 10 records claim order, turn updates and provisioned grants, and tracks changes that affect claim context and queue notifications. Versions 11 and 12 store claim revisions and scoped secret routing. Version 13 adds indexed pool bindings and audit records. Deployment authority uses its own ledger schema. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades." ;
-  :implementedBy m:0009_proposals.sql, m:0010_agent_claims.sql,
-    m:0011_claim_revisions.sql, m:0012_secret_routing.sql,
-    m:0013_federated_pools.sql,
-    m:0007_deployment_projection.sql, m:0008_deployment_sync.sql,
-    m:deployment.sql, n:store.rs, w:lib.rs,
-    m:0001_initial.sql, m:0002_authority.sql, m:0003_tasks.sql,
-    m:0004_history.sql, m:0004_search.sql, m:0005_watch.sql,
-    m:0006_imports.sql ;
-  :verifiedBy q:agent_context.rs, q:proposals.rs, q:deployment.rs,
-    <tests/contract.rs>, nt:http.rs, wt:local.py,
+  :implementedBy m:0009_proposals.sql, m:0010_agent_claims.sql, m:0011_claim_revisions.sql, m:0012_secret_routing.sql,
+    m:0013_federated_pools.sql, m:0007_deployment_projection.sql, m:0008_deployment_sync.sql,
+    m:deployment.sql, n:store.rs, w:lib.rs, m:0001_initial.sql, m:0002_authority.sql, m:0003_tasks.sql,
+    m:0004_history.sql, m:0004_search.sql, m:0005_watch.sql, m:0006_imports.sql ;
+  :verifiedBy q:agent_context.rs, q:proposals.rs, q:deployment.rs, <tests/contract.rs>, nt:http.rs, wt:local.py,
     dt:authority.rs .
 
 :nodes a :Capability ;
@@ -54,8 +51,7 @@
   r:label "Immutable node identity and versioned content" ;
   r:seeAlso refs: ;
   r:comment "POST /nodes creates a unique ID and canonical path, a title and an optional JSON document. GET /nodes/{id} returns ID, path, title, tree, document and version when readable. PUT or PATCH /nodes/{id} updates title or document and leaves the path immutable. Ordinary edits require expected_version. Claimed edits require the ticket revision and follow the claim contract. A stale version or duplicate ID or path returns 409. A write-only update returns just ID and version. Generic history nodes are append-only. Reads of imported task documents omit dependency metadata for unreadable targets. IDs contain 1 to 128 ASCII letters, digits, hyphens or underscores. Paths use leading and trailing slashes, the task, spec or history tree and lowercase ASCII segments, up to 1,024 bytes. Titles contain non-whitespace text without control characters, up to 512 UTF-8 bytes." ;
-  :implementedBy <src/lib.rs>, d:forest.rs, m:0001_initial.sql,
-    m:0002_authority.sql ;
+  :implementedBy <src/lib.rs>, d:forest.rs, m:0001_initial.sql, m:0002_authority.sql ;
   :verifiedBy <tests/contract.rs>, q:http.rs, dt:authority.rs .
 
 :edges a :Capability ;
@@ -70,9 +66,8 @@
   :partOf :specification ;
   r:label "Request authentication and delegated authority" ;
   r:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. Project-local grants govern Nostr, JWT and SPIFFE principals. Credential validation alone conveys no grant. Secret designation and checkout use independent scoped Nostr authority. Deployments can configure a cold root to authorize working epochs and project grant projections across the site or retain project-only operator authority. Signed imports enforce current path mutation grants and reference visibility, including for policy skips." ;
-  :implementedBy d:deployment.rs, id:lib.rs, d:lib.rs,
-    d:authority.rs, n:main.rs, w:lib.rs ;
-  r:seeAlso <docs/federated-auth.md>, <docs/superpowers/plans/2026-12-04-federated-auth.md> ;
+  :implementedBy d:deployment.rs, id:lib.rs, d:lib.rs, d:authority.rs, n:main.rs, w:lib.rs ;
+  r:seeAlso docs:federated-auth.md, docs:superpowers\/plans\/2026-12-04-federated-auth.md ;
   :verifiedBy q:deployment.rs, q:http.rs, q:jwt.rs, nt:http.rs .
 
 :nostr a :Capability ;
@@ -80,8 +75,7 @@
   r:label "NIP-98 signed requests" ;
   r:comment "Nostr agents hold their own Schnorr keys. The verifier checks the event signature and ID, NIP-98 kind, timestamp within 60 seconds in either direction, exact absolute target URL and method, and SHA-256 payload binding for nonempty bodies. Duplicate relevant tags and ambiguous authentication headers are rejected. Successful mutations consume the event ID transactionally in the project and retain it through its validity window. Replays return 409. The signer exposes local pubkey derivation and request signing." ;
   :implementedBy id:lib.rs, id:main.rs, d:lib.rs ;
-  :verifiedBy it:nip98.rs, it:cli.rs, q:http.rs,
-    nt:http.rs .
+  :verifiedBy it:nip98.rs, it:cli.rs, q:http.rs, nt:http.rs .
 
 :jwt a :Capability ;
   :partOf :authority ;
@@ -110,8 +104,7 @@
   r:seeAlso :proposePoolReadGrants ;
   r:comment "In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr, JWT or SPIFFE principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Task roots grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective." ;
   :implementedBy d:authority.rs, m:0002_authority.sql ;
-  :verifiedBy q:proposals.rs, q:deployment.rs, dt:authority.rs,
-    q:http.rs, q:jwt.rs .
+  :verifiedBy q:proposals.rs, q:deployment.rs, dt:authority.rs, q:http.rs, q:jwt.rs .
 
 :federatedPools a :Capability ;
   :partOf :delegation ;
@@ -124,29 +117,24 @@
   :partOf :authority ;
   r:label "Cold-root working epochs and deployment grants" ;
   r:comment "With TIXOLOGY_COLD_ROOT, Public GET /v1/deployment reports the configured root, its revocation state, the latest live epoch and whether an epoch has ever been issued in the current generation. Only the live cold Nostr key can issue POST /v1/deployment/epochs to a separate working Nostr principal. Epoch and grant IDs contain 1 to 128 ASCII letters, digits, hyphens or underscores. NIP-98 protects deployment writes and successful mutations consume their request event. POST /v1/deployment/grants delegates through a live and delegable parent, optionally restricting scope to a project and a branch. Branch grants declare actions for their tree. Scope, actions and expiration can only narrow. Grants can expire and independent chains can coexist. The ledger permits up to 2,048 live deployment grants, including epochs. Expiry and revocation free grant capacity. Delegation allows up to 32 levels including the epoch and subsequent project-local delegation. Each supported tree has an opaque projected grant ID. Task and specification roots support independent suggest and approve scopes. Ledger upgrades preserve explicit legacy grant actions." ;
-  :implementedBy d:deployment.rs, d:authority.rs,
-    m:deployment.sql, <docs/authority.md> ;
-  :verifiedBy q:proposals.rs, dt:authority\/deployment.rs,
-    q:deployment.rs .
+  :implementedBy d:deployment.rs, d:authority.rs, m:deployment.sql, docs:authority.md ;
+  :verifiedBy q:proposals.rs, dt:authority\/deployment.rs, q:deployment.rs .
 
 :deploymentRecovery a :Capability ;
   :partOf :deploymentAuthority ;
   r:label "Deployment revocation, projection and trust-anchor recovery" ;
   r:comment "POST /v1/deployment/keys/{principal}/revoke globally revokes a principal and ends access along every grant line that depends on that principal. The cold key can revoke itself or an epoch key. The cold key or a live working epoch can revoke other principals. Branch and project delegates can further delegate their data permissions when their grants allow it. Deployment-mode projects reconcile versioned authority before dispatch and watch delivery. Projects reject authority history that is behind, has diverged at a previously observed revision, or belongs to a different ledger. Hosts preserve accepted reconciliation even when the project request is denied. Each signed project request can apply up to 512 outstanding revocations. If more remain, the host saves the cursor and returns 503. A freshly signed retry can resume after a restart or a compatible ledger advance. A project with an existing projection receives refreshed grants on the final page. The final page must match the saved cursor and ledger history before project operations resume. On finalization, lease reconciliation checks affected grant recipients from the current and earlier pages and releases leases that lost all live claim grants. Configuring a fresh cold public key retires the previous generation and preserves project data. Existing grants require reissuance under fresh authority. Previously projected projects cannot fall back to operator-only authority." ;
-  :implementedBy d:deployment.rs, n:store.rs,
-    w:deployment.rs, m:0007_deployment_projection.sql,
-    m:0008_deployment_sync.sql, <docs/authority.md> ;
-  :verifiedBy dt:authority\/deployment.rs, nt:http.rs,
-    wt:local.py, q:deployment.rs .
+  :implementedBy d:deployment.rs, n:store.rs, w:deployment.rs, m:0007_deployment_projection.sql,
+    m:0008_deployment_sync.sql, docs:authority.md ;
+  :verifiedBy dt:authority\/deployment.rs, nt:http.rs, wt:local.py, q:deployment.rs .
 
 :tasks a :Capability ;
   :partOf :specification ;
   r:label "Agent task handoff and leasing" ;
+  r:seeAlso mirror: ;
   r:comment "Agents can create and assign direct subtasks, find dependency-ready work and use exclusive, recoverable leases to do that work. The task lifecycle exposes open, claimed and completed status. Imported Beads tasks use the same scheduler and readiness checks as native tasks. Supervisors can predefine and assign work or provision independent workers to claim eligible tickets from a shared queue. Approved follow-ups enter the queue unassigned. Claimed work tracks accepted inputs and proposals independently of the lease." ;
-  :implementedBy d:provision.rs, d:proposals.rs,
-    d:tasks.rs, m:0003_tasks.sql ;
-  :verifiedBy q:agent_context.rs, q:worker_pool.rs, q:tasks.rs, q:cli.rs,
-    dt:authority.rs .
+  :implementedBy d:provision.rs, d:proposals.rs, d:tasks.rs, m:0003_tasks.sql ;
+  :verifiedBy q:agent_context.rs, q:worker_pool.rs, q:tasks.rs, q:cli.rs, dt:authority.rs .
 
 :handoff a :Capability ;
   :partOf :tasks ;
@@ -307,8 +295,9 @@
 :operations a :Capability ;
   :partOf :release ;
   r:label "Local backup and Worker deployment" ;
+  r:seeAlso mirror: ;
   r:comment "Native project filenames are lowercase SHA-256 digests of the exact project ID plus .sqlite3. The native operations guide documents SQLite online backup to a snapshot, restore in a fresh directory and integrity verification. The Worker deployment config uses the PROJECTS SQLite binding and disables public previews. Terraform provisions separate named Worker sites for custom HTTPS origins. Cold-root recovery changes the deployed public trust anchor and requires fresh grants for returning clients. Backup and restore must account for the deployment authority ledger. A project requires ledger history compatible with the authority revision it already observed. Cloudflare point-in-time restore is a deployed-object maintenance operation. Local workerd cannot exercise it." ;
-  :implementedBy n:store.rs, <crates/worker/wrangler.toml>, <docs/operations.md> ;
+  :implementedBy n:store.rs, <crates/worker/wrangler.toml>, docs:operations.md ;
   :verifiedBy nt:http.rs, wt:local.py .
 
 :cloudflareSites a :Capability ;
@@ -316,7 +305,7 @@
   r:label "Separate named Cloudflare Worker sites" ;
   r:comment "The deployment script builds the locked Worker bundle and runs Terraform using separate locked local state for each site under an absolute STATE_DIR outside the checkout. Site configuration supplies distinct hostnames and Worker names, a DNS zone, the cold public key, and optional legacy JWT and public federated verification profiles. Each Worker version binds its own SQLite Project Durable Object and uses the site's custom HTTPS origin for signed requests. Terraform protects the Worker against replacement and deletion. The Worker subdomain and previews are disabled." ;
   :implementedBy <deploy/cloudflare/main.tf>, <deploy/cloudflare/deploy.sh>,
-    <docs/operations.md#cloudflare-worker> ;
+    docs:operations.md\#cloudflare-worker ;
   :verifiedBy <deploy/cloudflare/tests/sites.tftest.hcl>, <deploy/cloudflare/tests/test_deploy.py> .
 
 :siteSetup a :Capability ;
@@ -324,7 +313,7 @@
   r:label "Named-site setup and initial epoch provisioning" ;
   r:comment "The setup command defaults to dev and accepts a site name. The init deploy command delegates to site setup and can select a source checkout explicitly. It prompts for missing site settings and reads a prompted token with terminal echo disabled. Account and token settings are shared across sites in the private ignored environment file. The CLI creates distinct cold and working profiles in the OS credential store and reuses existing settings and keys on retry. Setup presents a saved Terraform plan for confirmation before applying it, verifies the expected cold root over the site’s HTTPS endpoint and issues the initial epoch. Future issuance requires an explicit authority command. Upgrading an existing operator-key deployment requires an explicit Terraform apply before setup can issue its first epoch." ;
   :implementedBy cli:init.rs, cli:setup.rs, cli:setup\/config.rs,
-    <deploy/cloudflare/deploy.sh>, <docs/operations.md> ;
+    <deploy/cloudflare/deploy.sh>, docs:operations.md ;
   :verifiedBy ct:init.rs, ct:http.rs,
     <deploy/cloudflare/tests/test_deploy.py>, qa:setup-keyring.sh .
 
@@ -340,7 +329,7 @@
     ghs:test_publish.py, wt:local.py, q:deployment.rs,
     qa:setup-keyring.sh, q:http.rs, q:tasks.rs, q:export.rs, q:memory.rs,
     q:watch.rs, q:jwt.rs, q:release.rs, q:imports.rs,
-    qa:secret-service.sh, qa:README.md, nt:http.rs, n:federation.rs, <docs/federated-auth-performance.md> .
+    qa:secret-service.sh, qa:README.md, nt:http.rs, n:federation.rs, docs:federated-auth-performance.md .
 
 :imports a :Capability ;
   :partOf :specification ;
@@ -373,20 +362,20 @@
   :implementedBy d:imports\/rdf.rs, d:export.rs,
     n:main.rs, w:lib.rs, m:0006_imports.sql ;
   :verifiedBy wt:local.py, q:imports.rs ;
-  r:seeAlso :scopedKnowledgePlan, refs: .
+  r:seeAlso :scopedKnowledgePlan, refs:, mirror: .
 
 :repositoryOntologies a :Capability ;
   :partOf :specification ;
   r:label "Repository specification and history ontologies" ;
   r:comment "The checked-in Turtle specification documents delivered capabilities and links them to supporting sources and tests. The repository history records pull requests and decisions, tracing them to capabilities through stable IRIs. AGENTS.md assigns a subagent to reconcile both graphs on every repository update and requires linked evidence validation. After successful verification, push the feature branch and open a pull request for review unless the user requests a different outcome. The graphs are maintained with the repository independently of the project-context API." ;
-  :implementedBy <AGENTS.md>, <docs/ontology/vocabulary.ttl> ;
+  :implementedBy <AGENTS.md>, docs:ontology\/vocabulary.ttl ;
   :verifiedBy q:repository_ontology.rs .
 
 :agentWorkflows a :Capability ;
   :partOf :tasks ;
   r:label "Predetermined assignments and dynamic worker pools" ;
   r:comment "A lead can create ticket dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both workflows use the same signer-scoped claims and dependency readiness. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker." ;
-  :implementedBy <docs/task-loop.md>, d:tasks.rs, d:provision.rs,
+  :implementedBy docs:task-loop.md, d:tasks.rs, d:provision.rs,
     cli:agent.rs ;
   :verifiedBy qa:live_agent_workflow.py, q:agent_context.rs, q:proposals.rs,
     q:worker_pool.rs .
@@ -438,7 +427,7 @@
   :partOf :tasks ;
   r:label "Claim-bound turn updates from agent host hooks" ;
   r:comment "Trusted POSIX launchers can install the agent-turn integration for Codex, Claude Code or Antigravity CLI and use an explicitly selected profile and claim binding. Supported host hooks call the same authenticated CLI update. Turn records bind the submitting signer, task, claim incarnation and host turn ID. Duplicate acknowledged delivery returns the original outcome, including a same-signer replay with identical content after token retirement. New updates require the active token. Ordinary turns record comments and completion requires explicit state and the acknowledged ticket revision. The same cursor stream delivers informational peer comments to hooks. The local outbox retries transient failures and exposes application rejections. Prompts and transcripts remain local. The user needs a signed-in host, Python and a compatible Tix CLI." ;
-  :implementedBy <integrations/agent-turn/README.md>, <integrations/agent-turn/scripts/turn-update.py>,
+  :implementedBy turn:README.md, turn:scripts\/turn-update.py,
     d:tasks.rs, cli:agent.rs ;
   :verifiedBy qa:agent_turn.py, qa:live_agent_turn.py, q:agent_context.rs .
 
@@ -448,21 +437,22 @@
   r:seeAlso :delegateScopedSecretManagement, :fenceSecretDeliveryAndCustody ;
   r:comment "The binding and local inventory carry public references while signing keys and lease tokens stay in macOS Keychain or Linux Secret Service. An acknowledged completion retires its token. A successful bound heartbeat refreshes the stored deadline. The launcher registers the worker process and start identity and requests collection at exit. Explicit collection and periodic CLI sweeps retire expired tokens. A newly provisioned worker has up to 24 hours to attach a process. A later sweep collects its managed key once neither a live registered process nor an active bound lease protects it. Manually created profiles, cold roots and working epoch keys remain outside the managed worker inventory. Local cleanup and issuer-scoped server revocation are separate operations. Separate OS accounts or isolated keychains are required when workers must be prevented from reading one another’s secrets." ;
   :implementedBy cli:lifecycle.rs, cli:keystore.rs,
-    <integrations/agent-turn/scripts/agent-launch.py>, gh:release-checks.yml ;
+    turn:scripts\/agent-launch.py, gh:release-checks.yml ;
   :verifiedBy qa:credential_gc.py, ct:keystore.rs, qa:live_agent_turn.py .
 
 :supervisedWorkerLoop a :Capability ;
   :partOf :agentWorkflows ;
   r:label "Start a fresh headless session after acknowledged completion" ;
   r:comment "The launcher accepts an explicitly selected profile or pinned identity and a private user-owned absolute state directory. The supervisor keeps the identity attached, waits for a claim, and gives the noninteractive host a private claim context file and public turn binding. Explicit completion preparation applies to that binding. Before claiming a successor, require a successful host exit, an acknowledged completion in the outbox and completed task status from the service. Then remove the completed ticket’s state files and start a fresh host process. Preserve a bound incomplete claim for resumption. An optional ticket count bounds the loop." ;
-  :implementedBy <integrations/agent-turn/scripts/worker_loop.py>,
-    <integrations/agent-turn/scripts/agent-launch.py>, <integrations/agent-turn/scripts/turn-update.py>,
-    <integrations/agent-turn/README.md#run-a-headless-worker> ;
+  :implementedBy turn:scripts\/worker_loop.py,
+    turn:scripts\/agent-launch.py, turn:scripts\/turn-update.py,
+    turn:README.md\#run-a-headless-worker ;
   :verifiedBy qa:agent_turn.py, qa:live_agent_turn.py .
 
 :claimedTicketRevisions a :Capability ;
   :partOf :tasks ;
   r:label "Claim revision acknowledgment and force takeover" ;
+  r:seeAlso mirror: ;
   r:comment "Acquisition pins the exact ticket and readable specifications. The holder edits with current write access, revision and lease token. The narrowest live claim grant, then stable ID, fixes the authorization ancestry, including projected deployment grants. A writer on that live chain can supersede a proposal or withdraw their own. Revoking its recorded author authority retires a pending proposal without blocking the holder. The holder must acknowledge the exact pending revision before another edit or completion. Ordinary peers can append comments through the turn cursor. Force requires read, write and claim, plus reassignment authority when the assignee changes. It revokes affected handoff grants, rechecks eligibility and rotates token and generation. The archive exposes authorized, paginated ticket and context snapshots." ;
   :implementedBy m:0011_claim_revisions.sql, d:task_revisions.rs,
     d:context.rs, d:tasks.rs, cli:claim_commands.rs ;
@@ -474,7 +464,7 @@
   r:label "Scoped designations and renewable secret checkout" ;
   r:comment "Delegable secrets-manage authority controls designations and inheritance blocks at task, project and deployment scopes. Each reference resolves independently to its nearest designation, including unavailable managers. At one scope a single renewable checkout serves a reference. Checkout acquisition changes its generation. Grant, designation or key revocation invalidates dependent authority. A stale designation may be replaced under a live grant and requires a fresh checkout. The redacted catalog and issuance require current worker claim and recipient policy." ;
   :implementedBy m:0012_secret_routing.sql, m:deployment.sql,
-    d:secrets.rs, d:deployment.rs, <docs/scoped-secrets.md> ;
+    d:secrets.rs, d:deployment.rs, docs:scoped-secrets.md ;
   :verifiedBy q:secrets.rs, q:deployment.rs .
 
 :secretDelivery a :Capability ;
