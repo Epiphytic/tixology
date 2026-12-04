@@ -198,6 +198,9 @@ fn configuration_recovery() {
     epoch(12, 8, "replacement");
     p.check(8, "GET", "/nodes/one", None, 200);
     denied(&p, 4, "GET", "/nodes/one", None);
+    let (scope, policy) = rotation_policy(8);
+    authority().check(8, "POST", "/secrets/designate", Some(policy), 200);
+    authority().check(14, "POST", "/secrets/checkout", Some(scope), 200);
 }
 
 #[test]
@@ -216,6 +219,35 @@ fn replace_live_root() {
     p.check(10, "GET", "/nodes/one", None, 200);
     denied(&p, 8, "GET", "/nodes/one", None);
     denied(&p, 9, "GET", "/nodes/one", None);
+    let (scope, policy) = rotation_policy(10);
+    authority().check(14, "POST", "/secrets/checkout", Some(scope.clone()), 403);
+    authority().check(10, "POST", "/secrets/designate", Some(policy.clone()), 200);
+    authority().check(10, "POST", "/secrets/designate", Some(policy), 409);
+    let replacement = authority().check(14, "POST", "/secrets/checkout", Some(scope), 200);
+    let p = project("rotation-proof");
+    p.check(10, "POST", "/bootstrap", None, 201);
+    p.check(10, "POST", "/nodes", Some(node("rotate")), 201);
+    let claim = p.check(
+        10,
+        "POST",
+        "/tasks/claim-next",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    assert_eq!(
+        claim["context"]["secrets"][0]["checkout_generation"],
+        replacement["checkout_generation"]
+    );
+}
+
+fn rotation_policy(recipient: u8) -> (Value, Value) {
+    let scope = json!({"scope_kind":"root","scope_path":"","reference":"rotating-registry"});
+    let mut policy = scope.clone();
+    policy["manager"] = json!(pubkey(14));
+    policy["purpose"] = json!("Registry access across epochs");
+    policy["max_ttl"] = json!(90);
+    policy["recipients"] = json!([pubkey(recipient)]);
+    (scope, policy)
 }
 
 #[test]
@@ -252,4 +284,122 @@ fn profile_deployment_grants() {
             samples[15], samples[30]
         );
     }
+}
+
+#[test]
+#[ignore = "requires isolated deployment authority and two projects"]
+fn deployment_secret_checkout_reaches_two_projects() {
+    let registry = authority();
+    epoch(11, 42, "shared-secrets");
+    grant(42, "shared-secrets", 44, "secret-ancestor");
+    grant(44, "secret-ancestor", 45, "secret-issuer");
+    registry.check(
+        45,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"secret-leaf","parent_id":"secret-issuer","recipient":pubkey(46),"delegable":false
+        })),
+        201,
+    );
+    let scope = json!({"scope_kind":"root","scope_path":"","reference":"registry-read"});
+    let mut policy = scope.clone();
+    policy["manager"] = json!(pubkey(43));
+    policy["purpose"] = json!("Pull the project image");
+    policy["max_ttl"] = json!(120);
+    policy["recipients"] = json!([pubkey(42)]);
+    let mut withdrawal = scope.clone();
+    withdrawal["manager"] = json!(pubkey(43));
+    registry.check(45, "POST", "/secrets/designate", Some(policy.clone()), 200);
+    registry.check(
+        46,
+        "POST",
+        "/secrets/withdraw",
+        Some(withdrawal.clone()),
+        403,
+    );
+    registry.check(
+        44,
+        "POST",
+        "/secrets/withdraw",
+        Some(withdrawal.clone()),
+        200,
+    );
+    registry.check(42, "POST", "/secrets/designate", Some(policy), 200);
+    let checkout = registry.check(43, "POST", "/secrets/checkout", Some(scope.clone()), 200);
+    let mut catalogs = Vec::new();
+    for id in ["north", "south"] {
+        let project = project(id);
+        project.check(42, "POST", "/bootstrap", None, 201);
+        project.check(42, "POST", "/nodes", Some(node("work")), 201);
+        let mut local = withdrawal.clone();
+        local["scope_kind"] = json!("project");
+        local["purpose"] = json!("Scoped registry");
+        local["max_ttl"] = json!(120);
+        local["recipients"] = json!([pubkey(42)]);
+        project.check(45, "POST", "/secrets/designate", Some(local.clone()), 200);
+        project.check(46, "POST", "/secrets/withdraw", Some(local.clone()), 403);
+        project.check(44, "POST", "/secrets/withdraw", Some(local), 200);
+        let claim = project.check(
+            42,
+            "POST",
+            "/tasks/work/claim",
+            Some(json!({"lease_seconds":120})),
+            200,
+        );
+        let route = format!(
+            "/tasks/work/secrets?lease_generation={}",
+            claim["generation"].as_str().unwrap()
+        );
+        let catalog = project.check(42, "GET", &route, None, 200);
+        assert_eq!(
+            catalog["catalog"][0]["checkout_generation"],
+            checkout["checkout_generation"]
+        );
+        denied(
+            &project,
+            43,
+            "POST",
+            "/secrets/checkout",
+            Some(scope.clone()),
+        );
+        catalogs.push((project, route));
+    }
+    revoke(42, 43);
+    for (project, route) in catalogs {
+        let catalog = project.check(42, "GET", &route, None, 200);
+        assert!(
+            catalog["catalog"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["available"] != true)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires isolated deployment authority"]
+fn deployment_grandparent_revises_claim_across_projected_grants() {
+    epoch(11, 51, "revision-epoch");
+    grant(51, "revision-epoch", 52, "revision-parent");
+    grant(52, "revision-parent", 53, "revision-worker");
+    let p = project("revision-project");
+    p.check(51, "POST", "/bootstrap", None, 201);
+    p.check(51, "POST", "/nodes", Some(node("ticket")), 201);
+    let lease = p.check(
+        53,
+        "POST",
+        "/tasks/ticket/claim",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    let changed = p.check(
+        51,
+        "PATCH",
+        "/nodes/ticket",
+        Some(json!({"title":"updated by grandparent","revision":lease["revision"]})),
+        200,
+    );
+    assert_eq!(changed["pending_revision"]["revision"], 2);
 }

@@ -206,6 +206,7 @@ impl Client<'_> {
         id: &str,
         token_file: Option<&Path>,
         seconds: Option<u64>,
+        revision: Option<u64>,
     ) -> Output<()> {
         use sha2::{Digest, Sha256};
         validate_id(id).map_err(input_error)?;
@@ -233,8 +234,12 @@ impl Client<'_> {
         } else {
             "complete"
         };
-        let req = Request::lease(format!("/tasks/{id}/{action}"), Some(token), seconds)
-            .map_err(input_error)?;
+        let route = format!("/tasks/{id}/{action}");
+        let req = if let Some(revision) = revision {
+            Request::post(route, json!({ "token": token, "revision": revision }))
+        } else {
+            Request::lease(route, Some(token), seconds).map_err(input_error)?
+        };
         if !from_binding && !lifecycle::tracked(self.origin, self.project, &reference)? {
             let url = req.url(self.origin, self.project).map_err(input_error)?;
             return send(req, url, self.credentials);
@@ -256,6 +261,7 @@ impl Client<'_> {
                 result.as_object_mut().unwrap().remove("token");
             }
         } else {
+            secrets_runtime::evict_active(self.origin, self.project, self.credentials);
             lifecycle::retire_lease(self.origin, self.project, &reference)?;
         }
         print_json(&result)
@@ -379,12 +385,19 @@ pub(crate) fn dispatch(
         credentials,
     };
     match command {
+        Command::Ticket(cmd) => {
+            print_json(&c.query(cmd.request(origin, project).map_err(input_error)?)?)?
+        }
         Command::Heartbeat {
             id,
             token_file,
             lease_seconds,
-        } => c.update_lease(&id, token_file.as_deref(), Some(lease_seconds))?,
-        Command::Complete { id, token_file } => c.update_lease(&id, token_file.as_deref(), None)?,
+        } => c.update_lease(&id, token_file.as_deref(), Some(lease_seconds), None)?,
+        Command::Complete {
+            id,
+            token_file,
+            revision,
+        } => c.update_lease(&id, token_file.as_deref(), None, revision)?,
         Command::Approvals { command, wait } => c.approvals(command, wait)?,
         Command::Approve { id } => print_json(&c.decision(&id, "approve")?)?,
         Command::Reject { id } => print_json(&c.decision(&id, "reject")?)?,
@@ -449,6 +462,7 @@ pub(crate) fn dispatch(
             );
             let result = c.query(Request::post(format!("/tasks/{id}/turn"), input))?;
             if completed {
+                secrets_runtime::evict_active(origin, project, credentials);
                 lifecycle::retire_lease(origin, project, &reference)?;
             }
             print_json(&result)?;

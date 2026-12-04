@@ -65,3 +65,46 @@ INSERT INTO deployment_revisions
     WHERE NOT EXISTS (SELECT 1 FROM deployment_schema WHERE version = 1)
     ON CONFLICT(version) DO NOTHING;
 INSERT INTO deployment_schema VALUES (1) ON CONFLICT(version) DO NOTHING;
+
+-- Adapt unrestricted deployment grant lineages to the same read-only authority
+-- queries that enforce scoped manager operations inside a project.
+CREATE VIEW IF NOT EXISTS grants AS
+SELECT 'deployment-' || d.token || '-task' AS id,
+       'deployment-' || parent.token || '-task' AS parent_id,
+       d.issuer, d.recipient, 'task' AS tree, '/task/' AS branch,
+       64 AS actions, d.expires_at, d.delegable, d.depth,
+       d.depth AS deployment_depth, anchor.revoked_at
+FROM deployment_grants d
+JOIN deployment_anchors anchor USING (generation)
+LEFT JOIN deployment_grants parent ON parent.generation=d.generation AND parent.id=d.parent_id
+WHERE d.project IS NULL AND d.branch IS NULL AND d.actions IS NULL
+  AND d.generation=(SELECT max(generation) FROM deployment_anchors);
+
+CREATE VIEW IF NOT EXISTS revoked_keys AS
+SELECT principal FROM deployment_revocations UNION SELECT principal FROM deployment_anchors;
+
+CREATE TABLE IF NOT EXISTS secret_designations (
+    scope_kind INTEGER NOT NULL CHECK(scope_kind=0),
+    scope_path TEXT NOT NULL CHECK(scope_path='/task/'),
+    reference TEXT NOT NULL, manager TEXT NOT NULL, grant_id TEXT NOT NULL,
+    purpose TEXT NOT NULL, max_ttl INTEGER NOT NULL, recipients TEXT NOT NULL,
+    PRIMARY KEY(scope_kind,scope_path,reference,manager)
+);
+CREATE TABLE IF NOT EXISTS secret_checkouts (
+    scope_kind INTEGER NOT NULL, scope_path TEXT NOT NULL, reference TEXT NOT NULL,
+    manager TEXT NOT NULL, generation TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL,
+    PRIMARY KEY(scope_kind,scope_path,reference),
+    FOREIGN KEY(scope_kind,scope_path,reference,manager)
+        REFERENCES secret_designations(scope_kind,scope_path,reference,manager) ON DELETE CASCADE
+);
+-- A root has no inherited references to block.
+CREATE VIEW IF NOT EXISTS secret_blocks AS
+SELECT scope_kind, scope_path, reference FROM secret_designations WHERE 0;
+-- Refresh projections to include secrets authority in implicit task roots.
+UPDATE deployment_version SET version = version + 1
+    WHERE version > 0 AND NOT EXISTS (SELECT 1 FROM deployment_schema WHERE version = 2);
+INSERT INTO deployment_revisions
+    SELECT version, lower(hex(randomblob(32))) FROM deployment_version
+    WHERE NOT EXISTS (SELECT 1 FROM deployment_schema WHERE version = 2)
+    ON CONFLICT(version) DO NOTHING;
+INSERT INTO deployment_schema VALUES (2) ON CONFLICT(version) DO NOTHING;

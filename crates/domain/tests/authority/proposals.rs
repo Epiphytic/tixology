@@ -2,8 +2,9 @@ use super::{CHILD, GRANDCHILD, OP, ROOT, Sql};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tixology_domain::{
-    DEPLOYMENT_MIGRATION, Db, MIGRATION_PROPOSALS, MIGRATIONS, Request, applied_deployment_version,
-    deployment_snapshot, deployment_snapshot_since, dispatch_deployment, reconcile_deployment,
+    DEPLOYMENT_MIGRATION, Db, MIGRATION_PROPOSALS, MIGRATION_SECRETS, MIGRATIONS, Request,
+    applied_deployment_version, deployment_snapshot, deployment_snapshot_since,
+    dispatch_deployment, reconcile_deployment,
 };
 
 #[test]
@@ -46,6 +47,39 @@ fn grants_upgrade_preserves_explicit_permissions_and_handoff_lineage() {
     assert_eq!(
         db.query("SELECT * FROM task_handoff_grants", &[]).unwrap(),
         vec![json!({"task_id":"child","grant_id":"handoff"})],
+    );
+    for migration in &MIGRATIONS[9..11] {
+        conn.execute_batch(migration).unwrap();
+    }
+    conn.execute(
+        "INSERT INTO provisioned_grants VALUES (?1, ?2, 'delegated')",
+        [ROOT, CHILD],
+    )
+    .unwrap();
+    conn.execute_batch(&format!("BEGIN IMMEDIATE;{MIGRATION_SECRETS}COMMIT;"))
+        .unwrap();
+    assert_eq!(
+        db.query("PRAGMA foreign_key_check", &[]).unwrap(),
+        Vec::<Value>::new()
+    );
+    let actions = db
+        .query("SELECT id, actions FROM grants ORDER BY depth", &[])
+        .unwrap();
+    assert_eq!(
+        actions,
+        vec![
+            json!({"id":"root-task","actions":119}),
+            json!({"id":"delegated","actions":3}),
+            json!({"id":"handoff","actions":1}),
+        ]
+    );
+    assert_eq!(
+        db.query("SELECT * FROM task_handoff_grants", &[]).unwrap(),
+        vec![json!({"task_id":"child","grant_id":"handoff"})],
+    );
+    assert_eq!(
+        db.query("SELECT * FROM provisioned_grants", &[]).unwrap(),
+        vec![json!({"issuer":ROOT,"assignee":CHILD,"grant_id":"delegated"})],
     );
 }
 
@@ -107,7 +141,7 @@ fn deployment_upgrade_widens_implicit_grants_without_widening_explicit_grants() 
     let previous = applied_deployment_version(&project_db).unwrap();
     let snapshot = deployment_snapshot_since(&ledger_db, OP, "red", 10, previous).unwrap();
     reconcile_deployment(&project_db, &snapshot, 10).unwrap();
-    for (id, action) in [(epoch_id, 55), (explicit_id, 7)] {
+    for (id, action) in [(epoch_id, 119), (explicit_id, 7)] {
         assert_eq!(
             project
                 .query_row("SELECT actions FROM grants WHERE id = ?1", [id], |row| row

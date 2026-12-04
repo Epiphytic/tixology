@@ -119,19 +119,22 @@ struct HeartbeatRequest {
 #[serde(deny_unknown_fields)]
 struct CompleteRequest {
     token: String,
+    revision: Option<i64>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReassignRequest {
     assignee: String,
+    revision: Option<i64>,
+    token: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
-struct TaskState {
-    assignee: Option<String>,
+pub(super) struct TaskState {
+    pub(super) assignee: Option<String>,
     assigned_by: Option<String>,
-    completed_at: Option<i64>,
+    pub(super) completed_at: Option<i64>,
 }
 
 pub(super) fn accessible_queue_branches(
@@ -177,7 +180,7 @@ pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
 }
 
 impl Operation<'_> {
-    fn task_state(&self, id: &str) -> Result<TaskState, Failure> {
+    pub(super) fn task_state(&self, id: &str) -> Result<TaskState, Failure> {
         self.query(
             "SELECT assignee, assigned_by, completed_at FROM task_state WHERE task_id = ?1",
             &[json!(id)],
@@ -299,7 +302,7 @@ impl Operation<'_> {
         let input: ClaimRequest = self.parse()?;
         let deadline = self.lease_deadline(input.lease_seconds)?;
         for lease in self.query(
-            "SELECT l.task_id, l.token, l.expires_at, n.path
+            "SELECT l.task_id, l.token, l.generation, l.claim_grant_id, l.expires_at, n.path
              FROM task_leases l
              JOIN nodes n ON n.id = l.task_id
              LEFT JOIN task_state s ON s.task_id = n.id
@@ -315,8 +318,9 @@ impl Operation<'_> {
             let id = lease["task_id"].as_str().ok_or_else(Failure::internal)?;
             let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
             if self.permitted("task", path, READ)? && self.permitted("task", path, CLAIM)? {
-                let task =
-                    self.task_response(id, &self.load_node(id)?, &self.task_state(id)?, "leased")?;
+                let node = self.load_node(id)?;
+                self.ensure_work_revision(&node)?;
+                let task = self.task_response(id, &node, &self.task_state(id)?, "leased")?;
                 let mut reply = lease_response(task, &lease);
                 self.attach_claim_context(id, &mut reply, true)?;
                 return Ok(reply);
@@ -326,7 +330,7 @@ impl Operation<'_> {
             return Ok(Value::Null);
         };
         let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-        let mut reply = self.claim(id, deadline)?;
+        let mut reply = self.claim(id, deadline, false)?;
         self.attach_claim_context(id, &mut reply, false)?;
         Ok(reply)
     }
@@ -338,7 +342,10 @@ impl Operation<'_> {
         resumed: bool,
     ) -> Result<(), Failure> {
         let token = reply["token"].as_str().ok_or_else(Failure::internal)?;
-        reply["context"] = self.claim_context(id, token, None)?;
+        let context = self.claim_context(id, token, None)?;
+        reply["revision"] = context["revision"].clone();
+        reply["pending_revision"] = context["pending_revision"].clone();
+        reply["context"] = context;
         reply["resumed"] = json!(resumed);
         if resumed {
             reply["notice"] = json!(
@@ -350,12 +357,48 @@ impl Operation<'_> {
 
     pub(super) fn claim_task(&self, id: &str) -> Result<Value, Failure> {
         let input: ClaimRequest = self.parse()?;
-        self.claim(id, self.lease_deadline(input.lease_seconds)?)
+        let mut reply = self.claim(id, self.lease_deadline(input.lease_seconds)?, false)?;
+        if reply["task"]["path"].is_string() {
+            self.attach_claim_context(id, &mut reply, false)?;
+        }
+        Ok(reply)
     }
 
-    fn claim(&self, id: &str, deadline: i64) -> Result<Value, Failure> {
+    pub(super) fn force_claim(&self, id: &str) -> Result<Value, Failure> {
+        let input: ClaimRequest = self.parse()?;
+        let mut reply = self.claim(id, self.lease_deadline(input.lease_seconds)?, true)?;
+        self.attach_claim_context(id, &mut reply, false)?;
+        Ok(reply)
+    }
+
+    fn claim(&self, id: &str, deadline: i64, force: bool) -> Result<Value, Failure> {
         let node = self.claimable_node(id)?;
-        let state = self.task_state(id)?;
+        let mut state = self.task_state(id)?;
+        let previous = self.active_work_lease(id)?;
+        let previous_assignee = state.assignee.clone();
+        if force {
+            if !self.permitted("task", &node.path, READ)?
+                || !self.permitted("task", &node.path, WRITE)?
+            {
+                return Err(self.denied_node_mutation(&node.path)?);
+            }
+            if state
+                .assignee
+                .as_ref()
+                .is_some_and(|assignee| assignee != &self.req.principal)
+            {
+                self.require_reassignment(&node, &state)?;
+                self.ensure_work_revision(&node)?;
+                self.assign(id, &self.req.principal)?;
+                self.revoke_handoff_grants(id)?;
+                for action in [READ, WRITE, CLAIM] {
+                    if !self.permitted("task", &node.path, action)? {
+                        return Err(Failure::forbidden());
+                    }
+                }
+                state = self.task_state(id)?;
+            }
+        }
         if state.completed_at.is_some()
             || state
                 .assignee
@@ -373,30 +416,57 @@ impl Operation<'_> {
         if !blocked.is_empty() {
             return Err(not_ready());
         }
+        let (grant, lineage) = self.claim_authority(&node.path)?;
         let lease = self
             .query(
-                "INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at)
-             VALUES (?1, ?2, lower(hex(randomblob(32))), ?3, ?5)
+                "INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at, generation, claim_grant_id, claim_lineage)
+             VALUES (?1, ?2, lower(hex(randomblob(32))), ?3, ?5, lower(hex(randomblob(32))), ?6, ?7)
              ON CONFLICT(task_id) DO UPDATE SET owner = excluded.owner,
                  token = excluded.token, expires_at = excluded.expires_at,
-                 claimed_at = excluded.claimed_at
-             WHERE task_leases.expires_at <= ?4
-             RETURNING token, expires_at",
+                 claimed_at = excluded.claimed_at, generation = excluded.generation,
+                 claim_grant_id = excluded.claim_grant_id, claim_lineage = excluded.claim_lineage
+             WHERE ?8 = 1 OR task_leases.expires_at <= ?4
+             RETURNING token, expires_at, generation, claim_grant_id",
                 &[
                     json!(id),
                     json!(self.req.principal),
                     json!(deadline),
                     json!(self.req.now),
                     json!(self.now_micros),
+                    json!(grant), json!(lineage), json!(u8::from(force)),
                 ],
             )?
             .pop()
             .ok_or_else(not_ready)?;
+        self.ensure_work_revision(&node)?;
+        let acquired_revision = self
+            .effective_work_revision(id)?
+            .ok_or_else(Failure::internal)?;
+        self.query(
+            "INSERT INTO task_claim_acquisitions
+             (generation, task_id, owner, previous_owner, previous_assignee, assignee,
+              claim_grant_id, claim_lineage, acquired_at, acquired_revision, forced)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            &[
+                lease["generation"].clone(),
+                json!(id),
+                json!(self.req.principal),
+                previous.map_or(Value::Null, |lease| lease["owner"].clone()),
+                json!(previous_assignee),
+                json!(state.assignee),
+                json!(grant),
+                json!(lineage),
+                json!(self.now_micros),
+                json!(acquired_revision),
+                json!(u8::from(force)),
+            ],
+        )?;
+
         let task = self.task_response(id, &node, &state, "leased")?;
         Ok(lease_response(task, &lease))
     }
 
-    fn check_lease(&self, id: &str, token: &str) -> Result<StoredNode, Failure> {
+    pub(super) fn check_lease(&self, id: &str, token: &str) -> Result<StoredNode, Failure> {
         let node = self.claimable_node(id)?;
         let lease = self.query(
             "SELECT token FROM task_leases
@@ -421,22 +491,32 @@ impl Operation<'_> {
         let lease = self
             .query(
                 "UPDATE task_leases SET expires_at = max(expires_at, ?2)
-             WHERE task_id = ?1 RETURNING token, expires_at",
+             WHERE task_id = ?1 RETURNING token, expires_at, generation, claim_grant_id",
                 &[json!(id), json!(deadline)],
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
         let task = self.task_response(id, &node, &self.task_state(id)?, "leased")?;
-        Ok(lease_response(task, &lease))
+        let mut reply = lease_response(task, &lease);
+        if self.permitted("task", &node.path, READ)? {
+            self.describe_work_state(id, &mut reply)?;
+        }
+        Ok(reply)
     }
 
     pub(super) fn complete_task(&self, id: &str) -> Result<Value, Failure> {
         let input: CompleteRequest = self.parse()?;
         let node = self.check_lease(id, &input.token)?;
-        self.finish_task(id, &node)
+        self.finish_task(id, &node, input.revision)
     }
 
-    fn finish_task(&self, id: &str, node: &StoredNode) -> Result<Value, Failure> {
+    fn finish_task(
+        &self,
+        id: &str,
+        node: &StoredNode,
+        revision: Option<i64>,
+    ) -> Result<Value, Failure> {
+        self.record_work_completion(node, revision)?;
         self.query(
             "INSERT INTO task_state (task_id, completed_at) VALUES (?1, ?2)
              ON CONFLICT(task_id) DO UPDATE SET completed_at = excluded.completed_at",
@@ -463,24 +543,55 @@ impl Operation<'_> {
                 .ok_or_else(|| Failure::bad_request("turns accepts a numeric after cursor"))?,
         };
         let mut updates = self.query(
-            "SELECT rowid, owner, claim_id, turn_id, comment, state, recorded_at
+            "SELECT rowid AS sequence, kind, task_id, owner, claim_id, turn_id, comment, state, recorded_at
              FROM task_turn_updates WHERE task_id = ?1 AND rowid > ?2
              ORDER BY rowid LIMIT ?3",
             &[json!(id), json!(after), json!(PAGE_SIZE + 1)],
         )?;
         let next = if updates.len() > PAGE_SIZE {
             updates.pop();
-            updates.last().ok_or_else(Failure::internal)?["rowid"].clone()
+            updates.last().ok_or_else(Failure::internal)?["sequence"].clone()
         } else {
             Value::Null
         };
-        for update in &mut updates {
-            update
-                .as_object_mut()
-                .ok_or_else(Failure::internal)?
-                .remove("rowid");
+        let cursor = updates
+            .last()
+            .map_or(json!(after), |last| last["sequence"].clone());
+        Ok(json!({"updates":updates, "cursor":cursor, "next_cursor":next}))
+    }
+
+    pub(super) fn comment_task(&self, id: &str) -> Result<Value, Failure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Comment {
+            comment: String,
         }
-        Ok(json!({"updates":updates, "next_cursor":next}))
+        let Comment { comment } = self.parse()?;
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" {
+            return Err(not_found());
+        }
+        if !self.permitted("task", &node.path, WRITE)? {
+            return Err(self.denied_node_mutation(&node.path)?);
+        }
+        if comment.trim().is_empty() || comment.len() > 16_384 {
+            return Err(Failure::bad_request("invalid comment"));
+        }
+        self.query(
+            "INSERT INTO task_turn_updates
+             (task_id, owner, claim_id, turn_id, request_digest, comment, recorded_at, kind)
+             VALUES (?1, ?2, '', ?3, '', ?4, ?5, 'comment')
+             RETURNING rowid AS sequence, task_id, owner, comment, recorded_at, kind",
+            &[
+                json!(id),
+                json!(self.req.principal),
+                json!(self.req.event_id),
+                json!(comment),
+                json!(self.req.now),
+            ],
+        )?
+        .pop()
+        .ok_or_else(Failure::internal)
     }
 
     pub(super) fn update_turn(&self, id: &str) -> Result<Value, Failure> {
@@ -492,6 +603,7 @@ impl Operation<'_> {
             turn_id: String,
             comment: String,
             state: Option<String>,
+            revision: Option<i64>,
         }
 
         validate_id(id)?;
@@ -514,7 +626,10 @@ impl Operation<'_> {
         }
         // Bind idempotency to the immutable update, not its credential. A
         // completed turn may be retried after the caller retires its token.
-        let content = json!([input.comment, input.state]);
+        let content = match input.revision {
+            Some(revision) => json!([input.comment, input.state, revision]),
+            None => json!([input.comment, input.state]),
+        };
         let digest = format!("{:x}", Sha256::digest(content.to_string()));
         let key = [
             json!(id),
@@ -561,7 +676,7 @@ impl Operation<'_> {
             &params,
         )?;
         if input.state.as_deref() == Some("completed") {
-            self.finish_task(id, &node)?;
+            self.finish_task(id, &node, input.revision)?;
         }
         Ok(response)
     }
@@ -574,6 +689,36 @@ impl Operation<'_> {
             return Err(not_found());
         }
         let state = self.task_state(id)?;
+        self.require_reassignment(&node, &state)?;
+        if self.key_revoked(&input.assignee)? {
+            return Err(Failure::forbidden());
+        }
+        if state.completed_at.is_some() {
+            return Err(Failure::new(409, "completed tasks cannot be reassigned"));
+        }
+        if self.active_work_lease(id)?.is_some() {
+            if !self.permitted("task", &node.path, WRITE)? {
+                return Err(self.denied_node_mutation(&node.path)?);
+            }
+            return self.revise_claimed_content(
+                &node,
+                input.revision,
+                input.token.as_deref(),
+                |content| {
+                    content["assignee"] = json!(input.assignee);
+                    content["assignment_change"] = json!(true);
+                    Ok(())
+                },
+            );
+        }
+        self.reject_claimed_mutation(&node)?;
+        self.assign(id, &input.assignee)?;
+        self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
+        self.revoke_handoff_grants(id)?;
+        self.task_response(id, &node, &self.task_state(id)?, "ready")
+    }
+
+    fn require_reassignment(&self, node: &StoredNode, state: &TaskState) -> Result<(), Failure> {
         let issuer_can_write = state.assigned_by.as_deref() == Some(&self.req.principal)
             && self.permitted("task", &node.path, WRITE)?;
         let direct_parent = parent_path(&node.path).filter(|path| tree(path) == "task");
@@ -585,23 +730,18 @@ impl Operation<'_> {
         {
             return Err(self.denied_node_mutation(&node.path)?);
         }
-        if self.key_revoked(&input.assignee)? {
-            return Err(Failure::forbidden());
-        }
-        if state.completed_at.is_some() {
-            return Err(Failure::new(409, "completed tasks cannot be reassigned"));
-        }
-        self.assign(id, &input.assignee)?;
-        self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
-        self.revoke_handoff_grants(id)?;
-        self.task_response(id, &node, &self.task_state(id)?, "ready")
+        Ok(())
     }
 
     pub(super) fn assign(&self, id: &str, assignee: &str) -> Result<(), Failure> {
+        self.assign_as(id, assignee, &self.req.principal)
+    }
+
+    pub(super) fn assign_as(&self, id: &str, assignee: &str, issuer: &str) -> Result<(), Failure> {
         self.query(
             "INSERT INTO task_state (task_id, assignee, assigned_by) VALUES (?1, ?2, ?3)
              ON CONFLICT(task_id) DO UPDATE SET assignee = excluded.assignee, assigned_by = excluded.assigned_by",
-            &[json!(id), json!(assignee), json!(self.req.principal)],
+            &[json!(id), json!(assignee), json!(issuer)],
         )?;
         Ok(())
     }
@@ -735,7 +875,7 @@ fn with_state(mut node: Value, assignee: Value, status: &str) -> Value {
 
 fn lease_response(task: Value, lease: &Value) -> Value {
     let claim = lease["token"].as_str().map(claim_id);
-    json!({"task": task, "token": lease["token"], "expires_at": lease["expires_at"], "claim_id": claim})
+    json!({"task": task, "token": lease["token"], "expires_at": lease["expires_at"], "claim_id": claim, "generation":lease["generation"], "claim_grant_id":lease["claim_grant_id"]})
 }
 
 pub(super) fn claim_id(token: &str) -> String {

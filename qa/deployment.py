@@ -18,7 +18,8 @@ def public_key(scalar):
 def exercise(host, profile):
     with tempfile.TemporaryDirectory(prefix="tixology-deployment-") as state:
         phases = [(11, "profile_deployment_grants")] if profile else [
-            (11, "delegate_and_revoke"), (11, "persistent_and_cold_revocation"),
+            (11, "delegate_and_revoke"), (11, "deployment_secret_checkout_reaches_two_projects"),
+            (11, "deployment_grandparent_revises_claim_across_projected_grants"), (11, "persistent_and_cold_revocation"),
             (12, "configuration_recovery"), (13, "replace_live_root"),
         ]
         for scalar, test in phases:

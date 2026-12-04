@@ -9,15 +9,17 @@ pub(super) const CLAIM: u8 = 4;
 pub(super) const APPEND: u8 = 8;
 pub(super) const SUGGEST: u8 = 16;
 pub(super) const APPROVE: u8 = 32;
+pub(super) const SECRETS_MANAGE: u8 = 64;
 const MAX_DEPTH: u8 = 32;
 
-pub(super) const ACTIONS: [(&str, u8); 6] = [
+pub(super) const ACTIONS: [(&str, u8); 7] = [
     ("read", READ),
     ("write", WRITE),
     ("claim", CLAIM),
     ("append", APPEND),
     ("suggest", SUGGEST),
     ("approve", APPROVE),
+    ("secrets-manage", SECRETS_MANAGE),
 ];
 
 // Walk from the relevant grant(s) toward the root. The bounded depth keeps
@@ -266,7 +268,7 @@ impl Operation<'_> {
         .collect()
     }
 
-    fn live_grant(&self, id: &str) -> Result<Option<Grant>, Failure> {
+    pub(super) fn live_grant(&self, id: &str) -> Result<Option<Grant>, Failure> {
         self.query(
             LIVE_GRANTS,
             &[
@@ -375,7 +377,10 @@ impl Operation<'_> {
         };
 
         let roots = [
-            ("task", READ | WRITE | CLAIM | SUGGEST | APPROVE),
+            (
+                "task",
+                READ | WRITE | CLAIM | SUGGEST | APPROVE | SECRETS_MANAGE,
+            ),
             ("spec", READ | WRITE | SUGGEST | APPROVE),
             ("history", READ | APPEND),
         ];

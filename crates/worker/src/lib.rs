@@ -8,15 +8,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, WatchEvent, WatchFilter, apply_deployment_page,
-    authorize_deployment_bootstrap, dispatch_project, drain_watch_events, is_nostr_principal,
-    is_read_only, next_deadline, parse_root_recipient, reap_expired,
+    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, SecretTransport, WatchEvent, WatchFilter,
+    apply_deployment_page, authorize_deployment_bootstrap, dispatch_bound_project,
+    drain_watch_events, is_nostr_principal, is_read_only, next_deadline, parse_root_recipient,
+    reap_expired,
 };
 use tixology_identity::{JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
 mod deployment;
+mod relay;
 use deployment::{AuthoritySnapshot, DEPLOYMENT_OBJECT, cold_root, deployment_fetch};
 
 #[cfg(feature = "storage-probe")]
@@ -25,6 +27,7 @@ mod probe;
 #[derive(Clone, Serialize, Deserialize)]
 struct AuthenticatedRequest {
     project: String,
+    project_url: String,
     method: String,
     route: String,
     body: Vec<u8>,
@@ -218,13 +221,14 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         )
         && principal == operator;
     let upgrade = method == "GET"
-        && route.split('?').next() == Some("watch")
+        && matches!(route.split('?').next(), Some("watch" | "secrets/relay"))
         && request
             .headers()
             .get("upgrade")?
             .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
     let payload = AuthenticatedRequest {
         project: project.to_owned(),
+        project_url: format!("{origin}/projects/{project}"),
         method,
         route: relative_route,
         body,
@@ -420,7 +424,12 @@ impl DurableObject for Project {
             };
             return self.subscribe(input, &sql, &snapshot).await;
         }
+        if input.method == "GET" && input.route == "/secrets/relay" {
+            self.publish(&projection_events).await;
+            return self.subscribe_relay(input, &sql, &snapshot);
+        }
         let project = input.project.clone();
+        let project_url = input.project_url.clone();
         let jwt_expires_at = input.jwt_expires_at;
         let mut input = input.into_domain(now);
         let project_write = !input.is_read_only();
@@ -447,10 +456,17 @@ impl DurableObject for Project {
                     return Ok(());
                 }
                 let db = Sqlite(&sql);
-                let reply = match snapshot
-                    .reconcile(&db, input.now)
-                    .and_then(|()| dispatch_project(&db, &input, &project, now_millis * 1_000))
-                {
+                let reply = match snapshot.reconcile(&db, input.now).and_then(|()| {
+                    dispatch_bound_project(
+                        &db,
+                        &input,
+                        &project,
+                        now_millis * 1_000,
+                        Some(SecretTransport::Http {
+                            deployment: &project_url,
+                        }),
+                    )
+                }) {
                     Ok(reply) => reply,
                     Err(failure) => {
                         outcome.replace(Some(Err(failure)));
@@ -574,9 +590,12 @@ impl DurableObject for Project {
     async fn websocket_message(
         &self,
         ws: WebSocket,
-        _message: WebSocketIncomingMessage,
+        message: WebSocketIncomingMessage,
     ) -> Result<()> {
         let _order = self.transaction_order.lock().await;
+        if let Some(relay) = relay::subscription(&ws) {
+            return self.relay_message(ws, relay, message).await;
+        }
         ws.close(Some(1008), Some("Watch sockets are read-only"))?;
         self.rearm_after_watch_close(&ws).await
     }
@@ -779,7 +798,9 @@ impl Project {
 
     async fn rearm_after_watch_close(&self, socket: &WebSocket) -> Result<()> {
         if socket
-            .deserialize_attachment::<Subscription>()?
+            .deserialize_attachment::<Subscription>()
+            .ok()
+            .flatten()
             .and_then(|watch| watch.jwt_expires_at)
             .is_none()
         {

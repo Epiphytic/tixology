@@ -511,6 +511,7 @@ impl Operation<'_> {
                     node,
                     UpdateNode {
                         expected_version,
+                        revision: None,
                         title,
                         document,
                         task_id: None,

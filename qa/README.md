@@ -167,3 +167,18 @@ python3 qa/credential_gc.py crates/cli/target/debug/tix crates/native/target/deb
 On Linux, `bash qa/secret-service.sh crates/cli/target/debug/tix crates/native/target/debug/tixology-native` starts its own D-Bus session and keyring. Install gnome-keyring, D-Bus, libsecret-tools, procps and Python 3. The fixture checks managed and unmanaged profiles, active and crashed worker processes, lease renewal and expiration, and subsequent-run collection.
 
 On Apple Silicon, a 100-sample local run of `python3 qa/profile.py --tasks --samples 100` measured signed HTTP claim-next at 1.79 ms median and 1.97 ms p95 on the native release build, and 3.79 ms median and 5.37 ms p95 on local workerd. Each sample claimed, renewed and completed one ticket from a 101-ticket queue. The first sample was discarded. These measurements cover the configured local service and exclude model time and CLI startup.
+
+### Claimed context and scoped secret delivery
+
+On macOS, build the debug CLI and run `python3 qa/secret_session.py native worker`. It creates a disposable Keychain and a separate manager and worker. The consumer verifies a random credential by digest. The fixture checks that ticket takeover prevents further consumption and scans the local fixture for plaintext copies outside the provider.
+
+With `TIXOLOGY_TEST_URL` pointing to a disposable host, run the following profiles.
+
+```sh
+cargo test --locked --manifest-path qa/Cargo.toml --test agent_context claim_context_profile -- --ignored --nocapture
+cargo test --locked --manifest-path qa/Cargo.toml --test secrets -- --ignored --nocapture
+```
+
+With 2,048 visible specs, the first context page took 56 ms on native SQLite and 67 ms on local workerd. Reading all 103 pages took 2.17 s and 1.28 s respectively. With 32 visible secret references and 512 unrelated references, median catalog reads at depths 1, 16 and 64 took 10.21, 10.13 and 10.40 ms on native and 11.16, 11.02 and 11.48 ms on workerd (30 signed HTTP samples per depth, including curl startup). Opening 128 relay connections across 16 identities and checking the limits took 0.63 s and 0.77 s respectively.
+
+The macOS Keychain canary also times 20 cached consumer invocations. One local run measured 42.79 ms median on native and 72.22 ms on workerd, including CLI startup, the authority check, Keychain decryption, and the child Python digest check.

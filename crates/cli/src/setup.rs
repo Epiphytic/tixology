@@ -119,7 +119,7 @@ impl SiteConfig {
         Ok(credentials)
     }
 
-    fn profile(&self, cold: bool) -> String {
+    pub(crate) fn profile(&self, cold: bool) -> String {
         if cold {
             return self
                 .config

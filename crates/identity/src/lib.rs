@@ -69,7 +69,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Event {
     id: String,
     pubkey: String,
@@ -166,6 +166,17 @@ pub fn verify(
     if event.tag("nonce")?.is_some_and(|nonce| !valid_nonce(nonce)) {
         return Err(Error::Event);
     }
+    verify_event_signature(&event)?;
+
+    Ok(Verified {
+        principal: event.pubkey,
+        event_id: event.id,
+        valid_until,
+        jwt_expires_at: None,
+    })
+}
+
+fn verify_event_signature(event: &Event) -> Result<(), Error> {
     let digest = event.digest()?;
     if event_hex::<32>(&event.id)? != digest {
         return Err(Error::Event);
@@ -178,12 +189,7 @@ pub fn verify(
     key.verify_raw(&digest, &signature)
         .map_err(|_| Error::Signature)?;
 
-    Ok(Verified {
-        principal: event.pubkey,
-        event_id: event.id,
-        valid_until,
-        jwt_expires_at: None,
-    })
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -229,13 +235,30 @@ pub fn sign(
     if !body.is_empty() {
         tags.push(vec!["payload".into(), hex::encode(Sha256::digest(body))]);
     }
+    let event = sign_event(&key, KIND, tags, String::new(), now)?;
+    let encoded = NOSTR_BASE64.encode(serde_json::to_vec(&event).map_err(|_| Error::Event)?);
+    let header = format!("Nostr {encoded}");
+    if header.len() > MAX_HEADER_BYTES {
+        return Err(Error::Header);
+    }
+    Ok(header)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sign_event(
+    key: &SigningKey,
+    kind: u32,
+    tags: Vec<Vec<String>>,
+    content: String,
+    now: i64,
+) -> Result<Event, Error> {
     let mut event = Event {
         id: String::new(),
         pubkey: hex::encode(key.verifying_key().to_bytes()),
         created_at: now,
-        kind: KIND,
+        kind,
         tags,
-        content: String::new(),
+        content,
         sig: String::new(),
     };
     let digest = event.digest()?;
@@ -247,10 +270,148 @@ pub fn sign(
             .map_err(|_| Error::Signature)?
             .to_bytes(),
     );
-    let encoded = NOSTR_BASE64.encode(serde_json::to_vec(&event).map_err(|_| Error::Event)?);
-    let header = format!("Nostr {encoded}");
-    if header.len() > MAX_HEADER_BYTES {
-        return Err(Error::Header);
+    Ok(event)
+}
+
+/// Signed NIP-01 event carried inside a Tixology secret relay frame.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretEvent(Event);
+
+impl SecretEvent {
+    pub fn id(&self) -> &str {
+        &self.0.id
     }
-    Ok(header)
+
+    pub fn content(&self) -> &str {
+        &self.0.content
+    }
+}
+
+fn secret_kind(delivery: bool) -> u32 {
+    if delivery { 24_501 } else { 24_500 }
+}
+
+fn secret_tags(recipient: &str, binding_json: &[u8]) -> Vec<Vec<String>> {
+    vec![
+        vec!["p".into(), recipient.into()],
+        vec!["binding".into(), hex::encode(Sha256::digest(binding_json))],
+    ]
+}
+
+/// Verify the event's timestamp, binding, recipient and NIP-01 signature.
+pub fn verify_secret_event(
+    event: &SecretEvent,
+    delivery: bool,
+    signer: &str,
+    recipient: &str,
+    binding_json: &[u8],
+    now: i64,
+    expires_at: i64,
+) -> Result<(), Error> {
+    let event = &event.0;
+    if now < 0
+        || now >= expires_at
+        || event.created_at < 0
+        || event.created_at >= expires_at
+        || event.created_at > now.saturating_add(CLOCK_WINDOW)
+    {
+        return Err(Error::Timestamp);
+    }
+    if event.pubkey != signer
+        || event.kind != secret_kind(delivery)
+        || event.tags != secret_tags(recipient, binding_json)
+        || event.content.is_empty() == delivery
+    {
+        return Err(Error::Event);
+    }
+    verify_event_signature(event)
+}
+
+/// Sign an empty secret request or an encrypted secret delivery.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign_secret_event(
+    secret_hex: &str,
+    delivery: bool,
+    recipient: &str,
+    binding_json: &[u8],
+    content: &str,
+    now: i64,
+) -> Result<SecretEvent, Error> {
+    if now < 0 || content.is_empty() == delivery {
+        return Err(Error::Event);
+    }
+    let key = signing_key(secret_hex)?;
+    sign_event(
+        &key,
+        secret_kind(delivery),
+        secret_tags(recipient, binding_json),
+        content.into(),
+        now,
+    )
+    .map(SecretEvent)
+}
+
+/// Public metadata carried and signed by both sides of an issuance.
+/// Field order is part of the canonical JSON used to construct the binding tag.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretBinding {
+    pub deployment: String,
+    pub ticket: String,
+    pub worker: String,
+    pub lease_generation: String,
+    pub reference: String,
+    pub manager: String,
+    pub checkout_generation: String,
+    pub request_id: String,
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SecretFrame {
+    Request {
+        binding: SecretBinding,
+        event: SecretEvent,
+    },
+    Delivery {
+        binding: SecretBinding,
+        event: SecretEvent,
+        recipe_version: String,
+    },
+}
+
+impl SecretFrame {
+    pub fn binding(&self) -> &SecretBinding {
+        match self {
+            Self::Request { binding, .. } | Self::Delivery { binding, .. } => binding,
+        }
+    }
+
+    pub fn verify(&self, now: i64) -> Result<(), Error> {
+        let binding = self.binding();
+        let bytes = serde_json::to_vec(binding).map_err(|_| Error::Event)?;
+        let (event, delivery, signer, recipient) = match self {
+            Self::Request { event, .. } => (event, false, &binding.worker, &binding.manager),
+            Self::Delivery { event, .. } => (event, true, &binding.manager, &binding.worker),
+        };
+        if delivery {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(event.content())
+                .map_err(|_| Error::Event)?;
+            if bytes.len() < 99 || bytes[0] != 2 {
+                return Err(Error::Event);
+            }
+        }
+        verify_secret_event(
+            event,
+            delivery,
+            signer,
+            recipient,
+            &bytes,
+            now,
+            binding.expires_at,
+        )
+    }
 }

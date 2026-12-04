@@ -102,6 +102,12 @@ def enqueue(database, binding, host, turn_id):
         payload = {**binding, "turn_id": turn_id, "comment": comment}
         if state:
             payload["state"] = state
+            revision = os.environ.get("TIXOLOGY_TURN_REVISION")
+            if revision is not None:
+                revision = int(revision)
+                if revision < 1:
+                    raise ValueError("TIXOLOGY_TURN_REVISION must be positive")
+                payload["revision"] = revision
         database.execute(
             "INSERT INTO updates (turn_id, payload, state) VALUES (?, ?, ?)",
             (turn_id, json.dumps(payload), state),
@@ -182,9 +188,42 @@ def read_binding(path):
     return {field: identifier(binding, field) for field in ("project", "ticket", "claim")}
 
 
+def notify_comments(database, binding, event):
+    """Advance one bounded page per check. Only trusted routing metadata enters host context."""
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        database.execute("CREATE TABLE IF NOT EXISTS comment_feed (cursor INTEGER, checked REAL)")
+        row = database.execute("SELECT cursor, checked FROM comment_feed").fetchone()
+        after, checked = row or (0, 0)
+        now = time.time()
+        if 0 <= now - checked < 3:
+            return {}
+        result = subprocess.run(
+            [tix_binary(), "comments", binding["ticket"], "--after", str(after),
+             "--project", binding["project"]],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=4,
+        )
+        if result.returncode:
+            raise ValueError("could not check ticket comments")
+        page = json.loads(result.stdout)
+        cursor = page["cursor"]
+        if type(cursor) is not int or cursor < after:
+            raise ValueError("invalid comment cursor")
+        database.execute("DELETE FROM comment_feed")
+        database.execute("INSERT INTO comment_feed VALUES (?, ?)", (cursor, now))
+        count = sum(item.get("kind") == "comment" for item in page["updates"])
+        if not count:
+            return {}
+        notice = (f"{count} new informational comment(s) on this ticket. "
+                  f"Read them with tix comments {binding['ticket']} --after {after}.")
+        if event.get("hookEventName") == "PreInvocation":
+            return {"injectSteps": [{"systemMessage": {"systemMessage": notice}}]}
+        return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": notice}}
+
+
 def run(mode, comment):
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
-    if mode == "stop" and not selected:
+    if mode in ("stop", "comments") and not selected:
         print("{}")
         return 0
     if not selected:
@@ -202,6 +241,10 @@ def run(mode, comment):
     os.umask(0o077)
     with closing(sqlite3.connect(path.with_suffix(path.suffix + ".sqlite3"), timeout=8)) as database:
         bind_outbox(database, binding, selection)
+        if mode == "comments":
+            event = json.load(sys.stdin)
+            print(json.dumps(notify_comments(database, binding, event)))
+            return 0
         if mode == "prepare-completion":
             if not comment or not comment.strip():
                 raise ValueError("prepare-completion requires a non-empty comment")
@@ -222,11 +265,11 @@ def run(mode, comment):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("stop", "retry", "status", "prepare-completion"))
+    parser.add_argument("mode", choices=("stop", "retry", "status", "comments", "prepare-completion"))
     parser.add_argument("comment", nargs="?")
     options = parser.parse_args()
     try:
         sys.exit(run(options.mode, options.comment))
-    except (OSError, ValueError, AttributeError, sqlite3.Error) as error:
+    except (OSError, ValueError, AttributeError, KeyError, subprocess.TimeoutExpired, sqlite3.Error) as error:
         print(f"tix turn hook: {error}", file=sys.stderr)
         sys.exit(1)

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::authority::{
-    APPEND, APPROVE, CLAIM, READ, SUGGEST, WRITE, action_mask, is_nostr_principal,
+    APPEND, APPROVE, CLAIM, READ, SECRETS_MANAGE, SUGGEST, WRITE, action_mask, is_nostr_principal,
     validate_principal,
 };
 use crate::{Db, Failure, MAX_BODY_BYTES, Operation, Reply, Request, validate_id};
@@ -13,7 +13,11 @@ const MAX_GRANTS: i64 = 2048;
 const MAX_DEPTH: u8 = 32;
 const PREFIX: &str = "deployment-";
 const TREES: [(&str, &str, u8); 3] = [
-    ("task", "/task/", READ | WRITE | CLAIM | SUGGEST | APPROVE),
+    (
+        "task",
+        "/task/",
+        READ | WRITE | CLAIM | SUGGEST | APPROVE | SECRETS_MANAGE,
+    ),
     ("spec", "/spec/", READ | WRITE | SUGGEST | APPROVE),
     ("history", "/history/", READ | APPEND),
 ];
@@ -79,6 +83,7 @@ impl DeploymentGrant {
             }
             Some(ProjectGrant {
                 id: format!("{PREFIX}{}-{tree}", self.token),
+                parent_id: None,
                 issuer: self.issuer.clone(),
                 recipient: self.recipient.clone(),
                 tree: tree.into(),
@@ -107,6 +112,8 @@ impl DeploymentGrant {
 #[derive(Debug, Deserialize, Serialize)]
 struct ProjectGrant {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent_id: Option<String>,
     issuer: String,
     recipient: String,
     tree: String,
@@ -147,6 +154,8 @@ pub struct DeploymentSnapshot {
     after: Option<DeploymentProgress>,
     next: Option<i64>,
     grants: Vec<ProjectGrant>,
+    #[serde(default)]
+    secret_managers: Vec<Value>,
     revocations: Vec<Revocation>,
 }
 
@@ -535,6 +544,14 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         .split('/')
         .collect();
     let mut grant = match segments.as_slice() {
+        [
+            "secrets",
+            action @ ("designate" | "withdraw" | "checkout" | "renew" | "release"),
+        ] => {
+            let body = operation.manage_secrets_at(action, true)?;
+            advance(db)?;
+            return Ok(Reply { status: 200, body });
+        }
         ["epochs"] => issue_epoch(&operation, generation, cold)?,
         ["grants"] => delegate(&operation, generation, cold)?,
         ["keys", key, "revoke"] => {
@@ -634,14 +651,33 @@ pub fn deployment_snapshot_page(
     if next.is_none() || (previous.is_none() && after.is_none()) {
         for row in query(
             db,
-            &format!("{LIVE_DEPLOYMENT} SELECT * FROM live"),
+            &format!("{LIVE_DEPLOYMENT} SELECT live.*, parent.token AS parent_token FROM live
+                LEFT JOIN deployment_grants parent ON parent.id=live.parent_id AND parent.generation=live.generation"),
             &[json!(generation), json!(project), json!(now)],
         )? {
+            let parent = row["parent_token"].as_str().map(str::to_owned);
             let grant: DeploymentGrant = decode(row)?;
-            grants.extend(grant.projected());
+            grants.extend(grant.projected().map(|mut projected| {
+                projected.parent_id = parent.as_ref().map(|token| format!("{PREFIX}{token}-{}", projected.tree));
+                projected
+            }));
         }
     }
+    let secret_managers = if next.is_none() {
+        query(
+            db,
+            "SELECT d.reference, d.manager, d.purpose, d.recipients, d.max_ttl,
+                 d.grant_id, c.generation, c.expires_at
+             FROM secret_designations d JOIN grants g ON g.id=d.grant_id
+             LEFT JOIN secret_checkouts c USING(scope_kind,scope_path,reference,manager)
+             ORDER BY d.reference, d.manager",
+            &[],
+        )?
+    } else {
+        Vec::new()
+    };
     Ok(DeploymentSnapshot {
+        secret_managers,
         version,
         since: previous,
         after,
@@ -723,7 +759,7 @@ pub fn authorize_deployment_bootstrap(
     }
     bootstrap_recipient(req)?;
     let permitted = TREES.iter().all(|(tree, root, actions)| {
-        let actions = actions & !(SUGGEST | APPROVE);
+        let actions = actions & !(SUGGEST | APPROVE | SECRETS_MANAGE);
         snapshot.grants.iter().any(|grant| {
             grant.recipient == req.principal
                 && grant.tree == *tree
@@ -757,7 +793,7 @@ pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
     )?;
     let grants: Vec<ProjectGrant> = rows.into_iter().map(decode).collect::<Result<_, _>>()?;
     if !TREES.iter().all(|(tree, root, actions)| {
-        let actions = actions & !(SUGGEST | APPROVE);
+        let actions = actions & !(SUGGEST | APPROVE | SECRETS_MANAGE);
         grants.iter().any(|grant| {
             grant.tree == *tree && grant.branch == *root && (grant.actions & actions) == actions
         })
@@ -785,6 +821,35 @@ pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
         })
         .collect();
     Ok(json!({"grants": public}))
+}
+
+/// Mirror only root-scoped authority. Project and subtree designations remain local.
+fn project_secret_managers(db: &dyn Db, rows: &[Value]) -> Result<(), Failure> {
+    query(db, "DELETE FROM secret_checkouts WHERE scope_kind=0", &[])?;
+    query(
+        db,
+        "DELETE FROM secret_designations WHERE scope_kind=0",
+        &[],
+    )?;
+    for batch in rows.chunks(8) {
+        let encoded = json!(serde_json::to_string(batch).map_err(|_| Failure::internal())?);
+        let args = std::slice::from_ref(&encoded);
+        query(
+            db,
+            "INSERT INTO secret_designations
+            SELECT 0,'/task/', r.value->>'$.reference',r.value->>'$.manager',g.id,
+                r.value->>'$.purpose',r.value->>'$.max_ttl',r.value->>'$.recipients'
+            FROM json_each(?1) r JOIN grants g ON g.id=r.value->>'$.grant_id'
+            WHERE g.revoked_at IS NULL",
+            args,
+        )?;
+        query(db, "INSERT INTO secret_checkouts
+            SELECT 0,'/task/', d.reference,d.manager,r.value->>'$.generation',r.value->>'$.expires_at'
+            FROM json_each(?1) r JOIN secret_designations d ON d.scope_kind=0
+                AND d.reference=r.value->>'$.reference' AND d.manager=r.value->>'$.manager'
+            WHERE r.value->>'$.generation' IS NOT NULL", args)?;
+    }
+    Ok(())
 }
 
 /// Reconcile only snapshots at least as recent as the last committed
@@ -868,6 +933,7 @@ pub fn apply_deployment_page(
            ))",
         &[json!(now), json!(grant_ids)],
     )?;
+    query(db, "DELETE FROM projected_grant_parents", &[])?;
     for grants in snapshot.grants.chunks(128) {
         let grants = serde_json::to_string(grants).map_err(|_| Failure::internal())?;
         query(
@@ -883,7 +949,15 @@ pub fn apply_deployment_page(
          WHERE grants.actions != excluded.actions AND grants.deployment_depth IS NOT NULL",
         &[json!(grants)],
     )?;
+        query(
+            db,
+            "INSERT INTO projected_grant_parents
+            SELECT value->>'$.id', value->>'$.parent_id' FROM json_each(?1)
+            WHERE value->>'$.parent_id' IS NOT NULL",
+            &[json!(grants)],
+        )?;
     }
+    project_secret_managers(db, &snapshot.secret_managers)?;
     query(
         db,
         "INSERT INTO deployment_projection (singleton, version, ledger, revision) VALUES (1, ?1, ?2, ?3)

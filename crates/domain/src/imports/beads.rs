@@ -410,6 +410,9 @@ impl Operation<'_> {
                 {
                     return Err(conflict(&candidate.issue.id, "task has an active lease"));
                 }
+                if candidate.current.is_some() {
+                    self.reject_claimed_mutation(&self.load_node(&candidate.id)?)?;
+                }
                 writes.push(candidate);
             }
         }

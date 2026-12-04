@@ -23,7 +23,9 @@ pub(super) struct CreateNode {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UpdateNode {
+    #[serde(default)]
     pub(super) expected_version: i64,
+    pub(super) revision: Option<i64>,
     pub(super) title: Option<String>,
     #[serde(default, deserialize_with = "present")]
     pub(super) document: Option<Value>,
@@ -59,6 +61,8 @@ struct CreateEdge {
     from_id: String,
     to_id: String,
     kind: EdgeKind,
+    revision: Option<i64>,
+    token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -160,7 +164,9 @@ impl Operation<'_> {
 
     pub(super) fn update_node(&self, id: &str) -> Result<Value, Failure> {
         let input: UpdateNode = self.parse()?;
-        if input.expected_version < 1 || (input.title.is_none() && input.document.is_none()) {
+        if (input.expected_version < 1 && input.revision.is_none())
+            || (input.title.is_none() && input.document.is_none())
+        {
             return Err(Failure::bad_request(
                 "update requires a positive expected version and content",
             ));
@@ -171,6 +177,35 @@ impl Operation<'_> {
         {
             return Err(self.denied_node_mutation(&current.path)?);
         }
+        if tree(&current.path) == "task"
+            && (input.revision.is_some() || self.active_work_lease(id)?.is_some())
+        {
+            if input.task_id.is_some() {
+                return Err(Failure::bad_request(
+                    "ticket revisions infer their attribution from the lease",
+                ));
+            }
+            return self.revise_claimed_content(
+                &current,
+                input.revision,
+                input.lease_token.as_deref(),
+                |content| {
+                    if let Some(title) = input.title {
+                        validated(&Node {
+                            id: id.to_owned(),
+                            path: current.path.clone(),
+                            title: title.clone(),
+                        })?;
+                        content["title"] = json!(title);
+                    }
+                    if let Some(mut document) = input.document {
+                        self.strip_task_dependency_fields(id, &current.path, &mut document)?;
+                        content["document"] = document;
+                    }
+                    Ok(())
+                },
+            );
+        }
         self.write_validated_node(id, input, current)
     }
 
@@ -180,6 +215,7 @@ impl Operation<'_> {
         input: UpdateNode,
         current: StoredNode,
     ) -> Result<Value, Failure> {
+        self.reject_claimed_mutation(&current)?;
         let attribution =
             self.check_attribution(input.task_id.as_deref(), input.lease_token.as_deref())?;
         let title_changed = input
@@ -246,11 +282,16 @@ impl Operation<'_> {
             return Err(not_found());
         }
 
+        let revises = from_tree == "task"
+            && (input.revision.is_some() || self.active_work_lease(&from.id)?.is_some());
         match input.kind {
             EdgeKind::DependsOn if from_tree != "task" || to_tree != "task" || from.id == to.id => {
                 return Err(Failure::bad_request(
                     "dependencies require distinct task nodes",
                 ));
+            }
+            EdgeKind::DependsOn if revises && input.revision.is_some() => {
+                self.check_dependency_cycle(&from.id, &to.id)?
             }
             EdgeKind::DependsOn => self.check_dependency(&from.id, &to.id)?,
             EdgeKind::Records if from_tree != "history" => {
@@ -261,6 +302,29 @@ impl Operation<'_> {
             _ => {}
         }
         let kind = input.kind.name();
+        if from_tree == "task"
+            && (input.revision.is_some() || self.active_work_lease(&from.id)?.is_some())
+        {
+            return self.revise_claimed_content(
+                &from,
+                input.revision,
+                input.token.as_deref(),
+                |content| {
+                    let edges = content["edges"]
+                        .as_array_mut()
+                        .ok_or_else(Failure::internal)?;
+                    if edges
+                        .iter()
+                        .any(|edge| edge["kind"] == kind && edge["to_id"] == to.id)
+                    {
+                        return Err(Failure::new(409, "edge already exists"));
+                    }
+                    edges.push(json!({"kind":kind,"to_id":to.id,"path":to.path}));
+                    Ok(())
+                },
+            );
+        }
+        self.reject_claimed_mutation(&from)?;
         let inserted = self.query(
             "INSERT INTO edges (from_id, to_id, kind) VALUES (?1, ?2, ?3)
              ON CONFLICT(from_id, to_id, kind) DO UPDATE SET native = 1
@@ -274,7 +338,7 @@ impl Operation<'_> {
             .ok_or_else(|| Failure::new(409, "edge already exists"))
     }
 
-    fn check_dependency(&self, from: &str, to: &str) -> Result<(), Failure> {
+    pub(super) fn check_dependency(&self, from: &str, to: &str) -> Result<(), Failure> {
         let args = [json!(from), json!(to), json!(self.req.now)];
         let blocked = self.query(
             "SELECT 1 AS blocked
@@ -293,6 +357,10 @@ impl Operation<'_> {
             ));
         }
 
+        self.check_dependency_cycle(from, to)
+    }
+
+    pub(super) fn check_dependency_cycle(&self, from: &str, to: &str) -> Result<(), Failure> {
         let cycle = self.query(
             "WITH RECURSIVE dependencies(id) AS (
                  SELECT ?2
@@ -301,7 +369,7 @@ impl Operation<'_> {
                  WHERE e.kind = 'depends_on'
              )
              SELECT id FROM dependencies WHERE id = ?1 LIMIT 1",
-            &args[..2],
+            &[json!(from), json!(to)],
         )?;
         if !cycle.is_empty() {
             return Err(Failure::new(409, "task dependency would form a cycle"));

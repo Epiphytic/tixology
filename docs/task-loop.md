@@ -105,3 +105,20 @@ Place project specs under `/spec/project/` or `/spec/repository/` and rules unde
 Install the [agent turn plugin](../integrations/agent-turn/README.md) and start workers through its launcher. Use a fresh binding path with `tix claim-next --turn-binding FILE`; the file carries the project, ticket and public claim reference. The lease token is saved in the OS keystore. For a long-running task, `TIXOLOGY_TURN_BINDING=FILE tix heartbeat TICKET_ID --lease-seconds 900` renews the lease and its local expiration. The plugin records a comment on ordinary turn completion. Marking a ticket completed is explicit.
 
 Tix removes a bound token after acknowledged completion. The launcher registers the worker's PID and start time and runs `tix credentials gc` on exit. Ordinary invocations also check periodically for expired tokens and orphaned Tix-provisioned worker keys. A newly provisioned key gets 24 hours to attach to a process. A live registered process or unexpired bound lease keeps a worker key available. Manually created profiles, cold roots and epoch keys stay outside this inventory. Local collection removes key material; the issuer can revoke outstanding server grants with the subagent revoke command.
+
+## Revise instructions during a claim
+
+A claim returns the effective ticket revision, lease generation and pinned specification context. While executing the ticket, its holder can edit it with the current lease. A writer on the recorded delegation chain can submit revised instructions while the holder keeps the lease.
+
+```sh
+tix revise TICKET --revision 1 --json edit.json
+tix revision TICKET 2
+tix ack TICKET --revision 2 --token-file /private/lease
+tix complete TICKET --revision 2 --token-file /private/lease
+```
+
+The edit file supplies a title, a document, or both. The revision argument is the head you read. After a newer proposal supersedes it, refresh the diff before acknowledging. An active pending revision prevents completion. Its author can withdraw it with `tix withdraw TICKET --revision N`. The holder can use its existing turn binding to acknowledge or complete. For hook-driven completion after an edit, set `TIXOLOGY_TURN_REVISION` to the exact acknowledged revision.
+
+A peer writer can use `tix comment TICKET 'Build image is available'`. Follow the informational stream with `tix comments TICKET --after SEQUENCE`. The agent-turn plugin checks for new comments between tools or model calls, and supplies a read command when it finds them. To replace a live holder, use `tix claim TICKET --force` with read, write and claim authority. Replacing an explicit assignee also requires reassignment authority. The prior owner loses its lease immediately.
+
+Workers can discover credentials for their current task in the claim context. [Scoped secret delivery](scoped-secrets.md)

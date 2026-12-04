@@ -223,7 +223,31 @@ fn context_pages_are_bound_to_the_claim_and_graph_snapshot() {
     create(&p, "unrelated", "/task/unrelated/");
     p.check(1, "GET", &page, None, 200);
     create(&p, "spec-new", "/spec/project/spec-new/");
-    p.check(1, "GET", &page, None, 409);
+    assert_eq!(p.check(1, "GET", &page, None, 200), second);
+    let historical = p.check(1, "GET", "/tasks/pages/revision/1", None, 200);
+    assert_eq!(
+        historical["context"]["specifications"]
+            .as_array()
+            .unwrap()
+            .len(),
+        20
+    );
+    let cursor = historical["context"]["next_cursor"].as_str().unwrap();
+    let remaining = p.check(
+        1,
+        "GET",
+        &format!("/tasks/pages/revision/1?cursor={cursor}"),
+        None,
+        200,
+    );
+    assert_eq!(
+        remaining["context"]["specifications"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert!(remaining["context"]["next_cursor"].is_null());
 }
 
 #[test]
@@ -335,6 +359,28 @@ fn context_exports_readable_project_rdf_and_resolves_typed_local_spec_links() {
             .unwrap()
             .iter()
             .any(|spec| spec["id"] == "rdf-linked")
+    );
+    p.check(1, "POST", "/grants/rdf-reader-2/revoke", None, 200);
+    let resumed = p.check(2, "GET", "/tasks/rdf-task/context", None, 200);
+    assert!(
+        !resumed["project_ontologies"][0]["turtle"]
+            .as_str()
+            .unwrap()
+            .contains("rdf-linked")
+    );
+    assert!(
+        resumed["specifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|spec| spec["id"] != "rdf-linked")
+    );
+    let archived = p.check(2, "GET", "/tasks/rdf-task/revision/1", None, 200);
+    assert!(
+        !archived["context"]["project_ontologies"][0]["turtle"]
+            .as_str()
+            .unwrap()
+            .contains("rdf-linked")
     );
 }
 
@@ -491,7 +537,14 @@ fn accepted_turn_replay_survives_reassignment_of_provisioned_child() {
         1,
         "POST",
         "/tasks/child/reassign",
-        Some(json!({"assignee": pubkey(3)})),
+        Some(json!({"assignee":pubkey(3),"revision":lease["revision"]})),
+        200,
+    );
+    p.check(
+        2,
+        "POST",
+        "/tasks/child/ack",
+        Some(json!({"token":lease["token"],"revision":2})),
         200,
     );
     update.as_object_mut().unwrap().remove("token");

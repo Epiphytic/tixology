@@ -6,6 +6,13 @@
         "command": "./scripts/turn-update.py stop",
         "timeout": 45
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./scripts/turn-update.py comments",
+        "timeout": 8
+      }
     ]
   }
 }

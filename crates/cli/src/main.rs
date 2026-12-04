@@ -1,8 +1,10 @@
 mod agent;
 mod auth;
+mod claim_commands;
 mod init;
 mod keystore;
 mod lifecycle;
+mod secrets_runtime;
 mod setup;
 
 use std::{
@@ -217,9 +219,17 @@ enum Command {
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
     },
+    #[command(flatten)]
+    Ticket(claim_commands::TicketCommand),
+    /// Manage scoped secret providers and retrieve the worker catalog
+    #[command(subcommand)]
+    Secrets(claim_commands::SecretsCommand),
     /// Claim a particular task
     Claim {
         id: String,
+        /// Take over a live claim
+        #[arg(long)]
+        force: bool,
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
     },
@@ -235,6 +245,9 @@ enum Command {
     /// Complete a task using its lease
     Complete {
         id: String,
+        /// Effective work revision the worker completed
+        #[arg(long)]
+        revision: Option<u64>,
         /// Read the token from a file or standard input (-), overriding TIXOLOGY_LEASE_TOKEN
         #[arg(long, value_name = "FILE")]
         token_file: Option<std::path::PathBuf>,
@@ -274,6 +287,9 @@ enum KeyCommand {
 
 #[derive(Subcommand)]
 enum AuthorityCommand {
+    /// Manage a reference across all projects in a cold-root deployment
+    #[command(subcommand)]
+    Secrets(claim_commands::SecretAdmin),
     /// Print the live deployment's cold root and current epoch
     Status,
     /// Authorize an epoch using the cold root
@@ -387,7 +403,9 @@ impl Command {
             Self::Suggest { file } => {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
-            Self::Credentials(_)
+            Self::Secrets(cmd) => cmd.request()?,
+            Self::Ticket(_)
+            | Self::Credentials(_)
             | Self::Subagent(_)
             | Self::Approvals { .. }
             | Self::TurnUpdate { .. }
@@ -512,9 +530,14 @@ impl Command {
             Self::ClaimNext { lease_seconds, .. } => {
                 Request::lease("/tasks/claim-next", None, Some(lease_seconds))?
             }
-            Self::Claim { id, lease_seconds } => {
+            Self::Claim {
+                id,
+                lease_seconds,
+                force,
+            } => {
                 validate_id(&id)?;
-                Request::lease(format!("/tasks/{id}/claim"), None, Some(lease_seconds))?
+                let action = if force { "force" } else { "claim" };
+                Request::lease(format!("/tasks/{id}/{action}"), None, Some(lease_seconds))?
             }
             Self::Heartbeat {
                 id,
@@ -529,11 +552,7 @@ impl Command {
                     Some(lease_seconds),
                 )?
             }
-            Self::Complete { id, token_file } => {
-                validate_id(&id)?;
-                let token = read_token(token_file.as_deref())?;
-                Request::lease(format!("/tasks/{id}/complete"), Some(token.trim()), None)?
-            }
+            Self::Complete { .. } => unreachable!("completion handled by lease lifecycle"),
             Self::Reassign { id, assignee } => {
                 validate_id(&id)?;
                 check_principal(&assignee)?;
@@ -892,6 +911,16 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
+    if let Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) = options.command {
+        let site_profile = site.as_ref().map(|site| site.profile(false));
+        return secrets_runtime::run(
+            cmd,
+            &origin,
+            &project,
+            &credentials,
+            options.profile.as_deref().or(site_profile.as_deref()),
+        );
+    }
     let command = agent::dispatch(options.command, &origin, &project, &credentials)?;
     let Some(command) = command else {
         return Ok(());
@@ -948,6 +977,11 @@ fn run_authority(
             let recipient = recipient.ok_or_else(|| input_error("expected an epoch recipient"))?;
             nostr_public_key(&recipient).map_err(input_error)?;
             setup::epoch_request(&id, &recipient, expires_at)
+        }
+        AuthorityCommand::Secrets(cmd) => {
+            let mut request = cmd.request().map_err(input_error)?;
+            request.route = format!("{}{}", setup::AUTHORITY, request.route);
+            request
         }
         AuthorityCommand::Grant { file } => {
             let body = read_json(&file).map_err(input_error)?;
@@ -1020,6 +1054,17 @@ mod agent_command_tests {
     fn agent_commands_accept_documented_invocations() {
         for command in [
             vec!["next-task", "--wait", "--turn-binding", "/tmp/binding"],
+            vec!["claim", "ticket", "--force"],
+            vec!["ack", "ticket", "--revision", "2"],
+            vec!["withdraw", "ticket", "--revision", "2"],
+            vec!["complete", "ticket", "--revision", "2"],
+            vec!["revise", "ticket", "--revision", "1", "--json", "-"],
+            vec!["revision", "ticket", "1", "--cursor", "page"],
+            vec!["comment", "ticket", "For information"],
+            vec!["comments", "ticket", "--after", "7"],
+            vec!["secrets", "designate", "-"],
+            vec!["authority", "secrets", "checkout", "-"],
+            vec!["secrets", "catalog", "ticket", "--generation", "generation"],
             vec!["approvals", "list"],
             vec!["approvals", "--wait"],
             vec!["approve", "p1"],

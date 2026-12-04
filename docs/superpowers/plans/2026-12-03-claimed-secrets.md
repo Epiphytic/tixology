@@ -1,0 +1,10 @@
+# Claimed revisions and secret delivery implementation plan
+
+Implement the [approved design](../specs/2026-12-03-claims-and-secrets-design.md) in the existing shared Rust domain, SQLite and workerd adapters and signed CLI. Track the four phases under Beads tixology-94q.
+
+1. **Claim ownership and revisions.** First run a failing host test for a peer changing an active ticket. Add migration 0011 and domain guards for all mutation paths. Acquire the lease before building the immutable context. Test parent proposal, stale acknowledgment, peer comment, force takeover and revoked claim chains including concurrent completion. Preserve existing request compatibility outside active leases.
+2. **Secret authority and relay.** First demonstrate absent checkout and signed relay routes in cross-host QA. Add migration 0012, scoped designations, recipient policy, per-reference lookup and exclusive renewable checkout. Authenticated delivery and use recheck both generations. Exercise offline closest scope, key revocation, reconnect and cross-project boundaries.
+3. **Local custody.** Start with failing NIP-44 vector, bundle selection and process-bound retrieval tests. Implement signed delivery, trusted versioned local recipes, idempotent issuance ledger, RAM-only ciphertext, authenticated local IPC and a child consumer. Test equal expiry, superseded generations, process loss and absence of canary credentials from persistence.
+4. **CLI, hooks and integration.** Add failing command and cursor tests for claim --force, revise, ack, comments, revision history and secrets administration. Run the CLI against both hosts with independent signers. Use a controlled provider to race issuance with takeover. Run the full repository suite and representative profiles. Record actual outcomes, reconcile both ontologies, and submit the validated branch.
+
+Claude reviews the plan and phase changes in auto mode. Each worker owns one worktree. Merge verified commits into the feature branch before removing the worktrees.

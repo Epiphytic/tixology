@@ -15,11 +15,12 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
     DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot, DeploymentVersion, Failure,
-    MIGRATIONS, Reply, Request, WatchEvent, WatchFilter, applied_deployment_version,
-    apply_deployment_page, authorize_deployment_bootstrap, authorize_watch, authorize_watch_event,
-    deployment_projection_pending, deployment_snapshot_page, deployment_version,
-    dispatch_deployment, dispatch_project, drain_watch_events, next_deadline, parse_root_recipient,
-    reap_expired, require_legacy_authority,
+    MIGRATIONS, Reply, Request, SecretTransport, WatchEvent, WatchFilter,
+    applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
+    authorize_watch, authorize_watch_event, deployment_projection_pending,
+    deployment_snapshot_page, deployment_version, dispatch_bound_project, dispatch_deployment,
+    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
+    require_legacy_authority,
 };
 
 use crate::watch::{Subscription, WatchHub};
@@ -195,11 +196,22 @@ impl Store {
         }
     }
 
-    pub fn request(
+    #[cfg(test)]
+    fn request(
+        &self,
+        project: &str,
+        request: Request,
+        jwt_expires_at: Option<i64>,
+    ) -> StoreResult<Reply> {
+        self.bound_request(project, request, jwt_expires_at, None)
+    }
+
+    pub fn bound_request(
         &self,
         project: &str,
         mut request: Request,
         jwt_expires_at: Option<i64>,
+        transport: Option<SecretTransport<'_>>,
     ) -> StoreResult<Reply> {
         let path = self.path(project);
         let mut connection = if path.try_exists()? {
@@ -258,7 +270,13 @@ impl Store {
             {
                 return Err(project_failure(401, "authentication event expired"));
             }
-            dispatch_project(&Sqlite(connection), &request, project, now_micros)
+            dispatch_bound_project(
+                &Sqlite(connection),
+                &request,
+                project,
+                now_micros,
+                transport,
+            )
         };
         let result = if reconciled {
             // The request's writes can roll back independently of the

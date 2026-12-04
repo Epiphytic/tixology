@@ -18,16 +18,11 @@ def workflow(name):
 class ReleaseWorkflows(unittest.TestCase):
     def test_release_checks_run_trusted_same_repository_heads_on_bel(self):
         checks = workflow("release-checks.yml")
-        self.assertEqual(set(checks["on"]), {"pull_request_target"})
-        self.assertEqual(checks["on"]["pull_request_target"]["branches"], ["main"])
+        self.assertEqual(set(checks["on"]), {"pull_request"})
+        self.assertEqual(checks["on"]["pull_request"]["branches"], ["main"])
         job = checks["jobs"]["install"]
         self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
-        self.assertEqual(
-            job["if"],
-            "github.event.pull_request.head.repo.full_name == github.repository"
-            """ && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), """
-            "github.event.pull_request.author_association)",
-        )
+        self.assertEqual(job["if"], "github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id")
         self.assertEqual(checks["permissions"], {"contents": "read"})
         checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.head.sha }}")

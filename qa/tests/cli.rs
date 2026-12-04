@@ -88,7 +88,39 @@ fn cli_can_claim_renew_and_finish_a_task() {
     signer.set(2);
     let claim = run(&["claim", "child"], None, None);
     let child_token = claim["token"].as_str().unwrap();
+    signer.set(1);
+    let proposal = run(
+        &["revise", "child", "--revision", "1", "--json", "-"],
+        Some(json!({"title":"Use the revised CSV format"})),
+        None,
+    );
+    let revision = proposal["pending_revision"]["revision"]
+        .as_u64()
+        .unwrap()
+        .to_string();
+    run(
+        &["comment", "child", "Updated format available."],
+        None,
+        None,
+    );
+    signer.set(2);
+    let feed = run(&["comments", "child"], None, None);
+    assert_eq!(feed["updates"][0]["comment"], "Updated format available.");
+    expected_exit.set(1);
     run(&["complete", "child"], None, Some(child_token));
+    expected_exit.set(0);
+    run(
+        &["ack", "child", "--revision", &revision],
+        None,
+        Some(child_token),
+    );
+    let archived = run(&["revision", "child", "1"], None, None);
+    assert_eq!(archived["task"]["title"], "Child work");
+    run(
+        &["complete", "child", "--revision", &revision],
+        None,
+        Some(child_token),
+    );
     expected_exit.set(1);
     run(&["complete", "child"], None, Some(child_token));
 }
