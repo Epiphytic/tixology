@@ -74,6 +74,7 @@ tx:jwt a tx:Capability ;
 tx:delegation a tx:Capability ;
   tx:partOf tx:authority ;
   rdfs:label "Root grants, delegation and revocation" ;
+  rdfs:seeAlso tx:proposePoolReadGrants ;
   rdfs:comment "In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr or JWT principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Task roots grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective." ;
   tx:implementedBy <crates/domain/src/authority.rs>, <migrations/0002_authority.sql> ;
   tx:verifiedBy <qa/tests/proposals.rs>, <qa/tests/deployment.rs>, <crates/domain/tests/authority.rs>,
@@ -117,7 +118,7 @@ tx:handoff a tx:Capability ;
 tx:queue a tx:Capability ;
   tx:partOf tx:tasks ;
   rdfs:label "Ordered ready queue and atomic claims" ;
-  rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions ;
+  rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions, tx:proposePoolReadGrants ;
   rdfs:comment "GET /tasks/ready selects eligible tasks by canonical path with an optional after path cursor and a page limit of 100. The queue requires read and claim authority, a matching assignee when assigned, completed dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically. No work returns JSON null. POST /tasks/{id}/claim selects a specific task. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease." ;
   tx:implementedBy <crates/domain/src/tasks.rs>, <migrations/0003_tasks.sql> ;
   tx:verifiedBy <qa/tests/agent_context.rs>, <qa/tests/worker_pool.rs>, <qa/tests/tasks.rs>,

@@ -1,10 +1,10 @@
 @base <https://github.com/Epiphytic/tixology/> .
-@prefix commit: <commit/> .
+@prefix c: <commit/> .
 @prefix workflowDesign: <blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/> .
 @prefix importDesign: <blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/> .
 @prefix deploymentFiles: <blob/ee7172c96d9ada173496599e263c7e8157461c17/deploy/cloudflare/> .
 @prefix qa: <blob/main/qa/> .
-@prefix conformance: <blob/main/qa/tests/> .
+@prefix test: <blob/main/qa/tests/> .
 @prefix : <urn:tixology:repo:> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -24,7 +24,7 @@
 
 :initial a :Commit ;
   rdfs:label "Initialize Rust library" ;
-  :url commit:991333961a8c018db6d7759240fdc981f17af8b7 ;
+  :url c:991333961a8c018db6d7759240fdc981f17af8b7 ;
   :committedAt "2026-12-03T06:08:48Z"^^xsd:dateTime .
 
 :pr1 a :PullRequest ;
@@ -32,7 +32,7 @@
   rdfs:comment "Defines the project forest, Nostr-first recursive authority, seven delivery milestones and acceptance checks." ;
   :number 1 ;
   :url <pull/1> ;
-  :mergeCommit commit:47d2bc9358733c76e3b349159602a7009cb432de ;
+  :mergeCommit c:47d2bc9358733c76e3b349159602a7009cb432de ;
   :state "merged" ;
   :mergedAt "2026-12-03T06:24:51Z"^^xsd:dateTime ;
   :follows :initial ;
@@ -44,7 +44,7 @@
   :number 2 ;
   :workItem "tixology-qai" ;
   :url <pull/2> ;
-  :mergeCommit commit:f297a9bd0f94ae82d360d4ea2c3124f8d38cd814 ;
+  :mergeCommit c:f297a9bd0f94ae82d360d4ea2c3124f8d38cd814 ;
   :state "merged" ;
   :mergedAt "2026-12-03T06:31:32Z"^^xsd:dateTime ;
   :follows :pr1 ;
@@ -56,7 +56,7 @@
   :number 3 ;
   :workItem "tixology-dn8" ;
   :url <pull/3> ;
-  :mergeCommit commit:cabce4cbe1d648bef00aef51bb7a43e19136b19b ;
+  :mergeCommit c:cabce4cbe1d648bef00aef51bb7a43e19136b19b ;
   :state "merged" ;
   :mergedAt "2026-12-03T06:43:44Z"^^xsd:dateTime ;
   :follows :pr2 ;
@@ -68,7 +68,7 @@
   :number 4 ;
   :workItem "tixology-jiq" ;
   :url <pull/4> ;
-  :mergeCommit commit:fc90f142382c2f009df66d95842f30986b18291b ;
+  :mergeCommit c:fc90f142382c2f009df66d95842f30986b18291b ;
   :state "merged" ;
   :mergedAt "2026-12-03T06:59:26Z"^^xsd:dateTime ;
   :follows :pr3 ;
@@ -80,7 +80,7 @@
   :number 5 ;
   :workItem "tixology-0zw" ;
   :url <pull/5> ;
-  :mergeCommit commit:4d9e1fb6cff56701776344a9ab3fbbd2612ae3ba ;
+  :mergeCommit c:4d9e1fb6cff56701776344a9ab3fbbd2612ae3ba ;
   :state "merged" ;
   :mergedAt "2026-12-03T07:08:16Z"^^xsd:dateTime ;
   :follows :pr4 ;
@@ -92,7 +92,7 @@
   :number 6 ;
   :workItem "tixology-cnl" ;
   :url <pull/6> ;
-  :mergeCommit commit:68e73f75d248f9241554f02b32c7b5f41a501933 ;
+  :mergeCommit c:68e73f75d248f9241554f02b32c7b5f41a501933 ;
   :state "merged" ;
   :mergedAt "2026-12-03T07:18:12Z"^^xsd:dateTime ;
   :follows :pr5 ;
@@ -104,7 +104,7 @@
   :number 7 ;
   :workItem "tixology-b1c" ;
   :url <pull/7> ;
-  :mergeCommit commit:fe4d290d798d3ee60fb349c91ea2533c2216eda9 ;
+  :mergeCommit c:fe4d290d798d3ee60fb349c91ea2533c2216eda9 ;
   :state "merged" ;
   :mergedAt "2026-12-03T07:31:47Z"^^xsd:dateTime ;
   :follows :pr6 ;
@@ -116,7 +116,7 @@
   :number 8 ;
   :workItem "tixology-gx4" ;
   :url <pull/8> ;
-  :mergeCommit commit:e1f76a6fbadc48587a7daf08c7a50f6c9d70c793 ;
+  :mergeCommit c:e1f76a6fbadc48587a7daf08c7a50f6c9d70c793 ;
   :state "merged" ;
   :mergedAt "2026-12-03T07:48:42Z"^^xsd:dateTime ;
   :follows :pr7 ;
@@ -127,7 +127,7 @@
   rdfs:comment "Adds linked RDF/Turtle graphs for implemented capabilities, evidence, pull requests and design decisions, with offline validation and a repository-wide maintenance workflow." ;
   :number 9 ;
   :url <pull/9> ;
-  :mergeCommit commit:bc2f9fa7a7ecc53143e19e5098850c0c258d0d54 ;
+  :mergeCommit c:bc2f9fa7a7ecc53143e19e5098850c0c258d0d54 ;
   :state "merged" ;
   :mergedAt "2026-12-03T17:42:11Z"^^xsd:dateTime ;
   :follows :pr8 ;
@@ -138,7 +138,7 @@
   rdfs:comment "Proposes signed POST /imports for branch-scoped import and explicit task sync on both hosts, with stable source bindings, conflict policies, transactional authorization and shared acceptance criteria. Reconciles the linked repository ontologies for the proposal." ;
   :number 10 ;
   :url <pull/10> ;
-  :mergeCommit commit:1118c20baf06c02a19efdcd4e6a4b9ff4ed3608c ;
+  :mergeCommit c:1118c20baf06c02a19efdcd4e6a4b9ff4ed3608c ;
   :state "merged" ;
   :mergedAt "2026-12-03T17:41:53Z"^^xsd:dateTime ;
   :follows :pr9 ;
@@ -151,14 +151,14 @@
   :number 11 ;
   :workItem "tixology-4ke" ;
   :url <pull/11> ;
-  :mergeCommit commit:34d48be41c2be892fa7dc11d4481a669d65e0408 ;
+  :mergeCommit c:34d48be41c2be892fa7dc11d4481a669d65e0408 ;
   :state "merged" ;
   :mergedAt "2026-12-03T21:48:00Z"^^xsd:dateTime ;
   :follows :pr10, :pr9 ;
   :affects :specification, :imports, :importConflicts, :beadsImports, :rdfImports, :runtime, :migrations, :nodes, :edges, :authority, :tasks, :context, :watches, :cli, :verification, :repositoryOntologies ;
-  :evidence commit:157af9cd21008111c8c68a7ed322f8f30f507428,
-    commit:e4e5bb5330d5d2280a71dd2cd038daf2a1ef89fc, commit:795a97c122546fe7746c66dea5468bf9c2d24401,
-    commit:57108241cdc19e4e4aeafb24e0f39580f7eab425, conformance:imports.rs,
+  :evidence c:157af9cd21008111c8c68a7ed322f8f30f507428,
+    c:e4e5bb5330d5d2280a71dd2cd038daf2a1ef89fc, c:795a97c122546fe7746c66dea5468bf9c2d24401,
+    c:57108241cdc19e4e4aeafb24e0f39580f7eab425, test:imports.rs,
     qa:profile.py,
     <blob/dbffb0052abdf4be257f310c2ff52588a7058afc/qa/README.md#scoped-import-profile> .
 
@@ -167,31 +167,31 @@
   rdfs:comment "Adds Terraform deployment for distinct development and production Worker sites, local Nostr signing profiles, and deployment and credential verification. Updates the repository ontologies and reconciles the scoped-import pull request's merge metadata." ;
   :number 12 ;
   :url <pull/12> ;
-  :mergeCommit commit:01a19bef912ecd8367ec3f2ef06279546b62b854 ;
+  :mergeCommit c:01a19bef912ecd8367ec3f2ef06279546b62b854 ;
   :state "merged" ;
   :mergedAt "2026-12-03T23:23:55Z"^^xsd:dateTime ;
   :workItem "tixology-jmd", "tixology-jmd.1", "tixology-jmd.2" ;
   :follows :scopedImportsImplementation ;
   :affects :release, :operations, :cloudflareSites, :cli, :signingProfiles, :verification, :repositoryOntologies ;
-  :evidence commit:ff3c3cb0d4487b21b582c3c336d981369bcdf48e,
-    commit:90566b2ab8d4abe5347a79b3f91014c62a847c0c, commit:7a3af9b65c6b090a2c277e9cb63580dd22fb2b94,
-    commit:653de593cf32433e0511d7e77ce19ea8a78db266 .
+  :evidence c:ff3c3cb0d4487b21b582c3c336d981369bcdf48e,
+    c:90566b2ab8d4abe5347a79b3f91014c62a847c0c, c:7a3af9b65c6b090a2c277e9cb63580dd22fb2b94,
+    c:653de593cf32433e0511d7e77ce19ea8a78db266 .
 
 :deploymentEpochAuthority a :PullRequest ;
   rdfs:label "Provision deployment cold roots and revocable working epochs" ;
   rdfs:comment "Adds deployment-wide working epochs, attenuated grants and principal revocation to native SQLite and workerd. Adds named Cloudflare site setup and cold-root recovery through the CLI and Terraform. Updates the repository specification and history and links the dual-host and local setup checks. The base branch is delivered by pull request 12." ;
   :number 13 ;
   :url <pull/13> ;
-  :mergeCommit commit:5795c474bc17039d168007a73dd09b79fd00f80d ;
+  :mergeCommit c:5795c474bc17039d168007a73dd09b79fd00f80d ;
   :state "merged" ;
   :mergedAt "2026-12-03T23:23:51Z"^^xsd:dateTime ;
   :workItem "tixology-f49" ;
   :follows :cloudDeployAndKeystore ;
   :affects :specification, :runtime, :migrations, :authority, :delegation, :deploymentAuthority, :deploymentRecovery, :leaseRecovery, :watchRecovery, :release, :cli, :signingProfiles, :operations, :cloudflareSites, :siteSetup, :verification, :repositoryOntologies ;
-  :evidence commit:b5f08ce28a6bf9339178b84128fd07a7867fab82,
-    commit:b7c666ef5c506d5f146e96e39633844beb5b4c1c, commit:2264e1efc166a929dc9317b16c9427135168a2a9,
-    commit:6675e0dc61ed5e89261204a0f087107bec85b067, conformance:deployment.rs,
-    commit:c48ce27b33937213c0b625e7c88adf9f7d270a02, commit:e1d1e4aad3a42aaa0d0fa7d648faded46b555368,
+  :evidence c:b5f08ce28a6bf9339178b84128fd07a7867fab82,
+    c:b7c666ef5c506d5f146e96e39633844beb5b4c1c, c:2264e1efc166a929dc9317b16c9427135168a2a9,
+    c:6675e0dc61ed5e89261204a0f087107bec85b067, test:deployment.rs,
+    c:c48ce27b33937213c0b625e7c88adf9f7d270a02, c:e1d1e4aad3a42aaa0d0fa7d648faded46b555368,
     qa:setup-keyring.sh, ontology:specification.ttl,
     ontology:history.ttl .
 
@@ -200,7 +200,7 @@
   rdfs:comment "Adds the tix command and preserves tixology, initializes local clients or named deployments, installs attestation-verified release binaries, and documents version selection and release recovery. Adds release fixtures and reconciles both repository graphs, including verified merge metadata for pull requests 12 and 13. The release run for this merge was cancelled before publication." ;
   :number 14 ;
   :url <pull/14> ;
-  :mergeCommit commit:a022bd8c5deca0da04acdd3dcfca48d7b6514ead ;
+  :mergeCommit c:a022bd8c5deca0da04acdd3dcfca48d7b6514ead ;
   :state "merged" ;
   :mergedAt "2026-12-03T23:40:17Z"^^xsd:dateTime ;
   :workItem "tixology-siz" ;
@@ -214,7 +214,7 @@
   rdfs:comment "Moves GitHub Actions jobs to Epiphytic self-hosted runners, documents downloading the installer from the public repository, and updates CLI attestation verification for the release workflow. Preserves the four platform targets and reconciles both repository graphs." ;
   :number 15 ;
   :url <pull/15> ;
-  :mergeCommit commit:28eec477971d998a65510c32f570661f3b3849f9 ;
+  :mergeCommit c:28eec477971d998a65510c32f570661f3b3849f9 ;
   :state "merged" ;
   :mergedAt "2026-12-03T23:49:45Z"^^xsd:dateTime ;
   :workItem "tixology-35h" ;
@@ -237,7 +237,7 @@
   :affects :specification, :tasks, :context, :authority, :delegation, :signingProfiles, :memory, :watches, :cli, :cliLocalInit, :verification, :repositoryOntologies ;
   :evidence workflowDesign:2026-12-03-agent-workflow-design.md,
     <blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/.beads/issues.jsonl>, <pull/16/files>,
-    conformance:repository_ontology.rs .
+    test:repository_ontology.rs .
 
 :sharedCore a :Decision ;
   rdfs:label "Share project rules across runtimes" ;
@@ -273,106 +273,106 @@
   rdfs:comment "Run a common fixture for persistence across restart, transactional rollback, foreign keys and FTS5 against disposable native and local workerd instances." ;
   :recordedIn :pr2 ;
   :affects :runtime ;
-  :evidence commit:3200e4100783127bd14efdea2687f042138e659c .
+  :evidence c:3200e4100783127bd14efdea2687f042138e659c .
 
 :indexedIncomingEdges a :Decision ;
   rdfs:label "Verify incoming-edge lookup through an index" ;
   rdfs:comment "Add an incoming-edge query-plan check because reverse traversal needs indexed lookup. Document the initial migration contract explicitly." ;
   :recordedIn :pr2 ;
   :affects :runtime, :context ;
-  :evidence commit:c6261ad737303220a434b5a85f2ad66bf3e5c418 .
+  :evidence c:c6261ad737303220a434b5a85f2ad66bf3e5c418 .
 
 :signedRequests a :Decision ;
   rdfs:label "Share NIP-98 request authentication" ;
   rdfs:comment "Verify the signed URL, method and body binding and consume mutation event IDs to prevent replay. Use independent keypairs to exercise the common authenticated HTTP contract." ;
   :recordedIn :pr3 ;
   :affects :authority, :runtime ;
-  :evidence commit:dde876798a290ec4dde6544e753e00915509f3c4,
-    commit:3c35b823dffbee1ad969897c8fcf675331bb1b52 .
+  :evidence c:dde876798a290ec4dde6544e753e00915509f3c4,
+    c:3c35b823dffbee1ad969897c8fcf675331bb1b52 .
 
 :rootRecovery a :Decision ;
   rdfs:label "Recover roots and tighten forest authorization" ;
   rdfs:comment "Add operator recovery for compromised root principals and tighten forest mutation permission checks. Verify root recovery on both hosts." ;
   :recordedIn :pr3 ;
   :affects :authority ;
-  :evidence commit:3b48fd4a62ddba3f9a75dc83e083a1a4e7c79ea2 .
+  :evidence c:3b48fd4a62ddba3f9a75dc83e083a1a4e7c79ea2 .
 
 :explicitBootstrap a :Decision ;
   rdfs:label "Restrict project creation to operator bootstrap" ;
   rdfs:comment "Create persistent project storage through explicit operator bootstrap so ordinary project requests cannot initialize missing storage." ;
   :recordedIn :pr3 ;
   :affects :runtime, :authority ;
-  :evidence commit:567b4a53eed24e71257bc0c1e7e4fab55cec70b3 .
+  :evidence c:567b4a53eed24e71257bc0c1e7e4fab55cec70b3 .
 
 :writeReceipt a :Decision ;
   rdfs:label "Return a receipt for write-only updates" ;
   rdfs:comment "Return a mutation acknowledgement when a principal may write without a read grant. This permits delegated writes without exposing readable node contents." ;
   :recordedIn :pr3 ;
   :affects :authority ;
-  :evidence commit:6e06db2d4d3dac9ddcf8712507fbf0b39a04500b .
+  :evidence c:6e06db2d4d3dac9ddcf8712507fbf0b39a04500b .
 
 :atomicHandoff a :Decision ;
   rdfs:label "Commit assignment, scoped grants and task creation together" ;
   rdfs:comment "Store idempotency with the handoff and use an expiring token to gate heartbeat and completion. Recover leases so another agent can claim after expiry without giving a previous claimant authority to complete." ;
   :recordedIn :pr4 ;
   :affects :tasks, :authority ;
-  :evidence commit:61d82e6dc813d88957e284b144b97b9ce00d4760 .
+  :evidence c:61d82e6dc813d88957e284b144b97b9ce00d4760 .
 
 :leaseFencing a :Decision ;
   rdfs:label "Fence live leases on authority changes" ;
   rdfs:comment "Bind lease-backed writes to current authority and enforce valid task dependencies so revoked agents and invalid dependencies cannot drive task transitions." ;
   :recordedIn :pr4 ;
   :affects :tasks, :authority ;
-  :evidence commit:ec6a8c465824c691aaff5c602c6c5343de5357d9 .
+  :evidence c:ec6a8c465824c691aaff5c602c6c5343de5357d9 .
 
 :atomicAlarm a :Decision ;
   rdfs:label "Commit Worker task writes and alarm changes together" ;
   rdfs:comment "Include alarm changes in the Worker transaction so task writes and their recovery schedule succeed or roll back together." ;
   :recordedIn :pr4 ;
   :affects :tasks, :runtime ;
-  :evidence commit:ddace20e0fd405e69b6c15101e4a2105e012cac3 .
+  :evidence c:ddace20e0fd405e69b6c15101e4a2105e012cac3 .
 
 :boundedSelection a :Decision ;
   rdfs:label "Select context with per-root layer and depth" ;
   rdfs:comment "Traverse the authorized graph from independent project, task or role roots, preserving the layer metadata and the direction of visible edges omitted at the boundary." ;
   :recordedIn :pr5 ;
   :affects :context, :authority ;
-  :evidence commit:1a85fc267fb9130f3a77fb807cfba941bdf26a22 .
+  :evidence c:1a85fc267fb9130f3a77fb807cfba941bdf26a22 .
 
 :sharedProjection a :Decision ;
   rdfs:label "Preserve boundary direction across three formats" ;
   rdfs:comment "Represent the same graph in JSON-LD, YAML and Turtle. Verify structural and explicit relationships and boundary directions across output formats." ;
   :recordedIn :pr5 ;
   :affects :context ;
-  :evidence commit:402f8ad35fc3365dbf87888ec8c8b2df37bc4930 .
+  :evidence c:402f8ad35fc3365dbf87888ec8c8b2df37bc4930 .
 
 :readOnlyExport a :Decision ;
   rdfs:label "Read native exports without reserving the writer slot" ;
   rdfs:comment "Use a read transaction for native graph exports so a read-only operation does not reserve SQLite's writer slot." ;
   :recordedIn :pr5 ;
   :affects :context, :runtime ;
-  :evidence commit:423086ea6cfb49c2b9f54f3a2a6e3aaabf468759 .
+  :evidence c:423086ea6cfb49c2b9f54f3a2a6e3aaabf468759 .
 
 :immutableMemory a :Decision ;
   rdfs:label "Append immutable decisions and expose scoped timelines" ;
   rdfs:comment "Record timestamped historical entries and links to affected nodes so prior decisions remain available under the project's authorization rules." ;
   :recordedIn :pr6 ;
   :affects :memory, :authority ;
-  :evidence commit:66df2660d0edf64c80d70367eab3e9af35e3a3ae .
+  :evidence c:66df2660d0edf64c80d70367eab3e9af35e3a3ae .
 
 :independentHistoryCap a :Decision ;
   rdfs:label "Cap attached history independently of structural depth" ;
   rdfs:comment "Limit historical attachments separately from graph traversal so callers can bound memory while retaining selected structural relationships." ;
   :recordedIn :pr6 ;
   :affects :memory, :context ;
-  :evidence commit:ba1be214bc4a278850023078b390cc36a9d90cc7 .
+  :evidence c:ba1be214bc4a278850023078b390cc36a9d90cc7 .
 
 :exactSearchScopes a :Decision ;
   rdfs:label "Use exact scope tokens and validate indexed paths" ;
   rdfs:comment "Filter FTS matches with exact scope terms and check each indexed path against the live row because a database restore can reassign implicit row IDs." ;
   :recordedIn :pr6 ;
   :affects :memory, :authority ;
-  :evidence commit:b739a3e322cf923462fc747f7e1fc5112e53ebf7 .
+  :evidence c:b739a3e322cf923462fc747f7e1fc5112e53ebf7 .
 
 :committedWatches a :Decision ;
   rdfs:label "Publish committed task transitions through authorized watches" ;
@@ -386,44 +386,44 @@
   rdfs:comment "Use code 4003 for denied access and 4013 for native subscribers that fall behind their bounded queue, giving reconnecting clients a distinct reason to refresh." ;
   :recordedIn :pr7 ;
   :affects :watches, :authority ;
-  :evidence commit:90caadb063f4a8d32f8e192ffc274a21503e3198 .
+  :evidence c:90caadb063f4a8d32f8e192ffc274a21503e3198 .
 
 :jwtProofs a :Decision ;
   rdfs:label "Bind JWT mutations to the agent and request" ;
   rdfs:comment "Verify pinned ES256 access tokens locally and derive project-specific principals. Require a request-bound DPoP proof for writes so an unbound token cannot mutate, then apply the common grant model." ;
   :recordedIn :pr8 ;
   :affects :authority, :release ;
-  :evidence commit:ba3cf6b23c58cd73a244aa34b718b9e6fe377724 .
+  :evidence c:ba3cf6b23c58cd73a244aa34b718b9e6fe377724 .
 
 :nativeIdleExpiry a :Decision ;
   rdfs:label "Expire native JWT watches while idle" ;
   rdfs:comment "Close idle watches on access-token expiry and reject ambiguous authorization headers. Credential expiry takes effect without waiting for a matching task update." ;
   :recordedIn :pr8 ;
   :affects :watches, :authority ;
-  :evidence commit:f7184244cf333dc71c5e8b7cc70490ce2c1b4a49 .
+  :evidence c:f7184244cf333dc71c5e8b7cc70490ce2c1b4a49 .
 
 :workerIdleExpiry a :Decision ;
   rdfs:label "Expire Worker JWT watches through the shared alarm" ;
   rdfs:comment "Schedule credential expiry alongside lease deadlines, including across hibernation, so idle sockets do not outlive their JWT credentials when no task change occurs." ;
   :recordedIn :pr8 ;
   :affects :watches, :authority, :runtime ;
-  :evidence commit:cde1b7ced19f1f0137fc553977377a7975d024bc,
-    commit:23abf37a03157eecc77a4a0d82607ea2f68da674 .
+  :evidence c:cde1b7ced19f1f0137fc553977377a7975d024bc,
+    c:23abf37a03157eecc77a4a0d82607ea2f68da674 .
 
 :releaseAcceptance a :Decision ;
   rdfs:label "Close release verification after dual-host acceptance and review" ;
   rdfs:comment "Exercise the end-to-end delegation contract, idle expiry, proof replay and native snapshot restore, and compare measured release artifacts with the initial runtime baseline." ;
   :recordedIn :pr8 ;
   :affects :release, :watches, :authority, :runtime ;
-  :evidence commit:65cc5fdcfccd61516c0bec0d9db01785d16135f3,
-    commit:b4b624596e75536450da7d42d1c5c93de3d252ee, commit:4a906d9ae449cd3de74a0ebf34e234136e34755c .
+  :evidence c:65cc5fdcfccd61516c0bec0d9db01785d16135f3,
+    c:b4b624596e75536450da7d42d1c5c93de3d252ee, c:4a906d9ae449cd3de74a0ebf34e234136e34755c .
 
 :linkedRepositoryGraphs a :Decision ;
   rdfs:label "Maintain linked specification and history graphs" ;
   rdfs:comment "Use two linked Turtle graphs and a shared vocabulary so changes can be traced from pull requests and design decisions to implemented capabilities and their evidence. Assign an ontology-maintenance subagent to reconcile both graphs for each repository update, and validate the linked evidence before integration." ;
   :recordedIn :pr9 ;
   :affects :repositoryOntologies ;
-  :evidence commit:d871d9f433caf21322b4f9a7bab97a8d8bff1922,
+  :evidence c:d871d9f433caf21322b4f9a7bab97a8d8bff1922,
     <blob/d871d9f433caf21322b4f9a7bab97a8d8bff1922/AGENTS.md> .
 
 :verifiedFeaturePullRequests a :Decision ;
@@ -464,7 +464,7 @@
   :affects :imports, :importConflicts, :beadsImports, :rdfImports, :migrations, :edges ;
   :evidence <blob/157af9cd21008111c8c68a7ed322f8f30f507428/migrations/0006_imports.sql>,
     <blob/157af9cd21008111c8c68a7ed322f8f30f507428/crates/domain/src/imports.rs>,
-    commit:b76005a876e673311d76372a3571a5dfce4a3bab .
+    c:b76005a876e673311d76372a3571a5dfce4a3bab .
 
 :implementationReviewWorkflow a :Decision ;
   rdfs:label "Track and verify implementation phases before integration" ;
@@ -478,14 +478,14 @@
   rdfs:comment "Allow a history graph to be added or replayed, and reject policy-selected replacements of its assertions. A separate source binding can append new history facts." ;
   :recordedIn :scopedImportsImplementation ;
   :affects :rdfImports, :authority, :memory ;
-  :evidence commit:5604ea692751ec0422b30bc9f90669fde536d271 .
+  :evidence c:5604ea692751ec0422b30bc9f90669fde536d271 .
 
 :nativeCompletionProvenance a :Decision ;
   rdfs:label "Preserve completion recorded by the native task lifecycle" ;
   rdfs:comment "Track native completion provenance separately from source-owned closures and revision clocks. Require subsequent source edits to retain a native completion instant even after an intervening accepted source revision." ;
   :recordedIn :scopedImportsImplementation ;
   :affects :beadsImports, :importConflicts, :migrations, :tasks ;
-  :evidence commit:4617636ef467c8070143bd43d7b992a48ff9e65d .
+  :evidence c:4617636ef467c8070143bd43d7b992a48ff9e65d .
 
 :independentCompletionTimes a :Decision ;
   rdfs:label "Retain separate Beads and native completion timestamps" ;
@@ -493,7 +493,7 @@
   :recordedIn :scopedImportsImplementation ;
   :supersedes :nativeCompletionProvenance ;
   :affects :beadsImports, :importConflicts, :tasks ;
-  :evidence commit:f112cab19a877ab01ec6f96ccd2c016463981f84,
+  :evidence c:f112cab19a877ab01ec6f96ccd2c016463981f84,
     <blob/2249af7fec0e37d86efbc24bfafa23add1996a10/qa/tests/imports.rs> .
 
 :importTurtleMediaType a :Decision ;
@@ -501,14 +501,14 @@
   rdfs:comment "Use text/turtle for imported graph exports on both hosts, consistent with regular Turtle export. Assert the exact response media type in the shared signed graph round-trip test." ;
   :recordedIn :scopedImportsImplementation ;
   :affects :rdfImports, :context, :verification ;
-  :evidence commit:2249af7fec0e37d86efbc24bfafa23add1996a10 .
+  :evidence c:2249af7fec0e37d86efbc24bfafa23add1996a10 .
 
 :boundedRdfMatching a :Decision ;
   rdfs:label "Match adjacent blank nodes within a fixed comparison budget" ;
   rdfs:comment "Use already-mapped neighbors to narrow possible blank-node matches before backtracking. Exercise an RDF collection with a long blank-node chain on local workerd while retaining a fixed search limit." ;
   :recordedIn :scopedImportsImplementation ;
   :affects :rdfImports, :verification ;
-  :evidence commit:0d8cf3b5bc2f6b2fcf81aa7b6f47abb3887fd5e1 .
+  :evidence c:0d8cf3b5bc2f6b2fcf81aa7b6f47abb3887fd5e1 .
 
 :separateCloudflareSites a :Decision ;
   rdfs:label "Provision independent Cloudflare Workers on custom HTTPS domains" ;
@@ -524,25 +524,25 @@
   rdfs:comment "Keep Nostr signing keys in macOS Keychain or Linux Secret Service. Preserve environment credentials for headless use and reject requests that select both an explicit stored profile and environment credentials. Serialize CLI creation on Linux with a non-preemptible D-Bus name while checking and writing the profile." ;
   :recordedIn :cloudDeployAndKeystore ;
   :affects :cli, :signingProfiles ;
-  :evidence commit:90566b2ab8d4abe5347a79b3f91014c62a847c0c,
-    commit:7a3af9b65c6b090a2c277e9cb63580dd22fb2b94, commit:653de593cf32433e0511d7e77ce19ea8a78db266 .
+  :evidence c:90566b2ab8d4abe5347a79b3f91014c62a847c0c,
+    c:7a3af9b65c6b090a2c277e9cb63580dd22fb2b94, c:653de593cf32433e0511d7e77ce19ea8a78db266 .
 
 :coldRootWorkingEpochs a :Decision ;
   rdfs:label "Separate the deployment trust anchor from working identities" ;
   rdfs:comment "Keep one configured cold public key per site. The cold key issues working epochs and can revoke epoch keys or itself. Working epochs can delegate across all projects or narrow a grant to a project and branch. A new cold public key retires the previous generation without replacing project storage. Only the cold key and live working epochs can revoke ordinary principals across the deployment." ;
   :recordedIn :deploymentEpochAuthority ;
   :affects :authority, :deploymentAuthority, :deploymentRecovery, :operations ;
-  :evidence commit:b5f08ce28a6bf9339178b84128fd07a7867fab82,
-    commit:996b30304ab968ef084fd764ec564be82435c753, commit:0c220e20661bccff507f0d52c467da4585165f00,
-    <blob/main/docs/authority.md>, conformance:deployment.rs .
+  :evidence c:b5f08ce28a6bf9339178b84128fd07a7867fab82,
+    c:996b30304ab968ef084fd764ec564be82435c753, c:0c220e20661bccff507f0d52c467da4585165f00,
+    <blob/main/docs/authority.md>, test:deployment.rs .
 
 :versionedDeploymentProjection a :Decision ;
   rdfs:label "Project deployment grants from a versioned ledger" ;
   rdfs:comment "Project scoped grant IDs into the existing project grant model, including deployment ancestry in the same delegation depth limit as project grants. Reconcile grants and principal revocations before authorization and watch delivery. Compare ledger and revision identity before applying a delta so a missing, rolled back or divergent ledger cannot revive older authority." ;
   :recordedIn :deploymentEpochAuthority ;
   :affects :runtime, :migrations, :delegation, :deploymentAuthority, :deploymentRecovery, :leaseRecovery, :watchRecovery ;
-  :evidence commit:1bb1b28c037baa32eec0955507391a924d8554aa,
-    commit:9c538bc803f213cdb619a158a247f5784522f70b, commit:60e45830ccf1e3193cda26efc459c678ec39a0c8,
+  :evidence c:1bb1b28c037baa32eec0955507391a924d8554aa,
+    c:9c538bc803f213cdb619a158a247f5784522f70b, c:60e45830ccf1e3193cda26efc459c678ec39a0c8,
     <blob/main/crates/domain/tests/authority/deployment.rs> .
 
 :configuredCloudflareSiteSetup a :Decision ;
@@ -551,8 +551,8 @@
   :recordedIn :deploymentEpochAuthority ;
   :supersedes :separateCloudflareSites ;
   :affects :cli, :signingProfiles, :operations, :cloudflareSites, :siteSetup ;
-  :evidence commit:2264e1efc166a929dc9317b16c9427135168a2a9,
-    commit:98831028f9a1759c1a61b5579f8081ae6968e4f9, commit:514e49444d07ee576c14e05d255137b21b2dd2f3,
+  :evidence c:2264e1efc166a929dc9317b16c9427135168a2a9,
+    c:98831028f9a1759c1a61b5579f8081ae6968e4f9, c:514e49444d07ee576c14e05d255137b21b2dd2f3,
     <blob/main/deploy/cloudflare/tests/sites.tftest.hcl>, qa:setup-keyring.sh .
 
 :pagedDeploymentRevocations a :Decision ;
@@ -560,8 +560,8 @@
   rdfs:comment "Transfer at most 512 outstanding revocations per signed project request and persist the project cursor. Verify the ledger history referenced by both the last completed projection and the pending cursor. Existing projections receive refreshed grants only at finalization. Stage recipients who have project grants so finalization can release affected leases without scanning the full revocation history. Test ledger advances and mismatched pages in the domain and verify three-page catch-up across workerd restarts, including rejection of a divergent revision. Pending projects deny normal operations, and watches close instead of delivering an event under incomplete authority." ;
   :recordedIn :deploymentEpochAuthority ;
   :affects :migrations, :deploymentRecovery, :leaseRecovery, :watchRecovery, :verification ;
-  :evidence commit:b51067e0a25d74d3266dd7c81b84bb5771875be9,
-    commit:bc3a78cfefc46b49b465986112bc8a3a75e56919, <blob/main/migrations/0008_deployment_sync.sql>,
+  :evidence c:b51067e0a25d74d3266dd7c81b84bb5771875be9,
+    c:bc3a78cfefc46b49b465986112bc8a3a75e56919, <blob/main/migrations/0008_deployment_sync.sql>,
     <blob/main/crates/domain/tests/authority/deployment.rs>, <blob/main/crates/native/tests/http.rs>,
     <blob/main/crates/worker/tests/local.py> .
 
@@ -652,58 +652,58 @@
   :supersedes :agentTicketWorkflowDesign ;
   :number 17 ;
   :url <pull/17> ;
-  :mergeCommit commit:de971852e4650a34cf3354b497b5d805ae641c16 ;
+  :mergeCommit c:de971852e4650a34cf3354b497b5d805ae641c16 ;
   :state "merged" ;
   :mergedAt "2026-12-04T04:15:44Z"^^xsd:dateTime ;
   :workItem "tixology-7o6", "tixology-7o6.1", "tixology-7o6.2", "tixology-7o6.3", "tixology-7o6.4", "tixology-7o6.5", "tixology-7o6.6", "tixology-7o6.7", "tixology-7o6.8" ;
   :follows :agentTicketWorkflowDesign, :orgRunnerFleet ;
   :affects :specification, :migrations, :authority, :delegation, :deploymentAuthority, :tasks, :handoff, :queue, :leaseRecovery, :context, :memory, :watches, :watchRecovery, :cli, :cliLocalInit, :signingProfiles, :verification, :repositoryOntologies, :agentWorkflows, :claimResume, :claimContext, :subagentProvisioning, :reviewedProposals, :workflowQueueWatches, :hostTurnHooks, :workerCredentialLifecycle, :supervisedWorkerLoop ;
-  :evidence <pull/17/files>, commit:28eec477971d998a65510c32f570661f3b3849f9, <blob/main/docs/task-loop.md>,
+  :evidence <pull/17/files>, c:28eec477971d998a65510c32f570661f3b3849f9, <blob/main/docs/task-loop.md>,
     ontology:specification.ttl, ontology:history.ttl,
-    conformance:repository_ontology.rs .
+    test:repository_ontology.rs .
 
 :reuseLiveLeaseIncarnation a :Decision ;
   rdfs:label "Resume a signer's original live lease" ;
   rdfs:comment "Serialize resume with new claims on both runtimes. Keep the same lease incarnation, token and deadline on resume. Sort by original claim time and ticket ID. Paginate current authorized context without embedding lease credentials in context cursors or exposing protected RDF references. Recheck the task, claim and scope when continuing the traversal." ;
   :recordedIn :agentTicketWorkflowImplementation ;
   :affects :queue, :claimResume, :claimContext, :leaseRecovery ;
-  :evidence commit:568779c54de1094dace59ae12a6b45bde4088d84,
-    commit:cb54b4aa717c9bca932ab84243160fad3a51a0a7, conformance:agent_context.rs .
+  :evidence c:568779c54de1094dace59ae12a6b45bde4088d84,
+    c:cb54b4aa717c9bca932ab84243160fad3a51a0a7, test:agent_context.rs .
 
 :provisionedIdentityLifecycle a :Decision ;
   rdfs:label "Separate provisioned worker credentials from server authority" ;
   rdfs:comment "Retry with the same client provisioning operation, keychain identity and server-side digest. Pin explicit handoff pointers to public keys and store project origin and ID with managed worker profiles. A worker can start with that profile and recover its project defaults. The keystore fixture exercises the assigned-key handoff, cold start, revocation, abandoned launches and retention of unmanaged signers. Collect only marked worker identities and bound tokens, honor a registered process or live lease, and renew the local deadline with a bound heartbeat. Issuer revocation remains a signed service operation over grant ancestry. Explicit local selection fails closed on a mismatched pointer." ;
   :recordedIn :agentTicketWorkflowImplementation ;
   :affects :subagentProvisioning, :workerCredentialLifecycle, :signingProfiles, :leaseRecovery ;
-  :evidence commit:4863462b58315f06331c016edf060ece50ef1647,
-    commit:0f37f8a1e05cb3342e41df83e32d2f7201c8a821, commit:bef21a0a58ba490f8ba34df15beb4c6eb757e10d,
-    commit:4769654fb6f696b434aa96bcfa7b03029468c22d, commit:81309e9b9b821f0898915a25af00b67410a57d1e,
-    commit:40caf3678498e297eb47b74bce83496b311a27bc, qa:credential_gc.py .
+  :evidence c:4863462b58315f06331c016edf060ece50ef1647,
+    c:0f37f8a1e05cb3342e41df83e32d2f7201c8a821, c:bef21a0a58ba490f8ba34df15beb4c6eb757e10d,
+    c:4769654fb6f696b434aa96bcfa7b03029468c22d, c:81309e9b9b821f0898915a25af00b67410a57d1e,
+    c:40caf3678498e297eb47b74bce83496b311a27bc, qa:credential_gc.py .
 
 :reviewUsesScopedActions a :Decision ;
   rdfs:label "Authorize suggestion and review independently of direct edits" ;
   rdfs:comment "Allocate distinct action bits without reinterpreting existing grants. Give scoped read plus suggest the ability to submit a typed proposal. Scope approve or write to every affected change target, check the proposer again, forbid self-review and record each stale, ineligible, rejected or applied result. Commit the outcome and supported mutations together. Keep only actionable proposals in the review queue and expose immutable settled outcomes through a separate scoped history endpoint. The proposed follow-up enters the queue only after review." ;
   :recordedIn :agentTicketWorkflowImplementation ;
   :affects :delegation, :deploymentAuthority, :reviewedProposals, :memory, :agentWorkflows ;
-  :evidence commit:f76ec2a173719b808335fdde339c15dc14420438,
-    commit:7f1c6204e7798615f9e9fcf2c8f84bbcf0f4c929, commit:64ed84d167caf710a512ad53e8144c833d1a9241,
-    conformance:proposals.rs .
+  :evidence c:f76ec2a173719b808335fdde339c15dc14420438,
+    c:7f1c6204e7798615f9e9fcf2c8f84bbcf0f4c929, c:64ed84d167caf710a512ad53e8144c833d1a9241,
+    test:proposals.rs .
 
 :webSocketsRecheckWorkflowState a :Decision ;
   rdfs:label "Use WebSockets to prompt fresh authorized queue requests" ;
   rdfs:comment "Connect before checking for work, refresh on reconnect and use commit-derived queue notifications as hints. Scope each task signal to current authority and emit generic approval wakeups for authorized reviewers. Keep claim and proposal transitions on signed requests. Test competing workers and resumption under the same signer, and exercise readiness after dependency completion and lease expiry." ;
   :recordedIn :agentTicketWorkflowImplementation ;
   :affects :workflowQueueWatches, :queue, :reviewedProposals, :verification ;
-  :evidence commit:5a30a5eab092c6aad9589cbdff2ffb53a9679552,
-    commit:3c3cf1fc9b5201a4a35a8989894a34e59bbc8790, conformance:watch.rs,
-    conformance:worker_pool.rs .
+  :evidence c:5a30a5eab092c6aad9589cbdff2ffb53a9679552,
+    c:3c3cf1fc9b5201a4a35a8989894a34e59bbc8790, test:watch.rs,
+    test:worker_pool.rs .
 
 :recordClaimBoundHostTurns a :Decision ;
   rdfs:label "Use one authenticated update protocol for three host integrations" ;
   rdfs:comment "Use the host's documented turn hook to deliver a signer-bound comment and optional explicit state. Save the outbox alongside its public claim reference and keep the lease token in the OS credential store. Deduplicate against the original signed update after acknowledgement. Retain retryable items and show rejections. Require explicit state for completion." ;
   :recordedIn :agentTicketWorkflowImplementation ;
   :affects :hostTurnHooks, :leaseRecovery, :workerCredentialLifecycle ;
-  :evidence commit:e71c93d3e27a622534d3968dbc0ab8a8073c70be, <blob/main/integrations/agent-turn/README.md>,
+  :evidence c:e71c93d3e27a622534d3968dbc0ab8a8073c70be, <blob/main/integrations/agent-turn/README.md>,
     qa:agent_turn.py, qa:live_agent_turn.py .
 
 :deriveCanonicalProjectName a :Decision ;
@@ -718,9 +718,9 @@
   rdfs:comment "Run shared signed contracts against native SQLite and local workerd. Use actual installed Codex, Claude Code and Antigravity CLI for turn-hook delivery. Test worker collection with real disposable macOS Keychain and Linux Secret Service stores. The release-check workflow includes a Linux collection job on the configured Epiphytic fleet. The local run also used fresh Codex and Claude Code sessions for a scoped proposal and review, then claimed the approved follow-up with an independent worker. The GitHub check rollup was empty when this history was reconciled." ;
   :recordedIn :agentTicketWorkflowImplementation ;
   :affects :verification, :hostTurnHooks, :workerCredentialLifecycle, :agentWorkflows ;
-  :evidence commit:83e1d161e39a57f5ca99e41d0df3ad832ad852be,
-    commit:ef2ab4ad2a6ffe671691ba2c99cbe8847e1ae897, commit:4c01710981ef20a6d3e701c17da56bf39c4e8cc2,
-    conformance:agent_context.rs, qa:live_agent_turn.py,
+  :evidence c:83e1d161e39a57f5ca99e41d0df3ad832ad852be,
+    c:ef2ab4ad2a6ffe671691ba2c99cbe8847e1ae897, c:4c01710981ef20a6d3e701c17da56bf39c4e8cc2,
+    test:agent_context.rs, qa:live_agent_turn.py,
     qa:live_agent_workflow.py, qa:approval_tui.py, qa:credential_gc.py,
     checks:release-checks.yml .
 
@@ -731,7 +731,7 @@
   :recordedIn :agentTicketWorkflowImplementation ;
   :affects :queue, :claimContext, :verification ;
   :evidence qa:profile.py, qa:README.md\#agent-workflow-verification,
-    conformance:agent_context.rs, <blob/main/.beads/issues.jsonl> .
+    test:agent_context.rs, <blob/main/.beads/issues.jsonl> .
 
 :fitRepositoryGraphEnvelope a :Decision ;
   rdfs:label "Keep repository Turtle graphs within the signed import envelope" ;
@@ -739,7 +739,7 @@
   :recordedIn :agentTicketWorkflowImplementation ;
   :affects :repositoryOntologies, :rdfImports, :verification ;
   :evidence ontology:specification.ttl, ontology:history.ttl,
-    conformance:imports.rs, conformance:repository_ontology.rs .
+    test:imports.rs, test:repository_ontology.rs .
 
 
 :continueOnlyAfterVerifiedCompletion a :Decision ;
@@ -747,7 +747,7 @@
   rdfs:comment "An explicitly prepared completion, accepted delivery and the server’s completed status gate the next claim. Run the successor in a fresh host process. Preserve the binding when a worker stops before satisfying the gate and remove per-ticket state after completion. On the recorded local run, a pointer-only worker completed two tickets in distinct Claude Code sessions in 19.34 seconds. Twelve deterministic adapter tests passed. The same delivery integration was also exercised in real Codex, Claude Code and Antigravity CLI sessions. The shared conformance run passed 52 cases plus interactive terminal review on each of native SQLite and local workerd." ;
   :recordedIn :agentTicketWorkflowImplementation ;
   :affects :supervisedWorkerLoop, :workflowQueueWatches, :hostTurnHooks, :workerCredentialLifecycle, :verification ;
-  :evidence commit:d91037c670d225f55fb166d980186ff585e5d625, qa:agent_turn.py,
+  :evidence c:d91037c670d225f55fb166d980186ff585e5d625, qa:agent_turn.py,
     qa:live_agent_turn.py, qa:run.py, qa:approval_tui.py .
 
 :claimedRevisionsAndSecretsDesign a :PullRequest ;
@@ -756,14 +756,14 @@
   :number 18 ;
   :url <pull/18> ;
   :state "merged" ;
-  :mergeCommit commit:e7480dccde3714ad59c48e23743ed5267d1c6e86 ;
+  :mergeCommit c:e7480dccde3714ad59c48e23743ed5267d1c6e86 ;
   :mergedAt "2026-12-04T05:07:21Z"^^xsd:dateTime ;
   :workItem "tixology-tdd" ;
   :follows :agentTicketWorkflowImplementation ;
   :affects :tasks, :queue, :leaseRecovery, :claimResume, :claimContext, :delegation, :deploymentAuthority, :signingProfiles, :workerCredentialLifecycle, :hostTurnHooks, :watches, :verification, :repositoryOntologies ;
   :evidence <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md>,
     <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/.beads/issues.jsonl>, <pull/18/files>,
-    conformance:repository_ontology.rs .
+    test:repository_ontology.rs .
 
 :acknowledgeClaimedTicketRevisions a :Decision ;
   rdfs:label "Propose a claim snapshot and explicit revision acknowledgment" ;
@@ -791,7 +791,7 @@
   rdfs:label "feat: protect claimed revisions and deliver scoped secrets" ;
   rdfs:comment "Implements acknowledged revisions, immutable context, forced takeover, cursor comments, scoped manager checkouts and credential delivery. Moves release checks to pull_request. Reconciles the graphs with the merged design and compacts Turtle." ;
   :number 19 ; :url <pull/19> ; :state "merged" ;
-  :mergeCommit commit:737e4e8dcc6009816a4654a76a73967e50df1eb2 ;
+  :mergeCommit c:737e4e8dcc6009816a4654a76a73967e50df1eb2 ;
   :mergedAt "2026-12-04T08:01:05Z"^^xsd:dateTime ;
   :workItem "tixology-94q" ;
   :follows :claimedRevisionsAndSecretsDesign ;
@@ -807,8 +807,8 @@
   :affects :claimedTicketRevisions, :scopedSecretManagement, :secretDelivery ;
   rdfs:seeAlso :acknowledgeClaimedTicketRevisions, :delegateScopedSecretManagement, :fenceSecretDeliveryAndCustody ;
   :evidence <blob/main/migrations/0011_claim_revisions.sql>, <blob/main/migrations/0012_secret_routing.sql>,
-    <blob/main/crates/cli/src/secrets_runtime/manager.rs>, conformance:claimed_revisions.rs, conformance:secrets.rs,
-    conformance:agent_context.rs, qa:secret_session.py, qa:README.md\#claimed-context-and-scoped-secret-delivery .
+    <blob/main/crates/cli/src/secrets_runtime/manager.rs>, test:claimed_revisions.rs, test:secrets.rs,
+    test:agent_context.rs, qa:secret_session.py, qa:README.md\#claimed-context-and-scoped-secret-delivery .
 
 :runReleaseChecksOnPullRequests a :Decision ;
   rdfs:label "Run pre-merge release checks in pull request context" ;
@@ -821,11 +821,11 @@
 :federatedAuthPlan a :PullRequest ;
   rdfs:label "docs: plan OIDC and SPIFFE authentication" ;
   :number 20 ; :url <pull/20> ; :state "open" ;
-  rdfs:comment "Proposes six Beads phases for principal mapping, trust rotation, interactive login, workload reads and writes, and cross-host verification. Reconciles the repository graphs, including PR 16 closure and PR 19 merge metadata." ;
+  rdfs:comment "Proposes six Beads phases for principal mapping, trust rotation, interactive login, workload reads and writes, and cross-host verification. Adds a proposed pool and individual-grant pattern. Reconciles the repository graphs, including PR 16 closure and PR 19 merge metadata." ;
   :workItem "tixology-78t" ;
   :follows :claimedRevisionsAndSecretsImplementation ;
-  :affects :authority, :jwt, :delegation, :runtime, :cli, :signingProfiles, :watches, :verification, :repositoryOntologies ;
-  :evidence <pull/20/files>, commit:aa66e3605780221023faecc31722c49d8e7da729,
+  :affects :authority, :jwt, :delegation, :runtime, :cli, :signingProfiles, :watches, :queue, :claimResume, :verification, :repositoryOntologies ;
+  :evidence <pull/20/files>, c:aa66e3605780221023faecc31722c49d8e7da729,
     <blob/main/docs/superpowers/plans/2026-12-04-federated-auth.md>, <blob/main/.beads/issues.jsonl>,
     <pull/16>, <pull/19>, ontology:specification.ttl, ontology:history.ttl, ontology:vocabulary.ttl .
 
@@ -842,3 +842,10 @@
   :recordedIn :federatedAuthPlan ;
   :affects :authority, :runtime, :cli, :watches, :verification ;
   :evidence federated:decisions-for-review .
+
+:proposePoolReadGrants a :Decision ;
+  rdfs:label "Propose pool reads and individual mutation grants" ;
+  rdfs:comment "Bind project-local pools to verified membership. Limit pool grants to nondelegable read and keep mutation grants, leases and audit actors individual. Recheck pool access at use and disable an individual across all grant paths without affecting siblings." ;
+  :recordedIn :federatedAuthPlan ;
+  :affects :authority, :delegation, :queue, :claimResume, :watches, :verification ;
+  :evidence federated:recommended-pattern-for-pools-and-individual-agents .
