@@ -18,6 +18,7 @@ use wasm_bindgen::prelude::*;
 use worker::*;
 
 mod deployment;
+mod federation;
 mod relay;
 use deployment::{AuthoritySnapshot, DEPLOYMENT_OBJECT, cold_root, deployment_fetch};
 
@@ -161,56 +162,89 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         format!("/{route}")
     };
     let proof = request.headers().get("dpop")?;
-    let (principal, event_id, valid_until, mechanism, credential_expires_at) =
-        if method == "GET" && target == "/v1/deployment" && body.is_empty() {
-            (
-                String::new(),
-                String::new(),
-                now + 60,
-                CredentialMechanism::Nostr,
-                None,
-            )
-        } else {
-            let Some(header) = request.headers().get("authorization")? else {
+    let selected_profile = request.headers().get("tixology-auth-profile")?;
+    if deployment && selected_profile.is_some() {
+        return error_response("unauthorized", 401);
+    }
+    let (principal, event_id, valid_until, mechanism, credential_expires_at) = if method == "GET"
+        && target == "/v1/deployment"
+        && body.is_empty()
+    {
+        (
+            String::new(),
+            String::new(),
+            now + 60,
+            CredentialMechanism::Nostr,
+            None,
+        )
+    } else {
+        let Some(header) = request.headers().get("authorization")? else {
+            return error_response("unauthorized", 401);
+        };
+        let url = format!("{origin}{target}");
+        let read_only = is_read_only(&method, &relative_route);
+        let verified = if let Some(name) = selected_profile {
+            let profile = match federation::profile(&env, &name) {
+                Ok(Some(profile)) => profile,
+                Ok(None) => return error_response("unauthorized", 401),
+                Err(_) => {
+                    return error_response("invalid federated authentication configuration", 500);
+                }
+            };
+            let Ok(keys) = federation::keys(&env, &name, &profile, &header).await else {
                 return error_response("unauthorized", 401);
             };
+            profile.verify_http(
+                keys.as_ref(),
+                &header,
+                proof.as_deref(),
+                project,
+                &url,
+                &method,
+                &body,
+                unix_seconds(),
+                read_only,
+            )
+        } else {
             let verify = |jwt: Option<&JwtConfig>| {
                 verify_http(
                     &header,
                     proof.as_deref(),
                     jwt,
                     project,
-                    &format!("{origin}{target}"),
+                    &url,
                     &method,
                     &body,
                     now,
-                    is_read_only(&method, &relative_route),
+                    read_only,
                 )
             };
-            let verified = if deployment {
-                Ok(verify(None))
+            if deployment {
+                verify(None)
             } else {
-                JWT_CONFIG.with(|cached| {
+                match JWT_CONFIG.with(|cached| {
                     cached
                         .get_or_init(|| configured_jwt(&env))
                         .as_ref()
                         .map_err(|_| ())
                         .map(|jwt| verify(jwt.as_ref()))
-                })
-            };
-            let verified = match verified {
-                Ok(Ok(verified)) => verified,
-                Ok(Err(_)) => return error_response("unauthorized", 401),
-                Err(_) => return error_response("invalid JWT configuration", 500),
-            };
-            (
-                verified.principal,
-                verified.event_id,
-                verified.valid_until,
-                verified.mechanism,
-                verified.credential_expires_at,
-            )
+                }) {
+                    Ok(verified) => verified,
+                    Err(_) => return error_response("invalid JWT configuration", 500),
+                }
+            }
         };
+        let Ok(verified) = verified else {
+            return error_response("unauthorized", 401);
+        };
+        (
+            verified.principal,
+            verified.event_id,
+            verified.valid_until,
+            verified.mechanism,
+            verified.credential_expires_at,
+        )
+    };
 
     if !deployment {
         if selection.is_none() {
@@ -327,6 +361,7 @@ pub struct Project {
     // Hold through commit and publication so a concurrent subscription or
     // authority mutation cannot interleave with delivery of the committed batch.
     transaction_order: Mutex<()>,
+    remote_trust: federation::RemoteTrust,
     #[cfg(feature = "storage-probe")]
     watch_instance: f64,
 }
@@ -339,13 +374,18 @@ impl DurableObject for Project {
             state,
             initialized: Cell::new(false),
             transaction_order: Mutex::new(()),
+            remote_trust: federation::RemoteTrust::default(),
             #[cfg(feature = "storage-probe")]
             watch_instance: js_sys::Math::random(),
         }
     }
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
-        if request.path() != "/" {
+        let path = request.path();
+        if federation::internal_trust_path(&path) {
+            return self.trust_fetch(request).await;
+        }
+        if path != "/" {
             let namespace = self.env.durable_object("PROJECTS")?;
             if self.state.id() != namespace.id_from_name(DEPLOYMENT_OBJECT)? {
                 return error_response("route not found", 404);

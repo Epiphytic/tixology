@@ -1,3 +1,4 @@
+mod federation;
 mod relay;
 mod store;
 mod watch;
@@ -88,12 +89,18 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
+    let federation = match std::env::var("TIXOLOGY_FEDERATED_AUTH_CONFIG") {
+        Ok(config) => Some(Arc::new(federation::Federation::new(&config)?)),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
     let app = Router::new().fallback(handle).with_state(Server {
         store: Store::with_authority(directory, cold_root.clone())?,
         cold_mode: cold_root.is_some(),
         origin,
         operator,
         jwt,
+        federation,
         relay: relay::Hub::default(),
     });
 
@@ -109,6 +116,7 @@ struct Server {
     origin: String,
     operator: String,
     jwt: Option<Arc<JwtConfig>>,
+    federation: Option<Arc<federation::Federation>>,
     relay: relay::Hub,
 }
 
@@ -118,7 +126,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         StatusCode::UNAUTHORIZED,
         Json(serde_json::json!({"error": "unauthorized"})),
     );
-    if ["authorization", "dpop"]
+    if ["authorization", "dpop", "tixology-auth-profile"]
         .iter()
         .any(|name| parts.headers.get_all(*name).iter().nth(1).is_some())
     {
@@ -181,6 +189,18 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         Ok(proof) => proof,
         Err(_) => return unauthorized.into_response(),
     };
+    let selected_profile = match parts
+        .headers
+        .get("tixology-auth-profile")
+        .map(|header| header.to_str())
+        .transpose()
+    {
+        Ok(profile) => profile,
+        Err(_) => return unauthorized.into_response(),
+    };
+    if deployment && selected_profile.is_some() {
+        return unauthorized.into_response();
+    }
     let method = parts.method.as_str();
     let (principal, event_id, valid_until, mechanism, credential_expires_at) =
         if method == "GET" && target.as_str() == "/v1/deployment" && body.is_empty() {
@@ -195,21 +215,46 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
             let Some(header) = header else {
                 return unauthorized.into_response();
             };
-            let Ok(verified) = tixology_identity::verify_http(
-                header,
-                proof,
-                if deployment {
-                    None
-                } else {
-                    server.jwt.as_deref()
-                },
-                project,
-                &url,
-                method,
-                &body,
-                now,
-                is_read_only(method, &relative_route),
-            ) else {
+            let read_only = is_read_only(method, &relative_route);
+            let verified = if let Some(name) = selected_profile {
+                let Some(federation) = &server.federation else {
+                    return unauthorized.into_response();
+                };
+                let Some(profile) = federation.config.profile(name) else {
+                    return unauthorized.into_response();
+                };
+                let Ok(keys) = federation.keys(name, profile, header).await else {
+                    return unauthorized.into_response();
+                };
+                profile.verify_http(
+                    keys.as_ref(),
+                    header,
+                    proof,
+                    project,
+                    &url,
+                    method,
+                    &body,
+                    unix_seconds(),
+                    read_only,
+                )
+            } else {
+                tixology_identity::verify_http(
+                    header,
+                    proof,
+                    if deployment {
+                        None
+                    } else {
+                        server.jwt.as_deref()
+                    },
+                    project,
+                    &url,
+                    method,
+                    &body,
+                    now,
+                    read_only,
+                )
+            };
+            let Ok(verified) = verified else {
                 return unauthorized.into_response();
             };
             (

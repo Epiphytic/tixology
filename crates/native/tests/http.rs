@@ -1097,3 +1097,18 @@ fn beads_import_rejects_ambiguous_json_identifiers() {
         assert_eq!(status, 400, "{reply}");
     }
 }
+
+#[test]
+fn unknown_profile_cannot_fall_back_to_legacy_jwt() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = jwt_server(dir.path());
+    let now = epoch_seconds();
+    let token = jwt_token(now, now + 30, false);
+    let headers = format!("Authorization: Bearer {token}\r\n");
+    let path = "/projects/alpha/tasks/ready";
+    assert_eq!(server.send("GET", path, "", &headers).0, 200);
+    let selected = format!("{headers}Tixology-Auth-Profile: unknown\r\n");
+    assert_eq!(server.send("GET", path, "", &selected).0, 401);
+    let repeated = format!("{selected}Tixology-Auth-Profile: unknown\r\n");
+    assert_eq!(server.send("GET", path, "", &repeated).0, 401);
+}

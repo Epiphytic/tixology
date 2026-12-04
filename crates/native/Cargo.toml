@@ -11,6 +11,7 @@ tixology-ontology = { path = "../ontology" }
 tixology-identity = { path = "../identity" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
 http-body-util = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
