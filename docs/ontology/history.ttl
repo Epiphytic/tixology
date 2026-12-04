@@ -2,6 +2,7 @@
 @prefix c: <commit/>.
 @prefix wd: <blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/>.
 @prefix im: <blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/>.
+@prefix cfm: <blob/main/deploy/cloudflare/>.
 @prefix cf: <blob/ee7172c96d9ada173496599e263c7e8157461c17/deploy/cloudflare/>.
 @prefix qa: <blob/main/qa/>.
 @prefix test: <blob/main/qa/tests/>.
@@ -920,8 +921,8 @@ ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spi
 :devWorkerRelease a pr: ;
   r:label "feat(deploy): automate dev releases and keep Terraform state in R2" ;
   :number 25 ; :url <pull/25> ; :state "open" ;
-  :workItem "tixology-nub", "tixology-d6c", "tixology-qbs", "tixology-hcq" ;
-  r:comment "Automates dev releases, scopes credentials and moves state to R2. Prod stays manual. Live rollout is pending. Records PR 20’s merge." ;
+  :workItem "tixology-nub", "tixology-d6c", "tixology-qbs", "tixology-hcq", "tixology-rvt" ;
+  r:comment "Automates dev releases, discovers deployment settings, scopes credentials and moves state to R2. Prod stays manual. Live rollout is pending. Records PR 20’s merge." ;
   :follows fp: ;
   on: :release, :cliReleasePublication, :operations, :cloudflareSites, :siteSetup, v:, rg: ;
   ev: <pull/25/files>, checks:release.yml, ci:deploy_dev.py, ci:test_workflows.py, ci:test_deploy_dev.py, main:docs\/operations.md, test:repository_ontology.rs .
@@ -935,14 +936,14 @@ ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spi
 
 :onboardDeploymentCredentials a :Decision ;
   r:label "Separate deployment and state credentials" ;
-  r:comment "Verify issued account tokens before delivery. Write local provisioning and R2 credentials privately. Send the dev-only token to the main-only environment. Attempt revocation on failure." ;
+  r:comment "Use Wrangler OAuth for read-only account and active-zone discovery. Verify issued tokens before delivery and store local credentials privately. Verify the dev-only token policy before delivery to the main-only environment. Attempt revocation on failure." ;
   in: :devWorkerRelease ;
   on: :siteSetup, :cloudflareSites, :operations ;
-  ev: <blob/main/deploy/cloudflare/credentials.py>, <blob/main/deploy/cloudflare/tests/test_credentials.py>, <blob/main/deploy/cloudflare/credentials.md>, checks:release-checks.yml .
+  ev: cfm:credentials.py, cfm:discovery.py, cfm:tests\/test_credentials.py, cfm:tests\/test_discover.py, cfm:credentials.md, checks:release-checks.yml .
 
 :storeTerraformStateInR2 a :Decision ;
   r:label "Keep per-site Terraform state in private R2" ;
   r:comment "Lock per-site S3 keys. Guard the backup path before conditional upload. Verify remote bytes before retaining a backup and marking local state migrated." ;
   in: :devWorkerRelease ;
   on: :siteSetup, :cloudflareSites, :operations ;
-  ev: <blob/main/deploy/cloudflare/main.tf>, <blob/main/deploy/cloudflare/deploy.sh>, <blob/main/deploy/cloudflare/tests/test_deploy.py>, <blob/main/deploy/cloudflare/state.md>, checks:release-checks.yml .
+  ev: cfm:main.tf, cfm:deploy.sh, cfm:tests\/test_deploy.py, cfm:state.md, checks:release-checks.yml .

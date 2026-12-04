@@ -322,11 +322,11 @@
 :siteSetup a :Capability ;
   :partOf :cloudflareSites ;
   r:label "Named-site setup and initial epoch provisioning" ;
-  r:comment "Setup defaults to dev and accepts a site name. Init deploy can choose a checkout. Setup prompts for missing settings and hides prompted tokens. Onboarding verifies issued tokens, writes scoped Terraform and R2 credentials to a private ignored file and sends the dev Worker token to the main-only GitHub dev environment. Failed delivery triggers revocation. Setup reuses settings and distinct cold and working profiles in the OS credential store. It asks the operator to approve a saved Terraform plan, verifies the cold root over HTTPS and issues the initial epoch. Later issuance needs an authority command. Operator-key upgrades need an explicit Terraform apply before initial issuance." ;
+  r:comment "Init deploy selects a site and checkout, defaulting to dev. Setup prompts without echoing tokens and reuses settings and distinct OS-keystore profiles. Read-only Wrangler OAuth discovery finds the account and most-specific active zones, then saves settings privately. Onboarding verifies scoped tokens before local or main-only GitHub delivery. Failed delivery triggers revocation. After operator approval of a saved plan, setup verifies the HTTPS cold root and issues the first epoch. Later issuance uses an authority command. Operator-key upgrades require explicit Terraform apply before issuance." ;
   :implementedBy cli:init.rs, cli:setup.rs, cli:setup\/config.rs,
-    cf:deploy.sh, cf:credentials.py, doc:operations.md ;
+    cf:deploy.sh, cf:credentials.py, cf:discovery.py, doc:operations.md ;
   :verifiedBy ct:init.rs, ct:http.rs,
-    cf:tests\/test_deploy.py, cf:tests\/test_credentials.py, qa:setup-keyring.sh .
+    cf:tests\/test_deploy.py, cf:tests\/test_credentials.py, cf:tests\/test_discover.py, qa:setup-keyring.sh .
 
 :verification a :Capability ;
   :partOf :release ;
