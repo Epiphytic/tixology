@@ -923,7 +923,7 @@ ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spi
   r:label "docs: plan shared external references for agent context" ;
   :number 24 ; :url <pull/24> ; :state "open" ;
   :workItem "tixology-7he", "tixology-7o4" ;
-  r:comment "Proposes a shared external reference contract for project records and the authorized agent context that presents their links. Also proposes an optional outbound GitHub mirror. Reconciles the recorded merge of pull request 20." ;
+  r:comment "Proposes a shared external reference contract for project records and the authorized agent context that presents their links. Also proposes background GitHub mirroring. Reconciles the recorded merge of pull request 20." ;
   :follows :scopedKnowledgePlan, :federatedAuthPlan ;
   on: :nodes, :edges, :context, :claimContext, :rdfImports, :tasks, :claimedTicketRevisions, ops:, verify:, repoGraphs: ;
   ev: <pull/24/files>, knowledgePlan:,
@@ -938,7 +938,7 @@ ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spi
 
 :proposeOutboundGitHubMirror a d: ;
   r:label "Propose an optional outbound GitHub ontology mirror" ;
-  r:comment "After accepted revisions are addressable, authorize a scoped GitHub binding and enqueue accepted revisions transactionally. Publish one recoverable ordered Git commit per event and pause on lost authority or branch divergence. Keep Tixology authoritative, expose scoped status and retry, and verify staged delivery on SQLite and local workerd." ;
+  r:comment "Queue accepted revisions transactionally under an authorized binding. Publish ordered Git commits outside the write path, pausing on authority loss or divergence. An optional container cache can use a local volume or hydrate from immutable R2 bundles. Keep checkpoints in Tixology. Test nonblocking writes and cache recovery on SQLite and local workerd." ;
   in: :externalReferencePlan ;
-  on: :tasks, :claimedTicketRevisions, :rdfImports, ops:, verify: ;
+  on: :tasks, :claimedTicketRevisions, :rdfImports, :runtime, ops:, verify: ;
   ev: knowledgePlan:\#optional-github-ontology-mirror .

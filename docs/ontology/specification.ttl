@@ -30,21 +30,19 @@
 
 :runtime a :Capability ;
   :partOf :specification ;
-  r:label "Project runtimes and forest" ;
+  r:label "Project runtimes and forest" ; r:seeAlso mirror: ;
   r:comment "A shared Rust domain serves project-relative HTTP routes beneath /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
   :implementedBy n:main.rs, n:store.rs, w:lib.rs, d:lib.rs ;
   :verifiedBy q:http.rs, nt:http.rs, wt:local.py .
 
 :migrations a :Capability ;
-  :partOf :runtime ;
-  r:label "Transactional schema migration" ;
+  :partOf :runtime ; r:label "Transactional schema migration" ;
   r:comment "Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds task state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Version 6 binds imported RDF graphs and Beads tasks to sources, tracks revision times and the provenance of dependencies and native task completion. Version 7 adds project deployment grant depth and projection state. Version 8 persists the project’s progress through outstanding deployment revocations and the affected grant recipients needed for lease reconciliation. Version 9 adds proposals and independent suggest and approve action bits while preserving existing explicit grants. Version 10 records claim order, turn updates and provisioned grants, and tracks changes that affect claim context and queue notifications. Versions 11 and 12 store claim revisions and scoped secret routing. Version 13 adds indexed pool bindings and audit records. Deployment authority uses its own ledger schema. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades." ;
   :implementedBy m:0009_proposals.sql, m:0010_agent_claims.sql, m:0011_claim_revisions.sql, m:0012_secret_routing.sql,
-    m:0013_federated_pools.sql, m:0007_deployment_projection.sql, m:0008_deployment_sync.sql,
-    m:deployment.sql, n:store.rs, w:lib.rs, m:0001_initial.sql, m:0002_authority.sql, m:0003_tasks.sql,
+    m:0013_federated_pools.sql, m:0007_deployment_projection.sql, m:0008_deployment_sync.sql, m:deployment.sql,
+    n:store.rs, w:lib.rs, m:0001_initial.sql, m:0002_authority.sql, m:0003_tasks.sql,
     m:0004_history.sql, m:0004_search.sql, m:0005_watch.sql, m:0006_imports.sql ;
-  :verifiedBy q:agent_context.rs, q:proposals.rs, q:deployment.rs, <tests/contract.rs>, nt:http.rs, wt:local.py,
-    dt:authority.rs .
+  :verifiedBy q:agent_context.rs, q:proposals.rs, q:deployment.rs, <tests/contract.rs>, nt:http.rs, wt:local.py, dt:authority.rs .
 
 :nodes a :Capability ;
   :partOf :runtime ;
