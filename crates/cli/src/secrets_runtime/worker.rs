@@ -82,6 +82,29 @@ struct CatalogEntry {
     max_ttl: i64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FetchFailure {
+    Denied,
+    Uncertain,
+    Unavailable,
+    Discarded,
+    Rejected,
+    TimedOut,
+}
+
+impl FetchFailure {
+    fn error(self) -> CliError {
+        failure(match self {
+            Self::Denied => "secret manager denied the request",
+            Self::Uncertain => "secret provider outcome is uncertain",
+            Self::Unavailable => "secret provider is unavailable",
+            Self::Discarded => "secret delivery was discarded in favor of another bundle",
+            Self::Rejected => "secret request was rejected",
+            Self::TimedOut => "secret delivery is unavailable within the wait window",
+        })
+    }
+}
+
 impl Worker<'_> {
     fn valid_for_claim(&self, binding: &SecretBinding) -> bool {
         binding.worker == self.target.key
@@ -210,6 +233,18 @@ impl Worker<'_> {
         Ok(SecretFrame::Request { binding, event })
     }
 
+    fn pending_request(&mut self, reference: &str, preemptive: bool) -> Output<SecretFrame> {
+        let frame = match self.pending.get(reference) {
+            Some(frame) => frame.clone(),
+            None => {
+                let frame = self.make_request(reference, preemptive)?;
+                self.pending.insert(reference.into(), frame.clone());
+                frame
+            }
+        };
+        Ok(frame)
+    }
+
     fn fetch(&mut self, reference: &str, refresh: bool, preemptive: bool) -> Output<()> {
         if refresh {
             self.pending.remove(reference);
@@ -221,49 +256,73 @@ impl Worker<'_> {
         {
             return Err(failure("worker secret cache is full"));
         }
-        let request = match self
-            .pending
-            .get(reference)
-            .filter(|frame| frame.binding().request_id.starts_with("preemptive-") == preemptive)
-        {
-            Some(frame) => frame.clone(),
-            None => {
-                let frame = self.make_request(reference, preemptive)?;
-                self.pending.insert(reference.into(), frame.clone());
-                frame
-            }
-        };
         let duration = if preemptive {
             Duration::from_secs(2)
         } else {
             Duration::from_secs(40)
         };
         let limit = Instant::now() + duration;
-        while Instant::now() < limit && now()? < request.binding().expires_at {
+        loop {
+            let request = self.pending_request(reference, preemptive)?;
+            match self.wait_for_delivery(&request, limit)? {
+                None => {
+                    self.pending.remove(reference);
+                    return Ok(());
+                }
+                Some(FetchFailure::Denied)
+                    if !preemptive
+                        && request.binding().request_id.starts_with("preemptive-")
+                        && Instant::now() < limit =>
+                {
+                    // A recipe can disallow prefetch while allowing an on-demand issuance.
+                    self.pending.remove(reference);
+                }
+                Some(outcome) => {
+                    if outcome == FetchFailure::Rejected {
+                        self.pending.remove(reference);
+                    }
+                    return Err(outcome.error());
+                }
+            }
+        }
+    }
+
+    fn wait_for_delivery(
+        &mut self,
+        request: &SecretFrame,
+        limit: Instant,
+    ) -> Output<Option<FetchFailure>> {
+        let binding = request.binding();
+        while Instant::now() < limit && now()? < binding.expires_at {
             if let Ok(mut socket) = self.target.connect()
-                && transmit(&mut socket, &request).is_ok()
+                && transmit(&mut socket, request).is_ok()
             {
                 let mut forwarded = false;
                 while Instant::now() < limit {
                     match receive(&mut socket) {
                         Ok(Incoming::Frame(frame)) => {
-                            let requested = frame.binding() == request.binding();
+                            let requested = frame.binding() == binding;
                             if self
                                 .accept(*frame, |target, binding| target.check(binding))
                                 .is_ok()
                                 && requested
                             {
-                                self.pending.remove(reference);
-                                return Ok(());
+                                return Ok(None);
                             }
                         }
                         Ok(Incoming::Rejected) => {
-                            self.pending.remove(reference);
-                            return Err(failure("secret request was rejected"));
+                            return Ok(Some(
+                                self.terminal_outcome(binding)
+                                    .unwrap_or(FetchFailure::Rejected),
+                            ));
                         }
                         Ok(Incoming::Accepted { forwarded: true }) => forwarded = true,
                         Ok(Incoming::Accepted { forwarded: false }) => break,
-                        Ok(Incoming::Idle) if forwarded => (),
+                        Ok(Incoming::Idle) if forwarded => {
+                            if let Some(outcome) = self.terminal_outcome(binding) {
+                                return Ok(Some(outcome));
+                            }
+                        }
                         Ok(Incoming::Idle) | Err(_) => break,
                         _ => (),
                     }
@@ -271,13 +330,13 @@ impl Worker<'_> {
             }
             thread::sleep(Duration::from_millis(200));
         }
-        let reason = self
-            .terminal_outcome(request.binding())
-            .unwrap_or("secret delivery is unavailable within the wait window");
-        Err(failure(reason))
+        Ok(Some(
+            self.terminal_outcome(binding)
+                .unwrap_or(FetchFailure::TimedOut),
+        ))
     }
 
-    fn terminal_outcome(&self, binding: &SecretBinding) -> Option<&'static str> {
+    fn terminal_outcome(&self, binding: &SecretBinding) -> Option<FetchFailure> {
         #[derive(Deserialize)]
         struct Status {
             state: String,
@@ -287,10 +346,10 @@ impl Worker<'_> {
             .post("/secrets/status", json!({ "binding": binding }))
             .ok()?;
         match status.state.as_str() {
-            "denied" => Some("secret manager denied the request"),
-            "uncertain" => Some("secret provider outcome is uncertain"),
-            "unavailable" => Some("secret provider is unavailable"),
-            "discarded" => Some("secret delivery was discarded in favor of another bundle"),
+            "denied" => Some(FetchFailure::Denied),
+            "uncertain" => Some(FetchFailure::Uncertain),
+            "unavailable" => Some(FetchFailure::Unavailable),
+            "discarded" => Some(FetchFailure::Discarded),
             _ => None,
         }
     }
@@ -729,6 +788,36 @@ pub(super) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demand_resumes_the_signed_prefetch_request_before_creating_a_new_one() {
+        let credentials = Credentials::Nostr(Zeroizing::new("01".repeat(32)));
+        let target = Target::new("http://127.0.0.1:1", "p", &credentials).unwrap();
+        let mut worker = Worker {
+            ticket: "t".into(),
+            generation: "g".into(),
+            target: &target,
+            cache: HashMap::new(),
+            pending: HashMap::new(),
+        };
+        let binding = SecretBinding {
+            deployment: target.deployment.clone(),
+            ticket: "t".into(),
+            worker: target.key.clone(),
+            lease_generation: "g".into(),
+            reference: "deploy".into(),
+            manager: target.key.clone(),
+            checkout_generation: "c".into(),
+            request_id: "preemptive-r".into(),
+            expires_at: now().unwrap() + 80,
+        };
+        let event = target.sign(&binding, "").unwrap();
+        worker
+            .pending
+            .insert("deploy".into(), SecretFrame::Request { binding, event });
+        let request = worker.pending_request("deploy", false).unwrap();
+        assert_eq!(request.binding().request_id, "preemptive-r");
+    }
 
     #[test]
     fn a_lease_heartbeat_cannot_replace_the_later_expiring_bundle() {
