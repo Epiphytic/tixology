@@ -340,6 +340,11 @@ impl Operation<'_> {
         let token = reply["token"].as_str().ok_or_else(Failure::internal)?;
         reply["context"] = self.claim_context(id, token, None)?;
         reply["resumed"] = json!(resumed);
+        if resumed {
+            reply["notice"] = json!(
+                "You previously claimed this ticket. Verify its current status before continuing."
+            );
+        }
         Ok(())
     }
 

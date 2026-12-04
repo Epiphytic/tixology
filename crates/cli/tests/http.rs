@@ -1039,3 +1039,60 @@ fn one_shot_next_task_exits_cleanly_on_empty_queue() {
     assert!(result.status.success());
     assert_eq!(result.stdout, b"null\n");
 }
+
+#[test]
+fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut child = cli()
+        .env(
+            "TIXOLOGY_ORIGIN",
+            format!("http://{}", listener.local_addr().unwrap()),
+        )
+        .env("TIXOLOGY_PROJECT", "sample")
+        .args(["next-task", "--wait"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    for response in [
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+    ] {
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        child.try_wait().unwrap().is_none(),
+                        "worker exited instead of retrying"
+                    );
+                    assert!(std::time::Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let mut reader = BufReader::new(&mut stream);
+        let mut line = String::new();
+        let mut length = 0;
+        loop {
+            line.clear();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((key, value)) = line.split_once(':')
+                && key.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        stream.write_all(response.as_bytes()).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+}

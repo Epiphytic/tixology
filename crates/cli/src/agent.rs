@@ -5,8 +5,13 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub(crate) enum QueueCommand {
-    List,
-    Show { id: String },
+    List {
+        #[arg(long)]
+        after: Option<String>,
+    },
+    Show {
+        id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -95,9 +100,23 @@ impl Client<'_> {
         wait: bool,
         mut check: impl FnMut() -> Output<Option<Value>>,
     ) -> Output<Value> {
+        // Both refresh operations are safe after an uncertain outcome: a
+        // claim by this signer is resumed, and approval listing is read-only.
+        let mut refresh = || {
+            let mut delay = 1;
+            loop {
+                match check() {
+                    Err((3, _)) if wait => {
+                        std::thread::sleep(Duration::from_secs(delay));
+                        delay = (delay * 2).min(8);
+                    }
+                    outcome => return outcome,
+                }
+            }
+        };
         let mut delay = 1;
         loop {
-            if let Some(value) = check()? {
+            if let Some(value) = refresh()? {
                 return Ok(value);
             }
             if !wait {
@@ -113,14 +132,14 @@ impl Client<'_> {
                 Err(error) => return Err(error),
             };
             // Catch changes between the first queue check and subscription.
-            if let Some(value) = check()? {
+            if let Some(value) = refresh()? {
                 return Ok(value);
             }
             loop {
                 match socket.read() {
                     Ok(Message::Text(_)) => {
                         delay = 1;
-                        if let Some(value) = check()? {
+                        if let Some(value) = refresh()? {
                             return Ok(value);
                         }
                     }
@@ -128,6 +147,9 @@ impl Client<'_> {
                         if socket.flush().is_err() {
                             break;
                         }
+                    }
+                    Ok(Message::Close(Some(frame))) if u16::from(frame.code) == 4003 => {
+                        return Err(failure("subscription authority ended"));
                     }
                     Ok(Message::Close(_)) | Err(_) => break,
                     Ok(_) => {}
@@ -258,13 +280,39 @@ impl Client<'_> {
             ))?);
         }
         let interactive = command.is_none() && io::stdin().is_terminal();
+        let after = match command {
+            Some(QueueCommand::List { after }) => after,
+            _ => None,
+        };
+        if let Some(id) = &after {
+            validate_id(id).map_err(input_error)?;
+        }
+        let mut skipped = std::collections::BTreeSet::new();
         loop {
             let value = self.wait_for("approvals", wait, || {
-                let v = self.query(Request::new(Method::GET, "/proposals", None))?;
-                let rows = v["proposals"]
-                    .as_array()
-                    .ok_or_else(|| failure("invalid approvals response"))?;
-                Ok((!wait || !rows.is_empty()).then_some(v))
+                let mut cursor = after.clone();
+                loop {
+                    let route = cursor
+                        .as_ref()
+                        .map(|id| format!("/proposals?after={id}"))
+                        .unwrap_or_else(|| "/proposals".into());
+                    let mut v = self.query(Request::new(Method::GET, route, None))?;
+                    let rows = v["proposals"]
+                        .as_array_mut()
+                        .ok_or_else(|| failure("invalid approvals response"))?;
+                    rows.retain(|r| r["id"].as_str().is_some_and(|id| !skipped.contains(id)));
+                    if !rows.is_empty() {
+                        return Ok(Some(v));
+                    }
+                    let Some(next) = v["next"].as_str() else {
+                        return Ok((!wait).then_some(v));
+                    };
+                    validate_id(next).map_err(failure)?;
+                    if cursor.as_deref() == Some(next) {
+                        return Err(failure("repeated approval cursor"));
+                    }
+                    cursor = Some(next.to_owned());
+                }
             })?;
             if !interactive {
                 return print_json(&value);
@@ -278,11 +326,14 @@ impl Client<'_> {
             }
             for row in rows {
                 let id = field(row, "id")?;
-                let detail =
-                    self.query(Request::new(Method::GET, format!("/proposals/{id}"), None))?;
+                println!("Proposal {id} from {}", field(row, "proposer")?);
                 println!(
-                    "{}",
-                    serde_json::to_string_pretty(&detail).map_err(failure)?
+                    "Current\n{}",
+                    serde_json::to_string_pretty(&row["before"]).map_err(failure)?
+                );
+                println!(
+                    "Proposed\n{}",
+                    serde_json::to_string_pretty(&row["change"]).map_err(failure)?
                 );
                 eprint!("[a]pprove  [r]eject  [s]kip  [q]uit > ");
                 io::stderr().flush().map_err(failure)?;
@@ -294,10 +345,12 @@ impl Client<'_> {
                     "a" => print_json(&self.decision(id, "approve")?)?,
                     "r" => print_json(&self.decision(id, "reject")?)?,
                     "q" => return Ok(()),
-                    _ => {}
+                    _ => {
+                        skipped.insert(id.to_owned());
+                    }
                 }
             }
-            if !wait {
+            if !wait && value["next"].is_null() {
                 return Ok(());
             }
         }
