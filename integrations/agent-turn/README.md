@@ -82,3 +82,11 @@ python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixol
 ```
 
 The live test runs on macOS with signed-in Codex, Claude Code, and Antigravity. Omit any host by repeating `--host` for only the hosts to exercise. It stages Codex in a disposable configuration, uses a per-launch Claude plugin, and installs and removes a temporary Antigravity plugin. Use it when Antigravity's `agent-turn` plugin is absent.
+
+Run the live delegation test on the same binaries with signed-in Codex and Claude Code.
+
+```sh
+python3 qa/live_agent_workflow.py /absolute/path/to/tix /absolute/path/to/tixology-native
+```
+
+A fresh Codex session uses a suggest-only profile and runs `tix suggest`. A fresh Claude Code session uses an approve-only profile and lists and approves the proposal. The test verifies both signers in the service audit, confirms the pending proposal cannot be claimed, and checks that a separate worker can claim the approved follow-up.
