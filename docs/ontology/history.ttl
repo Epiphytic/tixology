@@ -919,24 +919,24 @@ on: :cliFederatedProfiles, signing:, :spiffe, :claimResume;
 ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spiffe_session.py.
 
 :devWorkerRelease a pr: ;
-  r:label "feat(deploy): automate dev releases and keep Terraform state in R2" ;
+  r:label "feat(deploy): provision dev and prod locally with R2 state" ;
   :number 25 ; :url <pull/25> ; :state "open" ;
-  :workItem "tixology-nub", "tixology-d6c", "tixology-qbs", "tixology-hcq", "tixology-rvt" ;
-  r:comment "Automates dev releases, discovers deployment settings, scopes credentials and moves state to R2. Prod stays manual. Live rollout is pending. Records PR 20’s merge." ;
+  :workItem "tixology-nub", "tixology-d6c", "tixology-qbs", "tixology-hcq", "tixology-rvt", "tixology-wcp" ;
+  r:comment "Uses local Terraform for dev and prod, Wrangler discovery and private R2 state. CLI releases remain separate. Live rollout is pending. Records PR 20’s merge." ;
   :follows fp: ;
   on: :release, :cliReleasePublication, :operations, :cloudflareSites, :siteSetup, v:, rg: ;
-  ev: <pull/25/files>, checks:release.yml, ci:deploy_dev.py, ci:test_workflows.py, ci:test_deploy_dev.py, main:docs\/operations.md, test:repository_ontology.rs .
+  ev: <pull/25/files>, checks:release.yml, ci:test_workflows.py, cfm:deploy.sh, main:docs\/operations.md, test:repository_ontology.rs .
 
 :deployPublishedReleaseToDev a :Decision ;
   r:label "Gate development deployment on published release provenance" ;
-  r:comment "Build the Worker bundle for the release commit. Serialize development deployments after publication and recheck the latest tag and commit. Verify the dev origin and recheck the serving version before inheriting bindings. Confirm the uploaded version serves all traffic and verify its cold root over HTTPS. Hold the deployment token in the development environment. Production remains manual." ;
+  r:comment "Earlier PR revision verified the latest release commit, inherited dev bindings, and checked traffic and HTTPS cold root. It used a Worker-scoped GitHub token." ;
   in: :devWorkerRelease ;
   on: :release, :cliReleasePublication, :operations, :cloudflareSites ;
-  ev: checks:release.yml, ci:deploy_dev.py, ci:test_workflows.py, ci:test_deploy_dev.py, main:docs\/operations.md .
+  ev: c:ab96a92a2b3bbc266c74d956f1a86681a76f4fee .
 
 :onboardDeploymentCredentials a :Decision ;
   r:label "Separate deployment and state credentials" ;
-  r:comment "Use Wrangler OAuth for read-only account and active-zone discovery. Verify issued tokens before delivery and store local credentials privately. Verify the dev-only token policy before delivery to the main-only environment. Attempt revocation on failure." ;
+  r:comment "Use Wrangler OAuth for read-only account and active-zone discovery. Verify issued provisioning and state tokens before writing them privately. Attempt revocation on failure." ;
   in: :devWorkerRelease ;
   on: :siteSetup, :cloudflareSites, :operations ;
   ev: cfm:credentials.py, cfm:discovery.py, cfm:tests\/test_credentials.py, cfm:tests\/test_discover.py, cfm:credentials.md, checks:release-checks.yml .
@@ -947,3 +947,11 @@ ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spi
   in: :devWorkerRelease ;
   on: :siteSetup, :cloudflareSites, :operations ;
   ev: cfm:main.tf, cfm:deploy.sh, cfm:tests\/test_deploy.py, cfm:state.md, checks:release-checks.yml .
+
+:deployBothSitesLocally a :Decision ;
+  r:label "Deploy dev and prod from operator checkouts" ;
+  r:comment "Approve local Terraform plans for both sites. Keep locked R2 state and separate attested CLI releases." ;
+  in: :devWorkerRelease ;
+  :supersedes :deployPublishedReleaseToDev ;
+  on: :release, :operations, :cloudflareSites, :siteSetup ;
+  ev: cfm:deploy.sh, checks:release.yml, ci:test_workflows.py, main:docs\/operations.md .

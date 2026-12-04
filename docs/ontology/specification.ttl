@@ -306,23 +306,23 @@
 :operations a :Capability ;
   :partOf :release ;
   r:label "Local backup and Worker deployment" ;
-  r:comment "Native filenames use the lowercase SHA-256 of the exact project ID and .sqlite3. The operations guide covers online SQLite backup, fresh-directory restore and integrity checks. The Worker uses the PROJECTS SQLite binding and disables public previews. Terraform provisions named sites and custom HTTPS origins. CLI release automation deploys development. Production deploys manually. Cold-root recovery rotates the deployed public trust anchor and requires fresh grants. Backup and restore include the deployment ledger, whose history must be compatible with the project’s observed authority revision. Cloudflare point-in-time restore runs on deployed objects only." ;
+  r:comment "Native filenames use the lowercase SHA-256 of the exact project ID and .sqlite3. The operations guide covers online SQLite backup, fresh-directory restore and integrity checks. The Worker uses the PROJECTS SQLite binding and disables public previews. Operators apply Terraform locally for dev and prod and choose the checkout or release. The CLI release workflow only publishes binaries. Cold-root recovery rotates the deployed public trust anchor and requires fresh grants. Backup and restore include the deployment ledger, whose history must be compatible with the project’s observed authority revision. Cloudflare point-in-time restore runs on deployed objects only." ;
   :implementedBy n:store.rs, <crates/worker/wrangler.toml>, doc:operations.md ;
   :verifiedBy nt:http.rs, wt:local.py .
 
 :cloudflareSites a :Capability ;
   :partOf :operations ;
   r:label "Separate named Cloudflare Worker sites" ;
-  r:comment "The wrapper builds a locked Worker bundle and keeps its work files under an absolute STATE_DIR outside the checkout. Terraform keeps per-site state in a private R2 S3 backend with lockfiles. Migration guards the backup path before conditional upload and verifies remote bytes before retaining a backup and marking local state migrated. Each site has a distinct hostname and Worker, its own SQLite Project Durable Object, a DNS zone and cold public key. Legacy JWT and public federated trust are optional. Signatures bind the site's HTTPS origin. Terraform protects Workers from replacement and deletion. Subdomains and previews are disabled. An isolated deployment token applies the latest published release bundle to development only. Deployment checks the exact release commit and dev origin, then rechecks the serving version before replacing modules and inheriting bindings. It confirms the deployed version serves 100% of traffic and checks the cold root over HTTPS." ;
-  :implementedBy cf:main.tf, cf:deploy.sh, gh:release.yml, ghs:deploy_dev.py,
+  r:comment "The wrapper builds a locked Worker bundle and keeps its work files under an absolute STATE_DIR outside the checkout. Terraform keeps per-site state in a private R2 S3 backend with lockfiles. Migration guards the backup path before conditional upload and verifies remote bytes before retaining a backup and marking local state migrated. Each site has a distinct hostname and Worker, its own SQLite Project Durable Object, a DNS zone and cold public key. Legacy JWT and public federated trust are optional. Signatures bind the site's HTTPS origin. Terraform protects Workers from replacement and deletion. Subdomains and previews are disabled. Site updates use operator-approved local Terraform plans." ;
+  :implementedBy cf:main.tf, cf:deploy.sh,
     doc:operations.md\#cloudflare-worker ;
   :verifiedBy cf:tests\/sites.tftest.hcl, cf:tests\/test_deploy.py,
-    ghs:test_workflows.py, ghs:test_deploy_dev.py, gh:release-checks.yml .
+    ghs:test_workflows.py, gh:release-checks.yml .
 
 :siteSetup a :Capability ;
   :partOf :cloudflareSites ;
   r:label "Named-site setup and initial epoch provisioning" ;
-  r:comment "Init deploy selects a site and checkout, defaulting to dev. Setup prompts without echoing tokens and reuses settings and distinct OS-keystore profiles. Read-only Wrangler OAuth discovery finds the account and most-specific active zones, then saves settings privately. Onboarding verifies scoped tokens before local or main-only GitHub delivery. Failed delivery triggers revocation. After operator approval of a saved plan, setup verifies the HTTPS cold root and issues the first epoch. Later issuance uses an authority command. Operator-key upgrades require explicit Terraform apply before issuance." ;
+  r:comment "Init deploy selects a site and checkout, defaulting to dev. Setup prompts without echoing tokens and reuses settings and distinct OS-keystore profiles. Read-only Wrangler OAuth discovery finds the account and most-specific active zones, then saves settings privately. Onboarding verifies provisioning and bucket-scoped state credentials before local delivery. Failed delivery triggers revocation. After operator approval of a saved plan, setup verifies the HTTPS cold root and issues the first epoch. Later issuance uses an authority command. Operator-key upgrades require explicit Terraform apply before issuance." ;
   :implementedBy cli:init.rs, cli:setup.rs, cli:setup\/config.rs,
     cf:deploy.sh, cf:credentials.py, cf:discovery.py, doc:operations.md ;
   :verifiedBy ct:init.rs, ct:http.rs,
