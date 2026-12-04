@@ -2,7 +2,7 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
-@prefix claimDesign: <https://github.com/Epiphytic/tixology/blob/30cea80f216bb0344558a5c1e380cc18e9470dcf/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#> .
+@prefix claimDesign: <https://github.com/Epiphytic/tixology/blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#> .
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
@@ -795,29 +795,31 @@ tx:claimedRevisionsAndSecretsDesign a tx:PullRequest ;
     tx:number 18 ;
     tx:url <pull/18> ;
     tx:state "open" ;
+    tx:workItem "tixology-tdd" ;
     tx:follows tx:agentTicketWorkflowImplementation ;
     tx:affects tx:tasks, tx:queue, tx:leaseRecovery, tx:claimResume, tx:claimContext, tx:delegation, tx:deploymentAuthority, tx:signingProfiles, tx:workerCredentialLifecycle, tx:hostTurnHooks, tx:watches, tx:verification, tx:repositoryOntologies ;
-    tx:evidence <blob/30cea80f216bb0344558a5c1e380cc18e9470dcf/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md>,
+    tx:evidence <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md>,
+        <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/.beads/issues.jsonl>,
         <pull/18/files>,
         <blob/main/qa/tests/repository_ontology.rs> .
 
 tx:acknowledgeClaimedTicketRevisions a tx:Decision ;
     rdfs:label "Propose a claim snapshot and explicit revision acknowledgment" ;
-    rdfs:comment "Acquire the lease and snapshot ticket and specification revisions atomically. Permit authorized parents and grandparents on the selected delegation chain to propose edits while the holder keeps the lease. Fence completion on acknowledgment of the exact revision and apply the same rules across mutation paths. Keep informational comments outside the work revision. Require explicit authorized takeover to rotate the live lease generation and token." ;
+    rdfs:comment "Acquire the lease and snapshot ticket and specification revisions atomically. Permit authorized ancestors at any depth on the recorded claim grant chain to propose edits while the holder keeps the lease. Fence completion on acknowledgment of the exact revision and apply the same rules across mutation paths. Keep informational comments outside the work revision. Require explicit authorized takeover to rotate the live lease generation and token." ;
     tx:recordedIn tx:claimedRevisionsAndSecretsDesign ;
     tx:affects tx:tasks, tx:queue, tx:leaseRecovery, tx:claimResume, tx:claimContext, tx:delegation, tx:hostTurnHooks ;
     tx:evidence claimDesign:the-work-a-claim-covers .
 
 tx:delegateScopedSecretManagement a tx:Decision ;
     rdfs:label "Propose per-reference secret designation and exclusive checkout" ;
-    rdfs:comment "Resolve each reference to the nearest designation with explicit inheritance blocking. An offline manager still reserves the reference. Restrict checkout to managers with delegated secret-management authority. Rotate its generation on acquisition, invalidate dependent checkouts on revocation, and require the current worker claim and manager recipient policy for issuance." ;
+    rdfs:comment "Resolve each reference to the nearest designation with explicit inheritance blocking. Even offline designations reserve the reference. Multiple managers can be designated at one scope and only one holds checkout. Rotate its generation on acquisition, invalidate dependent checkouts on revocation, and require the current worker claim and manager recipient policy for issuance." ;
     tx:recordedIn tx:claimedRevisionsAndSecretsDesign ;
     tx:affects tx:delegation, tx:deploymentAuthority, tx:claimContext, tx:workerCredentialLifecycle ;
     tx:evidence claimDesign:who-can-supply-a-secret .
 
 tx:fenceSecretDeliveryAndCustody a tx:Decision ;
     rdfs:label "Propose recipient encryption and generation checks for secret use" ;
-    rdfs:comment "Execute trusted manager recipes and exchange signed, recipient-encrypted bundles tied to the worker lease and manager checkout. Verify authority before provider invocation, delivery and use. Compare expiry only for valid deliveries and replace complete bundles without mixing fields. Cache ciphertext in worker process memory, keep values out of audit and context, and evict on authority loss, expiry or shutdown." ;
+    rdfs:comment "Execute trusted manager recipes and exchange signed, recipient-encrypted bundles tied to the worker lease and manager checkout. Verify authority before invoking the provider, at delivery and immediately before each plaintext release. Compare expiry only for valid deliveries and replace complete bundles without mixing fields. Cache ciphertext in worker process memory, keep values out of audit and context, and evict on authority loss, expiry or shutdown." ;
     tx:recordedIn tx:claimedRevisionsAndSecretsDesign ;
     tx:affects tx:claimContext, tx:leaseRecovery, tx:signingProfiles, tx:workerCredentialLifecycle, tx:hostTurnHooks, tx:watches, tx:verification ;
     tx:evidence claimDesign:request-delivery-and-local-custody,
