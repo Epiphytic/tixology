@@ -22,6 +22,12 @@ pub(crate) enum TicketCommand {
         #[arg(long)]
         token_file: Option<PathBuf>,
     },
+    /// Withdraw your pending revision
+    Withdraw {
+        id: String,
+        #[arg(long)]
+        revision: u64,
+    },
     /// Read a specific ticket revision
     Revision { id: String, revision: u64 },
     /// Append an informational comment
@@ -39,6 +45,7 @@ impl TicketCommand {
         let id = match &self {
             Self::Revise { id, .. }
             | Self::Ack { id, .. }
+            | Self::Withdraw { id, .. }
             | Self::Revision { id, .. }
             | Self::Comment { id, .. }
             | Self::Comments { id, .. } => id,
@@ -82,6 +89,9 @@ impl TicketCommand {
                     format!("{task}/ack"),
                     json!({"revision":revision, "token":token.trim()}),
                 )
+            }
+            Self::Withdraw { revision, .. } => {
+                Request::post(format!("{task}/withdraw"), json!({"revision":revision}))
             }
             Self::Revision { revision, .. } => {
                 Request::new(Method::GET, format!("{task}/revision/{revision}"), None)

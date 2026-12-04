@@ -1045,6 +1045,7 @@ mod agent_command_tests {
             vec!["next-task", "--wait", "--turn-binding", "/tmp/binding"],
             vec!["claim", "ticket", "--force"],
             vec!["ack", "ticket", "--revision", "2"],
+            vec!["withdraw", "ticket", "--revision", "2"],
             vec!["complete", "ticket", "--revision", "2"],
             vec!["revise", "ticket", "--revision", "1", "--json", "-"],
             vec!["revision", "ticket", "1"],
