@@ -388,11 +388,11 @@
 
 :claimResume a :Capability ;
   :partOf :queue ;
-  r:label "Resume the current signer and preserve lease identity" ;
+  r:label "Resume the current principal and preserve lease identity" ;
   r:seeAlso :acknowledgeClaimedTicketRevisions ;
-  r:comment "The signed claim-next mutation returns the oldest live ready claim still readable and claimable by the caller, breaking ties by ticket ID. Resumption preserves token, claim identity and deadline and adds a status verification instruction. A new claim receives its own token and generation. Reacquisition preserves the effective revision, pinned context and pending proposal. Processes authenticated as the same signer share the claim. The CLI alias next-task uses the same behavior and assembles the context pages for caller output." ;
+  r:comment "The signed claim-next mutation returns the oldest live ready claim still readable and claimable by the caller, breaking ties by ticket ID. Resumption preserves token, claim identity and deadline and adds a status verification instruction. A new claim receives its own token and generation. Reacquisition preserves the effective revision, pinned context and pending proposal. Processes authenticated as the same project principal share the claim. Managed CLI lease bindings keep that principal across federated credential refresh. The CLI alias next-task uses the same behavior and assembles the context pages for caller output." ;
   :implementedBy d:tasks.rs, m:0010_agent_claims.sql, cli:agent.rs ;
-  :verifiedBy q:agent_context.rs, q:worker_pool.rs .
+  :verifiedBy q:agent_context.rs, q:worker_pool.rs, qa:oidc_session.py .
 
 :claimContext a :Capability ;
   :partOf :context ;
