@@ -15,6 +15,11 @@ use crate::{CliError, Request, Result, failure, input_error, keystore};
 
 pub(crate) enum Credentials {
     Nostr(Zeroizing<String>),
+    Workload {
+        token: Zeroizing<String>,
+        selector: String,
+        origin: String,
+    },
     Jwt {
         token: Zeroizing<String>,
         dpop_secret: Option<Zeroizing<String>>,
@@ -72,7 +77,9 @@ impl Credentials {
     pub(crate) fn public_key(&self) -> Result<String> {
         match self {
             Self::Nostr(secret) => Ok(public_key(secret)?),
-            Self::Jwt { .. } => Err("pubkey requires a Nostr signing key".into()),
+            Self::Jwt { .. } | Self::Workload { .. } => {
+                Err("pubkey requires a Nostr signing key".into())
+            }
         }
     }
 
@@ -100,6 +107,25 @@ impl Credentials {
                     })?;
                 sensitive_header(&signed)?
             }
+            Self::Workload {
+                token,
+                selector,
+                origin,
+            } => {
+                if origin != &url.origin().ascii_serialization() {
+                    return Err(input_error("credential profile origin mismatch"));
+                }
+                if method != "GET" && method != "HEAD" {
+                    return Err(input_error(
+                        "JWT-SVID bearer credentials can only read and watch",
+                    ));
+                }
+                headers.insert(
+                    HeaderName::from_static("tixology-auth-profile"),
+                    HeaderValue::from_str(selector).map_err(input_error)?,
+                );
+                sensitive_header(&Zeroizing::new(format!("Bearer {}", token.as_str())))?
+            }
             Self::Jwt { token, dpop_secret } => {
                 let scheme = if let Some(secret) = dpop_secret {
                     let (now, nonce) = signing_inputs()?;
@@ -124,7 +150,9 @@ impl Credentials {
 
     pub(crate) fn redact_error(&self, message: &str) -> String {
         match self {
-            Self::Jwt { token, .. } => message.replace(token.as_str(), "[redacted]"),
+            Self::Jwt { token, .. } | Self::Workload { token, .. } => {
+                message.replace(token.as_str(), "[redacted]")
+            }
             Self::Nostr(_) => message.to_owned(),
         }
     }

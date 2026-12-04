@@ -1120,3 +1120,28 @@ fn spiffe_principal_is_local_project_scoped_and_validated() {
             .success()
     );
 }
+
+#[test]
+fn named_workload_profile_fails_closed_before_fetching_for_a_different_api() {
+    let dir = std::env::temp_dir().join(format!("tix-fed-profile-{}", std::process::id()));
+    let profiles = dir.join("tixology/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(profiles.join("runner.json"), br#"{"kind":"jwt-svid","origin":"https://tix.example","server_profile":"workloads","audience":"tix-workers","spiffe_id":"spiffe://example.org/worker/17"}"#).unwrap();
+    let result = cli()
+        .env_remove("TIXOLOGY_SECRET_KEY")
+        .env("XDG_CONFIG_HOME", &dir)
+        .args([
+            "--profile",
+            "runner",
+            "--origin",
+            "http://127.0.0.1:9876",
+            "--project",
+            "alpha",
+            "read",
+            "doc",
+        ])
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_input_error(result, "credential profile origin");
+}

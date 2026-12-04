@@ -1,6 +1,7 @@
 mod agent;
 mod auth;
 mod claim_commands;
+mod federation;
 mod init;
 mod keystore;
 mod lifecycle;
@@ -913,6 +914,9 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
     }
     let credentials = match (&site, options.profile.as_deref()) {
         (Some(site), None) => site.credentials(false)?,
+        (_, Some(name)) if let Some(profile) = federation::Profile::load(name)? => {
+            profile.credentials(origin.as_deref())?
+        }
         (_, profile) => Credentials::from_env(profile)?,
     };
     if matches!(options.command, Command::Pubkey) {
