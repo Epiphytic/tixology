@@ -860,7 +860,7 @@ r:label "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants";
 
 :enforceFederatedCredentialBoundaries a :Decision;
 r:label "Separate credential proof, project identity and grant authority";
-r:comment "Preserve the ES256 access-token and DPoP route. Use explicit verifier selection and an independent SPIFFE principal namespace. Bind OIDC JWKS and SPIFFE bundle retrieval to operator trust profiles and fail closed when keys expire. Use native mTLS for SPIFFE writes. Workers use JWT-SVID reads. Preserve credential deadlines through socket attachment upgrades.";
+r:comment "Preserve the ES256 access-token and DPoP route. Use explicit verifier selection and an independent SPIFFE principal namespace. Bind OIDC JWKS and SPIFFE bundle retrieval to operator trust profiles and fail closed when keys expire. Use native mTLS for SPIFFE writes and retain consumed mutation IDs through the entire request window across certificate rotation. Workers use JWT-SVID reads. Preserve credential deadlines through socket attachment upgrades.";
 :recordedIn :federatedAuthentication;
 :affects :authority, :federatedTrust, :spiffe, :jwt, :watchRecovery;
 :evidence main:crates\/identity\/src\/trust.rs, main:crates\/native\/src\/x509.rs, main:crates\/native\/tests\/http.rs;
@@ -877,7 +877,7 @@ r:seeAlso :proposePoolReadGrants.
 
 :useBoundCliFederatedProfiles a :Decision;
 r:label "Use separate API tokens and workload profiles in the CLI";
-r:comment "Validate the OIDC login callback and ID token for the client. Use the API access-token subject for project identity. Store session secrets in the OS keystore and fetch workload credentials from the local Workload API.";
+r:comment "Validate the OIDC login callback and ID token for the client. Use the API access-token subject for project identity. Store session secrets in the OS keystore and fetch workload credentials from the local Workload API. The disposable HTTPS provider and macOS Keychain fixture exercised login, nonce retry, a DPoP claim, refresh and logout.";
 :recordedIn :federatedAuthentication;
 :affects :cliFederatedProfiles, :signingProfiles, :spiffe;
-:evidence cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs.
+:evidence cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py.

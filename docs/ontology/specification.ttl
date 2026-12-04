@@ -97,7 +97,7 @@ tx:federatedTrust a tx:Capability ;
 tx:spiffe a tx:Capability ;
   tx:partOf tx:authority ;
   r:label "Project-scoped SPIFFE workload identity" ;
-  r:comment "Canonical workload SPIFFE ID and project determine a framed SHA-256 spiffe: principal. Rotation preserves that principal. The JWT-SVID verifier requires an ES256 signed token from the selected trust domain, an accepted audience and exclusive expiry. A JWT-SVID permits reads and watches under live grants on both hosts. Native mTLS validates peer possession and the SPIFFE URI SAN against its trust-domain bundle and maps the peer to the same principal. The native listener obtains peer identity from the TLS handshake. Writes require a mutation ID and issue time within 60 seconds, and successful writes consume the ID transactionally. Cold-root and secret relay operations retain Nostr authentication." ;
+  r:comment "Canonical workload SPIFFE ID and project determine a framed SHA-256 spiffe: principal. Rotation preserves that principal. The JWT-SVID verifier requires an ES256 signed token from the selected trust domain, an accepted audience and exclusive expiry. A JWT-SVID permits reads and watches under live grants on both hosts. Native mTLS validates peer possession and the SPIFFE URI SAN against its trust-domain bundle and maps the peer to the same principal. The native listener obtains peer identity from the TLS handshake. Writes require a mutation ID and issue time within 60 seconds, and successful writes consume the ID transactionally and retain it through the request window across credential rotation. Cold-root and secret relay operations retain Nostr authentication." ;
   tx:implementedBy id:spiffe.rs, id:trust.rs, n:x509.rs, n:main.rs, w:lib.rs ;
   tx:verifiedBy it:spiffe.rs, it:federated.rs, nt:http.rs .
 
@@ -298,7 +298,7 @@ tx:cliFederatedProfiles a tx:Capability ;
   r:label "Interactive OIDC and SPIFFE workload profiles" ;
   r:comment "An explicit OIDC profile uses a browser, a one-shot loopback callback, PKCE S256, state and nonce. The CLI validates the ID token for the login client and derives its project principal from the separately validated API access token. It stores session credentials in the OS keystore, refreshes tokens and supports logout. DPoP token requests and resource requests use separate proof forms and nonce handling. A JWT-SVID profile fetches a token for the pinned identity and audience from the local Workload API. An X.509-SVID profile presents the selected certificate on HTTPS and secure WebSockets." ;
   tx:implementedBy cli:oidc.rs, cli:federation.rs, cli:workload_tls.rs, cli:auth.rs, cli:keystore.rs ;
-  tx:verifiedBy cli:oidc.rs, ct:http.rs, it:jwt.rs .
+  tx:verifiedBy cli:oidc.rs, ct:http.rs, it:jwt.rs, qa:oidc_session.py .
 
 tx:operations a tx:Capability ;
   tx:partOf tx:release ;
