@@ -179,7 +179,7 @@ fn invocation(value: &str) -> Output<Vec<String>> {
 }
 
 fn read_limited(source: impl Read, limit: usize) -> io::Result<Zeroizing<Vec<u8>>> {
-    let mut bytes = Zeroizing::new(Vec::new());
+    let mut bytes = Zeroizing::new(Vec::with_capacity(limit + 1));
     source.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         return Err(io::Error::other("secret input exceeds size limit"));
@@ -232,7 +232,7 @@ fn provider_output(invocation: &[String], operation: &str) -> io::Result<Zeroizi
         let _ = child.wait();
         return Err(io::Error::last_os_error());
     }
-    let mut bytes = Zeroizing::new(Vec::new());
+    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_SECRET));
     let mut block = Zeroizing::new([0_u8; 4096]);
     let deadline = Instant::now() + PROVIDER_TIMEOUT;
     let result = loop {
@@ -385,7 +385,7 @@ fn issue(
         outcome(target, binding, &recipe.version, "denied");
         return Ok(None);
     }
-    let deadline = target.check_manager(binding)?;
+    target.check_manager(binding)?;
     if let Some(cached) = issued.get(&binding.request_id) {
         if cached.frame.binding() == binding && cached.expires_at > now()? {
             return Ok(Some(cached.frame.clone()));
@@ -428,11 +428,8 @@ fn issue(
         return Ok(None);
     };
     let encrypted = (|| -> Output<(SecretFrame, i64)> {
-        let expires_at = result
-            .expires_at
-            .unwrap_or(deadline)
-            .min(target.check_manager(binding)?);
-        if expires_at <= now()? {
+        let expires_at = result.expires_at.unwrap_or(binding.expires_at);
+        if expires_at.min(target.check_manager(binding)?) <= now()? {
             return Err(failure("provider result expired"));
         }
         let plain = Envelope {
@@ -454,7 +451,7 @@ fn issue(
                 event,
                 recipe_version: recipe.version.clone(),
             },
-            expires_at,
+            expires_at.min(binding.expires_at),
         ))
     })();
     match encrypted {
@@ -487,18 +484,17 @@ fn prune(
 ) {
     issued.retain(|_, current| {
         let live = current.expires_at > time;
-        if let Some(handle) = current.revoke_handle.as_ref() {
-            if !live
+        if let Some(handle) = current.revoke_handle.as_ref()
+            && (!live
                 || matches!(
                     target.check_authority(current.frame.binding(), true),
                     Err(AuthorityFailure::Denied)
-                )
-            {
-                if let Some(recipe) = recipes.get(&current.frame.binding().reference) {
-                    recipe.revoke(Some(handle), &current.operation);
-                }
-                return false;
+                ))
+        {
+            if let Some(recipe) = recipes.get(&current.frame.binding().reference) {
+                recipe.revoke(Some(handle), &current.operation);
             }
+            return false;
         }
         live
     });
@@ -516,12 +512,11 @@ pub(super) fn serve(target: &Target<'_>, path: &Path) -> Output<()> {
                     prune(target, &recipes, &mut issued, current);
                     last_sweep = current;
                 }
-                if let Incoming::Frame(frame) = message {
-                    if let Ok(Some(delivery)) = issue(target, frame, &recipes, &mut issued) {
-                        if transmit(&mut socket, &delivery).is_err() {
-                            break;
-                        }
-                    }
+                if let Incoming::Frame(frame) = message
+                    && let Ok(Some(delivery)) = issue(target, *frame, &recipes, &mut issued)
+                    && transmit(&mut socket, &delivery).is_err()
+                {
+                    break;
                 }
             }
         }

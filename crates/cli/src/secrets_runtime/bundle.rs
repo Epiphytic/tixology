@@ -95,7 +95,6 @@ pub(super) fn open(target: &Target<'_>, frame: &SecretFrame) -> Output<Envelope>
         serde_json::from_slice(&plain).map_err(|_| failure("invalid secret bundle"))?;
     if envelope.binding != *binding
         || envelope.recipe_version != *recipe_version
-        || envelope.expires_at > binding.expires_at
         || envelope.expires_at <= now()?
         || !envelope.bundle.valid()
     {

@@ -51,7 +51,7 @@ impl Drop for LocalRequest {
 enum LocalResponse {
     Ok,
     Delivery { frame: Box<SecretFrame> },
-    Unavailable,
+    Unavailable { reason: Option<String> },
 }
 
 struct Cached {
@@ -90,7 +90,11 @@ impl Worker<'_> {
             && binding.lease_generation == self.generation
     }
 
-    fn accept(&mut self, frame: SecretFrame) -> Output<()> {
+    fn accept(
+        &mut self,
+        frame: SecretFrame,
+        authorize: impl FnOnce(&Target<'_>, &SecretBinding) -> Output<i64>,
+    ) -> Output<()> {
         let binding = frame.binding();
         if !self.valid_for_claim(binding) {
             return Err(failure(
@@ -98,7 +102,10 @@ impl Worker<'_> {
             ));
         }
         let verified = open(self.target, &frame)?;
-        let expiry = verified.expires_at.min(self.target.check(binding)?);
+        let expiry = verified.expires_at;
+        if authorize(self.target, binding)?.min(expiry) <= now()? {
+            return Err(failure("secret authorization expired"));
+        }
         let reference = binding.reference.clone();
         if let Some(current) = self.cache.get(&reference) {
             let old = current.frame.binding();
@@ -143,7 +150,9 @@ impl Worker<'_> {
             .cache
             .get(reference)
             .ok_or_else(|| failure("secret reference is absent from this session"))?;
-        if current.expires_at <= now()? || self.target.check(current.frame.binding()).is_err() {
+        if current.expires_at.min(current.frame.binding().expires_at) <= now()?
+            || self.target.check(current.frame.binding()).is_err()
+        {
             self.cache.remove(reference);
             return Err(failure("secret authorization expired"));
         }
@@ -224,28 +233,32 @@ impl Worker<'_> {
         };
         let limit = Instant::now() + duration;
         while Instant::now() < limit && now()? < request.binding().expires_at {
-            if let Ok(mut socket) = self.target.connect() {
-                if transmit(&mut socket, &request).is_ok() {
-                    let mut forwarded = false;
-                    while Instant::now() < limit {
-                        match receive(&mut socket) {
-                            Ok(Incoming::Frame(frame)) => {
-                                let requested = frame.binding() == request.binding();
-                                if self.accept(frame).is_ok() && requested {
-                                    self.pending.remove(reference);
-                                    return Ok(());
-                                }
-                            }
-                            Ok(Incoming::Rejected) => {
+            if let Ok(mut socket) = self.target.connect()
+                && transmit(&mut socket, &request).is_ok()
+            {
+                let mut forwarded = false;
+                while Instant::now() < limit {
+                    match receive(&mut socket) {
+                        Ok(Incoming::Frame(frame)) => {
+                            let requested = frame.binding() == request.binding();
+                            if self
+                                .accept(*frame, |target, binding| target.check(binding))
+                                .is_ok()
+                                && requested
+                            {
                                 self.pending.remove(reference);
-                                return Err(failure("secret request was rejected"));
+                                return Ok(());
                             }
-                            Ok(Incoming::Accepted { forwarded: true }) => forwarded = true,
-                            Ok(Incoming::Accepted { forwarded: false }) => break,
-                            Ok(Incoming::Idle) if forwarded => (),
-                            Ok(Incoming::Idle) | Err(_) => break,
-                            _ => (),
                         }
+                        Ok(Incoming::Rejected) => {
+                            self.pending.remove(reference);
+                            return Err(failure("secret request was rejected"));
+                        }
+                        Ok(Incoming::Accepted { forwarded: true }) => forwarded = true,
+                        Ok(Incoming::Accepted { forwarded: false }) => break,
+                        Ok(Incoming::Idle) if forwarded => (),
+                        Ok(Incoming::Idle) | Err(_) => break,
+                        _ => (),
                     }
                 }
             }
@@ -259,7 +272,7 @@ impl Worker<'_> {
     fn prune(&mut self, check: bool) {
         if let Ok(time) = now() {
             self.cache.retain(|_, value| {
-                value.expires_at > time
+                value.expires_at.min(value.frame.binding().expires_at) > time
                     && (!check || self.target.check(value.frame.binding()).is_ok())
             });
             self.pending
@@ -311,12 +324,65 @@ impl Drop for SocketDirectory {
 
 fn socket_directory() -> Output<SocketDirectory> {
     let random = random_id()?;
-    let directory = Path::new("/tmp").join(format!("tix-s-{}", &random[..32]));
+    let pid = std::process::id();
+    let directory = Path::new("/tmp").join(format!("tix-s-{pid}-{}", &random[..32]));
     fs::DirBuilder::new()
         .mode(0o700)
         .create(&directory)
         .map_err(failure)?;
     Ok(SocketDirectory(directory))
+}
+
+fn reap_abandoned(base: &Path) {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let Ok(entries) = fs::read_dir(base) else {
+        return;
+    };
+    // SAFETY: geteuid only reads the process's effective UID.
+    let uid = unsafe { libc::geteuid() };
+    for entry in entries.flatten() {
+        let entry_name = entry.file_name();
+        let Some((pid, random)) = entry_name
+            .to_str()
+            .and_then(|name| name.strip_prefix("tix-s-"))
+            .and_then(|rest| rest.split_once('-'))
+        else {
+            continue;
+        };
+        let Some(pid) = pid.parse::<libc::pid_t>().ok().filter(|pid| *pid > 0) else {
+            continue;
+        };
+        if random.len() != 32 || !random.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        let dir = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
+            continue;
+        }
+        let socket = dir.join("sock");
+        match fs::symlink_metadata(&socket) {
+            Ok(metadata) if metadata.file_type().is_socket() && metadata.uid() == uid => {
+                if UnixStream::connect(&socket)
+                    .is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused)
+                {
+                    let _ = fs::remove_file(socket);
+                    let _ = fs::remove_dir(dir);
+                }
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                // SAFETY: positive pid and signal 0 query liveness without sending a signal.
+                && unsafe { libc::kill(pid, 0) } < 0
+                    && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) =>
+            {
+                let _ = fs::remove_dir(dir);
+            }
+            _ => (),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -401,7 +467,11 @@ fn handle_connection(worker: &mut Worker<'_>, stream: UnixStream, capability: &s
     {
         return Err(failure("worker secret session authentication failed"));
     }
-    let reply = worker.handle(request).unwrap_or(LocalResponse::Unavailable);
+    let reply = worker
+        .handle(request)
+        .unwrap_or_else(|(_, error)| LocalResponse::Unavailable {
+            reason: Some(error.to_string()),
+        });
     write_frame(&stream, &reply)
 }
 
@@ -426,6 +496,7 @@ pub(super) fn session(
     for reference in prefetch {
         validate_id(reference).map_err(input_error)?;
     }
+    reap_abandoned(Path::new("/tmp"));
     let directory = socket_directory()?;
     let socket = directory.0.join("sock");
     let listener = UnixListener::bind(&socket).map_err(failure)?;
@@ -446,10 +517,10 @@ pub(super) fn session(
     lifecycle::attach(profile, std::process::id())?;
     let mut child = process.spawn().map_err(failure)?;
     let result = (|| {
-        if let Err(error) = lifecycle::attach(profile, child.id()) {
-            if child.try_wait().map_err(failure)?.is_none() {
-                return Err(error);
-            }
+        if let Err(error) = lifecycle::attach(profile, child.id())
+            && child.try_wait().map_err(failure)?.is_none()
+        {
+            return Err(error);
         }
         let mut worker = Worker {
             ticket,
@@ -526,6 +597,9 @@ fn local(target: &Target<'_>, action: Action) -> Output<LocalResponse> {
 pub(super) fn fetch(target: &Target<'_>, reference: String, refresh: bool) -> Output<()> {
     match local(target, Action::Fetch { reference, refresh })? {
         LocalResponse::Ok => Ok(()),
+        LocalResponse::Unavailable { reason } => Err(failure(
+            reason.unwrap_or_else(|| "secret delivery unavailable".into()),
+        )),
         _ => Err(failure("secret delivery unavailable")),
     }
 }
@@ -604,4 +678,84 @@ pub(super) fn execute(target: &Target<'_>, reference: String, command: &[OsStrin
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lease_heartbeat_cannot_replace_the_later_expiring_bundle() {
+        use crate::secrets_runtime::bundle::{Envelope, seal};
+        let manager_credentials = Credentials::Nostr(Zeroizing::new("01".repeat(32)));
+        let worker_credentials = Credentials::Nostr(Zeroizing::new("02".repeat(32)));
+        let origin = "http://127.0.0.1:1";
+        let manager = Target::new(origin, "p", &manager_credentials).unwrap();
+        let target = Target::new(origin, "p", &worker_credentials).unwrap();
+        let mut worker = Worker {
+            ticket: "t".into(),
+            generation: "g".into(),
+            target: &target,
+            cache: HashMap::new(),
+            pending: HashMap::new(),
+        };
+        let time = now().unwrap();
+        let make = |request_id: &str, expires_at| {
+            let binding = SecretBinding {
+                deployment: target.deployment.clone(),
+                ticket: "t".into(),
+                worker: target.key.clone(),
+                lease_generation: "g".into(),
+                reference: "deploy".into(),
+                manager: manager.key.clone(),
+                checkout_generation: "c".into(),
+                request_id: request_id.into(),
+                expires_at: time + 90,
+            };
+            let plain = Envelope {
+                binding: binding.clone(),
+                recipe_version: "v1".into(),
+                expires_at,
+                bundle: Bundle::Value {
+                    value: request_id.into(),
+                },
+            };
+            let ciphertext = seal(&manager, &plain).unwrap();
+            let event = manager.sign(&binding, &ciphertext).unwrap();
+            SecretFrame::Delivery {
+                binding,
+                event,
+                recipe_version: "v1".into(),
+            }
+        };
+        worker
+            .accept(make("later", time + 80), |_, _| Ok(time + 30))
+            .unwrap();
+        worker
+            .accept(make("earlier", time + 50), |_, _| Ok(time + 70))
+            .unwrap();
+        let winning = open(&target, &worker.cache["deploy"].frame).unwrap();
+        assert!(matches!(&winning.bundle, Bundle::Value { value } if value == "later"));
+    }
+
+    #[test]
+    fn removes_abandoned_sockets_without_touching_a_live_session() {
+        let base = socket_directory().unwrap();
+        let abandoned = base.0.join("tix-s-987654-12345678901234567890123456789012");
+        let live = base.0.join("tix-s-987655-12345678901234567890123456789012");
+        for dir in [&abandoned, &live] {
+            fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
+        }
+        drop(UnixListener::bind(abandoned.join("sock")).unwrap());
+        let socket = UnixListener::bind(live.join("sock")).unwrap();
+        reap_abandoned(&base.0);
+        let abandoned_removed = !abandoned.exists();
+        let live_kept = live.join("sock").exists();
+        drop(socket);
+        fs::remove_dir_all(&live).unwrap();
+        if abandoned.exists() {
+            fs::remove_dir_all(&abandoned).unwrap();
+        }
+        assert!(abandoned_removed && live_kept);
+    }
 }

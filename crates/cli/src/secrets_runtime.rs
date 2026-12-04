@@ -82,10 +82,10 @@ pub(crate) fn run(
 }
 
 pub(crate) fn evict_active(origin: &str, project: &str, credentials: &Credentials) {
-    if worker::has_session() {
-        if let Ok(target) = Target::new(origin, project, credentials) {
-            let _ = worker::evict(&target);
-        }
+    if worker::has_session()
+        && let Ok(target) = Target::new(origin, project, credentials)
+    {
+        let _ = worker::evict(&target);
     }
 }
 
@@ -255,7 +255,7 @@ fn random_id() -> Output<String> {
 
 enum Incoming {
     Ready,
-    Frame(SecretFrame),
+    Frame(Box<SecretFrame>),
     Rejected,
     Accepted { forwarded: bool },
     Idle,
