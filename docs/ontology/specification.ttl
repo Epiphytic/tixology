@@ -6,7 +6,8 @@ tx:specification a tx:Specification ;
     rdfs:label "Tixology as-built specification" ;
     rdfs:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tasks. Deployment authority governs work across project boundaries through working epochs and scoped grants. The agent CLI has a verified binary installer and a local initializer. Agent workflows combine claim recovery, scoped subagents, reviewed suggestions and signed host turn updates." ;
     rdfs:seeAlso <../7c29943939bcaf612c68fdb2f06a14cdf74e9522/docs/superpowers/specs/2026-12-03-scoped-imports-design.md>,
-        <../3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md> .
+        <../3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md>,
+        <../30cea80f216bb0344558a5c1e380cc18e9470dcf/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md> .
 
 tx:runtime a tx:Capability ;
     tx:partOf tx:specification ;
@@ -197,6 +198,7 @@ tx:handoff a tx:Capability ;
 tx:queue a tx:Capability ;
     tx:partOf tx:tasks ;
     rdfs:label "Ordered ready queue and atomic claims" ;
+    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions ;
     rdfs:comment "GET /tasks/ready selects eligible tasks by canonical path with an optional after path cursor and a page limit of 100. The queue requires read and claim authority, a matching assignee when assigned, completed dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically. No work returns JSON null. POST /tasks/{id}/claim selects a specific task. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease." ;
     tx:implementedBy
         <crates/domain/src/tasks.rs>,
@@ -211,6 +213,7 @@ tx:queue a tx:Capability ;
 tx:leaseRecovery a tx:Capability ;
     tx:partOf tx:tasks ;
     rdfs:label "Lease expiry, fencing and completion" ;
+    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions, tx:fenceSecretDeliveryAndCustody ;
     rdfs:comment "Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive and reclaims produce a fresh token. Spec edits or history appends attributed to a task supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines. Claim-bound turn updates are fenced by the original lease incarnation and signer." ;
     tx:implementedBy
         <crates/domain/src/tasks.rs>,
@@ -594,6 +597,7 @@ tx:agentWorkflows a tx:Capability ;
 tx:claimResume a tx:Capability ;
     tx:partOf tx:queue ;
     rdfs:label "Resume the current signer and preserve lease identity" ;
+    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions ;
     rdfs:comment "The signed claim-next mutation returns the oldest live ready claim still readable and claimable by the caller, breaking ties by ticket ID. Resumption preserves token, claim identity and deadline and adds a status verification instruction. A new claim receives its own token. Processes authenticated as the same signer share the claim. The CLI alias next-task uses the same behavior and assembles the context pages for caller output." ;
     tx:implementedBy
         <crates/domain/src/tasks.rs>,
@@ -606,6 +610,7 @@ tx:claimResume a tx:Capability ;
 tx:claimContext a tx:Capability ;
     tx:partOf tx:context ;
     rdfs:label "Paginated authorized ticket context" ;
+    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions, tx:delegateScopedSecretManagement ;
     rdfs:comment "Claim context includes readable project ontology bindings, project specification nodes, rules, relevant records and notes. Project roots include /spec/project/, /spec/repository/ and /spec/rules/. Traversal follows typed service-local references to spec nodes, including supported links in readable RDF bindings, checks read authority at every hop and deduplicates cycles. Responses contain the authorized view. A page carries the current task actions, separate authority to issue grants or provision a default assigned child, and paginated effective scopes with expiry and onward delegation. Context continuation binds the project, signer, claim, current scope and graph revision. An expired or stale cursor requires a fresh authorized traversal. The response pages contain up to 20 items, target a 64 KiB budget, and enforce explicit processing limits of 2,048 reachable specification nodes and 16 project RDF bindings." ;
     tx:implementedBy
         <crates/domain/src/context.rs>,
@@ -677,6 +682,7 @@ tx:hostTurnHooks a tx:Capability ;
 tx:workerCredentialLifecycle a tx:Capability ;
     tx:partOf tx:signingProfiles ;
     rdfs:label "Bind, renew and collect disposable worker credentials" ;
+    rdfs:seeAlso tx:delegateScopedSecretManagement, tx:fenceSecretDeliveryAndCustody ;
     rdfs:comment "The binding and local inventory carry public references while signing keys and lease tokens stay in macOS Keychain or Linux Secret Service. An acknowledged completion retires its token. A successful bound heartbeat refreshes the stored deadline. The launcher registers the worker process and start identity and requests collection at exit. Explicit collection and periodic CLI sweeps retire expired tokens. A newly provisioned worker has up to 24 hours to attach a process. A later sweep collects its managed key once neither a live registered process nor an active bound lease protects it. Manually created profiles, cold roots and working epoch keys remain outside the managed worker inventory. Local cleanup and issuer-scoped server revocation are separate operations. Separate OS accounts or isolated keychains are required when workers must be prevented from reading one another’s secrets." ;
     tx:implementedBy
         <crates/cli/src/lifecycle.rs>,

@@ -2,11 +2,12 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix claimDesign: <https://github.com/Epiphytic/tixology/blob/30cea80f216bb0344558a5c1e380cc18e9470dcf/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#> .
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, attested CLI releases, Epiphytic Actions runner changes, and the proposed and implemented agent ticket workflows. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
-    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases, tx:orgRunnerFleet, tx:agentTicketWorkflowDesign, tx:agentTicketWorkflowImplementation .
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, attested CLI releases, Epiphytic Actions runner changes, the proposed and implemented agent ticket workflows, and the design for claimed ticket revisions and scoped secret managers. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases, tx:orgRunnerFleet, tx:agentTicketWorkflowDesign, tx:agentTicketWorkflowImplementation, tx:claimedRevisionsAndSecretsDesign .
 
 tx:initial a tx:Commit ;
     rdfs:label "Initialize Rust library" ;
@@ -667,7 +668,9 @@ tx:agentTicketWorkflowImplementation a tx:PullRequest ;
     rdfs:comment "Implements predetermined ticket assignment and dynamic worker pools, same-signer claim recovery, scoped RDF and ticket review, authenticated queue wakeups, Nostr worker provisioning and revocation, project-name derivation, authenticated end-of-turn updates, and a supervisor for fresh headless worker sessions. The CLI tracks disposable credentials and preserves renewed claims through collection. This change also records its own specification, history and verification evidence." ;
     tx:number 17 ;
     tx:url <pull/17> ;
-    tx:state "open" ;
+    tx:mergeCommit <commit/de971852e4650a34cf3354b497b5d805ae641c16> ;
+    tx:state "merged" ;
+    tx:mergedAt "2026-12-04T04:15:44Z"^^xsd:dateTime ;
     tx:workItem "tixology-7o6", "tixology-7o6.1", "tixology-7o6.2", "tixology-7o6.3", "tixology-7o6.4", "tixology-7o6.5", "tixology-7o6.6", "tixology-7o6.7", "tixology-7o6.8" ;
     tx:follows tx:agentTicketWorkflowDesign, tx:orgRunnerFleet ;
     tx:affects tx:specification, tx:migrations, tx:authority, tx:delegation, tx:deploymentAuthority, tx:tasks, tx:handoff, tx:queue, tx:leaseRecovery, tx:context, tx:memory, tx:watches, tx:watchRecovery, tx:cli, tx:cliLocalInit, tx:signingProfiles, tx:verification, tx:repositoryOntologies, tx:agentWorkflows, tx:claimResume, tx:claimContext, tx:subagentProvisioning, tx:reviewedProposals, tx:workflowQueueWatches, tx:hostTurnHooks, tx:workerCredentialLifecycle, tx:supervisedWorkerLoop ;
@@ -785,3 +788,37 @@ tx:continueOnlyAfterVerifiedCompletion a tx:Decision ;
         <blob/main/qa/live_agent_turn.py>,
         <blob/main/qa/run.py>,
         <blob/main/qa/approval_tui.py> .
+
+tx:claimedRevisionsAndSecretsDesign a tx:PullRequest ;
+    rdfs:label "docs: design acknowledged ticket revisions and scoped secrets" ;
+    rdfs:comment "Proposes acknowledged revisions, forced takeover, informational comments and delegated secret managers with fenced issuance and worker custody. Specifies future SQLite and local workerd acceptance cases and profiling workloads. Reconciles both repository graphs and records the merge of pull request 17." ;
+    tx:number 18 ;
+    tx:url <pull/18> ;
+    tx:state "open" ;
+    tx:follows tx:agentTicketWorkflowImplementation ;
+    tx:affects tx:tasks, tx:queue, tx:leaseRecovery, tx:claimResume, tx:claimContext, tx:delegation, tx:deploymentAuthority, tx:signingProfiles, tx:workerCredentialLifecycle, tx:hostTurnHooks, tx:watches, tx:verification, tx:repositoryOntologies ;
+    tx:evidence <blob/30cea80f216bb0344558a5c1e380cc18e9470dcf/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md>,
+        <pull/18/files>,
+        <blob/main/qa/tests/repository_ontology.rs> .
+
+tx:acknowledgeClaimedTicketRevisions a tx:Decision ;
+    rdfs:label "Propose a claim snapshot and explicit revision acknowledgment" ;
+    rdfs:comment "Acquire the lease and snapshot ticket and specification revisions atomically. Permit authorized parents and grandparents on the selected delegation chain to propose edits while the holder keeps the lease. Fence completion on acknowledgment of the exact revision and apply the same rules across mutation paths. Keep informational comments outside the work revision. Require explicit authorized takeover to rotate the live lease generation and token." ;
+    tx:recordedIn tx:claimedRevisionsAndSecretsDesign ;
+    tx:affects tx:tasks, tx:queue, tx:leaseRecovery, tx:claimResume, tx:claimContext, tx:delegation, tx:hostTurnHooks ;
+    tx:evidence claimDesign:the-work-a-claim-covers .
+
+tx:delegateScopedSecretManagement a tx:Decision ;
+    rdfs:label "Propose per-reference secret designation and exclusive checkout" ;
+    rdfs:comment "Resolve each reference to the nearest designation with explicit inheritance blocking. An offline manager still reserves the reference. Restrict checkout to managers with delegated secret-management authority. Rotate its generation on acquisition, invalidate dependent checkouts on revocation, and require the current worker claim and manager recipient policy for issuance." ;
+    tx:recordedIn tx:claimedRevisionsAndSecretsDesign ;
+    tx:affects tx:delegation, tx:deploymentAuthority, tx:claimContext, tx:workerCredentialLifecycle ;
+    tx:evidence claimDesign:who-can-supply-a-secret .
+
+tx:fenceSecretDeliveryAndCustody a tx:Decision ;
+    rdfs:label "Propose recipient encryption and generation checks for secret use" ;
+    rdfs:comment "Execute trusted manager recipes and exchange signed, recipient-encrypted bundles tied to the worker lease and manager checkout. Verify authority before provider invocation, delivery and use. Compare expiry only for valid deliveries and replace complete bundles without mixing fields. Cache ciphertext in worker process memory, keep values out of audit and context, and evict on authority loss, expiry or shutdown." ;
+    tx:recordedIn tx:claimedRevisionsAndSecretsDesign ;
+    tx:affects tx:claimContext, tx:leaseRecovery, tx:signingProfiles, tx:workerCredentialLifecycle, tx:hostTurnHooks, tx:watches, tx:verification ;
+    tx:evidence claimDesign:request-delivery-and-local-custody,
+        claimDesign:acceptance-cases .
