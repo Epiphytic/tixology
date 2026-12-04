@@ -396,6 +396,14 @@ impl SecretFrame {
             Self::Request { event, .. } => (event, false, &binding.worker, &binding.manager),
             Self::Delivery { event, .. } => (event, true, &binding.manager, &binding.worker),
         };
+        if delivery {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(event.content())
+                .map_err(|_| Error::Event)?;
+            if bytes.len() < 99 || bytes[0] != 2 {
+                return Err(Error::Event);
+            }
+        }
         verify_secret_event(
             event,
             delivery,

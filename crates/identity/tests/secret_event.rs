@@ -74,3 +74,33 @@ fn relay_frame_signature_verifies_the_transport_binding() {
     let modified: SecretFrame = serde_json::from_value(wire).unwrap();
     assert!(modified.verify(100).is_err());
 }
+
+#[test]
+fn rejects_a_delivery_with_unencrypted_content_even_when_signed() {
+    use tixology_identity::{SecretBinding, SecretFrame};
+    let binding: SecretBinding = serde_json::from_value(serde_json::json!({
+        "deployment":"https://example.com/projects/p", "ticket":"t",
+        "worker":tixology_identity::public_key(&"01".repeat(32)).unwrap(), "lease_generation":"g",
+        "reference":"deploy", "manager":tixology_identity::public_key(&"02".repeat(32)).unwrap(),
+        "checkout_generation":"c", "request_id":"r", "expires_at":200
+    }))
+    .unwrap();
+    let bytes = serde_json::to_vec(&binding).unwrap();
+    for invalid in ["plaintext", "Ag=="] {
+        let event = sign_secret_event(
+            &"02".repeat(32),
+            true,
+            &binding.worker,
+            &bytes,
+            invalid,
+            100,
+        )
+        .unwrap();
+        let frame = SecretFrame::Delivery {
+            binding: binding.clone(),
+            event,
+            recipe_version: "v1".into(),
+        };
+        assert!(frame.verify(100).is_err());
+    }
+}
