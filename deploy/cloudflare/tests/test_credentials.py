@@ -79,6 +79,38 @@ class CredentialTests(unittest.TestCase):
         self.assertNotIn('1' * 64, repr(commands))
         self.assertEqual(len({cmd[-1] for cmd in commands}), 1)
 
+    def test_issuer_and_secret_never_reach_github_subprocess_environment_or_argv(self):
+        secrets = {c.ISSUER: 'parent-value', c.SECRET: 'terraform-value',
+                   'CLOUDFLARE_R2_BOOTSTRAP_TOKEN': 'bucket-admin-value'}
+        with patch.dict(os.environ, secrets), patch.object(c.subprocess,'run') as run:
+            c.gh('secret', 'set', c.SECRET, '--env', 'dev', data='child-value')
+        args = run.call_args
+        self.assertEqual(args.kwargs['input'], 'child-value')
+        for value in [*secrets.values(), 'child-value']:
+            self.assertNotIn(value, args.args[0])
+            self.assertNotIn(value, args.kwargs['env'].values())
+
+    def test_github_issues_after_origin_matches_existing_dev_worker(self):
+        repo = 'example/repo'
+        config = {'DEV_HOSTNAME':'dev.example.org','DEV_WORKER_NAME':'dev-svc',
+                  c.SECRET:'terraform-value'}
+        provision = Mock(side_effect=[
+            [{'id': 'dev-svc', 'tag': self.worker}],
+            [{'hostname':'dev.example.org', 'service':'prod-svc'}]])
+        def gh(*args, **kwargs):
+            if args[0] == 'repo':
+                return repo
+            if args[0] == 'secret':
+                return '[]'
+            if args[1].endswith('deployment-branch-policies'):
+                return '{"total_count":1,"branch_policies":[{"type":"branch","name":"main"}]}'
+            return '{"deployment_branch_policy":{"custom_branch_policies":true,"protected_branches":false}}'
+        api = Mock()
+        with patch.object(c, 'gh', side_effect=gh), patch.object(c,'cloudflare', return_value=provision):
+            with self.assertRaisesRegex(ValueError, 'domain'):
+                c.configure_dev(config, self.account, api, '/tokens', self.groups, repo)
+        api.assert_not_called()
+
     def test_tag_environment_policy_is_insufficient(self):
         with self.assertRaises(ValueError):
             c.require_main_only({'deployment_branch_policy': {'custom_branch_policies':True,

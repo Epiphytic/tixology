@@ -133,7 +133,8 @@ def verify_r2(account, bucket, keys):
         body.write(expected)
         body.flush()
         try:
-            send('PUT', '--upload-file', body.name)
+            send('PUT', '--header', 'x-amz-content-sha256: ' + hashlib.sha256(expected).hexdigest(),
+                 '--upload-file', body.name)
             if send('GET') != expected:
                 raise ValueError('R2 probe failed its binary round trip')
         finally:
@@ -220,6 +221,9 @@ def configure_dev(config, account, api, path, groups, repo):
     tags = [s['tag'] for s in scripts if s.get('id') == worker]
     if len(tags) != 1:
         raise ValueError('Bootstrap the configured dev Worker with Terraform first')
+    domains = provision('GET', f'/accounts/{account}/workers/domains?' + urlencode({'hostname': host}))
+    if not any(d['hostname'] == host and d['service'] == worker for d in domains):
+        raise ValueError('The dev custom domain does not serve the configured Worker')
     grants = policies('github-dev', account, groups, worker_tag=tags[0])
     for key, value in [('DEV_HOSTNAME', host), ('DEV_WORKER_NAME', worker), ('CLOUDFLARE_ACCOUNT_ID', account)]:
         gh('variable', 'set', key, '--env', 'dev', '--repo', repo, '--body', value)
