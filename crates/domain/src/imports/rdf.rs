@@ -1,8 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use oxrdf::{BlankNodeRef, NamedOrBlankNodeRef, TermRef, Triple, TripleRef};
 use oxttl::{NTriplesParser, TurtleParser};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
@@ -23,9 +23,85 @@ const MAX_ISOMORPHISM_STEPS: usize = 65_536;
 struct StoredGraph {
     document: String,
     updated_at: Option<i64>,
+    version: i64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RdfEdit {
+    pub(crate) destination: String,
+    pub(crate) source: String,
+    pub(crate) expected_version: i64,
+    pub(crate) content: String,
+}
+
+pub(crate) struct PreparedRdf {
+    pub(crate) before: String,
+    pub(crate) review_paths: BTreeSet<String>,
+    pub(crate) read_paths: BTreeSet<String>,
+    canonical: String,
 }
 
 impl Operation<'_> {
+    pub(crate) fn rdf_version(&self, edit: &RdfEdit) -> Result<i64, Failure> {
+        Ok(self
+            .load_import_graph(&edit.destination, &edit.source)?
+            .map_or(0, |graph| graph.version))
+    }
+
+    pub(crate) fn prepare_rdf_edit(&self, edit: &RdfEdit) -> Result<PreparedRdf, Failure> {
+        let incoming = parse_graph(&edit.content)?;
+        let stored = self.load_import_graph(&edit.destination, &edit.source)?;
+        let before = stored.map_or_else(String::new, |graph| graph.document);
+        let current = read_graph(&before)?;
+        let mut terms = HashMap::new();
+        let mut review_paths = BTreeSet::from([edit.destination.clone()]);
+        let mut read_paths = BTreeSet::new();
+        for triple in incoming.iter().chain(&current) {
+            for (iri, subject) in iris(triple.as_ref()) {
+                if let Some(path) = self.rdf_reference(iri, &mut terms)? {
+                    if subject {
+                        if !path.starts_with(&edit.destination) {
+                            return Err(Failure::forbidden());
+                        }
+                        review_paths.insert(path.to_owned());
+                    } else {
+                        read_paths.insert(path.to_owned());
+                    }
+                }
+            }
+        }
+        Ok(PreparedRdf {
+            before,
+            review_paths,
+            read_paths,
+            canonical: serialize(incoming.iter()),
+        })
+    }
+
+    pub(crate) fn apply_rdf_edit(
+        &self,
+        edit: &RdfEdit,
+        prepared: PreparedRdf,
+    ) -> Result<Value, Failure> {
+        let version = edit.expected_version + 1;
+        self.query(
+            "INSERT INTO import_graphs (destination, source, document, updated_at, version)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (destination, source) DO UPDATE SET
+                 document = excluded.document, updated_at = excluded.updated_at,
+                 version = excluded.version",
+            &[
+                json!(edit.destination),
+                json!(edit.source),
+                json!(prepared.canonical),
+                json!(self.now_micros),
+                json!(version),
+            ],
+        )?;
+        Ok(json!({"destination":edit.destination,"source":edit.source,"version":version}))
+    }
+
     pub(super) fn import_rdf(&self, input: Import) -> Result<Value, Failure> {
         let incoming = parse_graph(&input.content)?;
         self.check_graph_terms(&incoming, &input.destination)?;
@@ -57,7 +133,8 @@ impl Operation<'_> {
                 "INSERT INTO import_graphs (destination, source, document, updated_at)
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (destination, source) DO UPDATE SET
-                     document = excluded.document, updated_at = excluded.updated_at",
+                     document = excluded.document, updated_at = excluded.updated_at,
+                     version = import_graphs.version + 1",
                 &[
                     json!(input.destination),
                     json!(input.source),
@@ -91,7 +168,7 @@ impl Operation<'_> {
                 visible.push(triple);
             }
         }
-        Ok(json!({"turtle": serialize(visible)}))
+        Ok(json!({"turtle": serialize(visible), "version": stored.version}))
     }
 
     fn load_import_graph(
@@ -100,7 +177,7 @@ impl Operation<'_> {
         source: &str,
     ) -> Result<Option<StoredGraph>, Failure> {
         self.query(
-            "SELECT document, updated_at FROM import_graphs WHERE destination = ?1 AND source = ?2",
+            "SELECT document, updated_at, version FROM import_graphs WHERE destination = ?1 AND source = ?2",
             &[json!(destination), json!(source)],
         )?
         .pop()

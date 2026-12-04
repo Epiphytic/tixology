@@ -471,6 +471,11 @@ impl DurableObject for Project {
                         };
                     let mut response = Response::ok(data)?;
                     response.headers_mut().set("Content-Type", &mime)?;
+                    if let Some(version) = reply.body["version"].as_i64() {
+                        response
+                            .headers_mut()
+                            .set("Tixology-Graph-Version", &version.to_string())?;
+                    }
                     response
                 } else {
                     Response::from_json(&reply.body)?.with_status(reply.status)

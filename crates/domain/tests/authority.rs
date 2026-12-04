@@ -4,8 +4,8 @@ use rusqlite::{Connection, StatementStatus, params_from_iter, types::ValueRef};
 use serde_json::{Map, Value, json};
 use tixology::MIGRATION_V1;
 use tixology_domain::{
-    Db, MIGRATION_HISTORY, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3, MIGRATION_V5,
-    MIGRATION_V6, Reply, Request, dispatch,
+    Db, MIGRATION_HISTORY, MIGRATION_PROPOSALS, MIGRATION_SEARCH, MIGRATION_V2, MIGRATION_V3,
+    MIGRATION_V5, MIGRATION_V6, MIGRATION_V7, MIGRATION_V8, Reply, Request, dispatch,
 };
 
 const OP: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -72,6 +72,9 @@ impl Host {
         host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
         host.conn.execute_batch(MIGRATION_V5).unwrap();
         host.conn.execute_batch(MIGRATION_V6).unwrap();
+        host.conn.execute_batch(MIGRATION_V7).unwrap();
+        host.conn.execute_batch(MIGRATION_V8).unwrap();
+        host.conn.execute_batch(MIGRATION_PROPOSALS).unwrap();
         host
     }
 
@@ -1548,6 +1551,9 @@ fn project_search_indexes_edits_backfills_and_rebuilds() {
         .unwrap();
     host.conn.execute_batch(MIGRATION_SEARCH).unwrap();
     host.conn.execute_batch(MIGRATION_V6).unwrap();
+    host.conn.execute_batch(MIGRATION_V7).unwrap();
+    host.conn.execute_batch(MIGRATION_V8).unwrap();
+    host.conn.execute_batch(MIGRATION_PROPOSALS).unwrap();
     host.bootstrap();
 
     host.invoke(ROOT, "POST", "/nodes", json!({

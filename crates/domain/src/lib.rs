@@ -15,12 +15,15 @@ mod export;
 mod forest;
 mod history;
 mod imports;
+mod proposals;
 mod search;
 mod tasks;
 mod watch;
 
 pub use tasks::{next_deadline, reap_expired};
-pub use watch::{WatchEvent, WatchFilter, authorize_watch, drain_watch_events};
+pub use watch::{
+    WatchEvent, WatchFilter, authorize_approval_event, authorize_watch, drain_watch_events,
+};
 
 pub use tixology::MAX_BODY_BYTES;
 
@@ -44,6 +47,8 @@ pub const MIGRATION_V7: &str = include_str!("../../../migrations/0007_deployment
 
 pub const MIGRATION_V8: &str = include_str!("../../../migrations/0008_deployment_sync.sql");
 
+pub const MIGRATION_PROPOSALS: &str = include_str!("../../../migrations/0009_proposals.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
@@ -53,6 +58,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_V6,
     MIGRATION_V7,
     MIGRATION_V8,
+    MIGRATION_PROPOSALS,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -159,6 +165,16 @@ pub fn dispatch_project(
         .split('/')
         .collect();
     let created = match (req.method.as_str(), parts.as_slice()) {
+        ("GET", ["proposals"]) => {
+            return operation
+                .list_proposals()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["proposals", id]) => {
+            return operation
+                .inspect_proposal(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["nodes", id]) => {
             return operation
                 .get_node(id)
@@ -191,7 +207,8 @@ pub fn dispatch_project(
             return operation.search().map(|body| Reply { status: 200, body });
         }
         ("POST", ["imports"] | ["search", "rebuild"]) => false,
-        ("POST", ["tasks", "handoff"]) => true,
+        ("POST", ["tasks", "handoff"] | ["proposals"]) => true,
+        ("POST", ["proposals", _, "approve" | "reject"]) => false,
         (
             "POST",
             ["tasks", "claim-next"] | ["tasks", _, "claim" | "heartbeat" | "complete" | "reassign"],
@@ -206,6 +223,8 @@ pub fn dispatch_project(
 
     operation.consume_event()?;
     let body = match parts.as_slice() {
+        ["proposals"] => operation.propose(),
+        ["proposals", id, action] => operation.review_proposal(id, *action == "approve"),
         ["bootstrap"] => operation.issue_roots(false),
         ["roots", "recover"] => operation.issue_roots(true),
         ["grants"] => operation.delegate(),

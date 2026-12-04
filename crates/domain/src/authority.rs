@@ -7,13 +7,17 @@ pub(super) const READ: u8 = 1;
 pub(super) const WRITE: u8 = 2;
 pub(super) const CLAIM: u8 = 4;
 pub(super) const APPEND: u8 = 8;
+pub(super) const SUGGEST: u8 = 16;
+pub(super) const APPROVE: u8 = 32;
 const MAX_DEPTH: u8 = 32;
 
-const ACTIONS: [(&str, u8); 4] = [
+const ACTIONS: [(&str, u8); 6] = [
     ("read", READ),
     ("write", WRITE),
     ("claim", CLAIM),
     ("append", APPEND),
+    ("suggest", SUGGEST),
+    ("approve", APPROVE),
 ];
 
 // Walk from the relevant grant(s) toward the root. The bounded depth keeps
@@ -61,6 +65,43 @@ pub(super) fn permitted_for(
         )
         .map_err(|_| Failure::internal())?
         .is_empty())
+}
+
+pub(super) fn scoped_actions(
+    db: &dyn Db,
+    now: i64,
+    principal: &str,
+) -> Result<Vec<(String, u8)>, Failure> {
+    db.query(
+        LIVE_GRANTS,
+        &[
+            json!(now),
+            json!(principal),
+            Value::Null,
+            json!(0),
+            Value::Null,
+            Value::Null,
+        ],
+    )
+    .map_err(|_| Failure::internal())?
+    .into_iter()
+    .map(|row| {
+        let branch = row["branch"].as_str().ok_or_else(Failure::internal)?;
+        let actions = row["actions"].as_u64().ok_or_else(Failure::internal)? as u8;
+        Ok((branch.to_owned(), actions))
+    })
+    .collect()
+}
+
+pub(super) fn has_review_overlap(db: &dyn Db, now: i64, principal: &str) -> Result<bool, Failure> {
+    let branches = scoped_actions(db, now, principal)?;
+    Ok(branches.iter().any(|(read, actions)| {
+        actions & READ != 0
+            && branches.iter().any(|(review, actions)| {
+                actions & (APPROVE | WRITE) != 0
+                    && (read.starts_with(review) || review.starts_with(read))
+            })
+    }))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -140,7 +181,7 @@ impl Operation<'_> {
         self.permitted_for(&self.req.principal, tree, path, action)
     }
 
-    fn permitted_for(
+    pub(super) fn permitted_for(
         &self,
         principal: &str,
         tree: &str,
@@ -253,8 +294,8 @@ impl Operation<'_> {
         };
 
         let roots = [
-            ("task", READ | WRITE | CLAIM),
-            ("spec", READ | WRITE),
+            ("task", READ | WRITE | CLAIM | SUGGEST | APPROVE),
+            ("spec", READ | WRITE | SUGGEST | APPROVE),
             ("history", READ | APPEND),
         ];
         let mut grants = Vec::with_capacity(roots.len());

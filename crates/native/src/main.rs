@@ -249,11 +249,18 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
                     if route.split('?').next() == Some("exports/turtle")
                         && let Some(turtle) = reply.body["turtle"].as_str()
                     {
-                        return (
+                        let mut response = (
                             [(axum::http::header::CONTENT_TYPE, "text/turtle")],
                             turtle.to_owned(),
                         )
                             .into_response();
+                        if let Some(version) = reply.body["version"].as_i64() {
+                            response.headers_mut().insert(
+                                "tixology-graph-version",
+                                axum::http::HeaderValue::from(version),
+                            );
+                        }
+                        return response;
                     }
                     if let Some(format) = route
                         .split('?')

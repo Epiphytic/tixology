@@ -1,0 +1,547 @@
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tixology::Node;
+
+use crate::{
+    Db, Failure, Operation,
+    authority::{APPROVE, READ, SUGGEST, WRITE, scoped_actions},
+    forest::{StoredNode, UpdateNode, tree, validated},
+    imports::{PreparedRdf, RdfEdit, validate_binding},
+    validate_id,
+};
+
+const MAX_GRAPH_EDITS: usize = 16;
+const MAX_VERSION: i64 = 9_007_199_254_740_991;
+const PAGE_SIZE: usize = 20;
+const PAGE_BYTES: usize = 512 * 1024;
+const MAX_BEFORE_BYTES: usize = 256 * 1024;
+const MAX_SCOPE_BYTES: usize = 128 * 1024;
+const MAX_DESCRIPTION_BYTES: usize = 16 * 1024;
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Change {
+    TicketEdit {
+        target_id: String,
+        expected_version: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
+    FollowUp {
+        parent_id: String,
+        expected_version: i64,
+        id: String,
+        title: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
+    OntologyEdit {
+        edits: Vec<RdfEdit>,
+    },
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct Scopes {
+    change: BTreeSet<String>,
+    read: BTreeSet<String>,
+}
+
+impl Scopes {
+    fn check(&self, grants: &[(String, u8)], action: u8) -> bool {
+        let permits = |path: &str, action| {
+            grants
+                .iter()
+                .any(|(branch, actions)| path.starts_with(branch) && actions & action != 0)
+        };
+        self.read
+            .union(&self.change)
+            .all(|path| permits(path, READ))
+            && self.change.iter().all(|path| permits(path, action))
+    }
+
+    fn task(node: &StoredNode) -> Self {
+        Self {
+            change: BTreeSet::from([node.path.clone()]),
+            read: BTreeSet::new(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Proposal {
+    id: String,
+    proposer: String,
+    proposed_at: i64,
+    change: String,
+    before_change: String,
+    scopes: String,
+    outcome: String,
+    reviewer: Option<String>,
+    reviewed_at: Option<i64>,
+    resulting_revisions: Option<String>,
+}
+
+impl Proposal {
+    fn scopes(&self) -> Result<Scopes, Failure> {
+        decode(&self.scopes)
+    }
+
+    fn response(&self) -> Result<Value, Failure> {
+        Ok(json!({
+            "id": self.id,
+            "proposer": self.proposer,
+            "proposed_at": self.proposed_at,
+            "change": decode::<Value>(&self.change)?,
+            "before": decode::<Value>(&self.before_change)?,
+            "outcome": self.outcome,
+            "reviewer": self.reviewer,
+            "reviewed_at": self.reviewed_at,
+            "resulting_revisions": self.resulting_revisions.as_deref().map(decode::<Value>).transpose()?,
+        }))
+    }
+}
+
+fn admissible(scopes: &Scopes, grants: &[(String, u8)], author: bool) -> bool {
+    scopes.check(grants, APPROVE | WRITE) || (author && scopes.check(grants, SUGGEST))
+}
+
+fn task_document(text: &str) -> Result<Value, Failure> {
+    let document: Value = decode(text)?;
+    match document {
+        Value::Null => Ok(json!({})),
+        Value::Object(_) => Ok(document),
+        _ => Err(Failure::bad_request(
+            "task description requires an object document",
+        )),
+    }
+}
+
+fn check_description(description: &str) -> Result<(), Failure> {
+    if description.len() > MAX_DESCRIPTION_BYTES {
+        return Err(Failure::new(413, "proposal description exceeds 16 KiB"));
+    }
+    Ok(())
+}
+
+fn decode<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, Failure> {
+    serde_json::from_str(json).map_err(|_| Failure::internal())
+}
+
+fn parse_row(row: Value) -> Result<Proposal, Failure> {
+    serde_json::from_value(row).map_err(|_| Failure::internal())
+}
+
+fn proposal_not_found() -> Failure {
+    Failure::new(404, "proposal not found")
+}
+
+fn check_base(expected: i64, current: i64) -> Result<(), Failure> {
+    if expected != current || expected >= MAX_VERSION {
+        return Err(Failure::new(409, "proposal base revision conflict"));
+    }
+    Ok(())
+}
+
+fn child_of(parent: &StoredNode, id: &str, title: &str) -> Result<Node, Failure> {
+    let node = Node {
+        id: id.into(),
+        path: format!("{}{id}/", parent.path),
+        title: title.into(),
+    };
+    validated(&node)?;
+    Ok(node)
+}
+
+impl Operation<'_> {
+    fn load_proposal(&self, id: &str) -> Result<Proposal, Failure> {
+        validate_id(id)?;
+        self.query("SELECT * FROM proposals WHERE id = ?1", &[json!(id)])?
+            .pop()
+            .map(parse_row)
+            .transpose()?
+            .ok_or_else(proposal_not_found)
+    }
+
+    fn proposal_allowed(
+        &self,
+        scopes: &Scopes,
+        principal: &str,
+        action: u8,
+    ) -> Result<bool, Failure> {
+        Ok(scopes.check(&scoped_actions(self.db, self.req.now, principal)?, action))
+    }
+
+    fn visible_proposal(&self, proposal: &Proposal) -> Result<bool, Failure> {
+        let grants = scoped_actions(self.db, self.req.now, &self.req.principal)?;
+        let scopes = proposal.scopes()?;
+        Ok(admissible(
+            &scopes,
+            &grants,
+            proposal.proposer == self.req.principal,
+        ))
+    }
+
+    pub(super) fn inspect_proposal(&self, id: &str) -> Result<Value, Failure> {
+        let proposal = self.load_proposal(id)?;
+        if !self.visible_proposal(&proposal)? {
+            return Err(proposal_not_found());
+        }
+        proposal.response()
+    }
+
+    pub(super) fn list_proposals(&self) -> Result<Value, Failure> {
+        let mut cursor = if let Some((_, query)) = self.req.route.split_once('?') {
+            let id = query
+                .strip_prefix("after=")
+                .ok_or_else(|| Failure::bad_request("invalid proposal cursor"))?;
+            let proposal = self.load_proposal(id)?;
+            if !self.visible_proposal(&proposal)? {
+                return Err(proposal_not_found());
+            }
+            Some((proposal.proposed_at, proposal.id))
+        } else {
+            None
+        };
+        let grants = scoped_actions(self.db, self.req.now, &self.req.principal)?;
+        let mut visible: Vec<Value> = Vec::new();
+        if !grants
+            .iter()
+            .any(|(_, actions)| actions & (SUGGEST | APPROVE | WRITE) != 0)
+        {
+            return Ok(json!({"proposals":visible,"next":null}));
+        }
+        let mut bytes = 0;
+        loop {
+            let rows = self.query(
+                "SELECT id, proposed_at, proposer, scopes FROM proposals
+                 WHERE ?1 IS NULL OR (proposed_at, id) < (?1, ?2)
+                 ORDER BY proposed_at DESC, id DESC LIMIT 32",
+                &[
+                    json!(cursor.as_ref().map(|cursor| cursor.0)),
+                    json!(cursor.as_ref().map(|cursor| &cursor.1)),
+                ],
+            )?;
+            let exhausted = rows.len() < 32;
+            for row in rows {
+                let id = row["id"].as_str().ok_or_else(Failure::internal)?;
+                let proposed_at = row["proposed_at"].as_i64().ok_or_else(Failure::internal)?;
+                let scopes: Scopes = decode(row["scopes"].as_str().ok_or_else(Failure::internal)?)?;
+                if admissible(&scopes, &grants, row["proposer"] == self.req.principal) {
+                    let proposal = self.load_proposal(id)?;
+                    let size = proposal.change.len() + proposal.before_change.len();
+                    if visible.len() == PAGE_SIZE
+                        || (!visible.is_empty() && bytes + size > PAGE_BYTES)
+                    {
+                        return Ok(
+                            json!({"proposals":visible,"next":visible.last().unwrap()["id"]}),
+                        );
+                    }
+                    bytes += size;
+                    visible.push(proposal.response()?);
+                }
+                cursor = Some((proposed_at, id.to_owned()));
+            }
+            if exhausted {
+                return Ok(json!({"proposals":visible,"next":null}));
+            }
+        }
+    }
+
+    pub(super) fn propose(&self) -> Result<Value, Failure> {
+        let change: Change = self.parse()?;
+        let (scopes, before) = self.prepare_proposal(&change)?;
+        let before = before.to_string();
+        let scopes = json!(scopes).to_string();
+        if before.len() > MAX_BEFORE_BYTES || scopes.len() > MAX_SCOPE_BYTES {
+            return Err(Failure::new(413, "proposal exceeds review limits"));
+        }
+        let id = &format!("{:x}", Sha256::digest(self.req.event_id.as_bytes()));
+        self.query(
+            "INSERT INTO proposals (id, proposer, proposed_at, change, scopes, before_change)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            &[
+                json!(id),
+                json!(self.req.principal),
+                json!(self.now_micros),
+                json!(json!(change).to_string()),
+                json!(scopes),
+                json!(before),
+            ],
+        )?;
+        self.mark_proposal_dirty(id)?;
+        self.load_proposal(id)?.response()
+    }
+
+    fn task_for_proposal(&self, id: &str) -> Result<StoredNode, Failure> {
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(crate::forest::not_found());
+        }
+        Ok(node)
+    }
+
+    fn prepare_proposal(&self, change: &Change) -> Result<(Scopes, Value), Failure> {
+        match change {
+            Change::TicketEdit {
+                target_id,
+                expected_version,
+                title,
+                description,
+            } => {
+                let node = self.task_for_proposal(target_id)?;
+                let scopes = Scopes::task(&node);
+                self.require_suggestion(&scopes)?;
+                check_base(*expected_version, node.version)?;
+                if title.is_none() && description.is_none() {
+                    return Err(Failure::bad_request(
+                        "ticket edit requires a title or description",
+                    ));
+                }
+                let mut before = json!({});
+                if let Some(title) = title {
+                    validated(&Node {
+                        id: node.id,
+                        path: node.path,
+                        title: title.clone(),
+                    })?;
+                    before["title"] = json!(node.title);
+                }
+                if let Some(description) = description {
+                    check_description(description)?;
+                    before["description"] = task_document(&node.document)?["description"].clone();
+                }
+                Ok((scopes, before))
+            }
+            Change::FollowUp {
+                parent_id,
+                expected_version,
+                id,
+                title,
+                description,
+            } => {
+                let parent = self.task_for_proposal(parent_id)?;
+                let scopes = Scopes::task(&parent);
+                self.require_suggestion(&scopes)?;
+                check_base(*expected_version, parent.version)?;
+                child_of(&parent, id, title)?;
+                if let Some(description) = description {
+                    check_description(description)?;
+                }
+                Ok((scopes, Value::Null))
+            }
+            Change::OntologyEdit { edits } => {
+                if edits.is_empty() || edits.len() > MAX_GRAPH_EDITS {
+                    return Err(Failure::bad_request(
+                        "ontology proposal requires 1 to 16 RDF edits",
+                    ));
+                }
+                let mut scopes = Scopes::default();
+                let mut before = Vec::new();
+                let mut bindings = BTreeSet::new();
+                for edit in edits {
+                    validate_binding(&edit.destination, &edit.source)?;
+                    if tree(&edit.destination) != "spec"
+                        || !bindings.insert((&edit.destination, &edit.source))
+                    {
+                        return Err(Failure::bad_request(
+                            "RDF edits require distinct specification bindings",
+                        ));
+                    }
+                    if !self.permitted("spec", &edit.destination, READ)? {
+                        return Err(proposal_not_found());
+                    }
+                    if !self.permitted("spec", &edit.destination, SUGGEST)? {
+                        return Err(Failure::forbidden());
+                    }
+                    check_base(edit.expected_version, self.rdf_version(edit)?)?;
+                    let prepared = self.prepare_rdf_edit(edit)?;
+                    before.push(json!({"destination":edit.destination,"source":edit.source,"content":prepared.before}));
+                    scopes.change.extend(prepared.review_paths);
+                    scopes.read.extend(prepared.read_paths);
+                }
+                self.require_suggestion(&scopes)?;
+                Ok((scopes, json!(before)))
+            }
+        }
+    }
+
+    fn require_suggestion(&self, scopes: &Scopes) -> Result<(), Failure> {
+        if !self.proposal_allowed(scopes, &self.req.principal, SUGGEST)? {
+            return Err(Failure::forbidden());
+        }
+        Ok(())
+    }
+
+    fn check_vacant_child(&self, child: &Node) -> Result<(), Failure> {
+        if !self
+            .query(
+                "SELECT 1 AS occupied FROM nodes WHERE id = ?1 OR path = ?2 LIMIT 1",
+                &[json!(child.id), json!(child.path)],
+            )?
+            .is_empty()
+        {
+            return Err(Failure::new(409, "follow-up identity is unavailable"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn review_proposal(&self, id: &str, approve: bool) -> Result<Value, Failure> {
+        self.parse_empty()?;
+        let proposal = self.load_proposal(id)?;
+        let scopes = proposal.scopes()?;
+        if !self.proposal_allowed(&scopes, &self.req.principal, APPROVE | WRITE)? {
+            return Err(proposal_not_found());
+        }
+        if proposal.proposer == self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        if proposal.outcome != "pending" {
+            let same_decision = (proposal.outcome == "rejected") != approve;
+            if same_decision && proposal.reviewer.as_ref() == Some(&self.req.principal) {
+                return proposal.response();
+            }
+            return Err(Failure::new(409, "proposal already reviewed"));
+        }
+        let mut revisions = None;
+        let outcome = if !approve {
+            "rejected"
+        } else if !self.proposal_allowed(&scopes, &proposal.proposer, SUGGEST)? {
+            "ineligible"
+        } else {
+            match self.plan_approval(decode(&proposal.change)?) {
+                Ok(action) => {
+                    revisions = Some(json!(self.apply_approval(action)?).to_string());
+                    "approved"
+                }
+                Err(failure) if failure.status == 409 => "stale",
+                Err(failure) => return Err(failure),
+            }
+        };
+        let row = self.query(
+            "UPDATE proposals SET outcome = ?2, reviewer = ?3, reviewed_at = ?4, resulting_revisions = ?5
+             WHERE id = ?1 AND outcome = 'pending' RETURNING *",
+            &[json!(id), json!(outcome), json!(self.req.principal), json!(self.now_micros), json!(revisions)],
+        )?
+        .pop()
+        .ok_or_else(|| Failure::new(409, "proposal already reviewed"))?;
+        self.mark_proposal_dirty(id)?;
+        parse_row(row)?.response()
+    }
+
+    fn mark_proposal_dirty(&self, id: &str) -> Result<(), Failure> {
+        self.query(
+            "INSERT INTO proposal_watch_dirty VALUES (?1) ON CONFLICT DO NOTHING",
+            &[json!(id)],
+        )?;
+        Ok(())
+    }
+
+    fn plan_approval(&self, change: Change) -> Result<Approval, Failure> {
+        match change {
+            Change::TicketEdit {
+                target_id,
+                expected_version,
+                title,
+                description,
+            } => {
+                let node = self.task_for_proposal(&target_id)?;
+                check_base(expected_version, node.version)?;
+                let document = description
+                    .map(|description| {
+                        let mut edited = task_document(&node.document)?;
+                        edited["description"] = json!(description);
+                        Ok(edited)
+                    })
+                    .transpose()?;
+                Ok(Approval::Edit(
+                    node,
+                    UpdateNode {
+                        expected_version,
+                        title,
+                        document,
+                        task_id: None,
+                        lease_token: None,
+                    },
+                ))
+            }
+            Change::FollowUp {
+                parent_id,
+                expected_version,
+                id,
+                title,
+                description,
+            } => {
+                let parent = self.task_for_proposal(&parent_id)?;
+                check_base(expected_version, parent.version)?;
+                let child = child_of(&parent, &id, &title)?;
+                self.check_vacant_child(&child)?;
+                let document = description.map_or(
+                    Value::Null,
+                    |description| json!({"description":description}),
+                );
+                Ok(Approval::Create(child, document))
+            }
+            Change::OntologyEdit { edits } => {
+                let prepared = edits
+                    .into_iter()
+                    .map(|edit| {
+                        check_base(edit.expected_version, self.rdf_version(&edit)?)?;
+                        let graph = self.prepare_rdf_edit(&edit)?;
+                        Ok((edit, graph))
+                    })
+                    .collect::<Result<Vec<_>, Failure>>()?;
+                Ok(Approval::Rdf(prepared))
+            }
+        }
+    }
+
+    fn apply_approval(&self, action: Approval) -> Result<Vec<Value>, Failure> {
+        match action {
+            Approval::Create(node, document) => {
+                let result = self.insert_validated_node(document, node, None, None)?;
+                Ok(vec![json!({"id":result["id"],"version":result["version"]})])
+            }
+            Approval::Edit(node, input) => {
+                let id = node.id.clone();
+                let result = self.write_validated_node(&id, input, node)?;
+                Ok(vec![json!({"id":id,"version":result["version"]})])
+            }
+            Approval::Rdf(graphs) => graphs
+                .into_iter()
+                .map(|(edit, graph)| self.apply_rdf_edit(&edit, graph))
+                .collect(),
+        }
+    }
+}
+
+enum Approval {
+    Create(Node, Value),
+    Edit(StoredNode, UpdateNode),
+    Rdf(Vec<(RdfEdit, PreparedRdf)>),
+}
+
+pub(super) fn can_receive_proposal(
+    db: &dyn Db,
+    now: i64,
+    principal: &str,
+    id: &str,
+) -> Result<bool, Failure> {
+    let Some(row) = db
+        .query(
+            "SELECT proposer, scopes FROM proposals WHERE id = ?1",
+            &[json!(id)],
+        )
+        .map_err(|_| Failure::internal())?
+        .pop()
+    else {
+        return Ok(false);
+    };
+    let scopes: Scopes = decode(row["scopes"].as_str().ok_or_else(Failure::internal)?)?;
+    Ok(row["proposer"] != principal
+        && scopes.check(&scoped_actions(db, now, principal)?, APPROVE | WRITE))
+}

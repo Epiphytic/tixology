@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Db, Failure, Operation,
-    authority::{READ, permitted_for},
+    authority::{READ, has_review_overlap, permitted_for},
     forest::{not_found, tree},
     validate_id,
 };
@@ -19,6 +19,7 @@ pub struct WatchFilter {
 enum Scope {
     Task(String),
     Branch(String),
+    Approvals,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -50,6 +51,12 @@ impl WatchFilter {
     /// Parse the exact signed request route. Watch query values are canonical
     /// IDs and paths, so they need no URL decoding.
     pub fn parse(route: &str) -> Result<Self, Failure> {
+        if route == "/watch?queue=approvals" {
+            return Ok(Self {
+                scope: Scope::Approvals,
+                status: None,
+            });
+        }
         let bad_filter = || {
             Failure::bad_request(
                 "watch requires a task ID or task branch and accepts an optional status",
@@ -97,6 +104,7 @@ impl WatchFilter {
             && match &self.scope {
                 Scope::Task(id) => *id == event.id,
                 Scope::Branch(path) => event.path.starts_with(path),
+                Scope::Approvals => event.path == "/approvals/",
             }
     }
 }
@@ -122,6 +130,13 @@ pub fn authorize_watch(
             .ok_or_else(Failure::internal)?
             .to_owned(),
         Scope::Branch(path) => path.clone(),
+        Scope::Approvals => {
+            return if has_review_overlap(db, now, principal)? {
+                Ok(())
+            } else {
+                Err(Failure::forbidden())
+            };
+        }
     };
     if !permitted_for(db, now, principal, "task", &path, READ)? {
         return Err(Failure::forbidden());
@@ -132,7 +147,7 @@ pub fn authorize_watch(
 /// Drain transaction-local status changes. Hosts must commit successfully
 /// before publishing these events.
 pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
-    let rows = db
+    let mut rows = db
         .query(
             "SELECT s.id, s.path, s.status
          FROM task_watch_dirty d CROSS JOIN task_watch_state s ON s.id = d.task_id
@@ -144,9 +159,27 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         .map_err(|_| Failure::internal())?;
     db.query("DELETE FROM task_watch_dirty", &[])
         .map_err(|_| Failure::internal())?;
+    rows.extend(
+        db.query(
+            "DELETE FROM proposal_watch_dirty WHERE true
+         RETURNING proposal_id AS id, '/approvals/' AS path, 'approvals' AS status",
+            &[],
+        )
+        .map_err(|_| Failure::internal())?,
+    );
     rows.into_iter()
         .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
         .collect()
+}
+
+/// Check current authorization before delivering a proposal wake.
+pub fn authorize_approval_event(
+    db: &dyn Db,
+    principal: &str,
+    event: &WatchEvent,
+    now: i64,
+) -> Result<bool, Failure> {
+    crate::proposals::can_receive_proposal(db, now, principal, &event.id)
 }
 
 impl Operation<'_> {

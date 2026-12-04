@@ -22,13 +22,13 @@ pub(super) struct CreateNode {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct UpdateNode {
-    expected_version: i64,
-    title: Option<String>,
+pub(super) struct UpdateNode {
+    pub(super) expected_version: i64,
+    pub(super) title: Option<String>,
     #[serde(default, deserialize_with = "present")]
-    document: Option<Value>,
-    task_id: Option<String>,
-    lease_token: Option<String>,
+    pub(super) document: Option<Value>,
+    pub(super) task_id: Option<String>,
+    pub(super) lease_token: Option<String>,
 }
 
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
@@ -65,9 +65,9 @@ struct CreateEdge {
 pub(super) struct StoredNode {
     pub(super) id: String,
     pub(super) path: String,
-    title: String,
-    document: String,
-    version: i64,
+    pub(super) title: String,
+    pub(super) document: String,
+    pub(super) version: i64,
 }
 
 impl StoredNode {
@@ -85,7 +85,7 @@ pub(super) fn tree(path: &str) -> &str {
     path.split('/').nth(1).unwrap_or_default()
 }
 
-fn validated(node: &Node) -> Result<(), Failure> {
+pub(super) fn validated(node: &Node) -> Result<(), Failure> {
     node.validate()
         .map_err(|error| Failure::bad_request(error.to_string()))
 }
@@ -127,8 +127,17 @@ impl Operation<'_> {
         };
         validated(&node)?;
         self.require_mutation(&node.path)?;
-        let attribution =
-            self.check_attribution(input.task_id.as_deref(), input.lease_token.as_deref())?;
+        self.insert_validated_node(input.document, node, input.task_id, input.lease_token)
+    }
+
+    pub(super) fn insert_validated_node(
+        &self,
+        document: Value,
+        node: Node,
+        task_id: Option<String>,
+        lease_token: Option<String>,
+    ) -> Result<Value, Failure> {
+        let attribution = self.check_attribution(task_id.as_deref(), lease_token.as_deref())?;
 
         let rows = self.query(
             "INSERT INTO nodes (id, path, title, document) VALUES (?1, ?2, ?3, ?4)
@@ -137,7 +146,7 @@ impl Operation<'_> {
                 json!(node.id),
                 json!(node.path),
                 json!(node.title),
-                json!(input.document.to_string()),
+                json!(document.to_string()),
             ],
         )?;
         let row = rows
@@ -162,6 +171,15 @@ impl Operation<'_> {
         {
             return Err(self.denied_node_mutation(&current.path)?);
         }
+        self.write_validated_node(id, input, current)
+    }
+
+    pub(super) fn write_validated_node(
+        &self,
+        id: &str,
+        input: UpdateNode,
+        current: StoredNode,
+    ) -> Result<Value, Failure> {
         let attribution =
             self.check_attribution(input.task_id.as_deref(), input.lease_token.as_deref())?;
         let title_changed = input
