@@ -3,6 +3,8 @@
 @prefix workflowDesign: <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/> .
 @prefix importDesign: <https://github.com/Epiphytic/tixology/blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/> .
 @prefix deploymentFiles: <https://github.com/Epiphytic/tixology/blob/ee7172c96d9ada173496599e263c7e8157461c17/deploy/cloudflare/> .
+@prefix qa: <https://github.com/Epiphytic/tixology/blob/main/qa/> .
+@prefix conformance: <https://github.com/Epiphytic/tixology/blob/main/qa/tests/> .
 @prefix tx: <urn:tixology:repo:> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -149,8 +151,8 @@ tx:scopedImportsImplementation a tx:PullRequest ;
   tx:affects tx:specification, tx:imports, tx:importConflicts, tx:beadsImports, tx:rdfImports, tx:runtime, tx:migrations, tx:nodes, tx:edges, tx:authority, tx:tasks, tx:context, tx:watches, tx:cli, tx:verification, tx:repositoryOntologies ;
   tx:evidence commit:157af9cd21008111c8c68a7ed322f8f30f507428,
     commit:e4e5bb5330d5d2280a71dd2cd038daf2a1ef89fc, commit:795a97c122546fe7746c66dea5468bf9c2d24401,
-    commit:57108241cdc19e4e4aeafb24e0f39580f7eab425, <blob/main/qa/tests/imports.rs>,
-    <blob/main/qa/profile.py>,
+    commit:57108241cdc19e4e4aeafb24e0f39580f7eab425, conformance:imports.rs,
+    qa:profile.py,
     <blob/dbffb0052abdf4be257f310c2ff52588a7058afc/qa/README.md#scoped-import-profile> .
 
 tx:cloudDeployAndKeystore a tx:PullRequest ;
@@ -181,9 +183,9 @@ tx:deploymentEpochAuthority a tx:PullRequest ;
   tx:affects tx:specification, tx:runtime, tx:migrations, tx:authority, tx:delegation, tx:deploymentAuthority, tx:deploymentRecovery, tx:leaseRecovery, tx:watchRecovery, tx:release, tx:cli, tx:signingProfiles, tx:operations, tx:cloudflareSites, tx:siteSetup, tx:verification, tx:repositoryOntologies ;
   tx:evidence commit:b5f08ce28a6bf9339178b84128fd07a7867fab82,
     commit:b7c666ef5c506d5f146e96e39633844beb5b4c1c, commit:2264e1efc166a929dc9317b16c9427135168a2a9,
-    commit:6675e0dc61ed5e89261204a0f087107bec85b067, <blob/main/qa/tests/deployment.rs>,
+    commit:6675e0dc61ed5e89261204a0f087107bec85b067, conformance:deployment.rs,
     commit:c48ce27b33937213c0b625e7c88adf9f7d270a02, commit:e1d1e4aad3a42aaa0d0fa7d648faded46b555368,
-    <blob/main/qa/setup-keyring.sh>, <blob/main/docs/ontology/specification.ttl>,
+    qa:setup-keyring.sh, <blob/main/docs/ontology/specification.ttl>,
     <blob/main/docs/ontology/history.ttl> .
 
 tx:attestedCliReleases a tx:PullRequest ;
@@ -213,7 +215,7 @@ tx:orgRunnerFleet a tx:PullRequest ;
   tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:verification, tx:repositoryOntologies ;
   tx:evidence <pull/15/files>, <blob/main/.github/workflows/release.yml>,
     <blob/main/.github/workflows/release-checks.yml>, <blob/main/.github/scripts/test_workflows.py>,
-    <blob/main/setup.sh>, <blob/main/qa/installer.sh>, <blob/main/README.md#install-and-initialize-the-cli>,
+    <blob/main/setup.sh>, qa:installer.sh, <blob/main/README.md#install-and-initialize-the-cli>,
     <blob/main/docs/ontology/specification.ttl>, <blob/main/docs/ontology/history.ttl> .
 
 tx:agentTicketWorkflowDesign a tx:PullRequest ;
@@ -227,7 +229,7 @@ tx:agentTicketWorkflowDesign a tx:PullRequest ;
   tx:affects tx:specification, tx:tasks, tx:context, tx:authority, tx:delegation, tx:signingProfiles, tx:memory, tx:watches, tx:cli, tx:cliLocalInit, tx:verification, tx:repositoryOntologies ;
   tx:evidence workflowDesign:2026-12-03-agent-workflow-design.md,
     <blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/.beads/issues.jsonl>, <pull/16/files>,
-    <blob/main/qa/tests/repository_ontology.rs> .
+    conformance:repository_ontology.rs .
 
 tx:sharedCore a tx:Decision ;
   rdfs:label "Share project rules across runtimes" ;
@@ -524,7 +526,7 @@ tx:coldRootWorkingEpochs a tx:Decision ;
   tx:affects tx:authority, tx:deploymentAuthority, tx:deploymentRecovery, tx:operations ;
   tx:evidence commit:b5f08ce28a6bf9339178b84128fd07a7867fab82,
     commit:996b30304ab968ef084fd764ec564be82435c753, commit:0c220e20661bccff507f0d52c467da4585165f00,
-    <blob/main/docs/authority.md>, <blob/main/qa/tests/deployment.rs> .
+    <blob/main/docs/authority.md>, conformance:deployment.rs .
 
 tx:versionedDeploymentProjection a tx:Decision ;
   rdfs:label "Project deployment grants from a versioned ledger" ;
@@ -543,7 +545,7 @@ tx:configuredCloudflareSiteSetup a tx:Decision ;
   tx:affects tx:cli, tx:signingProfiles, tx:operations, tx:cloudflareSites, tx:siteSetup ;
   tx:evidence commit:2264e1efc166a929dc9317b16c9427135168a2a9,
     commit:98831028f9a1759c1a61b5579f8081ae6968e4f9, commit:514e49444d07ee576c14e05d255137b21b2dd2f3,
-    <blob/main/deploy/cloudflare/tests/sites.tftest.hcl>, <blob/main/qa/setup-keyring.sh> .
+    <blob/main/deploy/cloudflare/tests/sites.tftest.hcl>, qa:setup-keyring.sh .
 
 tx:pagedDeploymentRevocations a tx:Decision ;
   rdfs:label "Bound deployment revocation catch-up per request" ;
@@ -581,7 +583,7 @@ tx:requireSelfHostedReleaseProvenance a tx:Decision ;
   tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:verification ;
   tx:evidence <pull/15/files>,
     <https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml>,
-    <blob/main/.github/workflows/release.yml>, <blob/main/setup.sh>, <blob/main/qa/installer.sh> .
+    <blob/main/.github/workflows/release.yml>, <blob/main/setup.sh>, qa:installer.sh .
 
 tx:restrictPersistentRunnerCheckouts a tx:Decision ;
   rdfs:label "Restrict pull request checkouts on persistent runners" ;
@@ -649,7 +651,7 @@ tx:agentTicketWorkflowImplementation a tx:PullRequest ;
   tx:affects tx:specification, tx:migrations, tx:authority, tx:delegation, tx:deploymentAuthority, tx:tasks, tx:handoff, tx:queue, tx:leaseRecovery, tx:context, tx:memory, tx:watches, tx:watchRecovery, tx:cli, tx:cliLocalInit, tx:signingProfiles, tx:verification, tx:repositoryOntologies, tx:agentWorkflows, tx:claimResume, tx:claimContext, tx:subagentProvisioning, tx:reviewedProposals, tx:workflowQueueWatches, tx:hostTurnHooks, tx:workerCredentialLifecycle, tx:supervisedWorkerLoop ;
   tx:evidence <pull/17/files>, commit:28eec477971d998a65510c32f570661f3b3849f9, <blob/main/docs/task-loop.md>,
     <blob/main/docs/ontology/specification.ttl>, <blob/main/docs/ontology/history.ttl>,
-    <blob/main/qa/tests/repository_ontology.rs> .
+    conformance:repository_ontology.rs .
 
 tx:reuseLiveLeaseIncarnation a tx:Decision ;
   rdfs:label "Resume a signer's original live lease" ;
@@ -657,7 +659,7 @@ tx:reuseLiveLeaseIncarnation a tx:Decision ;
   tx:recordedIn tx:agentTicketWorkflowImplementation ;
   tx:affects tx:queue, tx:claimResume, tx:claimContext, tx:leaseRecovery ;
   tx:evidence commit:568779c54de1094dace59ae12a6b45bde4088d84,
-    commit:cb54b4aa717c9bca932ab84243160fad3a51a0a7, <blob/main/qa/tests/agent_context.rs> .
+    commit:cb54b4aa717c9bca932ab84243160fad3a51a0a7, conformance:agent_context.rs .
 
 tx:provisionedIdentityLifecycle a tx:Decision ;
   rdfs:label "Separate provisioned worker credentials from server authority" ;
@@ -667,7 +669,7 @@ tx:provisionedIdentityLifecycle a tx:Decision ;
   tx:evidence commit:4863462b58315f06331c016edf060ece50ef1647,
     commit:0f37f8a1e05cb3342e41df83e32d2f7201c8a821, commit:bef21a0a58ba490f8ba34df15beb4c6eb757e10d,
     commit:4769654fb6f696b434aa96bcfa7b03029468c22d, commit:81309e9b9b821f0898915a25af00b67410a57d1e,
-    commit:40caf3678498e297eb47b74bce83496b311a27bc, <blob/main/qa/credential_gc.py> .
+    commit:40caf3678498e297eb47b74bce83496b311a27bc, qa:credential_gc.py .
 
 tx:reviewUsesScopedActions a tx:Decision ;
   rdfs:label "Authorize suggestion and review independently of direct edits" ;
@@ -676,7 +678,7 @@ tx:reviewUsesScopedActions a tx:Decision ;
   tx:affects tx:delegation, tx:deploymentAuthority, tx:reviewedProposals, tx:memory, tx:agentWorkflows ;
   tx:evidence commit:f76ec2a173719b808335fdde339c15dc14420438,
     commit:7f1c6204e7798615f9e9fcf2c8f84bbcf0f4c929, commit:64ed84d167caf710a512ad53e8144c833d1a9241,
-    <blob/main/qa/tests/proposals.rs> .
+    conformance:proposals.rs .
 
 tx:webSocketsRecheckWorkflowState a tx:Decision ;
   rdfs:label "Use WebSockets to prompt fresh authorized queue requests" ;
@@ -684,8 +686,8 @@ tx:webSocketsRecheckWorkflowState a tx:Decision ;
   tx:recordedIn tx:agentTicketWorkflowImplementation ;
   tx:affects tx:workflowQueueWatches, tx:queue, tx:reviewedProposals, tx:verification ;
   tx:evidence commit:5a30a5eab092c6aad9589cbdff2ffb53a9679552,
-    commit:3c3cf1fc9b5201a4a35a8989894a34e59bbc8790, <blob/main/qa/tests/watch.rs>,
-    <blob/main/qa/tests/worker_pool.rs> .
+    commit:3c3cf1fc9b5201a4a35a8989894a34e59bbc8790, conformance:watch.rs,
+    conformance:worker_pool.rs .
 
 tx:recordClaimBoundHostTurns a tx:Decision ;
   rdfs:label "Use one authenticated update protocol for three host integrations" ;
@@ -693,7 +695,7 @@ tx:recordClaimBoundHostTurns a tx:Decision ;
   tx:recordedIn tx:agentTicketWorkflowImplementation ;
   tx:affects tx:hostTurnHooks, tx:leaseRecovery, tx:workerCredentialLifecycle ;
   tx:evidence commit:e71c93d3e27a622534d3968dbc0ab8a8073c70be, <blob/main/integrations/agent-turn/README.md>,
-    <blob/main/qa/agent_turn.py>, <blob/main/qa/live_agent_turn.py> .
+    qa:agent_turn.py, qa:live_agent_turn.py .
 
 tx:deriveCanonicalProjectName a tx:Decision ;
   rdfs:label "Derive and persist a canonical project ID at local initialization" ;
@@ -709,8 +711,8 @@ tx:verifyAgentWorkflowPaths a tx:Decision ;
   tx:affects tx:verification, tx:hostTurnHooks, tx:workerCredentialLifecycle, tx:agentWorkflows ;
   tx:evidence commit:83e1d161e39a57f5ca99e41d0df3ad832ad852be,
     commit:ef2ab4ad2a6ffe671691ba2c99cbe8847e1ae897, commit:4c01710981ef20a6d3e701c17da56bf39c4e8cc2,
-    <blob/main/qa/tests/agent_context.rs>, <blob/main/qa/live_agent_turn.py>,
-    <blob/main/qa/live_agent_workflow.py>, <blob/main/qa/approval_tui.py>, <blob/main/qa/credential_gc.py>,
+    conformance:agent_context.rs, qa:live_agent_turn.py,
+    qa:live_agent_workflow.py, qa:approval_tui.py, qa:credential_gc.py,
     <blob/main/.github/workflows/release-checks.yml> .
 
 
@@ -719,8 +721,8 @@ tx:profileClaimAndContext a tx:Decision ;
   rdfs:comment "During implementation, the signed 100-sample queue profile over 101 initially ready tickets measured claim-next p50 and p95 at 1.723 and 1.884 ms on native SQLite and 4.114 and 5.880 ms on local workerd. With 128 readable specifications, the context fixture retrieved seven pages in about 92 ms on both hosts. At the configured 2,048-specification bound, it retrieved 103 pages in 1.61 to 1.71 seconds across the two hosts. The queue command was python3 qa/profile.py --tasks --samples 100. A separate 100-sample Apple Silicon run recorded in the QA guide measured 1.79 and 1.97 ms on the native release build and 3.79 and 5.37 ms on local workerd. The context fixture runs with TIXOLOGY_TEST_URL set to the selected local host and cargo test --locked --manifest-path qa/Cargo.toml --test agent_context claim_context_profile -- --ignored --nocapture." ;
   tx:recordedIn tx:agentTicketWorkflowImplementation ;
   tx:affects tx:queue, tx:claimContext, tx:verification ;
-  tx:evidence <blob/main/qa/profile.py>, <blob/main/qa/README.md#agent-workflow-verification>,
-    <blob/main/qa/tests/agent_context.rs>, <blob/main/.beads/issues.jsonl> .
+  tx:evidence qa:profile.py, qa:README.md\#agent-workflow-verification,
+    conformance:agent_context.rs, <blob/main/.beads/issues.jsonl> .
 
 tx:fitRepositoryGraphEnvelope a tx:Decision ;
   rdfs:label "Keep repository Turtle graphs within the signed import envelope" ;
@@ -728,7 +730,7 @@ tx:fitRepositoryGraphEnvelope a tx:Decision ;
   tx:recordedIn tx:agentTicketWorkflowImplementation ;
   tx:affects tx:repositoryOntologies, tx:rdfImports, tx:verification ;
   tx:evidence <blob/main/docs/ontology/specification.ttl>, <blob/main/docs/ontology/history.ttl>,
-    <blob/main/qa/tests/imports.rs>, <blob/main/qa/tests/repository_ontology.rs> .
+    conformance:imports.rs, conformance:repository_ontology.rs .
 
 
 tx:continueOnlyAfterVerifiedCompletion a tx:Decision ;
@@ -736,8 +738,8 @@ tx:continueOnlyAfterVerifiedCompletion a tx:Decision ;
   rdfs:comment "An explicitly prepared completion, accepted delivery and the server’s completed status gate the next claim. Run the successor in a fresh host process. Preserve the binding when a worker stops before satisfying the gate and remove per-ticket state after completion. On the recorded local run, a pointer-only worker completed two tickets in distinct Claude Code sessions in 19.34 seconds. Twelve deterministic adapter tests passed. The same delivery integration was also exercised in real Codex, Claude Code and Antigravity CLI sessions. The shared conformance run passed 52 cases plus interactive terminal review on each of native SQLite and local workerd." ;
   tx:recordedIn tx:agentTicketWorkflowImplementation ;
   tx:affects tx:supervisedWorkerLoop, tx:workflowQueueWatches, tx:hostTurnHooks, tx:workerCredentialLifecycle, tx:verification ;
-  tx:evidence commit:d91037c670d225f55fb166d980186ff585e5d625, <blob/main/qa/agent_turn.py>,
-    <blob/main/qa/live_agent_turn.py>, <blob/main/qa/run.py>, <blob/main/qa/approval_tui.py> .
+  tx:evidence commit:d91037c670d225f55fb166d980186ff585e5d625, qa:agent_turn.py,
+    qa:live_agent_turn.py, qa:run.py, qa:approval_tui.py .
 
 tx:claimedRevisionsAndSecretsDesign a tx:PullRequest ;
   rdfs:label "docs: design acknowledged ticket revisions and scoped secrets" ;
@@ -752,7 +754,7 @@ tx:claimedRevisionsAndSecretsDesign a tx:PullRequest ;
   tx:affects tx:tasks, tx:queue, tx:leaseRecovery, tx:claimResume, tx:claimContext, tx:delegation, tx:deploymentAuthority, tx:signingProfiles, tx:workerCredentialLifecycle, tx:hostTurnHooks, tx:watches, tx:verification, tx:repositoryOntologies ;
   tx:evidence <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md>,
     <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/.beads/issues.jsonl>, <pull/18/files>,
-    <blob/main/qa/tests/repository_ontology.rs> .
+    conformance:repository_ontology.rs .
 
 tx:acknowledgeClaimedTicketRevisions a tx:Decision ;
   rdfs:label "Propose a claim snapshot and explicit revision acknowledgment" ;
@@ -783,7 +785,7 @@ tx:claimedRevisionsAndSecretsImplementation a tx:PullRequest ;
   tx:workItem "tixology-94q" ;
   tx:follows tx:claimedRevisionsAndSecretsDesign ;
   tx:affects tx:claimedTicketRevisions, tx:scopedSecretManagement, tx:secretDelivery,
-    tx:tasks, tx:claimContext, tx:hostTurnHooks, tx:migrations, tx:repositoryOntologies ;
+    tx:tasks, tx:claimContext, tx:hostTurnHooks, tx:migrations, tx:verification, tx:repositoryOntologies ;
   tx:evidence <pull/19/files>, <blob/main/docs/task-loop.md>, <blob/main/docs/scoped-secrets.md>,
     <blob/main/docs/superpowers/plans/2026-12-03-claimed-secrets.md> .
 
@@ -794,5 +796,5 @@ tx:enforceClaimAndCheckoutGenerations a tx:Decision ;
   tx:affects tx:claimedTicketRevisions, tx:scopedSecretManagement, tx:secretDelivery ;
   rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions, tx:delegateScopedSecretManagement, tx:fenceSecretDeliveryAndCustody ;
   tx:evidence <blob/main/migrations/0011_claim_revisions.sql>, <blob/main/migrations/0012_secret_routing.sql>,
-    <blob/main/qa/tests/claimed_revisions.rs>, <blob/main/qa/tests/secrets.rs>,
-    <blob/main/qa/tests/agent_context.rs>, <blob/main/qa/secret_session.py> .
+    conformance:claimed_revisions.rs, conformance:secrets.rs,
+    conformance:agent_context.rs, qa:secret_session.py, qa:README.md\#claimed-context-and-scoped-secret-delivery .
