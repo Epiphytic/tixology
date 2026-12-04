@@ -923,10 +923,10 @@ ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spi
   r:label "docs: plan shared external references for agent context" ;
   :number 24 ; :url <pull/24> ; :state "open" ;
   :workItem "tixology-7he", "tixology-7o4" ;
-  r:comment "Proposes a shared external reference contract for project records and the authorized agent context that presents their links. Also proposes background GitHub mirroring. Reconciles the recorded merge of pull request 20." ;
+  r:comment "Plans Geas, revisions, references, retrieval, schemas, context, edits and optional GitHub mirroring. Each phase requires tests and review. Both tracks join for cross-host verification. Records the merge of PR 20." ;
   :follows :scopedKnowledgePlan, :federatedAuthPlan ;
-  on: :nodes, :edges, :context, :claimContext, :rdfImports, :tasks, :claimedTicketRevisions, ops:, verify:, repoGraphs: ;
-  ev: <pull/24/files>, knowledgePlan:,
+  on: :nodes, :edges, :context, :claimContext, :search, :rdfImports, :tasks, :claimedTicketRevisions, ops:, verify:, repoGraphs: ;
+  ev: <pull/24/files>, knowledgePlan:\#whole-project-roadmap,
     main:\.beads\/issues.jsonl, test:repository_ontology.rs .
 
 :proposeExternalRecordReferences a d: ;
