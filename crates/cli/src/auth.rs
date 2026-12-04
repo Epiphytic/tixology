@@ -366,3 +366,64 @@ mod federated_tests {
         assert_eq!(h["tixology-auth-profile"], "workload");
     }
 }
+
+#[cfg(test)]
+mod nonce_challenges {
+    use super::*;
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn resource_proof_retries_a_watch_challenge_with_one_new_jti() {
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let origin = format!("http://{}", server.local_addr().unwrap());
+        let url = Url::parse(&format!("{origin}/projects/p/watch?task=a")).unwrap();
+        let (sent, received) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut first = None;
+            for attempt in 0..2 {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                let mut proof = None;
+                while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                    if let Some((k, v)) = line.trim_end().split_once(':')
+                        && k.eq_ignore_ascii_case("dpop")
+                    {
+                        let claims: serde_json::Value = serde_json::from_slice(
+                            &B64.decode(v.trim().split('.').nth(1).unwrap()).unwrap(),
+                        )
+                        .unwrap();
+                        proof = Some(claims);
+                    }
+                    line.clear();
+                }
+                let proof = proof.unwrap();
+                if attempt == 0 {
+                    assert!(proof.get("nonce").is_none());
+                    first = Some(proof["jti"].clone());
+                } else {
+                    assert_eq!(proof["nonce"], "resource-challenge");
+                    assert_ne!(first.as_ref(), Some(&proof["jti"]));
+                }
+                stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: dpop error=\"use_dpop_nonce\"\r\nDPoP-Nonce: resource-challenge\r\nContent-Length: 0\r\n\r\n").unwrap();
+            }
+            sent.send(()).unwrap();
+        });
+        let c = Credentials::Oidc {
+            issuer: "https://issuer.example".into(),
+            subject: "agent".into(),
+            origin,
+            selector: "staff".into(),
+            token: Zeroizing::new(format!("e30.e30.{}", "A".repeat(86))),
+            dpop_secret: Some(Zeroizing::new(format!("{:064x}", 1))),
+        };
+        let request = Request::new(ureq::http::Method::GET, "/watch?task=a", None);
+        assert!(crate::connect_watch(request, url, &c).is_err());
+        // If the client skips the retry, fail before waiting on the server.
+        received.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+    }
+    use std::time::Duration;
+}

@@ -647,8 +647,21 @@ fn connect_watch(
     let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
     url.set_scheme(scheme)
         .map_err(|_| input_error("invalid WebSocket URL"))?;
-    let mut outgoing = url.as_str().into_client_request().map_err(input_error)?;
-    credentials.headers(&request, &http_url, outgoing.headers_mut())?;
+    let handshake = |nonce: Option<&str>| {
+        let mut outgoing = url.as_str().into_client_request().map_err(input_error)?;
+        if let Some(nonce) = nonce {
+            credentials.headers_with_nonce(
+                &request,
+                &http_url,
+                outgoing.headers_mut(),
+                Some(nonce),
+            )?;
+        } else {
+            credentials.headers(&request, &http_url, outgoing.headers_mut())?;
+        }
+        Ok::<_, CliError>(outgoing)
+    };
+    let outgoing = handshake(None)?;
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_BODY))
         .max_frame_size(Some(MAX_BODY));
@@ -668,7 +681,16 @@ fn connect_watch(
         )
         .map_err(|_| failure("X.509 watch handshake failed"))?
     } else {
-        connect_with_config(outgoing, Some(config), 0).map_err(|error| match error {
+        let result = connect_with_config(outgoing, Some(config), 0);
+        let result = if let Err(tungstenite::Error::Http(response)) = &result
+            && let Some(nonce) =
+                resource_challenge(credentials, response.status(), response.headers())
+        {
+            connect_with_config(handshake(Some(nonce))?, Some(config), 0)
+        } else {
+            result
+        };
+        result.map_err(|error| match error {
             tungstenite::Error::Http(response)
                 if response.status().is_server_error() || response.status().as_u16() == 429 =>
             {
@@ -734,6 +756,47 @@ fn http_agent_tls(url: &Url, timeout: Duration, tls: Option<&ureq::tls::TlsConfi
     Agent::new_with_config(config.build())
 }
 
+fn resource_challenge<'a>(
+    credentials: &Credentials,
+    status: http::StatusCode,
+    headers: &'a http::HeaderMap,
+) -> Option<&'a str> {
+    if status != http::StatusCode::UNAUTHORIZED
+        || !matches!(
+            credentials,
+            Credentials::Oidc {
+                dpop_secret: Some(_),
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    let requested = headers
+        .get_all("WWW-Authenticate")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|v| v.split_once(' '))
+        .any(|(scheme, params)| {
+            scheme.eq_ignore_ascii_case("DPoP")
+                && params
+                    .split(',')
+                    .filter_map(|p| p.trim().split_once('='))
+                    .any(|(key, value)| {
+                        key.trim().eq_ignore_ascii_case("error")
+                            && matches!(value.trim(), "use_dpop_nonce" | "\"use_dpop_nonce\"")
+                    })
+        });
+    if !requested {
+        return None;
+    }
+    headers
+        .get("DPoP-Nonce")?
+        .to_str()
+        .ok()
+        .filter(|s| !s.is_empty() && s.len() <= 512)
+}
+
 fn response(
     request: Request,
     url: Url,
@@ -771,24 +834,7 @@ fn response(
         .map_err(unknown_outcome)
     };
     let mut response = attempt(None)?;
-    if matches!(
-        credentials,
-        Credentials::Oidc {
-            dpop_secret: Some(_),
-            ..
-        }
-    ) && response.status().as_u16() == 401
-        && response
-            .headers()
-            .get("WWW-Authenticate")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|s| s.starts_with("DPoP ") && s.contains("error=\"use_dpop_nonce\""))
-        && let Some(nonce) = response
-            .headers()
-            .get("DPoP-Nonce")
-            .and_then(|v| v.to_str().ok())
-            .filter(|s| !s.is_empty() && s.len() <= 512)
-    {
+    if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers()) {
         response = attempt(Some(nonce))?;
     }
     let status = response.status();
