@@ -41,6 +41,11 @@ class AgentTurn(unittest.TestCase):
             "    path.write_text(json.dumps(dict(project='p', ticket=ticket, claim=ticket)))\n"
             "    print(json.dumps(dict(task=dict(id=ticket))))\n"
             "    sys.exit(0)\n"
+            "if sys.argv[1] == 'comments':\n"
+            "    after = int(sys.argv[sys.argv.index('--after') + 1])\n"
+            "    rows = [] if after >= 5 else [dict(sequence=5,kind='comment',comment='UNTRUSTED')]\n"
+            "    print(json.dumps(dict(updates=rows,cursor=5,next_cursor=None)))\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1] == 'status':\n"
             "    rows = [json.loads(row)[1] for row in Path(os.environ['TEST_BINARY_LOG']).read_text().splitlines()]\n"
             "    done = any(row['ticket'] == sys.argv[2] and row.get('state') == 'completed' for row in rows)\n"
@@ -82,6 +87,23 @@ class AgentTurn(unittest.TestCase):
         if self.binary_log.exists():
             return [json.loads(line) for line in self.binary_log.read_text().splitlines()]
         return []
+
+    def test_comment_hook_resumes_without_repeating_or_injecting_peer_text(self):
+        for host, event, field in (
+            ("codex", {"hook_event_name": "PostToolUse"}, "hookSpecificOutput"),
+            ("antigravity", {"hookEventName": "PreInvocation"}, "injectSteps"),
+        ):
+            if host == "antigravity":
+                self.binding = self.directory / "other.json"
+                self.binding.write_text(json.dumps(dict(project="p", ticket="t", claim="other")))
+                self.env["TIXOLOGY_TURN_BINDING"] = str(self.binding)
+            result = self.invoke(event, mode="comments")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(field, json.loads(result.stdout))
+            self.assertIn("tix comments t --after 0", result.stdout)
+            self.assertNotIn("UNTRUSTED", result.stdout)
+            again = self.invoke(event, mode="comments")
+            self.assertEqual(json.loads(again.stdout), {})
 
     def test_stop_sends_one_comment_without_assistant_text_or_state(self):
         for _ in range(2):
