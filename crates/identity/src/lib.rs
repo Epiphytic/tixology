@@ -69,7 +69,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Event {
     id: String,
     pubkey: String,
@@ -274,7 +274,7 @@ fn sign_event(
 }
 
 /// Signed NIP-01 event carried inside a Tixology secret relay frame.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SecretEvent(Event);
 
@@ -350,4 +350,60 @@ pub fn sign_secret_event(
         now,
     )
     .map(SecretEvent)
+}
+
+/// Public metadata carried and signed by both sides of an issuance.
+/// Field order is part of the canonical JSON used to construct the binding tag.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretBinding {
+    pub deployment: String,
+    pub ticket: String,
+    pub worker: String,
+    pub lease_generation: String,
+    pub reference: String,
+    pub manager: String,
+    pub checkout_generation: String,
+    pub request_id: String,
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SecretFrame {
+    Request {
+        binding: SecretBinding,
+        event: SecretEvent,
+    },
+    Delivery {
+        binding: SecretBinding,
+        event: SecretEvent,
+        recipe_version: String,
+    },
+}
+
+impl SecretFrame {
+    pub fn binding(&self) -> &SecretBinding {
+        match self {
+            Self::Request { binding, .. } | Self::Delivery { binding, .. } => binding,
+        }
+    }
+
+    pub fn verify(&self, now: i64) -> Result<(), Error> {
+        let binding = self.binding();
+        let bytes = serde_json::to_vec(binding).map_err(|_| Error::Event)?;
+        let (event, delivery, signer, recipient) = match self {
+            Self::Request { event, .. } => (event, false, &binding.worker, &binding.manager),
+            Self::Delivery { event, .. } => (event, true, &binding.manager, &binding.worker),
+        };
+        verify_secret_event(
+            event,
+            delivery,
+            signer,
+            recipient,
+            &bytes,
+            now,
+            binding.expires_at,
+        )
+    }
 }
