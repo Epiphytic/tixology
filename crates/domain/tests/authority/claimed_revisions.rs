@@ -303,3 +303,137 @@ fn acknowledging_a_new_unfinished_dependency_releases_the_claim() {
         409,
     );
 }
+
+#[test]
+fn withdrawal_fences_stale_acknowledgment_and_never_reuses_revision_ids() {
+    let mut host = fixture();
+    let lease = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":1,"title":"Withdraw this"}),
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/withdraw",
+        json!({"revision":2}),
+        200,
+    );
+    let replacement = host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":1,"title":"Replacement"}),
+        200,
+    );
+    assert_eq!(replacement["pending_revision"]["revision"], 3);
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/ack",
+        json!({"revision":2,"token":lease["token"]}),
+        409,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/ack",
+        json!({"revision":3,"token":lease["token"]}),
+        200,
+    );
+}
+
+#[test]
+fn revoked_selected_lineage_does_not_gain_ancestry_from_the_surviving_grant() {
+    let mut host = fixture();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "intermediary",
+            "root-task",
+            GRANDCHILD,
+            "/task/legacy/",
+            &["read", "write", "claim"],
+        ),
+        201,
+    );
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/grants",
+        grant(
+            "a-narrow",
+            "intermediary",
+            CHILD,
+            "/task/legacy/",
+            &["claim"],
+        ),
+        201,
+    );
+    let lease = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":2}),
+        200,
+    );
+    assert_eq!(lease["claim_grant_id"], "a-narrow");
+    host.invoke(
+        GRANDCHILD,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":1,"title":"Intermediary proposal"}),
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants/intermediary/revoke",
+        Value::Null,
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":2,"title":"Revoked chain"}),
+        409,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/heartbeat",
+        json!({"token":lease["token"],"lease_seconds":2}),
+        200,
+    );
+    host.now += 2;
+    let resumed = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    assert_ne!(resumed["generation"], lease["generation"]);
+    assert_eq!(resumed["claim_grant_id"], "worker");
+    assert_eq!(resumed["revision"], 1);
+    assert_eq!(resumed["pending_revision"]["revision"], 2);
+    host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":2,"title":"New chain"}),
+        200,
+    );
+}

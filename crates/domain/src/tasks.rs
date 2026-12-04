@@ -732,10 +732,14 @@ impl Operation<'_> {
     }
 
     pub(super) fn assign(&self, id: &str, assignee: &str) -> Result<(), Failure> {
+        self.assign_as(id, assignee, &self.req.principal)
+    }
+
+    pub(super) fn assign_as(&self, id: &str, assignee: &str, issuer: &str) -> Result<(), Failure> {
         self.query(
             "INSERT INTO task_state (task_id, assignee, assigned_by) VALUES (?1, ?2, ?3)
              ON CONFLICT(task_id) DO UPDATE SET assignee = excluded.assignee, assigned_by = excluded.assigned_by",
-            &[json!(id), json!(assignee), json!(self.req.principal)],
+            &[json!(id), json!(assignee), json!(issuer)],
         )?;
         Ok(())
     }

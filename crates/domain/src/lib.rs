@@ -290,7 +290,7 @@ pub fn dispatch_bound_project(
                 "tasks",
                 _,
                 "claim" | "force" | "heartbeat" | "complete" | "reassign" | "turn" | "ack"
-                | "comment",
+                | "comment" | "withdraw",
             ],
         ) => false,
         (
@@ -325,6 +325,7 @@ pub fn dispatch_bound_project(
         ["tasks", id, "claim"] => operation.claim_task(id),
         ["tasks", id, "force"] => operation.force_claim(id),
         ["tasks", id, "ack"] => operation.ack_work_revision(id),
+        ["tasks", id, "withdraw"] => operation.withdraw_work_revision(id),
         ["tasks", id, "comment"] => operation.comment_task(id),
         ["tasks", id, "heartbeat"] => operation.heartbeat(id),
         ["tasks", id, "complete"] => operation.complete_task(id),

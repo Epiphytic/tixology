@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Failure, Operation, Request,
-    authority::{CLAIM, READ},
+    authority::{CLAIM, READ, WRITE},
     forest::{StoredNode, not_found, tree},
 };
 
@@ -163,6 +163,9 @@ impl Operation<'_> {
 
     fn visible_revision(&self, row: &Value) -> Result<Value, Failure> {
         let mut task = self.revision_content(row)?;
+        task.as_object_mut()
+            .ok_or_else(Failure::internal)?
+            .remove("assignment_change");
         let branches = self.read_branches()?;
         let edges = task["edges"].as_array_mut().ok_or_else(Failure::internal)?;
         edges.retain(|edge| {
@@ -186,7 +189,17 @@ impl Operation<'_> {
         };
         reply["revision"] = json!(state.effective_revision);
         reply["pending_revision"] = match state.pending_revision {
-            Some(revision) => self.visible_revision(&self.revision_row(id, revision)?)?,
+            Some(revision) => {
+                let effective =
+                    self.visible_revision(&self.revision_row(id, state.effective_revision)?)?;
+                let mut pending = self.visible_revision(&self.revision_row(id, revision)?)?;
+                let changed: Vec<_> = ["title", "document", "assignee", "edges"]
+                    .into_iter()
+                    .filter(|field| effective["task"][field] != pending["task"][field])
+                    .collect();
+                pending["changed_fields"] = json!(changed);
+                pending
+            }
             None => Value::Null,
         };
         Ok(())
@@ -218,7 +231,10 @@ impl Operation<'_> {
             &[json!(id), json!(revision), json!(branches)],
         )? {
             let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
-            let item = self.revision_content(&row)?;
+            let item = self.visible_context_entry(
+                kind,
+                row["content"].as_str().ok_or_else(Failure::internal)?,
+            )?;
             context[kind]
                 .as_array_mut()
                 .ok_or_else(Failure::internal)?
@@ -279,14 +295,22 @@ impl Operation<'_> {
                 .remove("assignment_change");
         }
         edit(&mut content)?;
-        let revision = head
+        let last = self
+            .query(
+                "SELECT max(revision) AS revision FROM task_work_revisions WHERE task_id = ?1",
+                &[json!(node.id)],
+            )?
+            .pop()
+            .and_then(|row| row["revision"].as_i64())
+            .ok_or_else(Failure::internal)?;
+        let revision = last
             .checked_add(1)
             .filter(|revision| *revision <= 9_007_199_254_740_991)
             .ok_or_else(|| work_conflict(head, "ticket revision exhausted"))?;
         content["version"] = json!(node.version + 1);
         self.store_work_revision(&node.id, revision, &content)?;
         if holder {
-            self.apply_work_content(node, &content)?;
+            self.apply_work_content(node, &content, &self.req.principal)?;
             self.pin_revision_context(&node.id, revision)?;
         } else {
             let req = Request {
@@ -310,20 +334,21 @@ impl Operation<'_> {
             },
             &[json!(node.id), json!(revision)],
         )?;
-        let mut reply = if self.permitted("task", &node.path, READ)? {
+        if self.permitted("task", &node.path, READ)? {
             let mut reply = self.visible_task_node(&self.load_node(&node.id)?)?;
             self.describe_work_state(&node.id, &mut reply)?;
-            reply
+            Ok(reply)
         } else {
-            json!({"id":node.id, "revision":revision})
-        };
-        if holder {
-            reply["revision"] = json!(revision);
+            Ok(json!({"id":node.id, "revision":revision}))
         }
-        Ok(reply)
     }
 
-    fn apply_work_content(&self, node: &StoredNode, content: &Value) -> Result<(), Failure> {
+    fn apply_work_content(
+        &self,
+        node: &StoredNode,
+        content: &Value,
+        author: &str,
+    ) -> Result<(), Failure> {
         if content["assignment_change"] == true {
             let assignee = content["assignee"].as_str().ok_or_else(Failure::internal)?;
             if self.key_revoked(assignee)? {
@@ -331,7 +356,7 @@ impl Operation<'_> {
             }
             let state = self.task_state(&node.id)?;
             if state.assignee.as_deref() != Some(assignee) {
-                self.assign(&node.id, assignee)?;
+                self.assign_as(&node.id, assignee, author)?;
                 if self
                     .active_work_lease(&node.id)?
                     .is_some_and(|lease| lease["owner"] != assignee)
@@ -400,8 +425,13 @@ impl Operation<'_> {
                 "no matching pending revision",
             ));
         }
-        let content = self.revision_content(&self.revision_row(id, revision)?)?;
-        self.apply_work_content(&node, &content)?;
+        let row = self.revision_row(id, revision)?;
+        let content = self.revision_content(&row)?;
+        self.apply_work_content(
+            &node,
+            &content,
+            row["author"].as_str().ok_or_else(Failure::internal)?,
+        )?;
         self.query(
             "UPDATE task_work_state SET effective_revision = ?2, pending_revision = NULL WHERE task_id = ?1",
             &[json!(id), json!(revision)],
@@ -409,6 +439,47 @@ impl Operation<'_> {
         let mut reply = self.visible_task_node(&self.load_node(id)?)?;
         self.describe_work_state(id, &mut reply)?;
         Ok(reply)
+    }
+
+    pub(super) fn withdraw_work_revision(&self, id: &str) -> Result<Value, Failure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Withdrawal {
+            revision: i64,
+        }
+
+        let Withdrawal { revision } = self.parse()?;
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" {
+            return Err(not_found());
+        }
+        if !self.permitted("task", &node.path, WRITE)? {
+            return Err(self.denied_node_mutation(&node.path)?);
+        }
+        let lease = self
+            .active_work_lease(id)?
+            .ok_or_else(|| Failure::new(409, "no active claim"))?;
+        if !self.claim_ancestor(&lease)? {
+            return Err(Failure::new(409, "task is held by another claimant"));
+        }
+        let state = self
+            .work_state(id)?
+            .ok_or_else(|| Failure::new(409, "no pending revision"))?;
+        if state.pending_revision != Some(revision) {
+            return Err(work_conflict(
+                state.pending_revision.unwrap_or(state.effective_revision),
+                "no matching pending revision",
+            ));
+        }
+        let row = self.revision_row(id, revision)?;
+        if row["author"] != self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        self.query(
+            "UPDATE task_work_state SET pending_revision = NULL WHERE task_id = ?1",
+            &[json!(id)],
+        )?;
+        Ok(json!({"id":id,"revision":state.effective_revision,"pending_revision":null}))
     }
 
     pub(super) fn reject_claimed_mutation(&self, node: &StoredNode) -> Result<(), Failure> {
@@ -423,7 +494,7 @@ impl Operation<'_> {
             });
             return Err(work_conflict(
                 revision,
-                "task has an active lease; use an explicit ticket revision",
+                "task has retained work; use an explicit ticket revision",
             ));
         }
         Ok(())

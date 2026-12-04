@@ -323,7 +323,7 @@ impl Operation<'_> {
             let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
             let index_of = || item_id.parse::<usize>().map_err(|_| Failure::internal());
             let item = if let Some(content) = row["content"].as_str() {
-                serde_json::from_str(content).map_err(|_| Failure::internal())?
+                self.visible_context_entry(kind, content)?
             } else {
                 match kind {
                 "effective_grants" => scopes
@@ -354,6 +354,19 @@ impl Operation<'_> {
         self.describe_work_state(id, &mut response)?;
         Ok(response)
     }
+    pub(super) fn visible_context_entry(
+        &self,
+        kind: &str,
+        content: &str,
+    ) -> Result<Value, Failure> {
+        let mut item: Value = serde_json::from_str(content).map_err(|_| Failure::internal())?;
+        if kind == "project_ontologies" {
+            let turtle = item["turtle"].as_str().ok_or_else(Failure::internal)?;
+            item["turtle"] = json!(self.visible_rdf_snapshot(turtle)?);
+        }
+        Ok(item)
+    }
+
     fn live_context_entries(
         &self,
         id: &str,

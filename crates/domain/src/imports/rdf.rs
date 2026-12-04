@@ -152,7 +152,13 @@ impl Operation<'_> {
         let stored = self
             .load_import_graph(destination, source)?
             .ok_or_else(|| Failure::new(404, "graph not found"))?;
-        let graph = read_graph(&stored.document)?;
+        Ok(
+            json!({"turtle": self.visible_rdf_snapshot(&stored.document)?, "version": stored.version}),
+        )
+    }
+
+    pub(crate) fn visible_rdf_snapshot(&self, document: &str) -> Result<String, Failure> {
+        let graph = read_graph(document)?;
         let mut visible = Vec::new();
         let mut terms = HashMap::new();
         for triple in &graph {
@@ -168,7 +174,7 @@ impl Operation<'_> {
                 visible.push(triple);
             }
         }
-        Ok(json!({"turtle": serialize(visible), "version": stored.version}))
+        Ok(serialize(visible))
     }
 
     pub(crate) fn rdf_spec_links(&self, turtle: &str) -> Result<Vec<(String, String)>, Failure> {
