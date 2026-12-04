@@ -18,7 +18,7 @@
 
 tx:history a tx:History ;
   rdfs:label "Tixology repository history" ;
-  rdfs:comment "The initial commit, pull requests 1 through 8 in main's first-parent history, and the subsequent capability changes. The scoped-import design reached main through the ontology PR. Dates come from GitHub merge timestamps. Decisions cite commits or files." ;
+  rdfs:comment "Initial commit and pull requests 1 through 8 on main, followed by capability changes. The scoped-import design reached main through the ontology PR. Merge dates come from GitHub." ;
   tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases, tx:orgRunnerFleet, tx:agentTicketWorkflowDesign, tx:agentTicketWorkflowImplementation, tx:claimedRevisionsAndSecretsDesign, tx:claimedRevisionsAndSecretsImplementation .
 
 tx:initial a tx:Commit ;
@@ -786,7 +786,7 @@ tx:fenceSecretDeliveryAndCustody a tx:Decision ;
 
 tx:claimedRevisionsAndSecretsImplementation a tx:PullRequest ;
   rdfs:label "feat: protect claimed revisions and deliver scoped secrets" ;
-  rdfs:comment "Implements acknowledged claim revisions, immutable context, forced takeover, cursor comments, scoped manager checkouts and credential delivery. Moves release checks to pull_request. Reconciles both graphs with the merged design and compacts Turtle without dropping prior evidence." ;
+  rdfs:comment "Implements acknowledged revisions, immutable context, forced takeover, cursor comments, scoped manager checkouts and credential delivery. Moves release checks to pull_request. Reconciles the graphs with the merged design and compacts Turtle." ;
   tx:number 19 ; tx:url <pull/19> ; tx:state "open" ;
   tx:workItem "tixology-94q" ;
   tx:follows tx:claimedRevisionsAndSecretsDesign ;
@@ -807,8 +807,8 @@ tx:enforceClaimAndCheckoutGenerations a tx:Decision ;
 
 tx:runReleaseChecksOnPullRequests a tx:Decision ;
   rdfs:label "Run pre-merge release checks in pull request context" ;
-  rdfs:comment "Use pull_request instead of pull_request_target. Keep existing job guards and read-only checkout. Publish on verified merge pushes to main." ;
+  rdfs:comment "Use pull_request instead of pull_request_target. Compare head and base repository IDs because the author association filter skipped a same-repository run. Keep read-only head checkout and publish on verified merge pushes to main." ;
   tx:recordedIn tx:claimedRevisionsAndSecretsImplementation ;
   tx:supersedes tx:restrictPersistentRunnerCheckouts ;
   tx:affects tx:release, tx:verification ;
-  tx:evidence <pull/19/files>, checks:release-checks.yml, ci:test_workflows.py .
+  tx:evidence <pull/19/files>, <actions/runs/47277767477>, checks:release-checks.yml, ci:test_workflows.py .
