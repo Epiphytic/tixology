@@ -118,7 +118,10 @@ impl Operation<'_> {
         cursor: Option<&str>,
     ) -> Result<Value, Failure> {
         let revision = self.effective_work_revision(id)?;
-        self.claim_context_page(id, token, cursor, revision)
+        let mut context = self.claim_context_page(id, token, cursor, revision)?;
+        let task = self.load_node(id)?;
+        context["secrets"] = self.context_secret_catalog(&task.path)?;
+        Ok(context)
     }
 
     pub(super) fn pin_revision_context(&self, id: &str, revision: i64) -> Result<(), Failure> {

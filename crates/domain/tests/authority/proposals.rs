@@ -107,7 +107,7 @@ fn deployment_upgrade_widens_implicit_grants_without_widening_explicit_grants() 
     let previous = applied_deployment_version(&project_db).unwrap();
     let snapshot = deployment_snapshot_since(&ledger_db, OP, "red", 10, previous).unwrap();
     reconcile_deployment(&project_db, &snapshot, 10).unwrap();
-    for (id, action) in [(epoch_id, 55), (explicit_id, 7)] {
+    for (id, action) in [(epoch_id, 119), (explicit_id, 7)] {
         assert_eq!(
             project
                 .query_row("SELECT actions FROM grants WHERE id = ?1", [id], |row| row

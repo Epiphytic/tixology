@@ -1,3 +1,4 @@
+mod relay;
 mod store;
 mod watch;
 
@@ -16,7 +17,7 @@ use axum::{
     response::IntoResponse,
 };
 use tixology::validate_id;
-use tixology_domain::{MAX_BODY_BYTES, is_nostr_principal, is_read_only};
+use tixology_domain::{MAX_BODY_BYTES, SecretTransport, is_nostr_principal, is_read_only};
 use tixology_identity::JwtConfig;
 
 use store::Store;
@@ -93,6 +94,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         origin,
         operator,
         jwt,
+        relay: relay::Hub::default(),
     });
 
     println!("{address}");
@@ -107,6 +109,7 @@ struct Server {
     origin: String,
     operator: String,
     jwt: Option<Arc<JwtConfig>>,
+    relay: relay::Hub,
 }
 
 async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
@@ -234,11 +237,30 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     if !deployment && request.method == "GET" && request.route.split('?').next() == Some("/watch") {
         return watch::upgrade(parts, server.store, project_db, request, jwt_expires_at).await;
     }
+    let project_url = format!("{}/projects/{project}", server.origin);
+    if !deployment && request.method == "GET" && request.route == "/secrets/relay" {
+        return relay::upgrade(
+            parts,
+            server.store,
+            server.relay,
+            project_db,
+            project_url,
+            request,
+        )
+        .await;
+    }
     match tokio::task::spawn_blocking(move || {
         if deployment {
             server.store.deployment_request(request)
         } else {
-            server.store.request(&project_db, request, jwt_expires_at)
+            server.store.bound_request(
+                &project_db,
+                request,
+                jwt_expires_at,
+                Some(SecretTransport::Http {
+                    deployment: &project_url,
+                }),
+            )
         }
     })
     .await

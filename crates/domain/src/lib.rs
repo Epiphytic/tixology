@@ -19,7 +19,9 @@ mod imports;
 mod proposals;
 mod provision;
 mod search;
+mod secrets;
 mod task_revisions;
+pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
 
@@ -54,6 +56,7 @@ pub const MIGRATION_PROPOSALS: &str = include_str!("../../../migrations/0009_pro
 pub const MIGRATION_V10: &str = include_str!("../../../migrations/0010_agent_claims.sql");
 
 pub const MIGRATION_V11: &str = include_str!("../../../migrations/0011_claim_revisions.sql");
+pub const MIGRATION_SECRETS: &str = include_str!("../../../migrations/0012_secret_routing.sql");
 
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
@@ -67,6 +70,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_PROPOSALS,
     MIGRATION_V10,
     MIGRATION_V11,
+    MIGRATION_SECRETS,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -155,12 +159,35 @@ pub fn dispatch_project(
     project: &str,
     now_micros: i64,
 ) -> Result<Reply, Failure> {
+    dispatch_bound_project(db, req, project, now_micros, None)
+}
+
+/// The hosts bind secret authorization to the verified public project URL.
+/// Relay context is supplied only by authenticated WebSocket handlers.
+pub fn dispatch_bound_project(
+    db: &dyn Db,
+    req: &Request,
+    project: &str,
+    now_micros: i64,
+    transport: Option<SecretTransport<'_>>,
+) -> Result<Reply, Failure> {
     if req.body.len() > MAX_BODY_BYTES {
         return Err(Failure::new(413, "request body too large"));
     }
     let operation = Operation::new(db, req, project, now_micros);
     if operation.key_revoked(&req.principal)? {
         return Err(Failure::forbidden());
+    }
+
+    if let Some(SecretTransport::Relay {
+        deployment,
+        binding,
+        recipe,
+        event_id,
+    }) = transport
+    {
+        let body = operation.relay_secret(deployment, binding, recipe, event_id)?;
+        return Ok(Reply { status: 200, body });
     }
 
     let path = req
@@ -198,6 +225,29 @@ pub fn dispatch_project(
                 .query_history()
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", id, "secrets"]) => {
+            return operation
+                .get_secret_catalog(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["secrets", "relay"]) => {
+            return operation
+                .authorize_secret_relay()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["secrets", "check" | "begin" | "outcome"]) => {
+            operation.consume_event()?;
+            return operation
+                .secret_issuance(parts[1], transport)
+                .map(|body| Reply { status: 200, body });
+        }
+        (
+            "POST",
+            [
+                "secrets",
+                "designate" | "withdraw" | "block" | "unblock" | "checkout" | "renew" | "release",
+            ],
+        ) => false,
         ("GET", ["tasks", id, "status"]) => {
             return operation
                 .get_task_status(id)
@@ -254,6 +304,7 @@ pub fn dispatch_project(
     operation.consume_event()?;
     let body = match parts.as_slice() {
         ["proposals"] => operation.propose(),
+        ["secrets", action] => operation.manage_secrets(action),
         ["proposals", id, action] => operation.review_proposal(id, *action == "approve"),
         ["bootstrap"] => operation.issue_roots(false),
         ["roots", "recover"] => operation.issue_roots(true),

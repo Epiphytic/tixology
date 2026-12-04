@@ -100,3 +100,11 @@ CREATE TABLE IF NOT EXISTS secret_checkouts (
 -- A root has no inherited references to block.
 CREATE VIEW IF NOT EXISTS secret_blocks AS
 SELECT scope_kind, scope_path, reference FROM secret_designations WHERE 0;
+-- Refresh projections to include secrets authority in implicit task roots.
+UPDATE deployment_version SET version = version + 1
+    WHERE version > 0 AND NOT EXISTS (SELECT 1 FROM deployment_schema WHERE version = 2);
+INSERT INTO deployment_revisions
+    SELECT version, lower(hex(randomblob(32))) FROM deployment_version
+    WHERE NOT EXISTS (SELECT 1 FROM deployment_schema WHERE version = 2)
+    ON CONFLICT(version) DO NOTHING;
+INSERT INTO deployment_schema VALUES (2) ON CONFLICT(version) DO NOTHING;

@@ -1,0 +1,638 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    Failure, Operation,
+    authority::{CLAIM, READ, SECRETS_MANAGE, is_nostr_principal},
+    validate_id,
+};
+
+const MAX_TTL: i64 = 3600;
+const MAX_RECIPIENTS: usize = 64;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretBinding {
+    pub deployment: String,
+    pub ticket: String,
+    pub worker: String,
+    pub lease_generation: String,
+    pub reference: String,
+    pub manager: String,
+    pub checkout_generation: String,
+    pub request_id: String,
+    pub expires_at: i64,
+}
+
+/// Authenticated host-only data binding issuance to a public project URL.
+#[derive(Clone, Copy)]
+pub enum SecretTransport<'a> {
+    Http {
+        deployment: &'a str,
+    },
+    Relay {
+        deployment: &'a str,
+        binding: &'a [u8],
+        recipe: Option<&'a str>,
+        event_id: &'a str,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Management {
+    scope_kind: ScopeKind,
+    scope_path: String,
+    reference: String,
+    manager: Option<String>,
+    purpose: Option<String>,
+    max_ttl: Option<i64>,
+    recipients: Option<Vec<String>>,
+    ttl: Option<i64>,
+    checkout_generation: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ScopeKind {
+    Root = 0,
+    Project = 1,
+    Task = 2,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Issuance {
+    binding: SecretBinding,
+    recipe_version: Option<String>,
+    outcome: Option<String>,
+}
+
+struct CatalogEntry {
+    reference: String,
+    purpose: String,
+    max_ttl: i64,
+    selected: Option<Checkout>,
+}
+
+#[derive(Deserialize)]
+struct Checkout {
+    manager: String,
+    generation: String,
+    expires_at: i64,
+}
+
+impl CatalogEntry {
+    fn public(self) -> Value {
+        let mut entry = json!({
+            "reference": self.reference,
+            "purpose": self.purpose,
+            "max_ttl": self.max_ttl,
+            "available": self.selected.is_some()
+        });
+        if let Some(selected) = self.selected {
+            entry["manager"] = json!(selected.manager);
+            entry["checkout_generation"] = json!(selected.generation);
+            entry["checkout_expires_at"] = json!(selected.expires_at);
+        }
+        entry
+    }
+}
+
+impl Operation<'_> {
+    pub(super) fn manage_secrets(&self, action: &str) -> Result<Value, Failure> {
+        let input: Management = self.parse()?;
+        validate_id(&input.reference)?;
+        if !is_nostr_principal(&self.req.principal) {
+            return Err(Failure::forbidden());
+        }
+        let path = match input.scope_kind {
+            ScopeKind::Task => {
+                let task = self.load_node(&input.scope_path)?;
+                if !task.path.starts_with("/task/") {
+                    return Err(Failure::bad_request("secret scope must be a task"));
+                }
+                task.path
+            }
+            ScopeKind::Project | ScopeKind::Root if input.scope_path.is_empty() => "/task/".into(),
+            _ => {
+                return Err(Failure::bad_request(
+                    "scope_path must be empty for root and project",
+                ));
+            }
+        };
+        let scope = [
+            json!(input.scope_kind as u8),
+            json!(path),
+            json!(input.reference),
+        ];
+        match action {
+            "checkout" | "renew" | "release" => self.update_checkout(action, &scope, &input),
+            "designate" => {
+                let grant = self
+                    .delegable_parent(&path, SECRETS_MANAGE)?
+                    .ok_or_else(Failure::forbidden)?;
+                let manager = manager_key(input.manager.as_deref())?;
+                if self.key_revoked(manager)? {
+                    return Err(Failure::forbidden());
+                }
+                let purpose = input
+                    .purpose
+                    .as_deref()
+                    .filter(|purpose| {
+                        !purpose.trim().is_empty()
+                            && purpose.len() <= 256
+                            && !purpose.chars().any(char::is_control)
+                    })
+                    .ok_or_else(|| {
+                        Failure::bad_request("purpose must contain 1 to 256 bytes of text")
+                    })?;
+                let max_ttl = lifetime(input.max_ttl)?;
+                let mut recipients = input.recipients.unwrap_or_default();
+                if recipients.len() > MAX_RECIPIENTS
+                    || recipients.iter().any(|key| !is_nostr_principal(key))
+                {
+                    return Err(Failure::bad_request("invalid recipient allowlist"));
+                }
+                recipients.sort_unstable();
+                recipients.dedup();
+                let mut args = scope.to_vec();
+                args.extend([
+                    json!(manager),
+                    json!(grant),
+                    json!(purpose),
+                    json!(max_ttl),
+                    json!(json!(recipients).to_string()),
+                ]);
+                if self
+                    .query(
+                        "INSERT INTO secret_designations VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+                     ON CONFLICT DO NOTHING RETURNING manager",
+                        &args,
+                    )?
+                    .is_empty()
+                {
+                    return Err(Failure::new(409, "designation already exists"));
+                }
+                Ok(json!({"reference":input.reference,"manager":manager}))
+            }
+            "withdraw" | "block" | "unblock" => {
+                if !self.permitted("task", &path, SECRETS_MANAGE)? {
+                    return Err(Failure::forbidden());
+                }
+                match action {
+                    "withdraw" => {
+                        let mut args = scope.to_vec();
+                        args.push(json!(manager_key(input.manager.as_deref())?));
+                        self.query("DELETE FROM secret_designations
+                            WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3 AND manager = ?4", &args)?;
+                    }
+                    _ if matches!(input.scope_kind, ScopeKind::Root) => {
+                        return Err(Failure::bad_request("root scope cannot block inheritance"));
+                    }
+                    "block" => {
+                        self.query(
+                            "INSERT INTO secret_blocks VALUES (?1,?2,?3) ON CONFLICT DO NOTHING",
+                            &scope,
+                        )?;
+                        // Removing this checkout makes a later unblock start a fresh generation.
+                        self.delete_checkout(&scope)?;
+                    }
+                    _ => {
+                        self.query(
+                            "DELETE FROM secret_blocks
+                            WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3",
+                            &scope,
+                        )?;
+                    }
+                }
+                Ok(json!({"reference":input.reference}))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn update_checkout(
+        &self,
+        action: &str,
+        scope: &[Value],
+        input: &Management,
+    ) -> Result<Value, Failure> {
+        let args = [scope, &[json!(self.req.principal)]].concat();
+        let designation = self
+            .query(
+                "SELECT grant_id FROM secret_designations
+             WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3 AND manager = ?4",
+                &args,
+            )?
+            .pop()
+            .ok_or_else(Failure::forbidden)?;
+        if !self.designation_live(&designation["grant_id"], &self.req.principal)?
+            || !self.query(
+                "SELECT 1 FROM secret_blocks WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3",
+                scope,
+            )?.is_empty()
+        {
+            return Err(Failure::forbidden());
+        }
+        let active = self.query(
+            "SELECT c.generation, c.expires_at, c.manager, d.grant_id
+             FROM secret_checkouts c JOIN secret_designations d USING (scope_kind, scope_path, reference, manager)
+             WHERE c.scope_kind = ?1 AND c.scope_path = ?2 AND c.reference = ?3",
+            scope,
+        )?.pop();
+        let active = if let Some(row) = active
+            && row["expires_at"].as_i64().ok_or_else(Failure::internal)? > self.req.now
+            && self.designation_live(
+                &row["grant_id"],
+                row["manager"].as_str().ok_or_else(Failure::internal)?,
+            )? {
+            Some(row)
+        } else {
+            None
+        };
+        let generation = match action {
+            "checkout" if active.is_none() => {
+                self.delete_checkout(scope)?;
+                self.req.event_id.as_str()
+            }
+            "checkout" => return Err(Failure::new(409, "reference already checked out")),
+            _ => {
+                let row = active
+                    .as_ref()
+                    .ok_or_else(|| Failure::new(409, "checkout is no longer active"))?;
+                let generation = input
+                    .checkout_generation
+                    .as_deref()
+                    .ok_or_else(|| Failure::bad_request("checkout_generation is required"))?;
+                if row["manager"] != self.req.principal || row["generation"] != generation {
+                    return Err(Failure::new(409, "checkout generation does not match"));
+                }
+                generation
+            }
+        };
+        if action == "release" {
+            self.delete_checkout(scope)?;
+            return Ok(json!({"checkout_generation":generation}));
+        }
+        let expires_at = self.req.now + lifetime(input.ttl.or(Some(60)))?;
+        let args = [args, vec![json!(generation), json!(expires_at)]].concat();
+        self.query(
+            "INSERT INTO secret_checkouts VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(scope_kind,scope_path,reference) DO UPDATE SET expires_at = excluded.expires_at",
+            &args,
+        )?;
+        Ok(json!({"checkout_generation":generation,"expires_at":expires_at}))
+    }
+
+    fn delete_checkout(&self, scope: &[Value]) -> Result<(), Failure> {
+        self.query(
+            "DELETE FROM secret_checkouts WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3",
+            scope,
+        )?;
+        Ok(())
+    }
+
+    fn designation_live(&self, grant: &Value, manager: &str) -> Result<bool, Failure> {
+        let grant = grant.as_str().ok_or_else(Failure::internal)?;
+        Ok(!self.key_revoked(manager)?
+            && self
+                .live_grant(grant)?
+                .is_some_and(|grant| grant.actions & SECRETS_MANAGE != 0))
+    }
+
+    fn live_worker(
+        &self,
+        ticket: &str,
+        worker: &str,
+        generation: &str,
+    ) -> Result<(String, i64), Failure> {
+        validate_id(ticket)?;
+        if !is_nostr_principal(worker)
+            || !is_nostr_principal(generation)
+            || self.key_revoked(worker)?
+        {
+            return Err(Failure::forbidden());
+        }
+        let lease = self
+            .query(
+                "SELECT n.path, l.expires_at FROM task_leases l JOIN nodes n ON n.id = l.task_id
+             WHERE l.task_id = ?1 AND l.owner = ?2 AND l.generation = ?3 AND l.expires_at > ?4",
+                &[
+                    json!(ticket),
+                    json!(worker),
+                    json!(generation),
+                    json!(self.req.now),
+                ],
+            )?
+            .pop()
+            .ok_or_else(Failure::forbidden)?;
+        let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
+        if !self.permitted_for(worker, "task", path, READ)?
+            || !self.permitted_for(worker, "task", path, CLAIM)?
+        {
+            return Err(Failure::forbidden());
+        }
+        Ok((
+            path.to_owned(),
+            lease["expires_at"].as_i64().ok_or_else(Failure::internal)?,
+        ))
+    }
+
+    fn secret_catalog(
+        &self,
+        path: &str,
+        worker: &str,
+        reference: Option<&str>,
+    ) -> Result<BTreeMap<String, CatalogEntry>, Failure> {
+        // Resolve a scope for each reference before considering availability or
+        // recipient policy. A closer reservation must never leak an inherited manager.
+        let paths: Vec<_> = path
+            .match_indices('/')
+            .skip(1)
+            .map(|(slash, _)| &path[..=slash])
+            .collect();
+        let rows = self.query(
+            "WITH eligible(scope_kind,scope_path) AS (
+                 VALUES (0,'/task/'), (1,'/task/')
+                 UNION ALL SELECT 2,value FROM json_each(?1)
+             ), scopes AS (
+                 SELECT d.scope_kind,d.scope_path,d.reference,0 AS blocked FROM eligible e
+                 CROSS JOIN secret_designations d USING (scope_kind,scope_path)
+                 WHERE (?2 IS NULL OR d.reference = ?2)
+                 UNION
+                 SELECT b.scope_kind,b.scope_path,b.reference,1 FROM eligible e
+                 CROSS JOIN secret_blocks b USING (scope_kind,scope_path)
+                 WHERE (?2 IS NULL OR b.reference = ?2)
+             ), selected AS (
+                 SELECT *, row_number() OVER (
+                     PARTITION BY reference ORDER BY scope_kind DESC, length(scope_path) DESC, blocked DESC
+                 ) AS priority FROM scopes
+             )
+             SELECT s.reference,d.purpose,d.max_ttl,d.recipients,d.grant_id,
+                    c.manager,c.generation,c.expires_at
+             FROM selected s JOIN secret_designations d USING(scope_kind,scope_path,reference)
+             LEFT JOIN secret_checkouts c ON
+                 (c.scope_kind,c.scope_path,c.reference,c.manager) = (d.scope_kind,d.scope_path,d.reference,d.manager)
+                 AND c.expires_at > ?3
+             WHERE s.priority = 1 AND s.blocked = 0
+             ORDER BY s.reference, d.manager",
+            &[json!(json!(paths).to_string()),json!(reference),json!(self.req.now)],
+        )?;
+        let mut entries = BTreeMap::new();
+        for row in rows {
+            let allowlist: Vec<String> =
+                serde_json::from_str(row["recipients"].as_str().ok_or_else(Failure::internal)?)
+                    .map_err(|_| Failure::internal())?;
+            if allowlist
+                .binary_search_by(|candidate| candidate.as_str().cmp(worker))
+                .is_err()
+            {
+                continue;
+            }
+            let reference = row["reference"].as_str().ok_or_else(Failure::internal)?;
+            let purpose = row["purpose"].as_str().ok_or_else(Failure::internal)?;
+            let max_ttl = row["max_ttl"].as_i64().ok_or_else(Failure::internal)?;
+            let entry = entries
+                .entry(reference.to_owned())
+                .or_insert_with(|| CatalogEntry {
+                    reference: reference.to_owned(),
+                    purpose: purpose.to_owned(),
+                    max_ttl,
+                    selected: None,
+                });
+            if let Some(manager) = row["manager"].as_str()
+                && self.designation_live(&row["grant_id"], manager)?
+            {
+                entry.purpose = purpose.to_owned();
+                entry.max_ttl = max_ttl;
+                entry.selected =
+                    Some(serde_json::from_value(row).map_err(|_| Failure::internal())?);
+            }
+        }
+        Ok(entries)
+    }
+
+    pub(super) fn claim_secret_catalog(
+        &self,
+        ticket: &str,
+        generation: &str,
+    ) -> Result<Value, Failure> {
+        if !is_nostr_principal(&self.req.principal) {
+            return Ok(json!([]));
+        }
+        let (path, _) = self.live_worker(ticket, &self.req.principal, generation)?;
+        self.context_secret_catalog(&path)
+    }
+
+    pub(super) fn context_secret_catalog(&self, path: &str) -> Result<Value, Failure> {
+        if !is_nostr_principal(&self.req.principal) {
+            return Ok(json!([]));
+        }
+        let entries: Vec<_> = self
+            .secret_catalog(path, &self.req.principal, None)?
+            .into_values()
+            .map(CatalogEntry::public)
+            .collect();
+        Ok(json!(entries))
+    }
+
+    pub(super) fn get_secret_catalog(&self, ticket: &str) -> Result<Value, Failure> {
+        if !is_nostr_principal(&self.req.principal) {
+            return Err(Failure::forbidden());
+        }
+        let generation = self
+            .req
+            .route
+            .split_once('?')
+            .and_then(|(_, query)| query.strip_prefix("lease_generation="))
+            .ok_or_else(|| Failure::bad_request("lease_generation is required"))?;
+        Ok(json!({"catalog": self.claim_secret_catalog(ticket, generation)?}))
+    }
+
+    pub(super) fn authorize_secret_relay(&self) -> Result<Value, Failure> {
+        if !is_nostr_principal(&self.req.principal)
+            || self.req.route != "/secrets/relay"
+            || !self.req.body.is_empty()
+        {
+            return Err(Failure::forbidden());
+        }
+        Ok(json!({}))
+    }
+
+    fn active_binding(&self, binding: &SecretBinding) -> Result<i64, Failure> {
+        validate_id(&binding.reference)?;
+        validate_id(&binding.request_id)?;
+        if binding.expires_at <= self.req.now || !is_nostr_principal(&binding.checkout_generation) {
+            return Err(Failure::forbidden());
+        }
+        let (path, lease_expiry) =
+            self.live_worker(&binding.ticket, &binding.worker, &binding.lease_generation)?;
+        let entry = self
+            .secret_catalog(&path, &binding.worker, Some(&binding.reference))?
+            .remove(&binding.reference)
+            .ok_or_else(Failure::forbidden)?;
+        let selected = entry.selected.ok_or_else(Failure::forbidden)?;
+        if selected.manager != binding.manager
+            || selected.generation != binding.checkout_generation
+            || binding.expires_at > self.req.now + entry.max_ttl
+        {
+            return Err(Failure::forbidden());
+        }
+        Ok(binding
+            .expires_at
+            .min(lease_expiry)
+            .min(selected.expires_at))
+    }
+
+    pub(super) fn secret_issuance(
+        &self,
+        action: &str,
+        transport: Option<SecretTransport<'_>>,
+    ) -> Result<Value, Failure> {
+        let input: Issuance = self.parse()?;
+        let binding = &input.binding;
+        if !matches!(transport, Some(SecretTransport::Http { deployment }) if deployment == binding.deployment)
+        {
+            return Err(Failure::forbidden());
+        }
+        if self.req.principal != binding.manager
+            && (action != "check" || self.req.principal != binding.worker)
+        {
+            return Err(Failure::forbidden());
+        }
+        let expires_at = self.active_binding(binding)?;
+        let args = binding_args(binding)?;
+        let row = self.issuance_row(&args)?;
+        let state = row["status"].as_str().ok_or_else(Failure::internal)?;
+        if action == "check" {
+            if self.req.principal == binding.worker && state != "delivered"
+                || self.req.principal == binding.manager
+                    && !matches!(state, "requested" | "pending" | "delivered")
+            {
+                return Err(Failure::forbidden());
+            }
+            return Ok(json!({"expires_at":expires_at}));
+        }
+        let version = recipe_version(input.recipe_version.as_deref())?;
+        if row["recipe_version"]
+            .as_str()
+            .is_some_and(|previous| previous != version)
+        {
+            return Err(Failure::new(409, "recipe version does not match"));
+        }
+        let next = match action {
+            "begin" if state == "requested" => "pending",
+            "begin" => return Ok(json!({"state": state})),
+            "outcome" if state == "pending" || state == "requested" => input
+                .outcome
+                .as_deref()
+                .filter(|state| matches!(*state, "denied" | "uncertain" | "unavailable"))
+                .ok_or_else(|| Failure::bad_request("invalid issuance outcome"))?,
+            "outcome" if Some(state) == input.outcome.as_deref() => {
+                return Ok(json!({"state":state}));
+            }
+            _ => return Err(Failure::new(409, "issuance outcome already recorded")),
+        };
+        self.update_issuance(&args, next, version)?;
+        Ok(json!({"state":if action == "begin" { "started" } else { next }}))
+    }
+
+    pub(super) fn relay_secret(
+        &self,
+        deployment: &str,
+        binding: &[u8],
+        recipe: Option<&str>,
+        event_id: &str,
+    ) -> Result<Value, Failure> {
+        let binding: SecretBinding = crate::parse_body(binding)?;
+        let (sender, recipient) = if recipe.is_some() {
+            (&binding.manager, &binding.worker)
+        } else {
+            (&binding.worker, &binding.manager)
+        };
+        if binding.deployment != deployment || sender != &self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        self.active_binding(&binding)?;
+        let args = binding_args(&binding)?;
+        if let Some(version) = recipe {
+            let version = recipe_version(Some(version))?;
+            let row = self.issuance_row(&args)?;
+            if row["recipe_version"] != version {
+                return Err(Failure::forbidden());
+            }
+            match row["status"].as_str() {
+                Some("pending") => {
+                    let args = [&args[..], &[json!(event_id), json!(self.req.now)]].concat();
+                    self.query(
+                        "UPDATE secret_issuance SET status = 'delivered', delivery_event = ?3, changed_at = ?4
+                         WHERE request_id = ?1 AND binding = ?2",
+                        &args,
+                    )?;
+                }
+                Some("delivered") if row["delivery_event"] == event_id => {}
+                _ => return Err(Failure::forbidden()),
+            }
+        } else {
+            let args = [&args[..], &[json!(event_id), json!(self.req.now)]].concat();
+            self.query(
+                "INSERT INTO secret_issuance
+                 (request_id,binding,status,request_event,requested_at,changed_at)
+                 VALUES (?1,?2,'requested',?3,?4,?4) ON CONFLICT(request_id) DO NOTHING",
+                &args,
+            )?;
+            let row = self.issuance_row(&args[..2])?;
+            if !matches!(
+                row["status"].as_str(),
+                Some("requested" | "pending" | "delivered")
+            ) {
+                return Err(Failure::new(409, "issuance request is closed"));
+            }
+        }
+        Ok(json!({"recipient":recipient,"request_id":binding.request_id}))
+    }
+
+    fn issuance_row(&self, args: &[Value]) -> Result<Value, Failure> {
+        self.query(
+            "SELECT status,recipe_version,delivery_event FROM secret_issuance WHERE request_id = ?1 AND binding = ?2",
+            args,
+        )?.pop().ok_or_else(Failure::forbidden)
+    }
+
+    fn update_issuance(&self, args: &[Value], state: &str, version: &str) -> Result<(), Failure> {
+        let args = [args, &[json!(state), json!(version), json!(self.req.now)]].concat();
+        self.query(
+            "UPDATE secret_issuance SET status = ?3, recipe_version = ?4, changed_at = ?5
+             WHERE request_id = ?1 AND binding = ?2",
+            &args,
+        )?;
+        Ok(())
+    }
+}
+
+fn binding_args(binding: &SecretBinding) -> Result<[Value; 2], Failure> {
+    Ok([
+        json!(binding.request_id),
+        json!(serde_json::to_string(binding).map_err(|_| Failure::internal())?),
+    ])
+}
+
+fn manager_key(manager: Option<&str>) -> Result<&str, Failure> {
+    manager
+        .filter(|key| is_nostr_principal(key))
+        .ok_or_else(|| Failure::bad_request("manager must be a lowercase hex Nostr key"))
+}
+
+fn lifetime(ttl: Option<i64>) -> Result<i64, Failure> {
+    ttl.filter(|ttl| (1..=MAX_TTL).contains(ttl))
+        .ok_or_else(|| Failure::bad_request("lifetime must be 1 to 3600 seconds"))
+}
+
+fn recipe_version(version: Option<&str>) -> Result<&str, Failure> {
+    let version = version.ok_or_else(|| Failure::bad_request("recipe_version is required"))?;
+    validate_id(version)?;
+    Ok(version)
+}

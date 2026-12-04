@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::authority::{
-    APPEND, APPROVE, CLAIM, READ, SUGGEST, WRITE, action_mask, is_nostr_principal,
+    APPEND, APPROVE, CLAIM, READ, SECRETS_MANAGE, SUGGEST, WRITE, action_mask, is_nostr_principal,
     validate_principal,
 };
 use crate::{Db, Failure, MAX_BODY_BYTES, Operation, Reply, Request, validate_id};
@@ -13,7 +13,11 @@ const MAX_GRANTS: i64 = 2048;
 const MAX_DEPTH: u8 = 32;
 const PREFIX: &str = "deployment-";
 const TREES: [(&str, &str, u8); 3] = [
-    ("task", "/task/", READ | WRITE | CLAIM | SUGGEST | APPROVE),
+    (
+        "task",
+        "/task/",
+        READ | WRITE | CLAIM | SUGGEST | APPROVE | SECRETS_MANAGE,
+    ),
     ("spec", "/spec/", READ | WRITE | SUGGEST | APPROVE),
     ("history", "/history/", READ | APPEND),
 ];
@@ -739,7 +743,7 @@ pub fn authorize_deployment_bootstrap(
     }
     bootstrap_recipient(req)?;
     let permitted = TREES.iter().all(|(tree, root, actions)| {
-        let actions = actions & !(SUGGEST | APPROVE);
+        let actions = actions & !(SUGGEST | APPROVE | SECRETS_MANAGE);
         snapshot.grants.iter().any(|grant| {
             grant.recipient == req.principal
                 && grant.tree == *tree
@@ -773,7 +777,7 @@ pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
     )?;
     let grants: Vec<ProjectGrant> = rows.into_iter().map(decode).collect::<Result<_, _>>()?;
     if !TREES.iter().all(|(tree, root, actions)| {
-        let actions = actions & !(SUGGEST | APPROVE);
+        let actions = actions & !(SUGGEST | APPROVE | SECRETS_MANAGE);
         grants.iter().any(|grant| {
             grant.tree == *tree && grant.branch == *root && (grant.actions & actions) == actions
         })
