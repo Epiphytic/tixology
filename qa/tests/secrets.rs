@@ -189,6 +189,15 @@ fn authenticated_secret_relay_upgrade_reports_ready() {
 
 #[test]
 fn relay_drops_provider_result_after_checkout_handoff() {
+    verify_delayed_delivery(false);
+}
+
+#[test]
+fn relay_drops_provider_result_after_worker_takeover() {
+    verify_delayed_delivery(true);
+}
+
+fn verify_delayed_delivery(take_over_ticket: bool) {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use common::key;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -418,10 +427,32 @@ fn relay_drops_provider_result_after_checkout_handoff() {
         "discarded"
     );
     manage(&p, 1, "check", json!({"binding":winner}), 200);
-    let mut release = scoped.clone();
-    release["checkout_generation"] = checkout["checkout_generation"].clone();
-    manage(&p, 2, "release", release, 200);
-    manage(&p, 3, "checkout", scoped, 200);
+    if take_over_ticket {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":"replacement-worker","parent_id":"root-task","recipient":pubkey(4),
+                "branch":"/task/worker/","actions":["read","claim","write"]
+            })),
+            201,
+        );
+        p.check(
+            4,
+            "POST",
+            "/tasks/worker/claim",
+            Some(json!({
+                "force":true,"lease_seconds":30
+            })),
+            200,
+        );
+    } else {
+        let mut release = scoped.clone();
+        release["checkout_generation"] = checkout["checkout_generation"].clone();
+        manage(&p, 2, "release", release, 200);
+        manage(&p, 3, "checkout", scoped, 200);
+    }
     send(&mut manager, &delivery_frame(&binding));
     assert_eq!(receive(&mut manager)["status"], 403);
     send(&mut worker, &request_frame(&binding));

@@ -488,6 +488,8 @@ def check_upgrade(config, state, database, signer):
             DROP TRIGGER node_fts_delete;
             DROP VIEW node_search_source;
             DROP TABLE node_fts;
+            -- The v2 operator had only the original action bits.
+            UPDATE grants SET actions = actions & 15 WHERE actions & 15 != 0;
             ALTER TABLE grants DROP COLUMN deployment_depth;
             ALTER TABLE edges DROP COLUMN native;
             CREATE VIRTUAL TABLE node_fts USING fts5(title, tokenize='unicode61');

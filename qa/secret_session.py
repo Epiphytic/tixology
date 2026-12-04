@@ -85,6 +85,9 @@ def exercise(host):
             "    time.sleep(.3)\n"
             "else: sys.exit(1)\n"
             "subprocess.run([cli,'secrets','exec','test-token','--',sys.executable,checker],check=True)\n"
+            "subprocess.run([cli,'--profile','operator','claim','ticket','--force'],check=True,stdout=subprocess.DEVNULL)\n"
+            "denied=subprocess.run([cli,'secrets','exec','test-token','--',sys.executable,checker])\n"
+            "if denied.returncode==0: sys.exit('former claimant received a credential')\n"
             "subprocess.run([cli,'secrets','evict'],check=True)\n")
         started = time.monotonic()
         transcript = invoke("worker", "secrets", "session", "ticket", claim["generation"],
