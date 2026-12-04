@@ -4,7 +4,8 @@
 tx:specification a tx:Specification ;
     rdfs:label "Tixology as-built specification" ;
     rdfs:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tasks. Deployment authority governs work across project boundaries through working epochs and scoped grants. The agent CLI has a verified binary installer and a local initializer." ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/7c29943939bcaf612c68fdb2f06a14cdf74e9522/docs/superpowers/specs/2026-12-03-scoped-imports-design.md> .
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/7c29943939bcaf612c68fdb2f06a14cdf74e9522/docs/superpowers/specs/2026-12-03-scoped-imports-design.md>,
+        <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md> .
 
 tx:runtime a tx:Capability ;
     tx:partOf tx:specification ;

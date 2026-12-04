@@ -4,8 +4,8 @@
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, attested CLI releases, and Epiphytic Actions runner changes. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
-    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases, tx:orgRunnerFleet .
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, attested CLI releases, Epiphytic Actions runner changes, and the agent ticket workflow proposal. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases, tx:orgRunnerFleet, tx:agentTicketWorkflowDesign .
 
 tx:initial a tx:Commit ;
     rdfs:label "Initialize Rust library" ;
@@ -209,7 +209,9 @@ tx:orgRunnerFleet a tx:PullRequest ;
     rdfs:comment "Moves GitHub Actions jobs to Epiphytic self-hosted runners, documents downloading the installer from the public repository, and updates CLI attestation verification for the release workflow. Preserves the four platform targets and reconciles both repository graphs." ;
     tx:number 15 ;
     tx:url <https://github.com/Epiphytic/tixology/pull/15> ;
-    tx:state "open" ;
+    tx:mergeCommit <https://github.com/Epiphytic/tixology/commit/28eec477971d998a65510c32f570661f3b3849f9> ;
+    tx:state "merged" ;
+    tx:mergedAt "2026-12-03T23:49:45Z"^^xsd:dateTime ;
     tx:workItem "tixology-35h" ;
     tx:follows tx:attestedCliReleases ;
     tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:verification, tx:repositoryOntologies ;
@@ -222,6 +224,20 @@ tx:orgRunnerFleet a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/README.md#install-and-initialize-the-cli>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl> .
+
+tx:agentTicketWorkflowDesign a tx:PullRequest ;
+    rdfs:label "docs: design delegated agent ticket workflows" ;
+    rdfs:comment "Proposes agent claim and resume, scoped subagent provisioning, reviewed suggestions, event-driven claim and approvals, turn updates and project naming. Tracks implementation phases in Beads and reconciles the repository graphs, including the merge metadata for pull request 15." ;
+    tx:number 16 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/16> ;
+    tx:state "open" ;
+    tx:workItem "tixology-7o6", "tixology-7o6.1", "tixology-7o6.2", "tixology-7o6.3", "tixology-7o6.4", "tixology-7o6.5", "tixology-7o6.6", "tixology-7o6.7" ;
+    tx:follows tx:orgRunnerFleet ;
+    tx:affects tx:specification, tx:tasks, tx:context, tx:authority, tx:delegation, tx:signingProfiles, tx:memory, tx:watches, tx:cli, tx:cliLocalInit, tx:verification, tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md>,
+        <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/.beads/issues.jsonl>,
+        <https://github.com/Epiphytic/tixology/pull/16/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
 
 tx:sharedCore a tx:Decision ;
     rdfs:label "Share project rules across runtimes" ;
@@ -607,3 +623,40 @@ tx:separateLocalAndDeploymentInit a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md> .
+
+
+tx:resumeAuthorizedAgentClaims a tx:Decision ;
+    rdfs:label "Propose resuming an authorized claim before selecting new work" ;
+    rdfs:comment "Serialize claim and resume, favor the oldest live authorized claim with a ticket ID tiebreaker, and deliver scoped context with bounded, paginated traversal of authorized specification references." ;
+    tx:recordedIn tx:agentTicketWorkflowDesign ;
+    tx:affects tx:tasks, tx:authority, tx:context, tx:cli ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#claim-and-resume> .
+
+tx:scopedSubagentProfiles a tx:Decision ;
+    rdfs:label "Propose scoped provisioning and explicit identity handoff" ;
+    rdfs:comment "Provision assigned children and queue workers with grants constrained by the issuing chain. Allow privileges without onward delegation, support revocation, and require retry-safe provisioning. Select child signing identities through explicit CLI, environment or workspace profile references and verify the expected public identity." ;
+    tx:recordedIn tx:agentTicketWorkflowDesign ;
+    tx:affects tx:tasks, tx:authority, tx:delegation, tx:signingProfiles, tx:cli ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#subagents-and-identity> .
+
+tx:scopedSuggestionReview a tx:Decision ;
+    rdfs:label "Propose scoped review of versioned suggestions" ;
+    rdfs:comment "Give authorized reviewers independent approval authority with no direct mutation privilege from approval alone. Forbid self-approval, revalidate scope and base revision at application, and record the review and mutation atomically and idempotently." ;
+    tx:recordedIn tx:agentTicketWorkflowDesign ;
+    tx:affects tx:authority, tx:tasks, tx:memory, tx:cli ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#suggestions-and-review> .
+
+tx:agentWorkflowWakeups a tx:Decision ;
+    rdfs:label "Propose authorized watch wakeups and signed state transitions" ;
+    rdfs:comment "Subscribe for readiness changes, recheck authoritative state after subscription and reconnect, and restrict notifications to current privileges. Keep transitions on the authenticated request path and verify single-winner behavior across hosts." ;
+    tx:recordedIn tx:agentTicketWorkflowDesign ;
+    tx:affects tx:watches, tx:authority, tx:tasks, tx:cli, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#event-driven-workers>,
+        <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#approach-and-verification> .
+
+tx:agentTurnUpdates a tx:Decision ;
+    rdfs:label "Propose one authenticated turn update for agent integrations" ;
+    rdfs:comment "Bind updates to the originating claim, deduplicate turn delivery, retry pending updates on transient failures, and require explicit state transitions. Suggest a project display name from the hostname and directory and persist the selection." ;
+    tx:recordedIn tx:agentTicketWorkflowDesign ;
+    tx:affects tx:tasks, tx:memory, tx:cli, tx:cliLocalInit ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#agent-integrations-and-project-naming> .
