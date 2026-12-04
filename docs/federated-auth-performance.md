@@ -34,6 +34,10 @@ TIXOLOGY_PROFILE_X509=1 cargo test --offline --locked --release \
 - A native mTLS connection performed 10,000 warm GETs with a locally issued and renewed X.509-SVID. Over one reused TLS connection, p50 was 0.492 ms and p95 was 0.729 ms. Native process RSS was 9,920 KiB at the end of that test.
 - The project pool lookup test measured four SQL statements and 357 SQLite VM steps for one exact OIDC group. Adding 10,000 unrelated bindings changed the result to four statements and 358 VM steps. The command was `cargo test --locked --manifest-path crates/domain/Cargo.toml --test authority pool_membership_is_exact_bounded_and_project_local -- --nocapture`.
 
+## Worker trust refresh
+
+The two-isolate Workerd test uses a shared Durable Object and a controlled HTTPS bundle response with 25 ms of simulated upstream delay. The cold request took 55.56 ms and fetched the bundle once. The 100-client rotation took 226.77 ms and fetched the replacement bundle once. The next 100 warm requests made zero upstream fetches. Run `python3 crates/worker/tests/local.py` to build the fixture and repeat the test.
+
 ## Release artifact size
 
 Build the base revision `737e4e8` (PR #19) with `cargo build --release --locked --manifest-path crates/cli/Cargo.toml` and `worker-build --release --locked` from `crates/worker`. Pass the baseline CLI executable and Worker build directory to the federated profile.
