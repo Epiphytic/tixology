@@ -50,7 +50,7 @@ python3 qa/profile.py --federated-only \
 
 | Artifact | Baseline (bytes) | Federated build (bytes) | Delta (bytes) |
 | --- | ---: | ---: | ---: |
-| Native release CLI | 5,678,720 | 8,761,872 | +3,083,152 |
-| Worker gzip module sum | 807,633 | 898,175 | +90,542 |
+| Native release CLI | 5,678,720 | 8,765,120 | +3,086,400 |
+| Worker gzip module sum | 807,633 | 900,842 | +93,209 |
 
 The Worker total is the sum of independently gzipped `index.js`, `index_bg.wasm`, and `worker/shim.mjs` with zeroed gzip timestamps.
