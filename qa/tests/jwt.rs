@@ -295,3 +295,447 @@ fn lease_and_idle_jwt_expirations_each_wake_watchers() {
     long.expect_access_ended();
     assert_eq!(control.event()["id"], "second");
 }
+
+const OIDC_PROFILE: &str = "oidc-fixture";
+const OIDC_ISSUER: &str = "https://oidc.tixology.test";
+const OIDC_AUDIENCE: &str = "urn:tixology:oidc-conformance";
+const SVID_PROFILE: &str = "svid-fixture";
+const SVID_AUDIENCE: &str = "urn:tixology:svid-conformance";
+
+fn oidc_token(subject: u8, bound: bool, rotated: bool, groups: Value, lifetime: i64) -> String {
+    let mut claims = json!({
+        "iss": OIDC_ISSUER, "aud":[OIDC_AUDIENCE], "sub":format!("agent-{subject}"),
+        "iat":now()-1, "exp":now()+lifetime, "groups":groups
+    });
+    if bound {
+        claims["cnf"] = json!({"jkt":B64.encode(Sha256::digest(public(subject+10).to_string()))});
+    }
+    let (key, kid) = if rotated {
+        (4, "oidc-next")
+    } else {
+        (2, "oidc-current")
+    };
+    sign(key, json!({"alg":"ES256","typ":"at+jwt","kid":kid}), claims)
+}
+
+fn svid_token(id: &str, rotated: bool, lifetime: i64) -> String {
+    let (key, kid) = if rotated {
+        (5, "svid-next")
+    } else {
+        (3, "svid-current")
+    };
+    sign(
+        key,
+        json!({"alg":"ES256","typ":"JWT","kid":kid}),
+        json!({
+            "sub":id, "aud":[SVID_AUDIENCE], "iat":now()-1, "exp":now()+lifetime
+        }),
+    )
+}
+
+fn project_id(p: &Project) -> &str {
+    p.0.rsplit('/').next().unwrap()
+}
+
+fn pool_task_read(p: &Project, id: &str) {
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":id, "parent_id":"root-task", "recipient":"pool:workers",
+            "branch":"/task/", "actions":["read"], "delegable":false
+        })),
+        201,
+    );
+}
+
+fn bind_oidc_workers(p: &Project) {
+    p.check(
+        1,
+        "POST",
+        "/pool-bindings",
+        Some(json!({
+            "id":"oidc-workers","pool":"workers","membership":{
+                "kind":"oidc","issuer":OIDC_ISSUER,"audience":OIDC_AUDIENCE,
+                "claim":"groups","value":"workers"
+            }
+        })),
+        201,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expect_selected(
+    p: &Project,
+    method: &str,
+    path: &str,
+    payload: Value,
+    auth: &str,
+    proof: Option<&str>,
+    profile: Option<&str>,
+    expected: u16,
+) -> Value {
+    let payload = if payload.is_null() {
+        String::new()
+    } else {
+        payload.to_string()
+    };
+    let (status, _, body) = p.send_selected(
+        method,
+        path,
+        payload.as_bytes(),
+        &[auth],
+        proof.as_slice(),
+        profile,
+    );
+    assert_eq!(status, expected, "{method} {path}: {body}");
+    serde_json::from_str(&body).unwrap_or(Value::Null)
+}
+
+fn oidc_write(
+    p: &Project,
+    subject: u8,
+    path: &str,
+    body: Value,
+    rotated: bool,
+    status: u16,
+) -> Value {
+    let token = oidc_token(subject, true, rotated, json!(["workers"]), 120);
+    let proof = proof(
+        subject,
+        &token,
+        "POST",
+        &format!("{}{path}", p.0),
+        &body.to_string(),
+    );
+    expect_selected(
+        p,
+        "POST",
+        path,
+        body,
+        &format!("DPoP {token}"),
+        Some(&proof),
+        Some(OIDC_PROFILE),
+        status,
+    )
+}
+
+#[test]
+fn federated_oidc_pool_preserves_individual_authority_and_rechecks_live_watches() {
+    let p = Project::new();
+    p.bootstrap();
+    bind_oidc_workers(&p);
+    pool_task_read(&p, "pool-read");
+    for (id, subject) in [("first", 1), ("second", 2)] {
+        let principal = tixology_identity::jwt_principal(
+            OIDC_ISSUER,
+            &format!("agent-{subject}"),
+            project_id(&p),
+        );
+        p.check(
+            1,
+            "POST",
+            "/nodes",
+            Some(json!({"id":id,"path":format!("/task/{id}/"),"title":id})),
+            201,
+        );
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":id,"parent_id":"root-task","recipient":principal,
+                "branch":format!("/task/{id}/"),"actions":["read","claim","write"],"delegable":false
+            })),
+            201,
+        );
+    }
+    for groups in [
+        json!("workers"),
+        json!(["workers", 123]),
+        json!(["workers-almost"]),
+    ] {
+        let malformed = format!("Bearer {}", oidc_token(3, false, false, groups, 120));
+        expect_selected(
+            &p,
+            "GET",
+            "/nodes/first",
+            Value::Null,
+            &malformed,
+            None,
+            Some(OIDC_PROFILE),
+            404,
+        );
+    }
+    let member = |subject| {
+        format!(
+            "Bearer {}",
+            oidc_token(subject, false, false, json!(["workers"]), 120)
+        )
+    };
+    let one = member(1);
+    let two = member(2);
+    for auth in [&one, &two] {
+        expect_selected(
+            &p,
+            "GET",
+            "/nodes/first",
+            Value::Null,
+            auth,
+            None,
+            Some(OIDC_PROFILE),
+            200,
+        );
+        expect_selected(
+            &p,
+            "GET",
+            "/nodes/second",
+            Value::Null,
+            auth,
+            None,
+            Some(OIDC_PROFILE),
+            200,
+        );
+    }
+    expect_selected(
+        &p,
+        "GET",
+        "/nodes/first",
+        Value::Null,
+        &one,
+        None,
+        None,
+        401,
+    );
+    expect_selected(
+        &p,
+        "GET",
+        "/nodes/first",
+        Value::Null,
+        &one,
+        None,
+        Some(SVID_PROFILE),
+        401,
+    );
+    expect_selected(
+        &p,
+        "POST",
+        "/tasks/first/claim",
+        json!({"lease_seconds":30}),
+        &one,
+        None,
+        Some(OIDC_PROFILE),
+        401,
+    );
+    oidc_write(
+        &p,
+        3,
+        "/tasks/first/claim",
+        json!({"lease_seconds":30}),
+        false,
+        403,
+    );
+    let lease1 = oidc_write(
+        &p,
+        1,
+        "/tasks/first/claim",
+        json!({"lease_seconds":30}),
+        false,
+        200,
+    );
+    let lease2 = oidc_write(
+        &p,
+        2,
+        "/tasks/second/claim",
+        json!({"lease_seconds":30}),
+        false,
+        200,
+    );
+    let renew = |token: &Value| json!({"lease_seconds":30,"token":token});
+    oidc_write(
+        &p,
+        1,
+        "/tasks/first/heartbeat",
+        renew(&lease1["token"]),
+        true,
+        200,
+    );
+    oidc_write(
+        &p,
+        2,
+        "/tasks/first/heartbeat",
+        renew(&lease1["token"]),
+        false,
+        403,
+    );
+
+    let mut watch = socket::Watch::with_profile(
+        &p,
+        "/watch?branch=/task/&status=completed",
+        &one,
+        Some(OIDC_PROFILE),
+    );
+    p.check(1, "POST", "/pool-bindings/oidc-workers/remove", None, 200);
+    watch.expect_access_ended();
+    expect_selected(
+        &p,
+        "GET",
+        "/nodes/second",
+        Value::Null,
+        &one,
+        None,
+        Some(OIDC_PROFILE),
+        404,
+    );
+    expect_selected(
+        &p,
+        "GET",
+        "/nodes/first",
+        Value::Null,
+        &one,
+        None,
+        Some(OIDC_PROFILE),
+        200,
+    );
+
+    let user1 = tixology_identity::jwt_principal(OIDC_ISSUER, "agent-1", project_id(&p));
+    p.check(
+        1,
+        "POST",
+        &format!("/principals/{user1}/disable"),
+        None,
+        200,
+    );
+    oidc_write(
+        &p,
+        1,
+        "/tasks/first/heartbeat",
+        renew(&lease1["token"]),
+        true,
+        403,
+    );
+    p.check(
+        1,
+        "POST",
+        "/tasks/first/claim",
+        Some(json!({"lease_seconds":30})),
+        200,
+    );
+    oidc_write(
+        &p,
+        2,
+        "/tasks/second/heartbeat",
+        renew(&lease2["token"]),
+        true,
+        200,
+    );
+}
+
+#[test]
+fn federated_svid_profiles_enforce_exact_identity_and_read_only_tokens() {
+    let p = Project::new();
+    p.bootstrap();
+    pool_task_read(&p, "pool-read");
+    let one = "spiffe://tixology.test/agents/one";
+    let two = "spiffe://tixology.test/agents/two";
+    p.check(
+        1,
+        "POST",
+        "/pool-bindings",
+        Some(json!({
+            "id":"svid-one","pool":"workers","membership":{"kind":"spiffe","id":one}
+        })),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"a","path":"/task/a/","title":"A"})),
+        201,
+    );
+    let second = tixology_identity::spiffe_principal(two, project_id(&p)).unwrap();
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"direct","parent_id":"root-task","recipient":second,
+            "branch":"/task/a/","actions":["read","claim","write"],"delegable":false
+        })),
+        201,
+    );
+    let auth1 = format!("Bearer {}", svid_token(one, false, 120));
+    let auth2 = format!("Bearer {}", svid_token(two, true, 120));
+    for (auth, expected) in [(&auth1, 200), (&auth2, 200)] {
+        expect_selected(
+            &p,
+            "GET",
+            "/nodes/a",
+            Value::Null,
+            auth,
+            None,
+            Some(SVID_PROFILE),
+            expected,
+        );
+        expect_selected(
+            &p,
+            "POST",
+            "/tasks/a/claim",
+            json!({"lease_seconds":30}),
+            auth,
+            None,
+            Some(SVID_PROFILE),
+            401,
+        );
+    }
+    for (id, expected) in [
+        ("spiffe://tixology.test/agents/one-too", 404),
+        ("spiffe://outside.test/agents/one", 401),
+    ] {
+        let auth = format!("Bearer {}", svid_token(id, false, 120));
+        expect_selected(
+            &p,
+            "GET",
+            "/nodes/a",
+            Value::Null,
+            &auth,
+            None,
+            Some(SVID_PROFILE),
+            expected,
+        );
+    }
+    expect_selected(&p, "GET", "/nodes/a", Value::Null, &auth1, None, None, 401);
+    let mut watch = socket::Watch::with_profile(&p, "/watch?task=a", &auth1, Some(SVID_PROFILE));
+    let first = tixology_identity::spiffe_principal(one, project_id(&p)).unwrap();
+    p.check(
+        1,
+        "POST",
+        &format!("/principals/{first}/disable"),
+        None,
+        200,
+    );
+    watch.expect_access_ended();
+    let rotated = format!("Bearer {}", svid_token(one, true, 120));
+    expect_selected(
+        &p,
+        "GET",
+        "/nodes/a",
+        Value::Null,
+        &rotated,
+        None,
+        Some(SVID_PROFILE),
+        403,
+    );
+    expect_selected(
+        &p,
+        "GET",
+        "/nodes/a",
+        Value::Null,
+        &auth2,
+        None,
+        Some(SVID_PROFILE),
+        200,
+    );
+}

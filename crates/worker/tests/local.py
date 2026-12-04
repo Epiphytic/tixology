@@ -54,7 +54,7 @@ def check(port, method, path, status, node=None, response_node=None, signer=None
 
 
 @contextmanager
-def running(config, state, enabled, jwt_config=None, cold_root=None):
+def running(config, state, enabled, jwt_config=None, cold_root=None, federated_config=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -73,6 +73,8 @@ def running(config, state, enabled, jwt_config=None, cold_root=None):
             ]
         if jwt_config is not None:
             command += ["--var", f"TIXOLOGY_JWT_CONFIG:{jwt_config}"]
+        if federated_config is not None:
+            command += ["--var", f"TIXOLOGY_FEDERATED_AUTH_CONFIG:{federated_config}"]
         if cold_root is not None:
             command += ["--var", f"TIXOLOGY_COLD_ROOT:{cold_root}"]
         runtime = subprocess.Popen(
