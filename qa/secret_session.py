@@ -78,27 +78,38 @@ def exercise(host):
                            f"sys.exit(hashlib.sha256(v).hexdigest()!={hashlib.sha256(value.encode()).hexdigest()!r})\n")
         script = root / "worker.py"
         script.write_text(
-            "import subprocess,sys,time\n"
+            "import statistics,subprocess,sys,time\n"
             "cli,checker=sys.argv[1:]\n"
             "for _ in range(4):\n"
             "    if subprocess.run([cli,'secrets','fetch','test-token']).returncode==0: break\n"
             "    time.sleep(.3)\n"
             "else: sys.exit(1)\n"
-            "subprocess.run([cli,'secrets','exec','test-token','--',sys.executable,checker],check=True)\n"
+            "samples=[]\n"
+            "for _ in range(20):\n"
+            "    start=time.monotonic()\n"
+            "    subprocess.run([cli,'secrets','exec','test-token','--',sys.executable,checker],check=True)\n"
+            "    samples.append((time.monotonic()-start)*1000)\n"
+            "print(f'cache_ms={statistics.median(samples):.2f}',flush=True)\n"
             "subprocess.run([cli,'--profile','operator','claim','ticket','--force'],check=True,stdout=subprocess.DEVNULL)\n"
             "denied=subprocess.run([cli,'secrets','exec','test-token','--',sys.executable,checker])\n"
             "if denied.returncode==0: sys.exit('former claimant received a credential')\n"
             "subprocess.run([cli,'secrets','evict'],check=True)\n")
         started = time.monotonic()
-        transcript = invoke("worker", "secrets", "session", "ticket", claim["generation"],
-                            "--", sys.executable, str(script), str(cli), str(checker))
-        assert value not in transcript
+        session = subprocess.run(
+            [cli, "--profile", "worker", "secrets", "session", "ticket", claim["generation"],
+             "--", sys.executable, script, cli, checker], env=env, capture_output=True,
+            text=True, timeout=90)
+        assert value not in session.stdout and value not in session.stderr, "credential in worker output"
+        session.check_returncode()
+        latency = next(float(line.removeprefix("cache_ms=")) for line in session.stdout.splitlines()
+                       if line.startswith("cache_ms="))
         exported = invoke("operator", "export", "turtle", "-", body={"mode":"forest"})
         assert value not in exported
         for path in root.rglob("*"):
             if path.is_file() and path != provider:
                 assert value.encode() not in path.read_bytes(), path
-        print(f"{host.__name__}: verified canary delivery and eviction in {time.monotonic()-started:.2f}s", flush=True)
+        print(f"{host.__name__}: verified canary delivery and eviction in {time.monotonic()-started:.2f}s; "
+              f"20 cached consumer runs, median {latency:.2f} ms", flush=True)
 
 
 if __name__ == "__main__":

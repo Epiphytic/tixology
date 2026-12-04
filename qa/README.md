@@ -180,3 +180,5 @@ cargo test --locked --manifest-path qa/Cargo.toml --test secrets -- --ignored --
 ```
 
 With 2,048 visible specs, the first context page took 56 ms on native SQLite and 67 ms on local workerd. Reading all 103 pages took 2.17 s and 1.28 s respectively. With 32 visible secret references and 512 unrelated references, median catalog reads at depths 1, 16 and 64 took 10.21, 10.13 and 10.40 ms on native and 11.16, 11.02 and 11.48 ms on workerd (30 signed HTTP samples per depth, including curl startup). Opening 128 relay connections across 16 identities and checking the limits took 0.63 s and 0.77 s respectively.
+
+The macOS Keychain canary also times 20 cached consumer invocations. One local run measured 42.79 ms median on native and 72.22 ms on workerd, including CLI startup, the authority check, Keychain decryption, and the child Python digest check.
