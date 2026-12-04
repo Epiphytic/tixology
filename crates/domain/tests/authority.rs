@@ -2343,3 +2343,6 @@ fn updating_source_revision_metadata_locally_does_not_advance_the_import_clock()
 
 #[path = "authority/deployment.rs"]
 mod deployment;
+
+#[path = "authority/proposals.rs"]
+mod proposals;

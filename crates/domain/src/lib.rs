@@ -169,9 +169,9 @@ pub fn dispatch_project(
         .split('/')
         .collect();
     let created = match (req.method.as_str(), parts.as_slice()) {
-        ("GET", ["proposals"]) => {
+        ("GET", ["proposals"] | ["history", "proposals", "outcomes"]) => {
             return operation
-                .list_proposals()
+                .list_proposals(parts[0] == "history")
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["proposals", id]) => {

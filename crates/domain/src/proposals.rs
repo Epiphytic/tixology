@@ -194,62 +194,106 @@ impl Operation<'_> {
         proposal.response()
     }
 
-    pub(super) fn list_proposals(&self) -> Result<Value, Failure> {
-        let mut cursor = if let Some((_, query)) = self.req.route.split_once('?') {
+    pub(super) fn list_proposals(&self, history: bool) -> Result<Value, Failure> {
+        let grants = scoped_actions(self.db, self.req.now, &self.req.principal)?;
+        let cursor = if let Some((_, query)) = self.req.route.split_once('?') {
             let id = query
                 .strip_prefix("after=")
                 .ok_or_else(|| Failure::bad_request("invalid proposal cursor"))?;
             let proposal = self.load_proposal(id)?;
-            if !self.visible_proposal(&proposal)? {
+            let scopes = proposal.scopes()?;
+            let author = proposal.proposer == self.req.principal;
+            let visible = if history {
+                proposal.outcome != "pending" && admissible(&scopes, &grants, author)
+            } else {
+                !author && scopes.check(&grants, APPROVE | WRITE)
+            };
+            if !visible {
                 return Err(proposal_not_found());
             }
-            Some((proposal.proposed_at, proposal.id))
+            (proposal.proposed_at, proposal.id)
         } else {
-            None
+            (MAX_VERSION, String::new())
         };
-        let grants = scoped_actions(self.db, self.req.now, &self.req.principal)?;
-        let mut visible: Vec<Value> = Vec::new();
+
+        let allowed_actions = if history {
+            SUGGEST | APPROVE | WRITE
+        } else {
+            APPROVE | WRITE
+        };
         if !grants
             .iter()
-            .any(|(_, actions)| actions & (SUGGEST | APPROVE | WRITE) != 0)
+            .any(|(_, actions)| actions & allowed_actions != 0)
         {
-            return Ok(json!({"proposals":visible,"next":null}));
+            return Ok(json!({"proposals":[],"next":null}));
         }
+        let condition = if history {
+            "p.outcome != 'pending'"
+        } else {
+            "p.outcome = 'pending' AND p.proposer != ?3"
+        };
+        let rows = self.query(
+            &format!(
+                "WITH grants AS MATERIALIZED (
+                    SELECT value ->> '$[0]' AS branch, value ->> '$[1]' AS actions
+                    FROM json_each(?4)
+                 )
+                 SELECT p.id FROM proposals p
+                 WHERE (p.proposed_at, p.id) < (?1, ?2) AND {condition}
+                   AND NOT EXISTS (
+                       SELECT 1 FROM (
+                           SELECT value FROM json_each(p.scopes, '$.change')
+                           UNION ALL
+                           SELECT value FROM json_each(p.scopes, '$.read')
+                       ) required
+                       WHERE NOT EXISTS (
+                           SELECT 1 FROM grants g WHERE (g.actions & ?9) != 0
+                           AND substr(required.value, 1, length(g.branch)) = g.branch
+                       )
+                   )
+                   AND (
+                       NOT EXISTS (
+                           SELECT 1 FROM json_each(p.scopes, '$.change') required
+                           WHERE NOT EXISTS (
+                               SELECT 1 FROM grants g WHERE (g.actions & ?6) != 0
+                               AND substr(required.value, 1, length(g.branch)) = g.branch
+                           )
+                       )
+                       OR (?5 AND p.proposer = ?3 AND NOT EXISTS (
+                           SELECT 1 FROM json_each(p.scopes, '$.change') required
+                           WHERE NOT EXISTS (
+                               SELECT 1 FROM grants g WHERE (g.actions & ?7) != 0
+                               AND substr(required.value, 1, length(g.branch)) = g.branch
+                           )
+                       ))
+                   )
+                 ORDER BY p.proposed_at DESC, p.id DESC LIMIT ?8"
+            ),
+            &[
+                json!(cursor.0),
+                json!(cursor.1),
+                json!(self.req.principal),
+                json!(json!(grants).to_string()),
+                json!(history),
+                json!(APPROVE | WRITE),
+                json!(SUGGEST),
+                json!(PAGE_SIZE + 1),
+                json!(READ),
+            ],
+        )?;
+        let mut visible: Vec<Value> = Vec::new();
         let mut bytes = 0;
-        loop {
-            let rows = self.query(
-                "SELECT id, proposed_at, proposer, scopes FROM proposals
-                 WHERE ?1 IS NULL OR (proposed_at, id) < (?1, ?2)
-                 ORDER BY proposed_at DESC, id DESC LIMIT 32",
-                &[
-                    json!(cursor.as_ref().map(|cursor| cursor.0)),
-                    json!(cursor.as_ref().map(|cursor| &cursor.1)),
-                ],
-            )?;
-            let exhausted = rows.len() < 32;
-            for row in rows {
-                let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-                let proposed_at = row["proposed_at"].as_i64().ok_or_else(Failure::internal)?;
-                let scopes: Scopes = decode(row["scopes"].as_str().ok_or_else(Failure::internal)?)?;
-                if admissible(&scopes, &grants, row["proposer"] == self.req.principal) {
-                    let proposal = self.load_proposal(id)?;
-                    let size = proposal.change.len() + proposal.before_change.len();
-                    if visible.len() == PAGE_SIZE
-                        || (!visible.is_empty() && bytes + size > PAGE_BYTES)
-                    {
-                        return Ok(
-                            json!({"proposals":visible,"next":visible.last().unwrap()["id"]}),
-                        );
-                    }
-                    bytes += size;
-                    visible.push(proposal.response()?);
-                }
-                cursor = Some((proposed_at, id.to_owned()));
+        for row in rows {
+            let id = row["id"].as_str().ok_or_else(Failure::internal)?;
+            let proposal = self.load_proposal(id)?;
+            let size = proposal.change.len() + proposal.before_change.len();
+            if visible.len() == PAGE_SIZE || (!visible.is_empty() && bytes + size > PAGE_BYTES) {
+                return Ok(json!({"proposals":visible,"next":visible.last().unwrap()["id"]}));
             }
-            if exhausted {
-                return Ok(json!({"proposals":visible,"next":null}));
-            }
+            bytes += size;
+            visible.push(proposal.response()?);
         }
+        Ok(json!({"proposals":visible,"next":null}))
     }
 
     pub(super) fn propose(&self) -> Result<Value, Failure> {
@@ -342,6 +386,7 @@ impl Operation<'_> {
                 }
                 let mut scopes = Scopes::default();
                 let mut before = Vec::new();
+                let mut before_bytes = 0;
                 let mut bindings = BTreeSet::new();
                 for edit in edits {
                     validate_binding(&edit.destination, &edit.source)?;
@@ -360,6 +405,10 @@ impl Operation<'_> {
                     }
                     check_base(edit.expected_version, self.rdf_version(edit)?)?;
                     let prepared = self.prepare_rdf_edit(edit)?;
+                    before_bytes += prepared.before.len();
+                    if before_bytes > MAX_BEFORE_BYTES {
+                        return Err(Failure::new(413, "proposal exceeds review limits"));
+                    }
                     before.push(json!({"destination":edit.destination,"source":edit.source,"content":prepared.before}));
                     scopes.change.extend(prepared.review_paths);
                     scopes.read.extend(prepared.read_paths);
@@ -533,7 +582,7 @@ pub(super) fn can_receive_proposal(
 ) -> Result<bool, Failure> {
     let Some(row) = db
         .query(
-            "SELECT proposer, scopes FROM proposals WHERE id = ?1",
+            "SELECT proposer, scopes FROM proposals WHERE id = ?1 AND outcome = 'pending' ",
             &[json!(id)],
         )
         .map_err(|_| Failure::internal())?

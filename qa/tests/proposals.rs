@@ -62,6 +62,12 @@ fn scoped_follow_up_requires_review_and_approval_is_idempotent() {
         1
     );
 
+    let authored = project.check(2, "GET", "/proposals", None, 200);
+    assert_eq!(authored["proposals"], json!([]));
+    assert_eq!(
+        project.check(2, "GET", &path, None, 200)["outcome"],
+        "pending"
+    );
     let approve = format!("{path}/approve");
     project.check(2, "POST", &approve, None, 403);
     project.check(
@@ -80,6 +86,16 @@ fn scoped_follow_up_requires_review_and_approval_is_idempotent() {
         json!([{"id":"child","version":1}])
     );
     assert_eq!(result, project.check(3, "POST", &approve, None, 200));
+    assert_eq!(
+        project.check(3, "GET", "/proposals", None, 200)["proposals"],
+        json!([])
+    );
+    let history = project.check(3, "GET", "/history/proposals/outcomes", None, 200);
+    assert_eq!(history["proposals"], json!([result]));
+    assert_eq!(
+        project.check(4, "GET", "/history/proposals/outcomes", None, 200)["proposals"],
+        json!([])
+    );
     let child = project.check(1, "GET", "/nodes/child", None, 200);
     assert_eq!(child["path"], "/task/parent/child/");
     assert!(child["assignee"].is_null());
@@ -291,5 +307,82 @@ fn approval_watch_refreshes_only_for_authorized_approvers() {
     assert_eq!(
         project.check(1, "GET", &path, None, 200)["outcome"],
         "approved"
+    );
+}
+
+#[test]
+#[ignore = "run explicitly to measure a paginated approval queue"]
+fn proposal_queue_profile() {
+    use std::time::Instant;
+
+    let project = project();
+    grant(&project, "reviewing", 3, "approve");
+    project.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"other","path":"/task/other/","title":"Other scope"})),
+        201,
+    );
+    let grants = Instant::now();
+    for n in 0..96 {
+        for action in ["read", "approve"] {
+            project.check(
+                1,
+                "POST",
+                "/grants",
+                Some(json!({
+                    "id":format!("profile-{action}-{n:03}"),"parent_id":"root-task",
+                    "recipient":pubkey(3),"branch":format!("/task/a-{action}-{n:03}/"),
+                    "actions":[action]
+                })),
+                201,
+            );
+        }
+    }
+    let grants = grants.elapsed();
+    let subscriptions = Instant::now();
+    for _ in 0..20 {
+        drop(socket::Watch::connect(
+            &project,
+            3,
+            "/watch?queue=approvals",
+        ));
+    }
+    let subscriptions = subscriptions.elapsed();
+    let populate = Instant::now();
+    for n in 0..200 {
+        let target = if n % 2 == 0 { "parent" } else { "other" };
+        proposal(
+            &project,
+            1,
+            json!({
+                "kind":"ticket_edit","target_id":target,"expected_version":1,"title":format!("Edit {n}")
+            }),
+        );
+    }
+    let populate = populate.elapsed();
+    let read = Instant::now();
+    let mut path = "/proposals".to_owned();
+    let mut seen = std::collections::HashSet::new();
+    let mut pages = 0;
+    loop {
+        let result = project.check(3, "GET", &path, None, 200);
+        let proposals = result["proposals"].as_array().unwrap();
+        assert_eq!(proposals.len(), 20);
+        for proposal in proposals {
+            assert_eq!(proposal["change"]["target_id"], "parent");
+            assert!(seen.insert(proposal["id"].as_str().unwrap().to_owned()));
+        }
+        pages += 1;
+        let Some(next) = result["next"].as_str() else {
+            break;
+        };
+        path = format!("/proposals?after={next}");
+    }
+    assert_eq!(seen.len(), 100);
+    println!(
+        "proposal queue: seeded 192 disjoint grants in {grants:?}, opened 20 sockets in {subscriptions:?}, seeded 200 proposals in {populate:?}, read 100 visible proposals in {pages} pages in {:?}",
+        read.elapsed(),
     );
 }

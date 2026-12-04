@@ -62,7 +62,15 @@ CREATE TABLE proposals (
     CHECK ((outcome = 'pending') = (reviewer IS NULL)),
     CHECK ((outcome = 'pending') = (reviewed_at IS NULL))
 );
-CREATE INDEX proposals_recent ON proposals(proposed_at DESC, id);
+CREATE INDEX proposals_recent ON proposals(proposed_at DESC, id DESC);
+CREATE INDEX proposals_pending ON proposals(proposed_at DESC, id DESC)
+    WHERE outcome = 'pending';
+
+CREATE TRIGGER proposal_outcome_immutable BEFORE UPDATE ON proposals
+WHEN old.outcome != 'pending'
+BEGIN
+    SELECT RAISE(ABORT, 'proposal outcome is immutable');
+END;
 
 CREATE TABLE proposal_watch_dirty (
     proposal_id TEXT NOT NULL PRIMARY KEY REFERENCES proposals(id)

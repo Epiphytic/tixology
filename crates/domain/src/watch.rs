@@ -175,6 +175,7 @@ pub fn authorize_watch_event(
     now: i64,
 ) -> Result<bool, Failure> {
     if matches!(filter.scope, Scope::Approvals) {
+        authorize_watch(db, principal, filter, now)?;
         return authorize_approval_event(db, principal, event, now);
     }
     if matches!(filter.scope, Scope::TaskQueue) {

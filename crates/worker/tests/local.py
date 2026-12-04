@@ -439,13 +439,32 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TABLE proposal_watch_dirty;
+            DROP TABLE proposals;
+            DROP TRIGGER IF EXISTS task_queue_assigned;
+            DROP TRIGGER IF EXISTS task_queue_assigned_insert;
+            DROP TRIGGER IF EXISTS task_queue_dependency_completed;
+            DROP TRIGGER IF EXISTS task_queue_dependency_completed_insert;
+            DROP TRIGGER IF EXISTS task_queue_dependency_removed;
+            DROP TRIGGER IF EXISTS task_queue_grant_revoked;
+            DROP TRIGGER IF EXISTS task_queue_grant_removed;
+            DROP TRIGGER IF EXISTS task_queue_key_revoked;
+            DROP TRIGGER IF EXISTS agent_context_node_insert;
+            DROP TRIGGER IF EXISTS agent_context_node_update;
+            DROP TRIGGER IF EXISTS agent_context_node_delete;
+            DROP TRIGGER IF EXISTS agent_context_edge_insert;
+            DROP TRIGGER IF EXISTS agent_context_edge_update;
+            DROP TRIGGER IF EXISTS agent_context_edge_delete;
+            DROP TABLE IF EXISTS task_queue_dirty;
+            DROP TABLE IF EXISTS task_queue_authority_dirty;
+            DROP TABLE IF EXISTS provisioned_grants;
+            DROP TABLE IF EXISTS agent_context_revision;
+            DROP TABLE IF EXISTS task_turn_updates;
             DROP TABLE import_tasks;
             DROP TABLE deployment_sync_keys;
             DROP TABLE deployment_sync;
             DROP TABLE deployment_projection;
-            ALTER TABLE grants DROP COLUMN deployment_depth;
             DROP TABLE import_graphs;
-            ALTER TABLE edges DROP COLUMN native;
             DROP TRIGGER task_watch_create;
             DROP TRIGGER task_watch_claim;
             DROP TRIGGER task_watch_reclaim;
@@ -459,6 +478,8 @@ def check_upgrade(config, state, database, signer):
             DROP TRIGGER node_fts_delete;
             DROP VIEW node_search_source;
             DROP TABLE node_fts;
+            ALTER TABLE grants DROP COLUMN deployment_depth;
+            ALTER TABLE edges DROP COLUMN native;
             CREATE VIRTUAL TABLE node_fts USING fts5(title, tokenize='unicode61');
             DROP INDEX history_timeline;
             DROP TABLE history_entries;

@@ -99,13 +99,31 @@ pub(super) fn scoped_actions(
 
 pub(super) fn has_review_overlap(db: &dyn Db, now: i64, principal: &str) -> Result<bool, Failure> {
     let branches = scoped_actions(db, now, principal)?;
-    Ok(branches.iter().any(|(read, actions)| {
-        actions & READ != 0
-            && branches.iter().any(|(review, actions)| {
-                actions & (APPROVE | WRITE) != 0
-                    && (read.starts_with(review) || review.starts_with(read))
-            })
-    }))
+    let mut readable = Vec::new();
+    let mut reviewable = Vec::new();
+    for (branch, actions) in &branches {
+        if actions & READ != 0 {
+            readable.push(branch);
+        }
+        if actions & (APPROVE | WRITE) != 0 {
+            reviewable.push(branch);
+        }
+    }
+    readable.sort_unstable();
+    reviewable.sort_unstable();
+    let mut readable = readable.into_iter().peekable();
+    let mut reviewable = reviewable.into_iter().peekable();
+    while let (Some(&read), Some(&review)) = (readable.peek(), reviewable.peek()) {
+        if read.starts_with(review) || review.starts_with(read) {
+            return Ok(true);
+        }
+        if read < review {
+            readable.next();
+        } else {
+            reviewable.next();
+        }
+    }
+    Ok(false)
 }
 
 #[derive(Deserialize, Serialize)]
