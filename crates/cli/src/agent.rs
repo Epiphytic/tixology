@@ -138,6 +138,66 @@ impl Client<'_> {
         }
     }
 
+    fn update_lease(
+        &self,
+        id: &str,
+        token_file: Option<&Path>,
+        seconds: Option<u64>,
+    ) -> Output<()> {
+        use sha2::{Digest, Sha256};
+        validate_id(id).map_err(input_error)?;
+        let binding = env::var_os("TIXOLOGY_TURN_BINDING");
+        let from_binding = token_file.is_none()
+            && env::var_os("TIXOLOGY_LEASE_TOKEN").is_none()
+            && binding.is_some();
+        let token = if from_binding {
+            let data: Value = serde_json::from_slice(
+                &read_input(Path::new(&binding.unwrap())).map_err(input_error)?,
+            )
+            .map_err(input_error)?;
+            if field(&data, "project")? != self.project || field(&data, "ticket")? != id {
+                return Err(input_error("turn binding does not match ticket"));
+            }
+            keystore::load_lease(self.origin, self.project, field(&data, "claim")?)?
+                .ok_or_else(|| input_error("bound lease has expired"))?
+        } else {
+            read_token(token_file).map_err(input_error)?
+        };
+        let token = token.trim();
+        let reference = hex::encode(Sha256::digest(token.as_bytes()));
+        let action = if seconds.is_some() {
+            "heartbeat"
+        } else {
+            "complete"
+        };
+        let req = Request::lease(format!("/tasks/{id}/{action}"), Some(token), seconds)
+            .map_err(input_error)?;
+        if !from_binding && !lifecycle::tracked(self.origin, self.project, &reference)? {
+            let url = req.url(self.origin, self.project).map_err(input_error)?;
+            return send(req, url, self.credentials);
+        }
+        let mut result = self.query(req)?;
+        if seconds.is_some() {
+            let expires = result["expires_at"]
+                .as_i64()
+                .ok_or_else(|| failure("missing renewed lease deadline"))?;
+            lifecycle::lease(
+                self.origin,
+                self.project,
+                &reference,
+                token,
+                &self.credentials.public_key().map_err(input_error)?,
+                expires,
+            )?;
+            if from_binding {
+                result.as_object_mut().unwrap().remove("token");
+            }
+        } else {
+            lifecycle::retire_lease(self.origin, self.project, &reference)?;
+        }
+        print_json(&result)
+    }
+
     fn decision(&self, id: &str, decision: &str) -> Output<Value> {
         validate_id(id).map_err(input_error)?;
         self.query(Request::new(
@@ -225,6 +285,12 @@ pub(crate) fn dispatch(
         credentials,
     };
     match command {
+        Command::Heartbeat {
+            id,
+            token_file,
+            lease_seconds,
+        } => c.update_lease(&id, token_file.as_deref(), Some(lease_seconds))?,
+        Command::Complete { id, token_file } => c.update_lease(&id, token_file.as_deref(), None)?,
         Command::Approvals { command, wait } => c.approvals(command, wait)?,
         Command::Approve { id } => print_json(&c.decision(&id, "approve")?)?,
         Command::Reject { id } => print_json(&c.decision(&id, "reject")?)?,

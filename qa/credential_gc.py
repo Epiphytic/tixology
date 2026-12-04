@@ -44,10 +44,9 @@ def verify(tix, server, root):
         binding = root / "binding.json"
         call("claim-next", "--lease-seconds", "60", "--turn-binding", binding, profile=worker)
         entry = next(iter(inventory()["leases"]))
-        lookup = ["/usr/bin/security", "find-generic-password", "-s", "org.tixology.cli.nostr.v1",
-                  "-a", entry, env["TIXOLOGY_KEYCHAIN"]]
-
         def token_exists():
+            lookup = ["/usr/bin/security", "find-generic-password", "-s", "org.tixology.cli.nostr.v1",
+                  "-a", entry, env["TIXOLOGY_KEYCHAIN"]]
             return subprocess.run(lookup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
         assert token_exists()
@@ -59,9 +58,17 @@ def verify(tix, server, root):
         call("claim-next", "--lease-seconds", "2", "--turn-binding", binding, profile=worker)
         entry = next(iter(inventory()["leases"]))
         assert token_exists()
+        hook_env={**env,"TIXOLOGY_PROFILE":worker,"TIXOLOGY_TURN_BINDING":str(binding)}
+        renewed=subprocess.run([tix,"heartbeat","second","--lease-seconds","5"],env=hook_env,capture_output=True,text=True)
+        assert renewed.returncode==0, renewed.stderr
+        deadline=json.loads(renewed.stdout)["expires_at"]
+        assert inventory()["leases"][entry]["expires"]==deadline
+        time.sleep(2.1)
+        call("credentials","gc")
+        assert token_exists()
         process.terminate()
         process.wait(timeout=5)
-        time.sleep(2.1)
+        time.sleep(max(0,deadline-time.time())+0.1)
         # Simulate a later normal invocation by expiring the scan-rate limiter.
         registry = next((root / "state/tixology/credentials").glob("*.json"))
         data = inventory()

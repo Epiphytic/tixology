@@ -146,5 +146,8 @@ pub(super) fn delete(name: &str) -> Result<(), &'static str> {
     if let Some(item) = find(&service, name)? {
         item.delete().map_err(native_error)?;
     }
+    if find(&service, name)?.is_some() {
+        return Err("Secret Service item was not deleted");
+    }
     Ok(())
 }

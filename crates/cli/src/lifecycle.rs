@@ -139,7 +139,7 @@ fn persist(path: &Path, bytes: &[u8]) -> Result<()> {
 // ps exists on the two supported platforms. Include process start time so
 // recycling a PID cannot keep an abandoned identity alive.
 fn process_start(pid: u32) -> Result<Option<String>> {
-    if pid == 0 {
+    if pid <= 1 {
         return Err(input_error("expected a running worker PID"));
     }
     let bin = if Path::new("/bin/ps").exists() {
@@ -149,7 +149,8 @@ fn process_start(pid: u32) -> Result<Option<String>> {
     };
     let output = std::process::Command::new(bin)
         .env("LC_ALL", "C")
-        .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .env("TZ", "UTC")
+        .args(["-p", &pid.to_string(), "-o", "uid=,lstart="])
         .output()
         .map_err(failure)?;
     if !output.status.success() {
@@ -217,6 +218,11 @@ pub(crate) fn lease(
     Ok(())
 }
 
+pub(crate) fn tracked(origin: &str, project: &str, claim: &str) -> Result<bool> {
+    let entry = keystore::lease_entry(origin, project, claim)?;
+    Ok(inventory(false, |inv, _| Ok(inv.leases.contains_key(&entry)))?.unwrap_or(false))
+}
+
 pub(crate) fn retire_lease(origin: &str, project: &str, claim: &str) -> Result<()> {
     let entry = keystore::lease_entry(origin, project, claim)?;
     inventory(false, |inv, _| {
@@ -234,6 +240,16 @@ pub(crate) fn attach(profile: Option<&str>, pid: u32) -> Result<()> {
         if let Some(worker) = profile.and_then(|p| inv.workers.get_mut(p)) {
             let stamp =
                 process_start(pid)?.ok_or_else(|| input_error("worker PID is not running"))?;
+            let uid = std::process::Command::new("/usr/bin/id")
+                .arg("-u")
+                .output()
+                .map_err(failure)?;
+            if !uid.status.success()
+                || stamp.split_whitespace().next()
+                    != Some(std::str::from_utf8(&uid.stdout).map_err(failure)?.trim())
+            {
+                return Err(input_error("worker PID must belong to the current user"));
+            }
             worker.processes.insert(pid, stamp);
         }
         Ok(())

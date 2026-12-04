@@ -801,7 +801,9 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
         lifecycle::attach(options.profile.as_deref(), pid)?;
         return Ok(());
     }
-    lifecycle::collect(false)?;
+    if let Err((_, cause)) = lifecycle::collect(false) {
+        eprintln!("Credential cleanup pending: {cause}. Retry with tix credentials gc.");
+    }
     if let Command::Init(args) = &options.command {
         return init::run(args, &options);
     }
