@@ -43,13 +43,16 @@ cargo install worker-build --version 0.9.0 --locked
 cargo install --path crates/cli --locked
 ```
 
-Have your site's HTTPS URL, Cloudflare account and DNS zone IDs, and an API token scoped to that account and zone. The token needs Account > Workers Scripts > Edit and Zone > Workers Routes > Edit. Cloudflare manages DNS and TLS for a Custom Domain. An existing CNAME prevents Cloudflare from attaching the domain. [Cloudflare Workers token permissions](https://developers.cloudflare.com/workers/authorization/workers/) · [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+From the checkout, create the private `.env` from `.env.example` if needed. Set the Cloudflare account ID, site zone IDs, hostnames, Worker names and a dedicated `R2_STATE_BUCKET`. Use the credential onboarding commands to issue the local Terraform credential and the bucket-scoped state credentials. The issuer credential is entered separately. [Credential onboarding](../deploy/cloudflare/credentials.md)
 
 ```sh
-tixology setup
-tixology setup prod
-tixology setup staging --url https://staging.example.com
+python3 deploy/cloudflare/credentials.py terraform
+python3 deploy/cloudflare/credentials.py r2
+tix init deploy dev
+tix init deploy prod
 ```
+
+Existing installations using a local state file must migrate each site's state before running setup. Terraform stores dev and prod under separate keys in the private R2 bucket. Cloudflare manages DNS and TLS for each Worker's custom domain. [State configuration and migration](../deploy/cloudflare/state.md) · [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 
 Setup prompts for missing values and reads the token with terminal echo disabled. It also accepts an exported `CLOUDFLARE_API_TOKEN` and optional `--account-id`, `--zone-id`, and `--worker-name` flags. The account and token settings are shared across the checkout's sites. Setup writes them to an ignored, private `.env` file and preserves existing nonempty settings. Each site needs a distinct hostname and Worker name. To use JWTs, add the site's `JWT_CONFIG` with its public verification settings as a single-line JSON object. [JWT configuration](jwt.md)
 
@@ -67,13 +70,19 @@ tixology --site dev authority grant grant.json
 tixology --site dev authority revoke OLD_EPOCH_PUBLIC_KEY --cold
 ```
 
-For direct Terraform maintenance, the wrapper also accepts `./deploy/cloudflare/deploy.sh SITE plan` and `./deploy/cloudflare/deploy.sh SITE apply`. It reads literal assignments and comments from `.env`. Set `STATE_DIR` to an absolute directory outside the repository or use the default `$HOME/.local/state/tixology/cloudflare`. Keep the same state directory across clones or worktrees and maintain a secure backup. Terraform protects each Worker against deletion or replacement, including changes to its account or name.
+For direct Terraform maintenance, the wrapper also accepts `./deploy/cloudflare/deploy.sh SITE plan` and `./deploy/cloudflare/deploy.sh SITE apply`. It reads literal assignments and comments from `.env`. Set `STATE_DIR` to an absolute directory outside the repository or use the default `$HOME/.local/state/tixology/cloudflare`. This directory holds local Terraform working data. Keep all checkouts pointed at the same R2 account, bucket and site key. Terraform protects each Worker against deletion or replacement, including changes to its account or name.
 
 If a site already has Terraform state from an operator-key deployment, setup requires an explicit first deployment with the new cold-root configuration. Review that plan, apply it with `./deploy/cloudflare/deploy.sh SITE deploy`, and rerun setup to authorize the initial epoch.
 
 ### Automatic dev releases and manual production
 
-Bootstrap each Worker, custom domain, SQLite namespace and epoch locally with `tix init deploy dev` or `tix init deploy prod`. Once dev exists, configure the repository's GitHub **dev** environment to allow deployments only from the `main` branch. Set these environment variables and the environment secret.
+Bootstrap each Worker, custom domain, SQLite namespace and epoch locally with `tix init deploy dev` or `tix init deploy prod`. Once dev exists, configure the repository's GitHub **dev** environment to allow deployments only from the `main` branch. From the same checkout, run the following command to issue the dev credential and configure the environment. Replace `OWNER/REPO` with the checkout's GitHub repository.
+
+```sh
+python3 deploy/cloudflare/credentials.py github-dev --repo OWNER/REPO
+```
+
+The release job uses these environment settings.
 
 | GitHub setting | Value |
 | --- | --- |
