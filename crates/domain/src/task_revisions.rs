@@ -64,10 +64,12 @@ impl Operation<'_> {
     fn claim_lineage(&self, grant_id: &str) -> Result<Value, Failure> {
         Ok(json!(self.query(
             "WITH RECURSIVE lineage(id, parent_id, issuer, recipient, depth) AS (
-                 SELECT id, parent_id, issuer, recipient, 1 FROM grants WHERE id = ?1
+                 SELECT g.id, coalesce(g.parent_id,p.parent_id), g.issuer, g.recipient, 1
+                 FROM grants g LEFT JOIN projected_grant_parents p ON p.grant_id=g.id WHERE g.id = ?1
                  UNION ALL
-                 SELECT g.id, g.parent_id, g.issuer, g.recipient, l.depth + 1
-                 FROM lineage l JOIN grants g ON g.id = l.parent_id WHERE l.depth < 32
+                 SELECT g.id, coalesce(g.parent_id,p.parent_id), g.issuer, g.recipient, l.depth + 1
+                 FROM lineage l JOIN grants g ON g.id=l.parent_id
+                 LEFT JOIN projected_grant_parents p ON p.grant_id=g.id WHERE l.depth < 32
              )
              SELECT id, parent_id, issuer, recipient FROM lineage ORDER BY depth",
             &[json!(grant_id)],

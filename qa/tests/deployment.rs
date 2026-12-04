@@ -309,3 +309,29 @@ fn deployment_secret_checkout_reaches_two_projects() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires isolated deployment authority"]
+fn deployment_grandparent_revises_claim_across_projected_grants() {
+    epoch(11, 51, "revision-epoch");
+    grant(51, "revision-epoch", 52, "revision-parent");
+    grant(52, "revision-parent", 53, "revision-worker");
+    let p = project("revision-project");
+    p.check(51, "POST", "/bootstrap", None, 201);
+    p.check(51, "POST", "/nodes", Some(node("ticket")), 201);
+    let lease = p.check(
+        53,
+        "POST",
+        "/tasks/ticket/claim",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    let changed = p.check(
+        51,
+        "PATCH",
+        "/nodes/ticket",
+        Some(json!({"title":"updated by grandparent","revision":lease["revision"]})),
+        200,
+    );
+    assert_eq!(changed["pending_revision"]["revision"], 2);
+}

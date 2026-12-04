@@ -59,3 +59,9 @@ CREATE TABLE task_revision_completions (
 );
 
 ALTER TABLE task_turn_updates ADD COLUMN kind TEXT NOT NULL DEFAULT 'turn_update';
+
+-- Preserve ancestry across deployment grants projected as independent project roots.
+CREATE TABLE projected_grant_parents (
+    grant_id TEXT PRIMARY KEY NOT NULL,
+    parent_id TEXT NOT NULL
+);

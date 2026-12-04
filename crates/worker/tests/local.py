@@ -439,6 +439,16 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TABLE secret_issuance;
+            DROP TABLE secret_checkouts;
+            DROP TABLE secret_designations;
+            DROP TABLE secret_blocks;
+            DROP TABLE task_revision_completions;
+            DROP TABLE task_revision_context;
+            DROP TABLE task_work_state;
+            DROP TABLE task_work_revisions;
+            DROP TABLE task_claim_acquisitions;
+            DROP TABLE projected_grant_parents;
             DROP TABLE proposal_watch_dirty;
             DROP TABLE proposals;
             DROP TRIGGER IF EXISTS task_queue_assigned;
@@ -513,7 +523,7 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (10,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (12,)
 
 
 def assert_task_reaped(databases):

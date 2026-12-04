@@ -83,6 +83,7 @@ impl DeploymentGrant {
             }
             Some(ProjectGrant {
                 id: format!("{PREFIX}{}-{tree}", self.token),
+                parent_id: None,
                 issuer: self.issuer.clone(),
                 recipient: self.recipient.clone(),
                 tree: tree.into(),
@@ -111,6 +112,8 @@ impl DeploymentGrant {
 #[derive(Debug, Deserialize, Serialize)]
 struct ProjectGrant {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent_id: Option<String>,
     issuer: String,
     recipient: String,
     tree: String,
@@ -648,11 +651,16 @@ pub fn deployment_snapshot_page(
     if next.is_none() || (previous.is_none() && after.is_none()) {
         for row in query(
             db,
-            &format!("{LIVE_DEPLOYMENT} SELECT * FROM live"),
+            &format!("{LIVE_DEPLOYMENT} SELECT live.*, parent.token AS parent_token FROM live
+                LEFT JOIN deployment_grants parent ON parent.id=live.parent_id AND parent.generation=live.generation"),
             &[json!(generation), json!(project), json!(now)],
         )? {
+            let parent = row["parent_token"].as_str().map(str::to_owned);
             let grant: DeploymentGrant = decode(row)?;
-            grants.extend(grant.projected());
+            grants.extend(grant.projected().map(|mut projected| {
+                projected.parent_id = parent.as_ref().map(|token| format!("{PREFIX}{token}-{}", projected.tree));
+                projected
+            }));
         }
     }
     let secret_managers = if next.is_none() {
@@ -925,6 +933,7 @@ pub fn apply_deployment_page(
            ))",
         &[json!(now), json!(grant_ids)],
     )?;
+    query(db, "DELETE FROM projected_grant_parents", &[])?;
     for grants in snapshot.grants.chunks(128) {
         let grants = serde_json::to_string(grants).map_err(|_| Failure::internal())?;
         query(
@@ -940,6 +949,13 @@ pub fn apply_deployment_page(
          WHERE grants.actions != excluded.actions AND grants.deployment_depth IS NOT NULL",
         &[json!(grants)],
     )?;
+        query(
+            db,
+            "INSERT INTO projected_grant_parents
+            SELECT value->>'$.id', value->>'$.parent_id' FROM json_each(?1)
+            WHERE value->>'$.parent_id' IS NOT NULL",
+            &[json!(grants)],
+        )?;
     }
     project_secret_managers(db, &snapshot.secret_managers)?;
     query(
