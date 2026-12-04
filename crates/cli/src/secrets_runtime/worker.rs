@@ -93,7 +93,7 @@ impl Worker<'_> {
     fn accept(
         &mut self,
         frame: SecretFrame,
-        authorize: impl FnOnce(&Target<'_>, &SecretBinding) -> Output<i64>,
+        mut authorize: impl FnMut(&Target<'_>, &SecretBinding) -> Output<i64>,
     ) -> Output<()> {
         let binding = frame.binding();
         if !self.valid_for_claim(binding) {
@@ -109,31 +109,17 @@ impl Worker<'_> {
         let reference = binding.reference.clone();
         if let Some(current) = self.cache.get(&reference) {
             let old = current.frame.binding();
-            if old.manager == binding.manager
-                && old.checkout_generation == binding.checkout_generation
-                && old.lease_generation == binding.lease_generation
+            let same_scope = same_issuance_scope(old, binding);
+            if same_scope
                 && current.expires_at >= expiry
+                && authorize(self.target, old).is_ok_and(|deadline| {
+                    deadline.min(current.expires_at) > now().unwrap_or(i64::MAX)
+                })
             {
-                if let SecretFrame::Delivery { event, .. } = &frame {
-                    eprintln!(
-                        "{}",
-                        json!({
-                            "outcome":"discarded", "request_id":binding.request_id, "event_id":event.id(),
-                            "at":now().ok(),
-                        })
-                    );
-                }
+                self.discard(&frame, &current.frame, same_scope);
                 return Ok(());
             }
-            if let SecretFrame::Delivery { event, .. } = &current.frame {
-                eprintln!(
-                    "{}",
-                    json!({
-                        "outcome":"discarded", "request_id":old.request_id, "event_id":event.id(),
-                        "at":now().ok(),
-                    })
-                );
-            }
+            self.discard(&current.frame, &frame, same_scope);
         }
         self.cache.insert(
             reference,
@@ -143,6 +129,27 @@ impl Worker<'_> {
             },
         );
         Ok(())
+    }
+
+    fn discard(&self, loser: &SecretFrame, winner: &SecretFrame, same_scope: bool) {
+        let (binding, winner) = (loser.binding(), winner.binding());
+        if let SecretFrame::Delivery { event, .. } = loser {
+            eprintln!(
+                "{}",
+                json!({
+                    "outcome":"discarded", "request_id":binding.request_id, "event_id":event.id(),
+                    "at":now().ok(),
+                })
+            );
+        }
+        if same_scope && binding.request_id != winner.request_id {
+            let _: Output<Value> = self.target.post(
+                "/secrets/discard",
+                json!({
+                    "binding":binding, "winner":winner,
+                }),
+            );
+        }
     }
 
     fn get(&mut self, reference: &str) -> Output<SecretFrame> {
@@ -283,6 +290,7 @@ impl Worker<'_> {
             "denied" => Some("secret manager denied the request"),
             "uncertain" => Some("secret provider outcome is uncertain"),
             "unavailable" => Some("secret provider is unavailable"),
+            "discarded" => Some("secret delivery was discarded in favor of another bundle"),
             _ => None,
         }
     }

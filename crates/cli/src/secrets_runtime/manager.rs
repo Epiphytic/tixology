@@ -476,28 +476,61 @@ fn issue(
     }
 }
 
+fn distinct_handles(loser: Option<&str>, winner: Option<&str>) -> bool {
+    matches!((loser, winner), (Some(loser), Some(winner))
+        if !loser.is_empty() && !winner.is_empty() && loser != winner)
+}
+
 fn prune(
     target: &Target<'_>,
     recipes: &BTreeMap<String, Recipe>,
     issued: &mut HashMap<String, Issued>,
     time: i64,
 ) {
-    issued.retain(|_, current| {
-        let live = current.expires_at > time;
-        if let Some(handle) = current.revoke_handle.as_ref()
-            && (!live
-                || matches!(
-                    target.check_authority(current.frame.binding(), true),
-                    Err(AuthorityFailure::Denied)
-                ))
-        {
-            if let Some(recipe) = recipes.get(&current.frame.binding().reference) {
-                recipe.revoke(Some(handle), &current.operation);
+    let mut retired = Vec::new();
+    for (id, current) in issued.iter() {
+        let binding = current.frame.binding();
+        let expired = current.expires_at <= time;
+        let Some(handle) = current.revoke_handle.as_ref() else {
+            if expired {
+                retired.push(id.clone());
             }
-            return false;
+            continue;
+        };
+        let retire = if expired {
+            true
+        } else {
+            match target.check_authority(binding, true) {
+                Err(AuthorityFailure::Denied) => true,
+                Err(AuthorityFailure::Unavailable) => false,
+                Ok(authority) => authority
+                    .discarded_for
+                    .and_then(|winner| issued.get(&winner))
+                    .is_some_and(|winner| {
+                        same_issuance_scope(binding, winner.frame.binding())
+                            && distinct_handles(
+                                Some(handle.as_str()),
+                                winner.revoke_handle.as_ref().map(|handle| handle.as_str()),
+                            )
+                    }),
+            }
+        };
+        if !retire {
+            continue;
         }
-        live
-    });
+        let shared_live = issued.iter().any(|(other_id, other)| {
+            id != other_id
+                && other.expires_at > time
+                && other.revoke_handle.as_ref() == Some(handle)
+        });
+        if !shared_live && let Some(recipe) = recipes.get(&binding.reference) {
+            recipe.revoke(Some(handle), &current.operation);
+        }
+        retired.push(id.clone());
+    }
+    for id in retired {
+        issued.remove(&id);
+    }
 }
 
 pub(super) fn serve(target: &Target<'_>, path: &Path) -> Output<()> {
@@ -526,5 +559,19 @@ pub(super) fn serve(target: &Target<'_>, path: &Path) -> Output<()> {
             last_sweep = current;
         }
         thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discard_revokes_a_distinct_handle_only() {
+        assert!(!distinct_handles(Some("same"), Some("same")));
+        assert!(!distinct_handles(Some("left"), None));
+        assert!(!distinct_handles(None, Some("right")));
+        assert!(!distinct_handles(Some("left"), Some("")));
+        assert!(distinct_handles(Some("left"), Some("right")));
     }
 }

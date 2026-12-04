@@ -99,6 +99,22 @@ enum AuthorityFailure {
     Unavailable,
 }
 
+#[derive(serde::Deserialize)]
+struct Authority {
+    expires_at: i64,
+    discarded_for: Option<String>,
+}
+
+fn same_issuance_scope(left: &SecretBinding, right: &SecretBinding) -> bool {
+    left.deployment == right.deployment
+        && left.ticket == right.ticket
+        && left.worker == right.worker
+        && left.lease_generation == right.lease_generation
+        && left.reference == right.reference
+        && left.manager == right.manager
+        && left.checkout_generation == right.checkout_generation
+}
+
 struct Target<'a> {
     origin: &'a str,
     project: &'a str,
@@ -175,11 +191,7 @@ impl<'a> Target<'a> {
         &self,
         binding: &SecretBinding,
         manager: bool,
-    ) -> std::result::Result<i64, AuthorityFailure> {
-        #[derive(serde::Deserialize)]
-        struct Deadline {
-            expires_at: i64,
-        }
+    ) -> std::result::Result<Authority, AuthorityFailure> {
         if binding.deployment != self.deployment {
             return Err(AuthorityFailure::Denied);
         }
@@ -187,21 +199,24 @@ impl<'a> Target<'a> {
         if manager {
             body["role"] = "manager".into();
         }
-        let deadline: Deadline = self.checked_request(Request::post("/secrets/check", body))?;
-        let expires = binding.expires_at.min(deadline.expires_at);
-        if expires <= now().map_err(|_| AuthorityFailure::Unavailable)? {
+        let mut authority: Authority =
+            self.checked_request(Request::post("/secrets/check", body))?;
+        authority.expires_at = binding.expires_at.min(authority.expires_at);
+        if authority.expires_at <= now().map_err(|_| AuthorityFailure::Unavailable)? {
             return Err(AuthorityFailure::Denied);
         }
-        Ok(expires)
+        Ok(authority)
     }
 
     fn check(&self, binding: &SecretBinding) -> Output<i64> {
         self.check_authority(binding, false)
+            .map(|authority| authority.expires_at)
             .map_err(|_| failure("secret authority could not be established"))
     }
 
     fn check_manager(&self, binding: &SecretBinding) -> Output<i64> {
         self.check_authority(binding, true)
+            .map(|authority| authority.expires_at)
             .map_err(|_| failure("secret authority could not be established"))
     }
 
