@@ -20,8 +20,10 @@ use axum::{
     response::IntoResponse,
 };
 use tixology::validate_id;
-use tixology_domain::{MAX_BODY_BYTES, SecretTransport, is_nostr_principal, is_read_only};
-use tixology_identity::{CredentialMechanism, JwtConfig};
+use tixology_domain::{
+    MAX_BODY_BYTES, PoolEvidence, SecretTransport, is_nostr_principal, is_read_only,
+};
+use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig};
 
 use store::Store;
 
@@ -229,13 +231,14 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         return unauthorized.into_response();
     }
     let method = parts.method.as_str();
-    let (principal, event_id, valid_until, mechanism, credential_expires_at) =
+    let (principal, event_id, valid_until, mechanism, credential_expires_at, evidence) =
         if method == "GET" && target.as_str() == "/v1/deployment" && body.is_empty() {
             (
                 String::new(),
                 String::new(),
                 i64::MAX,
                 CredentialMechanism::Nostr,
+                None,
                 None,
             )
         } else {
@@ -295,6 +298,18 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
                 verified.valid_until,
                 verified.mechanism,
                 verified.credential_expires_at,
+                verified.evidence.map(|evidence| match evidence {
+                    FederatedEvidence::Spiffe { id } => PoolEvidence::Spiffe { id },
+                    FederatedEvidence::Oidc {
+                        issuer,
+                        audience,
+                        claims,
+                    } => PoolEvidence::Oidc {
+                        issuer,
+                        audience,
+                        groups: claims,
+                    },
+                }),
             )
         };
 
@@ -325,6 +340,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
             project_db,
             request,
             credential_expires_at,
+            evidence,
         )
         .await;
     }
@@ -354,6 +370,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
                 Some(SecretTransport::Http {
                     deployment: &project_url,
                 }),
+                evidence.as_ref(),
             )
         }
     })

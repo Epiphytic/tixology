@@ -15,10 +15,10 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
     DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot, DeploymentVersion, Failure,
-    MIGRATIONS, Reply, Request, SecretTransport, WatchEvent, WatchFilter,
+    MIGRATIONS, PoolEvidence, Reply, Request, SecretTransport, WatchEvent, WatchFilter,
     applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
-    authorize_watch, authorize_watch_event, deployment_projection_pending,
-    deployment_snapshot_page, deployment_version, dispatch_bound_project, dispatch_deployment,
+    authorize_federated_watch, authorize_federated_watch_event, deployment_projection_pending,
+    deployment_snapshot_page, deployment_version, dispatch_deployment, dispatch_federated_project,
     drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
     require_legacy_authority,
 };
@@ -203,7 +203,7 @@ impl Store {
         request: Request,
         credential_expires_at: Option<i64>,
     ) -> StoreResult<Reply> {
-        self.bound_request(project, request, credential_expires_at, None)
+        self.bound_request(project, request, credential_expires_at, None, None)
     }
 
     pub fn bound_request(
@@ -212,6 +212,7 @@ impl Store {
         mut request: Request,
         credential_expires_at: Option<i64>,
         transport: Option<SecretTransport<'_>>,
+        evidence: Option<&PoolEvidence>,
     ) -> StoreResult<Reply> {
         let path = self.path(project);
         let mut connection = if path.try_exists()? {
@@ -244,7 +245,7 @@ impl Store {
         migrate(&mut connection)?;
 
         let read_only = request.is_read_only();
-        let behavior = if read_only && self.cold_root.is_none() {
+        let behavior = if read_only && self.cold_root.is_none() && evidence.is_none() {
             TransactionBehavior::Deferred
         } else {
             TransactionBehavior::Immediate
@@ -270,12 +271,13 @@ impl Store {
             {
                 return Err(project_failure(401, "authentication event expired"));
             }
-            dispatch_bound_project(
+            dispatch_federated_project(
                 &Sqlite(connection),
                 &request,
                 project,
                 now_micros,
                 transport,
+                evidence,
             )
         };
         let result = if reconciled {
@@ -322,6 +324,7 @@ impl Store {
         filter: &WatchFilter,
         valid_until: i64,
         credential_expires_at: Option<i64>,
+        evidence: Option<PoolEvidence>,
     ) -> StoreResult<(Subscription, WatchReader)> {
         let path = self.path(project);
         if !path.try_exists()? {
@@ -342,6 +345,7 @@ impl Store {
             connection: open_project(&path, flags)?,
             store: self.clone(),
             project: project.to_owned(),
+            evidence,
         };
         let now = crate::unix_seconds();
         if now > valid_until || credential_expires_at.is_some_and(|expires| now >= expires) {
@@ -404,6 +408,7 @@ pub(crate) struct WatchReader {
     connection: Connection,
     store: Store,
     project: String,
+    evidence: Option<PoolEvidence>,
 }
 
 impl WatchReader {
@@ -437,8 +442,18 @@ impl WatchReader {
         } else {
             let now = crate::unix_seconds();
             match event {
-                Some(event) => authorize_watch_event(&db, principal, filter, event, now),
-                None => authorize_watch(&db, principal, filter, now).map(|()| true),
+                Some(event) => authorize_federated_watch_event(
+                    &db,
+                    principal,
+                    filter,
+                    event,
+                    now,
+                    self.evidence.as_ref(),
+                ),
+                None => {
+                    authorize_federated_watch(&db, principal, filter, now, self.evidence.as_ref())
+                        .map(|()| true)
+                }
             }
         };
         if projection != Projection::Current {

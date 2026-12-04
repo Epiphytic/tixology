@@ -14,7 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use rusqlite::Transaction;
-use tixology_domain::{Request, WatchEvent, WatchFilter};
+use tixology_domain::{PoolEvidence, Request, WatchEvent, WatchFilter};
 use tokio::sync::broadcast;
 
 use crate::{
@@ -135,6 +135,7 @@ pub(crate) async fn upgrade(
     project: String,
     request: Request,
     credential_expires_at: Option<i64>,
+    evidence: Option<PoolEvidence>,
 ) -> Response {
     let filter = match WatchFilter::parse(&request.route) {
         Ok(filter) => Arc::new(filter),
@@ -154,6 +155,7 @@ pub(crate) async fn upgrade(
                 &filter,
                 request.valid_until,
                 credential_expires_at,
+                evidence,
             )
         })
         .await

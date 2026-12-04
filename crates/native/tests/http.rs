@@ -1152,7 +1152,7 @@ fn x509_listener_requires_peer_proof_and_consumes_each_mutation_once() {
     ];
     let renewed_key = KeyPair::generate().unwrap();
     let renewed_cert = client_cert.signed_by(&renewed_key, &ca).unwrap();
-    let expires_at = epoch_seconds() + 3;
+    let expires_at = epoch_seconds() + 8;
     client_cert.not_after = time::OffsetDateTime::from_unix_timestamp(expires_at).unwrap();
     let client_cert = client_cert.signed_by(&client_key, &ca).unwrap();
     let path = |name| dir.path().join(name);
@@ -1254,4 +1254,93 @@ fn x509_listener_requires_peer_proof_and_consumes_each_mutation_once() {
     }
     assert!(post(client, issued_at).is_err());
     assert_eq!(post(renewed, issued_at).unwrap(), 409);
+}
+
+#[test]
+fn selected_jwt_svid_uses_live_pool_membership_for_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "spiffe://example.org/agents/w1";
+    let mut jwk = jwt_jwk(&jwt_key(1));
+    jwk["kid"] = json!("svid");
+    jwk["use"] = json!("jwt-svid");
+    let config = json!({"profiles":{"workload":{
+        "kind":"jwt_svid","trust_domain":"example.org","audience":"workload",
+        "jwks":{"keys":[jwk]}
+    }}});
+    let mut child = Server::command(dir.path())
+        .env("TIXOLOGY_FEDERATED_AUTH_CONFIG", config.to_string())
+        .spawn()
+        .unwrap();
+    let mut address = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+    let server = Server {
+        child,
+        address: address.trim().to_owned(),
+    };
+    let api = "/projects/alpha";
+    let setup = [
+        ("/bootstrap", json!({"recipient": OPERATOR})),
+        (
+            "/nodes",
+            json!({"id":"spec","path":"/spec/","title":"Spec"}),
+        ),
+        (
+            "/grants",
+            json!({
+                "id":"read-workers","parent_id":"root-spec","recipient":"pool:workers",
+                "branch":"/spec/","actions":["read"],"delegable":false,
+            }),
+        ),
+    ];
+    for (route, body) in setup {
+        let reply = server.request("POST", &format!("{api}{route}"), &body.to_string());
+        assert_eq!(reply.0, 201, "{route}: {}", reply.1);
+    }
+    let now = epoch_seconds();
+    let token_header = json!({"typ":"JWT","alg":"ES256","kid":"svid"});
+    let claims = json!({"aud":["workload"],"sub":id,"iat":now,"exp":now+30});
+    let input = format!(
+        "{}.{}",
+        B64.encode(token_header.to_string()),
+        B64.encode(claims.to_string())
+    );
+    let signature: Signature = jwt_key(1).sign(input.as_bytes());
+    let auth = format!(
+        "Authorization: Bearer {input}.{}\r\n",
+        B64.encode(signature.to_bytes())
+    );
+    let selected = format!("{auth}Tixology-Auth-Profile: workload\r\n");
+    let spec = format!("{api}/nodes/spec");
+    assert_eq!(server.send("GET", &spec, "", &auth).0, 401);
+    assert_eq!(server.send("GET", &spec, "", &selected).0, 404);
+    let binding = json!({
+        "id":"member","pool":"workers","membership":{"kind":"spiffe","id":id}
+    });
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                &format!("{api}/pool-bindings"),
+                &binding.to_string()
+            )
+            .0,
+        201
+    );
+    let reply = server.send("GET", &spec, "", &selected);
+    assert_eq!(reply.0, 200, "{}", reply.1);
+    assert_eq!(
+        server
+            .send("POST", &format!("{api}/nodes"), NODE, &selected)
+            .0,
+        401
+    );
+    assert_eq!(
+        server
+            .request("POST", &format!("{api}/pool-bindings/member/remove"), "")
+            .0,
+        200
+    );
+    assert_eq!(server.send("GET", &spec, "", &selected).0, 404);
 }

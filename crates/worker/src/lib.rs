@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, SecretTransport, WatchEvent, WatchFilter,
-    apply_deployment_page, authorize_deployment_bootstrap, dispatch_bound_project,
+    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent,
+    WatchFilter, apply_deployment_page, authorize_deployment_bootstrap, dispatch_federated_project,
     drain_watch_events, is_nostr_principal, is_read_only, next_deadline, parse_root_recipient,
     reap_expired,
 };
-use tixology_identity::{CredentialMechanism, JwtConfig, verify_http};
+use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
@@ -37,6 +37,8 @@ struct AuthenticatedRequest {
     valid_until: i64,
     #[serde(default)]
     mechanism: CredentialMechanism,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<PoolEvidence>,
     #[serde(default, rename = "jwt_expires_at", alias = "credential_expires_at")]
     credential_expires_at: Option<i64>,
     operator: String,
@@ -166,7 +168,8 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     if deployment && selected_profile.is_some() {
         return error_response("unauthorized", 401);
     }
-    let (principal, event_id, valid_until, mechanism, credential_expires_at) = if method == "GET"
+    let (principal, event_id, valid_until, mechanism, credential_expires_at, evidence) = if method
+        == "GET"
         && target == "/v1/deployment"
         && body.is_empty()
     {
@@ -175,6 +178,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             String::new(),
             now + 60,
             CredentialMechanism::Nostr,
+            None,
             None,
         )
     } else {
@@ -243,6 +247,18 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             verified.valid_until,
             verified.mechanism,
             verified.credential_expires_at,
+            verified.evidence.map(|evidence| match evidence {
+                FederatedEvidence::Spiffe { id } => PoolEvidence::Spiffe { id },
+                FederatedEvidence::Oidc {
+                    issuer,
+                    audience,
+                    claims,
+                } => PoolEvidence::Oidc {
+                    issuer,
+                    audience,
+                    groups: claims,
+                },
+            }),
         )
     };
 
@@ -289,6 +305,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         valid_until,
         mechanism,
         credential_expires_at,
+        evidence,
         operator,
         upgrade,
     };
@@ -348,6 +365,8 @@ struct Subscription {
     filter: WatchFilter,
     #[serde(default)]
     mechanism: Option<CredentialMechanism>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<PoolEvidence>,
     #[serde(default, rename = "jwt_expires_at", alias = "credential_expires_at")]
     credential_expires_at: Option<i64>,
 }
@@ -492,6 +511,7 @@ impl DurableObject for Project {
         let project = input.project.clone();
         let project_url = input.project_url.clone();
         let credential_expires_at = input.credential_expires_at;
+        let evidence = input.evidence.clone();
         let mut input = input.into_domain(now);
         let project_write = !input.is_read_only();
         let watch_deadline = if !project_write {
@@ -518,7 +538,7 @@ impl DurableObject for Project {
                 }
                 let db = Sqlite(&sql);
                 let reply = match snapshot.reconcile(&db, input.now).and_then(|()| {
-                    dispatch_bound_project(
+                    dispatch_federated_project(
                         &db,
                         &input,
                         &project,
@@ -526,6 +546,7 @@ impl DurableObject for Project {
                         Some(SecretTransport::Http {
                             deployment: &project_url,
                         }),
+                        evidence.as_ref(),
                     )
                 }) {
                     Ok(reply) => reply,
@@ -802,7 +823,14 @@ impl Project {
             return error_response("WebSocket upgrade required", 426);
         }
         let filter = match WatchFilter::parse(&input.route).and_then(|filter| {
-            self.authorized_watch(sql, snapshot, &input.principal, &filter, None)?;
+            self.authorized_watch(
+                sql,
+                snapshot,
+                &input.principal,
+                &filter,
+                None,
+                input.evidence.as_ref(),
+            )?;
             Ok(filter)
         }) {
             Ok(filter) => filter,
@@ -823,14 +851,32 @@ impl Project {
                 Ok(snapshot) => snapshot,
                 Err(error) => return error.response(),
             };
-            if let Err(failure) =
-                self.authorized_watch(sql, &snapshot, &input.principal, &filter, None)
-            {
+            if let Err(failure) = self.authorized_watch(
+                sql,
+                &snapshot,
+                &input.principal,
+                &filter,
+                None,
+                input.evidence.as_ref(),
+            ) {
                 return failure_response(failure);
             }
             if unix_seconds() >= expiry || unix_seconds() > input.valid_until {
                 return error_response("authentication event expired", 401);
             }
+        }
+        let subscription = Subscription {
+            project: input.project,
+            principal: input.principal,
+            filter,
+            mechanism: Some(input.mechanism),
+            evidence: input.evidence,
+            credential_expires_at: input.credential_expires_at,
+        };
+        // Workerd's structured-clone attachment limit is 16 KiB; leave room
+        // for the structured-clone encoding overhead.
+        if serde_json::to_vec(&subscription)?.len() > 14 * 1024 {
+            return error_response("watch membership evidence too large", 413);
         }
         let pair = WebSocketPair::new()?;
         if input.credential_expires_at.is_some() {
@@ -839,13 +885,12 @@ impl Project {
         } else {
             self.state.accept_web_socket(&pair.server);
         }
-        pair.server.serialize_attachment(Subscription {
-            project: input.project,
-            principal: input.principal,
-            filter,
-            mechanism: Some(input.mechanism),
-            credential_expires_at: input.credential_expires_at,
-        })?;
+        if pair.server.serialize_attachment(subscription).is_err() {
+            let _ = pair
+                .server
+                .close(Some(1009), Some("watch attachment too large"));
+            return error_response("watch membership evidence too large", 413);
+        }
         Response::from_websocket(pair.client)
     }
 
@@ -912,6 +957,7 @@ impl Project {
                     &subscription.principal,
                     &subscription.filter,
                     Some(event),
+                    subscription.evidence.as_ref(),
                 ) {
                     Ok(true) => (),
                     Ok(false) => continue,

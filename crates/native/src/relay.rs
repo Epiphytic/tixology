@@ -103,7 +103,7 @@ pub(crate) async fn upgrade(
     let authorize_store = store.clone();
     let authorize_project = project.clone();
     match tokio::task::spawn_blocking(move || {
-        authorize_store.bound_request(&authorize_project, request, None, None)
+        authorize_store.bound_request(&authorize_project, request, None, None, None)
     })
     .await
     {
@@ -223,6 +223,7 @@ fn authorize(
                 recipe,
                 event_id: event.id(),
             }),
+            None,
         )
         .map_err(|_| 503u16)?
         .map_err(|failure| failure.status)?;

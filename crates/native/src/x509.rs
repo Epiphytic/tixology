@@ -94,9 +94,9 @@ impl Listener {
         self.socket.local_addr()
     }
 
-    pub(crate) async fn serve(self, app: Router) -> std::io::Result<()> {
+    pub(crate) async fn serve(mut self, app: Router) -> std::io::Result<()> {
         loop {
-            let (socket, _) = self.socket.accept().await?;
+            let (socket, _) = axum::serve::Listener::accept(&mut self.socket).await;
             let acceptor = self.acceptor.clone();
             let app = app.clone();
             tokio::spawn(async move {
