@@ -26,6 +26,9 @@ CREATE TABLE task_work_revisions (
     author TEXT NOT NULL,
     recorded_at INTEGER NOT NULL,
     content TEXT NOT NULL,
+    proposal_generation TEXT REFERENCES task_claim_acquisitions(generation),
+    proposal_write_grant_id TEXT,
+    proposal_ancestor_grant_id TEXT,
     PRIMARY KEY (task_id, revision)
 );
 

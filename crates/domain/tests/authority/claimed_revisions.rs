@@ -407,7 +407,7 @@ fn revoked_selected_lineage_does_not_gain_ancestry_from_the_surviving_grant() {
         ROOT,
         "PATCH",
         "/nodes/legacy",
-        json!({"revision":2,"title":"Revoked chain"}),
+        json!({"revision":1,"title":"Revoked chain"}),
         409,
     );
     host.invoke(
@@ -429,12 +429,12 @@ fn revoked_selected_lineage_does_not_gain_ancestry_from_the_surviving_grant() {
     assert_eq!(resumed["claim_grant_id"], "worker");
     assert_eq!(resumed["revision"], 1);
     assert_eq!(resumed["context"]["revision"], 1);
-    assert_eq!(resumed["pending_revision"]["revision"], 2);
+    assert!(resumed["pending_revision"].is_null());
     host.invoke(
         ROOT,
         "PATCH",
         "/nodes/legacy",
-        json!({"revision":2,"title":"New chain"}),
+        json!({"revision":1,"title":"New chain"}),
         200,
     );
 }
@@ -484,6 +484,13 @@ fn force_assignment_rechecks_incoming_authority_after_handoff_revocation() {
         200,
     );
     host.invoke(
+        ROOT,
+        "PATCH",
+        "/nodes/force-case",
+        json!({"revision":1,"title":"Carry proposal across assignment"}),
+        200,
+    );
+    host.invoke(
         OP,
         "POST",
         "/tasks/force-case/force",
@@ -509,6 +516,14 @@ fn force_assignment_rechecks_incoming_authority_after_handoff_revocation() {
     );
     assert_eq!(incoming["task"]["assignee"], ROOT);
     assert_ne!(incoming["generation"], worker["generation"]);
+    assert_eq!(incoming["pending_revision"]["revision"], 2);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/force-case/ack",
+        json!({"token":incoming["token"],"revision":2}),
+        200,
+    );
     host.invoke(OP, "GET", "/nodes/force-case", Value::Null, 404);
     host.invoke(
         CHILD,
@@ -517,4 +532,92 @@ fn force_assignment_rechecks_incoming_authority_after_handoff_revocation() {
         json!({"token":worker["token"]}),
         409,
     );
+}
+
+#[test]
+fn revoking_proposal_authority_retires_the_pending_revision_without_blocking_the_holder() {
+    let mut host = fixture();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "parent-selected",
+            "root-task",
+            GRANDCHILD,
+            "/task/legacy/",
+            &["write", "claim"],
+        ),
+        201,
+    );
+    host.invoke(
+        GRANDCHILD,
+        "POST",
+        "/grants",
+        grant(
+            "a-selected",
+            "parent-selected",
+            CHILD,
+            "/task/legacy/",
+            &["claim"],
+        ),
+        201,
+    );
+    let lease = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    assert_eq!(lease["claim_grant_id"], "a-selected");
+    host.invoke(
+        GRANDCHILD,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"revision":1,"title":"Revoked proposal"}),
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants/parent-selected/revoke",
+        Value::Null,
+        200,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/ack",
+        json!({"token":lease["token"],"revision":2}),
+        409,
+    );
+    let resumed = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    assert_eq!(resumed["generation"], lease["generation"]);
+    assert_eq!(resumed["revision"], 1);
+    assert!(resumed["pending_revision"].is_null());
+    let updated = host.invoke(
+        CHILD,
+        "PATCH",
+        "/nodes/legacy",
+        json!({"lease_token":lease["token"],"revision":1,"title":"Worker progress"}),
+        200,
+    );
+    assert_eq!(updated["revision"], 3);
+    assert_eq!(updated["title"], "Worker progress");
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/complete",
+        json!({"token":lease["token"],"revision":3}),
+        200,
+    );
+    let archived = host.invoke(ROOT, "GET", "/tasks/legacy/revision/2", Value::Null, 200);
+    assert_eq!(archived["task"]["title"], "Revoked proposal");
 }

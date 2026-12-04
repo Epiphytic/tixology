@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Failure, Operation, Request,
-    authority::{CLAIM, READ, WRITE},
+    authority::{CLAIM, Grant, READ, WRITE},
     forest::{StoredNode, not_found, tree},
 };
 
@@ -20,19 +20,38 @@ struct Ack {
     revision: i64,
 }
 
+struct ProposalAuthority {
+    generation: String,
+    write_grant: String,
+    ancestor_grant: Option<String>,
+}
+
 impl Operation<'_> {
     pub(super) fn work_state(&self, id: &str) -> Result<Option<WorkState>, Failure> {
-        self.query(
+        let row = self.query(
             "SELECT effective_revision, pending_revision FROM task_work_state WHERE task_id = ?1",
             &[json!(id)],
-        )?
-        .pop()
-        .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
-        .transpose()
+        )?.pop();
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let mut state: WorkState = serde_json::from_value(row).map_err(|_| Failure::internal())?;
+        if let Some(pending) = state.pending_revision
+            && !self.proposal_authority_live(id, pending)?
+        {
+            state.pending_revision = None;
+        }
+        Ok(Some(state))
     }
 
     pub(super) fn effective_work_revision(&self, id: &str) -> Result<Option<i64>, Failure> {
-        Ok(self.work_state(id)?.map(|state| state.effective_revision))
+        Ok(self
+            .query(
+                "SELECT effective_revision FROM task_work_state WHERE task_id = ?1",
+                &[json!(id)],
+            )?
+            .pop()
+            .and_then(|row| row["effective_revision"].as_i64()))
     }
 
     pub(super) fn active_work_lease(&self, id: &str) -> Result<Option<Value>, Failure> {
@@ -46,19 +65,22 @@ impl Operation<'_> {
     }
 
     pub(super) fn claim_authority(&self, path: &str) -> Result<(String, String), Failure> {
-        let grant = self
-            .effective_grants()?
+        let grant = self.narrowest_grant(path, CLAIM)?;
+        let lineage = self.claim_lineage(&grant.id)?;
+        Ok((grant.id, lineage.to_string()))
+    }
+
+    fn narrowest_grant(&self, path: &str, action: u8) -> Result<Grant, Failure> {
+        self.effective_grants()?
             .into_iter()
-            .filter(|grant| grant.actions & CLAIM != 0 && path.starts_with(&grant.branch))
+            .filter(|grant| grant.actions & action != 0 && path.starts_with(&grant.branch))
             .min_by(|a, b| {
                 b.branch
                     .len()
                     .cmp(&a.branch.len())
                     .then_with(|| a.id.cmp(&b.id))
             })
-            .ok_or_else(Failure::forbidden)?;
-        let lineage = self.claim_lineage(&grant.id)?;
-        Ok((grant.id, lineage.to_string()))
+            .ok_or_else(Failure::forbidden)
     }
 
     fn claim_lineage(&self, grant_id: &str) -> Result<Value, Failure> {
@@ -76,25 +98,71 @@ impl Operation<'_> {
         )?))
     }
 
-    fn claim_ancestor(&self, lease: &Value) -> Result<bool, Failure> {
-        let (Some(grant), Some(lineage)) = (
-            lease["claim_grant_id"].as_str(),
-            lease["claim_lineage"].as_str(),
-        ) else {
-            return Ok(false);
-        };
-        if self.live_grant(grant)?.is_none() {
-            return Ok(false);
+    fn proposal_authority(&self, lease: &Value, path: &str) -> Result<ProposalAuthority, Failure> {
+        let other_holder = || Failure::new(409, "task is held by another claimant");
+        let grant = lease["claim_grant_id"].as_str().ok_or_else(other_holder)?;
+        let lineage = lease["claim_lineage"].as_str().ok_or_else(other_holder)?;
+        let saved: Vec<Value> = serde_json::from_str(lineage).map_err(|_| Failure::internal())?;
+        if self.live_grant(grant)?.is_none() || self.claim_lineage(grant)? != json!(saved) {
+            return Err(other_holder());
         }
-        let saved: Value = serde_json::from_str(lineage).map_err(|_| Failure::internal())?;
-        if saved != self.claim_lineage(grant)? {
-            return Ok(false);
-        }
-        Ok(saved
-            .as_array()
-            .ok_or_else(Failure::internal)?
+        let ancestor = saved
             .iter()
-            .any(|entry| entry["issuer"] == self.req.principal))
+            .find(|entry| entry["issuer"] == self.req.principal)
+            .ok_or_else(other_holder)?;
+        Ok(ProposalAuthority {
+            generation: lease["generation"]
+                .as_str()
+                .ok_or_else(Failure::internal)?
+                .to_owned(),
+            write_grant: self.narrowest_grant(path, WRITE)?.id,
+            ancestor_grant: ancestor["parent_id"].as_str().map(str::to_owned),
+        })
+    }
+
+    fn proposal_authority_live(&self, id: &str, revision: i64) -> Result<bool, Failure> {
+        let row = self
+            .query(
+                "SELECT r.author, r.proposal_write_grant_id, r.proposal_ancestor_grant_id,
+                    a.claim_lineage, n.path
+             FROM task_work_revisions r
+             JOIN task_claim_acquisitions a ON a.generation = r.proposal_generation
+             JOIN nodes n ON n.id = r.task_id
+             WHERE r.task_id = ?1 AND r.revision = ?2",
+                &[json!(id), json!(revision)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let write_id = row["proposal_write_grant_id"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
+        let path = row["path"].as_str().ok_or_else(Failure::internal)?;
+        if !self.live_grant(write_id)?.is_some_and(|grant| {
+            grant.recipient == row["author"]
+                && grant.actions & WRITE != 0
+                && path.starts_with(&grant.branch)
+        }) {
+            return Ok(false);
+        }
+
+        // Check the proposing ancestor's portion of the original chain. A
+        // takeover can revoke the displaced holder's leaf grant without
+        // changing the authority under which the parent made the proposal.
+        let Some(ancestor) = row["proposal_ancestor_grant_id"].as_str() else {
+            return Ok(true);
+        };
+        if self.live_grant(ancestor)?.is_none() {
+            return Ok(false);
+        }
+        let lineage = row["claim_lineage"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
+        let saved: Vec<Value> = serde_json::from_str(lineage).map_err(|_| Failure::internal())?;
+        let index = saved
+            .iter()
+            .position(|entry| entry["id"] == ancestor)
+            .ok_or_else(Failure::internal)?;
+        Ok(self.claim_lineage(ancestor)? == json!(saved[index..]))
     }
 
     fn current_work_content(&self, node: &StoredNode) -> Result<Value, Failure> {
@@ -116,16 +184,27 @@ impl Operation<'_> {
         Ok(content)
     }
 
-    fn store_work_revision(&self, id: &str, revision: i64, content: &Value) -> Result<(), Failure> {
+    fn store_work_revision(
+        &self,
+        id: &str,
+        revision: i64,
+        content: &Value,
+        authority: Option<&ProposalAuthority>,
+    ) -> Result<(), Failure> {
         self.query(
-            "INSERT INTO task_work_revisions (task_id, revision, author, recorded_at, content)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO task_work_revisions
+             (task_id, revision, author, recorded_at, content, proposal_generation,
+              proposal_write_grant_id, proposal_ancestor_grant_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             &[
                 json!(id),
                 json!(revision),
                 json!(self.req.principal),
                 json!(self.req.now),
                 json!(content.to_string()),
+                json!(authority.map(|authority| &authority.generation)),
+                json!(authority.map(|authority| &authority.write_grant)),
+                json!(authority.and_then(|authority| authority.ancestor_grant.as_deref())),
             ],
         )?;
         Ok(())
@@ -135,7 +214,12 @@ impl Operation<'_> {
         if self.work_state(&node.id)?.is_some() {
             return Ok(());
         }
-        self.store_work_revision(&node.id, node.version, &self.current_work_content(node)?)?;
+        self.store_work_revision(
+            &node.id,
+            node.version,
+            &self.current_work_content(node)?,
+            None,
+        )?;
         self.pin_revision_context(&node.id, node.version)?;
         self.query(
             "INSERT INTO task_work_state (task_id, effective_revision) VALUES (?1, ?2)",
@@ -238,18 +322,20 @@ impl Operation<'_> {
             .ok_or_else(|| Failure::new(409, "acquire the ticket before revising it"))?;
         let owner = lease["owner"].as_str().ok_or_else(Failure::internal)?;
         let holder = owner == self.req.principal;
-        if holder {
+        let authority = if holder {
             self.check_lease(
                 &node.id,
                 token.ok_or_else(|| {
                     Failure::new(409, "revision requires the current lease token")
                 })?,
             )?;
-        } else if token.is_some() {
-            return Err(Failure::new(409, "lease is no longer current"));
-        } else if !self.claim_ancestor(&lease)? {
-            return Err(Failure::new(409, "task is held by another claimant"));
-        }
+            None
+        } else {
+            if token.is_some() {
+                return Err(Failure::new(409, "lease is no longer current"));
+            }
+            Some(self.proposal_authority(&lease, &node.path)?)
+        };
         self.ensure_work_revision(node)?;
         let state = self.work_state(&node.id)?.ok_or_else(Failure::internal)?;
         self.query(
@@ -290,7 +376,7 @@ impl Operation<'_> {
             .filter(|revision| *revision <= 9_007_199_254_740_991)
             .ok_or_else(|| work_conflict(head, "ticket revision exhausted"))?;
         content["version"] = json!(node.version + 1);
-        self.store_work_revision(&node.id, revision, &content)?;
+        self.store_work_revision(&node.id, revision, &content, authority.as_ref())?;
         if holder {
             self.pin_revision_context(&node.id, revision)?;
             self.apply_work_content(node, &content, &self.req.principal)?;
@@ -310,7 +396,7 @@ impl Operation<'_> {
         }
         self.query(
             if holder {
-                "UPDATE task_work_state SET effective_revision = ?2 WHERE task_id = ?1"
+                "UPDATE task_work_state SET effective_revision = ?2, pending_revision = NULL WHERE task_id = ?1"
             } else {
                 "UPDATE task_work_state SET pending_revision = ?2 WHERE task_id = ?1"
             },
@@ -438,11 +524,8 @@ impl Operation<'_> {
         if !self.permitted("task", &node.path, WRITE)? {
             return Err(self.denied_node_mutation(&node.path)?);
         }
-        let lease = self
-            .active_work_lease(id)?
-            .ok_or_else(|| Failure::new(409, "no active claim"))?;
-        if !self.claim_ancestor(&lease)? {
-            return Err(Failure::new(409, "task is held by another claimant"));
+        if self.active_work_lease(id)?.is_none() {
+            return Err(Failure::new(409, "no active claim"));
         }
         let state = self
             .work_state(id)?

@@ -130,3 +130,72 @@ fn concurrent_claim_edit_and_completion_observe_committed_revisions() {
     assert_eq!(recorded["completion"]["generation"], lease["generation"]);
     assert_eq!(recorded["completion"]["owner"], pubkey(owner));
 }
+
+#[test]
+fn a_revoked_proposal_write_grant_no_longer_blocks_completion() {
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"provenance","path":"/task/provenance/","title":"Current work"})),
+        201,
+    );
+    for (issuer, id, parent, recipient, actions) in [
+        (1, "parent", "root-task", 2, vec!["read", "write", "claim"]),
+        (1, "a-write", "root-task", 2, vec!["write"]),
+        (
+            1,
+            "worker-independent",
+            "root-task",
+            3,
+            vec!["read", "claim"],
+        ),
+        (2, "a-worker-parent", "parent", 3, vec!["claim"]),
+    ] {
+        p.check(
+            issuer,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":id,"parent_id":parent,"recipient":pubkey(recipient),
+                "branch":"/task/provenance/","actions":actions
+            })),
+            201,
+        );
+    }
+    let lease = p.check(
+        3,
+        "POST",
+        "/tasks/claim-next",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    assert_eq!(lease["claim_grant_id"], "a-worker-parent");
+    p.check(
+        2,
+        "PATCH",
+        "/nodes/provenance",
+        Some(json!({"revision":1,"title":"Pending instructions"})),
+        200,
+    );
+    p.check(1, "POST", "/grants/a-write/revoke", None, 200);
+    // The parent still holds an alternative write grant, but it cannot
+    // retroactively supply the provenance of the earlier proposal.
+    p.check(
+        3,
+        "POST",
+        "/tasks/provenance/ack",
+        Some(json!({"token":lease["token"],"revision":2})),
+        409,
+    );
+    let completed = p.check(
+        3,
+        "POST",
+        "/tasks/provenance/complete",
+        Some(json!({"token":lease["token"],"revision":1})),
+        200,
+    );
+    assert_eq!(completed["title"], "Current work");
+}
