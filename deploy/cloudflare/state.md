@@ -2,7 +2,7 @@
 
 Provision a private standard-jurisdiction R2 bucket before the first Terraform run. The onboarding credential flow configures its name and a bucket-scoped Object Read & Write S3 key pair in the checkout’s ignored `.env` as `R2_STATE_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. The bucket belongs to `CLOUDFLARE_ACCOUNT_ID`. Keep public access disabled. Keep R2 credentials on the machine running Terraform.
 
-Run the deployment wrapper as usual. Each site uses the S3 backend at `tixology/<site>/terraform.tfstate`. Terraform acquires the adjacent `.tflock` object for writes. Keep both objects outside bucket retention rules that prevent overwrites or deletes. Access to the state bucket grants access to the state of every site sharing it. The GitHub development release job only calls the Workers API.
+Run the deployment wrapper as usual. Each site uses the S3 backend at `tixology/<site>/terraform.tfstate`. Terraform acquires the adjacent `.tflock` object for writes. Keep both objects outside bucket retention rules that prevent overwrites or deletes. Access to the state bucket grants access to the state of every site sharing it.
 
 `STATE_DIR` identifies a private local cache. Saved plans and snapshots used to verify a cold root exist temporarily in a private run directory. Reuse the cache across checkouts. Terraform detects backend configuration changes when initializing an existing cache. Verify the Cloudflare account, bucket, and site spelling on new machines. Include state in your normal private backup process. [Cloudflare R2 backend](https://developers.cloudflare.com/terraform/advanced-topics/remote-backend/) · [R2 conditional writes](https://developers.cloudflare.com/r2/api/s3/conditional-operations/)
 

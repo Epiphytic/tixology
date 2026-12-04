@@ -75,28 +75,18 @@ For direct Terraform maintenance, the wrapper also accepts `./deploy/cloudflare/
 
 If a site already has Terraform state from an operator-key deployment, setup requires an explicit first deployment with the new cold-root configuration. Review that plan, apply it with `./deploy/cloudflare/deploy.sh SITE deploy`, and rerun setup to authorize the initial epoch.
 
-### Automatic dev releases and manual production
+### Deploy a release from the operator checkout
 
-Bootstrap each Worker, custom domain, SQLite namespace and epoch locally with `tix init deploy dev` or `tix init deploy prod`. Once dev exists, configure the repository's GitHub **dev** environment to allow deployments only from the `main` branch. From the same checkout, run the following command to issue the dev credential and configure the environment. Replace `OWNER/REPO` with the checkout's GitHub repository.
+Select the release commit you want to run. Once the sites have been bootstrapped, deploy dev locally, review its saved Terraform plan, and check the authority over HTTPS. Deploy prod separately when ready.
 
 ```sh
-python3 deploy/cloudflare/credentials.py github-dev --repo OWNER/REPO
+./deploy/cloudflare/deploy.sh dev deploy
+tix --site dev authority status
+./deploy/cloudflare/deploy.sh prod deploy
+tix --site prod authority status
 ```
 
-The release job uses these environment settings.
-
-| GitHub setting | Value |
-| --- | --- |
-| Variable `CLOUDFLARE_ACCOUNT_ID` | The account containing the dev Worker |
-| Variable `DEV_WORKER_NAME` | The existing dev Worker name from the private deployment configuration |
-| Variable `DEV_HOSTNAME` | The dev hostname without scheme or path |
-| Secret `CLOUDFLARE_API_TOKEN` | A Cloudflare token with **Individual Workers Editor** on the dev Worker only |
-
-Select the individual dev Worker when issuing the token. The CI job only creates Worker versions and deploys them. Domain administration and Tixology signing keys stay with the local operator. [Cloudflare Worker roles and scopes](https://developers.cloudflare.com/workers/authorization/workers/)
-
-After the release workflow publishes the CLI binaries, its dev job deploys the Worker bundle built from that release commit. It checks GitHub's latest published tag and its resolved commit under a shared deployment lock. A superseded release skips deployment. CI inherits runtime bindings from the version currently serving traffic, including the cold public key and SQLite binding. It records the release tag and commit on the new version, then verifies that version receives 100% of traffic and checks the cold root over HTTPS. An existing split-traffic rollout needs operator attention before CI can proceed.
-
-If a dev deployment fails, correct the environment settings or connectivity and rerun the failed jobs on the original release run. An already deployed release repeats the HTTPS check. For infrastructure changes, run the local Terraform wrapper from the release you want to serve and avoid concurrent manual and CI writes to dev. For production, select the desired release locally and run `./deploy/cloudflare/deploy.sh prod deploy` with the private production configuration. Review and confirm the saved plan, then check `tix --site prod authority status`.
+GitHub Actions publishes the signed CLI binaries. The operator checkout holds the credentials for both Worker deployments and their R2 state.
 
 ### Replace a lost or compromised cold root
 

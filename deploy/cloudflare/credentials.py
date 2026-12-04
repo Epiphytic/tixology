@@ -36,7 +36,7 @@ def bucket_name(value):
     return value
 
 
-def policies(mode, account, groups, *, zones=(), worker_tag='', bucket=''):
+def policies(mode, account, groups, *, zones=(), bucket=''):
     account_key = 'com.cloudflare.api.account.' + hex_id(account)
 
     def allow(group, resources):
@@ -52,9 +52,6 @@ def policies(mode, account, groups, *, zones=(), worker_tag='', bucket=''):
     if mode == 'r2':
         resource = f'com.cloudflare.edge.r2.bucket.{account}_default_{bucket_name(bucket)}'
         return [allow('Workers R2 Storage Bucket Item Write', {resource: '*'})]
-    if mode == 'github-dev':
-        resource = 'com.cloudflare.edge.worker.script.' + hex_id(worker_tag)
-        return [allow('Individual Workers Editor', {account_key: {resource: '*'}})]
     raise ValueError('Unknown credential purpose')
 
 
@@ -187,70 +184,10 @@ def save_env(path, raw, changes):
             staged.unlink(missing_ok=True)
 
 
-def require_main_only(env, branches):
-    policy = env['deployment_branch_policy']
-    rules = [(p.get('type'), p.get('name')) for p in branches['branch_policies']]
-    if (policy != {'protected_branches': False, 'custom_branch_policies': True}
-            or branches['total_count'] != 1 or rules != [('branch', 'main')]):
-        raise ValueError('Restrict the GitHub dev environment to the main branch')
-
-
 def scrub_env():
     return {k: v for k, v in os.environ.items()
-            if k not in {ISSUER, SECRET, 'CLOUDFLARE_R2_BOOTSTRAP_TOKEN', 'GH_DEBUG',
-                         'GH_REPO', 'GH_HOST', 'R2_SECRET_ACCESS_KEY', 'AWS_SECRET_ACCESS_KEY'}}
-
-
-def gh(*args, data=None):
-    env = scrub_env()
-    return subprocess.run(['gh', *args], cwd=ROOT, env=env, check=True, input=data,
-                          text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
-
-
-def verify_dev_scope(metadata, requested):
-    actual = [{'effect': p['effect'], 'resources': p['resources'],
-               'permission_groups': [{'id': group['id']} for group in p['permission_groups']]}
-              for p in metadata['policies']]
-    if actual != requested:
-        raise ValueError('Cloudflare returned a different dev token scope')
-
-
-def configure_dev(config, account, api, path, groups, repo):
-    if not re.fullmatch(r'[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+', repo or ''):
-        raise ValueError('Pass --repo OWNER/REPOSITORY for the intended release repository')
-    if gh('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner').strip().lower() != repo.lower():
-        raise ValueError('--repo differs from the checkout repository')
-    prefix = f'repos/{repo}/environments/dev'
-    require_main_only(json.loads(gh('api', prefix)),
-                      json.loads(gh('api', prefix + '/deployment-branch-policies')))
-    worker = config.get('DEV_WORKER_NAME', '')
-    host = config.get('DEV_HOSTNAME', '')
-    if not re.fullmatch('[a-z0-9-]{1,63}', worker) or not re.fullmatch('[a-z0-9.-]+', host):
-        raise ValueError('Set DEV_WORKER_NAME and DEV_HOSTNAME')
-    if worker == config.get('PROD_WORKER_NAME') or host == config.get('PROD_HOSTNAME'):
-        raise ValueError('Dev and prod require distinct Workers and hostnames')
-    secrets = json.loads(gh('secret', 'list', '--repo', repo, '--env', 'dev', '--json', 'name'))
-    if any(s['name'] == SECRET for s in secrets):
-        print('The dev environment already contains the deployment secret. No credential issued.')
-        return
-    provision = cloudflare(config[SECRET])
-    scripts = provision('GET', f'/accounts/{account}/workers/scripts')
-    tags = [s['tag'] for s in scripts if s.get('id') == worker]
-    if len(tags) != 1:
-        raise ValueError('Bootstrap the configured dev Worker with Terraform first')
-    domains = provision('GET', f'/accounts/{account}/workers/domains?' + urlencode({'hostname': host}))
-    if not any(d['hostname'] == host and d['service'] == worker for d in domains):
-        raise ValueError('The dev custom domain does not serve the configured Worker')
-    grants = policies('github-dev', account, groups, worker_tag=tags[0])
-    for key, value in [('DEV_HOSTNAME', host), ('DEV_WORKER_NAME', worker), ('CLOUDFLARE_ACCOUNT_ID', account)]:
-        gh('variable', 'set', key, '--env', 'dev', '--repo', repo, '--body', value)
-
-    def deliver(token):
-        verify_dev_scope(api('GET', path + '/' + token['id']), grants)
-        verify_identity(account, token)
-        gh('secret', 'set', SECRET, '--env', 'dev', '--repo', repo, data=token['value'])
-
-    issue(api, path, f'{repo} dev release', grants, deliver)
+            if k not in {ISSUER, SECRET, 'CLOUDFLARE_R2_BOOTSTRAP_TOKEN',
+                         'R2_SECRET_ACCESS_KEY', 'AWS_SECRET_ACCESS_KEY'}}
 
 
 def onboard(args):
@@ -282,8 +219,7 @@ def onboard(args):
     api = cloudflare(issuer or getpass.getpass('Cloudflare token issuer credential: '))
     tokens = f'/accounts/{account}/tokens'
     roles = {'terraform': ['Workers Admin', 'Workers Routes Write'],
-             'r2': ['Workers R2 Storage Bucket Item Write'],
-             'github-dev': ['Individual Workers Editor']}[args.command]
+             'r2': ['Workers R2 Storage Bucket Item Write']}[args.command]
     groups = {}
     for role in roles:
         available = api('GET', tokens + '/permission_groups?' + urlencode({'name':role}))
@@ -291,9 +227,7 @@ def onboard(args):
         if len(matches) != 1:
             raise ValueError('Issuer cannot select the required permission ' + role)
         groups[role] = matches[0]['id']
-    if args.command == 'github-dev':
-        configure_dev(config, account, api, tokens, groups, args.repo)
-    elif args.command == 'terraform':
+    if args.command == 'terraform':
         zones = {value for key, value in config.items() if key.endswith('_ZONE_ID') and value}
         grants = policies('terraform', account, groups, zones=zones)
         def deliver_terraform(token):
@@ -322,7 +256,6 @@ def main():
     discover.add_argument('--state-bucket', help='name of the private R2 state bucket')
     commands.add_parser('terraform', help='mint a local provisioning token')
     commands.add_parser('r2', help='bootstrap a private state bucket and its local access keys')
-    commands.add_parser('github-dev', help='install a dev-only release token').add_argument('--repo', required=True)
     args = parser.parse_args()
     flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(ROOT / '.env.lock', flags, 0o600), 'r+') as lock:

@@ -1,5 +1,4 @@
 import hashlib
-import os
 import pathlib
 import sys
 import tempfile
@@ -18,18 +17,8 @@ class CredentialTests(unittest.TestCase):
         self.assertIsNotNone(c, 'onboarding CLI required')
         self.account = 'a' * 32
         self.zone = 'b' * 32
-        self.worker = 'c' * 32
         self.groups = {'Workers Admin': '1' * 32, 'Workers Routes Write': '2' * 32,
-                       'Workers R2 Storage Bucket Item Write': '3' * 32,
-                       'Individual Workers Editor': '4' * 32}
-
-    def test_dev_policy_only_allows_one_worker(self):
-        policy = c.policies('github-dev', self.account, self.groups, worker_tag=self.worker)
-        self.assertEqual(policy, [{'effect': 'allow', 'permission_groups': [{'id': '4' * 32}],
-                                 'resources': {'com.cloudflare.api.account.' + self.account: {
-                                     'com.cloudflare.edge.worker.script.' + self.worker: '*'}}}])
-        with self.assertRaises(ValueError):
-            c.policies('github-dev', self.account, self.groups, worker_tag='*')
+                       'Workers R2 Storage Bucket Item Write': '3' * 32}
 
     def test_terraform_limited_to_account_and_configured_zones(self):
         policies = c.policies('terraform', self.account, self.groups, zones=[self.zone])
@@ -79,59 +68,12 @@ class CredentialTests(unittest.TestCase):
         self.assertNotIn('1' * 64, repr(commands))
         self.assertEqual(len({cmd[-1] for cmd in commands}), 1)
 
-    def test_issuer_and_secret_never_reach_github_subprocess_environment_or_argv(self):
-        secrets = {c.ISSUER: 'parent-value', c.SECRET: 'terraform-value',
-                   'CLOUDFLARE_R2_BOOTSTRAP_TOKEN': 'bucket-admin-value'}
-        with patch.dict(os.environ, secrets), patch.object(c.subprocess,'run') as run:
-            c.gh('secret', 'set', c.SECRET, '--env', 'dev', data='child-value')
-        args = run.call_args
-        self.assertEqual(args.kwargs['input'], 'child-value')
-        for value in [*secrets.values(), 'child-value']:
-            self.assertNotIn(value, args.args[0])
-            self.assertNotIn(value, args.kwargs['env'].values())
-
-    def test_github_issues_after_origin_matches_existing_dev_worker(self):
-        repo = 'example/repo'
-        config = {'DEV_HOSTNAME':'dev.example.org','DEV_WORKER_NAME':'dev-svc',
-                  c.SECRET:'terraform-value'}
-        provision = Mock(side_effect=[
-            [{'id': 'dev-svc', 'tag': self.worker}],
-            [{'hostname':'dev.example.org', 'service':'prod-svc'}]])
-        def gh(*args, **kwargs):
-            if args[0] == 'repo':
-                return repo
-            if args[0] == 'secret':
-                return '[]'
-            if args[1].endswith('deployment-branch-policies'):
-                return '{"total_count":1,"branch_policies":[{"type":"branch","name":"main"}]}'
-            return '{"deployment_branch_policy":{"custom_branch_policies":true,"protected_branches":false}}'
-        api = Mock()
-        with patch.object(c, 'gh', side_effect=gh), patch.object(c,'cloudflare', return_value=provision):
-            with self.assertRaisesRegex(ValueError, 'domain'):
-                c.configure_dev(config, self.account, api, '/tokens', self.groups, repo)
-        api.assert_not_called()
-
     def test_local_delivery_validates_issuer_response_id_before_persisting(self):
-        api = Mock(return_value={'status':'active','id':self.worker})
+        api = Mock(return_value={'status':'active','id':'c' * 32})
         with patch.object(c, 'cloudflare', return_value=api):
             with self.assertRaisesRegex(ValueError, 'verification'):
                 c.verify_identity(self.account, {'value':'child', 'id':self.zone})
         self.assertEqual(api.call_args.args, ('GET', f'/accounts/{self.account}/tokens/verify'))
-
-    def test_dev_delivery_rejects_broadened_live_policy(self):
-        grants = c.policies('github-dev', self.account, self.groups, worker_tag=self.worker)
-        broad = dict(grants[0], resources={'com.cloudflare.api.account.'+self.account:'*'})
-        with self.assertRaisesRegex(ValueError, 'scope'):
-            c.verify_dev_scope({'policies':[broad]}, grants)
-        retrieved = dict(grants[0], id=self.zone, permission_groups=[
-            {'id':'4'*32, 'name':'Individual Workers Editor'}])
-        c.verify_dev_scope({'policies':[retrieved]}, grants)
-
-    def test_tag_environment_policy_is_insufficient(self):
-        with self.assertRaises(ValueError):
-            c.require_main_only({'deployment_branch_policy': {'custom_branch_policies':True,
-                                  'protected_branches':False}},
-                                {'total_count':1, 'branch_policies':[{'name':'main','type':'tag'}]})
 
 if __name__ == '__main__':
     unittest.main()
