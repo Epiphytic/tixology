@@ -313,20 +313,20 @@
 :cloudflareSites a :Capability ;
   :partOf :operations ;
   r:label "Separate named Cloudflare Worker sites" ;
-  r:comment "The deployment script builds the locked Worker bundle and runs Terraform using separate locked local state for each site under an absolute STATE_DIR outside the checkout. Site configuration supplies distinct hostnames and Worker names, a DNS zone, the cold public key, and optional legacy JWT and public federated verification profiles. Each Worker version binds its own SQLite Project Durable Object and uses the site's custom HTTPS origin for signed requests. Terraform protects the Worker against replacement and deletion. The Worker subdomain and previews are disabled. An isolated deployment token applies the latest published release bundle to development only. Deployment verifies the release commit and the live development origin, requires one version at 100% traffic, inherits its bindings and checks the cold root over HTTPS." ;
+  r:comment "The wrapper builds a locked Worker bundle and keeps its work files under an absolute STATE_DIR outside the checkout. Terraform keeps per-site state in a private R2 S3 backend with lockfiles. Explicit migration creates the remote object conditionally and archives local state only after byte-for-byte verification. Each site has a distinct hostname and Worker, its own SQLite Project Durable Object, a DNS zone and cold public key. Legacy JWT and public federated trust are optional. Signatures bind the site's HTTPS origin. Terraform protects Workers from replacement and deletion. Subdomains and previews are disabled. An isolated deployment token applies the latest published release bundle to development only. Deployment checks the exact release commit and dev origin, then rechecks the serving version before replacing modules and inheriting bindings. It confirms the deployed version serves 100% of traffic and checks the cold root over HTTPS." ;
   :implementedBy cf:main.tf, cf:deploy.sh, gh:release.yml, ghs:deploy_dev.py,
     doc:operations.md\#cloudflare-worker ;
   :verifiedBy cf:tests\/sites.tftest.hcl, cf:tests\/test_deploy.py,
-    ghs:test_workflows.py, ghs:test_deploy_dev.py .
+    ghs:test_workflows.py, ghs:test_deploy_dev.py, gh:release-checks.yml .
 
 :siteSetup a :Capability ;
   :partOf :cloudflareSites ;
   r:label "Named-site setup and initial epoch provisioning" ;
-  r:comment "The setup command defaults to dev and accepts a site name. The init deploy command delegates to site setup and can select a source checkout explicitly. It prompts for missing site settings and reads a prompted token with terminal echo disabled. Account and token settings are shared across sites in the private ignored environment file. The CLI creates distinct cold and working profiles in the OS credential store and reuses existing settings and keys on retry. Setup presents a saved Terraform plan for confirmation before applying it, verifies the expected cold root over the site’s HTTPS endpoint and issues the initial epoch. Future issuance requires an explicit authority command. Upgrading an existing operator-key deployment requires an explicit Terraform apply before setup can issue its first epoch." ;
+  r:comment "Setup defaults to dev and accepts a site name. Init deploy can choose a checkout. Setup prompts for missing settings and hides prompted tokens. Onboarding writes scoped Terraform and R2 credentials to an ignored private environment file and sends the dev Worker token to the main-only GitHub dev environment. Failed delivery triggers revocation. Setup reuses settings and distinct cold and working profiles in the OS credential store. It asks the operator to approve a saved Terraform plan, verifies the cold root over HTTPS and issues the initial epoch. Later issuance needs an authority command. Operator-key upgrades need an explicit Terraform apply before initial issuance." ;
   :implementedBy cli:init.rs, cli:setup.rs, cli:setup\/config.rs,
-    cf:deploy.sh, doc:operations.md ;
+    cf:deploy.sh, cf:credentials.py, doc:operations.md ;
   :verifiedBy ct:init.rs, ct:http.rs,
-    cf:tests\/test_deploy.py, qa:setup-keyring.sh .
+    cf:tests\/test_deploy.py, cf:tests\/test_credentials.py, qa:setup-keyring.sh .
 
 :verification a :Capability ;
   :partOf :release ;
