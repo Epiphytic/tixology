@@ -127,7 +127,7 @@ fn nondelegable_authority_cannot_designate_and_issuer_revocation_disables_checko
     designation["max_ttl"] = json!(60);
     designation["recipients"] = json!([pubkey(1)]);
     manage(&p, 3, "designate", designation.clone(), 403);
-    manage(&p, 2, "designate", designation, 200);
+    manage(&p, 2, "designate", designation.clone(), 200);
     let mut withdraw = scope.clone();
     withdraw["manager"] = json!(pubkey(4));
     manage(&p, 3, "withdraw", withdraw.clone(), 403);
@@ -140,9 +140,16 @@ fn nondelegable_authority_cannot_designate_and_issuer_revocation_disables_checko
         json!({"scope_kind":"task","scope_path":"missing","reference":"deploy"}),
         403,
     );
-    manage(&p, 4, "checkout", scope.clone(), 200);
+    let old = manage(&p, 4, "checkout", scope.clone(), 200);
     p.check(1, "POST", "/grants/issuer/revoke", None, 200);
-    manage(&p, 4, "checkout", scope, 403);
+    manage(&p, 4, "checkout", scope.clone(), 403);
+    manage(&p, 1, "designate", designation.clone(), 200);
+    manage(&p, 1, "designate", designation, 409);
+    let replacement = manage(&p, 4, "checkout", scope, 200);
+    assert_ne!(
+        old["checkout_generation"],
+        replacement["checkout_generation"]
+    );
 }
 
 type Relay = tungstenite::WebSocket<std::net::TcpStream>;

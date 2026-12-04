@@ -203,6 +203,23 @@ impl Operation<'_> {
                     json!(max_ttl),
                     json!(json!(recipients).to_string()),
                 ]);
+                let existing = self.query(
+                    "SELECT grant_id FROM secret_designations
+                     WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3 AND manager = ?4",
+                    &args[..4],
+                )?;
+                if let Some(row) = existing.first() {
+                    if self.designation_live(&row["grant_id"], manager)? {
+                        return Err(Failure::new(409, "designation already exists"));
+                    }
+                    // Remove the stale checkout by cascading only this manager's
+                    // designation. A replacement always needs a new checkout.
+                    self.query(
+                        "DELETE FROM secret_designations
+                         WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3 AND manager = ?4",
+                        &args[..4],
+                    )?;
+                }
                 if self
                     .query(
                         "INSERT INTO secret_designations VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
@@ -218,7 +235,7 @@ impl Operation<'_> {
             "withdraw" => {
                 let mut args = scope.to_vec();
                 args.push(json!(manager_key(input.manager.as_deref())?));
-                self.withdraw_designation(&path, &args)?;
+                self.withdraw_designation(&path, &args, deployment)?;
                 Ok(json!({"reference":input.reference}))
             }
             "block" | "unblock" => {
@@ -240,14 +257,36 @@ impl Operation<'_> {
         }
     }
 
-    fn withdraw_designation(&self, path: &str, args: &[Value]) -> Result<(), Failure> {
+    fn withdraw_designation(
+        &self,
+        path: &str,
+        args: &[Value],
+        deployment: bool,
+    ) -> Result<(), Failure> {
+        // The deployment view exposes the real ancestry directly. Project
+        // projections store it separately so projected grants remain roots
+        // for the existing authorization checks.
+        let (parent, projected) = if deployment {
+            ("g.parent_id", "")
+        } else {
+            (
+                "coalesce(g.parent_id, p.parent_id)",
+                "LEFT JOIN projected_grant_parents p ON p.grant_id = g.id",
+            )
+        };
         let lineage = self.query(
-            "WITH RECURSIVE lineage(id, parent_id) AS (
-                 SELECT g.id, g.parent_id FROM secret_designations d JOIN grants g ON g.id = d.grant_id
-                 WHERE d.scope_kind = ?1 AND d.scope_path = ?2 AND d.reference = ?3 AND d.manager = ?4
-                 UNION ALL SELECT g.id, g.parent_id FROM grants g JOIN lineage l ON g.id = l.parent_id
-             )
-             SELECT id FROM lineage",
+            &format!(
+                "WITH RECURSIVE lineage(id, parent_id, depth) AS (
+                     SELECT g.id, {parent}, 1 FROM secret_designations d
+                     JOIN grants g ON g.id = d.grant_id {projected}
+                     WHERE d.scope_kind = ?1 AND d.scope_path = ?2 AND d.reference = ?3 AND d.manager = ?4
+                     UNION ALL
+                     SELECT g.id, {parent}, l.depth + 1
+                     FROM lineage l JOIN grants g ON g.id = l.parent_id {projected}
+                     WHERE l.depth < 32
+                 )
+                 SELECT id FROM lineage"
+            ),
             args,
         )?;
         let authorized = self.effective_grants()?.iter().any(|grant| {
