@@ -254,7 +254,12 @@ async fn deliver(
                 } else {
                     serde_json::to_string(event.as_ref()).expect("serialize watch event")
                 };
-                if !matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(payload.into()))).await, Ok(Ok(()))) {
+                let sent = tokio::select! {
+                    biased;
+                    () = &mut expiry => break access_ended,
+                    result = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(payload.into()))) => result,
+                };
+                if !matches!(sent, Ok(Ok(()))) {
                     return;
                 }
             }

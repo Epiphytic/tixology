@@ -958,7 +958,10 @@ fn idle_jwt_watch_closes_when_its_credential_expires() {
         "GET /projects/alpha/watch?branch=/task/ HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
         server.address,
     ).unwrap();
-    let mut reader = BufReader::new(stream);
+    assert_watch_expires(BufReader::new(stream), expires);
+}
+
+fn assert_watch_expires(mut reader: impl BufRead, expires: i64) {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     assert!(line.starts_with("HTTP/1.1 101 "), "{line}");
@@ -980,7 +983,7 @@ fn idle_jwt_watch_closes_when_its_credential_expires() {
     assert_eq!(u16::from_be_bytes([high, low]), 4003);
     assert!(
         epoch_seconds() >= expires,
-        "watch closed before its token expired"
+        "watch closed before its credential expired"
     );
 }
 
@@ -1249,6 +1252,18 @@ fn x509_listener_requires_peer_proof_and_consumes_each_mutation_once() {
     let issued_at = epoch_seconds();
     assert_eq!(post(client.clone(), issued_at).unwrap(), 201);
     assert_eq!(post(client.clone(), issued_at).unwrap(), 409);
+    let tcp = TcpStream::connect(tls_address).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
+    let connection = ClientConnection::new(
+        std::sync::Arc::new(client.clone()),
+        ServerName::try_from("localhost").unwrap(),
+    )
+    .unwrap();
+    let mut watch = StreamOwned::new(connection, tcp);
+    watch.write_all(
+        b"GET /projects/alpha/watch?branch=/task/ HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+    ).unwrap();
+    assert_watch_expires(BufReader::new(watch), expires_at);
     while epoch_seconds() <= expires_at {
         std::thread::sleep(Duration::from_millis(20));
     }
