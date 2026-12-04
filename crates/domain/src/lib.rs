@@ -16,6 +16,8 @@ mod export;
 mod forest;
 mod history;
 mod imports;
+mod pools;
+pub use pools::PoolEvidence;
 mod proposals;
 mod provision;
 mod search;
@@ -27,7 +29,8 @@ mod watch;
 
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{
-    WatchEvent, WatchFilter, authorize_watch, authorize_watch_event, drain_watch_events,
+    WatchEvent, WatchFilter, authorize_federated_watch, authorize_federated_watch_event,
+    authorize_watch, authorize_watch_event, drain_watch_events,
 };
 
 pub use tixology::MAX_BODY_BYTES;
@@ -58,6 +61,8 @@ pub const MIGRATION_V10: &str = include_str!("../../../migrations/0010_agent_cla
 pub const MIGRATION_V11: &str = include_str!("../../../migrations/0011_claim_revisions.sql");
 pub const MIGRATION_SECRETS: &str = include_str!("../../../migrations/0012_secret_routing.sql");
 
+pub const MIGRATION_POOLS: &str = include_str!("../../../migrations/0013_federated_pools.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
@@ -71,6 +76,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_V10,
     MIGRATION_V11,
     MIGRATION_SECRETS,
+    MIGRATION_POOLS,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -158,13 +164,27 @@ pub fn dispatch_bound_project(
     now_micros: i64,
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
+    dispatch_federated_project(db, req, project, now_micros, transport, None)
+}
+
+/// Hosts supply membership evidence only from the verified credential.
+pub fn dispatch_federated_project(
+    db: &dyn Db,
+    req: &Request,
+    project: &str,
+    now_micros: i64,
+    transport: Option<SecretTransport<'_>>,
+    evidence: Option<&PoolEvidence>,
+) -> Result<Reply, Failure> {
     if req.body.len() > MAX_BODY_BYTES {
         return Err(Failure::new(413, "request body too large"));
     }
-    let operation = Operation::new(db, req, project, now_micros);
-    if operation.key_revoked(&req.principal)? {
+    let mut operation = Operation::new(db, req, project, now_micros);
+    if req.principal.starts_with("pool:") || operation.key_revoked(&req.principal)? {
         return Err(Failure::forbidden());
     }
+
+    operation.evidence = evidence;
 
     if let Some(SecretTransport::Relay {
         deployment,
@@ -288,8 +308,10 @@ pub fn dispatch_bound_project(
         ) => false,
         (
             "POST",
-            ["bootstrap" | "grants" | "nodes" | "edges" | "history"] | ["roots", "recover"],
+            ["bootstrap" | "grants" | "nodes" | "edges" | "history" | "pool-bindings"]
+            | ["roots", "recover"],
         ) => true,
+        ("POST", ["pool-bindings", _, "remove"] | ["principals", _, "disable"]) => false,
         ("POST", ["grants" | "keys", _, "revoke"]) | ("PUT" | "PATCH", ["nodes", _]) => false,
         _ => return Err(Failure::new(404, "route not found")),
     };
@@ -302,6 +324,9 @@ pub fn dispatch_bound_project(
         ["bootstrap"] => operation.issue_roots(false),
         ["roots", "recover"] => operation.issue_roots(true),
         ["grants"] => operation.delegate(),
+        ["pool-bindings"] => operation.add_pool_binding(),
+        ["pool-bindings", id, "remove"] => operation.remove_pool_binding(id),
+        ["principals", principal, "disable"] => operation.disable_principal(principal),
         ["grants", id, "revoke"] => operation.revoke_grant(id),
         ["keys", key, "revoke"] => operation.revoke_key(key),
         ["nodes"] => operation.create_node(),
@@ -336,6 +361,7 @@ struct Operation<'a> {
     req: &'a Request,
     project: &'a str,
     now_micros: i64,
+    evidence: Option<&'a PoolEvidence>,
 }
 
 impl<'a> Operation<'a> {
@@ -345,6 +371,7 @@ impl<'a> Operation<'a> {
             req,
             project,
             now_micros,
+            evidence: None,
         }
     }
 

@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Db, Failure, Operation,
-    authority::{CLAIM, GrantRequest, READ, WRITE, validate_principal},
+    authority::{CLAIM, Grant, GrantRequest, READ, WRITE, validate_principal},
     forest::{CreateNode, StoredNode, not_found, tree},
     validate_id,
 };
@@ -16,12 +16,12 @@ const READY_PAGE_SIZE: u16 = 100;
 // Grant ancestry is bounded by the delegation depth limit.
 const QUEUE_GRANTS: &str = "
 WITH RECURSIVE lineage(leaf, parent_id, depth) AS (
-    SELECT id, parent_id, 1 FROM grants
+    SELECT id, coalesce(parent_id, (SELECT parent_id FROM projected_grant_parents WHERE grant_id = grants.id)), 1 FROM grants
     WHERE recipient = ?2 AND tree = 'task' AND (actions & ?3) != 0
       AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?1)
       AND recipient NOT IN (SELECT principal FROM revoked_keys)
     UNION ALL
-    SELECT l.leaf, g.parent_id, l.depth + 1
+    SELECT l.leaf, coalesce(g.parent_id, (SELECT parent_id FROM projected_grant_parents WHERE grant_id = g.id)), l.depth + 1
     FROM lineage l JOIN grants g ON l.parent_id = g.id
     WHERE l.depth < 32 AND g.revoked_at IS NULL
       AND (g.expires_at IS NULL OR g.expires_at > ?1)
@@ -141,6 +141,7 @@ pub(super) fn accessible_queue_branches(
     db: &dyn Db,
     now: i64,
     principal: &str,
+    pool_reads: Vec<Grant>,
 ) -> Result<Vec<String>, Failure> {
     let grants = db
         .query(
@@ -148,10 +149,17 @@ pub(super) fn accessible_queue_branches(
             &[json!(now), json!(principal), json!(READ | CLAIM)],
         )
         .map_err(|_| Failure::internal())?;
-    let grants = grants
+    let mut grants = grants
         .into_iter()
         .map(|grant| serde_json::from_value(grant).map_err(|_| Failure::internal()))
         .collect::<Result<Vec<_>, _>>()?;
+    if !pool_reads.is_empty() {
+        grants.extend(pool_reads.into_iter().map(|grant| QueueGrant {
+            branch: grant.branch,
+            actions: READ,
+        }));
+        grants.sort_unstable_by(|left, right| left.branch.cmp(&right.branch));
+    }
     Ok(intersect_branches(&grants)
         .into_iter()
         .map(str::to_owned)
@@ -219,7 +227,10 @@ impl Operation<'_> {
 
     fn ready_queue(&self, after: &str, limit: u16) -> Result<Vec<Value>, Failure> {
         let mut tasks = Vec::new();
-        for branch in accessible_queue_branches(self.db, self.req.now, &self.req.principal)? {
+        let pool_reads = self.pool_reads(Some("task"), None)?;
+        for branch in
+            accessible_queue_branches(self.db, self.req.now, &self.req.principal, pool_reads)?
+        {
             let branch = branch.as_str();
             // '/' falls immediately before '0' in SQLite's BINARY collation.
             // Therefore all paths below this grant fit in one range.

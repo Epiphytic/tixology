@@ -739,3 +739,92 @@ fn a_deployment_delegate_cannot_revoke_keys_deployment_wide() {
         200,
     );
 }
+
+#[test]
+fn project_local_disable_cascades_through_projected_grants_and_releases_leases() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, "/epochs", json!({"id":"epoch","recipient":ROOT}), 1),
+        201,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/grants",
+            json!({
+                "id":"child", "parent_id":"epoch", "recipient":CHILD
+            }),
+            2,
+        ),
+        201,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            CHILD,
+            "/grants",
+            json!({
+                "id":"grandchild", "parent_id":"child", "recipient":GRANDCHILD
+            }),
+            3,
+        ),
+        201,
+    );
+
+    let mut red = Host::new();
+    let mut blue = Host::new();
+    for (project, host) in [("red", &mut red), ("blue", &mut blue)] {
+        let snapshot = deployment_snapshot(&Sql(&ledger, None), OP, project, 10).unwrap();
+        reconcile_deployment(&Sql(&host.conn, None), &snapshot, 10).unwrap();
+        host.invoke(
+            GRANDCHILD,
+            "POST",
+            "/tasks/legacy/claim",
+            json!({"lease_seconds":30}),
+            200,
+        );
+    }
+
+    red.invoke(
+        ROOT,
+        "POST",
+        &format!("/principals/{CHILD}/disable"),
+        Value::Null,
+        200,
+    );
+    red.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 404);
+    red.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":30}),
+        200,
+    );
+    blue.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 200);
+
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/grants",
+            json!({
+                "id":"next", "parent_id":"epoch", "recipient":CHILD,
+                "project":"red", "branch":"/spec/", "actions":["read"]
+            }),
+            4,
+        ),
+        201,
+    );
+    let previous = applied_deployment_version(&Sql(&red.conn, None)).unwrap();
+    let updated = deployment_snapshot_since(&Sql(&ledger, None), OP, "red", 10, previous).unwrap();
+    reconcile_deployment(&Sql(&red.conn, None), &updated, 10).unwrap();
+    red.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 403);
+    red.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 404);
+}

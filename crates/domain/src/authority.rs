@@ -26,7 +26,7 @@ pub(super) const ACTIONS: [(&str, u8); 7] = [
 // unrelated grant trees out of the query and guards the recursion limit.
 const LIVE_GRANTS: &str = "
 WITH RECURSIVE lineage(leaf, id, parent_id, live, depth) AS (
-    SELECT id, id, parent_id,
+    SELECT id, id, coalesce(parent_id, (SELECT parent_id FROM projected_grant_parents WHERE grant_id = grants.id)),
            revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?1)
                AND recipient NOT IN (SELECT principal FROM revoked_keys),
            1
@@ -34,7 +34,7 @@ WITH RECURSIVE lineage(leaf, id, parent_id, live, depth) AS (
     WHERE (recipient = ?2 AND (?3 IS NULL OR tree = ?3) AND (actions & ?4) = ?4
            AND (?5 IS NULL OR substr(?5, 1, length(branch)) = branch)) OR id = ?6
     UNION ALL
-    SELECT l.leaf, g.id, g.parent_id,
+    SELECT l.leaf, g.id, coalesce(g.parent_id, (SELECT parent_id FROM projected_grant_parents WHERE grant_id = g.id)),
            l.live AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > ?1)
                AND g.recipient NOT IN (SELECT principal FROM revoked_keys),
            l.depth + 1
@@ -45,7 +45,7 @@ SELECT g.* FROM grants g JOIN lineage l ON g.id = l.leaf
 WHERE l.parent_id IS NULL AND l.live
   AND (?7 = 0 OR (g.delegable = 1 AND coalesce(g.deployment_depth, g.depth) < 32))
 ORDER BY CASE WHEN g.expires_at IS NULL THEN 0 ELSE 1 END, g.expires_at DESC, g.id
-LIMIT CASE WHEN ?3 IS NULL AND ?6 IS NULL THEN -1 ELSE 1 END";
+LIMIT CASE WHEN ?5 IS NULL AND ?6 IS NULL THEN -1 ELSE 1 END";
 
 pub(super) fn permitted_for(
     db: &dyn Db,
@@ -70,6 +70,36 @@ pub(super) fn permitted_for(
         )
         .map_err(|_| Failure::internal())?
         .is_empty())
+}
+
+pub(super) fn recipient_reads(
+    db: &dyn Db,
+    now: i64,
+    recipient: &str,
+    tree: Option<&str>,
+    path: Option<&str>,
+) -> Result<Vec<Grant>, Failure> {
+    db.query(
+        LIVE_GRANTS,
+        &[
+            json!(now),
+            json!(recipient),
+            json!(tree),
+            json!(READ),
+            json!(path),
+            Value::Null,
+            json!(0),
+        ],
+    )
+    .map_err(|_| Failure::internal())?
+    .into_iter()
+    .map(|row| serde_json::from_value::<Grant>(row).map_err(|_| Failure::internal()))
+    .filter(|result| {
+        !result
+            .as_ref()
+            .is_ok_and(|grant| grant.actions != READ || grant.delegable != 0)
+    })
+    .collect()
 }
 
 pub(super) fn scoped_actions(
@@ -214,7 +244,14 @@ impl Operation<'_> {
     }
 
     pub(super) fn permitted(&self, tree: &str, path: &str, action: u8) -> Result<bool, Failure> {
-        self.permitted_for(&self.req.principal, tree, path, action)
+        if self.permitted_for(&self.req.principal, tree, path, action)? {
+            return Ok(true);
+        }
+        if action != READ {
+            return Ok(false);
+        }
+        let reads = self.pool_reads(Some(tree), Some(path))?;
+        Ok(!reads.is_empty())
     }
 
     pub(super) fn permitted_for(
@@ -246,24 +283,52 @@ impl Operation<'_> {
     }
 
     pub(super) fn read_branches(&self) -> Result<Vec<String>, Failure> {
-        self.query(
-            LIVE_GRANTS,
-            &[
-                json!(self.req.now),
-                json!(self.req.principal),
-                Value::Null,
-                json!(READ),
-                Value::Null,
-                Value::Null,
-                json!(0),
-            ],
+        let mut branches = self
+            .query(
+                LIVE_GRANTS,
+                &[
+                    json!(self.req.now),
+                    json!(self.req.principal),
+                    Value::Null,
+                    json!(READ),
+                    Value::Null,
+                    Value::Null,
+                    json!(0),
+                ],
+            )?
+            .into_iter()
+            .map(|row| {
+                row["branch"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(Failure::internal)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        branches.extend(
+            self.pool_reads(None, None)?
+                .into_iter()
+                .map(|grant| grant.branch),
+        );
+        Ok(branches)
+    }
+
+    pub(super) fn pool_reads(
+        &self,
+        tree: Option<&str>,
+        path: Option<&str>,
+    ) -> Result<Vec<Grant>, Failure> {
+        crate::pools::pool_reads(
+            self.db,
+            self.req.now,
+            &self.req.principal,
+            tree,
+            path,
+            self.evidence,
         )?
         .into_iter()
-        .map(|row| {
-            row["branch"]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(Failure::internal)
+        .map(|(grant, binding)| {
+            self.audit_pool("read", &grant.recipient, Some(&grant.id), Some(&binding.id))?;
+            Ok(grant)
         })
         .collect()
     }
@@ -439,7 +504,12 @@ impl Operation<'_> {
                 "grant ID is reserved for project roots",
             ));
         }
-        validate_principal(recipient)?;
+        let pool = recipient.strip_prefix("pool:");
+        if let Some(name) = pool {
+            validate_id(name)?;
+        } else {
+            validate_principal(recipient)?;
+        }
         // Reuse the baseline's exact canonical path validation.
         tixology::Node {
             id: input.id.clone(),
@@ -453,6 +523,11 @@ impl Operation<'_> {
             return Err(Failure::bad_request("tree must match the grant branch"));
         }
         let actions = action_mask(&input.actions)?;
+        if pool.is_some() && (actions != READ || input.delegable != Some(false)) {
+            return Err(Failure::bad_request(
+                "pools require a nondelegable read grant",
+            ));
+        }
 
         let parent = self
             .live_grant(&input.parent_id)?
@@ -490,6 +565,9 @@ impl Operation<'_> {
             revoked_at: None,
         };
         self.insert_grant(&grant)?;
+        if pool.is_some() {
+            self.audit_pool("grant", recipient, Some(&grant.id), None)?;
+        }
         Ok(grant.public())
     }
 
@@ -517,13 +595,19 @@ impl Operation<'_> {
             return Err(Failure::forbidden());
         }
         let rows = self.query(
-            "UPDATE grants SET revoked_at = coalesce(revoked_at, ?2) WHERE id = ?1 RETURNING revoked_at",
+            "UPDATE grants SET revoked_at = coalesce(revoked_at, ?2) WHERE id = ?1 RETURNING revoked_at, recipient",
             &[json!(id), json!(self.req.now)],
         )?;
         let row = rows
             .first()
             .ok_or_else(|| Failure::new(404, "grant not found"))?;
         self.release_unclaimable_leases("SELECT id FROM grants WHERE id = ?2", json!(id))?;
+        if let Some(recipient) = row["recipient"]
+            .as_str()
+            .filter(|recipient| recipient.starts_with("pool:"))
+        {
+            self.audit_pool("revoke", recipient, Some(id), None)?;
+        }
         Ok(json!({"id": id, "revoked_at": row["revoked_at"]}))
     }
 
@@ -563,7 +647,11 @@ impl Operation<'_> {
         )
     }
 
-    fn release_unclaimable_leases(&self, affected: &str, scope: Value) -> Result<(), Failure> {
+    pub(super) fn release_unclaimable_leases(
+        &self,
+        affected: &str,
+        scope: Value,
+    ) -> Result<(), Failure> {
         release_unclaimable_leases(self.db, self.req.now, affected, scope)
     }
 
@@ -583,10 +671,13 @@ pub fn is_nostr_principal(key: &str) -> bool {
 }
 
 pub(super) fn validate_principal(principal: &str) -> Result<(), Failure> {
-    let key = principal.strip_prefix("jwt:").unwrap_or(principal);
+    let key = principal
+        .strip_prefix("jwt:")
+        .or_else(|| principal.strip_prefix("spiffe:"))
+        .unwrap_or(principal);
     if !is_nostr_principal(key) {
         return Err(Failure::bad_request(
-            "expected a lowercase hex Nostr public key or JWT principal",
+            "expected a lowercase hex Nostr public key, JWT principal, or SPIFFE principal",
         ));
     }
     Ok(())
@@ -609,6 +700,11 @@ pub(super) fn release_unclaimable_leases(
                      UNION
                      SELECT g.id, g.recipient, g.branch
                      FROM affected a JOIN grants g ON g.parent_id = a.id
+                     WHERE (g.actions & ?3) != 0
+                     UNION
+                     SELECT g.id, g.recipient, g.branch
+                     FROM affected a JOIN projected_grant_parents p ON p.parent_id = a.id
+                     JOIN grants g ON g.id = p.grant_id
                      WHERE (g.actions & ?3) != 0
                  )
                  SELECT DISTINCT l.task_id, l.owner, n.path
