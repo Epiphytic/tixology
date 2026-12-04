@@ -170,15 +170,14 @@ impl FederatedConfig {
         self.profiles.get(name)
     }
 
-    /// Keep the original JWT verifier separate from configured SVID profiles.
+    /// Keep the original JWT verifier separate from every federated profile.
     pub fn validate_legacy(&self, legacy: &JwtConfig) -> Result<(), Error> {
         if self.profiles.values().any(|profile| {
-            matches!(profile.kind, ProfileKind::JwtSvid { .. })
-                && (profile.audience == legacy.audience
-                    || profile
-                        .pinned
-                        .as_ref()
-                        .is_some_and(|keys| keys.overlaps_legacy(legacy)))
+            profile.audience == legacy.audience
+                || profile
+                    .pinned
+                    .as_ref()
+                    .is_some_and(|keys| keys.overlaps_legacy(legacy))
         }) {
             return Err(Error::TrustConfig);
         }

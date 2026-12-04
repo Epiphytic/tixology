@@ -135,6 +135,10 @@ tix request POST "/principals/$worker/disable"
 
 Removing a local binding cuts off that membership immediately. Direct grants retain their own scopes. Removing an issuer-side group takes effect as tokens expire, with the maximum accepted lifetime set by the verifier. A project-local disable cuts off direct, pool and dependent authorization and releases claims that have lost authority. The disable persists across sign-ins. Pool audit records identify the individual, binding and grant used.
 
+## Deploy Worker trust changes
+
+Deploy the first federated Worker and subsequent changes to federated or legacy JWT trust configuration at 100% traffic in one deployment. During a percentage rollout, a Worker and its trust Durable Object can run different configurations. Remote-profile authentication then fails closed until the versions agree. Ordinary issuer signing-key rotation through the configured JWKS URL does not require a deployment.
+
 ## Reproduce the checks
 
 Run `make check` for the common HTTP contract on SQLite and workerd. Run `python3 qa/profile.py --federated-only` for the host measurements. The workload, percentiles, memory use and build sizes are recorded in the [performance report](federated-auth-performance.md). For the live client tests build the CLI and native crates, then run the following. The OIDC fixture uses Python's cryptography package, OpenSSL and a disposable keychain. On Linux run it under an unlocked disposable Secret Service session. The SPIFFE fixture needs a Workload API issuing the selected identity and its public trust-domain bundle, available from `spire-server bundle show -format spiffe`.

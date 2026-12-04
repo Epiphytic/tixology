@@ -222,6 +222,15 @@ fn legacy_profile_and_federated_workloads_cannot_share_audience_or_keys() {
     assert!(config.validate_legacy(&legacy("svid", 4)).is_err());
     assert!(config.validate_legacy(&legacy("legacy", 1)).is_err());
 
+    assert!(config.validate_legacy(&legacy("api", 4)).is_err());
+    let mut pinned = configuration();
+    let teams = pinned["profiles"]["teams"].as_object_mut().unwrap();
+    teams.remove("discovery_url");
+    teams.remove("jwks_origin");
+    teams.insert("jwks".into(), json!({"keys":[jwk(4, "sig")]}));
+    let pinned = FederatedConfig::from_json(&pinned.to_string()).unwrap();
+    assert!(pinned.validate_legacy(&legacy("legacy", 4)).is_err());
+
     let profile = config.profile("teams").unwrap();
     let snapshot = profile
         .trust_keys(&json!({"keys":[jwk(4, "sig")]}).to_string())
