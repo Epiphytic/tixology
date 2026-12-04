@@ -147,6 +147,8 @@ pub struct DeploymentSnapshot {
     after: Option<DeploymentProgress>,
     next: Option<i64>,
     grants: Vec<ProjectGrant>,
+    #[serde(default)]
+    secret_managers: Vec<Value>,
     revocations: Vec<Revocation>,
 }
 
@@ -535,6 +537,11 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         .split('/')
         .collect();
     let mut grant = match segments.as_slice() {
+        ["secrets", action @ ("designate" | "withdraw" | "checkout" | "renew" | "release")] => {
+            let body = operation.manage_secrets_at(action, true)?;
+            advance(db)?;
+            return Ok(Reply { status: 200, body });
+        }
         ["epochs"] => issue_epoch(&operation, generation, cold)?,
         ["grants"] => delegate(&operation, generation, cold)?,
         ["keys", key, "revoke"] => {
@@ -641,8 +648,17 @@ pub fn deployment_snapshot_page(
             grants.extend(grant.projected());
         }
     }
+    let secret_managers = if next.is_none() {
+        query(db, "SELECT d.reference, d.manager, d.purpose, d.recipients, d.max_ttl,
+                 d.grant_id, c.generation, c.expires_at
+             FROM secret_designations d JOIN grants g ON g.id=d.grant_id
+             LEFT JOIN secret_checkouts c USING(scope_kind,scope_path,reference,manager)
+             ORDER BY d.reference, d.manager", &[])?
+    } else {
+        Vec::new()
+    };
     Ok(DeploymentSnapshot {
-        version,
+        secret_managers,        version,
         since: previous,
         after,
         next,
@@ -787,6 +803,27 @@ pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
     Ok(json!({"grants": public}))
 }
 
+/// Mirror only root-scoped authority. Project and subtree designations remain local.
+fn project_secret_managers(db: &dyn Db, rows: &[Value]) -> Result<(), Failure> {
+    query(db, "DELETE FROM secret_checkouts WHERE scope_kind=0", &[])?;
+    query(db, "DELETE FROM secret_designations WHERE scope_kind=0", &[])?;
+    for batch in rows.chunks(8) {
+        let encoded = json!(serde_json::to_string(batch).map_err(|_| Failure::internal())?);
+        let args = std::slice::from_ref(&encoded);
+        query(db, "INSERT INTO secret_designations
+            SELECT 0,'/task/', r.value->>'$.reference',r.value->>'$.manager',g.id,
+                r.value->>'$.purpose',r.value->>'$.max_ttl',r.value->>'$.recipients'
+            FROM json_each(?1) r JOIN grants g ON g.id=r.value->>'$.grant_id'
+            WHERE g.revoked_at IS NULL", args)?;
+        query(db, "INSERT INTO secret_checkouts
+            SELECT 0,'/task/', d.reference,d.manager,r.value->>'$.generation',r.value->>'$.expires_at'
+            FROM json_each(?1) r JOIN secret_designations d ON d.scope_kind=0
+                AND d.reference=r.value->>'$.reference' AND d.manager=r.value->>'$.manager'
+            WHERE r.value->>'$.generation' IS NOT NULL", args)?;
+    }
+    Ok(())
+}
+
 /// Reconcile only snapshots at least as recent as the last committed
 /// projection. Run this and the project operation in serialized transactions.
 pub fn reconcile_deployment(
@@ -884,6 +921,7 @@ pub fn apply_deployment_page(
         &[json!(grants)],
     )?;
     }
+    project_secret_managers(db, &snapshot.secret_managers)?;
     query(
         db,
         "INSERT INTO deployment_projection (singleton, version, ledger, revision) VALUES (1, ?1, ?2, ?3)

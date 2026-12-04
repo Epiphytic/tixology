@@ -253,3 +253,53 @@ fn profile_deployment_grants() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires isolated deployment authority and two projects"]
+fn deployment_secret_checkout_reaches_two_projects() {
+    let registry = authority();
+    epoch(11, 42, "shared-secrets");
+    let scope = json!({"scope_kind":"root","scope_path":"","reference":"registry-read"});
+    let mut policy = scope.clone();
+    policy["manager"] = json!(pubkey(43));
+    policy["purpose"] = json!("Pull the project image");
+    policy["max_ttl"] = json!(120);
+    policy["recipients"] = json!([pubkey(42)]);
+    registry.check(42, "POST", "/secrets/designate", Some(policy), 200);
+    let checkout = registry.check(43, "POST", "/secrets/checkout", Some(scope.clone()), 200);
+    let mut catalogs = Vec::new();
+    for id in ["north", "south"] {
+        let project = project(id);
+        project.check(42, "POST", "/bootstrap", None, 201);
+        project.check(42, "POST", "/nodes", Some(node("work")), 201);
+        let claim = project.check(42, "POST", "/tasks/work/claim", None, 200);
+        let route = format!(
+            "/tasks/work/secrets?lease_generation={}",
+            claim["generation"].as_str().unwrap()
+        );
+        let catalog = project.check(42, "GET", &route, None, 200);
+        assert_eq!(
+            catalog["catalog"][0]["checkout_generation"],
+            checkout["checkout_generation"]
+        );
+        denied(
+            &project,
+            43,
+            "POST",
+            "/secrets/checkout",
+            Some(scope.clone()),
+        );
+        catalogs.push((project, route));
+    }
+    revoke(42, 43);
+    for (project, route) in catalogs {
+        let catalog = project.check(42, "GET", &route, None, 200);
+        assert!(
+            catalog["catalog"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["available"] != true)
+        );
+    }
+}

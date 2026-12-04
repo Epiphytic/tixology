@@ -283,6 +283,9 @@ enum KeyCommand {
 
 #[derive(Subcommand)]
 enum AuthorityCommand {
+    /// Manage a reference across all projects in a cold-root deployment
+    #[command(subcommand)]
+    Secrets(claim_commands::SecretAdmin),
     /// Print the live deployment's cold root and current epoch
     Status,
     /// Authorize an epoch using the cold root
@@ -965,6 +968,11 @@ fn run_authority(
             nostr_public_key(&recipient).map_err(input_error)?;
             setup::epoch_request(&id, &recipient, expires_at)
         }
+        AuthorityCommand::Secrets(cmd) => {
+            let mut request = cmd.request().map_err(input_error)?;
+            request.route = format!("{}{}", setup::AUTHORITY, request.route);
+            request
+        }
         AuthorityCommand::Grant { file } => {
             let body = read_json(&file).map_err(input_error)?;
             Request::new(
@@ -1043,6 +1051,7 @@ mod agent_command_tests {
             vec!["comment", "ticket", "For information"],
             vec!["comments", "ticket", "--after", "7"],
             vec!["secrets", "designate", "-"],
+            vec!["authority", "secrets", "checkout", "-"],
             vec!["secrets", "catalog", "ticket", "--generation", "generation"],
             vec!["approvals", "list"],
             vec!["approvals", "--wait"],

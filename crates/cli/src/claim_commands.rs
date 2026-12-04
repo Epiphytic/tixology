@@ -117,7 +117,7 @@ fn ticket_token(
 }
 
 #[derive(Subcommand)]
-pub(crate) enum SecretsCommand {
+pub(crate) enum SecretAdmin {
     /// Designate a manager using policy JSON (file or -)
     Designate {
         file: PathBuf,
@@ -143,28 +143,11 @@ pub(crate) enum SecretsCommand {
     Release {
         file: PathBuf,
     },
-    /// Discover permitted secret references for a claimed ticket
-    Catalog {
-        id: String,
-        #[arg(long)]
-        generation: String,
-    },
 }
 
-impl SecretsCommand {
+impl SecretAdmin {
     pub(crate) fn request(self) -> Result<Request> {
         let (action, file) = match self {
-            Self::Catalog { id, generation } => {
-                validate_id(&id)?;
-                let query = url::form_urlencoded::Serializer::new(String::new())
-                    .append_pair("lease_generation", &generation)
-                    .finish();
-                return Ok(Request::new(
-                    Method::GET,
-                    format!("/tasks/{id}/secrets?{query}"),
-                    None,
-                ));
-            }
             Self::Designate { file } => ("designate", file),
             Self::Withdraw { file } => ("withdraw", file),
             Self::Block { file } => ("block", file),
@@ -178,5 +161,36 @@ impl SecretsCommand {
             format!("/secrets/{action}"),
             Some(read_json(&file)?),
         ))
+    }
+}
+
+#[derive(Subcommand)]
+pub(crate) enum SecretsCommand {
+    #[command(flatten)]
+    Admin(SecretAdmin),
+    /// Discover permitted secret references for a claimed ticket
+    Catalog {
+        id: String,
+        #[arg(long)]
+        generation: String,
+    },
+}
+
+impl SecretsCommand {
+    pub(crate) fn request(self) -> Result<Request> {
+        match self {
+            Self::Admin(admin) => admin.request(),
+            Self::Catalog { id, generation } => {
+                validate_id(&id)?;
+                let query = url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("lease_generation", &generation)
+                    .finish();
+                Ok(Request::new(
+                    Method::GET,
+                    format!("/tasks/{id}/secrets?{query}"),
+                    None,
+                ))
+            }
+        }
     }
 }
