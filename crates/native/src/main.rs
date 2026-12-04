@@ -182,7 +182,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         Err(_) => return unauthorized.into_response(),
     };
     let method = parts.method.as_str();
-    let (principal, event_id, valid_until, jwt_expires_at) =
+    let (principal, event_id, valid_until, credential_expires_at) =
         if method == "GET" && target.as_str() == "/v1/deployment" && body.is_empty() {
             (String::new(), String::new(), i64::MAX, None)
         } else {
@@ -235,7 +235,14 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         operator: server.operator,
     };
     if !deployment && request.method == "GET" && request.route.split('?').next() == Some("/watch") {
-        return watch::upgrade(parts, server.store, project_db, request, jwt_expires_at).await;
+        return watch::upgrade(
+            parts,
+            server.store,
+            project_db,
+            request,
+            credential_expires_at,
+        )
+        .await;
     }
     let project_url = format!("{}/projects/{project}", server.origin);
     if !deployment && request.method == "GET" && request.route == "/secrets/relay" {
@@ -256,7 +263,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
             server.store.bound_request(
                 &project_db,
                 request,
-                jwt_expires_at,
+                credential_expires_at,
                 Some(SecretTransport::Http {
                     deployment: &project_url,
                 }),

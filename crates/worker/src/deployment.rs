@@ -128,7 +128,9 @@ impl Project {
                 let input = request.json::<AuthenticatedRequest>().await?;
                 let now = unix_seconds();
                 if now > input.valid_until
-                    || input.jwt_expires_at.is_some_and(|expiry| expiry <= now)
+                    || input
+                        .credential_expires_at
+                        .is_some_and(|expiry| expiry <= now)
                 {
                     return error_response("authentication event expired", 401);
                 }

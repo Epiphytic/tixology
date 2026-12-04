@@ -201,16 +201,16 @@ impl Store {
         &self,
         project: &str,
         request: Request,
-        jwt_expires_at: Option<i64>,
+        credential_expires_at: Option<i64>,
     ) -> StoreResult<Reply> {
-        self.bound_request(project, request, jwt_expires_at, None)
+        self.bound_request(project, request, credential_expires_at, None)
     }
 
     pub fn bound_request(
         &self,
         project: &str,
         mut request: Request,
-        jwt_expires_at: Option<i64>,
+        credential_expires_at: Option<i64>,
         transport: Option<SecretTransport<'_>>,
     ) -> StoreResult<Reply> {
         let path = self.path(project);
@@ -224,7 +224,7 @@ impl Store {
             }
             request.now = crate::unix_seconds();
             if request.now > request.valid_until
-                || jwt_expires_at.is_some_and(|expires| request.now >= expires)
+                || credential_expires_at.is_some_and(|expires| request.now >= expires)
             {
                 return Ok(Err(project_failure(401, "authentication event expired")));
             }
@@ -266,7 +266,7 @@ impl Store {
                 .as_micros() as i64;
             request.now = now_micros / 1_000_000;
             if request.now > request.valid_until
-                || jwt_expires_at.is_some_and(|expires| request.now >= expires)
+                || credential_expires_at.is_some_and(|expires| request.now >= expires)
             {
                 return Err(project_failure(401, "authentication event expired"));
             }
@@ -321,7 +321,7 @@ impl Store {
         principal: &str,
         filter: &WatchFilter,
         valid_until: i64,
-        jwt_expires_at: Option<i64>,
+        credential_expires_at: Option<i64>,
     ) -> StoreResult<(Subscription, WatchReader)> {
         let path = self.path(project);
         if !path.try_exists()? {
@@ -344,14 +344,14 @@ impl Store {
             project: project.to_owned(),
         };
         let now = crate::unix_seconds();
-        if now > valid_until || jwt_expires_at.is_some_and(|expires| now >= expires) {
+        if now > valid_until || credential_expires_at.is_some_and(|expires| now >= expires) {
             return Ok(Err(Failure {
                 status: 401,
                 body: serde_json::json!({"error": "authentication event expired"}),
             }));
         }
         let result = reader.authorize(principal, filter, None).and_then(|_| {
-            if jwt_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires) {
+            if credential_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires) {
                 return Err(Failure {
                     status: 401,
                     body: serde_json::json!({"error": "authentication event expired"}),

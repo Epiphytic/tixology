@@ -34,8 +34,8 @@ struct AuthenticatedRequest {
     principal: String,
     event_id: String,
     valid_until: i64,
-    #[serde(default)]
-    jwt_expires_at: Option<i64>,
+    #[serde(default, alias = "jwt_expires_at")]
+    credential_expires_at: Option<i64>,
     operator: String,
     upgrade: bool,
     #[cfg(feature = "storage-probe")]
@@ -159,7 +159,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         format!("/{route}")
     };
     let proof = request.headers().get("dpop")?;
-    let (principal, event_id, valid_until, jwt_expires_at) =
+    let (principal, event_id, valid_until, credential_expires_at) =
         if method == "GET" && target == "/v1/deployment" && body.is_empty() {
             (String::new(), String::new(), now + 60, None)
         } else {
@@ -244,7 +244,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         principal,
         event_id,
         valid_until,
-        jwt_expires_at,
+        credential_expires_at,
         operator,
         upgrade,
     };
@@ -293,7 +293,8 @@ fn error_response(message: &str, status: u16) -> Result<Response> {
     Ok(Response::from_json(&serde_json::json!({"error": message}))?.with_status(status))
 }
 
-const JWT_WATCH_TAG: &str = "jwt-expiry";
+// Keep the existing tag so alarms can still find hibernating sockets.
+const EXPIRING_WATCH_TAG: &str = "jwt-expiry";
 
 #[derive(Serialize, Deserialize)]
 struct Subscription {
@@ -301,8 +302,8 @@ struct Subscription {
     project: String,
     principal: String,
     filter: WatchFilter,
-    #[serde(default)]
-    jwt_expires_at: Option<i64>,
+    #[serde(default, alias = "jwt_expires_at")]
+    credential_expires_at: Option<i64>,
 }
 
 #[durable_object]
@@ -350,7 +351,11 @@ impl DurableObject for Project {
         };
         let _order = self.transaction_order.lock().await;
         let now = unix_seconds();
-        if now > input.valid_until || input.jwt_expires_at.is_some_and(|expires| now >= expires) {
+        if now > input.valid_until
+            || input
+                .credential_expires_at
+                .is_some_and(|expires| now >= expires)
+        {
             return error_response("authentication event expired", 401);
         }
         let sql = self.storage.sql();
@@ -394,7 +399,11 @@ impl DurableObject for Project {
             }
         }
         let now = unix_seconds();
-        if now > input.valid_until || input.jwt_expires_at.is_some_and(|expiry| now >= expiry) {
+        if now > input.valid_until
+            || input
+                .credential_expires_at
+                .is_some_and(|expiry| now >= expiry)
+        {
             return error_response("authentication event expired", 401);
         }
         self.initialize(&sql)?;
@@ -430,7 +439,7 @@ impl DurableObject for Project {
         }
         let project = input.project.clone();
         let project_url = input.project_url.clone();
-        let jwt_expires_at = input.jwt_expires_at;
+        let credential_expires_at = input.credential_expires_at;
         let mut input = input.into_domain(now);
         let project_write = !input.is_read_only();
         let watch_deadline = if !project_write {
@@ -449,7 +458,7 @@ impl DurableObject for Project {
                 let now_millis = js_sys::Date::now() as i64;
                 input.now = now_millis / 1_000;
                 if input.now > input.valid_until
-                    || jwt_expires_at.is_some_and(|expires| input.now >= expires)
+                    || credential_expires_at.is_some_and(|expires| input.now >= expires)
                 {
                     let response = error_response("authentication event expired", 401)?;
                     outcome.replace(Some(Ok((response, Vec::new()))));
@@ -749,7 +758,7 @@ impl Project {
                 return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
             }
         };
-        if let Some(expiry) = input.jwt_expires_at {
+        if let Some(expiry) = input.credential_expires_at {
             let lease_deadline = next_deadline(&Sqlite(sql)).map_err(database_error)?;
             let watch_deadline = self.next_watch_deadline().into_iter().chain([expiry]).min();
             // Finish writing the alarm before accepting a socket that depends on it.
@@ -772,9 +781,9 @@ impl Project {
             }
         }
         let pair = WebSocketPair::new()?;
-        if input.jwt_expires_at.is_some() {
+        if input.credential_expires_at.is_some() {
             self.state
-                .accept_websocket_with_tags(&pair.server, &[JWT_WATCH_TAG]);
+                .accept_websocket_with_tags(&pair.server, &[EXPIRING_WATCH_TAG]);
         } else {
             self.state.accept_web_socket(&pair.server);
         }
@@ -782,14 +791,15 @@ impl Project {
             project: input.project,
             principal: input.principal,
             filter,
-            jwt_expires_at: input.jwt_expires_at,
+            credential_expires_at: input.credential_expires_at,
         })?;
         Response::from_websocket(pair.client)
     }
 
     fn expiring_watches(&self) -> impl Iterator<Item = (WebSocket, i64)> {
-        live_watches(self.state.get_websockets_with_tag(JWT_WATCH_TAG))
-            .filter_map(|(socket, subscription)| Some((socket, subscription.jwt_expires_at?)))
+        live_watches(self.state.get_websockets_with_tag(EXPIRING_WATCH_TAG)).filter_map(
+            |(socket, subscription)| Some((socket, subscription.credential_expires_at?)),
+        )
     }
 
     fn next_watch_deadline(&self) -> Option<i64> {
@@ -801,7 +811,7 @@ impl Project {
             .deserialize_attachment::<Subscription>()
             .ok()
             .flatten()
-            .and_then(|watch| watch.jwt_expires_at)
+            .and_then(|watch| watch.credential_expires_at)
             .is_none()
         {
             return Ok(());
@@ -863,7 +873,7 @@ impl Project {
                     }
                 }
                 if subscription
-                    .jwt_expires_at
+                    .credential_expires_at
                     .is_some_and(|expires| unix_seconds() >= expires)
                 {
                     let _ = socket.close(Some(4003), Some("access ended"));
@@ -940,4 +950,22 @@ fn transaction_sync(storage: &Storage, action: impl Fn() -> Result<()>) -> Resul
         .unchecked_ref::<SqliteDurableStorage>()
         .transaction_sync_raw(callback.as_ref().unchecked_ref())
         .map_err(Error::from)
+}
+
+#[cfg(test)]
+mod federation_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_watch_attachment_preserves_its_exclusive_deadline() {
+        let filter = WatchFilter::parse("/watch?task=legacy").unwrap();
+        let old = serde_json::json!({
+            "principal": "jwt:legacy",
+            "filter": filter,
+            "jwt_expires_at": 123,
+        });
+        let watch: Subscription = serde_json::from_value(old).unwrap();
+        let saved = serde_json::to_value(watch).unwrap();
+        assert_eq!(saved["credential_expires_at"], 123);
+    }
 }
