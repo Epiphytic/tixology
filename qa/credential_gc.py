@@ -42,6 +42,10 @@ def verify(tix, server, root):
             return json.loads(files[0].read_text())
 
         worker = new_worker("attached")
+        fresh_env = {k: v for k, v in env.items() if k not in ("TIXOLOGY_ORIGIN", "TIXOLOGY_PROJECT")}
+        cold_start = subprocess.run([tix, "--profile", worker, "claim-next"], cwd=root, env=fresh_env,
+                                    text=True, capture_output=True, timeout=10)
+        assert cold_start.returncode == 0 and json.loads(cold_start.stdout) is None, cold_start.stderr
         operator = call("pubkey")
         process = subprocess.Popen(["/bin/sleep", "60"])
         cleanup.callback(lambda: (process.terminate(), process.wait()) if process.poll() is None else None)

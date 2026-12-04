@@ -533,7 +533,7 @@ fn provision(client: &Client, args: NewAgent) -> Output<()> {
     ]);
     let digest = hex::encode(Sha256::digest(scope.to_string().as_bytes()));
     let profile = format!("agent-{}", &digest[..26]);
-    let public = lifecycle::worker(&profile)?;
+    let public = lifecycle::worker(&profile, client.origin, client.project, &operation)?;
     let mut body = json!({"idempotency_key":operation,"assignee":public,"grants":grants,"nogrants":args.nogrants});
     if let Some(task) = task {
         body["task"] = task;

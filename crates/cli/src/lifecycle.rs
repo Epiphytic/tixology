@@ -33,6 +33,12 @@ struct Inventory {
 }
 #[derive(Deserialize, Serialize)]
 struct Worker {
+    #[serde(default)]
+    origin: String,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    operation: String,
     public_key: String,
     created: i64,
     processes: BTreeMap<u32, String>,
@@ -163,7 +169,23 @@ fn process_start(pid: u32) -> Result<Option<String>> {
     Ok(Some(stamp.trim().to_owned()).filter(|s| !s.is_empty()))
 }
 
-pub(crate) fn worker(profile: &str) -> Result<String> {
+pub(crate) fn project_target(profile: &str) -> Result<Option<(String, String)>> {
+    Ok(inventory(false, |inv, _| {
+        Ok(inv
+            .workers
+            .get(profile)
+            .filter(|w| !w.origin.is_empty() && !w.project.is_empty())
+            .map(|w| (w.origin.clone(), w.project.clone())))
+    })?
+    .flatten())
+}
+
+pub(crate) fn worker(
+    profile: &str,
+    origin: &str,
+    project: &str,
+    operation: &str,
+) -> Result<String> {
     inventory(true, |inv, path| {
         if let Some(secret) = keystore::find(profile, None)? {
             let public = tixology_identity::public_key(&secret).map_err(input_error)?;
@@ -185,6 +207,9 @@ pub(crate) fn worker(profile: &str) -> Result<String> {
                 profile.to_owned(),
                 Worker {
                     public_key: public.to_owned(),
+                    origin: origin.to_owned(),
+                    project: project.to_owned(),
+                    operation: operation.to_owned(),
                     created: now()?,
                     processes: BTreeMap::new(),
                 },
@@ -276,21 +301,28 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
             count += 1;
         }
         let mut abandoned = Vec::new();
-        for (name, w) in &inv.workers {
+        let leased = inv
+            .leases
+            .values()
+            .map(|lease| lease.owner.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        for (name, w) in &mut inv.workers {
             if w.processes.is_empty() && time < w.created + LAUNCH_WINDOW {
                 continue;
             }
-            if inv.leases.values().any(|lease| lease.owner == w.public_key) {
+            if leased.contains(w.public_key.as_str()) {
                 continue;
             }
-            let mut live = false;
+            let mut dead = Vec::new();
             for (pid, stamp) in &w.processes {
-                if process_start(*pid)?.as_ref() == Some(stamp) {
-                    live = true;
-                    break;
+                if process_start(*pid)?.as_ref() != Some(stamp) {
+                    dead.push(*pid);
                 }
             }
-            if !live {
+            for pid in dead {
+                w.processes.remove(&pid);
+            }
+            if w.processes.is_empty() {
                 abandoned.push(name.clone());
             }
         }

@@ -852,6 +852,13 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
         return setup::run(args, options.site);
     }
     if options.site.is_none() && !matches!(options.command, Command::Authority(_)) {
+        if (options.origin.is_none() || options.project.is_none())
+            && let Some(profile) = &options.profile
+            && let Some((origin, project)) = lifecycle::project_target(profile)?
+        {
+            options.origin.get_or_insert(origin);
+            options.project.get_or_insert(project);
+        }
         init::apply_defaults(&mut options)?;
     }
     let site = options
