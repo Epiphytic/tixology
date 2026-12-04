@@ -517,10 +517,6 @@ impl Operation<'_> {
             json!(input.claim),
             json!(input.turn_id),
         ];
-        let node = self.claimable_node(id)?;
-        if !self.permitted("task", &node.path, READ)? {
-            return Err(not_found());
-        }
         let response = json!({"task_id":id, "claim_id":input.claim, "turn_id":input.turn_id, "state":input.state});
         if let Some(previous) = self
             .query(
@@ -538,6 +534,10 @@ impl Operation<'_> {
                     "turn already recorded with different content",
                 ))
             };
+        }
+        let node = self.claimable_node(id)?;
+        if !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
         }
         self.check_lease(
             id,

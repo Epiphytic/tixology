@@ -11,7 +11,7 @@ pub(super) const SUGGEST: u8 = 16;
 pub(super) const APPROVE: u8 = 32;
 const MAX_DEPTH: u8 = 32;
 
-const ACTIONS: [(&str, u8); 6] = [
+pub(super) const ACTIONS: [(&str, u8); 6] = [
     ("read", READ),
     ("write", WRITE),
     ("claim", CLAIM),
@@ -125,6 +125,18 @@ pub(super) struct Grant {
 }
 
 impl Grant {
+    pub(super) fn can_delegate(&self) -> bool {
+        self.delegable != 0 && self.deployment_depth.unwrap_or(self.depth) < MAX_DEPTH
+    }
+
+    pub(super) fn scope(&self) -> Value {
+        let actions: Vec<_> = ACTIONS
+            .iter()
+            .filter_map(|(name, bit)| (self.actions & bit != 0).then_some(name))
+            .collect();
+        json!({"branch":self.branch, "actions":actions, "expires_at":self.expires_at, "delegable":self.can_delegate()})
+    }
+
     pub(super) fn public(&self) -> Value {
         let actions: Vec<_> = ACTIONS
             .iter()
@@ -193,6 +205,24 @@ impl Operation<'_> {
         action: u8,
     ) -> Result<bool, Failure> {
         permitted_for(self.db, self.req.now, principal, tree, path, action)
+    }
+
+    pub(super) fn effective_grants(&self) -> Result<Vec<Grant>, Failure> {
+        self.query(
+            LIVE_GRANTS,
+            &[
+                json!(self.req.now),
+                json!(self.req.principal),
+                Value::Null,
+                json!(0),
+                Value::Null,
+                Value::Null,
+                json!(0),
+            ],
+        )?
+        .into_iter()
+        .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
+        .collect()
     }
 
     pub(super) fn read_branches(&self) -> Result<Vec<String>, Failure> {

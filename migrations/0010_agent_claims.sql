@@ -21,16 +21,28 @@ CREATE TABLE agent_context_revision (
 );
 INSERT INTO agent_context_revision VALUES (1, 0);
 CREATE TRIGGER agent_context_node_insert AFTER INSERT ON nodes
+WHEN new.path NOT GLOB '/task/*'
 BEGIN UPDATE agent_context_revision SET revision = revision + 1 WHERE id = 1; END;
 CREATE TRIGGER agent_context_node_update AFTER UPDATE OF path, title, document, version ON nodes
+WHEN new.path NOT GLOB '/task/*' OR old.path NOT GLOB '/task/*'
 BEGIN UPDATE agent_context_revision SET revision = revision + 1 WHERE id = 1; END;
 CREATE TRIGGER agent_context_node_delete AFTER DELETE ON nodes
+WHEN old.path NOT GLOB '/task/*'
 BEGIN UPDATE agent_context_revision SET revision = revision + 1 WHERE id = 1; END;
 CREATE TRIGGER agent_context_edge_insert AFTER INSERT ON edges
+WHEN new.kind = 'records' OR (new.kind = 'references' AND EXISTS (
+    SELECT 1 FROM nodes WHERE id = new.from_id AND path GLOB '/spec/*'
+))
 BEGIN UPDATE agent_context_revision SET revision = revision + 1 WHERE id = 1; END;
 CREATE TRIGGER agent_context_edge_update AFTER UPDATE ON edges
+WHEN new.kind = 'records' OR (new.kind = 'references' AND EXISTS (
+    SELECT 1 FROM nodes WHERE id = new.from_id AND path GLOB '/spec/*'
+))
 BEGIN UPDATE agent_context_revision SET revision = revision + 1 WHERE id = 1; END;
 CREATE TRIGGER agent_context_edge_delete AFTER DELETE ON edges
+WHEN old.kind = 'records' OR (old.kind = 'references' AND EXISTS (
+    SELECT 1 FROM nodes WHERE id = old.from_id AND path GLOB '/spec/*'
+))
 BEGIN UPDATE agent_context_revision SET revision = revision + 1 WHERE id = 1; END;
 
 CREATE INDEX task_turn_updates_task ON task_turn_updates(task_id);
@@ -86,3 +98,21 @@ CREATE TRIGGER agent_context_graph_update AFTER UPDATE ON import_graphs
 BEGIN UPDATE agent_context_revision SET revision = revision + 1 WHERE id = 1; END;
 CREATE TRIGGER agent_context_graph_delete AFTER DELETE ON import_graphs
 BEGIN UPDATE agent_context_revision SET revision = revision + 1 WHERE id = 1; END;
+
+CREATE TABLE task_queue_authority_dirty (id INTEGER PRIMARY KEY CHECK (id = 1));
+
+CREATE TRIGGER task_queue_grant_revoked AFTER UPDATE OF revoked_at ON grants
+WHEN new.revoked_at IS NOT old.revoked_at
+BEGIN
+    INSERT INTO task_queue_authority_dirty VALUES (1) ON CONFLICT(id) DO NOTHING;
+END;
+
+CREATE TRIGGER task_queue_grant_removed AFTER DELETE ON grants
+BEGIN
+    INSERT INTO task_queue_authority_dirty VALUES (1) ON CONFLICT(id) DO NOTHING;
+END;
+
+CREATE TRIGGER task_queue_key_revoked AFTER INSERT ON revoked_keys
+BEGIN
+    INSERT INTO task_queue_authority_dirty VALUES (1) ON CONFLICT(id) DO NOTHING;
+END;

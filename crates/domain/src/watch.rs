@@ -106,12 +106,17 @@ impl WatchFilter {
             .is_none_or(|status| status.as_str() == event.status)
             && match &self.scope {
                 Scope::Task(id) => {
-                    event.path.starts_with("/task/") && *id == event.id && event.status != "ready"
+                    event.path.starts_with("/task/")
+                        && *id == event.id
+                        && !matches!(event.status.as_str(), "ready" | "authority")
                 }
-                Scope::Branch(path) => event.path.starts_with(path) && event.status != "ready",
+                Scope::Branch(path) => {
+                    event.path.starts_with(path)
+                        && !matches!(event.status.as_str(), "ready" | "authority")
+                }
                 Scope::TaskQueue => {
                     event.path.starts_with("/task/")
-                        && matches!(event.status.as_str(), "open" | "ready")
+                        && matches!(event.status.as_str(), "open" | "ready" | "authority")
                 }
                 Scope::Approvals => event.path == "/approvals/",
             }
@@ -173,10 +178,13 @@ pub fn authorize_watch_event(
         return authorize_approval_event(db, principal, event, now);
     }
     if matches!(filter.scope, Scope::TaskQueue) {
-        return Ok(
-            permitted_for(db, now, principal, "task", &event.path, READ)?
-                && permitted_for(db, now, principal, "task", &event.path, CLAIM)?,
-        );
+        if event.status != "authority"
+            && permitted_for(db, now, principal, "task", &event.path, READ)?
+            && permitted_for(db, now, principal, "task", &event.path, CLAIM)?
+        {
+            return Ok(true);
+        }
+        return authorize_watch(db, principal, filter, now).map(|()| false);
     }
     authorize_watch(db, principal, filter, now).map(|()| true)
 }
@@ -233,6 +241,14 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
                    WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL
                )
              ORDER BY n.id",
+                &[],
+            )
+            .map_err(|_| Failure::internal())?,
+        );
+        rows.extend(
+            db.query(
+                "DELETE FROM task_queue_authority_dirty WHERE true
+             RETURNING '' AS id, '/task/' AS path, 'authority' AS status",
                 &[],
             )
             .map_err(|_| Failure::internal())?,

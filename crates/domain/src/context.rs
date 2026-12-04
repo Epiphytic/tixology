@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Failure, Operation,
-    authority::{CLAIM, READ, WRITE, action_mask},
+    authority::{ACTIONS, CLAIM, READ, SUGGEST, WRITE},
     forest::not_found,
 };
 
@@ -50,6 +50,10 @@ specs(id) AS (
 ),
 targets(id) AS (SELECT ?1 UNION SELECT id FROM specs),
 entries(kind, id) AS (
+    SELECT 'effective_grants', CAST(key AS TEXT) FROM json_each(?8)
+    UNION ALL
+    SELECT 'notes', CAST(rowid AS TEXT) FROM task_turn_updates WHERE task_id = ?1
+    UNION ALL
     SELECT 'project_ontologies', CAST(key AS TEXT) FROM json_each(?7)
     UNION
     SELECT CASE WHEN n.path GLOB '/spec/rules/*' OR json_extract(n.document, '$.kind') = 'rule'
@@ -63,7 +67,7 @@ entries(kind, id) AS (
 )
 SELECT kind, id, (SELECT count(*) FROM specs) AS spec_count
 FROM entries
-ORDER BY kind, id
+ORDER BY kind, CASE WHEN kind = 'notes' THEN CAST(id AS INTEGER) END DESC, id
 LIMIT ?4 OFFSET ?5";
 
 impl Operation<'_> {
@@ -100,7 +104,13 @@ impl Operation<'_> {
         cursor: Option<&str>,
     ) -> Result<Value, Failure> {
         let task = self.load_node(id)?;
-        let mut branches = self.read_branches()?;
+        let grants = self.effective_grants()?;
+        let mut branches: Vec<_> = grants
+            .iter()
+            .filter(|grant| grant.actions & READ != 0)
+            .map(|grant| grant.branch.as_str())
+            .collect();
+        let scopes: Vec<_> = grants.iter().map(|grant| grant.scope()).collect();
         branches.sort_unstable();
         branches.dedup();
         let revision = self
@@ -111,7 +121,28 @@ impl Operation<'_> {
             .pop()
             .ok_or_else(Failure::internal)?["revision"]
             .clone();
-        let binding = json!([self.project, self.req.principal, id, revision, branches]);
+        let task_references = self.query(
+            "SELECT to_id FROM edges WHERE from_id = ?1 AND kind = 'references' ORDER BY to_id",
+            &[json!(id)],
+        )?;
+        let note_tip = self
+            .query(
+                "SELECT max(rowid) AS last FROM task_turn_updates WHERE task_id = ?1",
+                &[json!(id)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?["last"]
+            .clone();
+        let binding = json!([
+            self.project,
+            self.req.principal,
+            id,
+            revision,
+            task.version,
+            task_references,
+            note_tip,
+            scopes
+        ]);
         let cursor_for = |offset: usize| {
             let material = json!([binding, offset, token]);
             format!("{offset}.{:x}", Sha256::digest(material.to_string()))
@@ -131,31 +162,62 @@ impl Operation<'_> {
             }
         }
 
-        let can_delegate = self.delegable_parent(&task.path, WRITE)?.is_some()
-            && self.delegable_parent(&task.path, CLAIM)?.is_some()
-            && self.delegable_parent("/task/", READ)?.is_some()
-            && self.delegable_parent("/spec/", READ)?.is_some()
-            && self.delegable_parent("/history/", READ)?.is_some();
-        let mut permissions = Vec::new();
-        for (name, action) in [
-            ("read", READ),
-            ("write", WRITE),
-            ("claim", CLAIM),
-            ("suggest", action_mask(&["suggest".into()]).unwrap_or(16)),
-            ("approve", action_mask(&["approve".into()]).unwrap_or(32)),
-        ] {
-            if self.permitted("task", &task.path, action)? {
-                permissions.push(name);
+        let delegable = |branch: &str, action| {
+            grants.iter().any(|grant| {
+                grant.can_delegate()
+                    && grant.actions & action != 0
+                    && branch.starts_with(&grant.branch)
+            })
+        };
+        let can_delegate = delegable(&task.path, WRITE)
+            && delegable(&task.path, CLAIM)
+            && ["/task/", "/spec/", "/history/"]
+                .into_iter()
+                .all(|branch| delegable(branch, READ));
+        let can_grant = grants.iter().any(|grant| grant.can_delegate());
+        let task_actions = grants
+            .iter()
+            .filter(|grant| task.path.starts_with(&grant.branch))
+            .fold(0, |actions, grant| actions | grant.actions);
+        let mut permissions: Vec<_> = ACTIONS
+            .iter()
+            .filter_map(|(name, bit)| (task_actions & bit != 0).then_some(*name))
+            .collect();
+        if can_grant {
+            permissions.push("grant");
+        }
+        let mut instructions =
+            vec!["Check the ticket's current status before continuing work.".to_owned()];
+        if can_delegate {
+            instructions.push(format!("Use tix subagent new --parent {id} --tix ticket.json --newkey to assign a direct child task."));
+        }
+        if can_grant {
+            if delegable(&task.path, READ) && delegable(&task.path, CLAIM) {
+                instructions.push(format!(
+                    "Use tix subagent new --newkey --grant read:{path} --grant claim:{path} to give a worker access to this queue scope.",
+                    path = task.path,
+                ));
+            } else if let Some((grant, action)) = grants
+                .iter()
+                .filter(|grant| grant.can_delegate())
+                .find_map(|grant| {
+                    ACTIONS
+                        .iter()
+                        .find_map(|(name, bit)| (grant.actions & bit != 0).then_some((grant, name)))
+                })
+            {
+                instructions.push(format!("Use tix subagent new --newkey --grant {action}:{} to issue this scoped permission.", grant.branch));
             }
         }
-        let mut instructions = vec!["Check the ticket's current status before continuing work."];
-        if can_delegate {
-            instructions.push("Use tix subagent new with this task as the parent to delegate a direct child task.");
+        if task_actions & SUGGEST != 0 {
+            instructions.push("Use tix suggest change.json to request review of a change or follow-up. A suggestion does not assign work or grant access.".into());
         }
         let mut response = json!({
             "project":self.project,
             "permissions":permissions,
             "can_delegate":can_delegate,
+            "can_grant":can_grant,
+            "effective_grants":[],
             "instructions":instructions,
             "project_ontologies":[],
             "specifications":[],
@@ -208,6 +270,10 @@ impl Operation<'_> {
                     serde_json::to_string(&(0..ontologies.len()).collect::<Vec<_>>())
                         .map_err(|_| Failure::internal())?
                 ),
+                json!(
+                    serde_json::to_string(&(0..scopes.len()).collect::<Vec<_>>())
+                        .map_err(|_| Failure::internal())?
+                ),
             ],
         )?;
         if rows
@@ -223,14 +289,25 @@ impl Operation<'_> {
         for (index, row) in rows.into_iter().enumerate() {
             let item_id = row["id"].as_str().ok_or_else(Failure::internal)?;
             let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
-            let item = if kind == "project_ontologies" {
-                let index = item_id.parse::<usize>().map_err(|_| Failure::internal())?;
-                ontologies
-                    .get_mut(index)
+            let index_of = || item_id.parse::<usize>().map_err(|_| Failure::internal());
+            let item = match kind {
+                "project_ontologies" => ontologies
+                    .get_mut(index_of()?)
                     .ok_or_else(Failure::internal)?
-                    .take()
-            } else {
-                self.load_node(item_id)?.response()?
+                    .take(),
+                "effective_grants" => scopes
+                    .get(index_of()?)
+                    .cloned()
+                    .ok_or_else(Failure::internal)?,
+                "notes" => self
+                    .query(
+                        "SELECT owner, claim_id, turn_id, comment, state, recorded_at
+                     FROM task_turn_updates WHERE task_id = ?1 AND rowid = ?2",
+                        &[json!(id), json!(index_of()?)],
+                    )?
+                    .pop()
+                    .ok_or_else(Failure::internal)?,
+                _ => self.load_node(item_id)?.response()?,
             };
             bytes += item.to_string().len();
             if index == PAGE_SIZE || (index != 0 && bytes > PAGE_BYTES) {
@@ -241,15 +318,6 @@ impl Operation<'_> {
                 .as_array_mut()
                 .ok_or_else(Failure::internal)?
                 .push(item);
-        }
-        if offset == 0 {
-            let notes = self.query(
-                "SELECT owner, claim_id, turn_id, comment, state, recorded_at
-                 FROM task_turn_updates WHERE task_id = ?1
-                 ORDER BY recorded_at DESC, rowid DESC LIMIT 20",
-                &[json!(id)],
-            )?;
-            response["notes"] = json!(notes);
         }
         Ok(response)
     }

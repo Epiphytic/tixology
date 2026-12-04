@@ -231,3 +231,22 @@ fn scoped_queue_watch_wakes_when_an_unreadable_dependency_completes() {
         "queued"
     );
 }
+
+#[test]
+fn queue_watch_closes_when_its_only_grant_is_revoked_without_a_lease() {
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"revocable", "recipient":pubkey(2), "parent_id":"root-task",
+            "branch":"/task/scoped/", "actions":["read","claim"]
+        })),
+        201,
+    );
+    let mut watch = Watch::connect(&p, 2, "/watch?queue=tasks");
+    p.check(1, "POST", "/grants/revocable/revoke", None, 200);
+    watch.expect_access_ended();
+}

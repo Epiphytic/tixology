@@ -99,6 +99,17 @@ fn scoped_provisioning_and_context_ignore_unreadable_reference_chain() {
         .collect();
     ids.sort_unstable();
     assert_eq!(ids, ["second", "visible"]);
+    assert_eq!(lease["context"]["can_delegate"], false);
+    assert_eq!(lease["context"]["can_grant"], true);
+    assert!(
+        lease["context"]["effective_grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|grant| grant["branch"] == "/task/opening/"
+                && grant["actions"] == json!(["claim"])
+                && grant["delegable"] == true)
+    );
 }
 
 #[test]
@@ -201,14 +212,16 @@ fn context_pages_are_bound_to_the_claim_and_graph_snapshot() {
     );
     assert_eq!(
         first["context"]["specifications"].as_array().unwrap().len(),
-        20
+        17
     );
     let cursor = first["context"]["next_cursor"].as_str().unwrap();
     let page = format!("/tasks/pages/context?cursor={cursor}");
     let second = p.check(1, "GET", &page, None, 200);
-    assert_eq!(second["specifications"].as_array().unwrap().len(), 4);
+    assert_eq!(second["specifications"].as_array().unwrap().len(), 7);
     assert!(second["next_cursor"].is_null());
     p.check(2, "GET", &page, None, 404);
+    create(&p, "unrelated", "/task/unrelated/");
+    p.check(1, "GET", &page, None, 200);
     create(&p, "spec-new", "/spec/project/spec-new/");
     p.check(1, "GET", &page, None, 409);
 }
@@ -445,4 +458,45 @@ fn claim_context_profile() {
             start.elapsed()
         );
     }
+}
+
+#[test]
+fn accepted_turn_replay_survives_reassignment_of_provisioned_child() {
+    let p = Project::new();
+    p.bootstrap();
+    create(&p, "parent", "/task/parent/");
+    p.check(
+        1,
+        "POST",
+        "/tasks/provision",
+        Some(json!({
+            "idempotency_key":"child-reassign", "assignee":pubkey(2), "parent_id":"parent",
+            "task":{"id":"child","path":"/task/parent/child/","title":"Child"}
+        })),
+        201,
+    );
+    let lease = p.check(
+        2,
+        "POST",
+        "/tasks/claim-next",
+        Some(json!({"lease_seconds":30})),
+        200,
+    );
+    let mut update = json!({
+        "claim":lease["claim_id"], "token":lease["token"],
+        "turn_id":"session/1", "comment":"Context verified"
+    });
+    let accepted = p.check(2, "POST", "/tasks/child/turn", Some(update.clone()), 200);
+    p.check(
+        1,
+        "POST",
+        "/tasks/child/reassign",
+        Some(json!({"assignee": pubkey(3)})),
+        200,
+    );
+    update.as_object_mut().unwrap().remove("token");
+    assert_eq!(
+        p.check(2, "POST", "/tasks/child/turn", Some(update), 200),
+        accepted
+    );
 }
