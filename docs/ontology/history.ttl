@@ -791,10 +791,10 @@ tx:claimedRevisionsAndSecretsImplementation a tx:PullRequest ;
 
 tx:enforceClaimAndCheckoutGenerations a tx:Decision ;
   rdfs:label "Fence edits and credentials independently by generation" ;
-  rdfs:comment "Keep one effective and one pending ticket revision. Persist the selected claim lineage and exact proposal grants. Retire pending proposals when their author authority is revoked. Preserve the snapshot across takeover. Rotate lease and manager checkout generations independently. Recheck live authority at issuance, relay delivery and local use. Restrict environment delivery to explicit variable allowlists and revoke losing credentials only when the provider confirms distinctness. The signed context fixture traversed 128 and 2,048 specifications in 0.076 and 2.173 s on native SQLite and 0.087 and 1.277 s on local workerd." ;
+  rdfs:comment "Keep one effective and one pending ticket revision. Persist the selected claim lineage and exact proposal grants. Retire pending proposals when their author authority is revoked. Preserve the snapshot across takeover. Rotate lease and manager checkout generations independently. Recheck live authority at issuance, relay delivery and local use. Restrict environment delivery to explicit variable allowlists and revoke losing credentials only when the provider confirms distinctness. Preserve shared live provider handles on issuance failure. The signed context fixture traversed 128 and 2,048 specifications in 0.076 and 2.173 s on native SQLite and 0.087 and 1.277 s on local workerd." ;
   tx:recordedIn tx:claimedRevisionsAndSecretsImplementation ;
   tx:affects tx:claimedTicketRevisions, tx:scopedSecretManagement, tx:secretDelivery ;
   rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions, tx:delegateScopedSecretManagement, tx:fenceSecretDeliveryAndCustody ;
   tx:evidence <blob/main/migrations/0011_claim_revisions.sql>, <blob/main/migrations/0012_secret_routing.sql>,
-    conformance:claimed_revisions.rs, conformance:secrets.rs,
+    <blob/main/crates/cli/src/secrets_runtime/manager.rs>, conformance:claimed_revisions.rs, conformance:secrets.rs,
     conformance:agent_context.rs, qa:secret_session.py, qa:README.md\#claimed-context-and-scoped-secret-delivery .
