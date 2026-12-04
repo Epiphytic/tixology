@@ -435,3 +435,5 @@ tx:secretDelivery a tx:Capability ;
     <crates/cli/src/secrets_runtime/worker.rs> ;
   tx:verifiedBy <crates/identity/tests/secret_event.rs>, <crates/cli/tests/secrets_cli.rs>,
     <qa/tests/secrets.rs>, <qa/secret_session.py>, <crates/cli/src/secrets_runtime/manager.rs> .
+
+tx:rdfImports rdfs:seeAlso tx:scopedKnowledgePlan .
