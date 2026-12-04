@@ -4,8 +4,8 @@
 
 tx:history a tx:History ;
     rdfs:label "Tixology repository history" ;
-    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, attested CLI releases, Epiphytic Actions runner changes, and the agent ticket workflow proposal. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
-    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases, tx:orgRunnerFleet, tx:agentTicketWorkflowDesign .
+    rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, attested CLI releases, Epiphytic Actions runner changes, and the proposed and implemented agent ticket workflows. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+    tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases, tx:orgRunnerFleet, tx:agentTicketWorkflowDesign, tx:agentTicketWorkflowImplementation .
 
 tx:initial a tx:Commit ;
     rdfs:label "Initialize Rust library" ;
@@ -660,3 +660,101 @@ tx:agentTurnUpdates a tx:Decision ;
     tx:recordedIn tx:agentTicketWorkflowDesign ;
     tx:affects tx:tasks, tx:memory, tx:cli, tx:cliLocalInit ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md#agent-integrations-and-project-naming> .
+
+tx:agentTicketWorkflowImplementation a tx:PullRequest ;
+    rdfs:label "feat: add scoped agent workflows and worker credential cleanup" ;
+    rdfs:comment "Implements predetermined ticket assignment and dynamic worker pools, same-signer claim recovery, scoped RDF and ticket review, authenticated queue wakeups, Nostr worker provisioning and revocation, project-name derivation, and authenticated end-of-turn updates. The CLI tracks disposable credentials and preserves renewed claims through collection. This change also records its own specification, history and verification evidence." ;
+    tx:number 17 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/17> ;
+    tx:state "open" ;
+    tx:workItem "tixology-7o6", "tixology-7o6.1", "tixology-7o6.2", "tixology-7o6.3", "tixology-7o6.4", "tixology-7o6.5", "tixology-7o6.6", "tixology-7o6.7", "tixology-7o6.8" ;
+    tx:follows tx:agentTicketWorkflowDesign, tx:orgRunnerFleet ;
+    tx:affects tx:specification, tx:migrations, tx:authority, tx:delegation, tx:deploymentAuthority, tx:tasks, tx:handoff, tx:queue, tx:leaseRecovery, tx:context, tx:memory, tx:watches, tx:watchRecovery, tx:cli, tx:cliLocalInit, tx:signingProfiles, tx:verification, tx:repositoryOntologies, tx:agentWorkflows, tx:claimResume, tx:claimContext, tx:subagentProvisioning, tx:reviewedProposals, tx:workflowQueueWatches, tx:hostTurnHooks, tx:workerCredentialLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/17/files>,
+        <https://github.com/Epiphytic/tixology/commit/28eec477971d998a65510c32f570661f3b3849f9>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:reuseLiveLeaseIncarnation a tx:Decision ;
+    rdfs:label "Resume a signer's original live lease" ;
+    rdfs:comment "Serialize resume with new claims on both runtimes. Keep the same lease incarnation, token and deadline on resume. Sort by original claim time and ticket ID. Paginate current authorized context without embedding lease credentials in context cursors or exposing protected RDF references. Recheck the task, claim and scope when continuing the traversal." ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation ;
+    tx:affects tx:queue, tx:claimResume, tx:claimContext, tx:leaseRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/568779c54de1094dace59ae12a6b45bde4088d84>,
+        <https://github.com/Epiphytic/tixology/commit/cb54b4aa717c9bca932ab84243160fad3a51a0a7>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs> .
+
+tx:provisionedIdentityLifecycle a tx:Decision ;
+    rdfs:label "Separate provisioned worker credentials from server authority" ;
+    rdfs:comment "Retry with the same client provisioning operation, keychain identity and server-side digest. Pin explicit handoff pointers to public keys and store project origin and ID with managed worker profiles. A worker can start with that profile and recover its project defaults. Collect only marked worker identities and bound tokens, honor a registered process or live lease, and renew the local deadline with a bound heartbeat. Issuer revocation remains a signed service operation over grant ancestry. Explicit local selection fails closed on a mismatched pointer." ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation ;
+    tx:affects tx:subagentProvisioning, tx:workerCredentialLifecycle, tx:signingProfiles, tx:leaseRecovery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/4863462b58315f06331c016edf060ece50ef1647>,
+        <https://github.com/Epiphytic/tixology/commit/0f37f8a1e05cb3342e41df83e32d2f7201c8a821>,
+        <https://github.com/Epiphytic/tixology/commit/bef21a0a58ba490f8ba34df15beb4c6eb757e10d>,
+        <https://github.com/Epiphytic/tixology/commit/4769654fb6f696b434aa96bcfa7b03029468c22d>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py> .
+
+tx:reviewUsesScopedActions a tx:Decision ;
+    rdfs:label "Authorize suggestion and review independently of direct edits" ;
+    rdfs:comment "Allocate distinct action bits without reinterpreting existing grants. Give scoped read plus suggest the ability to submit a typed proposal. Scope approve or write to every affected change target, check the proposer again, forbid self-review and record each stale, ineligible, rejected or applied result. Commit the outcome and supported mutations together. The proposed follow-up enters the queue only after review." ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation ;
+    tx:affects tx:delegation, tx:deploymentAuthority, tx:reviewedProposals, tx:memory, tx:agentWorkflows ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/f76ec2a173719b808335fdde339c15dc14420438>,
+        <https://github.com/Epiphytic/tixology/commit/7f1c6204e7798615f9e9fcf2c8f84bbcf0f4c929>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs> .
+
+tx:webSocketsRecheckWorkflowState a tx:Decision ;
+    rdfs:label "Use WebSockets to prompt fresh authorized queue requests" ;
+    rdfs:comment "Connect before checking for work, refresh on reconnect and use commit-derived queue notifications as hints. Scope each task signal to current authority and emit generic approval wakeups for authorized reviewers. Keep claim and proposal transitions on signed requests. Test competing workers and resumption under the same signer, and exercise readiness after dependency completion and lease expiry." ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation ;
+    tx:affects tx:workflowQueueWatches, tx:queue, tx:reviewedProposals, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/5a30a5eab092c6aad9589cbdff2ffb53a9679552>,
+        <https://github.com/Epiphytic/tixology/commit/3c3cf1fc9b5201a4a35a8989894a34e59bbc8790>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
+
+tx:recordClaimBoundHostTurns a tx:Decision ;
+    rdfs:label "Use one authenticated update protocol for three host integrations" ;
+    rdfs:comment "Use the host's documented turn hook to deliver a signer-bound comment and optional explicit state. Save the outbox alongside its public claim reference and keep the lease token in the OS credential store. Deduplicate against the original signed update after acknowledgement. Retain retryable items and show rejections. Require explicit state for completion." ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation ;
+    tx:affects tx:hostTurnHooks, tx:leaseRecovery, tx:workerCredentialLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/e71c93d3e27a622534d3968dbc0ab8a8073c70be>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py> .
+
+tx:deriveCanonicalProjectName a tx:Decision ;
+    rdfs:label "Derive and persist a canonical project ID at local initialization" ;
+    rdfs:comment "Derive a human-recognizable default from the hostname and trailing directory components, normalize it for the existing project ID grammar and shorten long names with a content digest. Preserve an explicit project override and save the resolved value in local client configuration." ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation ;
+    tx:affects tx:cliLocalInit, tx:cli ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md> .
+
+tx:verifyAgentWorkflowPaths a tx:Decision ;
+    rdfs:label "Exercise the workflow on both runtimes and with actual agent host launches" ;
+    rdfs:comment "Run shared signed contracts against native SQLite and local workerd. Use actual installed Codex, Claude Code and Antigravity CLI for turn-hook delivery. Test worker collection with real disposable macOS Keychain and Linux Secret Service stores. The release-check workflow includes a Linux collection job on the configured Epiphytic fleet. The local run also used fresh Codex and Claude Code sessions for a scoped proposal and review, then claimed the approved follow-up with an independent worker. The GitHub check rollup was empty when this history was reconciled." ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation ;
+    tx:affects tx:verification, tx:hostTurnHooks, tx:workerCredentialLifecycle, tx:agentWorkflows ;
+    tx:evidence <https://github.com/Epiphytic/tixology/commit/83e1d161e39a57f5ca99e41d0df3ad832ad852be>,
+        <https://github.com/Epiphytic/tixology/commit/ef2ab4ad2a6ffe671691ba2c99cbe8847e1ae897>,
+        <https://github.com/Epiphytic/tixology/commit/4c01710981ef20a6d3e701c17da56bf39c4e8cc2>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_workflow.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/approval_tui.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/credential_gc.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml> .
+
+
+tx:profileClaimAndContext a tx:Decision ;
+    rdfs:label "Measure authenticated claim and bounded context workloads" ;
+    rdfs:comment "During implementation, the signed 100-sample queue profile over 101 initially ready tickets measured claim-next p50 and p95 at 1.723 and 1.884 ms on native SQLite and 4.114 and 5.880 ms on local workerd. With 128 readable specifications, the context fixture retrieved seven pages in about 92 ms on both hosts. At the configured 2,048-specification bound, it retrieved 103 pages in 1.61 to 1.71 seconds across the two hosts. The queue command was python3 qa/profile.py --tasks --samples 100. The context fixture runs with TIXOLOGY_TEST_URL set to the selected local host and cargo test --locked --manifest-path qa/Cargo.toml --test agent_context claim_context_profile -- --ignored --nocapture." ;
+    tx:recordedIn tx:agentTicketWorkflowImplementation ;
+    tx:affects tx:queue, tx:claimContext, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.beads/issues.jsonl> .
