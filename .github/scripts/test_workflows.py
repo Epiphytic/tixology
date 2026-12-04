@@ -59,3 +59,18 @@ class ReleaseWorkflows(unittest.TestCase):
             checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
             self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
             self.assertEqual(checkout["with"]["persist-credentials"], "false")
+
+    def test_only_published_releases_can_deploy_dev(self):
+        jobs = workflow("release.yml")["jobs"]
+        self.assertIn("deploy-dev", jobs)
+        deploy = jobs["deploy-dev"]
+        self.assertEqual(set(deploy["needs"]), {"publish", "worker-bundle", "select"})
+        self.assertEqual(deploy["environment"], "dev")
+        self.assertEqual(deploy["permissions"], {"contents": "read"})
+        self.assertEqual(deploy["concurrency"]["queue"], "max")
+        for name in ("worker-bundle", "deploy-dev"):
+            self.assertEqual(jobs[name]["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
+        for name, job in jobs.items():
+            steps = [step for step in job["steps"] if "secrets." in str(step)]
+            self.assertEqual(len(steps), int(name == "deploy-dev"))
+        self.assertNotIn("prod", str(deploy).lower())
