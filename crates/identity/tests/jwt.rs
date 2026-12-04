@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tixology_identity::{JwtConfig, jwt_principal, sign_dpop, verify_http};
+use tixology_identity::{CredentialMechanism, JwtConfig, jwt_principal, sign_dpop, verify_http};
 
 const ISSUER: &str = "https://issuer.example/";
 const ORIGIN: &str = "https://api.example";
@@ -88,7 +88,8 @@ fn reuses_a_pinned_bearer_token_for_reads_with_a_project_local_identity() {
     assert_ne!(jwt_principal("ab", "c", "d"), jwt_principal("a", "bc", "d"));
     assert!(first.principal.starts_with("jwt:"));
     assert_eq!(first.principal.len(), 68);
-    assert_eq!(first.jwt_expires_at, Some(NOW + 20));
+    assert_eq!(first.mechanism, CredentialMechanism::JwtBearer);
+    assert_eq!(first.credential_expires_at, Some(NOW + 20));
     assert_eq!(first.valid_until, NOW + 19);
 
     let header = format!("Bearer {token}");
@@ -242,7 +243,8 @@ fn dpop_binds_token_key_method_exact_target_and_body() {
     .unwrap();
     let result = verify(&header, Some(&proof), TARGET, "POST", BODY, NOW, false).unwrap();
     assert_eq!(result.valid_until, NOW + 19);
-    assert_eq!(result.jwt_expires_at, Some(NOW + 20));
+    assert_eq!(result.mechanism, CredentialMechanism::JwtDpop);
+    assert_eq!(result.credential_expires_at, Some(NOW + 20));
     assert!(result.event_id.starts_with("jwt:"));
     assert_eq!(
         verify(&header, Some(&proof), TARGET, "POST", BODY, NOW, false)

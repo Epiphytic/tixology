@@ -5,7 +5,10 @@ use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use crate::{CLOCK_WINDOW, Error, MAX_HEADER_BYTES, Verified, valid_nonce, verify};
+use crate::{
+    CLOCK_WINDOW, CredentialMechanism, Error, MAX_HEADER_BYTES, Verified, framed_hash, valid_nonce,
+    verify,
+};
 
 const MAX_CONFIG_BYTES: usize = 64 * 1024;
 const MAX_KEYS: usize = 16;
@@ -219,19 +222,13 @@ struct ProofClaims<'a> {
     body_sha256: String,
 }
 
-fn framed_hash(domain: &[u8], fields: &[&str]) -> String {
-    let mut hash = Sha256::new();
-    hash.update(domain);
-    for field in fields {
-        hash.update((field.len() as u64).to_be_bytes());
-        hash.update(field.as_bytes());
-    }
-    format!("jwt:{}", hex::encode(hash.finalize()))
-}
-
 /// Map one exact issuer and subject to a project-local principal.
 pub fn jwt_principal(issuer: &str, subject: &str, project: &str) -> String {
-    framed_hash(b"tixology/jwt-principal/v1", &[issuer, subject, project])
+    framed_hash(
+        "jwt",
+        b"tixology/jwt-principal/v1",
+        &[issuer, subject, project],
+    )
 }
 
 /// Authenticate NIP-98 or a JWT authorization header with its optional DPoP
@@ -287,10 +284,11 @@ pub fn verify_http(
 
     let principal = jwt_principal(&claims.iss, &claims.sub, project);
     let mut valid_until = claims.exp - 1;
-    let event_id = match (claims.cnf, proof) {
-        (None, None) if scheme.eq_ignore_ascii_case("Bearer") && read_only => {
-            framed_hash(b"tixology/jwt-bearer/v1", &[&principal, token])
-        }
+    let (mechanism, event_id) = match (claims.cnf, proof) {
+        (None, None) if scheme.eq_ignore_ascii_case("Bearer") && read_only => (
+            CredentialMechanism::JwtBearer,
+            framed_hash("jwt", b"tixology/jwt-bearer/v1", &[&principal, token]),
+        ),
         (Some(confirmation), Some(proof)) if scheme.eq_ignore_ascii_case("DPoP") => {
             let request = ProofRequest {
                 url,
@@ -300,7 +298,14 @@ pub fn verify_http(
             };
             let (jti, deadline) = request.verify(proof, &confirmation.jkt, now)?;
             valid_until = valid_until.min(deadline);
-            framed_hash(b"tixology/jwt-dpop/v1", &[&claims.iss, &principal, &jti])
+            (
+                CredentialMechanism::JwtDpop,
+                framed_hash(
+                    "jwt",
+                    b"tixology/jwt-dpop/v1",
+                    &[&claims.iss, &principal, &jti],
+                ),
+            )
         }
         _ => return Err(Error::Dpop),
     };
@@ -308,6 +313,8 @@ pub fn verify_http(
         principal,
         event_id,
         valid_until,
+        mechanism,
+        credential_expires_at: Some(claims.exp),
         jwt_expires_at: Some(claims.exp),
     })
 }
