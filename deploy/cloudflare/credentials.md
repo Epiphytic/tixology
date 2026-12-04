@@ -1,0 +1,18 @@
+# Generate deployment credentials
+
+From a Tixology checkout, copy `.env.example` to `.env` if this is your first setup. Set mode 0600. Fill in `CLOUDFLARE_ACCOUNT_ID`, the sites’ `*_ZONE_ID`, `*_HOSTNAME` and `*_WORKER_NAME`, and `R2_STATE_BUCKET` (a dedicated bucket name in the default jurisdiction). Site values belong in this ignored file. The credential script preserves existing assignments, quotes, and comments.
+
+The one-time issuer is an operator credential with **Account API Tokens Write** on that account, whose principal can select the three grants below. Obtain it from your authorized administrator or the account’s API Tokens dashboard. Each command prompts without echo, or reads the issuer from `CLOUDFLARE_TOKEN_ISSUER` set by your credential manager. The issuer stays local to the script. Cloudflare verifies the authority to mint each child. [Cloudflare token creation](https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/)
+
+```sh
+python3 deploy/cloudflare/credentials.py terraform
+python3 deploy/cloudflare/credentials.py r2
+tix init deploy dev
+python3 deploy/cloudflare/credentials.py github-dev --repo OWNER/REPOSITORY
+```
+
+- **terraform** creates an account-owned token with Workers Admin on the selected account so Terraform can create Workers, and Workers Routes Write on only the configured zones. It writes the token to the private checkout’s `CLOUDFLARE_API_TOKEN`. All configured sites use it for manual provisioning. [Workers authorization](https://developers.cloudflare.com/workers/authorization/workers/)
+- **r2** uses the issuer or a separate `CLOUDFLARE_R2_BOOTSTRAP_TOKEN` with Workers R2 Storage Write to create or inspect the bucket. It checks that r2.dev is disabled and there are no custom domains, then mints an object read/write credential scoped to that single bucket. Using curl 7.75+ it writes a random probe object, reads and compares its bytes, and deletes it. The script stores the token ID and SHA-256 of the token value as `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the local file. The bucket persists if a later step fails. [Cloudflare R2 credential format](https://developers.cloudflare.com/r2/api/tokens/)
+- **github-dev** needs the local provisioning token to identify the existing dev Worker, plus an authenticated GitHub CLI with environment variable and secret management access. The checkout must resolve to the requested repository. Configure its `dev` environment with a custom deployment branch policy containing exactly the `main` branch. The script sets the three dev environment variables, then pipes the new token directly to the environment’s `CLOUDFLARE_API_TOKEN` secret. Its only grant is Individual Workers Editor on the immutable tag of the configured dev Worker. The GitHub credential can deploy Worker versions. DNS, Terraform state, production and credential issuance stay local. [Worker token scope](https://developers.cloudflare.com/workers/authorization/workers/)
+
+Run `tix init deploy prod` locally for production. For an interrupted onboarding run, rerun the same command. Each command preserves an existing destination credential. If delivery fails, it tries to revoke the newly issued token and reports its ID if revocation fails. If the client lost contact during token creation or exited abruptly, check the account’s API Tokens listing for an unused token named `Tixology local Terraform`, `Tixology state BUCKET`, or `OWNER/REPOSITORY dev release` before retrying. To rotate, schedule a deployment pause, revoke the old child in Cloudflare, clear its matching destination secret(s), and rerun the command with the issuer.
