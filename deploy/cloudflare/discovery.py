@@ -88,8 +88,11 @@ def discover(args, config, api, hex_id, bucket_name):
         if exc.code in (401, 403):
             raise ValueError(f'Cloudflare denied discovery. Use {LOGIN} with account:read and zone:read.') from None
         raise
+    sites = [('DEV', args.dev_hostname), ('PROD', args.prod_hostname)]
+    if sys.stdin.isatty() and any(not supplied and not config.get(site + '_HOSTNAME') for site, supplied in sites):
+        print('Active zones: ' + ', '.join(sorted({zone['name'] for zone in zones})))
     hosts = set()
-    for site, supplied in [('DEV', args.dev_hostname), ('PROD', args.prod_hostname)]:
+    for site, supplied in sites:
         key = site + '_HOSTNAME'
         host = select(key, supplied)
         if not host and sys.stdin.isatty():

@@ -1,4 +1,6 @@
 import argparse
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import sys
@@ -123,10 +125,12 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_offers_interactive_account_and_hostname_choices(self):
         self.args.account_id=self.args.prod_hostname=self.args.dev_hostname=None
-        with patch.object(sys.stdin,'isatty',return_value=True), patch('builtins.input',side_effect=[
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(sys.stdin,'isatty',return_value=True), patch('builtins.input',side_effect=[
                 '2','tix.dev.example.org','tix.example.org','']):
             self.run_discovery()
         self.assertEqual(c.settings(self.path.read_bytes())['DEV_ZONE_ID'],self.sub)
+        self.assertIn('Active zones: dev.example.org, example.org', output.getvalue())
 
 
 if __name__=='__main__':
