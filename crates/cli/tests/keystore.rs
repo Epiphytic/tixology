@@ -92,3 +92,14 @@ fn import_rejects_invalid_scalar_before_opening_native_storage() {
     assert!(error.contains("invalid Nostr secret key"));
     assert!(!error.contains(&input));
 }
+
+#[test]
+fn inherited_profile_cannot_hide_a_missing_pinned_identity() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tix"))
+        .env("TIXOLOGY_PROFILE", "invalid.profile")
+        .env("TIXOLOGY_IDENTITY_FILE", "/nonexistent-tix-pinned-identity")
+        .arg("pubkey")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("No such file"));
+}

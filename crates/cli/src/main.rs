@@ -768,18 +768,19 @@ fn main() -> ExitCode {
 }
 
 fn run(mut options: Options) -> std::result::Result<(), CliError> {
-    let pointer = if options.profile.is_none() {
-        options
-            .identity_file
+    if let Some(path) = options.identity_file.as_deref() {
+        let pointer = agent::read_pointer(path)?;
+        if options
+            .profile
             .as_deref()
-            .map(agent::read_pointer)
-            .transpose()?
-    } else {
-        None
-    };
-    if let Some(pointer) = &pointer {
-        options.profile = Some(pointer.profile.clone());
-        agent::verify_pointer(pointer)?;
+            .is_some_and(|selected| selected != pointer.profile)
+        {
+            return Err(input_error(
+                "profile conflicts with the selected identity file",
+            ));
+        }
+        agent::verify_pointer(&pointer)?;
+        options.profile = Some(pointer.profile);
     }
     if let Command::Init(args) = &options.command {
         return init::run(args, &options);
