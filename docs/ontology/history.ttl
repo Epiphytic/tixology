@@ -860,7 +860,7 @@ r:label "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants";
 
 :enforceFederatedCredentialBoundaries a :Decision;
 r:label "Separate credential proof, project identity and grant authority";
-r:comment "Preserve the ES256 access-token and DPoP route. Use explicit verifier selection and an independent SPIFFE principal namespace. Bind OIDC JWKS and SPIFFE bundle retrieval to operator trust profiles and fail closed when keys expire. Use native mTLS for SPIFFE writes and retain consumed mutation IDs through the entire request window across certificate rotation. Workers use JWT-SVID reads. Preserve credential deadlines through socket attachment upgrades.";
+r:comment "Preserve the ES256 access-token and DPoP route. Use explicit verifier selection and an independent SPIFFE principal namespace. Bind JWKS and bundles to operator trust profiles. Reject overlapping active source keys and expire cached trust after five minutes. Use native mTLS for SPIFFE writes and retain consumed mutation IDs through the entire request window across certificate rotation. Workers use JWT-SVID reads. Preserve credential deadlines through socket attachment upgrades.";
 :recordedIn :federatedAuthentication;
 :affects :authority, :federatedTrust, :spiffe, :jwt, :watchRecovery;
 :evidence main:crates\/identity\/src\/trust.rs, main:crates\/native\/src\/x509.rs, main:crates\/native\/tests\/http.rs;
@@ -868,11 +868,11 @@ r:seeAlso :proposeFederatedPrincipalMapping, :proposeFederatedWriteProof.
 
 :implementPoolReadsAndDisable a :Decision;
 r:label "Keep pool reads and individual claim authority independent";
-r:comment "Resolve exact authenticated membership through indexed project bindings. Revalidate authorization at delivery, preserve independent grants and let project administrators disable individual principals across both paths.";
+r:comment "Resolve verified membership through indexed bindings. Reauthorize delivery, preserve independent grants and require root authority for administration. Update last-use audit records for repeated reads.";
 :recordedIn :federatedAuthentication;
 :affects :federatedPools, :delegation, :queue, :watchRecovery;
 :evidence c:db3dd0b6f091843bf57a1265af4f78c63dd8231b, ms:0013_federated_pools.sql,
-main:crates\/domain\/tests\/authority.rs;
+main:crates\/domain\/tests\/authority.rs, test:jwt.rs;
 r:seeAlso :proposePoolReadGrants.
 
 :useBoundCliFederatedProfiles a :Decision;
