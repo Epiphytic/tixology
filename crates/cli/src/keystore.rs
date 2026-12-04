@@ -18,6 +18,9 @@ use macos as native;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod native {
     use super::Secret;
+    pub(super) fn delete(_: &str) -> Result<(), &'static str> {
+        Err("unsupported platform")
+    }
     pub(super) fn load(_: &str) -> Result<Option<Secret>, &'static str> {
         Err("native signing key storage requires macOS Keychain or Linux Secret Service")
     }
@@ -98,12 +101,21 @@ pub(crate) fn generate(name: &str) -> Result<String, CliError> {
 }
 
 pub(crate) fn generate_in(name: &str, keychain: Option<&Path>) -> Result<String, CliError> {
+    generate_recorded(name, keychain, |_| Ok(()))
+}
+
+pub(crate) fn generate_recorded(
+    name: &str,
+    keychain: Option<&Path>,
+    record: impl FnOnce(&str) -> Result<(), CliError>,
+) -> Result<String, CliError> {
     let name = profile_name(name)?;
     let mut secret = Secret::default();
     loop {
         getrandom::fill(secret.as_mut())
             .map_err(|_| failure("could not generate a Nostr signing key"))?;
         if let Ok(public) = public_key(&Zeroizing::new(hex::encode(secret.as_ref()))) {
+            record(&public)?;
             return store(name, &secret, public, keychain);
         }
     }
@@ -157,7 +169,7 @@ fn store(
 
 // The colon prefix is outside the profile-name alphabet, so lease entries
 // cannot be selected as signing identities.
-fn lease_entry(origin: &str, project: &str, claim: &str) -> Result<String, CliError> {
+pub(crate) fn lease_entry(origin: &str, project: &str, claim: &str) -> Result<String, CliError> {
     use sha2::{Digest, Sha256};
     crate::validate_id(claim).map_err(input_error)?;
     Ok(format!(
@@ -193,10 +205,35 @@ pub(crate) fn load_lease(
     origin: &str,
     project: &str,
     claim: &str,
-) -> Result<Zeroizing<String>, CliError> {
+) -> Result<Option<Zeroizing<String>>, CliError> {
     let entry = lease_entry(origin, project, claim)?;
-    let secret = native::load(&entry)
+    Ok(native::load(&entry)
         .map_err(failure)?
-        .ok_or_else(|| input_error("bound claim credential missing"))?;
-    Ok(Zeroizing::new(hex::encode(secret.as_ref())))
+        .map(|s| Zeroizing::new(hex::encode(s.as_ref()))))
+}
+
+pub(crate) fn delete_lease(entry: &str) -> Result<(), CliError> {
+    if !entry
+        .strip_prefix("lease:")
+        .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(input_error("invalid managed lease reference"));
+    }
+    native::delete(entry).map_err(failure)
+}
+
+pub(crate) fn delete_worker(profile: &str, pinned: &str) -> Result<(), CliError> {
+    if !profile
+        .strip_prefix("agent-")
+        .is_some_and(|s| s.len() == 26 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(input_error("invalid managed worker reference"));
+    }
+    if let Some(secret) = find(profile, None)? {
+        if public_key(&secret).map_err(input_error)? != pinned {
+            return Err(input_error("refusing to remove a replaced worker identity"));
+        }
+        native::delete(profile).map_err(failure)?;
+    }
+    Ok(())
 }

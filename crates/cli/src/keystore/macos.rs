@@ -162,3 +162,16 @@ mod binding_tests {
         assert!(selected_keychain(Some(Path::new("untrusted.keychain"))).is_err());
     }
 }
+
+pub(super) fn delete(name: &str) -> Result<(), &'static str> {
+    let keychain = current_keychain()?;
+    match keychain.find_generic_password(SERVICE, name) {
+        Ok((_, item)) => item.delete(),
+        Err(err) if err.code() == -25300 => return Ok(()),
+        Err(err) => return Err(native_error(err)),
+    }
+    match keychain.find_generic_password(SERVICE, name) {
+        Err(err) if err.code() == -25300 => Ok(()),
+        _ => Err("macOS Keychain item was not deleted"),
+    }
+}

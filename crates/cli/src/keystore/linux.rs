@@ -137,3 +137,14 @@ mod tests {
         reserve_creation(&contender).unwrap();
     }
 }
+
+pub(super) fn delete(name: &str) -> Result<(), &'static str> {
+    let connection = Connection::session().map_err(|_| UNAVAILABLE)?;
+    reserve_creation(&connection)?;
+    let service = SecretService::connect_with_existing(EncryptionType::Dh, connection)
+        .map_err(|_| UNAVAILABLE)?;
+    if let Some(item) = find(&service, name)? {
+        item.delete().map_err(native_error)?;
+    }
+    Ok(())
+}

@@ -2,6 +2,7 @@ mod agent;
 mod auth;
 mod init;
 mod keystore;
+mod lifecycle;
 mod setup;
 
 use std::{
@@ -119,6 +120,9 @@ struct Options {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Track worker processes and collect retired credentials
+    #[command(subcommand)]
+    Credentials(lifecycle::Command),
     /// Set up a local client or deploy a named Cloudflare site
     Init(init::InitArgs),
     /// Configure and deploy a Cloudflare site, then authorize its first epoch
@@ -383,7 +387,8 @@ impl Command {
             Self::Suggest { file } => {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
-            Self::Subagent(_)
+            Self::Credentials(_)
+            | Self::Subagent(_)
             | Self::Approvals { .. }
             | Self::TurnUpdate { .. }
             | Self::Pubkey
@@ -768,6 +773,16 @@ fn main() -> ExitCode {
 }
 
 fn run(mut options: Options) -> std::result::Result<(), CliError> {
+    if matches!(
+        options.command,
+        Command::Credentials(lifecycle::Command::Gc)
+    ) {
+        println!(
+            "{}",
+            serde_json::json!({"removed":lifecycle::collect(true)?})
+        );
+        return Ok(());
+    }
     if let Some(path) = options.identity_file.as_deref() {
         let pointer = agent::read_pointer(path)?;
         if options
@@ -782,6 +797,11 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
         agent::verify_pointer(&pointer)?;
         options.profile = Some(pointer.profile);
     }
+    if let Command::Credentials(lifecycle::Command::Attach { pid }) = options.command {
+        lifecycle::attach(options.profile.as_deref(), pid)?;
+        return Ok(());
+    }
+    lifecycle::collect(false)?;
     if let Command::Init(args) = &options.command {
         return init::run(args, &options);
     }

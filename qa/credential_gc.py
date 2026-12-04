@@ -1,0 +1,83 @@
+"""Check credential retirement with real CLI processes in a disposable macOS keychain."""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+from live_agent_turn import fixture
+
+
+def verify(tix, server, root):
+    with fixture(root, tix, server) as base, ExitStack() as cleanup:
+        env = {**base, "XDG_STATE_HOME": str(root / "state")}
+
+        def call(*args, profile=None, data=None, ok=True):
+            run = subprocess.run([tix, *args], input=json.dumps(data) if data is not None else "",
+                                 text=True, capture_output=True,
+                                 env={**env, "TIXOLOGY_PROFILE": profile or env["TIXOLOGY_PROFILE"]},
+                                 timeout=15)
+            assert run.returncode == 0 if ok else run.returncode != 0, (args, run.stderr)
+            return run.stdout.strip()
+
+        def new_worker(name):
+            result = json.loads(call("subagent", "new", "--operation", name,
+                                     "--grant", "read:/task/", "--grant", "claim:/task/"))
+            return result["identity"]["profile"]
+
+        def inventory():
+            files = list((root / "state/tixology/credentials").glob("*.json"))
+            assert len(files) == 1
+            return json.loads(files[0].read_text())
+
+        worker = new_worker("attached")
+        operator = call("pubkey")
+        process = subprocess.Popen(["/bin/sleep", "60"])
+        cleanup.callback(lambda: (process.terminate(), process.wait()) if process.poll() is None else None)
+        call("credentials", "attach", "--pid", str(process.pid), profile=worker)
+        call("credentials", "gc")
+        assert call("pubkey", profile=worker)
+        call("request", "POST", "/nodes", "--json", "-", data={"id": "first", "title": "First", "path": "/task/first/"})
+        binding = root / "binding.json"
+        call("claim-next", "--lease-seconds", "60", "--turn-binding", binding, profile=worker)
+        entry = next(iter(inventory()["leases"]))
+        lookup = ["/usr/bin/security", "find-generic-password", "-s", "org.tixology.cli.nostr.v1",
+                  "-a", entry, env["TIXOLOGY_KEYCHAIN"]]
+
+        def token_exists():
+            return subprocess.run(lookup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+        assert token_exists()
+        update = {**json.loads(binding.read_text()), "turn_id": "gc/first", "comment": "Done", "state": "completed"}
+        first = call("turn-update", "--stdin", data=update, profile=worker)
+        assert not token_exists() and not inventory()["leases"]
+        assert call("turn-update", "--stdin", data=update, profile=worker) == first
+        call("request", "POST", "/nodes", "--json", "-", data={"id": "second", "title": "Second", "path": "/task/second/"})
+        call("claim-next", "--lease-seconds", "2", "--turn-binding", binding, profile=worker)
+        entry = next(iter(inventory()["leases"]))
+        assert token_exists()
+        process.terminate()
+        process.wait(timeout=5)
+        time.sleep(2.1)
+        # Simulate a later normal invocation by expiring the scan-rate limiter.
+        registry = next((root / "state/tixology/credentials").glob("*.json"))
+        data = inventory()
+        data["last_sweep"] = 0
+        registry.write_text(json.dumps(data))
+        assert call("pubkey") == operator
+        assert not token_exists()
+        assert inventory()["workers"] == {} and inventory()["leases"] == {}
+        call("pubkey", profile=worker, ok=False)
+        print("Verified live-worker retention, acknowledged completion and retry, and subsequent-run cleanup of an expired lease and orphaned key.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("tix", type=Path)
+    parser.add_argument("server", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="tix-gc-") as work:
+        verify(args.tix.resolve(), args.server.resolve(), Path(work))

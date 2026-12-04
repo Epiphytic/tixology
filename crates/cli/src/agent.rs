@@ -246,7 +246,17 @@ pub(crate) fn dispatch(
                 let ticket = field(&claim["task"], "id")?;
                 let reference = field(&claim, "claim_id")?;
                 let token = field(&claim, "token")?;
-                keystore::save_lease(origin, project, reference, token)?;
+                let expires = claim["expires_at"]
+                    .as_i64()
+                    .ok_or_else(|| failure("missing lease deadline"))?;
+                lifecycle::lease(
+                    origin,
+                    project,
+                    reference,
+                    token,
+                    &credentials.public_key().map_err(input_error)?,
+                    expires,
+                )?;
                 write_reference(
                     &path,
                     &json!({"project":project,"ticket":ticket,"claim":reference}),
@@ -264,14 +274,23 @@ pub(crate) fn dispatch(
             }
             let id = field(&input, "ticket")?.to_owned();
             validate_id(&id).map_err(input_error)?;
-            let token = keystore::load_lease(origin, project, field(&input, "claim")?)?;
+            let reference = field(&input, "claim")?.to_owned();
+            let completed = input["state"] == "completed";
+            let token = keystore::load_lease(origin, project, &reference)?;
             let fields = input
                 .as_object_mut()
                 .ok_or_else(|| input_error("expected turn update object"))?;
             fields.remove("project");
             fields.remove("ticket");
-            fields.insert("token".into(), Value::String(token.to_string()));
-            print_json(&c.query(Request::post(format!("/tasks/{id}/turn"), input))?)?;
+            fields.insert(
+                "token".into(),
+                Value::String(token.as_deref().cloned().unwrap_or_default()),
+            );
+            let result = c.query(Request::post(format!("/tasks/{id}/turn"), input))?;
+            if completed {
+                lifecycle::retire_lease(origin, project, &reference)?;
+            }
+            print_json(&result)?;
         }
         Command::Subagent(SubagentCommand::Revoke { key }) => {
             nostr_public_key(&key).map_err(input_error)?;
@@ -353,7 +372,7 @@ fn provision(client: &Client, args: NewAgent) -> Output<()> {
     ]);
     let digest = hex::encode(Sha256::digest(scope.to_string().as_bytes()));
     let profile = format!("agent-{}", &digest[..26]);
-    let public = setup::get_profile(&profile, None, None)?;
+    let public = lifecycle::worker(&profile)?;
     let mut body = json!({"idempotency_key":operation,"assignee":public,"grants":grants,"nogrants":args.nogrants});
     if let Some(task) = task {
         body["task"] = task;
@@ -365,4 +384,18 @@ fn provision(client: &Client, args: NewAgent) -> Output<()> {
         write_reference(&path, &pointer)?;
     }
     print_json(&json!({"identity":pointer,"operation":operation,"result":result}))
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+    #[test]
+    fn credential_lifecycle_commands_do_not_require_project_arguments() {
+        for args in [
+            vec!["tix", "credentials", "gc"],
+            vec!["tix", "credentials", "attach", "--pid", "123"],
+        ] {
+            assert!(Options::try_parse_from(args).is_ok());
+        }
+    }
 }
