@@ -473,7 +473,6 @@ def check_upgrade(config, state, database, signer):
             DROP TABLE IF EXISTS agent_context_revision;
             DROP TABLE IF EXISTS task_turn_updates;
             DROP TRIGGER pool_binding_removed;
-            DROP INDEX projected_grant_children;
             DROP TABLE pool_audit;
             DROP TABLE pool_bindings;
             DROP TABLE import_tasks;

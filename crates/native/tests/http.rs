@@ -1253,7 +1253,65 @@ fn x509_listener_requires_peer_proof_and_consumes_each_mutation_once() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(post(client, issued_at).is_err());
-    assert_eq!(post(renewed, issued_at).unwrap(), 409);
+    assert_eq!(post(renewed.clone(), issued_at).unwrap(), 409);
+    if std::env::var_os("TIXOLOGY_PROFILE_X509").is_some() {
+        let tcp = TcpStream::connect(tls_address).unwrap();
+        tcp.set_nodelay(true).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let connection = ClientConnection::new(
+            std::sync::Arc::new(renewed),
+            ServerName::try_from("localhost").unwrap(),
+        )
+        .unwrap();
+        profile_x509(&server, BufReader::new(StreamOwned::new(connection, tcp)));
+    }
+}
+
+fn profile_x509(server: &Server, mut stream: BufReader<impl Read + Write>) {
+    const REQUESTS: usize = 10_000;
+    let mut elapsed = Vec::with_capacity(REQUESTS);
+    let mut line = String::new();
+    let mut body = Vec::new();
+    for iteration in 0..=REQUESTS {
+        let start = std::time::Instant::now();
+        stream
+            .get_mut()
+            .write_all(b"GET /projects/alpha/nodes/n1 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        stream.get_mut().flush().unwrap();
+        line.clear();
+        stream.read_line(&mut line).unwrap();
+        assert!(line.starts_with("HTTP/1.1 200 "), "{line}");
+        let mut content_length = 0;
+        loop {
+            line.clear();
+            assert_ne!(stream.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(bytes) = line.strip_prefix("content-length: ") {
+                content_length = bytes.trim().parse().unwrap();
+            }
+        }
+        assert_ne!(content_length, 0);
+        body.resize(content_length, 0);
+        stream.read_exact(&mut body).unwrap();
+        if iteration != 0 {
+            elapsed.push(start.elapsed().as_micros());
+        }
+    }
+    elapsed.sort_unstable();
+    let rss = Command::new("ps")
+        .args(["-o", "rss=", "-p", &server.child.id().to_string()])
+        .output()
+        .unwrap();
+    println!(
+        "native X.509 warm GET: {} requests, 1 TLS connection, p50={} µs, p95={} µs, RSS={} KiB",
+        elapsed.len(),
+        elapsed[REQUESTS / 2 - 1],
+        elapsed[REQUESTS * 95 / 100 - 1],
+        String::from_utf8_lossy(&rss.stdout).trim(),
+    );
 }
 
 #[test]

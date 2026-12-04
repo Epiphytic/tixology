@@ -147,3 +147,217 @@ impl Federation {
         String::from_utf8(document).map_err(|_| Error::Jwt)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        convert::Infallible,
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Instant,
+    };
+
+    use axum::body::Body;
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use hyper::{Response, server::conn::http1, service::service_fn};
+    use hyper_util::rt::TokioIo;
+    use rcgen::{
+        BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair, KeyUsagePurpose,
+    };
+    use rustls::{ServerConfig, pki_types::PrivateKeyDer};
+    use serde_json::json;
+    use tokio::{net::TcpListener, task::JoinSet};
+    use tokio_rustls::TlsAcceptor;
+
+    fn bundle(kid: &str, private: u8) -> String {
+        let mut secret = [0; 32];
+        secret[31] = private;
+        let key = p256::ecdsa::SigningKey::from_slice(&secret).unwrap();
+        let point = key.verifying_key().to_encoded_point(false);
+        json!({"keys":[{
+            "kty":"EC","crv":"P-256","use":"jwt-svid","kid":kid,
+            "x":URL_SAFE_NO_PAD.encode(point.x().unwrap()),
+            "y":URL_SAFE_NO_PAD.encode(point.y().unwrap()),
+        }]})
+        .to_string()
+    }
+
+    fn bearer(kid: &str) -> String {
+        // Cache selection uses the unauthenticated JOSE key hint. Signature
+        // verification is exercised through the host ingress tests.
+        format!(
+            "Bearer {}.e30.{}",
+            URL_SAFE_NO_PAD.encode(json!({"typ":"JWT","alg":"ES256","kid":kid}).to_string()),
+            "A".repeat(86)
+        )
+    }
+
+    #[tokio::test]
+    async fn remote_https_refresh_coalesces_rotation_and_separates_keys() {
+        let mut params = CertificateParams::default();
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+        let ca = CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap();
+        let key = KeyPair::generate().unwrap();
+        let cert = CertificateParams::new(vec!["127.0.0.1".into()])
+            .unwrap()
+            .signed_by(&key, &ca)
+            .unwrap();
+        let tls = ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
+            )
+            .unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(tls));
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let origin = format!("https://{}", listener.local_addr().unwrap());
+        let document = Arc::new(Mutex::new(bundle("original", 1)));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn({
+            let hits = hits.clone();
+            let document = document.clone();
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let (acceptor, hits, document) =
+                        (acceptor.clone(), hits.clone(), document.clone());
+                    tokio::spawn(async move {
+                        let Ok(stream) = acceptor.accept(stream).await else {
+                            return;
+                        };
+                        let service = service_fn(move |request: hyper::Request<_>| {
+                            let document = document.lock().unwrap().clone();
+                            hits.fetch_add(1, Ordering::Relaxed);
+                            async move {
+                                tokio::time::sleep(Duration::from_millis(25)).await;
+                                let response = match request.uri().path() {
+                                    "/redirect" => Response::builder()
+                                        .status(302)
+                                        .header("location", "/bundle")
+                                        .body(Body::empty())
+                                        .unwrap(),
+                                    "/oversize" => Response::new(Body::from(
+                                        "x".repeat(MAX_TRUST_DOCUMENT_BYTES + 1),
+                                    )),
+                                    _ => Response::new(Body::from(document)),
+                                };
+                                Ok::<_, Infallible>(response)
+                            }
+                        });
+                        let _ = http1::Builder::new()
+                            .serve_connection(TokioIo::new(stream), service)
+                            .await;
+                    });
+                }
+            }
+        });
+        let config = json!({"profiles":{
+            "workload":{"kind":"jwt_svid","trust_domain":"example.org","audience":"svid",
+                        "bundle_url":format!("{origin}/bundle")},
+            "other":{"kind":"jwt_svid","trust_domain":"other.example","audience":"other",
+                     "bundle_url":format!("{origin}/other")},
+        }});
+        let mut federation = Federation::new(&config.to_string(), None).unwrap();
+        federation.client = reqwest::Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .add_root_certificate(reqwest::Certificate::from_pem(ca.pem().as_bytes()).unwrap())
+            .build()
+            .unwrap();
+        let federation = Arc::new(federation);
+        let profile = federation.config.profile("workload").unwrap();
+        let original = bearer("original");
+        let start = Instant::now();
+        assert!(
+            federation
+                .keys("workload", profile, &original)
+                .await
+                .is_ok()
+        );
+        let cold = start.elapsed();
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        for _ in 0..10_000 {
+            assert!(
+                federation
+                    .keys("workload", profile, &original)
+                    .await
+                    .is_ok()
+            );
+        }
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            1,
+            "warm requests fetch no documents"
+        );
+        let other = federation.config.profile("other").unwrap();
+        assert!(federation.keys("other", other, &original).await.is_err());
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            2,
+            "overlapping source was fetched and rejected"
+        );
+
+        *document.lock().unwrap() = bundle("rotated", 2);
+        tokio::time::sleep(Duration::from_secs(
+            tixology_identity::TRUST_REFRESH_INTERVAL_SECONDS as u64,
+        ))
+        .await;
+        let start = Instant::now();
+        let mut clients = JoinSet::new();
+        for _ in 0..100 {
+            let federation = federation.clone();
+            clients.spawn(async move {
+                let profile = federation.config.profile("workload").unwrap();
+                federation
+                    .keys("workload", profile, &bearer("rotated"))
+                    .await
+                    .is_ok()
+            });
+        }
+        while let Some(client) = clients.join_next().await {
+            assert!(client.unwrap());
+        }
+        let burst = start.elapsed();
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            3,
+            "burst coalesces to one upstream request"
+        );
+        assert!(
+            federation
+                .keys("workload", profile, &original)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            3,
+            "removed key cannot force another fetch"
+        );
+        assert!(
+            federation
+                .document(&format!("{origin}/redirect"))
+                .await
+                .is_err()
+        );
+        assert!(
+            federation
+                .document(&format!("{origin}/oversize"))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            5,
+            "redirect is never followed"
+        );
+        println!(
+            "native remote HTTPS trust: cold={} µs/1 fetch; 100-client rotation={} µs/1 fetch; 10000 warm hits/0 fetches",
+            cold.as_micros(),
+            burst.as_micros(),
+        );
+        server.abort();
+    }
+}
