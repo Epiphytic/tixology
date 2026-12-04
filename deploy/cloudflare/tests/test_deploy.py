@@ -302,6 +302,15 @@ with open(os.environ["CALL_LOG"], "a") as log:
         self.assertEqual(remote.read_text(), local)
         self.assertEqual((state.parent / "terraform.tfstate.pre-r2").read_text(), local)
 
+    def test_existing_unrelated_backup_blocks_upload(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        state.write_text('{"version":4,"lineage":"original","resources":[]}')
+        state.with_suffix(".tfstate.pre-r2").mkdir()
+        result = self.run_deploy("dev", "migrate-state")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "remote-state").exists())
+
     def test_resumes_identical_migration(self):
         state = self.state / "dev" / "terraform.tfstate"
         state.parent.mkdir(parents=True)

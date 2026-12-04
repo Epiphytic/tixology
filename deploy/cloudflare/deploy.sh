@@ -125,7 +125,8 @@ use_state_credentials() {
 }
 
 if [[ "$operation" == migrate-state ]]; then
-    if [[ ! -s "$legacy" || -L "$legacy.pre-r2" || -e "$state/.terraform.tfstate.lock.info" ]]; then
+    if [[ ! -s "$legacy" || -L "$legacy.pre-r2" || ( -e "$legacy.pre-r2" && ! "$legacy" -ef "$legacy.pre-r2" )
+          || -e "$state/.terraform.tfstate.lock.info" ]]; then
         printf 'Migration requires unlocked local state and a regular .pre-r2 backup path.\n' >&2
         exit 2
     fi
