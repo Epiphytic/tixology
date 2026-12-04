@@ -849,21 +849,21 @@ r:comment "Bind project-local pools to verified membership. Limit pool grants to
 :affects :authority, :delegation, :queue, :claimResume, :watches, :verification;
 :evidence federated:recommended-pattern-for-pools-and-individual-agents.
 
-:federatedAuthentication a :Change;
-r:label "Implement OIDC and SPIFFE authentication and project pool reads";
+:federatedAuthentication a :PullRequest;
+r:label "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants";
+:number 22; :url <pull/22>; :state "open";
 :workItem "tixology-78t";
 :follows :federatedAuthPlan;
 :affects :authority, :jwt, :federatedTrust, :spiffe, :delegation, :federatedPools, :migrations,
-:cliFederatedProfiles, :signingProfiles, :watches, :watchRecovery, :verification, :repositoryOntologies;
-:evidence c:9568466a6d060ac44441d4cd27c4a4b9d09c56c8, c:a84b9608f3aadb78be8c13f171686ca510c74642, c:c69049b32c990c42102885f4d9b01a1dfe9ed716, c:79f3cde764d204b9611a8653ef46173246f77a9c, c:db3dd0b6f091843bf57a1265af4f78c63dd8231b,
-ontology:specification.ttl, ontology:history.ttl, test:repository_ontology.rs.
+:runtime, :cliFederatedProfiles, :signingProfiles, :watches, :watchRecovery, :verification, :repositoryOntologies;
+:evidence <pull/22/files>, ontology:specification.ttl, ontology:history.ttl, test:repository_ontology.rs.
 
 :enforceFederatedCredentialBoundaries a :Decision;
 r:label "Separate credential proof, project identity and grant authority";
-r:comment "Preserve the ES256 access-token and DPoP route. Use explicit verifier selection and an independent SPIFFE principal namespace. Bind OIDC JWKS and SPIFFE bundle retrieval to operator trust profiles and fail closed when keys expire. Preserve credential deadlines through watch attachment upgrades.";
+r:comment "Preserve the ES256 access-token and DPoP route. Use explicit verifier selection and an independent SPIFFE principal namespace. Bind OIDC JWKS and SPIFFE bundle retrieval to operator trust profiles and fail closed when keys expire. Use native mTLS for SPIFFE writes. Workers use JWT-SVID reads. Preserve credential deadlines through socket attachment upgrades.";
 :recordedIn :federatedAuthentication;
 :affects :authority, :federatedTrust, :spiffe, :jwt, :watchRecovery;
-:evidence c:a84b9608f3aadb78be8c13f171686ca510c74642, c:672775304b63689063ca5f7edc62e4eb2c92ad21, c:79f3cde764d204b9611a8653ef46173246f77a9c, c:b684e72ddece1c5caa617fea1a8343331f364267;
+:evidence main:crates\/identity\/src\/trust.rs, main:crates\/native\/src\/x509.rs, main:crates\/native\/tests\/http.rs;
 r:seeAlso :proposeFederatedPrincipalMapping, :proposeFederatedWriteProof.
 
 :implementPoolReadsAndDisable a :Decision;
@@ -880,4 +880,4 @@ r:label "Use separate API tokens and workload profiles in the CLI";
 r:comment "Validate the OIDC login callback and ID token for the client. Use the API access-token subject for project identity. Store session secrets in the OS keystore and fetch workload credentials from the local Workload API.";
 :recordedIn :federatedAuthentication;
 :affects :cliFederatedProfiles, :signingProfiles, :spiffe;
-:evidence c:c69049b32c990c42102885f4d9b01a1dfe9ed716, c:1d1f1ba0136c552c7c0a65f88c1c452a67b4ea46, c:90d63d2ef95ba4440ade600537fa04eb0ffe7f7c.
+:evidence cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs.

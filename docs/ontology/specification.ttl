@@ -27,7 +27,7 @@ tx:specification a tx:Specification ;
 tx:runtime a tx:Capability ;
   tx:partOf tx:specification ;
   r:label "Project runtimes and forest" ;
-  r:comment "A shared Rust domain serves project-relative HTTP routes beneath /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
+  r:comment "A shared Rust domain serves project-relative HTTP routes beneath /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
   tx:implementedBy n:main.rs, n:store.rs, w:lib.rs,
     d:lib.rs ;
   tx:verifiedBy q:http.rs, nt:http.rs, wt:local.py .
@@ -97,9 +97,9 @@ tx:federatedTrust a tx:Capability ;
 tx:spiffe a tx:Capability ;
   tx:partOf tx:authority ;
   r:label "Project-scoped SPIFFE workload identity" ;
-  r:comment "Canonical workload SPIFFE ID and project determine a framed SHA-256 spiffe: principal. Rotation preserves that principal. The JWT-SVID verifier requires an ES256 signed token from the selected trust domain, an accepted audience and exclusive expiry. The bearer credential permits reads and watches under live grants. Cold-root and secret relay operations retain Nostr authentication." ;
-  tx:implementedBy id:spiffe.rs, id:trust.rs, n:main.rs, w:lib.rs ;
-  tx:verifiedBy it:spiffe.rs, it:federated.rs .
+  r:comment "Canonical workload SPIFFE ID and project determine a framed SHA-256 spiffe: principal. Rotation preserves that principal. The JWT-SVID verifier requires an ES256 signed token from the selected trust domain, an accepted audience and exclusive expiry. A JWT-SVID permits reads and watches under live grants on both hosts. Native mTLS validates peer possession and the SPIFFE URI SAN against its trust-domain bundle and maps the peer to the same principal. The native listener obtains peer identity from the TLS handshake. Writes require a mutation ID and issue time within 60 seconds, and successful writes consume the ID transactionally. Cold-root and secret relay operations retain Nostr authentication." ;
+  tx:implementedBy id:spiffe.rs, id:trust.rs, n:x509.rs, n:main.rs, w:lib.rs ;
+  tx:verifiedBy it:spiffe.rs, it:federated.rs, nt:http.rs .
 
 tx:delegation a tx:Capability ;
   tx:partOf tx:authority ;
@@ -296,8 +296,8 @@ tx:signingProfiles a tx:Capability ;
 tx:cliFederatedProfiles a tx:Capability ;
   tx:partOf tx:signingProfiles ;
   r:label "Interactive OIDC and SPIFFE workload profiles" ;
-  r:comment "An explicit OIDC profile uses a browser, a one-shot loopback callback, PKCE S256, state and nonce. The CLI validates the ID token for the login client and derives its project principal from the separately validated API access token. It stores session credentials in the OS keystore, refreshes tokens and supports logout. DPoP token requests and resource requests use separate proof forms and nonce handling. A JWT-SVID profile obtains the pinned identity and audience from the local Workload API. The server applies the selected profile and project grants." ;
-  tx:implementedBy cli:oidc.rs, cli:federation.rs, cli:auth.rs, cli:keystore.rs ;
+  r:comment "An explicit OIDC profile uses a browser, a one-shot loopback callback, PKCE S256, state and nonce. The CLI validates the ID token for the login client and derives its project principal from the separately validated API access token. It stores session credentials in the OS keystore, refreshes tokens and supports logout. DPoP token requests and resource requests use separate proof forms and nonce handling. A JWT-SVID profile fetches a token for the pinned identity and audience from the local Workload API. An X.509-SVID profile presents the selected certificate on HTTPS and secure WebSockets." ;
+  tx:implementedBy cli:oidc.rs, cli:federation.rs, cli:workload_tls.rs, cli:auth.rs, cli:keystore.rs ;
   tx:verifiedBy cli:oidc.rs, ct:http.rs, it:jwt.rs .
 
 tx:operations a tx:Capability ;
