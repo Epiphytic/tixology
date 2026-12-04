@@ -967,7 +967,7 @@ fn federated_http_profile() {
         }
         warm.sort_by(f64::total_cmp);
         println!(
-            "{label} pinned first={cold:.3} ms, warm n={} p50={:.3} ms p95={:.3} ms, trust fetches=0 (pinned)",
+            "{label} pinned first={cold:.3} ms, warm n={} p50={:.3} ms p95={:.3} ms",
             warm.len(),
             warm[4_999],
             warm[9_499]
@@ -976,7 +976,7 @@ fn federated_http_profile() {
             let mut rotated = batch(requests(100, true), true);
             rotated.sort_by(f64::total_cmp);
             println!(
-                "{label} pinned key rotation n=100 p50={:.3} ms p95={:.3} ms",
+                "{label} pinned rotated-key burst n=100 p50={:.3} ms p95={:.3} ms",
                 rotated[49], rotated[94]
             );
         }

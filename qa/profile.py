@@ -200,7 +200,7 @@ if __name__ == "__main__":
     parser.add_argument("--memory", action="store_true", help="measure search, timeline and capped context")
     parser.add_argument("--watches", action="store_true", help="measure commit to delivery for 16 sockets over 100 changes")
     parser.add_argument("--imports", action="store_true", help="measure scoped import and replay up to the decoded batch limits")
-    parser.add_argument("--federated", action="store_true", help="run 10,000 warm HTTP requests per enabled fixture mechanism and 100-client pinned key rotations")
+    parser.add_argument("--federated", action="store_true", help="run 10,000 warm HTTP requests per enabled fixture mechanism and 100-transfer pinned rotated-key bursts")
     parser.add_argument("--federated-only", action="store_true", help="skip ordinary profiles and run only the federated HTTP workload")
     parser.add_argument("--baseline-cli", type=Path, help="optional release CLI executable from the baseline revision")
     parser.add_argument("--baseline-worker", type=Path, help="optional worker-build bundle directory from the baseline revision")

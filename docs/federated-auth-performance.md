@@ -4,9 +4,9 @@ The measurements ran on an arm64 Mac17,7 with an Apple M5 Max, 18 logical CPUs, 
 
 ## HTTP workload
 
-`python3 qa/profile.py --federated-only` starts release native SQLite and local Workerd servers with independent disposable project state, pinned verification keys and issuer-controlled group fixtures. Each mechanism performs one initial GET and 10,000 warm GETs against the same task, in 50 batches of 200 transfers. Curl reuses connections within a batch and times each transfer after credentials are prepared. NIP-98 uses a direct read grant. The OIDC and JWT-SVID requests exercise a pool grant. The DPoP workload signs a fresh proof for each GET. Each federated mechanism then switches to the second trusted signing key for a 100-client concurrent burst. The pinned profiles have no upstream trust source.
+`python3 qa/profile.py --federated-only` starts release native SQLite and local Workerd servers with independent disposable project state, pinned verification keys and issuer-controlled group fixtures. Each mechanism performs one initial GET and 10,000 warm GETs against the same task, in 50 batches of 200 transfers. Curl reuses connections within a batch and times each transfer after credentials are prepared. NIP-98 uses a direct read grant. The OIDC and JWT-SVID requests exercise a pool grant. The DPoP workload signs a fresh proof for each GET. Each federated mechanism then presents the second pinned signing key across 100 concurrent transfers that share the same principal. The burst includes connection and request queueing time. The pinned profiles have no configured upstream trust source. The initial, warm and burst values are end-to-end HTTP timings that include each grant and audit path. The harness runs the rows in table order on each host.
 
-| Host | Credential | First GET (ms) | Warm p50 (ms) | Warm p95 (ms) | Rotation p50 (ms) | Rotation p95 (ms) |
+| Host | Credential | First GET (ms) | Warm p50 (ms) | Warm p95 (ms) | Rotated-key burst p50 (ms) | Rotated-key burst p95 (ms) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Native SQLite | NIP-98 | 1.859 | 0.978 | 1.930 | | |
 | Native SQLite | OIDC bearer | 2.118 | 0.834 | 1.258 | 52.901 | 125.990 |
@@ -17,7 +17,7 @@ The measurements ran on an arm64 Mac17,7 with an Apple M5 Max, 18 logical CPUs, 
 | Local Workerd | OIDC DPoP | 30.292 | 5.663 | 10.395 | 301.448 | 301.652 |
 | Local Workerd | JWT-SVID | 15.392 | 4.666 | 12.655 | 372.424 | 374.174 |
 
-Native server RSS was 3,808 KiB before the workload and 24,208 KiB afterward. Local Workerd RSS was 204,496 KiB before the workload and 866,032 KiB afterward, summed across the harness's Workerd descendant processes.
+Native server RSS was 3,808 KiB before the workload and 24,208 KiB afterward. Local Workerd RSS was 204,496 KiB before the workload and 866,032 KiB afterward, summed across the harness's Workerd descendant processes. These endpoint samples describe local process RSS for the full benchmark sequence.
 
 ## Native HTTPS trust and workload certificates
 
