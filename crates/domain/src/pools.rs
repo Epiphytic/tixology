@@ -326,6 +326,18 @@ impl Operation<'_> {
         Ok(json!({"principal": principal, "disabled": true}))
     }
 
+    pub(super) fn audit_mutation(
+        &self,
+        action: &str,
+        target: &str,
+        grant: &str,
+    ) -> Result<(), Failure> {
+        if (self.mechanism.is_some() || self.evidence.is_some()) && !self.req.is_read_only() {
+            self.audit_pool(action, target, Some(grant), None)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn audit_pool(
         &self,
         action: &str,
@@ -347,8 +359,8 @@ impl Operation<'_> {
                 json!(grant),
                 json!(binding),
                 json!(
-                    self.evidence
-                        .map(PoolEvidence::mechanism)
+                    self.mechanism
+                        .or_else(|| self.evidence.map(PoolEvidence::mechanism))
                         .unwrap_or_else(|| {
                             if is_nostr_principal(&self.req.principal) {
                                 "nostr"

@@ -55,21 +55,38 @@ pub(super) fn permitted_for(
     path: &str,
     action: u8,
 ) -> Result<bool, Failure> {
-    Ok(!db
-        .query(
-            LIVE_GRANTS,
-            &[
-                json!(now),
-                json!(principal),
-                json!(tree),
-                json!(action),
-                json!(path),
-                Value::Null,
-                json!(0),
-            ],
-        )
-        .map_err(|_| Failure::internal())?
-        .is_empty())
+    Ok(applicable_grant(db, now, principal, tree, path, action)?.is_some())
+}
+
+fn applicable_grant(
+    db: &dyn Db,
+    now: i64,
+    principal: &str,
+    tree: &str,
+    path: &str,
+    action: u8,
+) -> Result<Option<String>, Failure> {
+    db.query(
+        LIVE_GRANTS,
+        &[
+            json!(now),
+            json!(principal),
+            json!(tree),
+            json!(action),
+            json!(path),
+            Value::Null,
+            json!(0),
+        ],
+    )
+    .map_err(|_| Failure::internal())?
+    .pop()
+    .map(|row| {
+        row["id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(Failure::internal)
+    })
+    .transpose()
 }
 
 pub(super) fn recipient_reads(
@@ -244,7 +261,21 @@ impl Operation<'_> {
     }
 
     pub(super) fn permitted(&self, tree: &str, path: &str, action: u8) -> Result<bool, Failure> {
-        if self.permitted_for(&self.req.principal, tree, path, action)? {
+        if let Some(grant) = applicable_grant(
+            self.db,
+            self.req.now,
+            &self.req.principal,
+            tree,
+            path,
+            action,
+        )? {
+            if matches!(action, WRITE | APPEND) {
+                self.audit_mutation(
+                    if action == WRITE { "write" } else { "append" },
+                    path,
+                    &grant,
+                )?;
+            }
             return Ok(true);
         }
         if action != READ {
@@ -565,6 +596,7 @@ impl Operation<'_> {
             revoked_at: None,
         };
         self.insert_grant(&grant)?;
+        self.audit_mutation("delegate", &grant.id, &parent.id)?;
         if pool.is_some() {
             self.audit_pool("grant", recipient, Some(&grant.id), None)?;
         }

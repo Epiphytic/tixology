@@ -473,6 +473,7 @@ impl Operation<'_> {
             ],
         )?;
 
+        self.audit_mutation("claim", &node.path, &grant)?;
         let task = self.task_response(id, &node, &state, "leased")?;
         Ok(lease_response(task, &lease))
     }

@@ -112,6 +112,20 @@ impl Host {
         status: u16,
         evidence: Option<&tixology_domain::PoolEvidence>,
     ) -> Value {
+        self.invoke_with_credential(principal, method, route, body, status, evidence, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn invoke_with_credential(
+        &mut self,
+        principal: &str,
+        method: &str,
+        route: &str,
+        body: Value,
+        status: u16,
+        evidence: Option<&tixology_domain::PoolEvidence>,
+        mechanism: Option<&'static str>,
+    ) -> Value {
         let req = Request {
             method: method.into(),
             route: route.into(),
@@ -128,14 +142,28 @@ impl Host {
         };
         self.event += 1;
         let tx = self.conn.transaction().unwrap();
-        let reply = match tixology_domain::dispatch_federated_project(
-            &Sql(&tx, None),
-            &req,
-            "alpha",
-            req.now * 1_000_000,
-            None,
-            evidence,
-        ) {
+        let db = Sql(&tx, None);
+        let result = if let Some(mechanism) = mechanism {
+            tixology_domain::dispatch_authenticated_project(
+                &db,
+                &req,
+                "alpha",
+                req.now * 1_000_000,
+                None,
+                evidence,
+                mechanism,
+            )
+        } else {
+            tixology_domain::dispatch_federated_project(
+                &db,
+                &req,
+                "alpha",
+                req.now * 1_000_000,
+                None,
+                evidence,
+            )
+        };
+        let reply = match result {
             Ok(reply) => {
                 tx.commit().unwrap();
                 reply
@@ -2885,5 +2913,75 @@ fn exact_spiffe_binding_supplies_read_for_a_directly_claimable_task() {
         json!({"lease_seconds":30,"token":lease["token"]}),
         200,
         Some(&evidence),
+    );
+}
+
+#[test]
+fn successful_agent_mutations_record_the_selected_grant() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let agent = format!("jwt:{CHILD}");
+    let scopes = &["read", "claim", "write"];
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("agent-grant", "root-task", &agent, "/task/", scopes),
+        201,
+    );
+    let evidence = oidc_workers("https://issuer.example", "api", "workers");
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/grants",
+        grant(
+            "child-grant",
+            "agent-grant",
+            GRANDCHILD,
+            "/task/legacy/",
+            &["read"],
+        ),
+        201,
+        Some(&evidence),
+        Some("oidc_dpop"),
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/nodes",
+        json!({"id":"mine","path":"/task/mine/","title":"Mine"}),
+        201,
+        Some(&evidence),
+        Some("oidc_dpop"),
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/tasks/mine/claim",
+        json!({"lease_seconds":30}),
+        200,
+        Some(&evidence),
+        Some("oidc_dpop"),
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/nodes",
+        json!({"id":"mine","path":"/task/mine/","title":"Duplicate"}),
+        409,
+        Some(&evidence),
+        Some("oidc_dpop"),
+    );
+    let audit = Sql(&host.conn, None).query(
+        "SELECT action, target, grant_id, mechanism FROM pool_audit WHERE actor = ?1 ORDER BY sequence",
+        &[json!(agent)],
+    ).unwrap();
+    assert_eq!(
+        audit,
+        vec![
+            json!({"action":"delegate","target":"child-grant","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+            json!({"action":"write","target":"/task/mine/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+            json!({"action":"claim","target":"/task/mine/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+        ]
     );
 }

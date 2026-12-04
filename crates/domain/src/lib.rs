@@ -176,6 +176,39 @@ pub fn dispatch_federated_project(
     transport: Option<SecretTransport<'_>>,
     evidence: Option<&PoolEvidence>,
 ) -> Result<Reply, Failure> {
+    dispatch_with_context(db, req, project, now_micros, transport, evidence, None)
+}
+
+/// Hosts pass the exact mechanism from the same verified credential as evidence.
+pub fn dispatch_authenticated_project(
+    db: &dyn Db,
+    req: &Request,
+    project: &str,
+    now_micros: i64,
+    transport: Option<SecretTransport<'_>>,
+    evidence: Option<&PoolEvidence>,
+    mechanism: &'static str,
+) -> Result<Reply, Failure> {
+    dispatch_with_context(
+        db,
+        req,
+        project,
+        now_micros,
+        transport,
+        evidence,
+        Some(mechanism),
+    )
+}
+
+fn dispatch_with_context(
+    db: &dyn Db,
+    req: &Request,
+    project: &str,
+    now_micros: i64,
+    transport: Option<SecretTransport<'_>>,
+    evidence: Option<&PoolEvidence>,
+    mechanism: Option<&'static str>,
+) -> Result<Reply, Failure> {
     if req.body.len() > MAX_BODY_BYTES {
         return Err(Failure::new(413, "request body too large"));
     }
@@ -185,6 +218,7 @@ pub fn dispatch_federated_project(
     }
 
     operation.evidence = evidence;
+    operation.mechanism = mechanism;
 
     if let Some(SecretTransport::Relay {
         deployment,
@@ -362,6 +396,7 @@ struct Operation<'a> {
     project: &'a str,
     now_micros: i64,
     evidence: Option<&'a PoolEvidence>,
+    mechanism: Option<&'static str>,
 }
 
 impl<'a> Operation<'a> {
@@ -372,6 +407,7 @@ impl<'a> Operation<'a> {
             project,
             now_micros,
             evidence: None,
+            mechanism: None,
         }
     }
 
