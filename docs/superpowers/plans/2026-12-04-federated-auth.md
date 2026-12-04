@@ -1,6 +1,6 @@
 # OIDC and SPIFFE authentication implementation plan
 
-**Status** Proposed for review. Beads epic `tixology-78t`. Baseline [PR #19](https://github.com/Epiphytic/tixology/pull/19).
+**Status** Implemented for review in [PR #22](https://github.com/Epiphytic/tixology/pull/22). See the [operator guide](../../federated-auth.md) and [measured results](../../federated-auth-performance.md). Native supports X.509 writes. Cloudflare X.509 remains disabled pending real-edge qualification. Beads epic `tixology-78t`. Baseline [PR #19](https://github.com/Epiphytic/tixology/pull/19).
 
 **Goal** Let a person sign in through an OpenID Provider and let a workload authenticate with a SPIFFE Verifiable Identity Document (SVID). An operator grants their project principal access to a ticket subtree through the existing grant chain. Successful sign-in alone grants zero permissions.
 

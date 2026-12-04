@@ -1096,3 +1096,82 @@ fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
 }
+
+#[test]
+fn spiffe_principal_is_local_project_scoped_and_validated() {
+    let derive = |id, project| {
+        cli()
+            .env_remove("TIXOLOGY_SECRET_KEY")
+            .args(["spiffe-principal", id, project])
+            .output()
+            .unwrap()
+    };
+    let alpha = derive("spiffe://example.org/worker/17", "alpha");
+    assert!(alpha.status.success(), "{alpha:?}");
+    let text = std::str::from_utf8(&alpha.stdout).unwrap().trim();
+    assert!(text.starts_with("spiffe:") && text.len() == 71);
+    assert_ne!(
+        alpha.stdout,
+        derive("spiffe://example.org/worker/17", "beta").stdout
+    );
+    assert!(
+        !derive("spiffe://example.org/../17", "alpha")
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn named_workload_profile_fails_closed_before_fetching_for_a_different_api() {
+    let dir = std::env::temp_dir().join(format!("tix-fed-profile-{}", std::process::id()));
+    let profiles = dir.join("tixology/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(profiles.join("runner.json"), br#"{"kind":"jwt-svid","origin":"https://tix.example","server_profile":"workloads","audience":"tix-workers","spiffe_id":"spiffe://example.org/worker/17"}"#).unwrap();
+    let result = cli()
+        .env_remove("TIXOLOGY_SECRET_KEY")
+        .env("XDG_CONFIG_HOME", &dir)
+        .args([
+            "--profile",
+            "runner",
+            "--origin",
+            "http://127.0.0.1:9876",
+            "--project",
+            "alpha",
+            "read",
+            "doc",
+        ])
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_input_error(result, "credential profile origin");
+}
+
+#[test]
+fn login_requires_an_explicit_oidc_profile() {
+    let output = cli().args(["login"]).output().unwrap();
+    assert_input_error(output, "login requires a named OIDC profile");
+}
+
+#[test]
+fn x509_profile_requires_tls_before_opening_workload_socket() {
+    let dir = std::env::temp_dir().join(format!("tix-x509-{}", std::process::id()));
+    let profiles = dir.join("tixology/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(profiles.join("xworker.json"),br#"{"kind":"x509-svid","origin":"http://127.0.0.1:9876","spiffe_id":"spiffe://example.org/agents/w17"}"#).unwrap();
+    let result = cli()
+        .env_remove("TIXOLOGY_SECRET_KEY")
+        .env("XDG_CONFIG_HOME", &dir)
+        .args([
+            "--profile",
+            "xworker",
+            "--origin",
+            "http://127.0.0.1:9876",
+            "--project",
+            "alpha",
+            "claim-next",
+        ])
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_input_error(result, "X.509-SVID requires HTTPS");
+}

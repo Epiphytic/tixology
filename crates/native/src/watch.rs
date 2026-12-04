@@ -14,7 +14,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use rusqlite::Transaction;
-use tixology_domain::{Request, WatchEvent, WatchFilter};
+use tixology_domain::{PoolEvidence, Request, WatchEvent, WatchFilter};
 use tokio::sync::broadcast;
 
 use crate::{
@@ -134,7 +134,8 @@ pub(crate) async fn upgrade(
     store: Store,
     project: String,
     request: Request,
-    jwt_expires_at: Option<i64>,
+    credential_expires_at: Option<i64>,
+    evidence: Option<PoolEvidence>,
 ) -> Response {
     let filter = match WatchFilter::parse(&request.route) {
         Ok(filter) => Arc::new(filter),
@@ -153,7 +154,8 @@ pub(crate) async fn upgrade(
                 &principal,
                 &filter,
                 request.valid_until,
-                jwt_expires_at,
+                credential_expires_at,
+                evidence,
             )
         })
         .await
@@ -175,7 +177,7 @@ pub(crate) async fn upgrade(
                 reader,
                 principal,
                 filter,
-                jwt_expires_at,
+                credential_expires_at,
             )
         })
 }
@@ -186,11 +188,11 @@ async fn deliver(
     mut reader: WatchReader,
     principal: Arc<str>,
     filter: Arc<WatchFilter>,
-    jwt_expires_at: Option<i64>,
+    credential_expires_at: Option<i64>,
 ) {
     let access_ended = (4003, "access ended");
-    let expired = || jwt_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires);
-    let expiry = wait_for_jwt_expiry(jwt_expires_at);
+    let expired = || credential_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires);
+    let expiry = wait_for_credential_expiry(credential_expires_at);
     tokio::pin!(expiry);
     let (code, reason) = loop {
         tokio::select! {
@@ -252,7 +254,12 @@ async fn deliver(
                 } else {
                     serde_json::to_string(event.as_ref()).expect("serialize watch event")
                 };
-                if !matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(payload.into()))).await, Ok(Ok(()))) {
+                let sent = tokio::select! {
+                    biased;
+                    () = &mut expiry => break access_ended,
+                    result = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(payload.into()))) => result,
+                };
+                if !matches!(sent, Ok(Ok(()))) {
                     return;
                 }
             }
@@ -265,7 +272,7 @@ async fn deliver(
     let _ = tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Close(Some(frame)))).await;
 }
 
-async fn wait_for_jwt_expiry(expires_at: Option<i64>) {
+async fn wait_for_credential_expiry(expires_at: Option<i64>) {
     let Some(expires_at) = expires_at else {
         return std::future::pending().await;
     };

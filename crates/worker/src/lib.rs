@@ -8,16 +8,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, SecretTransport, WatchEvent, WatchFilter,
-    apply_deployment_page, authorize_deployment_bootstrap, dispatch_bound_project,
-    drain_watch_events, is_nostr_principal, is_read_only, next_deadline, parse_root_recipient,
-    reap_expired,
+    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent,
+    WatchFilter, apply_deployment_page, authorize_deployment_bootstrap,
+    dispatch_authenticated_project, drain_watch_events, is_nostr_principal, is_read_only,
+    next_deadline, parse_root_recipient, reap_expired,
 };
-use tixology_identity::{JwtConfig, verify_http};
+use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
 mod deployment;
+mod federation;
 mod relay;
 use deployment::{AuthoritySnapshot, DEPLOYMENT_OBJECT, cold_root, deployment_fetch};
 
@@ -35,7 +36,11 @@ struct AuthenticatedRequest {
     event_id: String,
     valid_until: i64,
     #[serde(default)]
-    jwt_expires_at: Option<i64>,
+    mechanism: Option<CredentialMechanism>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<PoolEvidence>,
+    #[serde(default, rename = "jwt_expires_at", alias = "credential_expires_at")]
+    credential_expires_at: Option<i64>,
     operator: String,
     upgrade: bool,
     #[cfg(feature = "storage-probe")]
@@ -45,6 +50,20 @@ struct AuthenticatedRequest {
 }
 
 impl AuthenticatedRequest {
+    fn mechanism(&self) -> CredentialMechanism {
+        self.mechanism.unwrap_or_else(|| {
+            if self.principal.starts_with("jwt:") && self.credential_expires_at.is_some() {
+                if is_read_only(&self.method, &self.route) {
+                    CredentialMechanism::JwtBearer
+                } else {
+                    CredentialMechanism::JwtDpop
+                }
+            } else {
+                CredentialMechanism::Nostr
+            }
+        })
+    }
+
     fn to_domain(&self, now: i64) -> tixology_domain::Request {
         self.clone().into_domain(now)
     }
@@ -69,20 +88,11 @@ thread_local! {
 }
 
 fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
-    let value =
-        js_sys::Reflect::get(env, &JsValue::from_str("TIXOLOGY_JWT_CONFIG")).map_err(|_| ())?;
-    if value.is_undefined() {
-        return Ok(None);
-    }
-    // Wrangler supports both plaintext and structured JSON variable bindings.
-    let config = match value.as_string() {
-        Some(config) => config,
-        None => js_sys::JSON::stringify(&value)
-            .map_err(|_| ())?
-            .as_string()
-            .ok_or(())?,
-    };
-    JwtConfig::from_json(&config).map(Some).map_err(|_| ())
+    federation::binding(env, "TIXOLOGY_JWT_CONFIG")?
+        .as_deref()
+        .map(JwtConfig::from_json)
+        .transpose()
+        .map_err(|_| ())
 }
 
 #[event(fetch)]
@@ -159,49 +169,103 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         format!("/{route}")
     };
     let proof = request.headers().get("dpop")?;
-    let (principal, event_id, valid_until, jwt_expires_at) =
-        if method == "GET" && target == "/v1/deployment" && body.is_empty() {
-            (String::new(), String::new(), now + 60, None)
-        } else {
-            let Some(header) = request.headers().get("authorization")? else {
+    let selected_profile = request.headers().get("tixology-auth-profile")?;
+    if deployment && selected_profile.is_some() {
+        return error_response("unauthorized", 401);
+    }
+    let (principal, event_id, valid_until, mechanism, credential_expires_at, evidence) = if method
+        == "GET"
+        && target == "/v1/deployment"
+        && body.is_empty()
+    {
+        (
+            String::new(),
+            String::new(),
+            now + 60,
+            CredentialMechanism::Nostr,
+            None,
+            None,
+        )
+    } else {
+        let Some(header) = request.headers().get("authorization")? else {
+            return error_response("unauthorized", 401);
+        };
+        let url = format!("{origin}{target}");
+        let read_only = is_read_only(&method, &relative_route);
+        let verified = if let Some(name) = selected_profile {
+            let profile = match federation::profile(&env, &name) {
+                Ok(Some(profile)) => profile,
+                Ok(None) => return error_response("unauthorized", 401),
+                Err(_) => {
+                    return error_response("invalid federated authentication configuration", 500);
+                }
+            };
+            let Ok(keys) = federation::keys(&env, &name, &profile, &header).await else {
                 return error_response("unauthorized", 401);
             };
+            profile.verify_http(
+                keys.as_ref(),
+                &header,
+                proof.as_deref(),
+                project,
+                &url,
+                &method,
+                &body,
+                unix_seconds(),
+                read_only,
+            )
+        } else {
             let verify = |jwt: Option<&JwtConfig>| {
                 verify_http(
                     &header,
                     proof.as_deref(),
                     jwt,
                     project,
-                    &format!("{origin}{target}"),
+                    &url,
                     &method,
                     &body,
                     now,
-                    is_read_only(&method, &relative_route),
+                    read_only,
                 )
             };
-            let verified = if deployment {
-                Ok(verify(None))
+            if deployment {
+                verify(None)
             } else {
-                JWT_CONFIG.with(|cached| {
+                match JWT_CONFIG.with(|cached| {
                     cached
                         .get_or_init(|| configured_jwt(&env))
                         .as_ref()
                         .map_err(|_| ())
                         .map(|jwt| verify(jwt.as_ref()))
-                })
-            };
-            let verified = match verified {
-                Ok(Ok(verified)) => verified,
-                Ok(Err(_)) => return error_response("unauthorized", 401),
-                Err(_) => return error_response("invalid JWT configuration", 500),
-            };
-            (
-                verified.principal,
-                verified.event_id,
-                verified.valid_until,
-                verified.jwt_expires_at,
-            )
+                }) {
+                    Ok(verified) => verified,
+                    Err(_) => return error_response("invalid JWT configuration", 500),
+                }
+            }
         };
+        let Ok(verified) = verified else {
+            return error_response("unauthorized", 401);
+        };
+        (
+            verified.principal,
+            verified.event_id,
+            verified.valid_until,
+            verified.mechanism,
+            verified.credential_expires_at,
+            verified.evidence.map(|evidence| match evidence {
+                FederatedEvidence::Spiffe { id } => PoolEvidence::Spiffe { id },
+                FederatedEvidence::Oidc {
+                    issuer,
+                    audience,
+                    claims,
+                } => PoolEvidence::Oidc {
+                    issuer,
+                    audience,
+                    groups: claims,
+                },
+            }),
+        )
+    };
 
     if !deployment {
         if selection.is_none() {
@@ -244,7 +308,9 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         principal,
         event_id,
         valid_until,
-        jwt_expires_at,
+        mechanism: Some(mechanism),
+        credential_expires_at,
+        evidence,
         operator,
         upgrade,
     };
@@ -293,7 +359,8 @@ fn error_response(message: &str, status: u16) -> Result<Response> {
     Ok(Response::from_json(&serde_json::json!({"error": message}))?.with_status(status))
 }
 
-const JWT_WATCH_TAG: &str = "jwt-expiry";
+// Keep the existing tag so alarms can still find hibernating sockets.
+const EXPIRING_WATCH_TAG: &str = "jwt-expiry";
 
 #[derive(Serialize, Deserialize)]
 struct Subscription {
@@ -302,7 +369,11 @@ struct Subscription {
     principal: String,
     filter: WatchFilter,
     #[serde(default)]
-    jwt_expires_at: Option<i64>,
+    mechanism: Option<CredentialMechanism>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    evidence: Option<PoolEvidence>,
+    #[serde(default, rename = "jwt_expires_at", alias = "credential_expires_at")]
+    credential_expires_at: Option<i64>,
 }
 
 #[durable_object]
@@ -314,6 +385,7 @@ pub struct Project {
     // Hold through commit and publication so a concurrent subscription or
     // authority mutation cannot interleave with delivery of the committed batch.
     transaction_order: Mutex<()>,
+    remote_trust: federation::RemoteTrust,
     #[cfg(feature = "storage-probe")]
     watch_instance: f64,
 }
@@ -326,13 +398,18 @@ impl DurableObject for Project {
             state,
             initialized: Cell::new(false),
             transaction_order: Mutex::new(()),
+            remote_trust: federation::RemoteTrust::default(),
             #[cfg(feature = "storage-probe")]
             watch_instance: js_sys::Math::random(),
         }
     }
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
-        if request.path() != "/" {
+        let path = request.path();
+        if federation::internal_trust_path(&path) {
+            return self.trust_fetch(request).await;
+        }
+        if path != "/" {
             let namespace = self.env.durable_object("PROJECTS")?;
             if self.state.id() != namespace.id_from_name(DEPLOYMENT_OBJECT)? {
                 return error_response("route not found", 404);
@@ -350,7 +427,11 @@ impl DurableObject for Project {
         };
         let _order = self.transaction_order.lock().await;
         let now = unix_seconds();
-        if now > input.valid_until || input.jwt_expires_at.is_some_and(|expires| now >= expires) {
+        if now > input.valid_until
+            || input
+                .credential_expires_at
+                .is_some_and(|expires| now >= expires)
+        {
             return error_response("authentication event expired", 401);
         }
         let sql = self.storage.sql();
@@ -394,7 +475,11 @@ impl DurableObject for Project {
             }
         }
         let now = unix_seconds();
-        if now > input.valid_until || input.jwt_expires_at.is_some_and(|expiry| now >= expiry) {
+        if now > input.valid_until
+            || input
+                .credential_expires_at
+                .is_some_and(|expiry| now >= expiry)
+        {
             return error_response("authentication event expired", 401);
         }
         self.initialize(&sql)?;
@@ -430,7 +515,9 @@ impl DurableObject for Project {
         }
         let project = input.project.clone();
         let project_url = input.project_url.clone();
-        let jwt_expires_at = input.jwt_expires_at;
+        let credential_expires_at = input.credential_expires_at;
+        let mechanism = input.mechanism();
+        let evidence = input.evidence.clone();
         let mut input = input.into_domain(now);
         let project_write = !input.is_read_only();
         let watch_deadline = if !project_write {
@@ -449,7 +536,7 @@ impl DurableObject for Project {
                 let now_millis = js_sys::Date::now() as i64;
                 input.now = now_millis / 1_000;
                 if input.now > input.valid_until
-                    || jwt_expires_at.is_some_and(|expires| input.now >= expires)
+                    || credential_expires_at.is_some_and(|expires| input.now >= expires)
                 {
                     let response = error_response("authentication event expired", 401)?;
                     outcome.replace(Some(Ok((response, Vec::new()))));
@@ -457,7 +544,7 @@ impl DurableObject for Project {
                 }
                 let db = Sqlite(&sql);
                 let reply = match snapshot.reconcile(&db, input.now).and_then(|()| {
-                    dispatch_bound_project(
+                    dispatch_authenticated_project(
                         &db,
                         &input,
                         &project,
@@ -465,6 +552,8 @@ impl DurableObject for Project {
                         Some(SecretTransport::Http {
                             deployment: &project_url,
                         }),
+                        evidence.as_ref(),
+                        mechanism.audit_name(),
                     )
                 }) {
                     Ok(reply) => reply,
@@ -741,7 +830,14 @@ impl Project {
             return error_response("WebSocket upgrade required", 426);
         }
         let filter = match WatchFilter::parse(&input.route).and_then(|filter| {
-            self.authorized_watch(sql, snapshot, &input.principal, &filter, None)?;
+            self.authorized_watch(
+                sql,
+                snapshot,
+                &input.principal,
+                &filter,
+                None,
+                input.evidence.as_ref(),
+            )?;
             Ok(filter)
         }) {
             Ok(filter) => filter,
@@ -749,7 +845,7 @@ impl Project {
                 return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
             }
         };
-        if let Some(expiry) = input.jwt_expires_at {
+        if let Some(expiry) = input.credential_expires_at {
             let lease_deadline = next_deadline(&Sqlite(sql)).map_err(database_error)?;
             let watch_deadline = self.next_watch_deadline().into_iter().chain([expiry]).min();
             // Finish writing the alarm before accepting a socket that depends on it.
@@ -762,34 +858,53 @@ impl Project {
                 Ok(snapshot) => snapshot,
                 Err(error) => return error.response(),
             };
-            if let Err(failure) =
-                self.authorized_watch(sql, &snapshot, &input.principal, &filter, None)
-            {
+            if let Err(failure) = self.authorized_watch(
+                sql,
+                &snapshot,
+                &input.principal,
+                &filter,
+                None,
+                input.evidence.as_ref(),
+            ) {
                 return failure_response(failure);
             }
             if unix_seconds() >= expiry || unix_seconds() > input.valid_until {
                 return error_response("authentication event expired", 401);
             }
         }
-        let pair = WebSocketPair::new()?;
-        if input.jwt_expires_at.is_some() {
-            self.state
-                .accept_websocket_with_tags(&pair.server, &[JWT_WATCH_TAG]);
-        } else {
-            self.state.accept_web_socket(&pair.server);
-        }
-        pair.server.serialize_attachment(Subscription {
+        let subscription = Subscription {
             project: input.project,
             principal: input.principal,
             filter,
-            jwt_expires_at: input.jwt_expires_at,
-        })?;
+            mechanism: input.mechanism,
+            evidence: input.evidence,
+            credential_expires_at: input.credential_expires_at,
+        };
+        // Workerd's structured-clone attachment limit is 16 KiB; leave room
+        // for the structured-clone encoding overhead.
+        if serde_json::to_vec(&subscription)?.len() > 14 * 1024 {
+            return error_response("watch membership evidence too large", 413);
+        }
+        let pair = WebSocketPair::new()?;
+        if input.credential_expires_at.is_some() {
+            self.state
+                .accept_websocket_with_tags(&pair.server, &[EXPIRING_WATCH_TAG]);
+        } else {
+            self.state.accept_web_socket(&pair.server);
+        }
+        if pair.server.serialize_attachment(subscription).is_err() {
+            let _ = pair
+                .server
+                .close(Some(1009), Some("watch attachment too large"));
+            return error_response("watch membership evidence too large", 413);
+        }
         Response::from_websocket(pair.client)
     }
 
     fn expiring_watches(&self) -> impl Iterator<Item = (WebSocket, i64)> {
-        live_watches(self.state.get_websockets_with_tag(JWT_WATCH_TAG))
-            .filter_map(|(socket, subscription)| Some((socket, subscription.jwt_expires_at?)))
+        live_watches(self.state.get_websockets_with_tag(EXPIRING_WATCH_TAG)).filter_map(
+            |(socket, subscription)| Some((socket, subscription.credential_expires_at?)),
+        )
     }
 
     fn next_watch_deadline(&self) -> Option<i64> {
@@ -801,7 +916,7 @@ impl Project {
             .deserialize_attachment::<Subscription>()
             .ok()
             .flatten()
-            .and_then(|watch| watch.jwt_expires_at)
+            .and_then(|watch| watch.credential_expires_at)
             .is_none()
         {
             return Ok(());
@@ -849,6 +964,7 @@ impl Project {
                     &subscription.principal,
                     &subscription.filter,
                     Some(event),
+                    subscription.evidence.as_ref(),
                 ) {
                     Ok(true) => (),
                     Ok(false) => continue,
@@ -863,7 +979,7 @@ impl Project {
                     }
                 }
                 if subscription
-                    .jwt_expires_at
+                    .credential_expires_at
                     .is_some_and(|expires| unix_seconds() >= expires)
                 {
                     let _ = socket.close(Some(4003), Some("access ended"));
@@ -940,4 +1056,33 @@ fn transaction_sync(storage: &Storage, action: impl Fn() -> Result<()>) -> Resul
         .unchecked_ref::<SqliteDurableStorage>()
         .transaction_sync_raw(callback.as_ref().unchecked_ref())
         .map_err(Error::from)
+}
+
+#[cfg(test)]
+mod federation_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_watch_attachment_preserves_its_exclusive_deadline() {
+        let filter = WatchFilter::parse("/watch?task=legacy").unwrap();
+        let old = serde_json::json!({
+            "principal": "jwt:legacy",
+            "filter": filter,
+            "jwt_expires_at": 123,
+        });
+        let watch: Subscription = serde_json::from_value(old).unwrap();
+        let saved = serde_json::to_value(watch).unwrap();
+        assert_eq!(saved["jwt_expires_at"], 123);
+        assert_eq!(saved["mechanism"], serde_json::Value::Null);
+
+        let current = serde_json::json!({
+            "principal": "spiffe:example",
+            "filter": saved["filter"],
+            "mechanism": "jwt_svid",
+            "credential_expires_at": 321,
+        });
+        let watch: Subscription = serde_json::from_value(current).unwrap();
+        assert_eq!(watch.mechanism, Some(CredentialMechanism::JwtSvid));
+        assert_eq!(watch.credential_expires_at, Some(321));
+    }
 }

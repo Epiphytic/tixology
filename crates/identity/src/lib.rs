@@ -10,9 +10,17 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 
 mod jwt;
-#[cfg(not(target_arch = "wasm32"))]
-pub use jwt::sign_dpop;
+mod spiffe;
+mod trust;
 pub use jwt::{JwtConfig, jwt_principal, verify_http};
+#[cfg(not(target_arch = "wasm32"))]
+pub use jwt::{sign_dpop, sign_dpop_with_nonce, sign_token_endpoint_dpop};
+pub use spiffe::{spiffe_principal, spiffe_trust_domain};
+pub use trust::{
+    FederatedConfig, MAX_TRUST_DOCUMENT_BYTES, TRUST_CACHE_MAX_AGE_SECONDS,
+    TRUST_FETCH_TIMEOUT_SECONDS, TRUST_REFRESH_INTERVAL_SECONDS, TrustCache, TrustKeys,
+    TrustProfile, TrustSource, same_https_origin,
+};
 
 const KIND: u32 = 27_235;
 const CLOCK_WINDOW: i64 = 60;
@@ -24,12 +32,75 @@ const NOSTR_BASE64: GeneralPurpose = GeneralPurpose::new(
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialMechanism {
+    #[default]
+    Nostr,
+    JwtBearer,
+    JwtDpop,
+    OidcBearer,
+    OidcDpop,
+    JwtSvid,
+    X509Svid,
+}
+
+impl CredentialMechanism {
+    pub fn audit_name(self) -> &'static str {
+        match self {
+            Self::Nostr => "nostr",
+            Self::JwtBearer => "jwt_bearer",
+            Self::JwtDpop => "jwt_dpop",
+            Self::OidcBearer => "oidc_bearer",
+            Self::OidcDpop => "oidc_dpop",
+            Self::JwtSvid => "jwt_svid",
+            Self::X509Svid => "x509_svid",
+        }
+    }
+}
+
+fn framed_hash(prefix: &str, domain: &[u8], fields: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(domain);
+    for field in fields {
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    format!("{prefix}:{}", hex::encode(hash.finalize()))
+}
+
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FederatedEvidence {
+    Oidc {
+        issuer: String,
+        audience: String,
+        claims: std::collections::BTreeMap<String, Vec<String>>,
+    },
+    Spiffe {
+        id: String,
+    },
+}
+
+impl fmt::Debug for FederatedEvidence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Oidc { .. } => "Oidc(..)",
+            Self::Spiffe { .. } => "Spiffe(..)",
+        })
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Verified {
     pub principal: String,
     pub event_id: String,
     /// The last Unix second at which the event can be accepted.
     pub valid_until: i64,
+    pub evidence: Option<FederatedEvidence>,
+    pub mechanism: CredentialMechanism,
+    /// Exclusive credential expiry for long-lived operations such as watches.
+    pub credential_expires_at: Option<i64>,
     /// Exclusive JWT expiry for long-lived operations such as watches.
     pub jwt_expires_at: Option<i64>,
 }
@@ -44,6 +115,9 @@ pub enum Error {
     SecretKey,
     Randomness,
     JwtConfig,
+    SpiffeId,
+    TrustConfig,
+    Svid,
     Jwt,
     Dpop,
     DpopSecretKey,
@@ -59,6 +133,9 @@ impl fmt::Display for Error {
             Self::Signature => "invalid NIP-98 signature",
             Self::SecretKey => "invalid Nostr secret key",
             Self::Randomness => "could not generate signing randomness",
+            Self::TrustConfig => "invalid federated trust configuration",
+            Self::Svid => "invalid JWT-SVID authorization",
+            Self::SpiffeId => "invalid SPIFFE identity",
             Self::JwtConfig => "invalid JWT configuration",
             Self::Jwt => "invalid JWT authorization",
             Self::Dpop => "invalid DPoP proof",
@@ -172,6 +249,9 @@ pub fn verify(
         principal: event.pubkey,
         event_id: event.id,
         valid_until,
+        evidence: None,
+        mechanism: CredentialMechanism::Nostr,
+        credential_expires_at: None,
         jwt_expires_at: None,
     })
 }

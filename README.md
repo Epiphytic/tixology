@@ -36,7 +36,7 @@ The [project memory guide](docs/history.md) covers scoped search, history limits
 
 The [watch protocol](docs/watches.md) describes task and branch subscriptions, status filters, and reconnecting clients.
 
-The [operations guide](docs/operations.md) covers native startup, snapshots, restore, and deploying separate Cloudflare Workers from a private `.env` with Terraform. The [JWT guide](docs/jwt.md) covers issuer configuration and proof-bound writes.
+The [operations guide](docs/operations.md) covers native startup, snapshots, restore, and deploying separate Cloudflare Workers from a private `.env` with Terraform. The [JWT guide](docs/jwt.md) covers issuer configuration and proof-bound writes. For browser login, SPIFFE workloads, or pool-wide reads with per-agent ticket grants, see the [federated authentication guide](docs/federated-auth.md).
 
 ## Verification
 

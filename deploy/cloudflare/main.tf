@@ -66,6 +66,16 @@ variable "jwt_config" {
   }
 }
 
+variable "federated_auth_config" {
+  type        = string
+  description = "Optional public OIDC and SPIFFE verification profiles as JSON."
+  default     = ""
+  validation {
+    condition     = var.federated_auth_config == "" || can(keys(jsondecode(var.federated_auth_config).profiles))
+    error_message = "Set federated verification profiles to a JSON object containing profiles or leave it empty."
+  }
+}
+
 variable "bundle_directory" {
   type        = string
   description = "Directory containing the JavaScript and Wasm built by worker-build."
@@ -80,7 +90,7 @@ locals {
   plain_text = merge({
     TIXOLOGY_ORIGIN    = "https://${var.hostname}"
     TIXOLOGY_COLD_ROOT = var.cold_root
-  }, var.jwt_config != "" ? { TIXOLOGY_JWT_CONFIG = var.jwt_config } : {})
+  }, var.jwt_config != "" ? { TIXOLOGY_JWT_CONFIG = var.jwt_config } : {}, var.federated_auth_config != "" ? { TIXOLOGY_FEDERATED_AUTH_CONFIG = var.federated_auth_config } : {})
 }
 
 resource "terraform_data" "worker_identity" {

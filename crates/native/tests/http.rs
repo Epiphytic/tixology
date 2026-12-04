@@ -38,16 +38,7 @@ impl Server {
     }
 
     fn launch(dir: &Path, jwt: Option<Value>, cold_root: Option<&str>) -> (Child, String) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_tixology-native"));
-        command
-            .arg("--db-dir")
-            .arg(dir)
-            .args(["--port", "0"])
-            .env("TIXOLOGY_OPERATOR", OPERATOR)
-            .env_remove("TIXOLOGY_ORIGIN")
-            .env_remove("TIXOLOGY_JWT_CONFIG")
-            .env_remove("TIXOLOGY_COLD_ROOT")
-            .stdout(Stdio::piped());
+        let mut command = Self::command(dir);
         if let Some(jwt) = jwt {
             command.env("TIXOLOGY_JWT_CONFIG", jwt.to_string());
         }
@@ -60,6 +51,22 @@ impl Server {
             .read_line(&mut address)
             .unwrap();
         (child, address.trim().to_owned())
+    }
+
+    fn command(dir: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tixology-native"));
+        command
+            .arg("--db-dir")
+            .arg(dir)
+            .args(["--port", "0"])
+            .env("TIXOLOGY_OPERATOR", OPERATOR)
+            .env_remove("TIXOLOGY_ORIGIN")
+            .env_remove("TIXOLOGY_JWT_CONFIG")
+            .env_remove("TIXOLOGY_COLD_ROOT")
+            .env_remove("TIXOLOGY_FEDERATED_AUTH_CONFIG")
+            .env_remove("TIXOLOGY_X509_CONFIG")
+            .stdout(Stdio::piped());
+        command
     }
 
     fn request(&self, method: &str, path: &str, body: &str) -> (u16, String) {
@@ -951,7 +958,10 @@ fn idle_jwt_watch_closes_when_its_credential_expires() {
         "GET /projects/alpha/watch?branch=/task/ HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
         server.address,
     ).unwrap();
-    let mut reader = BufReader::new(stream);
+    assert_watch_expires(BufReader::new(stream), expires);
+}
+
+fn assert_watch_expires(mut reader: impl BufRead, expires: i64) {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     assert!(line.starts_with("HTTP/1.1 101 "), "{line}");
@@ -973,7 +983,7 @@ fn idle_jwt_watch_closes_when_its_credential_expires() {
     assert_eq!(u16::from_be_bytes([high, low]), 4003);
     assert!(
         epoch_seconds() >= expires,
-        "watch closed before its token expired"
+        "watch closed before its credential expired"
     );
 }
 
@@ -1096,4 +1106,420 @@ fn beads_import_rejects_ambiguous_json_identifiers() {
         let (status, reply) = server.request("POST", "/projects/alpha/imports", &body.to_string());
         assert_eq!(status, 400, "{reply}");
     }
+}
+
+#[test]
+fn unknown_profile_cannot_fall_back_to_legacy_jwt() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = jwt_server(dir.path());
+    let now = epoch_seconds();
+    let token = jwt_token(now, now + 30, false);
+    let headers = format!("Authorization: Bearer {token}\r\n");
+    let path = "/projects/alpha/tasks/ready";
+    assert_eq!(server.send("GET", path, "", &headers).0, 200);
+    let selected = format!("{headers}Tixology-Auth-Profile: unknown\r\n");
+    assert_eq!(server.send("GET", path, "", &selected).0, 401);
+    let repeated = format!("{selected}Tixology-Auth-Profile: unknown\r\n");
+    assert_eq!(server.send("GET", path, "", &repeated).0, 401);
+}
+
+#[test]
+fn x509_listener_requires_peer_proof_and_consumes_each_mutation_once() {
+    use rcgen::{
+        BasicConstraints, CertificateParams, CertifiedIssuer, ExtendedKeyUsagePurpose, IsCa,
+        KeyPair, KeyUsagePurpose, SanType,
+    };
+    use rustls::{
+        ClientConfig, ClientConnection, RootCertStore, StreamOwned,
+        pki_types::{PrivateKeyDer, ServerName},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut ca = CertificateParams::default();
+    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    let ca = CertifiedIssuer::self_signed(ca, KeyPair::generate().unwrap()).unwrap();
+    let server_key = KeyPair::generate().unwrap();
+    let mut server_cert = CertificateParams::new(vec!["localhost".into()]).unwrap();
+    server_cert.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    let server_cert = server_cert.signed_by(&server_key, &ca).unwrap();
+    let peer_id = "spiffe://example.org/agents/w1";
+    let client_key = KeyPair::generate().unwrap();
+    let mut client_cert = CertificateParams::default();
+    client_cert.is_ca = IsCa::ExplicitNoCa;
+    client_cert.subject_alt_names = vec![SanType::URI(peer_id.try_into().unwrap())];
+    client_cert.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    client_cert.extended_key_usages = vec![
+        ExtendedKeyUsagePurpose::ClientAuth,
+        ExtendedKeyUsagePurpose::ServerAuth,
+    ];
+    let sibling_id = "spiffe://example.org/agents/w2";
+    let sibling_key = KeyPair::generate().unwrap();
+    let mut sibling_params = client_cert.clone();
+    sibling_params.subject_alt_names = vec![SanType::URI(sibling_id.try_into().unwrap())];
+    let sibling_cert = sibling_params.signed_by(&sibling_key, &ca).unwrap();
+    let renewed_key = KeyPair::generate().unwrap();
+    let renewed_cert = client_cert.signed_by(&renewed_key, &ca).unwrap();
+    let expires_at = epoch_seconds() + 8;
+    client_cert.not_after = time::OffsetDateTime::from_unix_timestamp(expires_at).unwrap();
+    let client_cert = client_cert.signed_by(&client_key, &ca).unwrap();
+    let path = |name| dir.path().join(name);
+    std::fs::write(path("server.pem"), server_cert.pem()).unwrap();
+    std::fs::write(path("server-key.pem"), server_key.serialize_pem()).unwrap();
+    std::fs::write(path("ca.pem"), ca.pem()).unwrap();
+    let tls_address = {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.local_addr().unwrap()
+    };
+    let config = json!({
+        "listen": tls_address.to_string(),
+        "server_cert": path("server.pem"),
+        "server_key": path("server-key.pem"),
+        "trust_domains": {"example.org": path("ca.pem")},
+    });
+    let mut child = Server::command(dir.path())
+        .env("TIXOLOGY_X509_CONFIG", config.to_string())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut address = String::new();
+    output.read_line(&mut address).unwrap();
+    let server = Server {
+        child,
+        address: address.trim().to_owned(),
+    };
+    assert!(
+        TcpStream::connect(tls_address).is_ok(),
+        "configured TLS listener is bound"
+    );
+
+    let principal = tixology_identity::spiffe_principal(peer_id, "alpha").unwrap();
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                "/projects/alpha/bootstrap",
+                &json!({"recipient": principal}).to_string()
+            )
+            .0,
+        201
+    );
+    let mut roots = RootCertStore::empty();
+    roots.add(ca.der().clone()).unwrap();
+    let client = ClientConfig::builder()
+        .with_root_certificates(roots.clone())
+        .with_client_auth_cert(
+            vec![client_cert.der().clone()],
+            PrivateKeyDer::try_from(client_key.serialize_der()).unwrap(),
+        )
+        .unwrap();
+    let renewed = ClientConfig::builder()
+        .with_root_certificates(roots.clone())
+        .with_client_auth_cert(
+            vec![renewed_cert.der().clone()],
+            PrivateKeyDer::try_from(renewed_key.serialize_der()).unwrap(),
+        )
+        .unwrap();
+    let sibling = ClientConfig::builder()
+        .with_root_certificates(roots.clone())
+        .with_client_auth_cert(
+            vec![sibling_cert.der().clone()],
+            PrivateKeyDer::try_from(sibling_key.serialize_der()).unwrap(),
+        )
+        .unwrap();
+    let anonymous = ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+
+    let post = |config: ClientConfig, issued_at| -> std::io::Result<u16> {
+        let tcp = TcpStream::connect(tls_address)?;
+        tcp.set_read_timeout(Some(Duration::from_secs(3)))?;
+        let connection = ClientConnection::new(
+            std::sync::Arc::new(config),
+            ServerName::try_from("localhost").unwrap(),
+        )
+        .unwrap();
+        let mut socket = StreamOwned::new(connection, tcp);
+        write!(
+            socket,
+            "POST /projects/alpha/nodes HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\nTixology-Mutation-Id: mutation-1\r\nTixology-Issued-At: {issued_at}\r\n\r\n{NODE}",
+            NODE.len(),
+        )?;
+        let mut status = String::new();
+        BufReader::new(socket).read_line(&mut status)?;
+        Ok(status.split_whitespace().nth(1).unwrap().parse().unwrap())
+    };
+    let forged = format!(
+        "X-SPIFFE-ID: {peer_id}\r\nTixology-Mutation-Id: mutation-1\r\nTixology-Issued-At: {}\r\n",
+        epoch_seconds()
+    );
+    assert_eq!(
+        server
+            .send("POST", "/projects/alpha/nodes", NODE, &forged)
+            .0,
+        401
+    );
+    assert!(post(anonymous, epoch_seconds()).is_err());
+    assert_eq!(post(client.clone(), epoch_seconds() - 61).unwrap(), 401);
+    let issued_at = epoch_seconds();
+    assert_eq!(post(client.clone(), issued_at).unwrap(), 201);
+    assert_eq!(post(client.clone(), issued_at).unwrap(), 409);
+    let tcp = TcpStream::connect(tls_address).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
+    let connection = ClientConnection::new(
+        std::sync::Arc::new(client.clone()),
+        ServerName::try_from("localhost").unwrap(),
+    )
+    .unwrap();
+    let mut watch = StreamOwned::new(connection, tcp);
+    watch.write_all(
+        b"GET /projects/alpha/watch?branch=/task/ HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+    ).unwrap();
+    assert_watch_expires(BufReader::new(watch), expires_at);
+    while epoch_seconds() <= expires_at {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(post(client, issued_at).is_err());
+    assert_eq!(post(renewed.clone(), issued_at).unwrap(), 409);
+    exercise_mtls_ticket_pool(
+        &server,
+        tls_address,
+        [(peer_id, renewed.clone()), (sibling_id, sibling)],
+    );
+    if std::env::var_os("TIXOLOGY_PROFILE_X509").is_some() {
+        let tcp = TcpStream::connect(tls_address).unwrap();
+        tcp.set_nodelay(true).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let connection = ClientConnection::new(
+            std::sync::Arc::new(renewed),
+            ServerName::try_from("localhost").unwrap(),
+        )
+        .unwrap();
+        profile_x509(&server, BufReader::new(StreamOwned::new(connection, tcp)));
+    }
+}
+
+fn exercise_mtls_ticket_pool(
+    server: &Server,
+    address: std::net::SocketAddr,
+    peers: [(&str, rustls::ClientConfig); 2],
+) {
+    use rustls::{ClientConnection, StreamOwned, pki_types::ServerName};
+    let project = "team";
+    bootstrap(server, project);
+    let admin = |path: &str, body: Value| {
+        let (status, text) =
+            server.request("POST", &format!("/projects/team{path}"), &body.to_string());
+        assert_eq!(status, 201, "{path}: {text}");
+    };
+    admin(
+        "/nodes",
+        json!({"id":"spec","path":"/spec/shared/","title":"Shared"}),
+    );
+    admin(
+        "/grants",
+        json!({"id":"spec-read","recipient":"pool:workers","parent_id":"root-spec","branch":"/spec/","actions":["read"],"delegable":false}),
+    );
+    for ((id, _), ticket) in peers.iter().zip(["one", "two"]) {
+        admin(
+            "/pool-bindings",
+            json!({"id":ticket,"pool":"workers","membership":{"kind":"spiffe","id":id}}),
+        );
+        let branch = format!("/task/{ticket}/");
+        admin("/nodes", json!({"id":ticket,"path":branch,"title":ticket}));
+        admin(
+            "/grants",
+            json!({"id":ticket,"recipient":tixology_identity::spiffe_principal(id,project).unwrap(),"parent_id":"root-task","branch":branch,"actions":["claim","read","write"],"delegable":false}),
+        );
+    }
+    let mut seq = 0;
+    for ((_, config), (own, other)) in peers.into_iter().zip([("one", "two"), ("two", "one")]) {
+        let config = std::sync::Arc::new(config);
+        let mut call = |method: &str, route: &str, body: &str| {
+            seq += 1;
+            let connection =
+                ClientConnection::new(config.clone(), ServerName::try_from("localhost").unwrap())
+                    .unwrap();
+            let stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut socket = StreamOwned::new(connection, stream);
+            write!(socket,"{method} /projects/team{route} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\nTixology-Mutation-Id: pool-{seq}\r\nTixology-Issued-At: {}\r\n\r\n{body}",body.len(),epoch_seconds()).unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let status = line
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<u16>()
+                .unwrap();
+            let mut size = 0;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.strip_prefix("content-length: ") {
+                    size = v.trim().parse().unwrap();
+                }
+            }
+            let mut data = vec![0; size];
+            reader.read_exact(&mut data).unwrap();
+            (status, serde_json::from_slice::<Value>(&data).unwrap())
+        };
+        assert_eq!(call("GET", "/nodes/spec", "").0, 200);
+        assert!(matches!(
+            call(
+                "POST",
+                &format!("/tasks/{other}/claim"),
+                r#"{"lease_seconds":60}"#
+            )
+            .0,
+            403 | 404
+        ));
+        let (status, claim) = call("POST", "/tasks/claim-next", r#"{"lease_seconds":60}"#);
+        assert_eq!(status, 200, "{claim}");
+        assert_eq!(claim["task"]["id"], own);
+        let child=json!({"id":format!("edit-{own}"),"path":format!("/task/{other}/sub/"),"title":"unexpected"}).to_string();
+        assert!(matches!(call("POST", "/nodes", &child).0, 403 | 404));
+    }
+}
+
+fn profile_x509(server: &Server, mut stream: BufReader<impl Read + Write>) {
+    const REQUESTS: usize = 10_000;
+    let mut elapsed = Vec::with_capacity(REQUESTS);
+    let mut line = String::new();
+    let mut body = Vec::new();
+    for iteration in 0..=REQUESTS {
+        let start = std::time::Instant::now();
+        stream
+            .get_mut()
+            .write_all(b"GET /projects/alpha/nodes/n1 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        stream.get_mut().flush().unwrap();
+        line.clear();
+        stream.read_line(&mut line).unwrap();
+        assert!(line.starts_with("HTTP/1.1 200 "), "{line}");
+        let mut content_length = 0;
+        loop {
+            line.clear();
+            assert_ne!(stream.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(bytes) = line.strip_prefix("content-length: ") {
+                content_length = bytes.trim().parse().unwrap();
+            }
+        }
+        assert_ne!(content_length, 0);
+        body.resize(content_length, 0);
+        stream.read_exact(&mut body).unwrap();
+        if iteration != 0 {
+            elapsed.push(start.elapsed().as_micros());
+        }
+    }
+    elapsed.sort_unstable();
+    let rss = Command::new("ps")
+        .args(["-o", "rss=", "-p", &server.child.id().to_string()])
+        .output()
+        .unwrap();
+    println!(
+        "native X.509 warm GET: {} requests, 1 TLS connection, p50={} µs, p95={} µs, RSS={} KiB",
+        elapsed.len(),
+        elapsed[REQUESTS / 2 - 1],
+        elapsed[REQUESTS * 95 / 100 - 1],
+        String::from_utf8_lossy(&rss.stdout).trim(),
+    );
+}
+
+#[test]
+fn selected_jwt_svid_uses_live_pool_membership_for_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "spiffe://example.org/agents/w1";
+    let mut jwk = jwt_jwk(&jwt_key(1));
+    jwk["kid"] = json!("svid");
+    jwk["use"] = json!("jwt-svid");
+    let config = json!({"profiles":{"workload":{
+        "kind":"jwt_svid","trust_domain":"example.org","audience":"workload",
+        "jwks":{"keys":[jwk]}
+    }}});
+    let mut child = Server::command(dir.path())
+        .env("TIXOLOGY_FEDERATED_AUTH_CONFIG", config.to_string())
+        .spawn()
+        .unwrap();
+    let mut address = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+    let server = Server {
+        child,
+        address: address.trim().to_owned(),
+    };
+    let api = "/projects/alpha";
+    let setup = [
+        ("/bootstrap", json!({"recipient": OPERATOR})),
+        (
+            "/nodes",
+            json!({"id":"spec","path":"/spec/","title":"Spec"}),
+        ),
+        (
+            "/grants",
+            json!({
+                "id":"read-workers","parent_id":"root-spec","recipient":"pool:workers",
+                "branch":"/spec/","actions":["read"],"delegable":false,
+            }),
+        ),
+    ];
+    for (route, body) in setup {
+        let reply = server.request("POST", &format!("{api}{route}"), &body.to_string());
+        assert_eq!(reply.0, 201, "{route}: {}", reply.1);
+    }
+    let now = epoch_seconds();
+    let token_header = json!({"typ":"JWT","alg":"ES256","kid":"svid"});
+    let claims = json!({"aud":["workload"],"sub":id,"iat":now,"exp":now+30});
+    let input = format!(
+        "{}.{}",
+        B64.encode(token_header.to_string()),
+        B64.encode(claims.to_string())
+    );
+    let signature: Signature = jwt_key(1).sign(input.as_bytes());
+    let auth = format!(
+        "Authorization: Bearer {input}.{}\r\n",
+        B64.encode(signature.to_bytes())
+    );
+    let selected = format!("{auth}Tixology-Auth-Profile: workload\r\n");
+    let spec = format!("{api}/nodes/spec");
+    assert_eq!(server.send("GET", &spec, "", &auth).0, 401);
+    assert_eq!(server.send("GET", &spec, "", &selected).0, 404);
+    let binding = json!({
+        "id":"member","pool":"workers","membership":{"kind":"spiffe","id":id}
+    });
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                &format!("{api}/pool-bindings"),
+                &binding.to_string()
+            )
+            .0,
+        201
+    );
+    let reply = server.send("GET", &spec, "", &selected);
+    assert_eq!(reply.0, 200, "{}", reply.1);
+    assert_eq!(
+        server
+            .send("POST", &format!("{api}/nodes"), NODE, &selected)
+            .0,
+        401
+    );
+    assert_eq!(
+        server
+            .request("POST", &format!("{api}/pool-bindings/member/remove"), "")
+            .0,
+        200
+    );
+    assert_eq!(server.send("GET", &spec, "", &selected).0, 404);
 }

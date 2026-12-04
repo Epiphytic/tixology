@@ -99,6 +99,18 @@ impl Project {
         authorization: &[&str],
         proofs: &[&str],
     ) -> (u16, String, String) {
+        self.send_selected(method, path, body, authorization, proofs, None)
+    }
+
+    pub fn send_selected(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        authorization: &[&str],
+        proofs: &[&str],
+        profile: Option<&str>,
+    ) -> (u16, String, String) {
         let mut cmd = Command::new("curl");
         cmd.args([
             "--silent",
@@ -110,6 +122,9 @@ impl Project {
             "--request",
             method,
         ]);
+        if let Some(profile) = profile {
+            cmd.args(["--header", &format!("Tixology-Auth-Profile: {profile}")]);
+        }
         for header in authorization {
             cmd.args(["--header", &format!("Authorization: {header}")]);
         }

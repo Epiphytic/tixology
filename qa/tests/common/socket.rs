@@ -11,10 +11,18 @@ impl Watch {
     }
 
     pub fn with_header(p: &Project, target: &str, auth: &str) -> Self {
+        Self::with_profile(p, target, auth, None)
+    }
+
+    pub fn with_profile(p: &Project, target: &str, auth: &str, profile: Option<&str>) -> Self {
         let uri = p.0.replacen("http://", "ws://", 1) + target;
         let mut req = uri.into_client_request().unwrap();
         req.headers_mut()
             .insert("Authorization", auth.parse().unwrap());
+        if let Some(profile) = profile {
+            req.headers_mut()
+                .insert("Tixology-Auth-Profile", profile.parse().unwrap());
+        }
         let stream = TcpStream::connect(req.uri().authority().unwrap().as_str()).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))

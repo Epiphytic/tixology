@@ -1,11 +1,14 @@
 mod agent;
 mod auth;
 mod claim_commands;
+mod federation;
 mod init;
 mod keystore;
 mod lifecycle;
+mod oidc;
 mod secrets_runtime;
 mod setup;
+mod workload_tls;
 
 use std::{
     env,
@@ -69,8 +72,11 @@ fn is_loopback(url: &Url) -> bool {
 }
 
 fn check_principal(key: &str) -> Result<()> {
-    const INVALID_KEY: &str = "expected a valid Nostr public key or a jwt: principal";
-    if let Some(digest) = key.strip_prefix("jwt:") {
+    const INVALID_KEY: &str = "expected a valid Nostr public key or a jwt: or spiffe: principal";
+    if let Some(digest) = key
+        .strip_prefix("jwt:")
+        .or_else(|| key.strip_prefix("spiffe:"))
+    {
         if digest.len() == 64
             && digest
                 .bytes()
@@ -137,12 +143,18 @@ enum Command {
     /// Create a Nostr signing identity in native credential storage
     #[command(subcommand)]
     Key(KeyCommand),
+    /// Sign into a named OIDC profile using the system browser
+    Login,
+    /// Remove the named OIDC profile session from native credential storage
+    Logout,
     /// Derive a project principal from an exact JWT issuer and subject
     JwtPrincipal {
         issuer: String,
         subject: String,
         project: String,
     },
+    /// Derive a project principal from a canonical SPIFFE workload ID
+    SpiffePrincipal { spiffe_id: String, project: String },
     /// Initialize a project and issue its root grants
     Bootstrap {
         /// Root-grant recipient, defaulting to the signing public key
@@ -331,7 +343,7 @@ fn canonical_origin(origin: &str) -> Result<(&str, Url)> {
 }
 
 fn nostr_public_key(key: &str) -> Result<()> {
-    if key.starts_with("jwt:") {
+    if key.contains(':') {
         return Err("expected a valid Nostr public key".into());
     }
     check_principal(key)
@@ -411,6 +423,9 @@ impl Command {
             | Self::TurnUpdate { .. }
             | Self::Pubkey
             | Self::Key(_)
+            | Self::Login
+            | Self::Logout
+            | Self::SpiffePrincipal { .. }
             | Self::JwtPrincipal { .. }
             | Self::Init(_)
             | Self::Setup(_)
@@ -632,13 +647,50 @@ fn connect_watch(
     let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
     url.set_scheme(scheme)
         .map_err(|_| input_error("invalid WebSocket URL"))?;
-    let mut outgoing = url.as_str().into_client_request().map_err(input_error)?;
-    credentials.headers(&request, &http_url, outgoing.headers_mut())?;
+    let handshake = |nonce: Option<&str>| {
+        let mut outgoing = url.as_str().into_client_request().map_err(input_error)?;
+        if let Some(nonce) = nonce {
+            credentials.headers_with_nonce(
+                &request,
+                &http_url,
+                outgoing.headers_mut(),
+                Some(nonce),
+            )?;
+        } else {
+            credentials.headers(&request, &http_url, outgoing.headers_mut())?;
+        }
+        Ok::<_, CliError>(outgoing)
+    };
+    let outgoing = handshake(None)?;
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_BODY))
         .max_frame_size(Some(MAX_BODY));
-    let (socket, _) =
-        connect_with_config(outgoing, Some(config), 0).map_err(|error| match error {
+    let (socket, _) = if let Credentials::X509(tls) = credentials {
+        let stream = TcpStream::connect((
+            url.host_str()
+                .ok_or_else(|| input_error("missing watch host"))?,
+            url.port_or_known_default()
+                .ok_or_else(|| input_error("missing watch port"))?,
+        ))
+        .map_err(failure)?;
+        tungstenite::client_tls_with_config(
+            outgoing,
+            stream,
+            Some(config),
+            Some(tungstenite::Connector::Rustls(tls.socket.clone())),
+        )
+        .map_err(|_| failure("X.509 watch handshake failed"))?
+    } else {
+        let result = connect_with_config(outgoing, Some(config), 0);
+        let result = if let Err(tungstenite::Error::Http(response)) = &result
+            && let Some(nonce) =
+                resource_challenge(credentials, response.status(), response.headers())
+        {
+            connect_with_config(handshake(Some(nonce))?, Some(config), 0)
+        } else {
+            result
+        };
+        result.map_err(|error| match error {
             tungstenite::Error::Http(response)
                 if response.status().is_server_error() || response.status().as_u16() == 429 =>
             {
@@ -647,7 +699,8 @@ fn connect_watch(
             tungstenite::Error::Http(response) => failure(format!("HTTP {}", response.status())),
             tungstenite::Error::Io(_) => unknown_outcome(error),
             _ => failure(error),
-        })?;
+        })?
+    };
     configure_watch_keepalive(socket.get_ref()).map_err(failure)?;
 
     Ok(socket)
@@ -687,14 +740,61 @@ fn watch(
 }
 
 fn http_agent(url: &Url, timeout: Duration) -> Agent {
+    http_agent_tls(url, timeout, None)
+}
+fn http_agent_tls(url: &Url, timeout: Duration, tls: Option<&ureq::tls::TlsConfig>) -> Agent {
     let mut config = Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(timeout));
+    if let Some(tls) = tls {
+        config = config.tls_config(tls.clone());
+    }
     if is_loopback(url) {
         config = config.proxy(None);
     }
     Agent::new_with_config(config.build())
+}
+
+fn resource_challenge<'a>(
+    credentials: &Credentials,
+    status: http::StatusCode,
+    headers: &'a http::HeaderMap,
+) -> Option<&'a str> {
+    if status != http::StatusCode::UNAUTHORIZED
+        || !matches!(
+            credentials,
+            Credentials::Oidc {
+                dpop_secret: Some(_),
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    let requested = headers
+        .get_all("WWW-Authenticate")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|v| v.split_once(' '))
+        .any(|(scheme, params)| {
+            scheme.eq_ignore_ascii_case("DPoP")
+                && params
+                    .split(',')
+                    .filter_map(|p| p.trim().split_once('='))
+                    .any(|(key, value)| {
+                        key.trim().eq_ignore_ascii_case("error")
+                            && matches!(value.trim(), "use_dpop_nonce" | "\"use_dpop_nonce\"")
+                    })
+        });
+    if !requested {
+        return None;
+    }
+    headers
+        .get("DPoP-Nonce")?
+        .to_str()
+        .ok()
+        .filter(|s| !s.is_empty() && s.len() <= 512)
 }
 
 fn response(
@@ -702,29 +802,41 @@ fn response(
     url: Url,
     credentials: &Credentials,
 ) -> std::result::Result<http::Response<ureq::Body>, CliError> {
-    let agent = http_agent(&url, Duration::from_secs(30));
+    let tls = if let Credentials::X509(tls) = credentials {
+        Some(&tls.http)
+    } else {
+        None
+    };
+    let agent = http_agent_tls(&url, Duration::from_secs(30), tls);
     let body = request.body.as_ref().map(|bytes| bytes.as_slice());
 
-    let mut outgoing = http::Request::builder()
-        .method(request.method.clone())
-        .uri(url.as_str());
-    credentials.headers(
-        &request,
-        &url,
-        outgoing
-            .headers_mut()
-            .ok_or_else(|| input_error("invalid HTTP request"))?,
-    )?;
-    let mut response = match body {
-        Some(body) => agent.run(
+    let attempt = |nonce: Option<&str>| {
+        let mut outgoing = http::Request::builder()
+            .method(request.method.clone())
+            .uri(url.as_str());
+        credentials.headers_with_nonce(
+            &request,
+            &url,
             outgoing
-                .header(CONTENT_TYPE, "application/json")
-                .body(body)
-                .map_err(input_error)?,
-        ),
-        None => agent.run(outgoing.body(()).map_err(input_error)?),
+                .headers_mut()
+                .ok_or_else(|| input_error("invalid HTTP request"))?,
+            nonce,
+        )?;
+        match body {
+            Some(body) => agent.run(
+                outgoing
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(body)
+                    .map_err(input_error)?,
+            ),
+            None => agent.run(outgoing.body(()).map_err(input_error)?),
+        }
+        .map_err(unknown_outcome)
+    };
+    let mut response = attempt(None)?;
+    if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers()) {
+        response = attempt(Some(nonce))?;
     }
-    .map_err(unknown_outcome)?;
     let status = response.status();
     if !status.is_success() {
         let body = response.body_mut().read_to_vec().map(Zeroizing::new);
@@ -832,6 +944,12 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
     if let Command::Init(args) = &options.command {
         return init::run(args, &options);
     }
+    if let Command::SpiffePrincipal { spiffe_id, project } = &options.command {
+        validate_id(project).map_err(input_error)?;
+        let principal =
+            tixology_identity::spiffe_principal(spiffe_id, project).map_err(input_error)?;
+        return writeln!(io::stdout().lock(), "{principal}").map_err(failure);
+    }
     if let Command::JwtPrincipal {
         issuer,
         subject,
@@ -885,7 +1003,7 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
         .as_deref()
         .map(setup::SiteConfig::load)
         .transpose()?;
-    let origin = match (&site, options.origin) {
+    let mut origin = match (&site, options.origin) {
         (Some(site), Some(origin)) if origin.trim_end_matches('/') != site.origin => {
             return Err(input_error(
                 "--origin must match the selected site's configured origin",
@@ -899,8 +1017,33 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
             .ok_or_else(|| input_error("set TIXOLOGY_ORIGIN, use --origin or select --site"))?;
         return run_authority(command, &origin, site.as_ref(), options.profile.as_deref());
     }
+    if matches!(options.command, Command::Login | Command::Logout) {
+        let name = options
+            .profile
+            .as_deref()
+            .ok_or_else(|| input_error("login requires a named OIDC profile"))?;
+        let Some(federation::Profile::Oidc(config)) = federation::Profile::load(name)? else {
+            return Err(input_error("login requires a named OIDC profile"));
+        };
+        if matches!(options.command, Command::Logout) {
+            return config.logout(name);
+        }
+        let project = options
+            .project
+            .as_deref()
+            .ok_or_else(|| input_error("login requires a project"))?;
+        validate_id(project).map_err(input_error)?;
+        return config.login(name, project, origin.as_deref());
+    }
     let credentials = match (&site, options.profile.as_deref()) {
         (Some(site), None) => site.credentials(false)?,
+        (_, Some(name))
+            if options.identity_file.is_none()
+                && let Some(profile) = federation::Profile::load(name)? =>
+        {
+            origin.get_or_insert_with(|| profile.origin().to_owned());
+            profile.credentials(name, origin.as_deref())?
+        }
         (_, profile) => Credentials::from_env(profile)?,
     };
     if matches!(options.command, Command::Pubkey) {

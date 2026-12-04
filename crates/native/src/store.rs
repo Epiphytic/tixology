@@ -15,15 +15,16 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
     DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot, DeploymentVersion, Failure,
-    MIGRATIONS, Reply, Request, SecretTransport, WatchEvent, WatchFilter,
+    MIGRATIONS, PoolEvidence, Reply, Request, SecretTransport, WatchEvent, WatchFilter,
     applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
-    authorize_watch, authorize_watch_event, deployment_projection_pending,
-    deployment_snapshot_page, deployment_version, dispatch_bound_project, dispatch_deployment,
-    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
+    authorize_federated_watch, authorize_federated_watch_event, deployment_projection_pending,
+    deployment_snapshot_page, deployment_version, dispatch_authenticated_project,
+    dispatch_deployment, drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
     require_legacy_authority,
 };
 
 use crate::watch::{Subscription, WatchHub};
+use tixology_identity::CredentialMechanism;
 
 const DEPLOYMENT_DB: &str = "deployment-authority.sqlite3";
 const WATCH_SCHEMA_VERSION: u32 = 5;
@@ -201,17 +202,26 @@ impl Store {
         &self,
         project: &str,
         request: Request,
-        jwt_expires_at: Option<i64>,
+        credential_expires_at: Option<i64>,
     ) -> StoreResult<Reply> {
-        self.bound_request(project, request, jwt_expires_at, None)
+        self.bound_request(
+            project,
+            request,
+            credential_expires_at,
+            None,
+            None,
+            CredentialMechanism::Nostr,
+        )
     }
 
     pub fn bound_request(
         &self,
         project: &str,
         mut request: Request,
-        jwt_expires_at: Option<i64>,
+        credential_expires_at: Option<i64>,
         transport: Option<SecretTransport<'_>>,
+        evidence: Option<&PoolEvidence>,
+        mechanism: CredentialMechanism,
     ) -> StoreResult<Reply> {
         let path = self.path(project);
         let mut connection = if path.try_exists()? {
@@ -224,7 +234,7 @@ impl Store {
             }
             request.now = crate::unix_seconds();
             if request.now > request.valid_until
-                || jwt_expires_at.is_some_and(|expires| request.now >= expires)
+                || credential_expires_at.is_some_and(|expires| request.now >= expires)
             {
                 return Ok(Err(project_failure(401, "authentication event expired")));
             }
@@ -244,7 +254,7 @@ impl Store {
         migrate(&mut connection)?;
 
         let read_only = request.is_read_only();
-        let behavior = if read_only && self.cold_root.is_none() {
+        let behavior = if read_only && self.cold_root.is_none() && evidence.is_none() {
             TransactionBehavior::Deferred
         } else {
             TransactionBehavior::Immediate
@@ -266,16 +276,18 @@ impl Store {
                 .as_micros() as i64;
             request.now = now_micros / 1_000_000;
             if request.now > request.valid_until
-                || jwt_expires_at.is_some_and(|expires| request.now >= expires)
+                || credential_expires_at.is_some_and(|expires| request.now >= expires)
             {
                 return Err(project_failure(401, "authentication event expired"));
             }
-            dispatch_bound_project(
+            dispatch_authenticated_project(
                 &Sqlite(connection),
                 &request,
                 project,
                 now_micros,
                 transport,
+                evidence,
+                mechanism.audit_name(),
             )
         };
         let result = if reconciled {
@@ -321,7 +333,8 @@ impl Store {
         principal: &str,
         filter: &WatchFilter,
         valid_until: i64,
-        jwt_expires_at: Option<i64>,
+        credential_expires_at: Option<i64>,
+        evidence: Option<PoolEvidence>,
     ) -> StoreResult<(Subscription, WatchReader)> {
         let path = self.path(project);
         if !path.try_exists()? {
@@ -342,16 +355,17 @@ impl Store {
             connection: open_project(&path, flags)?,
             store: self.clone(),
             project: project.to_owned(),
+            evidence,
         };
         let now = crate::unix_seconds();
-        if now > valid_until || jwt_expires_at.is_some_and(|expires| now >= expires) {
+        if now > valid_until || credential_expires_at.is_some_and(|expires| now >= expires) {
             return Ok(Err(Failure {
                 status: 401,
                 body: serde_json::json!({"error": "authentication event expired"}),
             }));
         }
         let result = reader.authorize(principal, filter, None).and_then(|_| {
-            if jwt_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires) {
+            if credential_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires) {
                 return Err(Failure {
                     status: 401,
                     body: serde_json::json!({"error": "authentication event expired"}),
@@ -404,6 +418,7 @@ pub(crate) struct WatchReader {
     connection: Connection,
     store: Store,
     project: String,
+    evidence: Option<PoolEvidence>,
 }
 
 impl WatchReader {
@@ -437,8 +452,18 @@ impl WatchReader {
         } else {
             let now = crate::unix_seconds();
             match event {
-                Some(event) => authorize_watch_event(&db, principal, filter, event, now),
-                None => authorize_watch(&db, principal, filter, now).map(|()| true),
+                Some(event) => authorize_federated_watch_event(
+                    &db,
+                    principal,
+                    filter,
+                    event,
+                    now,
+                    self.evidence.as_ref(),
+                ),
+                None => {
+                    authorize_federated_watch(&db, principal, filter, now, self.evidence.as_ref())
+                        .map(|()| true)
+                }
             }
         };
         if projection != Projection::Current {

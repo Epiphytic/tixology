@@ -254,7 +254,10 @@ impl Client<'_> {
                 self.project,
                 &reference,
                 token,
-                &self.credentials.public_key().map_err(input_error)?,
+                &self
+                    .credentials
+                    .working_principal(self.project)
+                    .map_err(input_error)?,
                 expires,
             )?;
             if from_binding {
@@ -406,6 +409,11 @@ pub(crate) fn dispatch(
             lease_seconds,
             turn_binding,
         } => {
+            let binding_owner = turn_binding
+                .as_ref()
+                .map(|_| credentials.working_principal(project))
+                .transpose()
+                .map_err(input_error)?;
             let mut claim = c.wait_for("tasks", wait, || {
                 let value = c.query(
                     Request::lease("/tasks/claim-next", None, Some(lease_seconds))
@@ -413,7 +421,7 @@ pub(crate) fn dispatch(
                 )?;
                 Ok((!value.is_null()).then_some(value))
             })?;
-            if let Some(path) = turn_binding
+            if let (Some(path), Some(owner)) = (turn_binding, binding_owner)
                 && !claim.is_null()
             {
                 let ticket = field(&claim["task"], "id")?;
@@ -422,14 +430,7 @@ pub(crate) fn dispatch(
                 let expires = claim["expires_at"]
                     .as_i64()
                     .ok_or_else(|| failure("missing lease deadline"))?;
-                lifecycle::lease(
-                    origin,
-                    project,
-                    reference,
-                    token,
-                    &credentials.public_key().map_err(input_error)?,
-                    expires,
-                )?;
+                lifecycle::lease(origin, project, reference, token, &owner, expires)?;
                 write_reference(
                     &path,
                     &json!({"project":project,"ticket":ticket,"claim":reference}),
@@ -542,7 +543,10 @@ fn provision(client: &Client, args: NewAgent) -> Output<()> {
     let scope = json!([
         client.origin,
         client.project,
-        client.credentials.public_key().map_err(input_error)?,
+        client
+            .credentials
+            .working_principal(client.project)
+            .map_err(input_error)?,
         operation
     ]);
     let digest = hex::encode(Sha256::digest(scope.to_string().as_bytes()));

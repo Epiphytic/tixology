@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Db, Failure, Operation,
+    Db, Failure, Operation, PoolEvidence,
     authority::{CLAIM, READ, has_review_overlap, permitted_for},
     forest::{not_found, tree},
     tasks::accessible_queue_branches,
@@ -101,6 +101,9 @@ impl WatchFilter {
     }
 
     pub fn matches(&self, event: &WatchEvent) -> bool {
+        if event.status == "authority" {
+            return true;
+        }
         self.status
             .as_ref()
             .is_none_or(|status| status.as_str() == event.status)
@@ -131,6 +134,19 @@ pub fn authorize_watch(
     filter: &WatchFilter,
     now: i64,
 ) -> Result<(), Failure> {
+    authorize_federated_watch(db, principal, filter, now, None)
+}
+
+pub fn authorize_federated_watch(
+    db: &dyn Db,
+    principal: &str,
+    filter: &WatchFilter,
+    now: i64,
+    evidence: Option<&PoolEvidence>,
+) -> Result<(), Failure> {
+    if principal.starts_with("pool:") {
+        return Err(Failure::forbidden());
+    }
     let path = match &filter.scope {
         Scope::Task(id) => db
             .query(
@@ -152,17 +168,32 @@ pub fn authorize_watch(
             };
         }
         Scope::TaskQueue => {
-            return if accessible_queue_branches(db, now, principal)?.is_empty() {
+            let pool_reads =
+                crate::pools::pool_reads(db, now, principal, Some("task"), None, evidence)?;
+            let grants = pool_reads.into_iter().map(|(grant, _)| grant).collect();
+            return if accessible_queue_branches(db, now, principal, grants)?.is_empty() {
                 Err(Failure::forbidden())
             } else {
                 Ok(())
             };
         }
     };
-    if !permitted_for(db, now, principal, "task", &path, READ)? {
+    if !task_readable(db, principal, &path, now, evidence)? {
         return Err(Failure::forbidden());
     }
     Ok(())
+}
+
+fn task_readable(
+    db: &dyn Db,
+    principal: &str,
+    path: &str,
+    now: i64,
+    evidence: Option<&PoolEvidence>,
+) -> Result<bool, Failure> {
+    Ok(permitted_for(db, now, principal, "task", path, READ)?
+        || !crate::pools::pool_reads(db, now, principal, Some("task"), Some(path), evidence)?
+            .is_empty())
 }
 
 /// Queue wakeups authorize the individual task. Skip events outside the
@@ -174,20 +205,36 @@ pub fn authorize_watch_event(
     event: &WatchEvent,
     now: i64,
 ) -> Result<bool, Failure> {
+    authorize_federated_watch_event(db, principal, filter, event, now, None)
+}
+
+pub fn authorize_federated_watch_event(
+    db: &dyn Db,
+    principal: &str,
+    filter: &WatchFilter,
+    event: &WatchEvent,
+    now: i64,
+    evidence: Option<&PoolEvidence>,
+) -> Result<bool, Failure> {
+    if principal.starts_with("pool:") {
+        return Err(Failure::forbidden());
+    }
+    if event.status == "authority" {
+        return authorize_federated_watch(db, principal, filter, now, evidence).map(|()| false);
+    }
     if matches!(filter.scope, Scope::Approvals) {
-        authorize_watch(db, principal, filter, now)?;
+        authorize_federated_watch(db, principal, filter, now, evidence)?;
         return authorize_approval_event(db, principal, event, now);
     }
     if matches!(filter.scope, Scope::TaskQueue) {
-        if event.status != "authority"
-            && permitted_for(db, now, principal, "task", &event.path, READ)?
+        if task_readable(db, principal, &event.path, now, evidence)?
             && permitted_for(db, now, principal, "task", &event.path, CLAIM)?
         {
             return Ok(true);
         }
-        return authorize_watch(db, principal, filter, now).map(|()| false);
+        return authorize_federated_watch(db, principal, filter, now, evidence).map(|()| false);
     }
-    authorize_watch(db, principal, filter, now).map(|()| true)
+    authorize_federated_watch(db, principal, filter, now, evidence).map(|()| true)
 }
 
 /// Drain transaction-local status changes. Hosts must commit successfully

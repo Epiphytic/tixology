@@ -142,6 +142,13 @@ pub(super) fn checkout_from(start: PathBuf) -> Result<PathBuf> {
 }
 
 pub(crate) fn lock(path: &Path) -> Result<fs::File> {
+    let file = open_lock(path)?;
+    file.try_lock()
+        .map_err(|error| failure(format!("could not lock configuration for update: {error}")))?;
+    Ok(file)
+}
+
+pub(crate) fn open_lock(path: &Path) -> Result<fs::File> {
     let mut name = path
         .file_name()
         .expect("configuration path has a filename")
@@ -158,10 +165,7 @@ pub(crate) fn lock(path: &Path) -> Result<fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = options.open(path).map_err(failure)?;
-    file.try_lock()
-        .map_err(|error| failure(format!("could not lock configuration for update: {error}")))?;
-    Ok(file)
+    options.open(path).map_err(failure)
 }
 
 #[cfg(test)]
