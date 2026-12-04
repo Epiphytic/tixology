@@ -739,3 +739,137 @@ fn federated_svid_profiles_enforce_exact_identity_and_read_only_tokens() {
         200,
     );
 }
+
+#[test]
+#[ignore = "10,000-request HTTP benchmark; run via python3 qa/profile.py --federated"]
+fn federated_http_profile() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"bench","path":"/task/bench/","title":"Benchmark"})),
+        201,
+    );
+    pool_task_read(&p, "pool-read");
+    bind_oidc_workers(&p);
+    let id = "spiffe://tixology.test/agents/bench";
+    p.check(
+        1,
+        "POST",
+        "/pool-bindings",
+        Some(json!({
+            "id":"svid","pool":"workers","membership":{"kind":"spiffe","id":id}
+        })),
+        201,
+    );
+
+    let path = "/nodes/bench";
+    let url = format!("{}{path}", p.0);
+    let batch = |requests: Vec<(String, Option<String>, Option<&str>)>, parallel: bool| {
+        let mut config = Vec::new();
+        for (index, (auth, proof, profile)) in requests.iter().enumerate() {
+            if index != 0 {
+                writeln!(config, "next").unwrap();
+            }
+            writeln!(config, "url = {url}").unwrap();
+            writeln!(config, "header = \"Authorization: {auth}\"").unwrap();
+            if let Some(profile) = profile {
+                writeln!(config, "header = \"Tixology-Auth-Profile: {profile}\"").unwrap();
+            }
+            if let Some(proof) = proof {
+                writeln!(config, "header = \"DPoP: {proof}\"").unwrap();
+            }
+            writeln!(config, "max-time = 20").unwrap();
+            writeln!(config, "output = /dev/null").unwrap();
+            writeln!(config, "write-out = \"%{{http_code}} %{{time_total}}\\n\"").unwrap();
+        }
+        let mut curl = Command::new("curl");
+        curl.args(["--silent", "--show-error", "--config", "-"]);
+        if parallel {
+            curl.args([
+                "--parallel",
+                "--parallel-immediate",
+                "--parallel-max",
+                "100",
+            ]);
+        }
+        let mut child = curl
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&config).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let measurements: Vec<_> = std::str::from_utf8(&output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (status, elapsed) = line.split_once(' ').unwrap();
+                assert_eq!(status, "200", "{url} benchmark returned {line}");
+                elapsed.parse::<f64>().unwrap() * 1000.0
+            })
+            .collect();
+        assert_eq!(measurements.len(), requests.len());
+        measurements
+    };
+
+    for label in ["NIP-98", "OIDC Bearer", "OIDC DPoP", "JWT-SVID"] {
+        let requests = |count: usize, rotated: bool| {
+            let oidc = (label.starts_with("OIDC"))
+                .then(|| oidc_token(1, label.ends_with("DPoP"), rotated, json!(["workers"]), 120));
+            let svid = (label == "JWT-SVID").then(|| svid_token(id, rotated, 120));
+            (0..count)
+                .map(|_| match label {
+                    "NIP-98" => (p.signed(1, "GET", path, &[]), None, None),
+                    "OIDC Bearer" => (
+                        format!("Bearer {}", oidc.as_ref().unwrap()),
+                        None,
+                        Some(OIDC_PROFILE),
+                    ),
+                    "OIDC DPoP" => {
+                        let token = oidc.as_ref().unwrap();
+                        (
+                            format!("DPoP {token}"),
+                            Some(proof(1, token, "GET", &url, "")),
+                            Some(OIDC_PROFILE),
+                        )
+                    }
+                    "JWT-SVID" => (
+                        format!("Bearer {}", svid.as_ref().unwrap()),
+                        None,
+                        Some(SVID_PROFILE),
+                    ),
+                    _ => unreachable!(),
+                })
+                .collect()
+        };
+        let cold = batch(requests(1, false), false)[0];
+        let mut warm = Vec::with_capacity(10_000);
+        // Short batches keep the signed proofs fresh and reuse connections
+        // within a batch. curl measures network time without client signing.
+        for _ in 0..50 {
+            warm.extend(batch(requests(200, false), false));
+        }
+        warm.sort_by(f64::total_cmp);
+        println!(
+            "{label} pinned first={cold:.3} ms, warm n={} p50={:.3} ms p95={:.3} ms, trust fetches=0 (pinned)",
+            warm.len(),
+            warm[4_999],
+            warm[9_499]
+        );
+        if label != "NIP-98" {
+            let mut rotated = batch(requests(100, true), true);
+            rotated.sort_by(f64::total_cmp);
+            println!(
+                "{label} pinned key rotation n=100 p50={:.3} ms p95={:.3} ms",
+                rotated[49], rotated[94]
+            );
+        }
+    }
+}

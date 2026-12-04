@@ -1,5 +1,6 @@
 """Compare signed HTTP reads and writes on fresh local native and Worker hosts."""
 import argparse
+import gzip
 import http.client
 import json
 import math
@@ -10,6 +11,7 @@ import subprocess
 import tempfile
 import time
 from urllib.parse import urlsplit
+from pathlib import Path
 
 from run import ROOT, native, worker
 
@@ -155,6 +157,43 @@ def measure(host, count, task_workload, export_workload, memory_workload, watch_
         print(f"{host.__name__} signed {label} n={count} p50={statistics.median(values):.3f} ms p95={p95:.3f} ms", flush=True)
 
 
+
+def profile_federated(host):
+    with tempfile.TemporaryDirectory(prefix="tixology-federated-profile-") as state:
+        run_host = native(state, release=True) if host is native else worker(state)
+        with run_host as origin:
+            before = server_rss_kib(host)
+            print(f"{host.__name__} federated HTTP at {origin}, baseline RSS {before} KiB", flush=True)
+            subprocess.run(
+                ["cargo", "test", "--release", "--locked", "--manifest-path", ROOT / "qa/Cargo.toml",
+                 "--test", "jwt", "federated_http_profile", "--", "--ignored", "--nocapture"],
+                env={**os.environ, "TIXOLOGY_TEST_URL": origin},
+                check=True,
+            )
+            print(f"{host.__name__} after federated HTTP RSS {server_rss_kib(host)} KiB", flush=True)
+
+
+def profile_artifact_sizes(baseline_cli, baseline_worker):
+    manifest = ROOT / "crates/cli/Cargo.toml"
+    subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", manifest], check=True)
+    cli = manifest.parent / "target/release/tixology"
+    worker_bundle = ROOT / "crates/worker/build/worker"
+
+    def worker_gzip(bundle):
+        modules = [path for path in bundle.iterdir() if path.suffix in {".wasm", ".mjs", ".js"}]
+        if not any(path.suffix == ".wasm" for path in modules):
+            raise RuntimeError(f"Worker bundle contains no Wasm module: {bundle}")
+        return sum(len(gzip.compress(path.read_bytes(), mtime=0)) for path in modules)
+
+    metrics = [
+        ("CLI executable", cli.stat().st_size, baseline_cli.stat().st_size if baseline_cli else None),
+        ("Worker gzip module sum", worker_gzip(worker_bundle), worker_gzip(baseline_worker) if baseline_worker else None),
+    ]
+    for label, current, baseline in metrics:
+        comparison = f" (baseline {baseline} bytes, delta {current - baseline:+} bytes)" if baseline is not None else ""
+        print(f"{label}: {current} bytes{comparison}", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--samples", type=int, default=100)
@@ -163,11 +202,19 @@ if __name__ == "__main__":
     parser.add_argument("--memory", action="store_true", help="measure search, timeline and capped context")
     parser.add_argument("--watches", action="store_true", help="measure commit to delivery for 16 sockets over 100 changes")
     parser.add_argument("--imports", action="store_true", help="measure scoped import and replay up to the decoded batch limits")
+    parser.add_argument("--federated", action="store_true", help="run 10,000 warm HTTP requests per enabled fixture mechanism and 100-client pinned key rotations")
+    parser.add_argument("--federated-only", action="store_true", help="skip ordinary profiles and run only the federated HTTP workload")
+    parser.add_argument("--baseline-cli", type=Path, help="optional release CLI executable from the baseline revision")
+    parser.add_argument("--baseline-worker", type=Path, help="optional worker-build bundle directory from the baseline revision")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
     print(platform.platform(), flush=True)
-    subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "crates/identity/Cargo.toml"], check=True)
-    # Native must use the release profile for a meaningful comparison.
-    for host in (native, worker):
-        measure(host, args.samples, args.tasks, args.exports, args.memory, args.watches, args.imports)
+    if not args.federated_only:
+        subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "crates/identity/Cargo.toml"], check=True)
+        for host in (native, worker):
+            measure(host, args.samples, args.tasks, args.exports, args.memory, args.watches, args.imports)
+    if args.federated or args.federated_only:
+        for host in (native, worker):
+            profile_federated(host)
+        profile_artifact_sizes(args.baseline_cli, args.baseline_worker)
