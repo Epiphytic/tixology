@@ -177,6 +177,8 @@ impl SecretAdmin {
 #[derive(Subcommand)]
 pub(crate) enum SecretsCommand {
     #[command(flatten)]
+    Runtime(secrets_runtime::SecretRuntimeCommand),
+    #[command(flatten)]
     Admin(SecretAdmin),
     /// Discover permitted secret references for a claimed ticket
     Catalog {
@@ -189,6 +191,7 @@ pub(crate) enum SecretsCommand {
 impl SecretsCommand {
     pub(crate) fn request(self) -> Result<Request> {
         match self {
+            Self::Runtime(_) => unreachable!("local custody command"),
             Self::Admin(admin) => admin.request(),
             Self::Catalog { id, generation } => {
                 validate_id(&id)?;

@@ -261,6 +261,7 @@ impl Client<'_> {
                 result.as_object_mut().unwrap().remove("token");
             }
         } else {
+            secrets_runtime::evict_active(self.origin, self.project, self.credentials);
             lifecycle::retire_lease(self.origin, self.project, &reference)?;
         }
         print_json(&result)
@@ -461,6 +462,7 @@ pub(crate) fn dispatch(
             );
             let result = c.query(Request::post(format!("/tasks/{id}/turn"), input))?;
             if completed {
+                secrets_runtime::evict_active(origin, project, credentials);
                 lifecycle::retire_lease(origin, project, &reference)?;
             }
             print_json(&result)?;

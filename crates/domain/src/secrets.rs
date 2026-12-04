@@ -103,7 +103,29 @@ impl CatalogEntry {
 
 impl Operation<'_> {
     pub(super) fn manage_secrets(&self, action: &str) -> Result<Value, Failure> {
+        self.manage_secrets_at(action, false)
+    }
+
+    pub(super) fn manage_secrets_at(
+        &self,
+        action: &str,
+        deployment: bool,
+    ) -> Result<Value, Failure> {
         let input: Management = self.parse()?;
+        if deployment {
+            if !matches!(input.scope_kind, ScopeKind::Root) {
+                return Err(Failure::bad_request(
+                    "deployment endpoint manages root scope",
+                ));
+            }
+        } else if matches!(input.scope_kind, ScopeKind::Root)
+            && crate::deployment::owns_project(self.db)?
+        {
+            return Err(Failure::new(
+                403,
+                "manage deployment root through /v1/deployment/secrets",
+            ));
+        }
         validate_id(&input.reference)?;
         if !is_nostr_principal(&self.req.principal) {
             return Err(Failure::forbidden());

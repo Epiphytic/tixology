@@ -4,6 +4,7 @@ mod claim_commands;
 mod init;
 mod keystore;
 mod lifecycle;
+mod secrets_runtime;
 mod setup;
 
 use std::{
@@ -910,6 +911,16 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
+    if let Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) = options.command {
+        let site_profile = site.as_ref().map(|site| site.profile(false));
+        return secrets_runtime::run(
+            cmd,
+            &origin,
+            &project,
+            &credentials,
+            options.profile.as_deref().or(site_profile.as_deref()),
+        );
+    }
     let command = agent::dispatch(options.command, &origin, &project, &credentials)?;
     let Some(command) = command else {
         return Ok(());

@@ -272,7 +272,13 @@ fn deployment_secret_checkout_reaches_two_projects() {
         let project = project(id);
         project.check(42, "POST", "/bootstrap", None, 201);
         project.check(42, "POST", "/nodes", Some(node("work")), 201);
-        let claim = project.check(42, "POST", "/tasks/work/claim", None, 200);
+        let claim = project.check(
+            42,
+            "POST",
+            "/tasks/work/claim",
+            Some(json!({"lease_seconds":120})),
+            200,
+        );
         let route = format!(
             "/tasks/work/secrets?lease_generation={}",
             claim["generation"].as_str().unwrap()

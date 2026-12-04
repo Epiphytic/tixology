@@ -541,7 +541,10 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         .split('/')
         .collect();
     let mut grant = match segments.as_slice() {
-        ["secrets", action @ ("designate" | "withdraw" | "checkout" | "renew" | "release")] => {
+        [
+            "secrets",
+            action @ ("designate" | "withdraw" | "checkout" | "renew" | "release"),
+        ] => {
             let body = operation.manage_secrets_at(action, true)?;
             advance(db)?;
             return Ok(Reply { status: 200, body });
@@ -653,16 +656,21 @@ pub fn deployment_snapshot_page(
         }
     }
     let secret_managers = if next.is_none() {
-        query(db, "SELECT d.reference, d.manager, d.purpose, d.recipients, d.max_ttl,
+        query(
+            db,
+            "SELECT d.reference, d.manager, d.purpose, d.recipients, d.max_ttl,
                  d.grant_id, c.generation, c.expires_at
              FROM secret_designations d JOIN grants g ON g.id=d.grant_id
              LEFT JOIN secret_checkouts c USING(scope_kind,scope_path,reference,manager)
-             ORDER BY d.reference, d.manager", &[])?
+             ORDER BY d.reference, d.manager",
+            &[],
+        )?
     } else {
         Vec::new()
     };
     Ok(DeploymentSnapshot {
-        secret_managers,        version,
+        secret_managers,
+        version,
         since: previous,
         after,
         next,
@@ -810,15 +818,23 @@ pub(super) fn bootstrap(operation: &Operation<'_>) -> Result<Value, Failure> {
 /// Mirror only root-scoped authority. Project and subtree designations remain local.
 fn project_secret_managers(db: &dyn Db, rows: &[Value]) -> Result<(), Failure> {
     query(db, "DELETE FROM secret_checkouts WHERE scope_kind=0", &[])?;
-    query(db, "DELETE FROM secret_designations WHERE scope_kind=0", &[])?;
+    query(
+        db,
+        "DELETE FROM secret_designations WHERE scope_kind=0",
+        &[],
+    )?;
     for batch in rows.chunks(8) {
         let encoded = json!(serde_json::to_string(batch).map_err(|_| Failure::internal())?);
         let args = std::slice::from_ref(&encoded);
-        query(db, "INSERT INTO secret_designations
+        query(
+            db,
+            "INSERT INTO secret_designations
             SELECT 0,'/task/', r.value->>'$.reference',r.value->>'$.manager',g.id,
                 r.value->>'$.purpose',r.value->>'$.max_ttl',r.value->>'$.recipients'
             FROM json_each(?1) r JOIN grants g ON g.id=r.value->>'$.grant_id'
-            WHERE g.revoked_at IS NULL", args)?;
+            WHERE g.revoked_at IS NULL",
+            args,
+        )?;
         query(db, "INSERT INTO secret_checkouts
             SELECT 0,'/task/', d.reference,d.manager,r.value->>'$.generation',r.value->>'$.expires_at'
             FROM json_each(?1) r JOIN secret_designations d ON d.scope_kind=0
