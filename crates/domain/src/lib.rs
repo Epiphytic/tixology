@@ -98,20 +98,7 @@ impl Request {
     }
 }
 
-/// Classify requests before checking credentials that are limited to reads.
-pub fn is_read_only(method: &str, route: &str) -> bool {
-    let route = route.split('?').next().unwrap_or_default();
-    method == "GET"
-        || (method == "POST"
-            && matches!(
-                route,
-                "/exports/jsonld"
-                    | "/exports/yaml"
-                    | "/exports/turtle"
-                    | "/search"
-                    | "/history/query"
-            ))
-}
+pub use tixology::is_read_only;
 
 #[derive(Debug)]
 pub struct Reply {

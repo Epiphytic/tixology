@@ -5,6 +5,9 @@ edition = "2024"
 default-run = "tixology"
 
 [dependencies]
+base64 = "0.22"
+jsonwebtoken = { version = "9.3", default-features = false }
+p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
 clap = { version = "4.6", features = ["derive", "env"] }
 getrandom = "0.3"
 hex = "0.4"
@@ -27,9 +30,7 @@ ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 url = "2.5"
 zeroize = "1"
 
-[dev-dependencies]
-base64 = "0.22"
-p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
+
 
 [[bin]]
 name = "tixology"

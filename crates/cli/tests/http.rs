@@ -1145,3 +1145,9 @@ fn named_workload_profile_fails_closed_before_fetching_for_a_different_api() {
     std::fs::remove_dir_all(dir).unwrap();
     assert_input_error(result, "credential profile origin");
 }
+
+#[test]
+fn login_requires_an_explicit_oidc_profile() {
+    let output = cli().args(["login"]).output().unwrap();
+    assert_input_error(output, "login requires a named OIDC profile");
+}

@@ -7,6 +7,7 @@ type Result<T> = std::result::Result<T, CliError>;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum Profile {
+    Oidc(crate::oidc::Config),
     JwtSvid {
         origin: String,
         server_profile: String,
@@ -18,17 +19,9 @@ pub(crate) enum Profile {
 impl Profile {
     pub(crate) fn load(name: &str) -> Result<Option<Self>> {
         keystore::profile_name(name)?;
-        let dir = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.join(".config"))
-            });
-        let Some(dir) = dir else { return Ok(None) };
-        let path = dir.join("tixology/profiles").join(format!("{name}.json"));
+        let Some(path) = profile_path(name) else {
+            return Ok(None);
+        };
         let file = match fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -43,7 +36,11 @@ impl Profile {
         Ok(Some(config))
     }
 
-    pub(crate) fn credentials(self, selected_origin: Option<&str>) -> Result<Credentials> {
+    pub(crate) fn credentials(
+        self,
+        name: &str,
+        selected_origin: Option<&str>,
+    ) -> Result<Credentials> {
         if [
             "TIXOLOGY_SECRET_KEY",
             "TIXOLOGY_ACCESS_TOKEN",
@@ -57,6 +54,7 @@ impl Profile {
             ));
         }
         match self {
+            Self::Oidc(config) => config.credentials(name, selected_origin),
             Self::JwtSvid {
                 origin,
                 server_profile,
@@ -104,4 +102,22 @@ impl Profile {
             }
         }
     }
+}
+
+fn profile_path(name: &str) -> Option<PathBuf> {
+    let dir = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(".config"))
+        });
+    dir.map(|dir| dir.join("tixology/profiles").join(format!("{name}.json")))
+}
+pub(super) fn profile_lock(name: &str) -> Result<fs::File> {
+    let path =
+        profile_path(name).ok_or_else(|| input_error("credential profile directory missing"))?;
+    crate::setup::config::lock(&path)
 }

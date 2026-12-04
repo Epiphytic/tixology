@@ -3,7 +3,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use tixology_identity::{public_key, sign, sign_dpop};
+use tixology_identity::{public_key, sign, sign_dpop_with_nonce};
 use ureq::http::{
     HeaderMap, HeaderValue,
     header::{AUTHORIZATION, HeaderName},
@@ -15,6 +15,12 @@ use crate::{CliError, Request, Result, failure, input_error, keystore};
 
 pub(crate) enum Credentials {
     Nostr(Zeroizing<String>),
+    Oidc {
+        token: Zeroizing<String>,
+        dpop_secret: Option<Zeroizing<String>>,
+        origin: String,
+        selector: String,
+    },
     Workload {
         token: Zeroizing<String>,
         selector: String,
@@ -77,7 +83,7 @@ impl Credentials {
     pub(crate) fn public_key(&self) -> Result<String> {
         match self {
             Self::Nostr(secret) => Ok(public_key(secret)?),
-            Self::Jwt { .. } | Self::Workload { .. } => {
+            Self::Oidc { .. } | Self::Jwt { .. } | Self::Workload { .. } => {
                 Err("pubkey requires a Nostr signing key".into())
             }
         }
@@ -88,6 +94,16 @@ impl Credentials {
         request: &Request,
         url: &Url,
         headers: &mut HeaderMap,
+    ) -> std::result::Result<(), CliError> {
+        self.headers_with_nonce(request, url, headers, None)
+    }
+
+    pub(crate) fn headers_with_nonce(
+        &self,
+        request: &Request,
+        url: &Url,
+        headers: &mut HeaderMap,
+        server_nonce: Option<&str>,
     ) -> std::result::Result<(), CliError> {
         let method = request.method.as_str();
         let body = request
@@ -115,7 +131,7 @@ impl Credentials {
                 if origin != &url.origin().ascii_serialization() {
                     return Err(input_error("credential profile origin mismatch"));
                 }
-                if method != "GET" && method != "HEAD" {
+                if !tixology::is_read_only(method, &request.route) {
                     return Err(input_error(
                         "JWT-SVID bearer credentials can only read and watch",
                     ));
@@ -126,11 +142,41 @@ impl Credentials {
                 );
                 sensitive_header(&Zeroizing::new(format!("Bearer {}", token.as_str())))?
             }
-            Self::Jwt { token, dpop_secret } => {
+            Self::Jwt { token, dpop_secret }
+            | Self::Oidc {
+                token, dpop_secret, ..
+            } => {
+                if let Self::Oidc {
+                    origin, selector, ..
+                } = self
+                {
+                    if origin != &url.origin().ascii_serialization() {
+                        return Err(input_error("credential profile origin mismatch"));
+                    }
+                    if dpop_secret.is_none() && !tixology::is_read_only(method, &request.route) {
+                        return Err(input_error(
+                            "OIDC bearer credentials can only read and watch",
+                        ));
+                    }
+                    headers.insert(
+                        HeaderName::from_static("tixology-auth-profile"),
+                        HeaderValue::from_str(selector).map_err(input_error)?,
+                    );
+                }
+
                 let scheme = if let Some(secret) = dpop_secret {
                     let (now, nonce) = signing_inputs()?;
-                    let proof = sign_dpop(secret, token, method, url.as_str(), body, now, &nonce)
-                        .map_err(|error| match error {
+                    let proof = sign_dpop_with_nonce(
+                        secret,
+                        token,
+                        method,
+                        url.as_str(),
+                        body,
+                        now,
+                        &nonce,
+                        server_nonce,
+                    )
+                    .map_err(|error| match error {
                         tixology_identity::Error::DpopSecretKey
                         | tixology_identity::Error::Dpop => input_error(error),
                         _ => failure(error),
@@ -150,7 +196,7 @@ impl Credentials {
 
     pub(crate) fn redact_error(&self, message: &str) -> String {
         match self {
-            Self::Jwt { token, .. } | Self::Workload { token, .. } => {
+            Self::Oidc { token, .. } | Self::Jwt { token, .. } | Self::Workload { token, .. } => {
                 message.replace(token.as_str(), "[redacted]")
             }
             Self::Nostr(_) => message.to_owned(),
@@ -262,5 +308,29 @@ mod tests {
             |_| panic!("JWT should work independently of storage"),
         );
         assert!(matches!(jwt, Ok(Credentials::Jwt { .. })));
+    }
+}
+
+#[cfg(test)]
+mod federated_tests {
+    use super::*;
+    #[test]
+    fn workload_bearer_can_use_read_only_post_queries() {
+        let c = Credentials::Workload {
+            token: Zeroizing::new("fixture".into()),
+            selector: "workload".into(),
+            origin: "https://api.example".into(),
+        };
+        let r = Request::new(ureq::http::Method::POST, "/search", Some(b"{}".to_vec()));
+        let mut h = HeaderMap::new();
+        assert!(
+            c.headers(
+                &r,
+                &Url::parse("https://api.example/projects/p/search").unwrap(),
+                &mut h
+            )
+            .is_ok()
+        );
+        assert_eq!(h["tixology-auth-profile"], "workload");
     }
 }

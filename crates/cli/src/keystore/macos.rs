@@ -175,3 +175,29 @@ pub(super) fn delete(name: &str) -> Result<(), &'static str> {
         _ => Err("macOS Keychain item was not deleted"),
     }
 }
+
+const SESSION_SERVICE: &str = "org.tixology.cli.oidc.v1";
+
+pub(super) fn session(name: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, &'static str> {
+    match current_keychain()?.find_generic_password(SESSION_SERVICE, name) {
+        Ok((data, _)) => Ok(Some(zeroize::Zeroizing::new(data.to_vec()))),
+        Err(err) if err.code() == -25300 => Ok(None),
+        Err(err) => Err(native_error(err)),
+    }
+}
+pub(super) fn store_session(name: &str, value: Option<&[u8]>) -> Result<(), &'static str> {
+    let kc = current_keychain()?;
+    match value {
+        Some(value) => kc
+            .set_generic_password(SESSION_SERVICE, name, value)
+            .map_err(native_error),
+        None => match kc.find_generic_password(SESSION_SERVICE, name) {
+            Ok((_, item)) => {
+                item.delete();
+                Ok(())
+            }
+            Err(err) if err.code() == -25300 => Ok(()),
+            Err(err) => Err(native_error(err)),
+        },
+    }
+}

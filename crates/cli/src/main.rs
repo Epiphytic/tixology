@@ -5,6 +5,7 @@ mod federation;
 mod init;
 mod keystore;
 mod lifecycle;
+mod oidc;
 mod secrets_runtime;
 mod setup;
 
@@ -141,6 +142,10 @@ enum Command {
     /// Create a Nostr signing identity in native credential storage
     #[command(subcommand)]
     Key(KeyCommand),
+    /// Sign into a named OIDC profile using the system browser
+    Login,
+    /// Remove the named OIDC profile session from native credential storage
+    Logout,
     /// Derive a project principal from an exact JWT issuer and subject
     JwtPrincipal {
         issuer: String,
@@ -417,6 +422,8 @@ impl Command {
             | Self::TurnUpdate { .. }
             | Self::Pubkey
             | Self::Key(_)
+            | Self::Login
+            | Self::Logout
             | Self::SpiffePrincipal { .. }
             | Self::JwtPrincipal { .. }
             | Self::Init(_)
@@ -712,26 +719,50 @@ fn response(
     let agent = http_agent(&url, Duration::from_secs(30));
     let body = request.body.as_ref().map(|bytes| bytes.as_slice());
 
-    let mut outgoing = http::Request::builder()
-        .method(request.method.clone())
-        .uri(url.as_str());
-    credentials.headers(
-        &request,
-        &url,
-        outgoing
-            .headers_mut()
-            .ok_or_else(|| input_error("invalid HTTP request"))?,
-    )?;
-    let mut response = match body {
-        Some(body) => agent.run(
+    let attempt = |nonce: Option<&str>| {
+        let mut outgoing = http::Request::builder()
+            .method(request.method.clone())
+            .uri(url.as_str());
+        credentials.headers_with_nonce(
+            &request,
+            &url,
             outgoing
-                .header(CONTENT_TYPE, "application/json")
-                .body(body)
-                .map_err(input_error)?,
-        ),
-        None => agent.run(outgoing.body(()).map_err(input_error)?),
+                .headers_mut()
+                .ok_or_else(|| input_error("invalid HTTP request"))?,
+            nonce,
+        )?;
+        match body {
+            Some(body) => agent.run(
+                outgoing
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(body)
+                    .map_err(input_error)?,
+            ),
+            None => agent.run(outgoing.body(()).map_err(input_error)?),
+        }
+        .map_err(unknown_outcome)
+    };
+    let mut response = attempt(None)?;
+    if matches!(
+        credentials,
+        Credentials::Oidc {
+            dpop_secret: Some(_),
+            ..
+        }
+    ) && response.status().as_u16() == 401
+        && response
+            .headers()
+            .get("WWW-Authenticate")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| s.starts_with("DPoP ") && s.contains("error=\"use_dpop_nonce\""))
+        && let Some(nonce) = response
+            .headers()
+            .get("DPoP-Nonce")
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| !s.is_empty() && s.len() <= 512)
+    {
+        response = attempt(Some(nonce))?;
     }
-    .map_err(unknown_outcome)?;
     let status = response.status();
     if !status.is_success() {
         let body = response.body_mut().read_to_vec().map(Zeroizing::new);
@@ -912,10 +943,28 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
             .ok_or_else(|| input_error("set TIXOLOGY_ORIGIN, use --origin or select --site"))?;
         return run_authority(command, &origin, site.as_ref(), options.profile.as_deref());
     }
+    if matches!(options.command, Command::Login | Command::Logout) {
+        let name = options
+            .profile
+            .as_deref()
+            .ok_or_else(|| input_error("login requires a named OIDC profile"))?;
+        let Some(federation::Profile::Oidc(config)) = federation::Profile::load(name)? else {
+            return Err(input_error("login requires a named OIDC profile"));
+        };
+        if matches!(options.command, Command::Logout) {
+            return config.logout(name);
+        }
+        let project = options
+            .project
+            .as_deref()
+            .ok_or_else(|| input_error("login requires a project"))?;
+        validate_id(project).map_err(input_error)?;
+        return config.login(name, project, origin.as_deref());
+    }
     let credentials = match (&site, options.profile.as_deref()) {
         (Some(site), None) => site.credentials(false)?,
         (_, Some(name)) if let Some(profile) = federation::Profile::load(name)? => {
-            profile.credentials(origin.as_deref())?
+            profile.credentials(name, origin.as_deref())?
         }
         (_, profile) => Credentials::from_env(profile)?,
     };

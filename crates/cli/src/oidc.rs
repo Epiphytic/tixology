@@ -1,0 +1,565 @@
+use crate::{CliError, Credentials, canonical_origin, failure, http_agent, input_error, keystore};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    net::TcpListener,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use url::Url;
+use zeroize::{Zeroize, Zeroizing};
+
+type Result<T> = std::result::Result<T, CliError>;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Config {
+    origin: String,
+    server_profile: String,
+    issuer: String,
+    client_id: String,
+    audience: String,
+    #[serde(default)]
+    dpop: bool,
+}
+#[derive(Deserialize)]
+struct Discovery {
+    issuer: String,
+    authorization_endpoint: String,
+    token_endpoint: String,
+    jwks_uri: String,
+}
+
+#[derive(Deserialize, Serialize, Zeroize)]
+#[zeroize(drop)]
+struct Session {
+    configuration: String,
+    subject: String,
+    access: String,
+    refresh: Option<String>,
+    proof: Option<String>,
+    expires: i64,
+}
+
+#[derive(Deserialize)]
+struct Tokens {
+    access_token: String,
+    refresh_token: Option<String>,
+    token_type: String,
+    id_token: Option<String>,
+}
+
+fn now() -> Result<i64> {
+    i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(failure)?
+            .as_secs(),
+    )
+    .map_err(failure)
+}
+
+fn random() -> Result<String> {
+    let mut bytes = Zeroizing::new([0; 32]);
+    getrandom::fill(bytes.as_mut())
+        .map_err(|_| failure("could not generate authorization randomness"))?;
+    Ok(B64.encode(bytes.as_ref()))
+}
+
+fn provider_json<T: serde::de::DeserializeOwned>(url: &Url) -> Result<T> {
+    let mut response = http_agent(url, Duration::from_secs(10))
+        .get(url.as_str())
+        .call()
+        .map_err(|_| failure("provider request failed"))?;
+    if !response.status().is_success() {
+        return Err(failure("provider request rejected"));
+    }
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(65536)
+        .read_to_vec()
+        .map_err(|_| failure("invalid provider response size"))?;
+    serde_json::from_slice(&body).map_err(|_| failure("invalid provider response"))
+}
+
+impl Config {
+    fn binding(&self) -> Result<String> {
+        Ok(hex::encode(Sha256::digest(
+            serde_json::to_vec(self).map_err(failure)?,
+        )))
+    }
+    fn check(&self, origin: Option<&str>) -> Result<()> {
+        let (expected, _) = canonical_origin(&self.origin).map_err(input_error)?;
+        if let Some(actual) = origin
+            && canonical_origin(actual).map_err(input_error)?.0 != expected
+        {
+            return Err(input_error("credential profile origin mismatch"));
+        }
+        keystore::profile_name(&self.server_profile)?;
+        if self.client_id.is_empty() || self.audience.is_empty() {
+            return Err(input_error("OIDC client and API audience are required"));
+        }
+        Ok(())
+    }
+    fn discover(&self) -> Result<Discovery> {
+        let issuer = Url::parse(&self.issuer).map_err(input_error)?;
+        let origin = issuer.origin().ascii_serialization();
+        canonical_origin(&origin).map_err(input_error)?;
+        if issuer.query().is_some()
+            || issuer.fragment().is_some()
+            || !issuer.username().is_empty()
+            || issuer.password().is_some()
+        {
+            return Err(input_error("invalid OIDC issuer"));
+        }
+        let url = Url::parse(&format!(
+            "{}/.well-known/openid-configuration",
+            self.issuer.trim_end_matches('/')
+        ))
+        .map_err(input_error)?;
+        let doc: Discovery = provider_json(&url)?;
+        if doc.issuer != self.issuer {
+            return Err(input_error("OIDC discovery issuer mismatch"));
+        }
+        for endpoint in [
+            &doc.authorization_endpoint,
+            &doc.token_endpoint,
+            &doc.jwks_uri,
+        ] {
+            let url = Url::parse(endpoint).map_err(input_error)?;
+            if url.origin() != issuer.origin()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.fragment().is_some()
+                || url.query().is_some()
+            {
+                return Err(input_error(
+                    "OIDC endpoint must share its configured issuer origin",
+                ));
+            }
+        }
+        Ok(doc)
+    }
+    fn verified(
+        &self,
+        keys: &JwkSet,
+        token: &str,
+        audience: &str,
+        access: bool,
+    ) -> Result<serde_json::Value> {
+        let invalid = || input_error("invalid OIDC token");
+        let header = decode_header(token).map_err(|_| invalid())?;
+        if token.len() > 16384
+            || !matches!(header.alg, Algorithm::ES256 | Algorithm::RS256)
+            || (access && header.typ.as_deref() != Some("at+jwt"))
+            || (!access
+                && header
+                    .typ
+                    .as_deref()
+                    .is_some_and(|t| !t.eq_ignore_ascii_case("JWT")))
+        {
+            return Err(invalid());
+        }
+        let kid = header.kid.as_deref().ok_or_else(invalid)?;
+        let mut candidates = keys
+            .keys
+            .iter()
+            .filter(|k| k.common.key_id.as_deref() == Some(kid));
+        let jwk = candidates.next().ok_or_else(invalid)?;
+        if candidates.next().is_some()
+            || keys.keys.len() > 16
+            || jwk
+                .common
+                .key_algorithm
+                .is_some_and(|a| a.to_string() != format!("{:?}", header.alg))
+        {
+            return Err(invalid());
+        }
+        use jsonwebtoken::jwk::{KeyOperations, PublicKeyUse};
+        if jwk
+            .common
+            .public_key_use
+            .as_ref()
+            .is_some_and(|u| *u != PublicKeyUse::Signature)
+            || jwk
+                .common
+                .key_operations
+                .as_ref()
+                .is_some_and(|ops| ops != &[KeyOperations::Verify])
+        {
+            return Err(invalid());
+        }
+        let key = DecodingKey::from_jwk(jwk).map_err(|_| invalid())?;
+        let mut v = Validation::new(header.alg);
+        v.leeway = 0;
+        v.validate_nbf = true;
+        v.set_required_spec_claims(&["iss", "sub", "aud", "iat", "exp"]);
+        v.set_issuer(&[&self.issuer]);
+        v.set_audience(&[audience]);
+        let claims = decode::<serde_json::Value>(token, &key, &v)
+            .map_err(|_| invalid())?
+            .claims;
+        let iat = claims["iat"].as_i64().ok_or_else(invalid)?;
+        let exp = claims["exp"].as_i64().ok_or_else(invalid)?;
+        if claims["sub"].as_str().is_none_or(str::is_empty)
+            || iat > now()? + 60
+            || exp <= now()?
+            || exp <= iat
+        {
+            return Err(invalid());
+        }
+        Ok(claims)
+    }
+}
+
+fn callback(line: &str, host: &str, expected_host: &str, state: &str) -> Result<String> {
+    let invalid = || input_error("invalid OIDC callback");
+    if host != expected_host {
+        return Err(invalid());
+    }
+    let target = line
+        .strip_prefix("GET ")
+        .and_then(|s| s.strip_suffix(" HTTP/1.1"))
+        .and_then(|s| s.strip_prefix("/callback?"))
+        .ok_or_else(invalid)?;
+    let mut values = BTreeMap::new();
+    for (key, value) in url::form_urlencoded::parse(target.as_bytes()) {
+        if values.insert(key, value).is_some() {
+            return Err(invalid());
+        }
+    }
+    if values.get("state").map(|v| v.as_ref()) != Some(state) || values.contains_key("error") {
+        return Err(invalid());
+    }
+    values
+        .remove("code")
+        .filter(|s| !s.is_empty())
+        .map(|s| s.into_owned())
+        .ok_or_else(invalid)
+}
+
+fn wait_callback(listener: TcpListener, state: &str) -> Result<String> {
+    let host = listener.local_addr().map_err(failure)?.to_string();
+    listener.set_nonblocking(true).map_err(failure)?;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25))
+            }
+            _ => return Err(failure("OIDC callback timed out")),
+        }
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .map_err(failure)?;
+    let mut data = Vec::new();
+    let mut chunk = [0; 1024];
+    while !data.windows(4).any(|w| w == b"\r\n\r\n")
+        && data.len() < 8192
+        && Instant::now() < deadline
+    {
+        let n = stream
+            .read(&mut chunk)
+            .map_err(|_| failure("invalid OIDC callback"))?;
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&chunk[..n]);
+    }
+    let data = std::str::from_utf8(&data).map_err(|_| input_error("invalid OIDC callback"))?;
+    let (headers, _) = data
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| input_error("incomplete callback"))?;
+    let mut lines = headers.split("\r\n");
+    let request = lines.next().unwrap_or("");
+    let mut hosts = lines
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(k, _)| k.eq_ignore_ascii_case("host"));
+    let actual = hosts.next().map(|(_, v)| v.trim()).unwrap_or("");
+    let result = callback(request, actual, &host, state);
+    let ok = result.is_ok() && hosts.next().is_none();
+    let status = if ok { "200 OK" } else { "400 Bad Request" };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    );
+    if !ok {
+        return Err(input_error("invalid OIDC callback"));
+    }
+    result
+}
+
+impl Config {
+    fn exchange(
+        &self,
+        endpoint: &str,
+        fields: &[(&str, &str)],
+        proof: Option<&str>,
+    ) -> Result<Tokens> {
+        let url = Url::parse(endpoint).map_err(input_error)?;
+        let agent = http_agent(&url, Duration::from_secs(15));
+        let mut nonce = None;
+        for attempt in 0..2 {
+            let mut req = agent.post(endpoint);
+            if let Some(secret) = proof {
+                let jti = hex::encode(B64.decode(random()?).map_err(failure)?);
+                let signed = tixology_identity::sign_token_endpoint_dpop(
+                    secret,
+                    endpoint,
+                    now()?,
+                    &jti,
+                    nonce.as_deref(),
+                )
+                .map_err(input_error)?;
+                req = req.header("DPoP", signed);
+            }
+            let mut res = req
+                .send_form(fields.iter().copied())
+                .map_err(|_| failure("token exchange failed"))?;
+            let status = res.status();
+            let challenge = res
+                .headers()
+                .get("DPoP-Nonce")
+                .and_then(|s| s.to_str().ok())
+                .filter(|s| !s.is_empty() && s.len() <= 512)
+                .map(str::to_owned);
+            let bytes = Zeroizing::new(
+                res.body_mut()
+                    .with_config()
+                    .limit(65536)
+                    .read_to_vec()
+                    .map_err(|_| failure("invalid token response size"))?,
+            );
+            if status.is_success() {
+                return serde_json::from_slice(&bytes)
+                    .map_err(|_| failure("invalid token response"));
+            }
+            if proof.is_some()
+                && attempt == 0
+                && matches!(status.as_u16(), 400 | 401)
+                && challenge.is_some()
+                && serde_json::from_slice::<serde_json::Value>(&bytes)
+                    .ok()
+                    .is_some_and(|v| v["error"] == "use_dpop_nonce")
+            {
+                nonce = challenge;
+                continue;
+            }
+            break;
+        }
+        Err(input_error(
+            "provider rejected token exchange; run login again if the session expired",
+        ))
+    }
+    fn accept(
+        &self,
+        doc: &Discovery,
+        tokens: Tokens,
+        proof: Option<String>,
+        nonce: Option<&str>,
+        previous: Option<&Session>,
+    ) -> Result<Session> {
+        let keys: JwkSet = provider_json(&Url::parse(&doc.jwks_uri).map_err(input_error)?)?;
+        if nonce.is_some() || tokens.id_token.is_some() {
+            let token = tokens
+                .id_token
+                .as_deref()
+                .ok_or_else(|| input_error("OIDC provider omitted ID token"))?;
+            let id = self.verified(&keys, token, &self.client_id, false)?;
+            if nonce.is_some_and(|n| id["nonce"].as_str() != Some(n))
+                || (id["aud"].as_array().is_some_and(|a| a.len() > 1) || id.get("azp").is_some())
+                    && id["azp"].as_str() != Some(&self.client_id)
+            {
+                return Err(input_error("ID token nonce or authorized party mismatch"));
+            }
+        }
+        let claims = self.verified(&keys, &tokens.access_token, &self.audience, true)?;
+        let subject = claims["sub"].as_str().unwrap();
+        if previous.is_some_and(|s| s.subject != subject) {
+            return Err(input_error("refreshed API token changed subject"));
+        }
+        let proof = match proof {
+            Some(key) if tokens.token_type.eq_ignore_ascii_case("DPoP") => {
+                let secret = Zeroizing::new(hex::decode(&key).map_err(failure)?);
+                let signing = p256::ecdsa::SigningKey::from_slice(&secret)
+                    .map_err(|_| failure("invalid proof key"))?;
+                let p = signing.verifying_key().to_encoded_point(false);
+                let jwk = serde_json::json!({"crv":"P-256","kty":"EC","x":B64.encode(p.x().unwrap()),"y":B64.encode(p.y().unwrap())});
+                let expected = B64.encode(Sha256::digest(jwk.to_string().as_bytes()));
+                if claims["cnf"]["jkt"].as_str() != Some(&expected) {
+                    return Err(input_error("access token has an unexpected proof key"));
+                }
+                Some(key)
+            }
+            _ if tokens.token_type.eq_ignore_ascii_case("Bearer")
+                && claims.get("cnf").is_none()
+                && previous.is_none_or(|s| s.proof.is_none()) =>
+            {
+                None
+            }
+            _ => return Err(input_error("invalid token binding")),
+        };
+        Ok(Session {
+            configuration: self.binding()?,
+            subject: subject.to_owned(),
+            expires: claims["exp"].as_i64().unwrap(),
+            proof,
+            access: tokens.access_token,
+            refresh: tokens
+                .refresh_token
+                .or_else(|| previous.and_then(|s| s.refresh.clone())),
+        })
+    }
+    pub(crate) fn login(&self, name: &str, project: &str, origin: Option<&str>) -> Result<()> {
+        self.check(origin)?;
+        let _lock = super::federation::profile_lock(name)?;
+        let doc = self.discover()?;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(failure)?;
+        let redirect = format!(
+            "http://{}/callback",
+            listener.local_addr().map_err(failure)?
+        );
+        let verifier = Zeroizing::new(random()?);
+        let challenge = B64.encode(Sha256::digest(verifier.as_bytes()));
+        let state = random()?;
+        let nonce = random()?;
+        let mut url = Url::parse(&doc.authorization_endpoint).map_err(input_error)?;
+        url.query_pairs_mut().extend_pairs([
+            ("response_type", "code"),
+            ("client_id", &self.client_id),
+            ("scope", "openid offline_access"),
+            ("audience", &self.audience),
+            ("redirect_uri", &redirect),
+            ("state", &state),
+            ("nonce", &nonce),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+        ]);
+        let launcher = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let child = std::process::Command::new(launcher)
+            .arg(url.as_str())
+            .spawn()
+            .map_err(|_| failure("could not open system browser"))?;
+        std::thread::spawn(move || {
+            let mut child = child;
+            let _ = child.wait();
+        });
+        let code = Zeroizing::new(wait_callback(listener, &state)?);
+        let proof = if self.dpop {
+            let secret = Zeroizing::new(B64.decode(random()?).map_err(failure)?);
+            p256::ecdsa::SigningKey::from_slice(&secret)
+                .map_err(|_| failure("invalid proof key"))?;
+            Some(hex::encode(&*secret))
+        } else {
+            None
+        };
+        let tokens = self.exchange(
+            &doc.token_endpoint,
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", &self.client_id),
+                ("redirect_uri", &redirect),
+                ("code", code.as_str()),
+                ("code_verifier", verifier.as_str()),
+            ],
+            proof.as_deref(),
+        )?;
+        let session = self.accept(&doc, tokens, proof, Some(&nonce), None)?;
+        let principal = tixology_identity::jwt_principal(&self.issuer, &session.subject, project);
+        keystore::store_session(
+            name,
+            Some(&Zeroizing::new(
+                serde_json::to_vec(&session).map_err(failure)?,
+            )),
+        )?;
+        println!(
+            "{}",
+            serde_json::json!({"principal":principal,"credential":if session.proof.is_some() {"dpop"} else {"bearer-read-only"}})
+        );
+        Ok(())
+    }
+    pub(crate) fn logout(&self, name: &str) -> Result<()> {
+        let _lock = super::federation::profile_lock(name)?;
+        keystore::store_session(name, None)
+    }
+    pub(crate) fn credentials(&self, name: &str, origin: Option<&str>) -> Result<Credentials> {
+        self.check(origin)?;
+        let _lock = super::federation::profile_lock(name)?;
+        let bytes =
+            keystore::session(name)?.ok_or_else(|| input_error("OIDC profile requires login"))?;
+        let mut s: Session = serde_json::from_slice(&bytes)
+            .map_err(|_| input_error("invalid saved OIDC session"))?;
+        if s.configuration != self.binding()? {
+            return Err(input_error("OIDC profile changed; run login"));
+        }
+        if s.expires <= now()?.saturating_add(15) {
+            let refresh = s
+                .refresh
+                .as_deref()
+                .ok_or_else(|| input_error("OIDC session expired; run login"))?;
+            let doc = self.discover()?;
+            let tokens = self.exchange(
+                &doc.token_endpoint,
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", &self.client_id),
+                    ("refresh_token", refresh),
+                ],
+                s.proof.as_deref(),
+            )?;
+            s = self.accept(&doc, tokens, s.proof.clone(), None, Some(&s))?;
+            keystore::store_session(
+                name,
+                Some(&Zeroizing::new(serde_json::to_vec(&s).map_err(failure)?)),
+            )?;
+        }
+        Ok(Credentials::Oidc {
+            token: Zeroizing::new(std::mem::take(&mut s.access)),
+            dpop_secret: s.proof.take().map(Zeroizing::new),
+            origin: canonical_origin(&self.origin)
+                .map_err(input_error)?
+                .0
+                .to_owned(),
+            selector: self.server_profile.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn callback_accepts_only_the_registered_endpoint_and_unique_state() {
+        let host = "127.0.0.1:5000";
+        assert_eq!(
+            callback("GET /callback?code=c&state=s HTTP/1.1", host, host, "s").unwrap(),
+            "c"
+        );
+        for line in [
+            "GET /callback?code=c&state=x HTTP/1.1",
+            "GET /callback?code=c&state=s&state=s HTTP/1.1",
+            "GET /other?code=c&state=s HTTP/1.1",
+        ] {
+            assert!(callback(line, host, host, "s").is_err());
+        }
+        assert!(
+            callback(
+                "GET /callback?code=c&state=s HTTP/1.1",
+                "foreign",
+                host,
+                "s"
+            )
+            .is_err()
+        );
+    }
+}
