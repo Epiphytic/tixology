@@ -687,3 +687,15 @@ tx:workerCredentialLifecycle a tx:Capability ;
         <qa/credential_gc.py>,
         <crates/cli/tests/keystore.rs>,
         <qa/live_agent_turn.py> .
+
+
+tx:supervisedWorkerLoop a tx:Capability ;
+    tx:partOf tx:agentWorkflows ;
+    rdfs:label "Start a fresh headless session after acknowledged completion" ;
+    rdfs:comment "The launcher accepts an explicitly selected profile or pinned identity and a private user-owned absolute state directory. The supervisor keeps the identity attached, waits for a claim, and gives the noninteractive host a private claim context file and public turn binding. Explicit completion preparation applies to that binding. Before claiming a successor, require a successful host exit, an acknowledged completion in the outbox and completed task status from the service. Then remove the completed ticket’s state files and start a fresh host process. Preserve a bound incomplete claim for resumption. An optional ticket count bounds the loop." ;
+    tx:implementedBy <integrations/agent-turn/scripts/worker_loop.py>,
+        <integrations/agent-turn/scripts/agent-launch.py>,
+        <integrations/agent-turn/scripts/turn-update.py>,
+        <integrations/agent-turn/README.md#run-a-headless-worker> ;
+    tx:verifiedBy <qa/agent_turn.py>,
+        <qa/live_agent_turn.py> .
