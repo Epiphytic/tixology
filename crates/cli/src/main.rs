@@ -8,6 +8,7 @@ mod lifecycle;
 mod oidc;
 mod secrets_runtime;
 mod setup;
+mod workload_tls;
 
 use std::{
     env,
@@ -651,7 +652,22 @@ fn connect_watch(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_BODY))
         .max_frame_size(Some(MAX_BODY));
-    let (socket, _) =
+    let (socket, _) = if let Credentials::X509(tls) = credentials {
+        let stream = TcpStream::connect((
+            url.host_str()
+                .ok_or_else(|| input_error("missing watch host"))?,
+            url.port_or_known_default()
+                .ok_or_else(|| input_error("missing watch port"))?,
+        ))
+        .map_err(failure)?;
+        tungstenite::client_tls_with_config(
+            outgoing,
+            stream,
+            Some(config),
+            Some(tungstenite::Connector::Rustls(tls.socket.clone())),
+        )
+        .map_err(|_| failure("X.509 watch handshake failed"))?
+    } else {
         connect_with_config(outgoing, Some(config), 0).map_err(|error| match error {
             tungstenite::Error::Http(response)
                 if response.status().is_server_error() || response.status().as_u16() == 429 =>
@@ -661,7 +677,8 @@ fn connect_watch(
             tungstenite::Error::Http(response) => failure(format!("HTTP {}", response.status())),
             tungstenite::Error::Io(_) => unknown_outcome(error),
             _ => failure(error),
-        })?;
+        })?
+    };
     configure_watch_keepalive(socket.get_ref()).map_err(failure)?;
 
     Ok(socket)
@@ -701,10 +718,16 @@ fn watch(
 }
 
 fn http_agent(url: &Url, timeout: Duration) -> Agent {
+    http_agent_tls(url, timeout, None)
+}
+fn http_agent_tls(url: &Url, timeout: Duration, tls: Option<&ureq::tls::TlsConfig>) -> Agent {
     let mut config = Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(timeout));
+    if let Some(tls) = tls {
+        config = config.tls_config(tls.clone());
+    }
     if is_loopback(url) {
         config = config.proxy(None);
     }
@@ -716,7 +739,12 @@ fn response(
     url: Url,
     credentials: &Credentials,
 ) -> std::result::Result<http::Response<ureq::Body>, CliError> {
-    let agent = http_agent(&url, Duration::from_secs(30));
+    let tls = if let Credentials::X509(tls) = credentials {
+        Some(&tls.http)
+    } else {
+        None
+    };
+    let agent = http_agent_tls(&url, Duration::from_secs(30), tls);
     let body = request.body.as_ref().map(|bytes| bytes.as_slice());
 
     let attempt = |nonce: Option<&str>| {

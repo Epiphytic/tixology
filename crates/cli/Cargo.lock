@@ -2478,6 +2478,7 @@ dependencies = [
  "oxrdf",
  "oxttl",
  "p256",
+ "rustls",
  "secret-service",
  "security-framework",
  "serde",
@@ -2492,6 +2493,7 @@ dependencies = [
  "tungstenite",
  "ureq",
  "url",
+ "webpki-roots 1.0.12",
  "zbus",
  "zeroize",
 ]

@@ -1151,3 +1151,27 @@ fn login_requires_an_explicit_oidc_profile() {
     let output = cli().args(["login"]).output().unwrap();
     assert_input_error(output, "login requires a named OIDC profile");
 }
+
+#[test]
+fn x509_profile_requires_tls_before_opening_workload_socket() {
+    let dir = std::env::temp_dir().join(format!("tix-x509-{}", std::process::id()));
+    let profiles = dir.join("tixology/profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(profiles.join("xworker.json"),br#"{"kind":"x509-svid","origin":"http://127.0.0.1:9876","spiffe_id":"spiffe://example.org/agents/w17"}"#).unwrap();
+    let result = cli()
+        .env_remove("TIXOLOGY_SECRET_KEY")
+        .env("XDG_CONFIG_HOME", &dir)
+        .args([
+            "--profile",
+            "xworker",
+            "--origin",
+            "http://127.0.0.1:9876",
+            "--project",
+            "alpha",
+            "claim-next",
+        ])
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_input_error(result, "X.509-SVID requires HTTPS");
+}

@@ -15,6 +15,7 @@ use crate::{CliError, Request, Result, failure, input_error, keystore};
 
 pub(crate) enum Credentials {
     Nostr(Zeroizing<String>),
+    X509(Box<crate::workload_tls::Transport>),
     Oidc {
         token: Zeroizing<String>,
         dpop_secret: Option<Zeroizing<String>>,
@@ -83,7 +84,7 @@ impl Credentials {
     pub(crate) fn public_key(&self) -> Result<String> {
         match self {
             Self::Nostr(secret) => Ok(public_key(secret)?),
-            Self::Oidc { .. } | Self::Jwt { .. } | Self::Workload { .. } => {
+            Self::X509(_) | Self::Oidc { .. } | Self::Jwt { .. } | Self::Workload { .. } => {
                 Err("pubkey requires a Nostr signing key".into())
             }
         }
@@ -112,6 +113,23 @@ impl Credentials {
             .map(|bytes| bytes.as_slice())
             .unwrap_or_default();
         let authorization = match self {
+            Self::X509(tls) => {
+                if tls.origin != url.origin().ascii_serialization() || url.scheme() != "https" {
+                    return Err(input_error("credential profile origin mismatch"));
+                }
+                if !tixology::is_read_only(method, &request.route) {
+                    let (now, nonce) = signing_inputs()?;
+                    headers.insert(
+                        HeaderName::from_static("tixology-mutation-id"),
+                        HeaderValue::from_str(&nonce).map_err(failure)?,
+                    );
+                    headers.insert(
+                        HeaderName::from_static("tixology-issued-at"),
+                        HeaderValue::from_str(&now.to_string()).map_err(failure)?,
+                    );
+                }
+                return Ok(());
+            }
             Self::Nostr(secret) => {
                 let (now, nonce) = signing_inputs()?;
                 let signed =
@@ -199,7 +217,7 @@ impl Credentials {
             Self::Oidc { token, .. } | Self::Jwt { token, .. } | Self::Workload { token, .. } => {
                 message.replace(token.as_str(), "[redacted]")
             }
-            Self::Nostr(_) => message.to_owned(),
+            Self::Nostr(_) | Self::X509(_) => message.to_owned(),
         }
     }
 }

@@ -8,6 +8,12 @@ type Result<T> = std::result::Result<T, CliError>;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum Profile {
     Oidc(crate::oidc::Config),
+    #[serde(rename = "x509-svid")]
+    X509Svid {
+        origin: String,
+        spiffe_id: String,
+        server_ca: Option<PathBuf>,
+    },
     JwtSvid {
         origin: String,
         server_profile: String,
@@ -54,6 +60,18 @@ impl Profile {
             ));
         }
         match self {
+            Self::X509Svid {
+                origin,
+                spiffe_id,
+                server_ca,
+            } => crate::workload_tls::Transport::fetch(
+                &origin,
+                selected_origin,
+                &spiffe_id,
+                server_ca.as_deref(),
+            )
+            .map(Box::new)
+            .map(Credentials::X509),
             Self::Oidc(config) => config.credentials(name, selected_origin),
             Self::JwtSvid {
                 origin,
