@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Issue account-owned deployment credentials from an operator checkout."""
 import argparse
+import discovery
 import fcntl
 import getpass
 import hashlib
@@ -62,9 +63,11 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def cloudflare(token):
+def cloudflare(token, *, read_only=False):
     opener = build_opener(NoRedirect)
-    def call(method, path, payload=None):
+    def call(method, path, payload=None, *, with_page=False):
+        if read_only and (method != 'GET' or payload is not None):
+            raise ValueError('Discovery uses a read-only Cloudflare client')
         request = Request('https://api.cloudflare.com/client/v4' + path,
                           method=method, data=json.dumps(payload).encode() if payload else None,
                           headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
@@ -72,7 +75,7 @@ def cloudflare(token):
             body = json.load(response)
         if body.get('success') is not True:
             raise RuntimeError('Cloudflare rejected ' + method + ' ' + path)
-        return body['result']
+        return body if with_page else body['result']
     return call
 
 
@@ -257,6 +260,13 @@ def onboard(args):
     subprocess.run(['git', 'check-ignore', '-q', '.env'], cwd=ROOT, env=scrub_env(), check=True)
     raw = path.read_bytes() if path.exists() else (ROOT / '.env.example').read_bytes()
     config = settings(raw)
+    if args.command == 'discover':
+        api = cloudflare(discovery.oauth_token(scrub_env()), read_only=True)
+        changes = discovery.discover(args, config, api, hex_id, bucket_name)
+        if changes or not path.exists():
+            save_env(path, raw, changes)
+        print('Verified the Cloudflare account, dev and prod zones, and local state bucket name.')
+        return
     account = hex_id(config.get('CLOUDFLARE_ACCOUNT_ID'))
     if args.command == 'terraform' and config.get(SECRET):
         print('A local provisioning token is already configured.')
@@ -305,6 +315,11 @@ def onboard(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    discover = commands.add_parser('discover', help='discover account and zone IDs using Wrangler OAuth')
+    discover.add_argument('--account-id', help='choose an accessible Cloudflare account')
+    discover.add_argument('--dev-hostname', help='development DNS hostname')
+    discover.add_argument('--prod-hostname', help='production DNS hostname')
+    discover.add_argument('--state-bucket', help='name of the private R2 state bucket')
     commands.add_parser('terraform', help='mint a local provisioning token')
     commands.add_parser('r2', help='bootstrap a private state bucket and its local access keys')
     commands.add_parser('github-dev', help='install a dev-only release token').add_argument('--repo', required=True)
