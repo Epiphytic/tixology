@@ -38,3 +38,13 @@ fn worker_consumer_requires_an_active_session() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("secret session"));
 }
+
+#[test]
+fn consumer_environment_names_are_declared_by_the_caller() {
+    let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .args(["secrets", "exec", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("--env <NAME>"));
+}

@@ -52,15 +52,17 @@ pub(super) struct Envelope {
 }
 
 pub(super) fn seal(target: &Target<'_>, envelope: &Envelope) -> Output<String> {
-    let plain =
-        Zeroizing::new(serde_json::to_vec(envelope).map_err(|_| failure("invalid secret bundle"))?);
-    if plain.len() > MAX_SECRET {
-        return Err(failure("secret bundle exceeds the envelope limit"));
-    }
+    let mut plain = Zeroizing::new(vec![0_u8; MAX_SECRET]);
+    let len = {
+        let mut bounded = io::Cursor::new(plain.as_mut_slice());
+        serde_json::to_writer(&mut bounded, envelope)
+            .map_err(|_| failure("secret bundle exceeds the envelope limit"))?;
+        bounded.position() as usize
+    };
     let key = SecretKey::from_hex(target.secret).map_err(|_| failure("invalid custody key"))?;
     let recipient = PublicKey::from_hex(&envelope.binding.worker)
         .map_err(|_| failure("invalid secret recipient"))?;
-    nip44::encrypt(&key, &recipient, plain.as_slice(), nip44::Version::V2)
+    nip44::encrypt(&key, &recipient, &plain[..len], nip44::Version::V2)
         .map_err(|_| failure("could not encrypt secret bundle"))
 }
 

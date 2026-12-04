@@ -205,3 +205,6 @@ Managed subagent profiles remember the issuing origin and project. From a fresh 
 
 See the [scoped secrets guide](../../docs/scoped-secrets.md) for manager
 recipes and local worker sessions.
+
+For environment bundles, pass `--env NAME` once for each variable the
+consumer expects. Scalar bundles are delivered on standard input.

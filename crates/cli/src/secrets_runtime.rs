@@ -41,6 +41,9 @@ pub(crate) enum SecretRuntimeCommand {
     /// Deliver a cached secret directly to a local child process
     Exec {
         reference: String,
+        /// Permit this environment variable from the selected bundle
+        #[arg(long = "env", value_name = "NAME")]
+        names: Vec<String>,
         #[arg(last = true, required = true)]
         command: Vec<OsString>,
     },
@@ -74,9 +77,11 @@ pub(crate) fn run(
         SecretRuntimeCommand::Fetch { reference, refresh } => {
             worker::fetch(&target, reference, refresh)
         }
-        SecretRuntimeCommand::Exec { reference, command } => {
-            worker::execute(&target, reference, &command)
-        }
+        SecretRuntimeCommand::Exec {
+            reference,
+            names,
+            command,
+        } => worker::execute(&target, reference, &names, &command),
         SecretRuntimeCommand::Evict => worker::evict(&target),
     }
 }

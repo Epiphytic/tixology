@@ -4,7 +4,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs,
     io::BufRead,
     os::unix::{
@@ -264,9 +264,27 @@ impl Worker<'_> {
             }
             thread::sleep(Duration::from_millis(200));
         }
-        Err(failure(
-            "secret delivery is unavailable within the wait window",
-        ))
+        let reason = self
+            .terminal_outcome(request.binding())
+            .unwrap_or("secret delivery is unavailable within the wait window");
+        Err(failure(reason))
+    }
+
+    fn terminal_outcome(&self, binding: &SecretBinding) -> Option<&'static str> {
+        #[derive(Deserialize)]
+        struct Status {
+            state: String,
+        }
+        let status: Status = self
+            .target
+            .post("/secrets/status", json!({ "binding": binding }))
+            .ok()?;
+        match status.state.as_str() {
+            "denied" => Some("secret manager denied the request"),
+            "uncertain" => Some("secret provider outcome is uncertain"),
+            "unavailable" => Some("secret provider is unavailable"),
+            _ => None,
+        }
     }
 
     fn prune(&mut self, check: bool) {
@@ -611,7 +629,22 @@ pub(super) fn evict(target: &Target<'_>) -> Output<()> {
     }
 }
 
-pub(super) fn execute(target: &Target<'_>, reference: String, command: &[OsString]) -> Output<()> {
+fn consumer_env_matches(bundle: &Bundle, names: &[String]) -> bool {
+    match bundle {
+        Bundle::Value { .. } => names.is_empty(),
+        Bundle::Env { env } => {
+            let permitted: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+            env.keys().map(String::as_str).eq(permitted)
+        }
+    }
+}
+
+pub(super) fn execute(
+    target: &Target<'_>,
+    reference: String,
+    names: &[String],
+    command: &[OsString],
+) -> Output<()> {
     let LocalResponse::Delivery { frame } = local(
         target,
         Action::Get {
@@ -627,6 +660,11 @@ pub(super) fn execute(target: &Target<'_>, reference: String, command: &[OsStrin
         ));
     }
     let plain = open(target, &frame)?;
+    if !consumer_env_matches(&plain.bundle, names) {
+        return Err(input_error(
+            "name every allowed secret bundle variable with --env",
+        ));
+    }
     let deadline = plain.expires_at.min(target.check(&plain.binding)?);
     if deadline <= now()? {
         return Err(failure("secret credential expired"));
@@ -736,6 +774,18 @@ mod tests {
             .unwrap();
         let winning = open(&target, &worker.cache["deploy"].frame).unwrap();
         assert!(matches!(&winning.bundle, Bundle::Value { value } if value == "later"));
+    }
+
+    #[test]
+    fn consumer_env_cannot_add_a_variable_outside_its_allowlist() {
+        let allowed = vec!["TOKEN".into()];
+        let mut env = std::collections::BTreeMap::from([("TOKEN".into(), "canary".into())]);
+        assert!(consumer_env_matches(
+            &Bundle::Env { env: env.clone() },
+            &allowed
+        ));
+        env.insert("LD_PRELOAD".into(), "/arbitrary/library".into());
+        assert!(!consumer_env_matches(&Bundle::Env { env }, &allowed));
     }
 
     #[test]
