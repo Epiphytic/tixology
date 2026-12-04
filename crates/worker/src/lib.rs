@@ -74,20 +74,11 @@ thread_local! {
 }
 
 fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
-    let value =
-        js_sys::Reflect::get(env, &JsValue::from_str("TIXOLOGY_JWT_CONFIG")).map_err(|_| ())?;
-    if value.is_undefined() {
-        return Ok(None);
-    }
-    // Wrangler supports both plaintext and structured JSON variable bindings.
-    let config = match value.as_string() {
-        Some(config) => config,
-        None => js_sys::JSON::stringify(&value)
-            .map_err(|_| ())?
-            .as_string()
-            .ok_or(())?,
-    };
-    JwtConfig::from_json(&config).map(Some).map_err(|_| ())
+    federation::binding(env, "TIXOLOGY_JWT_CONFIG")?
+        .as_deref()
+        .map(JwtConfig::from_json)
+        .transpose()
+        .map_err(|_| ())
 }
 
 #[event(fetch)]

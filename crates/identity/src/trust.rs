@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use p256::ecdsa::VerifyingKey;
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::{
@@ -79,6 +80,14 @@ pub struct TrustKeys {
 impl TrustKeys {
     pub fn contains_key(&self, kid: &str) -> bool {
         self.keys.contains_key(kid)
+    }
+
+    /// Fingerprint the public key material independently of its label or use.
+    pub fn key_fingerprints(&self) -> Vec<[u8; 32]> {
+        self.keys
+            .values()
+            .map(|key| Sha256::digest(key.to_encoded_point(false).as_bytes()).into())
+            .collect()
     }
 
     pub fn overlaps(&self, other: &Self) -> bool {

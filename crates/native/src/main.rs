@@ -94,7 +94,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Err(error) => return Err(error.into()),
     };
     let federation = match std::env::var("TIXOLOGY_FEDERATED_AUTH_CONFIG") {
-        Ok(config) => Some(Arc::new(federation::Federation::new(&config)?)),
+        Ok(config) => Some(Arc::new(federation::Federation::new(&config, jwt.clone())?)),
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };

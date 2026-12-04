@@ -1,41 +1,80 @@
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
+    rc::Rc,
     time::Duration,
 };
 
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tixology_identity::{
-    FederatedConfig, MAX_TRUST_DOCUMENT_BYTES, TRUST_CACHE_MAX_AGE_SECONDS,
-    TRUST_FETCH_TIMEOUT_SECONDS, TrustCache, TrustKeys, TrustProfile, TrustSource,
+    FederatedConfig, JwtConfig, MAX_TRUST_DOCUMENT_BYTES, TRUST_CACHE_MAX_AGE_SECONDS,
+    TRUST_FETCH_TIMEOUT_SECONDS, TRUST_REFRESH_INTERVAL_SECONDS, TrustCache, TrustKeys,
+    TrustProfile, TrustSource,
 };
 use wasm_bindgen::JsValue;
 use worker::*;
 
-use crate::{Project, error_response, unix_seconds};
+use crate::{Project, error_response, transaction_sync, unix_seconds};
 
-thread_local! {
-    static CONFIG: OnceCell<std::result::Result<Option<FederatedConfig>, ()>> = const { OnceCell::new() };
-    static LOCAL: RefCell<HashMap<String, (i64, TrustKeys)>> = RefCell::new(HashMap::new());
+struct Configuration {
+    federation: FederatedConfig,
+    legacy: Option<JwtConfig>,
+    digest: String,
 }
 
-fn configured(env: &Env) -> std::result::Result<Option<FederatedConfig>, ()> {
-    let value = js_sys::Reflect::get(env, &JsValue::from_str("TIXOLOGY_FEDERATED_AUTH_CONFIG"))
+thread_local! {
+    static CONFIG: OnceCell<std::result::Result<Option<Configuration>, ()>> = const { OnceCell::new() };
+    static LOCAL: RefCell<HashMap<String, LocalTrust>> = RefCell::new(HashMap::new());
+}
+
+#[derive(Default)]
+struct LocalTrust {
+    snapshot: Option<(i64, TrustKeys)>,
+    last_attempt: Option<i64>,
+    refresh: Rc<Mutex<()>>,
+}
+
+fn configured(env: &Env) -> std::result::Result<Option<Configuration>, ()> {
+    let Some(document) = binding(env, "TIXOLOGY_FEDERATED_AUTH_CONFIG")? else {
+        return Ok(None);
+    };
+    let federation = FederatedConfig::from_json(&document).map_err(|_| ())?;
+    let legacy_document = binding(env, "TIXOLOGY_JWT_CONFIG")?;
+    let legacy = legacy_document
+        .as_deref()
+        .map(JwtConfig::from_json)
+        .transpose()
         .map_err(|_| ())?;
+    if let Some(legacy) = &legacy {
+        federation.validate_legacy(legacy).map_err(|_| ())?;
+    }
+    let mut digest = Sha256::new();
+    for value in [&document, legacy_document.as_deref().unwrap_or_default()] {
+        digest.update((value.len() as u64).to_be_bytes());
+        digest.update(value.as_bytes());
+    }
+    Ok(Some(Configuration {
+        federation,
+        legacy,
+        digest: hex::encode(digest.finalize()),
+    }))
+}
+
+pub(super) fn binding(env: &Env, name: &str) -> std::result::Result<Option<String>, ()> {
+    let value = js_sys::Reflect::get(env, &JsValue::from_str(name)).map_err(|_| ())?;
     if value.is_undefined() {
         return Ok(None);
     }
-    let config = match value.as_string() {
-        Some(config) => config,
+    match value.as_string() {
+        Some(config) => Ok(Some(config)),
         None => js_sys::JSON::stringify(&value)
             .map_err(|_| ())?
             .as_string()
-            .ok_or(())?,
-    };
-    FederatedConfig::from_json(&config)
-        .map(Some)
-        .map_err(|_| ())
+            .map(Some)
+            .ok_or(()),
+    }
 }
 
 pub(crate) fn profile(env: &Env, name: &str) -> std::result::Result<Option<TrustProfile>, ()> {
@@ -47,7 +86,7 @@ pub(crate) fn profile(env: &Env, name: &str) -> std::result::Result<Option<Trust
             .map(|config| {
                 config
                     .as_ref()
-                    .and_then(|config| config.profile(name))
+                    .and_then(|config| config.federation.profile(name))
                     .cloned()
             })
     })
@@ -57,16 +96,24 @@ fn permits_snapshot(name: &str, keys: &TrustKeys) -> bool {
     CONFIG.with(|config| {
         matches!(
             config.get(),
-            Some(Ok(Some(config))) if config.permits_snapshot(name, keys)
+            Some(Ok(Some(config))) if config.federation.permits_snapshot(name, keys)
+                && config.legacy.as_ref().is_none_or(|legacy| !keys.overlaps_legacy(legacy))
         )
     })
 }
 
 const TRUST_PATH: &str = "/_trust";
+const REGISTRY_PATH: &str = "/_trust-registry";
 
-fn object_name(name: &str) -> String {
-    // Public project IDs cannot use this prefix or contain a slash.
-    format!("~trust/{name}")
+// Configuration changes target new objects; an old isolate cannot return
+// snapshots under a newly configured issuer or trust source.
+fn object_name(kind: &str, name: &str) -> Result<String> {
+    CONFIG.with(|config| match config.get() {
+        Some(Ok(Some(config))) => Ok(format!("~{kind}/{}/{name}", config.digest)),
+        _ => Err(Error::from(
+            "Missing federated authentication configuration",
+        )),
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,6 +128,32 @@ struct Snapshot {
     fetched_at: i64,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Registration {
+    profile: String,
+    fetched_at: i64,
+    fingerprints: Vec<String>,
+}
+
+async fn internal_fetch(
+    env: &Env,
+    object: &str,
+    path: &str,
+    body: &impl Serialize,
+) -> Result<Response> {
+    let init = RequestInit {
+        method: Method::Post,
+        body: Some(JsValue::from_str(&serde_json::to_string(body)?)),
+        ..RequestInit::default()
+    };
+    let request = Request::new_with_init(&format!("https://project.internal{path}"), &init)?;
+    env.durable_object("PROJECTS")?
+        .id_from_name(object)?
+        .get_stub()?
+        .fetch_with_request(request)
+        .await
+}
+
 pub(crate) async fn keys(
     env: &Env,
     name: &str,
@@ -92,32 +165,54 @@ pub(crate) async fn keys(
     }
     let kid = profile
         .token_key_id(authorization)
-        .map_err(|error| Error::from(error.to_string()))?;
-    let now = unix_seconds();
-    if let Some(keys) = LOCAL.with(|local| {
-        let local = local.borrow();
-        let (fetched_at, keys) = local.get(name)?;
-        (fresh(*fetched_at, now) && kid.as_deref().is_none_or(|kid| keys.contains_key(kid)))
-            .then(|| keys.clone())
-    }) {
+        .map_err(identity_error)?;
+    let fresh_keys = || {
+        let now = unix_seconds();
+        LOCAL.with(|local| {
+            let local = local.borrow();
+            let (fetched_at, keys) = local.get(name)?.snapshot.as_ref()?;
+            (fresh(*fetched_at, now) && kid.as_deref().is_none_or(|kid| keys.contains_key(kid)))
+                .then(|| keys.clone())
+        })
+    };
+    if let Some(keys) = fresh_keys() {
         return Ok(Some(keys));
     }
-
-    let init = RequestInit {
-        method: Method::Post,
-        body: Some(JsValue::from_str(&serde_json::to_string(&KeyRequest {
+    let refresh = LOCAL.with(|local| {
+        local
+            .borrow_mut()
+            .entry(name.to_owned())
+            .or_default()
+            .refresh
+            .clone()
+    });
+    let _refresh = refresh.lock().await;
+    if let Some(keys) = fresh_keys() {
+        return Ok(Some(keys));
+    }
+    LOCAL.with(|local| {
+        let mut local = local.borrow_mut();
+        let cache = local.entry(name.to_owned()).or_default();
+        let now = unix_seconds();
+        if cache
+            .last_attempt
+            .is_some_and(|last| now < last.saturating_add(TRUST_REFRESH_INTERVAL_SECONDS))
+        {
+            return Err(Error::from("Trust key unavailable"));
+        }
+        cache.last_attempt = Some(now);
+        Ok(())
+    })?;
+    let mut reply = internal_fetch(
+        env,
+        &object_name("trust", name)?,
+        TRUST_PATH,
+        &KeyRequest {
             profile: name.to_owned(),
             kid,
-        })?)),
-        ..RequestInit::default()
-    };
-    let request = Request::new_with_init(&format!("https://project.internal{TRUST_PATH}"), &init)?;
-    let mut reply = env
-        .durable_object("PROJECTS")?
-        .id_from_name(&object_name(name))?
-        .get_stub()?
-        .fetch_with_request(request)
-        .await?;
+        },
+    )
+    .await?;
     if reply.status_code() != 200 {
         return Err(Error::from("Trust snapshot unavailable"));
     }
@@ -127,17 +222,19 @@ pub(crate) async fn keys(
     }
     let keys = profile
         .trust_keys(&snapshot.document)
-        .map_err(|error| Error::from(error.to_string()))?;
+        .map_err(identity_error)?;
     if !permits_snapshot(name, &keys) {
         return Err(Error::from("Trust key overlaps another profile"));
     }
     LOCAL.with(|local| {
         let mut local = local.borrow_mut();
-        if local
-            .get(name)
+        let cache = local.entry(name.to_owned()).or_default();
+        if cache
+            .snapshot
+            .as_ref()
             .is_none_or(|(fetched_at, _)| snapshot.fetched_at >= *fetched_at)
         {
-            local.insert(name.to_owned(), (snapshot.fetched_at, keys.clone()));
+            cache.snapshot = Some((snapshot.fetched_at, keys.clone()));
         }
     });
     Ok(Some(keys))
@@ -155,6 +252,9 @@ impl Project {
         if request.method() != Method::Post {
             return error_response("route not found", 404);
         }
+        if request.path() == REGISTRY_PATH {
+            return self.register_trust(request.json().await?).await;
+        }
         let input: KeyRequest = request.json().await?;
         let Ok(Some(profile)) = profile(&self.env, &input.profile) else {
             return error_response("route not found", 404);
@@ -163,7 +263,7 @@ impl Project {
             return error_response("route not found", 404);
         };
         let projects = self.env.durable_object("PROJECTS")?;
-        if self.state.id() != projects.id_from_name(&object_name(&input.profile))? {
+        if self.state.id() != projects.id_from_name(&object_name("trust", &input.profile)?)? {
             return error_response("route not found", 404);
         }
 
@@ -180,7 +280,25 @@ impl Project {
             if let Ok((keys, snapshot)) = refresh(&profile, source).await
                 && permits_snapshot(&input.profile, &keys)
             {
-                cache.replace(snapshot.fetched_at, (keys, snapshot));
+                let registration = Registration {
+                    profile: input.profile,
+                    fetched_at: snapshot.fetched_at,
+                    fingerprints: keys
+                        .key_fingerprints()
+                        .into_iter()
+                        .map(hex::encode)
+                        .collect(),
+                };
+                let response = internal_fetch(
+                    &self.env,
+                    &object_name("trust-registry", "")?,
+                    REGISTRY_PATH,
+                    &registration,
+                )
+                .await?;
+                if response.status_code() == 200 {
+                    cache.replace(snapshot.fetched_at, (keys, snapshot));
+                }
             }
         }
         // Send the new snapshot even if it removed the requested key.
@@ -189,10 +307,78 @@ impl Project {
             None => error_response("trust snapshot unavailable", 503),
         }
     }
+
+    async fn register_trust(&self, registration: Registration) -> Result<Response> {
+        let Ok(Some(profile)) = profile(&self.env, &registration.profile) else {
+            return error_response("route not found", 404);
+        };
+        let projects = self.env.durable_object("PROJECTS")?;
+        if self.state.id() != projects.id_from_name(&object_name("trust-registry", "")?)?
+            || profile.source().is_none()
+        {
+            return error_response("route not found", 404);
+        }
+        let now = unix_seconds();
+        if !fresh(registration.fetched_at, now)
+            || registration.fingerprints.len() > 16
+            || registration
+                .fingerprints
+                .iter()
+                .any(|key| key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            return error_response("invalid trust registration", 400);
+        }
+        let expires_at = registration.fetched_at + TRUST_CACHE_MAX_AGE_SECONDS;
+        let sql = self.storage.sql();
+        let conflict = Cell::new(false);
+        transaction_sync(&self.storage, || {
+            sql.exec(
+                "CREATE TABLE IF NOT EXISTS trust_keys (
+                   fingerprint TEXT PRIMARY KEY, profile TEXT NOT NULL, expires_at INTEGER NOT NULL
+                )",
+                None,
+            )?;
+            sql.exec(
+                "DELETE FROM trust_keys WHERE expires_at <= ?",
+                vec![now.into()],
+            )?;
+            for fingerprint in &registration.fingerprints {
+                if sql
+                    .exec(
+                        "SELECT fingerprint FROM trust_keys WHERE fingerprint = ? AND profile != ?",
+                        vec![
+                            fingerprint.as_str().into(),
+                            registration.profile.as_str().into(),
+                        ],
+                    )?
+                    .count()
+                    != 0
+                {
+                    conflict.set(true);
+                    return Ok(());
+                }
+            }
+            for fingerprint in &registration.fingerprints {
+                // Earlier snapshots of the same source can still be warm on
+                // another isolate. Reserve their keys until their own deadline.
+                sql.exec(
+                    "INSERT INTO trust_keys (fingerprint, profile, expires_at) VALUES (?, ?, ?)
+                     ON CONFLICT(fingerprint) DO UPDATE SET expires_at = max(excluded.expires_at, expires_at)",
+                    vec![fingerprint.as_str().into(), registration.profile.as_str().into(), expires_at.into()],
+                )?;
+            }
+            Ok(())
+        })?;
+        if conflict.get() {
+            error_response("trust key overlaps another profile", 409)
+        } else {
+            Response::ok("")
+        }
+    }
 }
 
 pub(crate) fn internal_trust_path(path: &str) -> bool {
-    path == TRUST_PATH
+    matches!(path, TRUST_PATH | REGISTRY_PATH)
 }
 
 async fn refresh(profile: &TrustProfile, source: &TrustSource) -> Result<(TrustKeys, Snapshot)> {
@@ -202,13 +388,11 @@ async fn refresh(profile: &TrustProfile, source: &TrustSource) -> Result<(TrustK
         let url = match source {
             TrustSource::Oidc { discovery_url, .. } => profile
                 .discovery_jwks_url(&document(discovery_url, &signal).await?)
-                .map_err(|error| Error::from(error.to_string()))?,
+                .map_err(identity_error)?,
             TrustSource::SpiFFE { bundle_url } => bundle_url.clone(),
         };
         let document = document(&url, &signal).await?;
-        let keys = profile
-            .trust_keys(&document)
-            .map_err(|error| Error::from(error.to_string()))?;
+        let keys = profile.trust_keys(&document).map_err(identity_error)?;
         Ok((
             keys,
             Snapshot {
@@ -226,6 +410,10 @@ async fn refresh(profile: &TrustProfile, source: &TrustSource) -> Result<(TrustK
             Err(Error::from("Trust fetch timed out"))
         }
     }
+}
+
+fn identity_error(error: tixology_identity::Error) -> Error {
+    Error::from(error.to_string())
 }
 
 async fn document(url: &str, signal: &AbortSignal) -> Result<String> {

@@ -472,6 +472,10 @@ def check_upgrade(config, state, database, signer):
             DROP TABLE IF EXISTS provisioned_grants;
             DROP TABLE IF EXISTS agent_context_revision;
             DROP TABLE IF EXISTS task_turn_updates;
+            DROP TRIGGER pool_binding_removed;
+            DROP INDEX projected_grant_children;
+            DROP TABLE pool_audit;
+            DROP TABLE pool_bindings;
             DROP TABLE import_tasks;
             DROP TABLE deployment_sync_keys;
             DROP TABLE deployment_sync;
@@ -527,7 +531,7 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (12,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (13,)
 
 
 def assert_task_reaped(databases):
