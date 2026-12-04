@@ -469,7 +469,16 @@ fn issue(
             Ok(Some(frame))
         }
         Err(error) => {
-            recipe.revoke(result.revoke_handle.as_deref(), &operation);
+            if let Some(handle) = result.revoke_handle.as_deref() {
+                let time = now().unwrap_or(i64::MIN);
+                let shared_live = issued.values().any(|current| {
+                    current.expires_at > time
+                        && current.revoke_handle.as_deref().map(String::as_str) == Some(handle)
+                });
+                if !shared_live {
+                    recipe.revoke(Some(handle), &operation);
+                }
+            }
             outcome(target, binding, &recipe.version, "unavailable");
             Err(error)
         }
@@ -588,6 +597,106 @@ pub(super) fn serve(target: &Target<'_>, path: &Path) -> Output<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_issuance_revokes_only_an_unshared_provider_handle() {
+        use std::{io::BufRead, net::TcpListener};
+        for (failed_handle, should_revoke) in [("shared", false), ("distinct", true)] {
+            let directory =
+                env::temp_dir().join(format!("tix-issue-test-{}", random_id().unwrap()));
+            std::fs::create_dir(&directory).unwrap();
+            let provider = directory.join("credential.json");
+            let revoked = directory.join("revoked");
+            std::fs::write(
+                &provider,
+                json!({
+                    "bundle": {"value": "fixture"}, "revoke_handle": failed_handle,
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let time = now().unwrap();
+            let server = thread::spawn(move || {
+                for (status, body) in [
+                    ("200 OK", json!({"expires_at": time + 60})),
+                    ("200 OK", json!({"state": "started"})),
+                    ("403 Forbidden", json!({})),
+                    ("200 OK", json!({"state": "unavailable"})),
+                ] {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .unwrap();
+                    let mut request = io::BufReader::new(&stream);
+                    let mut length: usize = 0;
+                    loop {
+                        let mut line = String::new();
+                        assert_ne!(request.read_line(&mut line).unwrap(), 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        if let Some(value) =
+                            line.to_ascii_lowercase().strip_prefix("content-length:")
+                        {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    request.read_exact(&mut vec![0_u8; length]).unwrap();
+                    let body = body.to_string();
+                    write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                }
+            });
+            let credentials = Credentials::Nostr(Zeroizing::new("01".repeat(32)));
+            let target = Target::new(&origin, "p", &credentials).unwrap();
+            let binding = SecretBinding {
+                deployment: target.deployment.clone(),
+                ticket: "t".into(),
+                worker: target.key.clone(),
+                lease_generation: "g".into(),
+                reference: "deploy".into(),
+                manager: target.key.clone(),
+                checkout_generation: "c".into(),
+                request_id: "failed".into(),
+                expires_at: time + 60,
+            };
+            let request = |binding: SecretBinding| {
+                let event = target.sign(&binding, "").unwrap();
+                SecretFrame::Request { binding, event }
+            };
+            let mut live = binding.clone();
+            live.request_id = "live".into();
+            let mut issued = HashMap::from([(
+                "live".into(),
+                Issued {
+                    frame: request(live),
+                    expires_at: time + 60,
+                    revoke_handle: Some(Zeroizing::new("shared".into())),
+                    operation: "live".into(),
+                },
+            )]);
+            let recipes = BTreeMap::from([(
+                "deploy".into(),
+                Recipe {
+                    version: "v1".into(),
+                    recipients: BTreeSet::from([target.key.clone()]),
+                    provider: Provider::File(provider),
+                    revoke: Some(vec![
+                        "/usr/bin/touch".into(),
+                        revoked.to_str().unwrap().into(),
+                    ]),
+                    idempotent: false,
+                    preemptive: false,
+                },
+            )]);
+            assert!(issue(&target, request(binding), &recipes, &mut issued).is_err());
+            server.join().unwrap();
+            let was_revoked = revoked.exists();
+            std::fs::remove_dir_all(directory).unwrap();
+            assert_eq!(was_revoked, should_revoke);
+        }
+    }
 
     #[test]
     fn retiring_all_issuances_revokes_their_shared_provider_handle_once() {
