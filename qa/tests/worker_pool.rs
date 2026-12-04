@@ -140,3 +140,26 @@ fn waiting_reviewer_admits_follow_up_for_four_competing_workers() {
         BTreeSet::from(["first", "second", "third", "fourth"].map(str::to_owned))
     );
 }
+
+#[test]
+fn a_fresh_cli_claim_fetches_all_readable_project_spec_pages() {
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"ticket","path":"/task/ticket/","title":"Start here"})),
+        201,
+    );
+    for i in 0..24 {
+        p.check(1,"POST","/nodes",Some(json!({"id":format!("spec{i}"),"path":format!("/spec/project/s{i}/"),"title":format!("Rule {i}")})),201);
+    }
+    let claim = Waiting::start(&p, 1, &["claim-next"]).take_result();
+    assert_eq!(claim["task"]["id"], "ticket");
+    assert_eq!(
+        claim["context"]["specifications"].as_array().unwrap().len(),
+        24
+    );
+    assert!(claim["context"]["next_cursor"].is_null());
+}

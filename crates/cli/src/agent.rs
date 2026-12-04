@@ -138,6 +138,47 @@ impl Client<'_> {
         }
     }
 
+    fn finish_context(&self, claim: &mut Value) -> Output<()> {
+        if claim["context"]["next_cursor"].is_null() {
+            return Ok(());
+        }
+        let id = field(&claim["task"], "id")?.to_owned();
+        validate_id(&id).map_err(failure)?;
+        let context = &mut claim["context"];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(cursor) = context["next_cursor"].as_str() {
+            if !cursor
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+                || !seen.insert(cursor.to_owned())
+            {
+                return Err(failure("invalid or repeated context cursor"));
+            }
+            let mut page = self.query(Request::new(
+                Method::GET,
+                format!("/tasks/{id}/context?cursor={cursor}"),
+                None,
+            ))?;
+            for group in [
+                "project_ontologies",
+                "specifications",
+                "rules",
+                "decisions",
+                "notes",
+                "effective_grants",
+            ] {
+                if let Some(items) = page[group].as_array_mut() {
+                    let prior = context[group]
+                        .as_array_mut()
+                        .ok_or_else(|| failure("invalid context page"))?;
+                    prior.append(items);
+                }
+            }
+            context["next_cursor"] = page["next_cursor"].take();
+        }
+        Ok(())
+    }
+
     fn update_lease(
         &self,
         id: &str,
@@ -329,6 +370,7 @@ pub(crate) fn dispatch(
                 )?;
                 claim.as_object_mut().unwrap().remove("token");
             }
+            c.finish_context(&mut claim)?;
             print_json(&claim)?;
         }
         Command::TurnUpdate { .. } => {
