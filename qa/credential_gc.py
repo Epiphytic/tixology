@@ -105,6 +105,25 @@ def verify(tix, server, root):
         call("credentials", "gc")
         call("pubkey", profile=unlaunched, ok=False)
         assert call("pubkey", profile=lookalike) == unmanaged and call("pubkey") == operator
+        # Provision a direct child from stdin and hand off just its pinned public pointer.
+        call("request","POST","/nodes","--json","-",data={"id":"parent","path":"/task/parent/","title":"Lead"})
+        pointer = root / "child-identity.json"
+        child_ticket = {"id":"assigned","path":"/task/parent/assigned/","title":"Assigned worker task"}
+        provision_args = ("subagent","new","--parent","parent","--tix","-","--newkey","--nogrants",
+                          "--operation","assigned-child","--identity-out",pointer)
+        child = json.loads(call(*provision_args, data=child_ticket))
+        assert json.loads(call(*provision_args, data=child_ticket)) == child
+        assert json.loads(pointer.read_text()) == child["identity"]
+        pinned_env = {k:v for k,v in fresh_env.items() if k != "TIXOLOGY_PROFILE"}
+        pinned_env["TIXOLOGY_IDENTITY_FILE"] = str(pointer)
+        selected = json.loads(subprocess.check_output([tix,"claim-next"],cwd=root,env=pinned_env,text=True))
+        assert selected["task"]["id"] == "assigned" and selected["context"]["can_grant"] is False
+        assert all(not grant["delegable"] for grant in child["result"]["grants"])
+        resumed = json.loads(subprocess.check_output([tix,"next-task"],cwd=root,env=pinned_env,text=True))
+        assert resumed["resumed"] and resumed["claim_id"] == selected["claim_id"] and "previously" in resumed["notice"]
+        revoked = json.loads(call("subagent","revoke",child["identity"]["public_key"]))
+        assert revoked["revoked"] > 0
+        assert json.loads(subprocess.check_output([tix,"claim-next"],cwd=root,env=pinned_env,text=True)) is None
         print("Verified live-worker and operator retention, completion and retry, heartbeat renewal, expired-token cleanup, and orphaned or never-launched key collection.")
 
 
