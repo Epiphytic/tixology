@@ -204,6 +204,14 @@ def gh(*args, data=None):
                           text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
 
 
+def verify_dev_scope(metadata, requested):
+    actual = [{'effect': p['effect'], 'resources': p['resources'],
+               'permission_groups': [{'id': group['id']} for group in p['permission_groups']]}
+              for p in metadata['policies']]
+    if actual != requested:
+        raise ValueError('Cloudflare returned a different dev token scope')
+
+
 def configure_dev(config, account, api, path, groups, repo):
     if not re.fullmatch(r'[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+', repo or ''):
         raise ValueError('Pass --repo OWNER/REPOSITORY for the intended release repository')
@@ -235,6 +243,7 @@ def configure_dev(config, account, api, path, groups, repo):
         gh('variable', 'set', key, '--env', 'dev', '--repo', repo, '--body', value)
 
     def deliver(token):
+        verify_dev_scope(api('GET', path + '/' + token['id']), grants)
         verify_identity(account, token)
         gh('secret', 'set', SECRET, '--env', 'dev', '--repo', repo, data=token['value'])
 

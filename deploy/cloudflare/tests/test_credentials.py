@@ -118,6 +118,15 @@ class CredentialTests(unittest.TestCase):
                 c.verify_identity(self.account, {'value':'child', 'id':self.zone})
         self.assertEqual(api.call_args.args, ('GET', f'/accounts/{self.account}/tokens/verify'))
 
+    def test_dev_delivery_rejects_broadened_live_policy(self):
+        grants = c.policies('github-dev', self.account, self.groups, worker_tag=self.worker)
+        broad = dict(grants[0], resources={'com.cloudflare.api.account.'+self.account:'*'})
+        with self.assertRaisesRegex(ValueError, 'scope'):
+            c.verify_dev_scope({'policies':[broad]}, grants)
+        retrieved = dict(grants[0], id=self.zone, permission_groups=[
+            {'id':'4'*32, 'name':'Individual Workers Editor'}])
+        c.verify_dev_scope({'policies':[retrieved]}, grants)
+
     def test_tag_environment_policy_is_insufficient(self):
         with self.assertRaises(ValueError):
             c.require_main_only({'deployment_branch_policy': {'custom_branch_policies':True,
