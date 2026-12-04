@@ -111,6 +111,7 @@ with open(os.environ["CALL_LOG"], "a") as log:
                     "TF_VAR_worker_name": f"tixology-{env}",
                     "TF_VAR_cold_root": self.operator,
                     "TF_VAR_jwt_config": "",
+                    "TF_VAR_federated_auth_config": "",
                     "TF_VAR_bundle_directory": str(artifact),
                 },
             )
@@ -160,6 +161,15 @@ with open(os.environ["CALL_LOG"], "a") as log:
         result = self.run_deploy("prod", "plan")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.calls()[-1]["site"]["TF_VAR_jwt_config"]), {"deployment": "prod"})
+
+    def test_uses_federated_configuration_only_from_selected_site(self):
+        with self.env_file.open("a") as file:
+            for name in ("DEV", "PROD"):
+                config = {"deployment": name.lower()}
+                file.write(f"{name}_FEDERATED_AUTH_CONFIG='{json.dumps(config)}'\n")
+        result = self.run_deploy("prod", "plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.calls()[-1]["site"]["TF_VAR_federated_auth_config"]), {"deployment": "prod"})
 
     def test_rejects_shared_worker_name_before_running_tools(self):
         self.env_file.write_text(
