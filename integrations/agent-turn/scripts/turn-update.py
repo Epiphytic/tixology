@@ -102,6 +102,12 @@ def enqueue(database, binding, host, turn_id):
         payload = {**binding, "turn_id": turn_id, "comment": comment}
         if state:
             payload["state"] = state
+            revision = os.environ.get("TIXOLOGY_TURN_REVISION")
+            if revision is not None:
+                revision = int(revision)
+                if revision < 1:
+                    raise ValueError("TIXOLOGY_TURN_REVISION must be positive")
+                payload["revision"] = revision
         database.execute(
             "INSERT INTO updates (turn_id, payload, state) VALUES (?, ?, ?)",
             (turn_id, json.dumps(payload), state),

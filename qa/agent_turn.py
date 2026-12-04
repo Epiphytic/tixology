@@ -115,6 +115,11 @@ class AgentTurn(unittest.TestCase):
             "comment": "Codex turn finished.",
         }]])
 
+    def test_completion_records_expected_revision(self):
+        result = self.invoke(TIXOLOGY_TURN_STATE="completed", TIXOLOGY_TURN_REVISION="12")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.deliveries()[0][1]["revision"], 12)
+
     def test_claude_distinguishes_two_prompts_in_one_session(self):
         for prompt in ("first", "second"):
             response = self.invoke({"hook_event_name": "Stop", "session_id": "claude-session", "prompt_id": prompt})

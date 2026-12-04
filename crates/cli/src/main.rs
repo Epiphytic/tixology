@@ -244,6 +244,9 @@ enum Command {
     /// Complete a task using its lease
     Complete {
         id: String,
+        /// Effective work revision the worker completed
+        #[arg(long)]
+        revision: Option<u64>,
         /// Read the token from a file or standard input (-), overriding TIXOLOGY_LEASE_TOKEN
         #[arg(long, value_name = "FILE")]
         token_file: Option<std::path::PathBuf>,
@@ -548,11 +551,7 @@ impl Command {
                     Some(lease_seconds),
                 )?
             }
-            Self::Complete { id, token_file } => {
-                validate_id(&id)?;
-                let token = read_token(token_file.as_deref())?;
-                Request::lease(format!("/tasks/{id}/complete"), Some(token.trim()), None)?
-            }
+            Self::Complete { .. } => unreachable!("completion handled by lease lifecycle"),
             Self::Reassign { id, assignee } => {
                 validate_id(&id)?;
                 check_principal(&assignee)?;
@@ -1046,6 +1045,7 @@ mod agent_command_tests {
             vec!["next-task", "--wait", "--turn-binding", "/tmp/binding"],
             vec!["claim", "ticket", "--force"],
             vec!["ack", "ticket", "--revision", "2"],
+            vec!["complete", "ticket", "--revision", "2"],
             vec!["revise", "ticket", "--revision", "1", "--json", "-"],
             vec!["revision", "ticket", "1"],
             vec!["comment", "ticket", "For information"],
