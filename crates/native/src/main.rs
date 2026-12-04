@@ -2,9 +2,11 @@ mod federation;
 mod relay;
 mod store;
 mod watch;
+mod x509;
 
 use std::{
     error::Error,
+    future::IntoFuture,
     path::PathBuf,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -94,6 +96,11 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
+    let x509 = match std::env::var("TIXOLOGY_X509_CONFIG") {
+        Ok(config) => Some(x509::Listener::new(&config).await?),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
     let app = Router::new().fallback(handle).with_state(Server {
         store: Store::with_authority(directory, cold_root.clone())?,
         cold_mode: cold_root.is_some(),
@@ -105,7 +112,15 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     });
 
     println!("{address}");
-    axum::serve(listener, app).await?;
+    if let Some(x509) = x509 {
+        println!("TLS {}", x509.address()?);
+        tokio::try_join!(
+            axum::serve(listener, app.clone()).into_future(),
+            x509.serve(app)
+        )?;
+    } else {
+        axum::serve(listener, app).await?;
+    }
     Ok(())
 }
 
@@ -126,9 +141,15 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         StatusCode::UNAUTHORIZED,
         Json(serde_json::json!({"error": "unauthorized"})),
     );
-    if ["authorization", "dpop", "tixology-auth-profile"]
-        .iter()
-        .any(|name| parts.headers.get_all(*name).iter().nth(1).is_some())
+    if [
+        "authorization",
+        "dpop",
+        "tixology-auth-profile",
+        "tixology-issued-at",
+        "tixology-mutation-id",
+    ]
+    .iter()
+    .any(|name| parts.headers.get_all(*name).iter().nth(1).is_some())
     {
         return unauthorized.into_response();
     }
@@ -198,7 +219,13 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         Ok(profile) => profile,
         Err(_) => return unauthorized.into_response(),
     };
-    if deployment && selected_profile.is_some() {
+    let peer = parts.extensions.get::<x509::Peer>();
+    if (deployment && (selected_profile.is_some() || peer.is_some()))
+        || (peer.is_some()
+            && (parts.headers.contains_key("authorization")
+                || proof.is_some()
+                || selected_profile.is_some()))
+    {
         return unauthorized.into_response();
     }
     let method = parts.method.as_str();
@@ -212,47 +239,52 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
                 None,
             )
         } else {
-            let Some(header) = header else {
-                return unauthorized.into_response();
-            };
             let read_only = is_read_only(method, &relative_route);
-            let verified = if let Some(name) = selected_profile {
-                let Some(federation) = &server.federation else {
-                    return unauthorized.into_response();
-                };
-                let Some(profile) = federation.config.profile(name) else {
-                    return unauthorized.into_response();
-                };
-                let Ok(keys) = federation.keys(name, profile, header).await else {
-                    return unauthorized.into_response();
-                };
-                profile.verify_http(
-                    keys.as_ref(),
-                    header,
-                    proof,
-                    project,
-                    &url,
-                    method,
-                    &body,
-                    unix_seconds(),
-                    read_only,
-                )
+            let verified = if let Some(peer) = peer {
+                peer.authenticate(project, &parts.headers, now, read_only)
+                    .ok_or(tixology_identity::Error::Header)
             } else {
-                tixology_identity::verify_http(
-                    header,
-                    proof,
-                    if deployment {
-                        None
-                    } else {
-                        server.jwt.as_deref()
-                    },
-                    project,
-                    &url,
-                    method,
-                    &body,
-                    now,
-                    read_only,
-                )
+                let Some(header) = header else {
+                    return unauthorized.into_response();
+                };
+                if let Some(name) = selected_profile {
+                    let Some(federation) = &server.federation else {
+                        return unauthorized.into_response();
+                    };
+                    let Some(profile) = federation.config.profile(name) else {
+                        return unauthorized.into_response();
+                    };
+                    let Ok(keys) = federation.keys(name, profile, header).await else {
+                        return unauthorized.into_response();
+                    };
+                    profile.verify_http(
+                        keys.as_ref(),
+                        header,
+                        proof,
+                        project,
+                        &url,
+                        method,
+                        &body,
+                        unix_seconds(),
+                        read_only,
+                    )
+                } else {
+                    tixology_identity::verify_http(
+                        header,
+                        proof,
+                        if deployment {
+                            None
+                        } else {
+                            server.jwt.as_deref()
+                        },
+                        project,
+                        &url,
+                        method,
+                        &body,
+                        now,
+                        read_only,
+                    )
+                }
             };
             let Ok(verified) = verified else {
                 return unauthorized.into_response();
