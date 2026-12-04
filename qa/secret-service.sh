@@ -3,11 +3,12 @@
 set -euo pipefail
 cli=$(realpath "${1:?supply the path to the release tixology binary}")
 server=$(realpath "${2:?supply the path to the tixology-native binary}")
-home=$(mktemp -d)
-trap 'rm -rf -- "$home"' EXIT
-mkdir -m 700 "$home/run"
-env -i PATH="$PATH" HOME="$home" XDG_RUNTIME_DIR="$home/run" \
-  dbus-run-session -- bash -seu -- "$cli" "$server" <<'SESSION'
+fixture=$(realpath "$(dirname "$0")/credential_gc.py")
+private_dir=$(mktemp -d)
+trap 'rm -rf -- "$private_dir"' EXIT
+mkdir -m 700 "$private_dir/run"
+env -i PATH="$PATH" HOME="$private_dir" XDG_RUNTIME_DIR="$private_dir/run" \
+  dbus-run-session -- bash -seu -- "$cli" "$server" "$fixture" <<'SESSION'
 set -o pipefail
 cli=$1
 server=$2
@@ -39,6 +40,10 @@ export TIXOLOGY_ORIGIN TIXOLOGY_PROJECT=keystore-check
 printf '{"id":"one","path":"/task/one/","title":"Keyring smoke test"}' |
   "$cli" --profile demo request POST /nodes --json - >/dev/null
 "$cli" --profile demo read one | grep -q 'Keyring smoke test'
+
+export TIXOLOGY_PROJECT=credential-gc
+"$cli" --profile demo bootstrap >/dev/null
+TIX_QA_PRIVATE_SESSION=1 python3 "$3" "$cli" "$server"
 
 python3 - "$cli" <<'PY'
 import os

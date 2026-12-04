@@ -1,10 +1,11 @@
-"""Check credential retirement with real CLI processes in a disposable macOS keychain."""
+"""Check credential retirement with real CLI processes in a disposable macOS keychain or Linux Secret Service."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -12,7 +13,14 @@ from live_agent_turn import fixture
 
 
 def verify(tix, server, root):
-    with fixture(root, tix, server) as base, ExitStack() as cleanup:
+    if sys.platform.startswith("linux"):
+        # qa/secret-service.sh supplies a fresh D-Bus session and an already bootstrapped project.
+        if os.environ.get("TIX_QA_PRIVATE_SESSION") != "1":
+            raise RuntimeError("use qa/secret-service.sh on Linux")
+        provider = nullcontext(dict(os.environ, TIXOLOGY_PROFILE="demo"))
+    else:
+        provider = fixture(root, tix, server)
+    with provider as base, ExitStack() as cleanup:
         env = {**base, "XDG_STATE_HOME": str(root / "state")}
 
         def call(*args, profile=None, data=None, ok=True):
@@ -45,8 +53,12 @@ def verify(tix, server, root):
         call("claim-next", "--lease-seconds", "60", "--turn-binding", binding, profile=worker)
         entry = next(iter(inventory()["leases"]))
         def token_exists():
-            lookup = ["/usr/bin/security", "find-generic-password", "-s", "org.tixology.cli.nostr.v1",
-                  "-a", entry, env["TIXOLOGY_KEYCHAIN"]]
+            if sys.platform.startswith("linux"):
+                lookup = ["secret-tool", "lookup", "application", "org.tixology.cli",
+                          "purpose", "nostr-signing", "version", "1", "profile", entry]
+            else:
+                lookup = ["/usr/bin/security", "find-generic-password", "-s", "org.tixology.cli.nostr.v1",
+                          "-a", entry, env["TIXOLOGY_KEYCHAIN"]]
             return subprocess.run(lookup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
         assert token_exists()
