@@ -185,7 +185,8 @@ impl ClientCertVerifier for SpiffeVerifier {
 
 fn leaf_identity<'a>(certificate: &'a CertificateDer<'_>) -> Option<(&'a str, i64)> {
     let (trailing, certificate) = parse_x509_certificate(certificate.as_ref()).ok()?;
-    if !trailing.is_empty() || certificate.is_ca() {
+    let constraints = certificate.basic_constraints().ok()??;
+    if !trailing.is_empty() || constraints.value.ca {
         return None;
     }
     let usage = certificate.key_usage().ok()??;
@@ -295,5 +296,27 @@ impl Peer {
                 id: self.id.to_string(),
             }),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcgen::{CertificateParams, IsCa, KeyPair, KeyUsagePurpose, SanType};
+
+    #[test]
+    fn spiffe_leaf_requires_explicit_non_ca_basic_constraints() {
+        let key = KeyPair::generate().unwrap();
+        let id = "spiffe://example.org/workload";
+        let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.subject_alt_names = vec![SanType::URI(id.try_into().unwrap())];
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+
+        let missing = params.self_signed(&key).unwrap();
+        assert!(leaf_identity(missing.der()).is_none());
+
+        params.is_ca = IsCa::ExplicitNoCa;
+        let explicit = params.self_signed(&key).unwrap();
+        assert_eq!(leaf_identity(explicit.der()).map(|(id, _)| id), Some(id));
     }
 }
