@@ -135,6 +135,7 @@ export TF_VAR_zone_id="$(setting "${prefix}_ZONE_ID")"
 export TF_VAR_worker_name="$worker_name"
 export TF_VAR_cold_root="$cold_root"
 export TF_VAR_jwt_config="$(setting "${prefix}_JWT_CONFIG")"
+export TF_VAR_federated_auth_config="$(setting "${prefix}_FEDERATED_AUTH_CONFIG")"
 cd "$directory"
 terraform init -input=false -reconfigure "-backend-config=path=$state/terraform.tfstate"
 if [[ "$operation" == deploy || "$operation" == setup ]]; then

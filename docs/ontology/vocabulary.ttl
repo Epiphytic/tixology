@@ -18,11 +18,12 @@ tx:affects a rdf:Property ; rdfs:label "changes or governs specification subject
 tx:evidence a rdf:Property ; rdfs:label "supported by primary source" .
 tx:recordedIn a rdf:Property ; rdfs:label "documented in change" .
 tx:follows a rdf:Property ; rdfs:label "follows earlier change" .
-tx:supersedes a rdf:Property ; rdfs:label "replaces earlier decision" .
+tx:supersedes a rdf:Property ; rdfs:label "replaces earlier change or decision" .
 tx:number a rdf:Property ; rdfs:domain tx:PullRequest ; rdfs:range xsd:integer ; rdfs:label "PR number" .
 tx:url a rdf:Property ; rdfs:label "canonical source URL" .
 tx:mergeCommit a rdf:Property ; rdfs:domain tx:PullRequest ; rdfs:label "merge commit on base branch" .
 tx:mergedAt a rdf:Property ; rdfs:domain tx:PullRequest ; rdfs:range xsd:dateTime ; rdfs:label "time GitHub recorded the merge" .
+tx:closedAt a rdf:Property ; rdfs:domain tx:PullRequest ; rdfs:range xsd:dateTime ; rdfs:label "time GitHub recorded closure without merge" .
 tx:includes a rdf:Property ; rdfs:label "includes entry" .
 tx:committedAt a rdf:Property ; rdfs:domain tx:Commit ; rdfs:range xsd:dateTime ; rdfs:label "Git committer timestamp" .
 tx:state a rdf:Property ; rdfs:domain tx:PullRequest ; rdfs:label "pull request state at last reconciliation" .

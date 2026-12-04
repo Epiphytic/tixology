@@ -10,16 +10,27 @@ tixology-domain = { path = "../domain" }
 tixology-ontology = { path = "../ontology" }
 tixology-identity = { path = "../identity" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+hex = "0.4"
 http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tower = { version = "0.5", features = ["util"] }
+x509-parser = "0.18"
 
 [dev-dependencies]
+rcgen = "0.14"
 base64 = "0.22"
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
 tempfile = "3"
+time = "0.3"
 
 [profile.release]
 strip = "symbols"

@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use k256::schnorr::SigningKey;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tixology_identity::{Error, public_key, sign, verify};
+use tixology_identity::{CredentialMechanism, Error, public_key, sign, verify};
 
 // Published header from nostr-protocol/nips@ae0fd969, 98.md.
 const OFFICIAL: &str = include_str!("nip98-vector.txt");
@@ -57,6 +57,9 @@ fn resign(event: &mut Value) -> String {
 #[test]
 fn verifies_independently_signed_nip98_event() {
     let result = verify(CONFORMANT.trim_end(), OFFICIAL_URL, "GET", b"", NOW).unwrap();
+    assert_eq!(result.mechanism, CredentialMechanism::Nostr);
+    assert_eq!(result.credential_expires_at, None);
+    assert_eq!(result.evidence, None);
     assert_eq!(
         result.principal,
         "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"

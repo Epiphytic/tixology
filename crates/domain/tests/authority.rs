@@ -99,6 +99,33 @@ impl Host {
         body: Value,
         status: u16,
     ) -> Value {
+        self.invoke_with_evidence(principal, method, route, body, status, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn invoke_with_evidence(
+        &mut self,
+        principal: &str,
+        method: &str,
+        route: &str,
+        body: Value,
+        status: u16,
+        evidence: Option<&tixology_domain::PoolEvidence>,
+    ) -> Value {
+        self.invoke_with_credential(principal, method, route, body, status, evidence, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn invoke_with_credential(
+        &mut self,
+        principal: &str,
+        method: &str,
+        route: &str,
+        body: Value,
+        status: u16,
+        evidence: Option<&tixology_domain::PoolEvidence>,
+        mechanism: Option<&'static str>,
+    ) -> Value {
         let req = Request {
             method: method.into(),
             route: route.into(),
@@ -115,7 +142,28 @@ impl Host {
         };
         self.event += 1;
         let tx = self.conn.transaction().unwrap();
-        let reply = match dispatch(&Sql(&tx, None), &req) {
+        let db = Sql(&tx, None);
+        let result = if let Some(mechanism) = mechanism {
+            tixology_domain::dispatch_authenticated_project(
+                &db,
+                &req,
+                "alpha",
+                req.now * 1_000_000,
+                None,
+                evidence,
+                mechanism,
+            )
+        } else {
+            tixology_domain::dispatch_federated_project(
+                &db,
+                &req,
+                "alpha",
+                req.now * 1_000_000,
+                None,
+                evidence,
+            )
+        };
+        let reply = match result {
             Ok(reply) => {
                 tx.commit().unwrap();
                 reply
@@ -2356,3 +2404,686 @@ mod proposals;
 
 #[path = "authority/claimed_revisions.rs"]
 mod claimed_revisions;
+
+#[test]
+fn pool_grants_require_explicit_non_delegable_read() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let baseline = |actions: &[&str]| {
+        let mut body = grant("baseline", "root-spec", "pool:workers", "/spec/", actions);
+        body["delegable"] = json!(false);
+        body
+    };
+    host.invoke(ROOT, "POST", "/grants", baseline(&["read", "write"]), 400);
+    host.invoke(ROOT, "POST", "/grants", baseline(&["read"]), 201);
+}
+
+#[test]
+fn managing_pool_bindings_requires_project_administration() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let body = json!({
+        "id":"workers",
+        "pool":"workers",
+        "membership":{"kind":"oidc","issuer":"https://issuer.example", "audience":"api",
+                      "claim":"groups","value":"alpha-workers"}
+    });
+    host.invoke(CHILD, "POST", "/pool-bindings", body.clone(), 403);
+    host.invoke(ROOT, "POST", "/pool-bindings", body, 201);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/pool-bindings/workers/remove",
+        Value::Null,
+        200,
+    );
+}
+
+#[test]
+fn project_administrator_can_disable_an_individual_principal() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("reader", "root-task", CHILD, "/task/", &["read"]),
+        201,
+    );
+    host.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 200);
+    host.invoke(
+        ROOT,
+        "POST",
+        &format!("/principals/{CHILD}/disable"),
+        Value::Null,
+        200,
+    );
+    host.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 403);
+}
+
+fn oidc_workers(issuer: &str, audience: &str, value: &str) -> tixology_domain::PoolEvidence {
+    tixology_domain::PoolEvidence::Oidc {
+        issuer: issuer.into(),
+        audience: audience.into(),
+        groups: [("groups".into(), vec![value.into()])].into(),
+    }
+}
+
+fn add_oidc_workers(host: &mut Host) {
+    host.invoke(
+        ROOT,
+        "POST",
+        "/pool-bindings",
+        json!({
+            "id": "oidc-workers",
+            "pool": "workers",
+            "membership": {"kind":"oidc", "issuer":"https://issuer.example",
+                           "audience":"api", "claim":"groups", "value":"alpha-workers"}
+        }),
+        201,
+    );
+}
+
+fn grant_pool_read(host: &mut Host, id: &str, tree: &str) {
+    let mut body = grant(
+        id,
+        &format!("root-{tree}"),
+        "pool:workers",
+        &format!("/{tree}/"),
+        &["read"],
+    );
+    body["delegable"] = json!(false);
+    host.invoke(ROOT, "POST", "/grants", body, 201);
+}
+
+#[test]
+fn pool_baseline_and_individual_lease_authority_are_independent() {
+    let mut host = Host::new();
+    host.bootstrap();
+    add_oidc_workers(&mut host);
+    let w17 = format!("jwt:{CHILD}");
+    let w18 = format!("jwt:{GRANDCHILD}");
+    let evidence = oidc_workers("https://issuer.example", "api", "alpha-workers");
+
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"spec","path":"/spec/spec/","title":"Specification"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"sibling","path":"/task/sibling/","title":"Sibling"}),
+        201,
+    );
+    grant_pool_read(&mut host, "pool-spec", "spec");
+    grant_pool_read(&mut host, "pool-task", "task");
+
+    for principal in [&w17, &w18] {
+        host.invoke_with_evidence(
+            principal,
+            "GET",
+            "/nodes/spec",
+            Value::Null,
+            200,
+            Some(&evidence),
+        );
+    }
+    host.invoke_with_evidence(
+        &w17,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":30}),
+        403,
+        Some(&evidence),
+    );
+    host.invoke_with_evidence(
+        &w17,
+        "POST",
+        "/grants",
+        grant("no-delegate", "pool-spec", CHILD, "/spec/spec/", &["read"]),
+        403,
+        Some(&evidence),
+    );
+
+    for (id, worker, path) in [
+        ("w17", &w17, "/task/legacy/"),
+        ("w18", &w18, "/task/sibling/"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/grants",
+            grant(id, "root-task", worker, path, &["read", "claim", "write"]),
+            201,
+        );
+    }
+    host.invoke(
+        &w17,
+        "POST",
+        "/grants",
+        grant("dependent", "w17", GRANDCHILD, "/task/legacy/", &["read"]),
+        201,
+    );
+    let first = host.invoke_with_evidence(
+        &w17,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":30}),
+        200,
+        Some(&evidence),
+    );
+    let second = host.invoke_with_evidence(
+        &w18,
+        "POST",
+        "/tasks/sibling/claim",
+        json!({"lease_seconds":30}),
+        200,
+        Some(&evidence),
+    );
+    host.invoke_with_evidence(
+        &w18,
+        "POST",
+        "/tasks/legacy/heartbeat",
+        json!({"lease_seconds":30, "token":first["token"]}),
+        403,
+        Some(&evidence),
+    );
+
+    let rotated_evidence = oidc_workers("https://issuer.example", "api", "alpha-workers");
+    host.invoke_with_evidence(
+        &w17,
+        "POST",
+        "/tasks/legacy/heartbeat",
+        json!({"lease_seconds":30, "token":first["token"]}),
+        200,
+        Some(&rotated_evidence),
+    );
+    host.now += 1;
+    host.invoke_with_evidence(
+        &w17,
+        "GET",
+        "/nodes/spec",
+        Value::Null,
+        200,
+        Some(&evidence),
+    );
+    let audit = Sql(&host.conn, None).query(
+        "SELECT actor, grant_id, binding_id, mechanism, at FROM pool_audit WHERE action = 'read' AND actor = ?1 AND grant_id = 'pool-spec'",
+        &[json!(w17)],
+    ).unwrap();
+    assert_eq!(
+        audit,
+        vec![
+            json!({"actor": w17, "grant_id":"pool-spec", "binding_id":"oidc-workers", "mechanism":"oidc", "at":11})
+        ]
+    );
+
+    host.invoke(ROOT, "POST", "/grants/pool-spec/revoke", Value::Null, 200);
+    for principal in [&w17, &w18] {
+        host.invoke_with_evidence(
+            principal,
+            "GET",
+            "/nodes/spec",
+            Value::Null,
+            404,
+            Some(&evidence),
+        );
+    }
+    host.invoke_with_evidence(
+        &w17,
+        "GET",
+        "/nodes/legacy",
+        Value::Null,
+        200,
+        Some(&evidence),
+    );
+    host.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 200);
+    host.invoke(
+        ROOT,
+        "POST",
+        &format!("/principals/{w17}/disable"),
+        Value::Null,
+        200,
+    );
+    host.invoke_with_evidence(
+        &w17,
+        "GET",
+        "/nodes/sibling",
+        Value::Null,
+        403,
+        Some(&rotated_evidence),
+    );
+    host.invoke_with_evidence(
+        &w17,
+        "POST",
+        "/tasks/legacy/heartbeat",
+        json!({"lease_seconds":30, "token":first["token"]}),
+        403,
+        Some(&rotated_evidence),
+    );
+    host.invoke(GRANDCHILD, "GET", "/nodes/legacy", Value::Null, 404);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":30}),
+        200,
+    );
+    host.invoke_with_evidence(
+        &w18,
+        "POST",
+        "/tasks/sibling/heartbeat",
+        json!({"lease_seconds":30, "token":second["token"]}),
+        200,
+        Some(&evidence),
+    );
+}
+
+#[test]
+fn pool_watches_revalidate_after_binding_removal() {
+    use tixology_domain::{
+        WatchFilter, authorize_federated_watch, authorize_federated_watch_event, drain_watch_events,
+    };
+    let mut host = Host::new();
+    host.bootstrap();
+    add_oidc_workers(&mut host);
+    grant_pool_read(&mut host, "pool-task", "task");
+    let principal = format!("jwt:{CHILD}");
+    let evidence = oidc_workers("https://issuer.example", "api", "alpha-workers");
+    let filter = WatchFilter::parse("/watch?task=legacy&status=claimed").unwrap();
+    let db = Sql(&host.conn, None);
+    authorize_federated_watch(&db, &principal, &filter, host.now, Some(&evidence)).unwrap();
+    drain_watch_events(&db).unwrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/pool-bindings/oidc-workers/remove",
+        Value::Null,
+        200,
+    );
+    let db = Sql(&host.conn, None);
+    let events = drain_watch_events(&db).unwrap();
+    let event = events
+        .iter()
+        .find(|event| filter.matches(event))
+        .expect("authority should wake the live subscription");
+    assert_eq!(
+        authorize_federated_watch_event(&db, &principal, &filter, event, host.now, Some(&evidence))
+            .unwrap_err()
+            .status,
+        403
+    );
+}
+
+#[test]
+fn pool_membership_is_exact_bounded_and_project_local() {
+    let mut alpha = Host::new();
+    alpha.bootstrap();
+    add_oidc_workers(&mut alpha);
+    grant_pool_read(&mut alpha, "pool-task", "task");
+    let principal = format!("jwt:{CHILD}");
+    let matched = oidc_workers("https://issuer.example", "api", "alpha-workers");
+    let profile = Cell::new((0, 0));
+    let watch = tixology_domain::WatchFilter::parse("/watch?task=legacy").unwrap();
+    let authorize = || {
+        tixology_domain::authorize_federated_watch(
+            &Sql(&alpha.conn, Some(&profile)),
+            &principal,
+            &watch,
+            alpha.now,
+            Some(&matched),
+        )
+        .unwrap();
+        profile.replace((0, 0))
+    };
+    let baseline = authorize();
+    alpha.conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 10000)
+         INSERT INTO pool_bindings(id,recipient,kind,issuer,audience,claim,value)
+         SELECT 'noise-'||i,'pool:noise','oidc','https://issuer.example','api','groups','noise-'||i FROM n",
+    ).unwrap();
+    let loaded = authorize();
+    eprintln!(
+        "pool watch lookup for 1 exact group with 0/10000 unrelated bindings: {baseline:?}/{loaded:?} (SQL statements, SQLite VM steps)"
+    );
+    assert_eq!(loaded.0, baseline.0);
+    assert!(loaded.1 <= baseline.1 + 20);
+    grant_pool_read(&mut alpha, "pool-spec", "spec");
+    alpha.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"spec","path":"/spec/spec/","title":"Specification"}),
+        201,
+    );
+    let search = alpha.invoke_with_evidence(
+        &principal,
+        "POST",
+        "/search",
+        json!({"query":"Specification"}),
+        200,
+        Some(&matched),
+    );
+    assert_eq!(search[0]["id"], "spec");
+    for evidence in [
+        oidc_workers("https://other.example", "api", "alpha-workers"),
+        oidc_workers("https://issuer.example", "other", "alpha-workers"),
+        oidc_workers("https://issuer.example", "api", "alpha-workers-sibling"),
+        tixology_domain::PoolEvidence::Oidc {
+            issuer: "https://issuer.example".into(),
+            audience: "api".into(),
+            groups: [("groups".into(), vec!["alpha-workers".into(); 257])].into(),
+        },
+    ] {
+        alpha.invoke_with_evidence(
+            &principal,
+            "GET",
+            "/nodes/legacy",
+            Value::Null,
+            404,
+            Some(&evidence),
+        );
+    }
+    alpha.invoke(&principal, "GET", "/nodes/legacy", Value::Null, 404);
+    alpha.conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 64)
+         INSERT INTO pool_bindings(id,recipient,kind,issuer,audience,claim,value)
+         SELECT 'match-'||i,'pool:workers','oidc','https://issuer.example','api','groups','alpha-workers' FROM n",
+    ).unwrap();
+    alpha.invoke_with_evidence(
+        &principal,
+        "GET",
+        "/nodes/legacy",
+        Value::Null,
+        404,
+        Some(&matched),
+    );
+    alpha.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "direct",
+            "root-task",
+            &principal,
+            "/task/legacy/",
+            &["read"],
+        ),
+        201,
+    );
+    alpha.invoke_with_evidence(
+        &principal,
+        "GET",
+        "/nodes/legacy",
+        Value::Null,
+        200,
+        Some(&matched),
+    );
+    let mut beta = Host::new();
+    beta.bootstrap();
+    grant_pool_read(&mut beta, "pool-task", "task");
+    beta.invoke_with_evidence(
+        &principal,
+        "GET",
+        "/nodes/legacy",
+        Value::Null,
+        404,
+        Some(&matched),
+    );
+}
+
+#[test]
+fn exact_spiffe_binding_supplies_read_for_a_directly_claimable_task() {
+    use tixology_domain::PoolEvidence;
+    let mut host = Host::new();
+    host.bootstrap();
+    let principal = format!("spiffe:{CHILD}");
+    let evidence = PoolEvidence::Spiffe {
+        id: "spiffe://example.org/agent/w17".into(),
+    };
+    host.invoke(
+        ROOT,
+        "POST",
+        "/pool-bindings",
+        json!({
+            "id": "spiffe-w17",
+            "pool": "workers",
+            "membership": {"kind": "spiffe", "id": "spiffe://example.org/agent/w17"}
+        }),
+        201,
+    );
+    grant_pool_read(&mut host, "pool-task", "task");
+    host.invoke_with_evidence(
+        &principal,
+        "GET",
+        "/nodes/legacy",
+        Value::Null,
+        200,
+        Some(&evidence),
+    );
+    host.invoke_with_evidence(
+        &principal,
+        "GET",
+        "/nodes/legacy",
+        Value::Null,
+        404,
+        Some(&PoolEvidence::Spiffe {
+            id: "spiffe://example.org/agent/w170".into(),
+        }),
+    );
+    host.invoke_with_evidence(
+        &principal,
+        "GET",
+        "/nodes/legacy",
+        Value::Null,
+        404,
+        Some(&PoolEvidence::Spiffe {
+            id: "spiffe://other.example/agent/w17".into(),
+        }),
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "claim-only",
+            "root-task",
+            &principal,
+            "/task/legacy/",
+            &["claim"],
+        ),
+        201,
+    );
+    let lease = host.invoke_with_evidence(
+        &principal,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":30}),
+        200,
+        Some(&evidence),
+    );
+    assert_eq!(lease["task"]["id"], "legacy");
+    host.invoke_with_evidence(
+        &principal,
+        "POST",
+        "/tasks/legacy/heartbeat",
+        json!({"lease_seconds":30,"token":lease["token"]}),
+        200,
+        Some(&evidence),
+    );
+}
+
+#[test]
+fn successful_agent_mutations_record_the_selected_grant() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let agent = format!("jwt:{CHILD}");
+    let scopes = &["read", "claim", "write"];
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("agent-grant", "root-task", &agent, "/task/", scopes),
+        201,
+    );
+    let evidence = oidc_workers("https://issuer.example", "api", "workers");
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/grants",
+        grant(
+            "child-grant",
+            "agent-grant",
+            GRANDCHILD,
+            "/task/legacy/",
+            &["read"],
+        ),
+        201,
+        Some(&evidence),
+        Some("oidc_dpop"),
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/nodes",
+        json!({"id":"mine","path":"/task/mine/","title":"Mine"}),
+        201,
+        Some(&evidence),
+        Some("oidc_dpop"),
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/tasks/mine/claim",
+        json!({"lease_seconds":30}),
+        200,
+        Some(&evidence),
+        Some("oidc_dpop"),
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/nodes",
+        json!({"id":"mine","path":"/task/mine/","title":"Duplicate"}),
+        409,
+        Some(&evidence),
+        Some("oidc_dpop"),
+    );
+    let audit = Sql(&host.conn, None).query(
+        "SELECT action, target, grant_id, mechanism FROM pool_audit WHERE actor = ?1 ORDER BY sequence",
+        &[json!(agent)],
+    ).unwrap();
+    assert_eq!(
+        audit,
+        vec![
+            json!({"action":"delegate","target":"child-grant","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+            json!({"action":"write","target":"/task/mine/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+            json!({"action":"claim","target":"/task/mine/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+        ]
+    );
+}
+
+#[test]
+fn legacy_writes_preserve_storage_without_suppressing_pool_management_audit() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for i in 1..=32 {
+        host.invoke_with_credential(ROOT, "POST", "/nodes",
+            json!({"id":format!("legacy-{i}"), "path":format!("/task/legacy-{i}/"), "title":"Legacy"}),
+            201, None, Some("nostr"));
+    }
+    let jwt = format!("jwt:{CHILD}");
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("static-writer", "root-task", &jwt, "/task/", &["write"]),
+        201,
+    );
+    host.invoke_with_credential(
+        &jwt,
+        "POST",
+        "/nodes",
+        json!({"id":"static","path":"/task/static/","title":"Legacy static JWT"}),
+        201,
+        None,
+        Some("jwt_dpop"),
+    );
+    add_oidc_workers(&mut host);
+    let audit = Sql(&host.conn, None)
+        .query(
+            "SELECT action, mechanism FROM pool_audit ORDER BY sequence",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(audit, vec![json!({"action":"bind","mechanism":"nostr"})]);
+}
+
+#[test]
+fn one_federated_mutation_records_each_grant_check_once() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let agent = format!("jwt:{CHILD}");
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "agent-grant",
+            "root-task",
+            &agent,
+            "/task/",
+            &["read", "claim", "write"],
+        ),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/legacy/reassign",
+        json!({"assignee":GRANDCHILD}),
+        200,
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/tasks/legacy/force",
+        json!({"lease_seconds":30}),
+        200,
+        None,
+        Some("oidc_dpop"),
+    );
+    let audit = Sql(&host.conn, None).query(
+        "SELECT action, target, grant_id, mechanism FROM pool_audit WHERE actor = ?1 ORDER BY sequence",
+        &[json!(agent)],
+    ).unwrap();
+    assert_eq!(
+        audit,
+        vec![
+            json!({"action":"write","target":"/task/legacy/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+            json!({"action":"write","target":"/task/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+            json!({"action":"claim","target":"/task/legacy/","grant_id":"agent-grant","mechanism":"oidc_dpop"}),
+        ]
+    );
+    host.invoke_with_credential(
+        &agent,
+        "POST",
+        "/tasks/legacy/force",
+        json!({"lease_seconds":30}),
+        200,
+        None,
+        Some("oidc_dpop"),
+    );
+    let repeated = Sql(&host.conn, None)
+        .query(
+            "SELECT count(*) AS count FROM pool_audit WHERE actor = ?1 AND action = 'claim'
+         AND target = '/task/legacy/' AND grant_id = 'agent-grant'",
+            &[json!(agent)],
+        )
+        .unwrap();
+    assert_eq!(repeated, vec![json!({"count":2})]);
+}

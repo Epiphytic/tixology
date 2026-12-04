@@ -5,15 +5,19 @@ use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use crate::{CLOCK_WINDOW, Error, MAX_HEADER_BYTES, Verified, valid_nonce, verify};
+use crate::{
+    CLOCK_WINDOW, CredentialMechanism, Error, FederatedEvidence, MAX_HEADER_BYTES, Verified,
+    framed_hash, valid_nonce, verify,
+};
 
 const MAX_CONFIG_BYTES: usize = 64 * 1024;
 const MAX_KEYS: usize = 16;
 
+#[derive(Clone)]
 pub struct JwtConfig {
     issuer: String,
-    audience: String,
-    keys: BTreeMap<String, VerifyingKey>,
+    pub(crate) audience: String,
+    pub(crate) keys: BTreeMap<String, VerifyingKey>,
     max_token_lifetime_seconds: i64,
 }
 
@@ -27,7 +31,7 @@ struct Config {
     max_token_lifetime_seconds: i64,
 }
 
-fn default_token_lifetime() -> i64 {
+pub(crate) fn default_token_lifetime() -> i64 {
     3600
 }
 
@@ -88,11 +92,11 @@ impl JwtConfig {
     }
 }
 
-fn valid_identifier(value: &str, max_bytes: usize) -> bool {
+pub(crate) fn valid_identifier(value: &str, max_bytes: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
 }
 
-fn public_key(kty: &str, crv: &str, x: &str, y: &str) -> Option<VerifyingKey> {
+pub(crate) fn public_key(kty: &str, crv: &str, x: &str, y: &str) -> Option<VerifyingKey> {
     if kty != "EC" || crv != "P-256" || x.len() != 43 || y.len() != 43 {
         return None;
     }
@@ -103,15 +107,15 @@ fn public_key(kty: &str, crv: &str, x: &str, y: &str) -> Option<VerifyingKey> {
     VerifyingKey::from_sec1_bytes(&point).ok()
 }
 
-struct Compact<'a> {
+pub(crate) struct Compact<'a> {
     signed: &'a str,
-    header: &'a str,
-    payload: &'a str,
+    pub(crate) header: &'a str,
+    pub(crate) payload: &'a str,
     signature: &'a str,
 }
 
 impl<'a> Compact<'a> {
-    fn parse(value: &'a str) -> Option<Self> {
+    pub(crate) fn parse(value: &'a str) -> Option<Self> {
         if value.len() > MAX_HEADER_BYTES {
             return None;
         }
@@ -129,7 +133,7 @@ impl<'a> Compact<'a> {
         })
     }
 
-    fn verify(&self, key: &VerifyingKey) -> Option<()> {
+    pub(crate) fn verify(&self, key: &VerifyingKey) -> Option<()> {
         let mut raw = [0; 64];
         BASE64URL.decode_slice(self.signature, &mut raw).ok()?;
         let signature = Signature::from_slice(&raw).ok()?;
@@ -137,13 +141,13 @@ impl<'a> Compact<'a> {
     }
 }
 
-fn decode<T: DeserializeOwned>(input: &str) -> Option<T> {
+pub(crate) fn decode<T: DeserializeOwned>(input: &str) -> Option<T> {
     serde_json::from_slice(&BASE64URL.decode(input).ok()?).ok()
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AccessHeader {
+pub(crate) struct AccessHeader {
     typ: String,
     alg: String,
     kid: String,
@@ -151,13 +155,13 @@ struct AccessHeader {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Audience {
+pub(crate) enum Audience {
     Single(String),
     Multiple(Vec<String>),
 }
 
 impl Audience {
-    fn includes(&self, audience: &str) -> bool {
+    pub(crate) fn includes(&self, audience: &str) -> bool {
         match self {
             Self::Single(value) => value == audience,
             Self::Multiple(values) => values.iter().any(|value| value == audience),
@@ -178,7 +182,7 @@ struct AccessClaims {
     cnf: Option<Confirmation>,
 }
 
-fn optional_claim<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn optional_claim<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
@@ -217,21 +221,17 @@ struct ProofClaims<'a> {
     ath: String,
     target: std::borrow::Cow<'a, str>,
     body_sha256: String,
-}
-
-fn framed_hash(domain: &[u8], fields: &[&str]) -> String {
-    let mut hash = Sha256::new();
-    hash.update(domain);
-    for field in fields {
-        hash.update((field.len() as u64).to_be_bytes());
-        hash.update(field.as_bytes());
-    }
-    format!("jwt:{}", hex::encode(hash.finalize()))
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nonce: Option<std::borrow::Cow<'a, str>>,
 }
 
 /// Map one exact issuer and subject to a project-local principal.
 pub fn jwt_principal(issuer: &str, subject: &str, project: &str) -> String {
-    framed_hash(b"tixology/jwt-principal/v1", &[issuer, subject, project])
+    framed_hash(
+        "jwt",
+        b"tixology/jwt-principal/v1",
+        &[issuer, subject, project],
+    )
 }
 
 /// Authenticate NIP-98 or a JWT authorization header with its optional DPoP
@@ -261,23 +261,63 @@ pub fn verify_http(
     }
     let token = token.trim_start_matches(' ');
     let config = config.ok_or(Error::Jwt)?;
+    verify_access(
+        scheme,
+        token,
+        proof,
+        &config.issuer,
+        &config.audience,
+        &config.keys,
+        config.max_token_lifetime_seconds,
+        project,
+        url,
+        method,
+        body,
+        now,
+        read_only,
+        None,
+    )
+}
+
+pub(crate) fn access_key_id(token: &str) -> Result<String, Error> {
     let compact = Compact::parse(token).ok_or(Error::Jwt)?;
-    let access_header: AccessHeader = decode(compact.header).ok_or(Error::Jwt)?;
-    if access_header.alg != "ES256" || access_header.typ != "at+jwt" {
+    let header: AccessHeader = decode(compact.header).ok_or(Error::Jwt)?;
+    if header.alg != "ES256" || header.typ != "at+jwt" || !valid_identifier(&header.kid, 128) {
         return Err(Error::Jwt);
     }
-    let key = config.keys.get(&access_header.kid).ok_or(Error::Jwt)?;
+    Ok(header.kid)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_access(
+    scheme: &str,
+    token: &str,
+    proof: Option<&str>,
+    issuer: &str,
+    audience: &str,
+    keys: &BTreeMap<String, VerifyingKey>,
+    max_token_lifetime_seconds: i64,
+    project: &str,
+    url: &str,
+    method: &str,
+    body: &[u8],
+    now: i64,
+    read_only: bool,
+    group_claims: Option<&[String]>,
+) -> Result<Verified, Error> {
+    let compact = Compact::parse(token).ok_or(Error::Jwt)?;
+    let key = keys.get(&access_key_id(token)?).ok_or(Error::Jwt)?;
     compact.verify(key).ok_or(Error::Jwt)?;
     let claims: AccessClaims = decode(compact.payload).ok_or(Error::Jwt)?;
-    if claims.iss != config.issuer
-        || !claims.aud.includes(&config.audience)
+    if claims.iss != issuer
+        || !claims.aud.includes(audience)
         || !valid_identifier(&claims.sub, 1024)
         || now < 0
         || claims.iat < 0
         || claims.iat > now.saturating_add(CLOCK_WINDOW)
         || claims.exp <= now
         || claims.exp <= claims.iat
-        || claims.exp - claims.iat > config.max_token_lifetime_seconds
+        || claims.exp - claims.iat > max_token_lifetime_seconds
         || claims.nbf.is_some_and(|nbf| {
             nbf < 0 || nbf >= claims.exp || nbf > now.saturating_add(CLOCK_WINDOW)
         })
@@ -287,10 +327,15 @@ pub fn verify_http(
 
     let principal = jwt_principal(&claims.iss, &claims.sub, project);
     let mut valid_until = claims.exp - 1;
-    let event_id = match (claims.cnf, proof) {
-        (None, None) if scheme.eq_ignore_ascii_case("Bearer") && read_only => {
-            framed_hash(b"tixology/jwt-bearer/v1", &[&principal, token])
-        }
+    let (mechanism, event_id) = match (claims.cnf, proof) {
+        (None, None) if scheme.eq_ignore_ascii_case("Bearer") && read_only => (
+            if group_claims.is_some() {
+                CredentialMechanism::OidcBearer
+            } else {
+                CredentialMechanism::JwtBearer
+            },
+            framed_hash("jwt", b"tixology/jwt-bearer/v1", &[&principal, token]),
+        ),
         (Some(confirmation), Some(proof)) if scheme.eq_ignore_ascii_case("DPoP") => {
             let request = ProofRequest {
                 url,
@@ -300,7 +345,18 @@ pub fn verify_http(
             };
             let (jti, deadline) = request.verify(proof, &confirmation.jkt, now)?;
             valid_until = valid_until.min(deadline);
-            framed_hash(b"tixology/jwt-dpop/v1", &[&claims.iss, &principal, &jti])
+            (
+                if group_claims.is_some() {
+                    CredentialMechanism::OidcDpop
+                } else {
+                    CredentialMechanism::JwtDpop
+                },
+                framed_hash(
+                    "jwt",
+                    b"tixology/jwt-dpop/v1",
+                    &[&claims.iss, &principal, &jti],
+                ),
+            )
         }
         _ => return Err(Error::Dpop),
     };
@@ -308,8 +364,68 @@ pub fn verify_http(
         principal,
         event_id,
         valid_until,
+        evidence: group_claims.map(|names| FederatedEvidence::Oidc {
+            issuer: issuer.to_owned(),
+            audience: audience.to_owned(),
+            claims: signed_groups(compact.payload, names),
+        }),
+        mechanism,
+        credential_expires_at: Some(claims.exp),
         jwt_expires_at: Some(claims.exp),
     })
+}
+
+fn signed_groups(payload: &str, names: &[String]) -> BTreeMap<String, Vec<String>> {
+    use serde::de::{MapAccess, Visitor};
+    use serde_json::Value;
+    use std::{collections::BTreeSet, fmt};
+
+    struct GroupClaims<'a>(&'a [String]);
+
+    impl<'de> Visitor<'de> for GroupClaims<'_> {
+        type Value = BTreeMap<String, Vec<String>>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a JSON object of access token claims")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut seen = BTreeSet::new();
+            let mut groups = BTreeMap::new();
+            while let Some(name) = map.next_key::<String>()? {
+                if !self.0.contains(&name) {
+                    map.next_value::<serde::de::IgnoredAny>()?;
+                    continue;
+                }
+                let value = map.next_value::<Value>()?;
+                if !seen.insert(name.clone()) {
+                    groups.remove(&name);
+                    continue;
+                }
+                if let Ok(values) = serde_json::from_value::<Vec<String>>(value)
+                    && values.len() <= 256
+                    && values.iter().all(|value| valid_identifier(value, 512))
+                {
+                    groups.insert(name, values);
+                }
+            }
+            if groups.values().map(Vec::len).sum::<usize>() > 256 {
+                groups.clear();
+            }
+            Ok(groups)
+        }
+    }
+
+    if names.is_empty() {
+        return BTreeMap::new();
+    }
+    let Ok(payload) = BASE64URL.decode(payload) else {
+        return BTreeMap::new();
+    };
+    let mut decoder = serde_json::Deserializer::from_slice(&payload);
+    decoder
+        .deserialize_map(GroupClaims(names))
+        .unwrap_or_default()
 }
 
 struct ProofRequest<'a> {
@@ -333,6 +449,7 @@ impl ProofRequest<'_> {
             ath: BASE64URL.encode(Sha256::digest(self.token)),
             target: self.url.into(),
             body_sha256: hex::encode(Sha256::digest(self.body)),
+            nonce: None,
         }
     }
 
@@ -364,11 +481,23 @@ impl ProofRequest<'_> {
             || claims.ath != expected.ath
             || claims.target != expected.target
             || claims.body_sha256 != expected.body_sha256
+            || claims
+                .nonce
+                .as_deref()
+                .is_some_and(|nonce| !valid_dpop_nonce(nonce))
         {
             return Err(Error::Dpop);
         }
         Ok((claims.jti.into_owned(), deadline))
     }
+}
+
+fn valid_dpop_nonce(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 1024
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
 }
 
 /// Sign a compact ES256 DPoP proof for one exact request, including its query
@@ -383,15 +512,99 @@ pub fn sign_dpop(
     now: i64,
     jti: &str,
 ) -> Result<String, Error> {
-    use p256::ecdsa::{SigningKey, signature::Signer};
-    use zeroize::Zeroizing;
+    sign_dpop_with_nonce(secret_hex, token, method, url, body, now, jti, None)
+}
 
+/// Sign a resource proof including an optional nonce supplied by that resource.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub fn sign_dpop_with_nonce(
+    secret_hex: &str,
+    token: &str,
+    method: &str,
+    url: &str,
+    body: &[u8],
+    now: i64,
+    jti: &str,
+    nonce: Option<&str>,
+) -> Result<String, Error> {
     if Compact::parse(token).is_none()
-        || !valid_nonce(jti)
         || url.len() > MAX_HEADER_BYTES
         || url.contains('#')
         || !valid_identifier(method, 64)
+    {
+        return Err(Error::Dpop);
+    }
+    let request = ProofRequest {
+        url,
+        method,
+        body,
+        token,
+    };
+    let mut claims = request.claims(now, jti);
+    claims.nonce = nonce.map(Into::into);
+    sign_proof(secret_hex, now, jti, nonce, &claims)
+}
+
+/// Sign a DPoP proof for an authorization server's token endpoint.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign_token_endpoint_dpop(
+    secret_hex: &str,
+    htu: &str,
+    now: i64,
+    jti: &str,
+    nonce: Option<&str>,
+) -> Result<String, Error> {
+    if htu.len() > MAX_HEADER_BYTES
+        || htu.contains('#')
+        || htu
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control() || byte == b'\\')
+    {
+        return Err(Error::Dpop);
+    }
+    let url = url::Url::parse(htu).map_err(|_| Error::Dpop)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(Error::Dpop);
+    }
+    #[derive(serde::Serialize)]
+    struct TokenProofClaims<'a> {
+        htm: &'a str,
+        htu: &'a str,
+        iat: i64,
+        jti: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        nonce: Option<&'a str>,
+    }
+    let htu = htu.split_once('?').map_or(htu, |(url, _)| url);
+    let claims = TokenProofClaims {
+        htm: "POST",
+        htu,
+        iat: now,
+        jti,
+        nonce,
+    };
+    sign_proof(secret_hex, now, jti, nonce, &claims)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn sign_proof(
+    secret_hex: &str,
+    now: i64,
+    jti: &str,
+    nonce: Option<&str>,
+    claims: &impl serde::Serialize,
+) -> Result<String, Error> {
+    use p256::ecdsa::{SigningKey, signature::Signer};
+    use zeroize::Zeroizing;
+
+    if !valid_nonce(jti)
         || crate::event_expiry(now).is_err()
+        || nonce.is_some_and(|value| !valid_dpop_nonce(value))
     {
         return Err(Error::Dpop);
     }
@@ -399,28 +612,20 @@ pub fn sign_dpop(
     hex::decode_to_slice(secret_hex, secret.as_mut()).map_err(|_| Error::DpopSecretKey)?;
     let key = SigningKey::from_slice(secret.as_ref()).map_err(|_| Error::DpopSecretKey)?;
     let point = key.verifying_key().to_encoded_point(false);
-    let jwk = PublicJwk {
-        crv: "P-256".into(),
-        kty: "EC".into(),
-        x: BASE64URL.encode(point.x().ok_or(Error::DpopSecretKey)?),
-        y: BASE64URL.encode(point.y().ok_or(Error::DpopSecretKey)?),
-    };
     let header = ProofHeader {
         typ: "dpop+jwt".into(),
         alg: "ES256".into(),
-        jwk,
+        jwk: PublicJwk {
+            crv: "P-256".into(),
+            kty: "EC".into(),
+            x: BASE64URL.encode(point.x().ok_or(Error::DpopSecretKey)?),
+            y: BASE64URL.encode(point.y().ok_or(Error::DpopSecretKey)?),
+        },
     };
-    let request = ProofRequest {
-        url,
-        method,
-        body,
-        token,
-    };
-    let claims = request.claims(now, jti);
     let message = format!(
         "{}.{}",
         BASE64URL.encode(serde_json::to_vec(&header).map_err(|_| Error::Dpop)?),
-        BASE64URL.encode(serde_json::to_vec(&claims).map_err(|_| Error::Dpop)?),
+        BASE64URL.encode(serde_json::to_vec(claims).map_err(|_| Error::Dpop)?),
     );
     let signature: Signature = key.sign(message.as_bytes());
     let proof = format!("{message}.{}", BASE64URL.encode(signature.to_bytes()));

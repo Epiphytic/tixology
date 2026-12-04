@@ -237,3 +237,10 @@ pub(crate) fn delete_worker(profile: &str, pinned: &str) -> Result<(), CliError>
     }
     Ok(())
 }
+
+pub(crate) fn session(profile: &str) -> Result<Option<Zeroizing<Vec<u8>>>, CliError> {
+    native::session(profile_name(profile)?).map_err(failure)
+}
+pub(crate) fn store_session(profile: &str, value: Option<&[u8]>) -> Result<(), CliError> {
+    native::store_session(profile_name(profile)?, value).map_err(failure)
+}

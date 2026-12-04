@@ -3,9 +3,10 @@ use std::cell::RefCell;
 use serde::{Deserialize, Serialize};
 use tixology_domain::{
     DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot, DeploymentVersion, Failure,
-    WatchEvent, WatchFilter, applied_deployment_version, authorize_watch, authorize_watch_event,
-    deployment_projection_pending, deployment_snapshot_page, deployment_version,
-    dispatch_deployment, is_nostr_principal, reconcile_deployment, require_legacy_authority,
+    PoolEvidence, WatchEvent, WatchFilter, applied_deployment_version, authorize_federated_watch,
+    authorize_federated_watch_event, deployment_projection_pending, deployment_snapshot_page,
+    deployment_version, dispatch_deployment, is_nostr_principal, reconcile_deployment,
+    require_legacy_authority,
 };
 use wasm_bindgen::JsValue;
 use worker::*;
@@ -128,7 +129,9 @@ impl Project {
                 let input = request.json::<AuthenticatedRequest>().await?;
                 let now = unix_seconds();
                 if now > input.valid_until
-                    || input.jwt_expires_at.is_some_and(|expiry| expiry <= now)
+                    || input
+                        .credential_expires_at
+                        .is_some_and(|expiry| expiry <= now)
                 {
                     return error_response("authentication event expired", 401);
                 }
@@ -245,13 +248,18 @@ impl Project {
         principal: &str,
         filter: &WatchFilter,
         event: Option<&WatchEvent>,
+        evidence: Option<&PoolEvidence>,
     ) -> std::result::Result<bool, Failure> {
         let db = Sqlite(sql);
         let authorize = || {
             let now = unix_seconds();
             snapshot.reconcile(&db, now).and_then(|()| match event {
-                Some(event) => authorize_watch_event(&db, principal, filter, event, now),
-                None => authorize_watch(&db, principal, filter, now).map(|()| true),
+                Some(event) => {
+                    authorize_federated_watch_event(&db, principal, filter, event, now, evidence)
+                }
+                None => {
+                    authorize_federated_watch(&db, principal, filter, now, evidence).map(|()| true)
+                }
             })
         };
         if !matches!(snapshot, AuthoritySnapshot::Updated(_)) {

@@ -151,3 +151,58 @@ pub(super) fn delete(name: &str) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+fn session_attrs(name: &str) -> HashMap<&str, &str> {
+    HashMap::from([
+        ("application", "org.tixology.cli"),
+        ("purpose", "oidc-session-v1"),
+        ("profile", name),
+    ])
+}
+
+pub(super) fn session(name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
+    let service = SecretService::connect(EncryptionType::Dh).map_err(|_| UNAVAILABLE)?;
+    let mut items = service
+        .search_items(session_attrs(name))
+        .map_err(native_error)?;
+    match (items.unlocked.len(), items.locked.len()) {
+        (0, 0) => Ok(None),
+        (1, 0) => items
+            .unlocked
+            .pop()
+            .unwrap()
+            .get_secret()
+            .map(Zeroizing::new)
+            .map(Some)
+            .map_err(native_error),
+        _ => Err("ambiguous or locked OIDC session"),
+    }
+}
+
+pub(super) fn store_session(name: &str, value: Option<&[u8]>) -> Result<(), &'static str> {
+    let service = SecretService::connect(EncryptionType::Dh).map_err(|_| UNAVAILABLE)?;
+    if let Some(value) = value {
+        service
+            .get_default_collection()
+            .map_err(native_error)?
+            .create_item(
+                "Tixology OIDC session",
+                session_attrs(name),
+                value,
+                true,
+                "application/json",
+            )
+            .map_err(native_error)?;
+    } else {
+        let items = service
+            .search_items(session_attrs(name))
+            .map_err(native_error)?;
+        if !items.locked.is_empty() {
+            return Err(LOCKED);
+        }
+        for item in items.unlocked {
+            item.delete().map_err(native_error)?;
+        }
+    }
+    Ok(())
+}

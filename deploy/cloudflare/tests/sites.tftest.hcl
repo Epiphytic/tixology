@@ -110,3 +110,15 @@ run "jwt_configuration" {
     error_message = "JWT settings must reach the selected site's Worker."
   }
 }
+
+run "federated_authentication" {
+  command = plan
+  variables {
+    federated_auth_config = "{\"profiles\":{}}"
+  }
+
+  assert {
+    condition     = anytrue([for b in cloudflare_worker_version.site.bindings : b.name == "TIXOLOGY_FEDERATED_AUTH_CONFIG" && b.type == "plain_text" && b.text == var.federated_auth_config])
+    error_message = "Federated trust profiles must reach the selected site's Worker."
+  }
+}
