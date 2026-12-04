@@ -216,8 +216,9 @@ async fn deliver(
                     break access_ended;
                 }
                 let (principal, filter) = (principal.clone(), filter.clone());
+                let candidate = event.clone();
                 let authorization = tokio::task::spawn_blocking(move || {
-                    let result = reader.authorize(&principal, &filter);
+                    let result = reader.authorize(&principal, &filter, Some(&candidate));
                     (reader, result)
                 });
                 let allowed = tokio::select! {
@@ -235,14 +236,22 @@ async fn deliver(
                     }
                 };
                 reader = next_reader;
-                if let Err(failure) = result {
-                    if failure.status != StatusCode::FORBIDDEN.as_u16() {
-                        eprintln!("authorize watch delivery: {}", failure.body);
-                        break (4011,"watch unavailable");
+                match result {
+                    Ok(true) => (),
+                    Ok(false) => continue,
+                    Err(failure) => {
+                        if failure.status != StatusCode::FORBIDDEN.as_u16() {
+                            eprintln!("authorize watch delivery: {}", failure.body);
+                            break (4011,"watch unavailable");
+                        }
+                        break access_ended;
                     }
-                    break access_ended;
                 }
-                let payload = serde_json::to_string(event.as_ref()).expect("serialize watch event");
+                let payload = if event.path == "/approvals/" {
+                    r#"{"status":"approvals"}"#.to_owned()
+                } else {
+                    serde_json::to_string(event.as_ref()).expect("serialize watch event")
+                };
                 if !matches!(tokio::time::timeout(SEND_TIMEOUT, socket.send(Message::Text(payload.into()))).await, Ok(Ok(()))) {
                     return;
                 }

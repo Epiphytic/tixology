@@ -722,7 +722,7 @@ impl Project {
             return error_response("WebSocket upgrade required", 426);
         }
         let filter = match WatchFilter::parse(&input.route).and_then(|filter| {
-            self.authorized_watch(sql, snapshot, &input.principal, &filter)?;
+            self.authorized_watch(sql, snapshot, &input.principal, &filter, None)?;
             Ok(filter)
         }) {
             Ok(filter) => filter,
@@ -743,7 +743,9 @@ impl Project {
                 Ok(snapshot) => snapshot,
                 Err(error) => return error.response(),
             };
-            if let Err(failure) = self.authorized_watch(sql, &snapshot, &input.principal, &filter) {
+            if let Err(failure) =
+                self.authorized_watch(sql, &snapshot, &input.principal, &filter, None)
+            {
                 return failure_response(failure);
             }
             if unix_seconds() >= expiry || unix_seconds() > input.valid_until {
@@ -819,21 +821,26 @@ impl Project {
             let matches = events
                 .iter()
                 .filter(|event| subscription.filter.matches(event));
-            if let Err(error) = self.authorized_watch(
-                &sql,
-                &snapshot,
-                &subscription.principal,
-                &subscription.filter,
-            ) {
-                let (code, reason) = if error.status == 403 {
-                    (4003, "access ended")
-                } else {
-                    (4011, "watch unavailable")
-                };
-                let _ = socket.close(Some(code), Some(reason));
-                continue;
-            }
             for event in matches {
+                match self.authorized_watch(
+                    &sql,
+                    &snapshot,
+                    &subscription.principal,
+                    &subscription.filter,
+                    Some(event),
+                ) {
+                    Ok(true) => (),
+                    Ok(false) => continue,
+                    Err(error) => {
+                        let (code, reason) = if error.status == 403 {
+                            (4003, "access ended")
+                        } else {
+                            (4011, "watch unavailable")
+                        };
+                        let _ = socket.close(Some(code), Some(reason));
+                        break;
+                    }
+                }
                 if subscription
                     .jwt_expires_at
                     .is_some_and(|expires| unix_seconds() >= expires)
@@ -841,7 +848,12 @@ impl Project {
                     let _ = socket.close(Some(4003), Some("access ended"));
                     break;
                 }
-                if socket.send(event).is_err() {
+                let sent = if event.path == "/approvals/" {
+                    socket.send(&serde_json::json!({"status":"approvals"}))
+                } else {
+                    socket.send(event)
+                };
+                if sent.is_err() {
                     break;
                 }
             }

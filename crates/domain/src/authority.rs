@@ -41,6 +41,8 @@ WITH RECURSIVE lineage(leaf, id, parent_id, live, depth) AS (
 )
 SELECT g.* FROM grants g JOIN lineage l ON g.id = l.leaf
 WHERE l.parent_id IS NULL AND l.live
+  AND (?7 = 0 OR (g.delegable = 1 AND coalesce(g.deployment_depth, g.depth) < 32))
+ORDER BY CASE WHEN g.expires_at IS NULL THEN 0 ELSE 1 END, g.expires_at DESC, g.id
 LIMIT CASE WHEN ?3 IS NULL AND ?6 IS NULL THEN -1 ELSE 1 END";
 
 pub(super) fn permitted_for(
@@ -61,6 +63,7 @@ pub(super) fn permitted_for(
                 json!(action),
                 json!(path),
                 Value::Null,
+                json!(0),
             ],
         )
         .map_err(|_| Failure::internal())?
@@ -151,13 +154,13 @@ pub fn parse_root_recipient(body: &[u8]) -> Result<String, Failure> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GrantRequest {
-    id: String,
-    parent_id: String,
+    pub(super) id: String,
+    pub(super) parent_id: String,
     pub(super) branch: String,
-    actions: Vec<String>,
-    tree: Option<String>,
-    expires_at: Option<i64>,
-    delegable: Option<bool>,
+    pub(super) actions: Vec<String>,
+    pub(super) tree: Option<String>,
+    pub(super) expires_at: Option<i64>,
+    pub(super) delegable: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +204,7 @@ impl Operation<'_> {
                 json!(READ),
                 Value::Null,
                 Value::Null,
+                json!(0),
             ],
         )?
         .into_iter()
@@ -223,10 +227,38 @@ impl Operation<'_> {
                 Value::Null,
                 Value::Null,
                 json!(id),
+                json!(0),
             ],
         )?
         .pop()
         .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
+        .transpose()
+    }
+
+    pub(super) fn delegable_parent(
+        &self,
+        path: &str,
+        action: u8,
+    ) -> Result<Option<String>, Failure> {
+        self.query(
+            LIVE_GRANTS,
+            &[
+                json!(self.req.now),
+                json!(self.req.principal),
+                json!(crate::forest::tree(path)),
+                json!(action),
+                json!(path),
+                Value::Null,
+                json!(1),
+            ],
+        )?
+        .pop()
+        .map(|row| {
+            row["id"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(Failure::internal)
+        })
         .transpose()
     }
 

@@ -19,6 +19,7 @@ WITH RECURSIVE lineage(leaf, parent_id, depth) AS (
     SELECT id, parent_id, 1 FROM grants
     WHERE recipient = ?2 AND tree = 'task' AND (actions & ?3) != 0
       AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?1)
+      AND recipient NOT IN (SELECT principal FROM revoked_keys)
     UNION ALL
     SELECT l.leaf, g.parent_id, l.depth + 1
     FROM lineage l JOIN grants g ON l.parent_id = g.id
@@ -133,6 +134,27 @@ struct TaskState {
     completed_at: Option<i64>,
 }
 
+pub(super) fn accessible_queue_branches(
+    db: &dyn Db,
+    now: i64,
+    principal: &str,
+) -> Result<Vec<String>, Failure> {
+    let grants = db
+        .query(
+            QUEUE_GRANTS,
+            &[json!(now), json!(principal), json!(READ | CLAIM)],
+        )
+        .map_err(|_| Failure::internal())?;
+    let grants = grants
+        .into_iter()
+        .map(|grant| serde_json::from_value(grant).map_err(|_| Failure::internal()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(intersect_branches(&grants)
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
+}
+
 pub fn reap_expired(db: &dyn Db, now: i64) -> Result<(), Failure> {
     db.query(
         "DELETE FROM task_leases WHERE expires_at <= ?1",
@@ -193,20 +215,9 @@ impl Operation<'_> {
     }
 
     fn ready_queue(&self, after: &str, limit: u16) -> Result<Vec<Value>, Failure> {
-        let grants = self.query(
-            QUEUE_GRANTS,
-            &[
-                json!(self.req.now),
-                json!(self.req.principal),
-                json!(READ | CLAIM),
-            ],
-        )?;
-        let grants = grants
-            .into_iter()
-            .map(|grant| serde_json::from_value(grant).map_err(|_| Failure::internal()))
-            .collect::<Result<Vec<_>, _>>()?;
         let mut tasks = Vec::new();
-        for branch in intersect_branches(&grants) {
+        for branch in accessible_queue_branches(self.db, self.req.now, &self.req.principal)? {
+            let branch = branch.as_str();
             // '/' falls immediately before '0' in SQLite's BINARY collation.
             // Therefore all paths below this grant fit in one range.
             let upper = format!(
@@ -287,11 +298,49 @@ impl Operation<'_> {
     pub(super) fn claim_next(&self) -> Result<Value, Failure> {
         let input: ClaimRequest = self.parse()?;
         let deadline = self.lease_deadline(input.lease_seconds)?;
+        for lease in self.query(
+            "SELECT l.task_id, l.token, l.expires_at, n.path
+             FROM task_leases l
+             JOIN nodes n ON n.id = l.task_id
+             LEFT JOIN task_state s ON s.task_id = n.id
+             WHERE l.owner = ?1 AND l.expires_at > ?2 AND n.task_open = 1
+               AND (s.assignee IS NULL OR s.assignee = l.owner)
+               AND NOT EXISTS (
+                   SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
+                   WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL
+               )
+             ORDER BY l.claimed_at, l.task_id",
+            &[json!(self.req.principal), json!(self.req.now)],
+        )? {
+            let id = lease["task_id"].as_str().ok_or_else(Failure::internal)?;
+            let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
+            if self.permitted("task", path, READ)? && self.permitted("task", path, CLAIM)? {
+                let task =
+                    self.task_response(id, &self.load_node(id)?, &self.task_state(id)?, "leased")?;
+                let mut reply = lease_response(task, &lease);
+                self.attach_claim_context(id, &mut reply, true)?;
+                return Ok(reply);
+            }
+        }
         let Some(row) = self.ready_queue("", 1)?.pop() else {
             return Ok(Value::Null);
         };
         let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-        self.claim(id, deadline)
+        let mut reply = self.claim(id, deadline)?;
+        self.attach_claim_context(id, &mut reply, false)?;
+        Ok(reply)
+    }
+
+    fn attach_claim_context(
+        &self,
+        id: &str,
+        reply: &mut Value,
+        resumed: bool,
+    ) -> Result<(), Failure> {
+        let token = reply["token"].as_str().ok_or_else(Failure::internal)?;
+        reply["context"] = self.claim_context(id, token, None)?;
+        reply["resumed"] = json!(resumed);
+        Ok(())
     }
 
     pub(super) fn claim_task(&self, id: &str) -> Result<Value, Failure> {
@@ -321,10 +370,11 @@ impl Operation<'_> {
         }
         let lease = self
             .query(
-                "INSERT INTO task_leases (task_id, owner, token, expires_at)
-             VALUES (?1, ?2, lower(hex(randomblob(32))), ?3)
+                "INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at)
+             VALUES (?1, ?2, lower(hex(randomblob(32))), ?3, ?4)
              ON CONFLICT(task_id) DO UPDATE SET owner = excluded.owner,
-                 token = excluded.token, expires_at = excluded.expires_at
+                 token = excluded.token, expires_at = excluded.expires_at,
+                 claimed_at = excluded.claimed_at
              WHERE task_leases.expires_at <= ?4
              RETURNING token, expires_at",
                 &[
@@ -377,6 +427,10 @@ impl Operation<'_> {
     pub(super) fn complete_task(&self, id: &str) -> Result<Value, Failure> {
         let input: CompleteRequest = self.parse()?;
         let node = self.check_lease(id, &input.token)?;
+        self.finish_task(id, &node)
+    }
+
+    fn finish_task(&self, id: &str, node: &StoredNode) -> Result<Value, Failure> {
         self.query(
             "INSERT INTO task_state (task_id, completed_at) VALUES (?1, ?2)
              ON CONFLICT(task_id) DO UPDATE SET completed_at = excluded.completed_at",
@@ -385,7 +439,125 @@ impl Operation<'_> {
         self.query("UPDATE nodes SET task_open = 0 WHERE id = ?1", &[json!(id)])?;
         self.record_local_import_revision(id, true)?;
         self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
-        self.task_response(id, &node, &self.task_state(id)?, "completed")
+        self.task_response(id, node, &self.task_state(id)?, "completed")
+    }
+
+    pub(super) fn list_turn_updates(&self, id: &str) -> Result<Value, Failure> {
+        const PAGE_SIZE: usize = 20;
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        let after = match self.req.route.split_once('?') {
+            None => 0,
+            Some((_, query)) => query
+                .strip_prefix("after=")
+                .and_then(|value| value.parse::<i64>().ok())
+                .filter(|value| (0..=MAX_SAFE_INTEGER).contains(value))
+                .ok_or_else(|| Failure::bad_request("turns accepts a numeric after cursor"))?,
+        };
+        let mut updates = self.query(
+            "SELECT rowid, owner, claim_id, turn_id, comment, state, recorded_at
+             FROM task_turn_updates WHERE task_id = ?1 AND rowid > ?2
+             ORDER BY rowid LIMIT ?3",
+            &[json!(id), json!(after), json!(PAGE_SIZE + 1)],
+        )?;
+        let next = if updates.len() > PAGE_SIZE {
+            updates.pop();
+            updates.last().ok_or_else(Failure::internal)?["rowid"].clone()
+        } else {
+            Value::Null
+        };
+        for update in &mut updates {
+            update
+                .as_object_mut()
+                .ok_or_else(Failure::internal)?
+                .remove("rowid");
+        }
+        Ok(json!({"updates":updates, "next_cursor":next}))
+    }
+
+    pub(super) fn update_turn(&self, id: &str) -> Result<Value, Failure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct TurnUpdate {
+            token: Option<String>,
+            claim: String,
+            turn_id: String,
+            comment: String,
+            state: Option<String>,
+        }
+
+        validate_id(id)?;
+        let input: TurnUpdate = self.parse()?;
+        if input.turn_id.is_empty()
+            || input.turn_id.len() > 256
+            || input.turn_id.chars().any(char::is_control)
+            || input.comment.trim().is_empty()
+            || input.comment.len() > 16_384
+            || !matches!(
+                input.state.as_deref(),
+                None | Some("completed" | "in_progress")
+            )
+        {
+            return Err(Failure::bad_request("invalid turn, comment, or state"));
+        }
+        let token = input.token.as_deref().filter(|token| !token.is_empty());
+        if token.is_some_and(|token| claim_id(token) != input.claim) {
+            return Err(Failure::new(409, "lease is no longer current"));
+        }
+        // Bind idempotency to the immutable update, not its credential. A
+        // completed turn may be retried after the caller retires its token.
+        let content = json!([input.comment, input.state]);
+        let digest = format!("{:x}", Sha256::digest(content.to_string()));
+        let key = [
+            json!(id),
+            json!(self.req.principal),
+            json!(input.claim),
+            json!(input.turn_id),
+        ];
+        let node = self.claimable_node(id)?;
+        if !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        let response = json!({"task_id":id, "claim_id":input.claim, "turn_id":input.turn_id, "state":input.state});
+        if let Some(previous) = self
+            .query(
+                "SELECT request_digest FROM task_turn_updates
+             WHERE task_id = ?1 AND owner = ?2 AND claim_id = ?3 AND turn_id = ?4",
+                &key,
+            )?
+            .pop()
+        {
+            return if previous["request_digest"] == digest {
+                Ok(response)
+            } else {
+                Err(Failure::new(
+                    409,
+                    "turn already recorded with different content",
+                ))
+            };
+        }
+        self.check_lease(
+            id,
+            token.ok_or_else(|| Failure::new(409, "lease is no longer current"))?,
+        )?;
+        let mut params = key.to_vec();
+        params.extend([
+            json!(digest),
+            json!(input.comment),
+            json!(input.state),
+            json!(self.req.now),
+        ]);
+        self.query(
+            "INSERT INTO task_turn_updates (task_id, owner, claim_id, turn_id, request_digest, comment, state, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            &params,
+        )?;
+        if input.state.as_deref() == Some("completed") {
+            self.finish_task(id, &node)?;
+        }
+        Ok(response)
     }
 
     pub(super) fn reassign_task(&self, id: &str) -> Result<Value, Failure> {
@@ -419,7 +591,7 @@ impl Operation<'_> {
         self.task_response(id, &node, &self.task_state(id)?, "ready")
     }
 
-    fn assign(&self, id: &str, assignee: &str) -> Result<(), Failure> {
+    pub(super) fn assign(&self, id: &str, assignee: &str) -> Result<(), Failure> {
         self.query(
             "INSERT INTO task_state (task_id, assignee, assigned_by) VALUES (?1, ?2, ?3)
              ON CONFLICT(task_id) DO UPDATE SET assignee = excluded.assignee, assigned_by = excluded.assigned_by",
@@ -543,7 +715,7 @@ fn not_ready() -> Failure {
     Failure::new(409, "task is not available to claim")
 }
 
-fn parent_path(path: &str) -> Option<&str> {
+pub(super) fn parent_path(path: &str) -> Option<&str> {
     let path = path.strip_suffix('/')?;
     let end = path.rfind('/')?;
     Some(&path[..=end])
@@ -556,7 +728,12 @@ fn with_state(mut node: Value, assignee: Value, status: &str) -> Value {
 }
 
 fn lease_response(task: Value, lease: &Value) -> Value {
-    json!({"task": task, "token": lease["token"], "expires_at": lease["expires_at"]})
+    let claim = lease["token"].as_str().map(claim_id);
+    json!({"task": task, "token": lease["token"], "expires_at": lease["expires_at"], "claim_id": claim})
+}
+
+pub(super) fn claim_id(token: &str) -> String {
+    format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
 #[cfg(test)]
@@ -566,7 +743,7 @@ mod tests {
     use rusqlite::{Connection, StatementStatus, params, params_from_iter, types::ValueRef};
 
     use super::*;
-    use crate::{MIGRATION_V2, MIGRATION_V3, Request};
+    use crate::{MIGRATIONS, Request};
 
     struct MeasuredDb {
         conn: Connection,
@@ -578,6 +755,7 @@ mod tests {
             let args = args.iter().map(|arg| match arg {
                 Value::String(value) => rusqlite::types::Value::Text(value.clone()),
                 Value::Number(value) => rusqlite::types::Value::Integer(value.as_i64().unwrap()),
+                Value::Null => rusqlite::types::Value::Null,
                 _ => panic!("unexpected SQL parameter"),
             });
             let mut statement = self.conn.prepare(sql).map_err(|error| error.to_string())?;
@@ -611,7 +789,7 @@ mod tests {
 
     fn queue_fixture() -> MeasuredDb {
         let conn = Connection::open_in_memory().unwrap();
-        for migration in [tixology::MIGRATION_V1, MIGRATION_V2, MIGRATION_V3] {
+        for migration in MIGRATIONS {
             conn.execute_batch(migration).unwrap();
         }
         conn.execute_batch(
@@ -670,6 +848,32 @@ mod tests {
             }
         }
         tx.commit().unwrap();
+    }
+
+    #[test]
+    fn claim_next_resumes_oldest_authorized_lease_without_extending_it() {
+        let db = queue_fixture();
+        db.conn.execute_batch(
+            "INSERT INTO nodes (id,path,title) VALUES ('next','/task/scope/a-next/','Next');
+             INSERT INTO task_leases (task_id,owner,token,expires_at) VALUES ('target','caller','same-token',30);",
+        ).unwrap();
+        let req = Request {
+            method: "POST".into(),
+            route: "/tasks/claim-next".into(),
+            body: br#"{"lease_seconds":60}"#.to_vec(),
+            principal: "caller".into(),
+            event_id: "resume".into(),
+            valid_until: 10,
+            now: 10,
+            operator: "operator".into(),
+        };
+        let reply = Operation::new(&db, &req, "project", 10_000_000)
+            .claim_next()
+            .unwrap();
+        assert_eq!(reply["task"]["id"], "target");
+        assert_eq!(reply["resumed"], true);
+        assert_eq!(reply["token"], "same-token");
+        assert_eq!(reply["expires_at"], 30);
     }
 
     #[test]

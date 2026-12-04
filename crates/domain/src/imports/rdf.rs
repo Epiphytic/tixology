@@ -148,7 +148,7 @@ impl Operation<'_> {
         Ok(counts.response())
     }
 
-    pub(super) fn export_rdf(&self, destination: &str, source: &str) -> Result<Value, Failure> {
+    pub(crate) fn export_rdf(&self, destination: &str, source: &str) -> Result<Value, Failure> {
         let stored = self
             .load_import_graph(destination, source)?
             .ok_or_else(|| Failure::new(404, "graph not found"))?;
@@ -169,6 +169,27 @@ impl Operation<'_> {
             }
         }
         Ok(json!({"turtle": serialize(visible), "version": stored.version}))
+    }
+
+    pub(crate) fn rdf_spec_links(&self, turtle: &str) -> Result<Vec<(String, String)>, Failure> {
+        let prefix = format!("urn:tixology:node:{}:", self.project);
+        Ok(read_graph(turtle)?
+            .into_iter()
+            .filter_map(|triple| {
+                if triple.predicate.as_str() != "urn:tixology:relation:references" {
+                    return None;
+                }
+                match (triple.subject.as_ref(), triple.object.as_ref()) {
+                    (NamedOrBlankNodeRef::NamedNode(subject), TermRef::NamedNode(object)) => {
+                        Some((
+                            subject.as_str().strip_prefix(&prefix)?.to_owned(),
+                            object.as_str().strip_prefix(&prefix)?.to_owned(),
+                        ))
+                    }
+                    _ => None,
+                }
+            })
+            .collect())
     }
 
     fn load_import_graph(

@@ -178,3 +178,56 @@ fn failed_handoff_publishes_no_transient_child() {
     );
     assert_eq!(ws.event()["id"], "kept");
 }
+
+#[test]
+fn scoped_queue_watch_wakes_when_an_unreadable_dependency_completes() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "queued");
+    task(&p, "private-dependency");
+    p.check(
+        1,
+        "POST",
+        "/edges",
+        Some(json!({
+            "from_id":"queued", "to_id":"private-dependency", "kind":"depends_on"
+        })),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"scoped-queue", "recipient":pubkey(2), "parent_id":"root-task",
+            "branch":"/task/queued/", "actions":["read","claim"]
+        })),
+        201,
+    );
+    let mut queue = Watch::connect(&p, 2, "/watch?queue=tasks");
+    assert!(
+        p.check(
+            2,
+            "POST",
+            "/tasks/claim-next",
+            Some(json!({"lease_seconds":30})),
+            200
+        )
+        .is_null()
+    );
+    complete(&p, "private-dependency");
+    assert_eq!(
+        queue.event(),
+        json!({"id":"queued","path":"/task/queued/","status":"ready"})
+    );
+    assert_eq!(
+        p.check(
+            2,
+            "POST",
+            "/tasks/claim-next",
+            Some(json!({"lease_seconds":30})),
+            200
+        )["task"]["id"],
+        "queued"
+    );
+}

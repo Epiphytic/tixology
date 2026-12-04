@@ -15,11 +15,11 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
     DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot, DeploymentVersion, Failure,
-    MIGRATIONS, Reply, Request, WatchFilter, applied_deployment_version, apply_deployment_page,
-    authorize_deployment_bootstrap, authorize_watch, deployment_projection_pending,
-    deployment_snapshot_page, deployment_version, dispatch_deployment, dispatch_project,
-    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
-    require_legacy_authority,
+    MIGRATIONS, Reply, Request, WatchEvent, WatchFilter, applied_deployment_version,
+    apply_deployment_page, authorize_deployment_bootstrap, authorize_watch, authorize_watch_event,
+    deployment_projection_pending, deployment_snapshot_page, deployment_version,
+    dispatch_deployment, dispatch_project, drain_watch_events, next_deadline, parse_root_recipient,
+    reap_expired, require_legacy_authority,
 };
 
 use crate::watch::{Subscription, WatchHub};
@@ -332,7 +332,7 @@ impl Store {
                 body: serde_json::json!({"error": "authentication event expired"}),
             }));
         }
-        let result = reader.authorize(principal, filter).and_then(|()| {
+        let result = reader.authorize(principal, filter, None).and_then(|_| {
             if jwt_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires) {
                 return Err(Failure {
                     status: 401,
@@ -393,7 +393,8 @@ impl WatchReader {
         &mut self,
         principal: &str,
         filter: &WatchFilter,
-    ) -> Result<(), Failure> {
+        event: Option<&WatchEvent>,
+    ) -> Result<bool, Failure> {
         // Reuse the connection and prepared statements, with a fresh snapshot
         // for every authorization. The transaction ends before socket I/O.
         let behavior = if self.store.cold_root.is_some() {
@@ -416,7 +417,11 @@ impl WatchReader {
         let result = if projection == Projection::Pending {
             Err(synchronization_pending())
         } else {
-            authorize_watch(&db, principal, filter, crate::unix_seconds())
+            let now = crate::unix_seconds();
+            match event {
+                Some(event) => authorize_watch_event(&db, principal, filter, event, now),
+                None => authorize_watch(&db, principal, filter, now).map(|()| true),
+            }
         };
         if projection != Projection::Current {
             self.store
