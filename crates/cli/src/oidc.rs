@@ -21,6 +21,8 @@ pub(crate) struct Config {
     server_profile: String,
     issuer: String,
     client_id: String,
+    #[serde(default)]
+    issuer_ca: Option<std::path::PathBuf>,
     audience: String,
     #[serde(default)]
     dpop: bool,
@@ -38,6 +40,7 @@ struct Discovery {
 struct Session {
     configuration: String,
     subject: String,
+    login_subject: String,
     access: String,
     refresh: Option<String>,
     proof: Option<String>,
@@ -69,23 +72,42 @@ fn random() -> Result<String> {
     Ok(B64.encode(bytes.as_ref()))
 }
 
-fn provider_json<T: serde::de::DeserializeOwned>(url: &Url) -> Result<T> {
-    let mut response = http_agent(url, Duration::from_secs(10))
-        .get(url.as_str())
-        .call()
-        .map_err(|_| failure("provider request failed"))?;
-    if !response.status().is_success() {
-        return Err(failure("provider request rejected"));
+impl Config {
+    fn provider_agent(&self, url: &Url, timeout: Duration) -> Result<ureq::Agent> {
+        let Some(path) = &self.issuer_ca else {
+            return Ok(http_agent(url, timeout));
+        };
+        if !path.is_absolute() {
+            return Err(input_error("issuer_ca requires an absolute PEM path"));
+        }
+        let roots = crate::workload_tls::root_certificates(path)?;
+        let roots: Vec<_> = roots
+            .iter()
+            .map(|c| ureq::tls::Certificate::from_der(c).to_owned())
+            .collect();
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::new_with_certs(&roots))
+            .build();
+        Ok(crate::http_agent_tls(url, timeout, Some(&tls)))
     }
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(65536)
-        .read_to_vec()
-        .map_err(|_| failure("invalid provider response size"))?;
-    serde_json::from_slice(&body).map_err(|_| failure("invalid provider response"))
+    fn provider_json<T: serde::de::DeserializeOwned>(&self, url: &Url) -> Result<T> {
+        let mut response = self
+            .provider_agent(url, Duration::from_secs(10))?
+            .get(url.as_str())
+            .call()
+            .map_err(|_| failure("provider request failed"))?;
+        if !response.status().is_success() {
+            return Err(failure("provider request rejected"));
+        }
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(65536)
+            .read_to_vec()
+            .map_err(|_| failure("invalid provider response size"))?;
+        serde_json::from_slice(&body).map_err(|_| failure("invalid provider response"))
+    }
 }
-
 impl Config {
     fn binding(&self) -> Result<String> {
         Ok(hex::encode(Sha256::digest(
@@ -109,7 +131,8 @@ impl Config {
         let issuer = Url::parse(&self.issuer).map_err(input_error)?;
         let origin = issuer.origin().ascii_serialization();
         canonical_origin(&origin).map_err(input_error)?;
-        if issuer.query().is_some()
+        if issuer.scheme() != "https"
+            || issuer.query().is_some()
             || issuer.fragment().is_some()
             || !issuer.username().is_empty()
             || issuer.password().is_some()
@@ -121,7 +144,7 @@ impl Config {
             self.issuer.trim_end_matches('/')
         ))
         .map_err(input_error)?;
-        let doc: Discovery = provider_json(&url)?;
+        let doc: Discovery = self.provider_json(&url)?;
         if doc.issuer != self.issuer {
             return Err(input_error("OIDC discovery issuer mismatch"));
         }
@@ -155,7 +178,8 @@ impl Config {
         let header = decode_header(token).map_err(|_| invalid())?;
         if token.len() > 16384
             || !matches!(header.alg, Algorithm::ES256 | Algorithm::RS256)
-            || (access && header.typ.as_deref() != Some("at+jwt"))
+            || (access
+                && (header.typ.as_deref() != Some("at+jwt") || header.alg != Algorithm::ES256))
             || (!access
                 && header
                     .typ
@@ -223,7 +247,10 @@ fn callback(line: &str, host: &str, expected_host: &str, state: &str) -> Result<
     }
     let target = line
         .strip_prefix("GET ")
-        .and_then(|s| s.strip_suffix(" HTTP/1.1"))
+        .and_then(|s| {
+            s.strip_suffix(" HTTP/1.1")
+                .or_else(|| s.strip_suffix(" HTTP/1.0"))
+        })
         .and_then(|s| s.strip_prefix("/callback?"))
         .ok_or_else(invalid)?;
     let mut values = BTreeMap::new();
@@ -255,6 +282,7 @@ fn wait_callback(listener: TcpListener, state: &str) -> Result<String> {
             _ => return Err(failure("OIDC callback timed out")),
         }
     };
+    stream.set_nonblocking(false).map_err(failure)?;
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .map_err(failure)?;
@@ -303,7 +331,7 @@ impl Config {
         proof: Option<&str>,
     ) -> Result<Tokens> {
         let url = Url::parse(endpoint).map_err(input_error)?;
-        let agent = http_agent(&url, Duration::from_secs(15));
+        let agent = self.provider_agent(&url, Duration::from_secs(15))?;
         let mut nonce = None;
         for attempt in 0..2 {
             let mut req = agent.post(endpoint);
@@ -365,13 +393,30 @@ impl Config {
         nonce: Option<&str>,
         previous: Option<&Session>,
     ) -> Result<Session> {
-        let keys: JwkSet = provider_json(&Url::parse(&doc.jwks_uri).map_err(input_error)?)?;
+        let keys: JwkSet = self.provider_json(&Url::parse(&doc.jwks_uri).map_err(input_error)?)?;
+        let mut login_subject = previous
+            .map(|s| s.login_subject.clone())
+            .unwrap_or_default();
         if nonce.is_some() || tokens.id_token.is_some() {
             let token = tokens
                 .id_token
                 .as_deref()
                 .ok_or_else(|| input_error("OIDC provider omitted ID token"))?;
             let id = self.verified(&keys, token, &self.client_id, false)?;
+            let sub = id["sub"]
+                .as_str()
+                .ok_or_else(|| input_error("missing login subject"))?;
+            if previous.is_some_and(|s| s.login_subject != sub)
+                || id.get("at_hash").is_some_and(|h| {
+                    h.as_str()
+                        != Some(&B64.encode(&Sha256::digest(tokens.access_token.as_bytes())[..16]))
+                })
+            {
+                return Err(input_error(
+                    "ID token access hash or refreshed login subject mismatch",
+                ));
+            }
+            login_subject = sub.to_owned();
             if nonce.is_some_and(|n| id["nonce"].as_str() != Some(n))
                 || (id["aud"].as_array().is_some_and(|a| a.len() > 1) || id.get("azp").is_some())
                     && id["azp"].as_str() != Some(&self.client_id)
@@ -397,7 +442,8 @@ impl Config {
                 }
                 Some(key)
             }
-            _ if tokens.token_type.eq_ignore_ascii_case("Bearer")
+            _ if !self.dpop
+                && tokens.token_type.eq_ignore_ascii_case("Bearer")
                 && claims.get("cnf").is_none()
                 && previous.is_none_or(|s| s.proof.is_none()) =>
             {
@@ -408,6 +454,7 @@ impl Config {
         Ok(Session {
             configuration: self.binding()?,
             subject: subject.to_owned(),
+            login_subject,
             expires: claims["exp"].as_i64().unwrap(),
             proof,
             access: tokens.access_token,

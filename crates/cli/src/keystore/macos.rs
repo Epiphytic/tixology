@@ -194,7 +194,10 @@ pub(super) fn store_session(name: &str, value: Option<&[u8]>) -> Result<(), &'st
         None => match kc.find_generic_password(SESSION_SERVICE, name) {
             Ok((_, item)) => {
                 item.delete();
-                Ok(())
+                match kc.find_generic_password(SESSION_SERVICE, name) {
+                    Err(e) if e.code() == -25300 => Ok(()),
+                    _ => Err("macOS Keychain session was not deleted"),
+                }
             }
             Err(err) if err.code() == -25300 => Ok(()),
             Err(err) => Err(native_error(err)),

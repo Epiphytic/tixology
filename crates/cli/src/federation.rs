@@ -137,5 +137,7 @@ fn profile_path(name: &str) -> Option<PathBuf> {
 pub(super) fn profile_lock(name: &str) -> Result<fs::File> {
     let path =
         profile_path(name).ok_or_else(|| input_error("credential profile directory missing"))?;
-    crate::setup::config::lock(&path)
+    let file = crate::setup::config::open_lock(&path)?;
+    file.lock().map_err(failure)?;
+    Ok(file)
 }

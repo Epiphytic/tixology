@@ -81,8 +81,7 @@ impl Transport {
                 return Err(input_error("server_ca must be an absolute PEM file path"));
             }
             let mut server_certs = Vec::new();
-            for cert in CertificateDer::pem_file_iter(path).map_err(failure)? {
-                let cert = cert.map_err(failure)?;
+            for cert in root_certificates(path)? {
                 server_certs.push(Certificate::from_der(&cert).to_owned());
                 roots.add(cert).map_err(failure)?;
             }
@@ -106,4 +105,15 @@ impl Transport {
             socket: Arc::new(socket),
         })
     }
+}
+
+pub(crate) fn root_certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
+    let certs = CertificateDer::pem_file_iter(path)
+        .map_err(failure)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(failure)?;
+    if certs.is_empty() {
+        return Err(input_error("empty CA bundle"));
+    }
+    Ok(certs)
 }
