@@ -10,9 +10,15 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix claimDesign: <https://github.com/Epiphytic/tixology/blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#> .
 
+@prefix ontology: <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/> .
+
+@prefix checks: <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/> .
+
+@prefix ci: <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/> .
+
 tx:history a tx:History ;
   rdfs:label "Tixology repository history" ;
-  rdfs:comment "The initial commit and delivery pull requests 1 through 8 in main's first-parent history, followed by ontology, scoped-import, Cloudflare deployment, signing-profile, deployment authority, attested CLI releases, Epiphytic Actions runner changes, the proposed and implemented agent ticket workflows, and the design and implementation of claimed revisions and scoped secret delivery. The scoped-import design PR was merged into the ontology PR branch and reached main through the ontology PR merge. Merged pull request dates are GitHub merge timestamps. Decision records cite the commits or files that document them." ;
+  rdfs:comment "The initial commit, pull requests 1 through 8 in main's first-parent history, and the subsequent capability changes. The scoped-import design reached main through the ontology PR. Dates come from GitHub merge timestamps. Decisions cite commits or files." ;
   tx:includes tx:initial, tx:pr1, tx:pr2, tx:pr3, tx:pr4, tx:pr5, tx:pr6, tx:pr7, tx:pr8, tx:pr9, tx:pr10, tx:scopedImportsImplementation, tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority, tx:attestedCliReleases, tx:orgRunnerFleet, tx:agentTicketWorkflowDesign, tx:agentTicketWorkflowImplementation, tx:claimedRevisionsAndSecretsDesign, tx:claimedRevisionsAndSecretsImplementation .
 
 tx:initial a tx:Commit ;
@@ -185,8 +191,8 @@ tx:deploymentEpochAuthority a tx:PullRequest ;
     commit:b7c666ef5c506d5f146e96e39633844beb5b4c1c, commit:2264e1efc166a929dc9317b16c9427135168a2a9,
     commit:6675e0dc61ed5e89261204a0f087107bec85b067, conformance:deployment.rs,
     commit:c48ce27b33937213c0b625e7c88adf9f7d270a02, commit:e1d1e4aad3a42aaa0d0fa7d648faded46b555368,
-    qa:setup-keyring.sh, <blob/main/docs/ontology/specification.ttl>,
-    <blob/main/docs/ontology/history.ttl> .
+    qa:setup-keyring.sh, ontology:specification.ttl,
+    ontology:history.ttl .
 
 tx:attestedCliReleases a tx:PullRequest ;
   rdfs:label "feat(cli): install tix and publish attested releases on PR merges" ;
@@ -199,8 +205,8 @@ tx:attestedCliReleases a tx:PullRequest ;
   tx:workItem "tixology-siz" ;
   tx:follows tx:cloudDeployAndKeystore, tx:deploymentEpochAuthority ;
   tx:affects tx:specification, tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:cli, tx:cliLocalInit, tx:siteSetup, tx:verification, tx:repositoryOntologies ;
-  tx:evidence <pull/14/files>, <actions/runs/47229463523>, <blob/main/.github/workflows/release-checks.yml>,
-    <blob/main/docs/ontology/specification.ttl>, <blob/main/docs/ontology/history.ttl> .
+  tx:evidence <pull/14/files>, <actions/runs/47229463523>, checks:release-checks.yml,
+    ontology:specification.ttl, ontology:history.ttl .
 
 tx:orgRunnerFleet a tx:PullRequest ;
   rdfs:label "fix(release): publish from the Epiphytic runner fleet" ;
@@ -213,10 +219,10 @@ tx:orgRunnerFleet a tx:PullRequest ;
   tx:workItem "tixology-35h" ;
   tx:follows tx:attestedCliReleases ;
   tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:verification, tx:repositoryOntologies ;
-  tx:evidence <pull/15/files>, <blob/main/.github/workflows/release.yml>,
-    <blob/main/.github/workflows/release-checks.yml>, <blob/main/.github/scripts/test_workflows.py>,
+  tx:evidence <pull/15/files>, checks:release.yml,
+    checks:release-checks.yml, ci:test_workflows.py,
     <blob/main/setup.sh>, qa:installer.sh, <blob/main/README.md#install-and-initialize-the-cli>,
-    <blob/main/docs/ontology/specification.ttl>, <blob/main/docs/ontology/history.ttl> .
+    ontology:specification.ttl, ontology:history.ttl .
 
 tx:agentTicketWorkflowDesign a tx:PullRequest ;
   rdfs:label "docs: design delegated agent ticket workflows" ;
@@ -563,8 +569,8 @@ tx:mainMergeReleaseProvenance a tx:Decision ;
   tx:recordedIn tx:attestedCliReleases ;
   tx:affects tx:release, tx:cliReleasePublication ;
   tx:evidence <https://api.github.com/repos/Epiphytic/tixology/rulesets/28706046>,
-    <blob/main/AGENTS.md#trigger-a-cli-release>, <blob/main/.github/workflows/release.yml>,
-    <blob/main/.github/scripts/release.py>, <blob/main/.github/scripts/publish.sh> .
+    <blob/main/AGENTS.md#trigger-a-cli-release>, checks:release.yml,
+    ci:release.py, ci:publish.sh .
 
 tx:requireCliArtifactAttestation a tx:Decision ;
   rdfs:label "Require GitHub artifact attestations before installing tix" ;
@@ -583,15 +589,15 @@ tx:requireSelfHostedReleaseProvenance a tx:Decision ;
   tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:verification ;
   tx:evidence <pull/15/files>,
     <https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml>,
-    <blob/main/.github/workflows/release.yml>, <blob/main/setup.sh>, qa:installer.sh .
+    checks:release.yml, <blob/main/setup.sh>, qa:installer.sh .
 
 tx:restrictPersistentRunnerCheckouts a tx:Decision ;
   rdfs:label "Restrict pull request checkouts on persistent runners" ;
   rdfs:comment "Evaluate pull request checks from the main branch workflow. Run the installer and release checks on the protected runner group only for same-repository pull requests authored by owners, organization members or collaborators. Select the exact head SHA with a contents-read token and disable persisted checkout credentials." ;
   tx:recordedIn tx:orgRunnerFleet ;
   tx:affects tx:release, tx:verification ;
-  tx:evidence <pull/15/files>, <blob/main/.github/workflows/release-checks.yml>,
-    <blob/main/.github/scripts/test_workflows.py> .
+  tx:evidence <pull/15/files>, checks:release-checks.yml,
+    ci:test_workflows.py .
 
 tx:separateLocalAndDeploymentInit a tx:Decision ;
   rdfs:label "Default init to local client configuration" ;
@@ -650,7 +656,7 @@ tx:agentTicketWorkflowImplementation a tx:PullRequest ;
   tx:follows tx:agentTicketWorkflowDesign, tx:orgRunnerFleet ;
   tx:affects tx:specification, tx:migrations, tx:authority, tx:delegation, tx:deploymentAuthority, tx:tasks, tx:handoff, tx:queue, tx:leaseRecovery, tx:context, tx:memory, tx:watches, tx:watchRecovery, tx:cli, tx:cliLocalInit, tx:signingProfiles, tx:verification, tx:repositoryOntologies, tx:agentWorkflows, tx:claimResume, tx:claimContext, tx:subagentProvisioning, tx:reviewedProposals, tx:workflowQueueWatches, tx:hostTurnHooks, tx:workerCredentialLifecycle, tx:supervisedWorkerLoop ;
   tx:evidence <pull/17/files>, commit:28eec477971d998a65510c32f570661f3b3849f9, <blob/main/docs/task-loop.md>,
-    <blob/main/docs/ontology/specification.ttl>, <blob/main/docs/ontology/history.ttl>,
+    ontology:specification.ttl, ontology:history.ttl,
     conformance:repository_ontology.rs .
 
 tx:reuseLiveLeaseIncarnation a tx:Decision ;
@@ -713,7 +719,7 @@ tx:verifyAgentWorkflowPaths a tx:Decision ;
     commit:ef2ab4ad2a6ffe671691ba2c99cbe8847e1ae897, commit:4c01710981ef20a6d3e701c17da56bf39c4e8cc2,
     conformance:agent_context.rs, qa:live_agent_turn.py,
     qa:live_agent_workflow.py, qa:approval_tui.py, qa:credential_gc.py,
-    <blob/main/.github/workflows/release-checks.yml> .
+    checks:release-checks.yml .
 
 
 tx:profileClaimAndContext a tx:Decision ;
@@ -729,7 +735,7 @@ tx:fitRepositoryGraphEnvelope a tx:Decision ;
   rdfs:comment "Use a fixed GitHub base and relative evidence IRIs for repeated repository paths. The parser resolves the same absolute evidence and capability IRIs while shortening the signed JSON input. Validate RDF-set equivalence and round-trip all three graphs through the real native SQLite and local workerd import and Turtle export endpoints." ;
   tx:recordedIn tx:agentTicketWorkflowImplementation ;
   tx:affects tx:repositoryOntologies, tx:rdfImports, tx:verification ;
-  tx:evidence <blob/main/docs/ontology/specification.ttl>, <blob/main/docs/ontology/history.ttl>,
+  tx:evidence ontology:specification.ttl, ontology:history.ttl,
     conformance:imports.rs, conformance:repository_ontology.rs .
 
 
@@ -780,12 +786,12 @@ tx:fenceSecretDeliveryAndCustody a tx:Decision ;
 
 tx:claimedRevisionsAndSecretsImplementation a tx:PullRequest ;
   rdfs:label "feat: protect claimed revisions and deliver scoped secrets" ;
-  rdfs:comment "Implements acknowledged claim revisions, immutable context, forced takeover, cursor comments, scoped manager checkouts and credential delivery. Reconciles both graphs with the merged design and compacts Turtle without dropping prior evidence." ;
+  rdfs:comment "Implements acknowledged claim revisions, immutable context, forced takeover, cursor comments, scoped manager checkouts and credential delivery. Moves release checks to pull_request. Reconciles both graphs with the merged design and compacts Turtle without dropping prior evidence." ;
   tx:number 19 ; tx:url <pull/19> ; tx:state "open" ;
   tx:workItem "tixology-94q" ;
   tx:follows tx:claimedRevisionsAndSecretsDesign ;
   tx:affects tx:claimedTicketRevisions, tx:scopedSecretManagement, tx:secretDelivery,
-    tx:tasks, tx:claimContext, tx:hostTurnHooks, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:tasks, tx:claimContext, tx:hostTurnHooks, tx:migrations, tx:release, tx:verification, tx:repositoryOntologies ;
   tx:evidence <pull/19/files>, <blob/main/docs/task-loop.md>, <blob/main/docs/scoped-secrets.md>,
     <blob/main/docs/superpowers/plans/2026-12-03-claimed-secrets.md> .
 
@@ -798,3 +804,11 @@ tx:enforceClaimAndCheckoutGenerations a tx:Decision ;
   tx:evidence <blob/main/migrations/0011_claim_revisions.sql>, <blob/main/migrations/0012_secret_routing.sql>,
     <blob/main/crates/cli/src/secrets_runtime/manager.rs>, conformance:claimed_revisions.rs, conformance:secrets.rs,
     conformance:agent_context.rs, qa:secret_session.py, qa:README.md\#claimed-context-and-scoped-secret-delivery .
+
+tx:runReleaseChecksOnPullRequests a tx:Decision ;
+  rdfs:label "Run pre-merge release checks in pull request context" ;
+  rdfs:comment "Use pull_request instead of pull_request_target. Keep existing job guards and read-only checkout. Publish on verified merge pushes to main." ;
+  tx:recordedIn tx:claimedRevisionsAndSecretsImplementation ;
+  tx:supersedes tx:restrictPersistentRunnerCheckouts ;
+  tx:affects tx:release, tx:verification ;
+  tx:evidence <pull/19/files>, checks:release-checks.yml, ci:test_workflows.py .
