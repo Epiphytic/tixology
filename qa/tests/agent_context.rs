@@ -224,6 +224,30 @@ fn context_pages_are_bound_to_the_claim_and_graph_snapshot() {
     p.check(1, "GET", &page, None, 200);
     create(&p, "spec-new", "/spec/project/spec-new/");
     assert_eq!(p.check(1, "GET", &page, None, 200), second);
+    let historical = p.check(1, "GET", "/tasks/pages/revision/1", None, 200);
+    assert_eq!(
+        historical["context"]["specifications"]
+            .as_array()
+            .unwrap()
+            .len(),
+        20
+    );
+    let cursor = historical["context"]["next_cursor"].as_str().unwrap();
+    let remaining = p.check(
+        1,
+        "GET",
+        &format!("/tasks/pages/revision/1?cursor={cursor}"),
+        None,
+        200,
+    );
+    assert_eq!(
+        remaining["context"]["specifications"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert!(remaining["context"]["next_cursor"].is_null());
 }
 
 #[test]

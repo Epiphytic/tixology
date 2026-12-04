@@ -220,27 +220,7 @@ impl Operation<'_> {
             )?
             .pop()
             .unwrap_or(Value::Null);
-        let branches = json!(self.read_branches()?).to_string();
-        let mut context =
-            json!({"specifications":[], "rules":[], "project_ontologies":[], "decisions":[]});
-        for row in self.query(
-            "SELECT kind, content FROM task_revision_context snapshot
-             WHERE task_id = ?1 AND revision = ?2 AND EXISTS (
-                 SELECT 1 FROM json_each(?3) WHERE substr(snapshot.path, 1, length(value)) = value
-             ) ORDER BY kind, item_id",
-            &[json!(id), json!(revision), json!(branches)],
-        )? {
-            let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
-            let item = self.visible_context_entry(
-                kind,
-                row["content"].as_str().ok_or_else(Failure::internal)?,
-            )?;
-            context[kind]
-                .as_array_mut()
-                .ok_or_else(Failure::internal)?
-                .push(item);
-        }
-        result["context"] = context;
+        result["context"] = self.archived_revision_context(id, revision)?;
         Ok(result)
     }
 
@@ -310,8 +290,8 @@ impl Operation<'_> {
         content["version"] = json!(node.version + 1);
         self.store_work_revision(&node.id, revision, &content)?;
         if holder {
-            self.apply_work_content(node, &content, &self.req.principal)?;
             self.pin_revision_context(&node.id, revision)?;
+            self.apply_work_content(node, &content, &self.req.principal)?;
         } else {
             let req = Request {
                 method: self.req.method.clone(),

@@ -86,14 +86,7 @@ LIMIT ?5 OFFSET ?6";
 
 impl Operation<'_> {
     pub(super) fn get_claim_context(&self, id: &str) -> Result<Value, Failure> {
-        let cursor = self
-            .req
-            .route
-            .split_once('?')
-            .and_then(|(_, query)| query.strip_prefix("cursor="));
-        if self.req.route.contains('?') && cursor.is_none() {
-            return Err(Failure::bad_request("context accepts a cursor"));
-        }
+        let cursor = context_cursor_parameter(&self.req.route)?;
         let node = self.load_node(id)?;
         if !self.permitted("task", &node.path, READ)?
             || !self.permitted("task", &node.path, CLAIM)?
@@ -200,20 +193,7 @@ impl Operation<'_> {
             let material = json!([binding, offset, token]);
             format!("{offset}.{:x}", Sha256::digest(material.to_string()))
         };
-        let mut offset = 0;
-        if let Some(cursor) = cursor {
-            offset = cursor
-                .split_once('.')
-                .and_then(|(offset, _)| offset.parse::<usize>().ok())
-                .filter(|offset| *offset <= i32::MAX as usize)
-                .ok_or_else(|| Failure::bad_request("invalid context cursor"))?;
-            if cursor_for(offset) != cursor {
-                return Err(Failure::new(
-                    409,
-                    "context changed or cursor expired; restart context traversal",
-                ));
-            }
-        }
+        let offset = context_offset(cursor, &cursor_for)?;
 
         let delegable = |branch: &str, action| {
             grants.iter().any(|grant| {
@@ -354,6 +334,61 @@ impl Operation<'_> {
         self.describe_work_state(id, &mut response)?;
         Ok(response)
     }
+    pub(super) fn archived_revision_context(
+        &self,
+        id: &str,
+        revision: i64,
+    ) -> Result<Value, Failure> {
+        let branches = self.read_branches()?;
+        let binding = json!([
+            "archive",
+            self.project,
+            self.req.principal,
+            id,
+            revision,
+            branches
+        ]);
+        let cursor_for = |offset: usize| {
+            format!(
+                "{offset}.{:x}",
+                Sha256::digest(json!([binding, offset]).to_string())
+            )
+        };
+        let offset = context_offset(context_cursor_parameter(&self.req.route)?, &cursor_for)?;
+        let rows = self.query(
+            "SELECT kind, content FROM task_revision_context snapshot
+             WHERE task_id = ?1 AND revision = ?2 AND EXISTS (
+                 SELECT 1 FROM json_each(?3) WHERE substr(snapshot.path, 1, length(value)) = value
+             ) ORDER BY kind, item_id LIMIT ?4 OFFSET ?5",
+            &[
+                json!(id),
+                json!(revision),
+                json!(json!(branches).to_string()),
+                json!(PAGE_SIZE + 1),
+                json!(offset),
+            ],
+        )?;
+        let mut context = json!({
+            "specifications":[], "rules":[], "project_ontologies":[], "decisions":[], "next_cursor":null
+        });
+        let mut bytes = 0;
+        for (index, row) in rows.iter().enumerate() {
+            let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
+            let content = row["content"].as_str().ok_or_else(Failure::internal)?;
+            let item = self.visible_context_entry(kind, content)?;
+            bytes += item.to_string().len();
+            if index == PAGE_SIZE || (index != 0 && bytes > PAGE_BYTES) {
+                context["next_cursor"] = json!(cursor_for(offset + index));
+                break;
+            }
+            context[kind]
+                .as_array_mut()
+                .ok_or_else(Failure::internal)?
+                .push(item);
+        }
+        Ok(context)
+    }
+
     pub(super) fn visible_context_entry(
         &self,
         kind: &str,
@@ -433,4 +468,36 @@ impl Operation<'_> {
         }
         Ok(entries)
     }
+}
+
+fn context_cursor_parameter(route: &str) -> Result<Option<&str>, Failure> {
+    route
+        .split_once('?')
+        .map(|(_, query)| {
+            query
+                .strip_prefix("cursor=")
+                .ok_or_else(|| Failure::bad_request("context accepts a cursor"))
+        })
+        .transpose()
+}
+
+fn context_offset(
+    cursor: Option<&str>,
+    cursor_for: &impl Fn(usize) -> String,
+) -> Result<usize, Failure> {
+    let Some(cursor) = cursor else {
+        return Ok(0);
+    };
+    let offset = cursor
+        .split_once('.')
+        .and_then(|(offset, _)| offset.parse::<usize>().ok())
+        .filter(|offset| *offset <= i32::MAX as usize)
+        .ok_or_else(|| Failure::bad_request("invalid context cursor"))?;
+    if cursor_for(offset) != cursor {
+        return Err(Failure::new(
+            409,
+            "context changed or cursor expired; restart context traversal",
+        ));
+    }
+    Ok(offset)
 }

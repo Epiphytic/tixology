@@ -421,13 +421,14 @@ fn revoked_selected_lineage_does_not_gain_ancestry_from_the_surviving_grant() {
     let resumed = host.invoke(
         CHILD,
         "POST",
-        "/tasks/claim-next",
+        "/tasks/legacy/claim",
         json!({"lease_seconds":60}),
         200,
     );
     assert_ne!(resumed["generation"], lease["generation"]);
     assert_eq!(resumed["claim_grant_id"], "worker");
     assert_eq!(resumed["revision"], 1);
+    assert_eq!(resumed["context"]["revision"], 1);
     assert_eq!(resumed["pending_revision"]["revision"], 2);
     host.invoke(
         ROOT,
@@ -435,5 +436,85 @@ fn revoked_selected_lineage_does_not_gain_ancestry_from_the_surviving_grant() {
         "/nodes/legacy",
         json!({"revision":2,"title":"New chain"}),
         200,
+    );
+}
+
+#[test]
+fn force_assignment_rechecks_incoming_authority_after_handoff_revocation() {
+    let mut host = fixture();
+    host.invoke(ROOT, "POST", "/tasks/handoff", json!({
+        "idempotency_key":"force-case","parent_id":"legacy",
+        "task":{"id":"force-case","path":"/task/legacy/force-case/","title":"Force case"},
+        "assignee":CHILD,
+        "grants":[{"id":"handoff-force","parent_id":"root-task","branch":"/task/legacy/force-case/","actions":["read","write","claim"]}]
+    }), 201);
+    // This peer has independent write permission on the parent and obtains
+    // its narrow read/claim permission through the handoff being displaced.
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "peer-parent-write",
+            "root-task",
+            OP,
+            "/task/legacy/",
+            &["write"],
+        ),
+        201,
+    );
+    host.invoke(
+        CHILD,
+        "POST",
+        "/grants",
+        grant(
+            "handoff-delegate",
+            "handoff-force",
+            OP,
+            "/task/legacy/force-case/",
+            &["read", "claim"],
+        ),
+        201,
+    );
+    let worker = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/force-case/claim",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    host.invoke(
+        OP,
+        "POST",
+        "/tasks/force-case/force",
+        json!({"lease_seconds":60}),
+        403,
+    );
+    assert_eq!(
+        host.invoke(
+            CHILD,
+            "POST",
+            "/tasks/force-case/heartbeat",
+            json!({"token":worker["token"],"lease_seconds":60}),
+            200
+        )["generation"],
+        worker["generation"]
+    );
+    let incoming = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/force-case/force",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    assert_eq!(incoming["task"]["assignee"], ROOT);
+    assert_ne!(incoming["generation"], worker["generation"]);
+    host.invoke(OP, "GET", "/nodes/force-case", Value::Null, 404);
+    host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/force-case/complete",
+        json!({"token":worker["token"]}),
+        409,
     );
 }

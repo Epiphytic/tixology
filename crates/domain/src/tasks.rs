@@ -341,9 +341,11 @@ impl Operation<'_> {
         reply: &mut Value,
         resumed: bool,
     ) -> Result<(), Failure> {
-        self.describe_work_state(id, reply)?;
         let token = reply["token"].as_str().ok_or_else(Failure::internal)?;
-        reply["context"] = self.claim_context(id, token, None)?;
+        let context = self.claim_context(id, token, None)?;
+        reply["revision"] = context["revision"].clone();
+        reply["pending_revision"] = context["pending_revision"].clone();
+        reply["context"] = context;
         reply["resumed"] = json!(resumed);
         if resumed {
             reply["notice"] = json!(
@@ -355,7 +357,11 @@ impl Operation<'_> {
 
     pub(super) fn claim_task(&self, id: &str) -> Result<Value, Failure> {
         let input: ClaimRequest = self.parse()?;
-        self.claim(id, self.lease_deadline(input.lease_seconds)?, false)
+        let mut reply = self.claim(id, self.lease_deadline(input.lease_seconds)?, false)?;
+        if reply["task"]["path"].is_string() {
+            self.attach_claim_context(id, &mut reply, false)?;
+        }
+        Ok(reply)
     }
 
     pub(super) fn force_claim(&self, id: &str) -> Result<Value, Failure> {
@@ -457,11 +463,7 @@ impl Operation<'_> {
         )?;
 
         let task = self.task_response(id, &node, &state, "leased")?;
-        let mut response = lease_response(task, &lease);
-        if self.permitted("task", &node.path, READ)? {
-            self.describe_work_state(id, &mut response)?;
-        }
-        Ok(response)
+        Ok(lease_response(task, &lease))
     }
 
     pub(super) fn check_lease(&self, id: &str, token: &str) -> Result<StoredNode, Failure> {
