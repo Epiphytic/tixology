@@ -38,7 +38,7 @@ impl Project {
         if !input.upgrade {
             return error_response("WebSocket upgrade required", 426);
         }
-        if input.mechanism != tixology_identity::CredentialMechanism::Nostr
+        if input.mechanism() != tixology_identity::CredentialMechanism::Nostr
             || !is_nostr_principal(&input.principal)
         {
             return error_response("permission denied", 403);

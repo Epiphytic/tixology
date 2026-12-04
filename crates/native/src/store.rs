@@ -18,12 +18,13 @@ use tixology_domain::{
     MIGRATIONS, PoolEvidence, Reply, Request, SecretTransport, WatchEvent, WatchFilter,
     applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
     authorize_federated_watch, authorize_federated_watch_event, deployment_projection_pending,
-    deployment_snapshot_page, deployment_version, dispatch_deployment, dispatch_federated_project,
-    drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
+    deployment_snapshot_page, deployment_version, dispatch_authenticated_project,
+    dispatch_deployment, drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
     require_legacy_authority,
 };
 
 use crate::watch::{Subscription, WatchHub};
+use tixology_identity::CredentialMechanism;
 
 const DEPLOYMENT_DB: &str = "deployment-authority.sqlite3";
 const WATCH_SCHEMA_VERSION: u32 = 5;
@@ -203,7 +204,14 @@ impl Store {
         request: Request,
         credential_expires_at: Option<i64>,
     ) -> StoreResult<Reply> {
-        self.bound_request(project, request, credential_expires_at, None, None)
+        self.bound_request(
+            project,
+            request,
+            credential_expires_at,
+            None,
+            None,
+            CredentialMechanism::Nostr,
+        )
     }
 
     pub fn bound_request(
@@ -213,6 +221,7 @@ impl Store {
         credential_expires_at: Option<i64>,
         transport: Option<SecretTransport<'_>>,
         evidence: Option<&PoolEvidence>,
+        mechanism: CredentialMechanism,
     ) -> StoreResult<Reply> {
         let path = self.path(project);
         let mut connection = if path.try_exists()? {
@@ -271,13 +280,14 @@ impl Store {
             {
                 return Err(project_failure(401, "authentication event expired"));
             }
-            dispatch_federated_project(
+            dispatch_authenticated_project(
                 &Sqlite(connection),
                 &request,
                 project,
                 now_micros,
                 transport,
                 evidence,
+                mechanism.audit_name(),
             )
         };
         let result = if reconciled {

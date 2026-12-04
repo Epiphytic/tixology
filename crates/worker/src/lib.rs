@@ -9,9 +9,9 @@ use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
     Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent,
-    WatchFilter, apply_deployment_page, authorize_deployment_bootstrap, dispatch_federated_project,
-    drain_watch_events, is_nostr_principal, is_read_only, next_deadline, parse_root_recipient,
-    reap_expired,
+    WatchFilter, apply_deployment_page, authorize_deployment_bootstrap,
+    dispatch_authenticated_project, drain_watch_events, is_nostr_principal, is_read_only,
+    next_deadline, parse_root_recipient, reap_expired,
 };
 use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
@@ -36,7 +36,7 @@ struct AuthenticatedRequest {
     event_id: String,
     valid_until: i64,
     #[serde(default)]
-    mechanism: CredentialMechanism,
+    mechanism: Option<CredentialMechanism>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     evidence: Option<PoolEvidence>,
     #[serde(default, rename = "jwt_expires_at", alias = "credential_expires_at")]
@@ -50,6 +50,20 @@ struct AuthenticatedRequest {
 }
 
 impl AuthenticatedRequest {
+    fn mechanism(&self) -> CredentialMechanism {
+        self.mechanism.unwrap_or_else(|| {
+            if self.principal.starts_with("jwt:") && self.credential_expires_at.is_some() {
+                if is_read_only(&self.method, &self.route) {
+                    CredentialMechanism::JwtBearer
+                } else {
+                    CredentialMechanism::JwtDpop
+                }
+            } else {
+                CredentialMechanism::Nostr
+            }
+        })
+    }
+
     fn to_domain(&self, now: i64) -> tixology_domain::Request {
         self.clone().into_domain(now)
     }
@@ -294,7 +308,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         principal,
         event_id,
         valid_until,
-        mechanism,
+        mechanism: Some(mechanism),
         credential_expires_at,
         evidence,
         operator,
@@ -502,6 +516,7 @@ impl DurableObject for Project {
         let project = input.project.clone();
         let project_url = input.project_url.clone();
         let credential_expires_at = input.credential_expires_at;
+        let mechanism = input.mechanism();
         let evidence = input.evidence.clone();
         let mut input = input.into_domain(now);
         let project_write = !input.is_read_only();
@@ -529,7 +544,7 @@ impl DurableObject for Project {
                 }
                 let db = Sqlite(&sql);
                 let reply = match snapshot.reconcile(&db, input.now).and_then(|()| {
-                    dispatch_federated_project(
+                    dispatch_authenticated_project(
                         &db,
                         &input,
                         &project,
@@ -538,6 +553,7 @@ impl DurableObject for Project {
                             deployment: &project_url,
                         }),
                         evidence.as_ref(),
+                        mechanism.audit_name(),
                     )
                 }) {
                     Ok(reply) => reply,
@@ -860,7 +876,7 @@ impl Project {
             project: input.project,
             principal: input.principal,
             filter,
-            mechanism: Some(input.mechanism),
+            mechanism: input.mechanism,
             evidence: input.evidence,
             credential_expires_at: input.credential_expires_at,
         };

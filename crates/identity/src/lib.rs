@@ -39,8 +39,24 @@ pub enum CredentialMechanism {
     Nostr,
     JwtBearer,
     JwtDpop,
+    OidcBearer,
+    OidcDpop,
     JwtSvid,
     X509Svid,
+}
+
+impl CredentialMechanism {
+    pub fn audit_name(self) -> &'static str {
+        match self {
+            Self::Nostr => "nostr",
+            Self::JwtBearer => "jwt_bearer",
+            Self::JwtDpop => "jwt_dpop",
+            Self::OidcBearer => "oidc_bearer",
+            Self::OidcDpop => "oidc_dpop",
+            Self::JwtSvid => "jwt_svid",
+            Self::X509Svid => "x509_svid",
+        }
+    }
 }
 
 fn framed_hash(prefix: &str, domain: &[u8], fields: &[&str]) -> String {

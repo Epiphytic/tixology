@@ -329,7 +329,11 @@ pub(crate) fn verify_access(
     let mut valid_until = claims.exp - 1;
     let (mechanism, event_id) = match (claims.cnf, proof) {
         (None, None) if scheme.eq_ignore_ascii_case("Bearer") && read_only => (
-            CredentialMechanism::JwtBearer,
+            if group_claims.is_some() {
+                CredentialMechanism::OidcBearer
+            } else {
+                CredentialMechanism::JwtBearer
+            },
             framed_hash("jwt", b"tixology/jwt-bearer/v1", &[&principal, token]),
         ),
         (Some(confirmation), Some(proof)) if scheme.eq_ignore_ascii_case("DPoP") => {
@@ -342,7 +346,11 @@ pub(crate) fn verify_access(
             let (jti, deadline) = request.verify(proof, &confirmation.jkt, now)?;
             valid_until = valid_until.min(deadline);
             (
-                CredentialMechanism::JwtDpop,
+                if group_claims.is_some() {
+                    CredentialMechanism::OidcDpop
+                } else {
+                    CredentialMechanism::JwtDpop
+                },
                 framed_hash(
                     "jwt",
                     b"tixology/jwt-dpop/v1",

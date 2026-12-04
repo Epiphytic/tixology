@@ -371,6 +371,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
                     deployment: &project_url,
                 }),
                 evidence.as_ref(),
+                mechanism,
             )
         }
     })
