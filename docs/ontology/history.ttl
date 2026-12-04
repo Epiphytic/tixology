@@ -918,10 +918,10 @@ on: :cliFederatedProfiles, signing:, :spiffe, :claimResume;
 ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spiffe_session.py.
 
 :devWorkerRelease a pr: ;
-  r:label "feat(ci): deploy published releases to the development Worker" ;
+  r:label "feat(deploy): automate dev releases and keep Terraform state in R2" ;
   :number 25 ; :url <pull/25> ; :state "open" ;
-  :workItem "tixology-nub", "tixology-d6c", "tixology-qbs" ;
-  r:comment "Adds development release deployment, scoped credential onboarding and private R2 Terraform state. Production deploys manually. Records PR 20’s merge." ;
+  :workItem "tixology-nub", "tixology-d6c", "tixology-qbs", "tixology-hcq" ;
+  r:comment "Automates dev releases, scopes credentials and moves state to R2. Prod stays manual. Live rollout is pending. Records PR 20’s merge." ;
   :follows fp: ;
   on: :release, :cliReleasePublication, :operations, :cloudflareSites, :siteSetup, v:, rg: ;
   ev: <pull/25/files>, checks:release.yml, ci:deploy_dev.py, ci:test_workflows.py, ci:test_deploy_dev.py, main:docs\/operations.md, test:repository_ontology.rs .
@@ -935,14 +935,14 @@ ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spi
 
 :onboardDeploymentCredentials a :Decision ;
   r:label "Separate deployment and state credentials" ;
-  r:comment "Issue provisioning and private-bucket credentials to the ignored local configuration. Restrict the CI token to the existing dev Worker and deliver it to a main-only GitHub environment. Attempt to revoke newly issued tokens when delivery fails." ;
+  r:comment "Verify issued account tokens before delivery. Write local provisioning and R2 credentials privately. Send the dev-only token to the main-only environment. Attempt revocation on failure." ;
   in: :devWorkerRelease ;
   on: :siteSetup, :cloudflareSites, :operations ;
   ev: <blob/main/deploy/cloudflare/credentials.py>, <blob/main/deploy/cloudflare/tests/test_credentials.py>, <blob/main/deploy/cloudflare/credentials.md>, checks:release-checks.yml .
 
 :storeTerraformStateInR2 a :Decision ;
   r:label "Keep per-site Terraform state in private R2" ;
-  r:comment "Use the S3 lockfile backend and distinct site keys. Migrate explicitly with conditional creation and verify identical remote bytes before archiving local state." ;
+  r:comment "Lock per-site S3 keys. Guard the backup path before conditional upload. Verify remote bytes before retaining a backup and marking local state migrated." ;
   in: :devWorkerRelease ;
   on: :siteSetup, :cloudflareSites, :operations ;
   ev: <blob/main/deploy/cloudflare/main.tf>, <blob/main/deploy/cloudflare/deploy.sh>, <blob/main/deploy/cloudflare/tests/test_deploy.py>, <blob/main/deploy/cloudflare/state.md>, checks:release-checks.yml .
