@@ -18,7 +18,8 @@ use tokio::sync::broadcast;
 
 use crate::{domain_error, error, store::Store, unix_seconds};
 
-const MAX_SOCKETS: usize = 128;
+const MAX_SOCKETS_PER_PROJECT: usize = 128;
+const MAX_SOCKETS_PER_PRINCIPAL: usize = 8;
 const MAX_BUFFERED_FRAMES: usize = 8;
 
 type Key = (String, String);
@@ -36,10 +37,14 @@ impl Hub {
     fn subscribe(&self, key: Key) -> Option<Receiver> {
         let mut sockets = self.0.lock().ok()?;
         if sockets
-            .values()
-            .map(broadcast::Sender::receiver_count)
-            .sum::<usize>()
-            >= MAX_SOCKETS
+            .get(&key)
+            .is_some_and(|sender| sender.receiver_count() >= MAX_SOCKETS_PER_PRINCIPAL)
+            || sockets
+                .iter()
+                .filter(|((project, _), _)| project == &key.0)
+                .map(|(_, sender)| sender.receiver_count())
+                .sum::<usize>()
+                >= MAX_SOCKETS_PER_PROJECT
         {
             return None;
         }
@@ -90,7 +95,7 @@ pub(crate) async fn upgrade(
     }
     let Ok(upgrade) = WebSocketUpgrade::from_request_parts(&mut parts, &()).await else {
         return error(
-            StatusCode::BAD_REQUEST,
+            StatusCode::UPGRADE_REQUIRED,
             "secret relay requires a WebSocket upgrade",
         );
     };

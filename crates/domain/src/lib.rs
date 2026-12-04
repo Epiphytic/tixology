@@ -235,7 +235,13 @@ pub fn dispatch_bound_project(
                 .authorize_secret_relay()
                 .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["secrets", "check" | "begin" | "outcome"]) => {
+        (
+            "POST",
+            [
+                "secrets",
+                "check" | "status" | "discard" | "begin" | "outcome",
+            ],
+        ) => {
             operation.consume_event()?;
             return operation
                 .secret_issuance(parts[1], transport)

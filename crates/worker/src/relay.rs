@@ -15,6 +15,7 @@ use crate::{
 
 const RELAY_TAG: &str = "secret-relay";
 const MAX_RELAY_SOCKETS: usize = 128;
+const MAX_SOCKETS_PER_PRINCIPAL: usize = 8;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct RelaySubscription {
@@ -56,12 +57,15 @@ impl Project {
         }) {
             return failure_response(error);
         }
-        if self.state.get_websockets_with_tag(RELAY_TAG).len() >= MAX_RELAY_SOCKETS {
+        let principal_tag = format!("{RELAY_TAG}:{}", input.principal);
+        if self.state.get_websockets_with_tag(RELAY_TAG).len() >= MAX_RELAY_SOCKETS
+            || self.state.get_websockets_with_tag(&principal_tag).len() >= MAX_SOCKETS_PER_PRINCIPAL
+        {
             return error_response("secret relay connection limit reached", 429);
         }
         let pair = WebSocketPair::new()?;
         self.state
-            .accept_websocket_with_tags(&pair.server, &[RELAY_TAG]);
+            .accept_websocket_with_tags(&pair.server, &[RELAY_TAG, &principal_tag]);
         pair.server.serialize_attachment(RelaySubscription {
             relay_project: input.project,
             project_url: input.project_url,

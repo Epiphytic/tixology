@@ -79,6 +79,8 @@ CREATE TABLE secret_designations (
     PRIMARY KEY (scope_kind, scope_path, reference, manager)
 );
 
+CREATE INDEX secret_designations_manager ON secret_designations(manager, grant_id);
+
 CREATE TABLE secret_blocks (
     scope_kind INTEGER NOT NULL CHECK (scope_kind BETWEEN 1 AND 2),
     scope_path TEXT NOT NULL,
@@ -105,6 +107,8 @@ CREATE TABLE secret_issuance (
     recipe_version TEXT,
     request_event TEXT NOT NULL,
     delivery_event TEXT,
+    last_delivery_event TEXT,
+    discarded_for TEXT REFERENCES secret_issuance(request_id),
     requested_at INTEGER NOT NULL,
     changed_at INTEGER NOT NULL
 );

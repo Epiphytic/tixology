@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -68,6 +68,15 @@ struct Issuance {
     binding: SecretBinding,
     recipe_version: Option<String>,
     outcome: Option<String>,
+    role: Option<CheckRole>,
+    winner: Option<SecretBinding>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CheckRole {
+    Manager,
+    Worker,
 }
 
 struct CatalogEntry {
@@ -132,9 +141,15 @@ impl Operation<'_> {
         }
         let path = match input.scope_kind {
             ScopeKind::Task => {
-                let task = self.load_node(&input.scope_path)?;
+                let task = self.load_node(&input.scope_path).map_err(|failure| {
+                    if failure.status == 404 {
+                        Failure::forbidden()
+                    } else {
+                        failure
+                    }
+                })?;
                 if !task.path.starts_with("/task/") {
-                    return Err(Failure::bad_request("secret scope must be a task"));
+                    return Err(Failure::forbidden());
                 }
                 task.path
             }
@@ -200,40 +215,57 @@ impl Operation<'_> {
                 }
                 Ok(json!({"reference":input.reference,"manager":manager}))
             }
-            "withdraw" | "block" | "unblock" => {
-                if !self.permitted("task", &path, SECRETS_MANAGE)? {
-                    return Err(Failure::forbidden());
+            "withdraw" => {
+                let mut args = scope.to_vec();
+                args.push(json!(manager_key(input.manager.as_deref())?));
+                self.withdraw_designation(&path, &args)?;
+                Ok(json!({"reference":input.reference}))
+            }
+            "block" | "unblock" => {
+                if matches!(input.scope_kind, ScopeKind::Root) {
+                    return Err(Failure::bad_request("root scope cannot block inheritance"));
                 }
-                match action {
-                    "withdraw" => {
-                        let mut args = scope.to_vec();
-                        args.push(json!(manager_key(input.manager.as_deref())?));
-                        self.query("DELETE FROM secret_designations
-                            WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3 AND manager = ?4", &args)?;
-                    }
-                    _ if matches!(input.scope_kind, ScopeKind::Root) => {
-                        return Err(Failure::bad_request("root scope cannot block inheritance"));
-                    }
-                    "block" => {
-                        self.query(
-                            "INSERT INTO secret_blocks VALUES (?1,?2,?3) ON CONFLICT DO NOTHING",
-                            &scope,
-                        )?;
-                        // Removing this checkout makes a later unblock start a fresh generation.
-                        self.delete_checkout(&scope)?;
-                    }
-                    _ => {
-                        self.query(
-                            "DELETE FROM secret_blocks
-                            WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3",
-                            &scope,
-                        )?;
-                    }
-                }
+                self.delegable_parent(&path, SECRETS_MANAGE)?
+                    .ok_or_else(Failure::forbidden)?;
+                let sql = if action == "block" {
+                    "INSERT INTO secret_blocks VALUES (?1,?2,?3) ON CONFLICT DO NOTHING"
+                } else {
+                    "DELETE FROM secret_blocks
+                     WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3"
+                };
+                self.query(sql, &scope)?;
                 Ok(json!({"reference":input.reference}))
             }
             _ => unreachable!(),
         }
+    }
+
+    fn withdraw_designation(&self, path: &str, args: &[Value]) -> Result<(), Failure> {
+        let lineage = self.query(
+            "WITH RECURSIVE lineage(id, parent_id) AS (
+                 SELECT g.id, g.parent_id FROM secret_designations d JOIN grants g ON g.id = d.grant_id
+                 WHERE d.scope_kind = ?1 AND d.scope_path = ?2 AND d.reference = ?3 AND d.manager = ?4
+                 UNION ALL SELECT g.id, g.parent_id FROM grants g JOIN lineage l ON g.id = l.parent_id
+             )
+             SELECT id FROM lineage",
+            args,
+        )?;
+        let authorized = self.effective_grants()?.iter().any(|grant| {
+            grant.can_delegate()
+                && grant.actions & SECRETS_MANAGE != 0
+                && path.starts_with(&grant.branch)
+                && ((grant.depth == 1 && grant.deployment_depth.unwrap_or(1) == 1)
+                    || lineage.iter().any(|row| row["id"] == grant.id))
+        });
+        if !authorized {
+            return Err(Failure::forbidden());
+        }
+        self.query(
+            "DELETE FROM secret_designations
+             WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3 AND manager = ?4",
+            args,
+        )?;
+        Ok(())
     }
 
     fn update_checkout(
@@ -251,12 +283,7 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(Failure::forbidden)?;
-        if !self.designation_live(&designation["grant_id"], &self.req.principal)?
-            || !self.query(
-                "SELECT 1 FROM secret_blocks WHERE scope_kind = ?1 AND scope_path = ?2 AND reference = ?3",
-                scope,
-            )?.is_empty()
-        {
+        if !self.designation_live(&designation["grant_id"], &self.req.principal)? {
             return Err(Failure::forbidden());
         }
         let active = self.query(
@@ -390,10 +417,10 @@ impl Operation<'_> {
                  WHERE (?2 IS NULL OR b.reference = ?2)
              ), selected AS (
                  SELECT *, row_number() OVER (
-                     PARTITION BY reference ORDER BY scope_kind DESC, length(scope_path) DESC, blocked DESC
+                     PARTITION BY reference ORDER BY scope_kind DESC, length(scope_path) DESC, blocked ASC
                  ) AS priority FROM scopes
              )
-             SELECT s.reference,d.purpose,d.max_ttl,d.recipients,d.grant_id,
+             SELECT s.reference,d.purpose,d.max_ttl,d.recipients,d.grant_id,d.manager AS designated_manager,
                     c.manager,c.generation,c.expires_at
              FROM selected s JOIN secret_designations d USING(scope_kind,scope_path,reference)
              LEFT JOIN secret_checkouts c ON
@@ -404,6 +431,7 @@ impl Operation<'_> {
             &[json!(json!(paths).to_string()),json!(reference),json!(self.req.now)],
         )?;
         let mut entries = BTreeMap::new();
+        let mut live_designations = HashMap::new();
         for row in rows {
             let allowlist: Vec<String> =
                 serde_json::from_str(row["recipients"].as_str().ok_or_else(Failure::internal)?)
@@ -412,6 +440,21 @@ impl Operation<'_> {
                 .binary_search_by(|candidate| candidate.as_str().cmp(worker))
                 .is_err()
             {
+                continue;
+            }
+            let manager = row["designated_manager"]
+                .as_str()
+                .ok_or_else(Failure::internal)?;
+            let grant = row["grant_id"].as_str().ok_or_else(Failure::internal)?;
+            let key = (grant.to_owned(), manager.to_owned());
+            let live = if let Some(live) = live_designations.get(&key) {
+                *live
+            } else {
+                let live = self.designation_live(&row["grant_id"], manager)?;
+                live_designations.insert(key, live);
+                live
+            };
+            if !live {
                 continue;
             }
             let reference = row["reference"].as_str().ok_or_else(Failure::internal)?;
@@ -425,9 +468,7 @@ impl Operation<'_> {
                     max_ttl,
                     selected: None,
                 });
-            if let Some(manager) = row["manager"].as_str()
-                && self.designation_live(&row["grant_id"], manager)?
-            {
+            if row["manager"].is_string() {
                 entry.purpose = purpose.to_owned();
                 entry.max_ttl = max_ttl;
                 entry.selected =
@@ -481,7 +522,22 @@ impl Operation<'_> {
         {
             return Err(Failure::forbidden());
         }
-        Ok(json!({}))
+        if self
+            .effective_grants()?
+            .iter()
+            .any(|grant| grant.actions & CLAIM != 0)
+        {
+            return Ok(json!({}));
+        }
+        for designation in self.query(
+            "SELECT DISTINCT grant_id FROM secret_designations WHERE manager = ?1",
+            &[json!(self.req.principal)],
+        )? {
+            if self.designation_live(&designation["grant_id"], &self.req.principal)? {
+                return Ok(json!({}));
+            }
+        }
+        Err(Failure::forbidden())
     }
 
     fn active_binding(&self, binding: &SecretBinding) -> Result<i64, Failure> {
@@ -520,23 +576,63 @@ impl Operation<'_> {
         {
             return Err(Failure::forbidden());
         }
-        if self.req.principal != binding.manager
-            && (action != "check" || self.req.principal != binding.worker)
-        {
+        let role = if action == "discard" {
+            CheckRole::Worker
+        } else if matches!(action, "check" | "status") {
+            input.role.unwrap_or_else(|| {
+                if self.req.principal == binding.manager && self.req.principal != binding.worker {
+                    CheckRole::Manager
+                } else {
+                    CheckRole::Worker
+                }
+            })
+        } else {
+            CheckRole::Manager
+        };
+        let participant = match role {
+            CheckRole::Manager => &binding.manager,
+            CheckRole::Worker => &binding.worker,
+        };
+        if &self.req.principal != participant {
             return Err(Failure::forbidden());
         }
         let expires_at = self.active_binding(binding)?;
         let args = binding_args(binding)?;
         let row = self.issuance_row(&args)?;
         let state = row["status"].as_str().ok_or_else(Failure::internal)?;
+        let discarded_for = row["discarded_for"].as_str();
+        if action == "discard" {
+            let winner = input
+                .winner
+                .as_ref()
+                .ok_or_else(|| Failure::bad_request("winner binding is required"))?;
+            return self.discard_delivery(binding, winner, &row, &args);
+        }
+        if action == "status" {
+            let state = if discarded_for.is_some() {
+                "discarded"
+            } else {
+                state
+            };
+            return Ok(json!({"state":state,"expires_at":expires_at}));
+        }
         if action == "check" {
-            if self.req.principal == binding.worker && state != "delivered"
-                || self.req.principal == binding.manager
-                    && !matches!(state, "requested" | "pending" | "delivered")
-            {
-                return Err(Failure::forbidden());
-            }
-            return Ok(json!({"expires_at":expires_at}));
+            return match role {
+                CheckRole::Worker if state == "delivered" && discarded_for.is_none() => {
+                    Ok(json!({"expires_at":expires_at}))
+                }
+                CheckRole::Manager if matches!(state, "requested" | "pending" | "delivered") => {
+                    let mut response = json!({"expires_at":expires_at});
+                    if let Some(winner) = discarded_for {
+                        response["discarded_for"] = json!(winner);
+                    }
+                    Ok(response)
+                }
+                _ => Err(Failure::forbidden()),
+            };
+        }
+        if discarded_for.is_some() {
+            return Err(Failure::new(409, "issuance request is closed"));
         }
         let version = recipe_version(input.recipe_version.as_deref())?;
         if row["recipe_version"]
@@ -562,6 +658,45 @@ impl Operation<'_> {
         Ok(json!({"state":if action == "begin" { "started" } else { next }}))
     }
 
+    fn discard_delivery(
+        &self,
+        loser: &SecretBinding,
+        winner: &SecretBinding,
+        loser_row: &Value,
+        args: &[Value],
+    ) -> Result<Value, Failure> {
+        if loser.request_id == winner.request_id
+            || loser.deployment != winner.deployment
+            || loser.ticket != winner.ticket
+            || loser.worker != winner.worker
+            || loser.lease_generation != winner.lease_generation
+            || loser.reference != winner.reference
+            || loser.manager != winner.manager
+            || loser.checkout_generation != winner.checkout_generation
+            || loser_row["status"] != "delivered"
+        {
+            return Err(Failure::forbidden());
+        }
+        self.active_binding(winner)?;
+        let winner_row = self.issuance_row(&binding_args(winner)?)?;
+        if winner_row["status"] != "delivered" {
+            return Err(Failure::forbidden());
+        }
+        if loser_row["discarded_for"] == winner.request_id {
+            return Ok(json!({"state":"discarded"}));
+        }
+        if !loser_row["discarded_for"].is_null() || !winner_row["discarded_for"].is_null() {
+            return Err(Failure::new(409, "issuance request is closed"));
+        }
+        let args = [args, &[json!(winner.request_id), json!(self.req.now)]].concat();
+        self.query(
+            "UPDATE secret_issuance SET discarded_for = ?3, changed_at = ?4
+             WHERE request_id = ?1 AND binding = ?2",
+            &args,
+        )?;
+        Ok(json!({"state":"discarded"}))
+    }
+
     pub(super) fn relay_secret(
         &self,
         deployment: &str,
@@ -583,20 +718,21 @@ impl Operation<'_> {
         if let Some(version) = recipe {
             let version = recipe_version(Some(version))?;
             let row = self.issuance_row(&args)?;
-            if row["recipe_version"] != version {
+            if row["recipe_version"] != version || !row["discarded_for"].is_null() {
                 return Err(Failure::forbidden());
             }
-            match row["status"].as_str() {
-                Some("pending") => {
-                    let args = [&args[..], &[json!(event_id), json!(self.req.now)]].concat();
-                    self.query(
-                        "UPDATE secret_issuance SET status = 'delivered', delivery_event = ?3, changed_at = ?4
-                         WHERE request_id = ?1 AND binding = ?2",
-                        &args,
-                    )?;
-                }
-                Some("delivered") if row["delivery_event"] == event_id => {}
-                _ => return Err(Failure::forbidden()),
+            if !matches!(row["status"].as_str(), Some("pending" | "delivered")) {
+                return Err(Failure::forbidden());
+            }
+            if row["last_delivery_event"] != event_id {
+                let args = [&args[..], &[json!(event_id), json!(self.req.now)]].concat();
+                self.query(
+                    "UPDATE secret_issuance
+                     SET status = 'delivered', delivery_event = coalesce(delivery_event, ?3),
+                         last_delivery_event = ?3, changed_at = ?4
+                     WHERE request_id = ?1 AND binding = ?2",
+                    &args,
+                )?;
             }
         } else {
             let args = [&args[..], &[json!(event_id), json!(self.req.now)]].concat();
@@ -607,10 +743,12 @@ impl Operation<'_> {
                 &args,
             )?;
             let row = self.issuance_row(&args[..2])?;
-            if !matches!(
-                row["status"].as_str(),
-                Some("requested" | "pending" | "delivered")
-            ) {
+            if !row["discarded_for"].is_null()
+                || !matches!(
+                    row["status"].as_str(),
+                    Some("requested" | "pending" | "delivered")
+                )
+            {
                 return Err(Failure::new(409, "issuance request is closed"));
             }
         }
@@ -619,7 +757,7 @@ impl Operation<'_> {
 
     fn issuance_row(&self, args: &[Value]) -> Result<Value, Failure> {
         self.query(
-            "SELECT status,recipe_version,delivery_event FROM secret_issuance WHERE request_id = ?1 AND binding = ?2",
+            "SELECT status,recipe_version,last_delivery_event,discarded_for FROM secret_issuance WHERE request_id = ?1 AND binding = ?2",
             args,
         )?.pop().ok_or_else(Failure::forbidden)
     }

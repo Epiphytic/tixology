@@ -75,6 +75,18 @@ fn closest_scope_reserves_references_and_checkout_is_exclusive() {
     );
     manage(&p, 1, "block", task.clone(), 200);
     assert_eq!(catalog(), json!([]));
+    let mut local = task.clone();
+    local["manager"] = json!(pubkey(5));
+    local["purpose"] = json!("Deploy locally");
+    local["max_ttl"] = json!(30);
+    local["recipients"] = json!([pubkey(1)]);
+    manage(&p, 1, "designate", local, 200);
+    manage(&p, 5, "checkout", task.clone(), 200);
+    assert_eq!(catalog()[0]["manager"], pubkey(5));
+    let mut withdraw = task.clone();
+    withdraw["manager"] = json!(pubkey(5));
+    manage(&p, 1, "withdraw", withdraw, 200);
+    assert_eq!(catalog(), json!([]));
     manage(&p, 1, "unblock", task, 200);
     for manager in [3, 4] {
         let mut withdrawal = project.clone();
@@ -95,6 +107,7 @@ fn nondelegable_authority_cannot_designate_and_issuer_revocation_disables_checko
     for (signer, recipient, parent, id, delegable) in [
         (1, 2, "root-task", "issuer", true),
         (2, 3, "issuer", "leaf", false),
+        (1, 6, "root-task", "independent", true),
     ] {
         p.check(
             signer,
@@ -115,12 +128,26 @@ fn nondelegable_authority_cannot_designate_and_issuer_revocation_disables_checko
     designation["recipients"] = json!([pubkey(1)]);
     manage(&p, 3, "designate", designation.clone(), 403);
     manage(&p, 2, "designate", designation, 200);
+    let mut withdraw = scope.clone();
+    withdraw["manager"] = json!(pubkey(4));
+    manage(&p, 3, "withdraw", withdraw.clone(), 403);
+    manage(&p, 6, "withdraw", withdraw, 403);
+    manage(&p, 3, "block", scope.clone(), 403);
+    manage(
+        &p,
+        3,
+        "checkout",
+        json!({"scope_kind":"task","scope_path":"missing","reference":"deploy"}),
+        403,
+    );
     manage(&p, 4, "checkout", scope.clone(), 200);
     p.check(1, "POST", "/grants/issuer/revoke", None, 200);
     manage(&p, 4, "checkout", scope, 403);
 }
 
-fn relay(p: &Project, signer: u8) -> tungstenite::WebSocket<std::net::TcpStream> {
+type Relay = tungstenite::WebSocket<std::net::TcpStream>;
+
+fn connect_relay(p: &Project, signer: u8) -> Result<Relay, u16> {
     use tungstenite::client::IntoClientRequest;
     let route = "/secrets/relay";
     let mut request = (p.0.replacen("http://", "ws://", 1) + route)
@@ -134,10 +161,20 @@ fn relay(p: &Project, signer: u8) -> tungstenite::WebSocket<std::net::TcpStream>
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
-    tungstenite::client(request, stream).unwrap().0
+    match tungstenite::client(request, stream) {
+        Ok((socket, _)) => Ok(socket),
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
+            Err(response.status().as_u16())
+        }
+        Err(error) => panic!("unexpected WebSocket error {error}"),
+    }
 }
 
-fn receive(socket: &mut tungstenite::WebSocket<std::net::TcpStream>) -> Value {
+fn relay(p: &Project, signer: u8) -> Relay {
+    connect_relay(p, signer).unwrap()
+}
+
+fn receive(socket: &mut Relay) -> Value {
     let frame = socket.read().unwrap().into_text().unwrap();
     serde_json::from_str(&frame).unwrap()
 }
@@ -147,6 +184,7 @@ fn authenticated_secret_relay_upgrade_reports_ready() {
     let p = Project::new();
     p.bootstrap();
     assert_eq!(receive(&mut relay(&p, 1)), json!({"type":"ready"}));
+    assert_eq!(connect_relay(&p, 2).unwrap_err(), 403);
 }
 
 #[test]
@@ -232,6 +270,24 @@ fn relay_drops_provider_result_after_checkout_handoff() {
         "started"
     );
     assert_eq!(manage(&p, 2, "begin", begin, 200)["state"], "pending");
+    let mut uncertain = binding.clone();
+    uncertain.request_id = "uncertain-issuance".into();
+    send(&mut worker, &request_frame(&uncertain));
+    assert_eq!(receive(&mut worker)["forwarded"], true);
+    assert_eq!(receive(&mut manager)["type"], "request");
+    manage(
+        &p,
+        2,
+        "outcome",
+        json!({
+            "binding":uncertain,"recipe_version":"r1","outcome":"uncertain"
+        }),
+        200,
+    );
+    assert_eq!(
+        manage(&p, 1, "status", json!({"binding":uncertain}), 200)["state"],
+        "uncertain"
+    );
     let mut first = binding.clone();
     first.request_id = "first-issuance".into();
     send(&mut worker, &request_frame(&first));
@@ -259,6 +315,20 @@ fn relay_drops_provider_result_after_checkout_handoff() {
     manage(&p, 1, "check", json!({"binding":first}), 403);
     manage(
         &p,
+        1,
+        "check",
+        json!({"binding":first,"role":"manager"}),
+        403,
+    );
+    manage(
+        &p,
+        2,
+        "check",
+        json!({"binding":first,"role":"manager"}),
+        200,
+    );
+    manage(
+        &p,
         2,
         "begin",
         json!({"binding":first,"recipe_version":"r1"}),
@@ -274,6 +344,7 @@ fn relay_drops_provider_result_after_checkout_handoff() {
         now + 25
     );
     drop(worker);
+    let reconnect_started = std::time::Instant::now();
     let mut worker = relay(&p, 1);
     assert_eq!(receive(&mut worker)["type"], "ready");
     send(&mut worker, &request_frame(&first));
@@ -285,6 +356,68 @@ fn relay_drops_provider_result_after_checkout_handoff() {
         receive(&mut worker)["binding"]["request_id"],
         "first-issuance"
     );
+    eprintln!(
+        "secret relay reconnect, signed retry and delivery {:?}",
+        reconnect_started.elapsed()
+    );
+    let mut recovered_bytes = ciphertext_bytes;
+    recovered_bytes[1] = 7;
+    let new_ciphertext = STANDARD.encode(recovered_bytes);
+    let recovered = SecretFrame::Delivery {
+        binding: first.clone(),
+        recipe_version: "r1".into(),
+        event: sign_secret_event(
+            &key(2),
+            true,
+            &pubkey(1),
+            &serde_json::to_vec(&first).unwrap(),
+            &new_ciphertext,
+            now,
+        )
+        .unwrap(),
+    };
+    send(&mut manager, &recovered);
+    assert_eq!(receive(&mut manager)["forwarded"], true);
+    assert_eq!(receive(&mut worker)["event"]["content"], new_ciphertext);
+    let mut winner = first.clone();
+    winner.request_id = "winner-issuance".into();
+    send(&mut worker, &request_frame(&winner));
+    assert_eq!(receive(&mut worker)["forwarded"], true);
+    assert_eq!(
+        receive(&mut manager)["binding"]["request_id"],
+        "winner-issuance"
+    );
+    manage(
+        &p,
+        2,
+        "begin",
+        json!({"binding":winner,"recipe_version":"r1"}),
+        200,
+    );
+    send(&mut manager, &delivery_frame(&winner));
+    assert_eq!(receive(&mut manager)["forwarded"], true);
+    assert_eq!(
+        receive(&mut worker)["binding"]["request_id"],
+        "winner-issuance"
+    );
+    let discard = json!({"binding":first,"winner":winner});
+    manage(&p, 2, "discard", discard.clone(), 403);
+    manage(&p, 1, "discard", discard.clone(), 200);
+    manage(&p, 1, "discard", discard, 200);
+    manage(&p, 1, "check", json!({"binding":first}), 403);
+    let manager_check = manage(
+        &p,
+        2,
+        "check",
+        json!({"binding":first,"role":"manager"}),
+        200,
+    );
+    assert_eq!(manager_check["discarded_for"], "winner-issuance");
+    assert_eq!(
+        manage(&p, 1, "status", json!({"binding":first}), 200)["state"],
+        "discarded"
+    );
+    manage(&p, 1, "check", json!({"binding":winner}), 200);
     let mut release = scoped.clone();
     release["checkout_generation"] = checkout["checkout_generation"].clone();
     manage(&p, 2, "release", release, 200);
@@ -341,4 +474,107 @@ fn recipient_and_project_boundaries_hide_designations() {
             expected
         );
     }
+}
+
+#[test]
+#[ignore = "run explicitly to profile scoped catalogs and relay connection limits"]
+fn secrets_catalog_and_relay_profile() {
+    use std::time::Instant;
+
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({
+            "id":"unrelated","path":"/task/unrelated/","title":"Unrelated"
+        })),
+        201,
+    );
+    for (count, scope, path) in [(512, "task", "unrelated"), (32, "root", "")] {
+        for i in 0..count {
+            manage(
+                &p,
+                1,
+                "designate",
+                json!({
+                    "scope_kind":scope,"scope_path":path,"reference":format!("reference-{i}"),
+                    "manager":pubkey(2),"recipients":[pubkey(1)],"purpose":"Profile","max_ttl":60
+                }),
+                200,
+            );
+        }
+    }
+    manage(
+        &p,
+        2,
+        "checkout",
+        json!({"scope_kind":"root","scope_path":"","reference":"reference-0"}),
+        200,
+    );
+    for depth in [1, 16, 64] {
+        let ticket = format!("depth-{depth}");
+        let path = format!("/task/{ticket}/{}", "level/".repeat(depth - 1));
+        p.check(
+            1,
+            "POST",
+            "/nodes",
+            Some(json!({"id":ticket,"path":path,"title":ticket})),
+            201,
+        );
+        let lease = p.check(
+            1,
+            "POST",
+            &format!("/tasks/{ticket}/claim"),
+            Some(json!({"lease_seconds":30})),
+            200,
+        );
+        let generation = lease["generation"].as_str().unwrap();
+        let route = format!("/tasks/{ticket}/secrets?lease_generation={generation}");
+        let mut times = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let catalog = p.check(1, "GET", &route, None, 200)["catalog"].clone();
+            times.push(start.elapsed());
+            assert_eq!(catalog.as_array().unwrap().len(), 32);
+            assert_eq!(catalog[0]["available"], true);
+        }
+        times.sort_unstable();
+        eprintln!(
+            "catalog depth {depth}, 32 visible, 512 unrelated, 30 samples median {:?} p95 {:?}",
+            times[15], times[28]
+        );
+    }
+    for worker in 2..=17 {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("socket-worker-{worker}"),"parent_id":"root-task","branch":"/task/",
+                "recipient":pubkey(worker),"actions":["claim"]
+            })),
+            201,
+        );
+    }
+    let start = Instant::now();
+    let mut sockets = Vec::new();
+    for worker in 1..=16 {
+        for _ in 0..8 {
+            let mut socket = relay(&p, worker);
+            assert_eq!(receive(&mut socket)["type"], "ready");
+            sockets.push(socket);
+        }
+        assert_eq!(connect_relay(&p, worker).unwrap_err(), 429);
+    }
+    assert_eq!(connect_relay(&p, 17).unwrap_err(), 429);
+    let other = Project::new();
+    other.bootstrap();
+    assert_eq!(receive(&mut relay(&other, 1))["type"], "ready");
+    eprintln!(
+        "128 relay connections over 16 workers, excess identity and project connections rejected, {:?}",
+        start.elapsed()
+    );
+    drop(sockets);
 }
