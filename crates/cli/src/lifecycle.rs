@@ -68,6 +68,59 @@ impl Worktree {
         let current = crate::scope_config::worktree_location(&self.git_dir, &self.root)?;
         Ok(current.file_name() == self.registration.file_name())
     }
+
+    fn remove_registration(&self, profile: &str, public_key: &str) -> Result<()> {
+        use crate::scope_config::Binding;
+        use crate::setup::config::{Config, lock};
+
+        let path = &self.registration;
+        if !path
+            .parent()
+            .is_some_and(|dir| dir.ends_with("tixology/scopes"))
+            || path.extension().is_none_or(|extension| extension != "json")
+            || !path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| {
+                    stem.len() == 64 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+        {
+            return Err(input_error("invalid managed worktree registration path"));
+        }
+        if !path.parent().unwrap().try_exists().map_err(failure)? {
+            return Ok(());
+        }
+        // Enrollment takes this lock before the inventory lock. Never wait for it
+        // while sweeping the inventory. A concurrent setup can finish first.
+        let _lock = lock(path)?;
+        let pending = path.with_extension("pending.json");
+        let journal = path.with_extension("provision.env");
+        for candidate in [path, &pending] {
+            if let Some(binding) = Binding::read(candidate)?
+                && (binding.profile != profile || binding.public_key != public_key)
+            {
+                return Err(input_error(
+                    "worktree registration belongs to a different identity",
+                ));
+            }
+        }
+        if Config::open(&journal)?
+            .get("PROFILE")
+            .is_some_and(|value| value != profile)
+        {
+            return Err(input_error(
+                "worktree enrollment belongs to a different profile",
+            ));
+        }
+        for entry in [path, &pending, &journal, &path.with_extension("json.lock")] {
+            match fs::remove_file(entry) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(failure(error)),
+            }
+        }
+        Ok(())
+    }
 }
 #[derive(Deserialize, Serialize)]
 struct Lease {
@@ -414,7 +467,11 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
             }
         }
         for name in abandoned {
-            keystore::delete_worker(&name, &inv.workers[&name].public_key)?;
+            let worker = &inv.workers[&name];
+            if let Some(worktree) = &worker.worktree {
+                worktree.remove_registration(&name, &worker.public_key)?;
+            }
+            keystore::delete_worker(&name, &worker.public_key)?;
             inv.workers.remove(&name);
             count += 1;
         }

@@ -68,6 +68,8 @@ def exercise(root, tix, host):
             git("worktree", "add", "--detach", str(worktree))
             nested = worktree / "subdir"
             nested.mkdir()
+            enrollments = root / "config/tixology/scopes"
+            prior_records = set(enrollments.iterdir())
             denied("pubkey", cwd=nested)
             cli("init", "--worktree", *flags, cwd=nested)
             key = cli("pubkey", cwd=worktree)
@@ -115,6 +117,7 @@ def exercise(root, tix, host):
         git("worktree", "remove", "--force", str(worktree))
         cli("credentials", "gc")
         denied("--profile", profile, "pubkey", cwd=root)
+        assert set(enrollments.iterdir()) == prior_records, "removed worktree left local enrollment records"
         assert cli("pubkey") == parent
         print(f"{host.__name__}: verified four distinct scoped identities and two authority keys. "
               f"10 nested Git resolution + Keychain pubkey CLI calls: {elapsed:.3f}s.")
