@@ -96,6 +96,7 @@ fn isolated_shutdown() {
         Launch {
             profile: "fixture",
             supplied_profile: Some("fixture"),
+            explicit_selection: true,
             identity_file: None,
             site: None,
             target: Target::new(Some("http://127.0.0.1"), Some("fixture")).unwrap(),
@@ -166,6 +167,7 @@ fn isolated_startup_lease() {
         Launch {
             profile: "fixture",
             supplied_profile: None,
+            explicit_selection: false,
             identity_file: None,
             site: None,
             target: Target::new(Some("http://127.0.0.1"), Some("fixture")).unwrap(),
@@ -313,6 +315,7 @@ fn isolated_broker() {
         test -z "${TIXOLOGY_SECRET_KEY+x}"
         test -z "$(/usr/bin/printenv TIXOLOGY_KEYCHAIN 2>/dev/null || true)" || exit 7
         test "$TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE" = 1 || exit 6
+        case "$TIXOLOGY_SESSION_CAPABILITY" in 1*) ;; *) exit 19 ;; esac
         test "$(command -v tix)" = "$(/usr/bin/dirname "$TIXOLOGY_SESSION_SOCKET")/tix" || exit 8
         test "$TIXOLOGY_TURN_BINARY" = "$(command -v tix)" || exit 9
         tix() { TIX_TEST_CLI_ARGUMENTS="$1" "$2" --exact "$3" --nocapture; }
@@ -340,6 +343,7 @@ fn isolated_broker() {
         Launch {
             profile: "fixture",
             supplied_profile: Some("fixture"),
+            explicit_selection: true,
             identity_file: None,
             site: None,
             target: Target::new(Some(&origin), Some("fixture")).unwrap(),

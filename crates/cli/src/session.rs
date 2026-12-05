@@ -44,6 +44,14 @@ pub(crate) fn active() -> bool {
         .any(|name| env::var_os(name).is_some())
 }
 
+pub(crate) fn explicit_selection() -> bool {
+    // The leading selector is part of the capability the broker authenticates.
+    // Changing it cannot turn a workspace session into an explicit session.
+    env::var(CAPABILITY)
+        .map(Zeroizing::new)
+        .is_ok_and(|capability| capability.len() == 64 && capability.starts_with('1'))
+}
+
 pub(crate) struct Signer {
     socket: PathBuf,
     capability: Zeroizing<String>,
@@ -560,6 +568,7 @@ pub(crate) fn check(
 pub(crate) struct Launch<'a> {
     pub(crate) profile: &'a str,
     pub(crate) supplied_profile: Option<&'a str>,
+    pub(crate) explicit_selection: bool,
     pub(crate) identity_file: Option<&'a Path>,
     pub(crate) site: Option<&'a str>,
     pub(crate) target: Target,
@@ -578,6 +587,7 @@ pub(crate) fn run(
     let Launch {
         profile,
         supplied_profile,
+        explicit_selection,
         identity_file,
         site,
         target,
@@ -596,7 +606,8 @@ pub(crate) fn run(
     let socket = directory.0.join("sock");
     let listener = UnixListener::bind(&socket).map_err(failure)?;
     listener.set_nonblocking(true).map_err(failure)?;
-    let capability = Zeroizing::new(random()?);
+    let mut capability = Zeroizing::new(random()?);
+    capability.replace_range(..1, if explicit_selection { "1" } else { "0" });
     let mut broker = Broker {
         credentials,
         profile,

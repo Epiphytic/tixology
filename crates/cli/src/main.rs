@@ -1142,12 +1142,13 @@ fn run(
             | Command::SpiffePrincipal { .. }
             | Command::JwtPrincipal { .. }
     );
+    let inherited_explicit_selection = options.profile.is_some() && session::explicit_selection();
     let checkout_clock = Clock::start();
     let resolved = if use_client_defaults {
         scope_config::apply_defaults(
             &mut options,
-            explicit_signer,
-            explicit_site,
+            explicit_signer || inherited_explicit_selection,
+            explicit_site || inherited_explicit_selection,
             &mut pointer_credentials,
         )
     } else {
@@ -1325,6 +1326,7 @@ fn run(
                     session::Launch {
                         profile,
                         supplied_profile: supplied_profile.as_deref(),
+                        explicit_selection: explicit_signer,
                         identity_file: options.identity_file.as_deref(),
                         site: options.site.as_deref(),
                         target,
