@@ -83,7 +83,7 @@ enum Mode {
     },
 }
 
-fn client_path() -> Option<PathBuf> {
+pub(crate) fn client_path() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -96,7 +96,7 @@ fn client_path() -> Option<PathBuf> {
         .map(|base| base.join("tixology/client.env"))
 }
 
-fn has_env_credentials() -> bool {
+pub(crate) fn has_env_credentials() -> bool {
     AUTH_ENV.iter().any(|name| env::var_os(name).is_some())
 }
 

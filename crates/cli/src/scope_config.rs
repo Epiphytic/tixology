@@ -1,0 +1,413 @@
+use std::{
+    env, fs,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    CliError, Credentials, Options, canonical_origin, failure, init, input_error, keystore,
+    lifecycle, nostr_public_key, validate_id,
+};
+
+type Result<T> = std::result::Result<T, CliError>;
+
+pub(crate) struct Checkout {
+    root: PathBuf,
+    git_dir: PathBuf,
+    common_dir: PathBuf,
+}
+
+impl Checkout {
+    pub(crate) fn discover(start: &Path) -> Result<Option<Self>> {
+        let output = match Command::new("git")
+            .current_dir(start)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env_remove("GIT_CEILING_DIRECTORIES")
+            .env_remove("GIT_DISCOVERY_ACROSS_FILESYSTEM")
+            .args([
+                "rev-parse",
+                "--path-format=absolute",
+                "--show-toplevel",
+                "--absolute-git-dir",
+                "--git-common-dir",
+            ])
+            .output()
+        {
+            Ok(output) => output,
+            Err(error) if error.kind() == ErrorKind::NotFound => return undiscovered(start),
+            Err(error) => return Err(failure(error)),
+        };
+        if !output.status.success() {
+            return undiscovered(start);
+        }
+        let path_error = || input_error("Git did not report the checkout and metadata paths");
+        let paths = output.stdout.strip_suffix(b"\n").ok_or_else(path_error)?;
+        let paths: Vec<_> = paths.split(|byte| *byte == b'\n').collect();
+        let [root, git_dir, common_dir] = paths.as_slice() else {
+            return Err(path_error());
+        };
+        let absolute = |path: &[u8]| {
+            #[cfg(unix)]
+            let path = {
+                use std::os::unix::ffi::OsStrExt;
+                Path::new(std::ffi::OsStr::from_bytes(path))
+            };
+            #[cfg(not(unix))]
+            let path = Path::new(std::str::from_utf8(path).map_err(input_error)?);
+            if !path.is_absolute() {
+                return Err(path_error());
+            }
+            fs::canonicalize(path).map_err(failure)
+        };
+        let checkout = Self {
+            root: absolute(root)?,
+            git_dir: absolute(git_dir)?,
+            common_dir: absolute(common_dir)?,
+        };
+        if !fs::canonicalize(start)
+            .map_err(failure)?
+            .starts_with(&checkout.root)
+        {
+            return Err(input_error(
+                "Git reported a worktree root outside the current checkout",
+            ));
+        }
+        if checkout.is_linked() {
+            checkout.verify_linked()?;
+        }
+        Ok(Some(checkout))
+    }
+
+    pub(crate) fn is_linked(&self) -> bool {
+        self.git_dir != self.common_dir
+    }
+
+    fn verify_linked(&self) -> Result<()> {
+        let invalid = || input_error("Git worktree registration does not match this checkout");
+        if self.git_dir.parent() != Some(self.common_dir.join("worktrees").as_path()) {
+            return Err(invalid());
+        }
+        let backlink = fs::read(self.git_dir.join("gitdir")).map_err(|_| invalid())?;
+        let path = backlink.strip_suffix(b"\n").unwrap_or(&backlink);
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt;
+            Path::new(std::ffi::OsStr::from_bytes(path))
+        };
+        #[cfg(not(unix))]
+        let path = Path::new(std::str::from_utf8(path).map_err(input_error)?);
+        let marker = self.root.join(".git");
+        if !fs::symlink_metadata(&marker).is_ok_and(|metadata| metadata.is_file())
+            || fs::canonicalize(self.git_dir.join(path)).ok().as_deref() != Some(&marker)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn common_dir(&self) -> &Path {
+        &self.common_dir
+    }
+
+    pub(crate) fn worktree_root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn worktree_git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
+    pub(crate) fn repository_binding(&self) -> Result<PathBuf> {
+        location("repository", self.common_dir(), None)
+    }
+
+    fn enrolled_repository(&self) -> Result<Option<Binding>> {
+        let repository = Binding::read(&self.repository_binding()?)?;
+        if let Some(repository) = &repository
+            && !self.is_linked()
+            && repository.checkout_root.as_deref() != Some(self.worktree_root())
+        {
+            return Err(input_error(
+                "enrolled primary checkout does not match the Git worktree root",
+            ));
+        }
+        Ok(repository)
+    }
+
+    pub(crate) fn worktree_binding(&self) -> Result<PathBuf> {
+        location(
+            "worktree",
+            self.worktree_git_dir(),
+            Some(self.worktree_root()),
+        )
+    }
+}
+
+fn undiscovered(start: &Path) -> Result<Option<Checkout>> {
+    if start
+        .ancestors()
+        .any(|dir| fs::symlink_metadata(dir.join(".git")).is_ok())
+    {
+        return Err(input_error("could not resolve Git checkout metadata"));
+    }
+    Ok(None)
+}
+
+fn scope_dir() -> Option<PathBuf> {
+    let client = init::client_path()?;
+    Some(
+        client
+            .parent()
+            .expect("client path has a directory")
+            .join("scopes"),
+    )
+}
+
+fn location(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<PathBuf> {
+    let directory =
+        scope_dir().ok_or_else(|| input_error("set HOME or an absolute XDG_CONFIG_HOME"))?;
+    let mut digest = Sha256::new();
+    digest.update(scope);
+    digest.update(b"\0");
+    digest.update(metadata_dir.as_os_str().as_encoded_bytes());
+    let metadata = fs::metadata(metadata_dir).map_err(failure)?;
+    if let Ok(created) = metadata.created() {
+        let instant = created
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(failure)?;
+        digest.update(b"\0birth\0");
+        digest.update(instant.as_nanos().to_be_bytes());
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            digest.update(b"\0inode\0");
+            digest.update(metadata.dev().to_be_bytes());
+            digest.update(metadata.ino().to_be_bytes());
+        }
+    }
+    if let Some(root) = root {
+        digest.update(b"\0");
+        digest.update(root.as_os_str().as_encoded_bytes());
+    }
+    let name = format!("{}.json", hex::encode(digest.finalize()));
+    Ok(directory.join(name))
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Binding {
+    pub(crate) origin: String,
+    pub(crate) project: String,
+    pub(crate) profile: String,
+    pub(crate) public_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) checkout_root: Option<PathBuf>,
+}
+
+impl Binding {
+    pub(crate) fn read(path: &Path) -> Result<Option<Self>> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Err(input_error("use a regular Git scope registration file")),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(failure(error)),
+        }
+        let contents = fs::read(path).map_err(failure)?;
+        let binding: Self = serde_json::from_slice(&contents)
+            .map_err(|error| input_error(format!("{}: {error}", path.display())))?;
+        binding.validate()?;
+        Ok(Some(binding))
+    }
+
+    // Called by scoped init while it holds the configuration lock.
+    pub(crate) fn write(&self, path: &Path) -> Result<()> {
+        self.validate()?;
+        let parent = path.parent().expect("binding path has a directory");
+        fs::create_dir_all(parent).map_err(failure)?;
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce)
+            .map_err(|_| failure("could not stage Git scope registration"))?;
+        let staged = parent.join(format!(".scope-stage-{}", hex::encode(nonce)));
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&staged).map_err(failure)?;
+        let result = (|| {
+            serde_json::to_writer(&mut file, self).map_err(failure)?;
+            file.write_all(b"\n").map_err(failure)?;
+            file.sync_all().map_err(failure)?;
+            fs::rename(&staged, path).map_err(failure)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(staged);
+        }
+        result
+    }
+
+    fn validate(&self) -> Result<()> {
+        let (origin, _) = canonical_origin(&self.origin).map_err(input_error)?;
+        if self.origin != origin {
+            return Err(input_error(
+                "Git scope registration requires a canonical origin",
+            ));
+        }
+        validate_id(&self.project).map_err(input_error)?;
+        keystore::profile_name(&self.profile)?;
+        nostr_public_key(&self.public_key).map_err(input_error)?;
+        Ok(())
+    }
+
+    fn check_target(&self, options: &Options) -> Result<()> {
+        if let Some(origin) = &options.origin
+            && canonical_origin(origin).map_err(input_error)?.0 != self.origin
+        {
+            return Err(input_error(
+                "origin conflicts with the configured Git scope",
+            ));
+        }
+        if let Some(project) = &options.project
+            && *project != self.project
+        {
+            return Err(input_error(
+                "project conflicts with the configured Git scope",
+            ));
+        }
+        Ok(())
+    }
+
+    fn credentials(&self) -> Result<Credentials> {
+        let credentials = Credentials::from_env(Some(&self.profile))?;
+        if credentials.public_key().map_err(input_error)? != self.public_key {
+            return Err(input_error(
+                "Git scope signer does not match its pinned public key",
+            ));
+        }
+        Ok(credentials)
+    }
+}
+
+pub(crate) fn apply_defaults(
+    options: &mut Options,
+    explicit_signer: bool,
+    explicit_site: bool,
+) -> Result<(bool, Option<Credentials>)> {
+    let Some(directory) = scope_dir() else {
+        return Ok((false, None));
+    };
+    if !directory.try_exists().map_err(failure)? {
+        return Ok((false, None));
+    }
+    let Some(checkout) = Checkout::discover(&env::current_dir().map_err(failure)?)? else {
+        return Ok((false, None));
+    };
+    let worktree = Binding::read(&checkout.worktree_binding()?)?;
+    let repository = checkout.enrolled_repository()?;
+    let worktree_enrolled = worktree.is_some();
+    let Some(binding) = worktree.or(repository) else {
+        return Ok((false, None));
+    };
+    if options.site.is_some() && (!explicit_site || !explicit_signer) {
+        return Err(input_error(
+            "a configured Git scope requires explicit --site and signing identity to override its target",
+        ));
+    }
+    if explicit_signer {
+        if options.site.is_none() {
+            if (options.origin.is_none() || options.project.is_none())
+                && let Some(profile) = &options.profile
+                && let Some((origin, project)) = lifecycle::project_target(profile)?
+            {
+                options.origin.get_or_insert(origin);
+                options.project.get_or_insert(project);
+            }
+            options.origin.get_or_insert(binding.origin);
+            options.project.get_or_insert(binding.project);
+        }
+        return Ok((true, None));
+    }
+
+    binding.check_target(options)?;
+    let unconfigured_linked = checkout.is_linked() && !worktree_enrolled;
+    let credentials = if init::has_env_credentials() {
+        return Err(inherited_signer_error());
+    } else if let Some(profile) = &options.profile {
+        if !unconfigured_linked && *profile == binding.profile {
+            binding.credentials()?
+        } else {
+            let Some((origin, project, public_key)) = lifecycle::managed_worker_target(profile)?
+            else {
+                return Err(inherited_signer_error());
+            };
+            if origin != binding.origin || project != binding.project {
+                return Err(inherited_signer_error());
+            }
+            let credentials = Credentials::from_env(Some(profile))?;
+            if credentials.public_key().map_err(input_error)? != public_key {
+                return Err(input_error(
+                    "managed worker does not match its pinned public key",
+                ));
+            }
+            credentials
+        }
+    } else {
+        if unconfigured_linked {
+            return Err(input_error(
+                "unconfigured linked worktree; run tix init --worktree or select a scoped identity",
+            ));
+        }
+        let credentials = binding.credentials()?;
+        options.profile = Some(binding.profile);
+        credentials
+    };
+    options.origin.get_or_insert(binding.origin);
+    options.project.get_or_insert(binding.project);
+    Ok((true, Some(credentials)))
+}
+
+fn inherited_signer_error() -> CliError {
+    input_error("inherited credentials conflict with the configured Git scope")
+}
+
+pub(crate) fn print_workspace(options: &Options) -> Result<()> {
+    if options.site.is_some()
+        || options.profile.is_some()
+        || options.identity_file.is_some()
+        || init::has_env_credentials()
+    {
+        return Err(input_error(
+            "workspace credentials require the bound worktree signer",
+        ));
+    }
+    let unbound = || input_error("no Tixology worktree binding");
+    let checkout =
+        Checkout::discover(&env::current_dir().map_err(failure)?)?.ok_or_else(unbound)?;
+    let binding = match Binding::read(&checkout.worktree_binding()?)? {
+        Some(binding) => binding,
+        None if !checkout.is_linked() => checkout.enrolled_repository()?.ok_or_else(unbound)?,
+        None => return Err(unbound()),
+    };
+    binding.check_target(options)?;
+    let stdout = std::io::stdout();
+    let mut stdout = stdout.lock();
+    let public_reference = serde_json::json!({
+        "origin": binding.origin,
+        "project": binding.project,
+        "profile": binding.profile,
+        "public_key": binding.public_key,
+    });
+    serde_json::to_writer(&mut stdout, &public_reference).map_err(failure)?;
+    writeln!(stdout).map_err(failure)
+}

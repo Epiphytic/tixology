@@ -18,6 +18,8 @@ const AUTO_INTERVAL: i64 = 60;
 #[derive(Subcommand)]
 pub(crate) enum Command {
     Gc,
+    /// Print the current worktree’s registered public signer and target
+    Workspace,
     Attach {
         #[arg(long)]
         pid: u32,
@@ -201,12 +203,16 @@ fn process_start(pid: u32) -> Result<Option<String>> {
 }
 
 pub(crate) fn project_target(profile: &str) -> Result<Option<(String, String)>> {
+    Ok(managed_worker_target(profile)?.map(|(origin, project, _)| (origin, project)))
+}
+
+pub(crate) fn managed_worker_target(profile: &str) -> Result<Option<(String, String, String)>> {
     Ok(inventory(false, |inv, _| {
         Ok(inv
             .workers
             .get(profile)
             .filter(|w| !w.origin.is_empty() && !w.project.is_empty())
-            .map(|w| (w.origin.clone(), w.project.clone())))
+            .map(|w| (w.origin.clone(), w.project.clone(), w.public_key.clone())))
     })?
     .flatten())
 }
