@@ -149,6 +149,7 @@ impl Client<'_> {
                     }
                     Ok(Message::Ping(_)) => {
                         if socket.flush().is_err() {
+                            execution_trace::socket_wait_outcome(clock, "disconnected");
                             break;
                         }
                     }

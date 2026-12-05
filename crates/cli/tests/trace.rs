@@ -168,7 +168,26 @@ fn plugin_record_keeps_prompt_text_private_and_redacts_known_secrets() {
         "--revision",
         "2",
     ];
-    assert_eq!(json(fixture.cli("repo", origin, &args))["recorded"], false);
+    let mut disabled = fixture
+        .command("repo", origin, &args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Keep the writer open so a reader would block waiting for EOF.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while disabled.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            disabled.kill().unwrap();
+            disabled.wait().unwrap();
+            panic!("disabled collector tried to read prompt input");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        json(disabled.wait_with_output().unwrap())["recorded"],
+        false
+    );
     json(fixture.cli("repo", origin, &["trace", "enable"]));
     let mut child = fixture
         .command("repo", origin, &args)

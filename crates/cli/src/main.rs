@@ -775,7 +775,12 @@ fn watch(
                 output.flush().map_err(failure)?;
                 clock = Clock::start();
             }
-            Message::Ping(_) => socket.flush().map_err(failure)?,
+            Message::Ping(_) => {
+                if let Err(error) = socket.flush() {
+                    execution_trace::socket_wait_outcome(clock, "disconnected");
+                    return Err(failure(error));
+                }
+            }
             Message::Close(frame) => {
                 let _ = socket.flush();
                 if let Some(frame) = frame

@@ -718,6 +718,10 @@ pub(crate) fn wait_message(
         Ok(_) => return,
         Err(_) => "disconnected",
     };
+    socket_wait_outcome(clock, outcome);
+}
+
+pub(crate) fn socket_wait_outcome(clock: Clock, outcome: &'static str) {
     emit(TraceKind::Wait, clock, |event| {
         event.outcome = Some(outcome.into())
     });
@@ -760,19 +764,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn x509_watch_handshake_failure_records_a_request_span() {
+    fn x509_watch_connection_and_handshake_failures_record_request_spans() {
         const CHILD: &str = "TIXOLOGY_TEST_X509_WATCH_CHILD";
-        if env::var_os(CHILD).is_some() {
+        if let Ok(mode) = env::var(CHILD) {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = Url::parse(&format!(
                 "https://{}/projects/test/watch",
                 listener.local_addr().unwrap()
             ))
             .unwrap();
-            let server = std::thread::spawn(move || {
-                // Closing after accepting TCP forces a TLS handshake failure.
-                let (_stream, _) = listener.accept().unwrap();
-            });
+            let server = if mode == "handshake" {
+                Some(std::thread::spawn(move || {
+                    // Closing after accepting TCP forces a TLS handshake failure.
+                    let (_stream, _) = listener.accept().unwrap();
+                }))
+            } else {
+                // Refuse the TCP connection before TLS starts.
+                drop(listener);
+                None
+            };
             RECORDER.with_borrow_mut(|recorder| {
                 *recorder = Some(Recorder {
                     scope: None,
@@ -796,32 +806,36 @@ mod tests {
             }));
             let request = Request::new(Method::GET, "/watch", None);
             assert!(matches!(connect_watch(request, url, &creds), Err((1, _))));
-            server.join().unwrap();
+            if let Some(server) = server {
+                server.join().unwrap();
+            }
             return;
         }
 
-        let output = std::process::Command::new(env::current_exe().unwrap())
-            .env(CHILD, "1")
-            .args([
-                "--exact",
-                "execution_trace::tests::x509_watch_handshake_failure_records_a_request_span",
-                "--nocapture",
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let event = stderr
-            .lines()
-            .find_map(|line| {
-                serde_json::from_str::<Value>(line)
-                    .ok()
-                    .filter(|event| event["kind"] == "request")
-            })
-            .expect("missing request span for failed TLS handshake");
-        assert_eq!(event["request_route"], "/watch");
-        assert_eq!(event["request_method"], "GET");
-        assert_eq!(event["outcome"], "failure");
-        assert!(event["http_status"].is_null());
+        for mode in ["connect", "handshake"] {
+            let output = std::process::Command::new(env::current_exe().unwrap())
+                .env(CHILD, mode)
+                .args([
+                    "--exact",
+                    "execution_trace::tests::x509_watch_connection_and_handshake_failures_record_request_spans",
+                    "--nocapture",
+                ])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let event = stderr
+                .lines()
+                .find_map(|line| {
+                    serde_json::from_str::<Value>(line)
+                        .ok()
+                        .filter(|event| event["kind"] == "request")
+                })
+                .unwrap_or_else(|| panic!("missing X.509 request span for {mode} failure"));
+            assert_eq!(event["request_route"], "/watch");
+            assert_eq!(event["request_method"], "GET");
+            assert_eq!(event["outcome"], "failure");
+            assert!(event["http_status"].is_null());
+        }
     }
 }
