@@ -1065,13 +1065,13 @@ in: :externalReferencePlan;
 on: :cli, :agentWorkflows, hooks:, v:;
 ev: knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0, knowledgePlan:\#v-review-the-execution-data-and-prioritize-improvements, <pull/24/files>.
 
-:phasePExecutionProfiler a :Change;
-l: 'feat(cli): profile checkout-scoped agent execution';
-s: 'pending';
+:phasePExecutionProfiler a pr:;
+l: 'feat(cli): profile agent execution in scoped worktrees';
+no: 28; :url <pull/28>; s: 'open';
 i: 'tixology-profile-first','phase-p-ontologies','phase-p-ontology-wire-size';
 f: :gitScopedIdentityPr,:externalReferencePlan;
 on: :cli,:executionTraces,hooks:,:agentTraceInputs,v:,:executionTraceReports,rg:;
-n: 'Adds opt-in local traces, debug diagnostics and reports. Records exact Codex and Claude submissions and marks opaque assembled context. Compacts Turtle syntax for repository import within the existing request cap.';
+n: 'Adds opt-in local traces, debug diagnostics and reports. Live Codex Sol and Claude fixtures verify exact submissions across revisions and one completion per ticket. Opaque context remains unobserved. Compacts Turtle to fit the import cap.';
 ev: cs:execution_trace.rs,cs:trace_store.rs,cs:trace_report.rs,qa:trace_cost.py,qa:live_agent_trace.py,test:imports.rs,ot:.
 
 :scopeExecutionEvidenceLocally a d:;

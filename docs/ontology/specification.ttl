@@ -529,7 +529,7 @@ t: qa:agent_turn.py,qa:live_agent_trace.py,qa:probe_agent_hooks.py.
 u: :verification;
 r:seeAlso :executionTraces,:agentTraceInputs;
 l: 'Execution timing and coverage reports';
-c: 'Reports aggregate retained calls, requests, retries, waits and confirmed claim timing by phase, host and workflow. They show hourly counts, nearest-rank elapsed percentiles and missing endpoints. Queue and active time, dropped events and unobserved attempts remain unknown.';
+c: 'Reports aggregate retained calls, requests, retries, waits and confirmed claim timing by phase, host and workflow. They show hourly counts, nearest-rank timings, missing endpoints and known drops and evictions. Queue and active time and unobserved attempts stay unknown.';
 i: cl:trace_report.rs,cl:execution_trace.rs;
 t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py.
 
