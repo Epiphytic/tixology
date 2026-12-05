@@ -65,6 +65,11 @@ def launch(binary, runner, command, env=None):
 def main(arguments):
     pin_workspace(identity_selection())
     binary = tix_binary()
+    internal = arguments[:1] in (["--in-session"], ["--attached-host"], ["--supervised-loop"])
+    socket = os.environ.get("TIXOLOGY_SESSION_SOCKET")
+    capability = os.environ.get("TIXOLOGY_SESSION_CAPABILITY")
+    if (internal or socket is not None or capability is not None) and not (socket and capability):
+        raise ValueError("a complete Tixology signing session is required")
     if arguments and arguments[0] == "--attached-host":
         return attached_host(binary, arguments[1:])
     in_session = bool(arguments and arguments[0] == "--in-session")
@@ -86,7 +91,7 @@ def main(arguments):
     if not supervised and not in_session:
         if options.loop:
             os.environ.pop("TIXOLOGY_TURN_BINDING", None)
-        if any(key in os.environ for key in ("TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY")):
+        if socket:
             subprocess.run([binary, "pubkey"], cwd=workspace_directory(), check=True,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         else:

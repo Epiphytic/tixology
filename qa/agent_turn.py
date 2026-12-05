@@ -33,7 +33,7 @@ class AgentTurn(unittest.TestCase):
             "if sys.argv[1:4] == ['session', 'run', '--']:\n"
             "    if os.environ.get('TEST_SESSION_FAILURE'): sys.exit(42)\n"
             "    with open(os.environ['TEST_SESSION_LOG'], 'a') as output: print('start', file=output)\n"
-            "    os.execvpe(sys.argv[4], sys.argv[4:], {**os.environ, 'TEST_SESSION_ACTIVE': '1'})\n"
+            "    os.execvpe(sys.argv[4], sys.argv[4:], {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
             "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
             "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
             "if sys.argv[1:3] == ['credentials', 'workspace']:\n"
@@ -104,7 +104,8 @@ class AgentTurn(unittest.TestCase):
         for option in tuple(self.env):
             if option.startswith("TIXOLOGY_TRACE_"):
                 self.env.pop(option)
-        for option in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT"):
+        for option in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_SESSION_SOCKET",
+                       "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_KEYCHAIN"):
             self.env.pop(option, None)
         self.codex = {
             "hook_event_name": "Stop",
@@ -371,6 +372,21 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
                 self.assertEqual(result.returncode == 0, active == "1", result.stderr)
                 self.assertEqual("host started" in result.stdout, active == "1")
                 self.assertFalse((self.directory / "session.log").exists())
+
+    def test_internal_or_partial_session_cannot_start_host(self):
+        launcher = HOOK.with_name("agent-launch.py")
+        for args, extra in [
+            (["--in-session"], {}), (["--attached-host"], {}),
+            ([], {"TIXOLOGY_SESSION_SOCKET": "/partial", "TEST_SESSION_ACTIVE": "1"}),
+        ]:
+            with self.subTest(args=args, extra=extra):
+                host = [sys.executable, "-c", "print('host started')"]
+                command = [*args, *([] if args == ["--attached-host"] else ["--"]), *host]
+                result = subprocess.run([sys.executable, launcher, *command], cwd=self.directory,
+                                        env={**self.env, **extra}, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(b"host started", result.stdout)
+                self.assertFalse(self.lifecycle_log.exists())
 
     def test_failed_session_preflight_does_not_start_host(self):
         self.env["TEST_SESSION_FAILURE"] = "1"
