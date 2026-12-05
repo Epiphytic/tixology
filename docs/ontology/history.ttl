@@ -1108,7 +1108,7 @@ ev: <pull/29/files>,cs:session.rs,qa:agent_turn.py,qa:secret-service.sh,qa:test_
 :loadAgentSignerAtLaunch a d:;
 l: 'Keep one signer for the attached command';
 in: :unattendedAgentSession; on: :signingSession, hooks:;
-n: 'Pin the executable and preflight credentials before hosts start. Hooks and workers inherit the signer.';
+n: 'Pin the executable and scope. Preflight before launch. macOS can disable authorization dialogs.';
 ev: cs:session.rs,qa:agent_turn.py,qa:live_agent_workflow.py.
 
 :isolateFixtureKeychains a d:;

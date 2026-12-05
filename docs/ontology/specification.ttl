@@ -470,9 +470,9 @@ t: qa:credential_gc.py, ct:keystore.rs, qa:worktree_identities.py, qa:live_agent
 :signingSession a k:;
 u: :signingProfiles;
 l: 'Preflight Nostr credentials for a command';
-c: 'Session run resolves the Nostr key before launch and pins origin, project and signer. Descendants inherit signer access. Run or check must preflight the signer and bound lease before launch. Invalid inherited access fails closed. In-session leases stay in memory. A new session can resume a live claim. The signer expires at command exit.';
+c: 'Session run requires origin and project and preflights a native Nostr signer and any bound lease. macOS --no-prompt disables dialogs. Inherited signing access expires at command exit. Invalid access fails closed. Leases stay in memory. A fresh session can resume live claims.';
 i: cl:session.rs, <crates/cli/README.md>, h:scripts\/agent-launch.py;
-t: ct:session.rs, qa:agent_turn.py, qa:live_agent_workflow.py, qa:secret-service.sh.
+t: ct:session.rs, cl:session\/tests.rs, qa:agent_turn.py, qa:live_agent_workflow.py, qa:secret-service.sh.
 
 :supervisedWorkerLoop a k:;
 u: :agentWorkflows;
