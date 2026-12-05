@@ -44,6 +44,7 @@ printf '{"id":"one","path":"/task/one/","title":"Keyring smoke test"}' |
 export TIXOLOGY_PROJECT=credential-gc
 "$cli" --profile demo bootstrap >/dev/null
 TIX_QA_PRIVATE_SESSION=1 python3 "$3" "$cli" "$server"
+python3 "$(dirname "$3")/oidc_session.py" "$cli" "$server"
 TIX_QA_PRIVATE_SESSION=1 python3 "$(dirname "$3")/worktree_identities.py" "$cli" native --native-server "$server"
 
 python3 - "$cli" <<'PY'
