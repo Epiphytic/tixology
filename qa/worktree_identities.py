@@ -9,10 +9,11 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 from time import perf_counter
 
-from live_agent_turn import SECURITY, command
+from live_agent_turn import HOOK, LAUNCHER, SECURITY, command
 import run
 
 
@@ -83,8 +84,22 @@ def exercise(root, tix, host):
             if scope == "task":
                 denied("init", "--worktree", "--full", cwd=nested)
                 denied("claim", "phase", cwd=nested)
-                claim = json.loads(cli("claim-next", cwd=nested))
+                binding = root / "task-binding.json"
+                claim = json.loads(cli("claim-next", "--turn-binding", binding, cwd=nested))
                 assert claim["task"]["id"] == "child" and not claim["context"]["can_grant"]
+                # Model hosts may change cwd between launch and the Stop callback.
+                callback = (
+                    "import os,sys; os.chdir(sys.argv[1]); "
+                    "os.execv(sys.executable,[sys.executable,sys.argv[2],'stop'])"
+                )
+                comment = "Scoped hook wrote to this task."
+                hook_env = {**env, "TIXOLOGY_TURN_BINARY": str(tix),
+                            "TIXOLOGY_TURN_BINDING": str(binding), "TIXOLOGY_TURN_COMMENT": comment}
+                command([sys.executable, LAUNCHER, "--", sys.executable, "-c", callback, repo, HOOK],
+                        env=hook_env, cwd=nested, data=json.dumps(
+                            {"hook_event_name": "Stop", "turn_id": "scoped-fixture"}))
+                updates = json.loads(cli("comments", "child", cwd=nested))["updates"]
+                assert any(row["comment"] == comment and row["owner"] == key for row in updates)
             if scope == "phase":
                 assert json.loads(cli("read", "phase", cwd=nested))["id"] == "phase"
                 result = json.loads(cli("subagent", "new", "--operation", "phase-reader",

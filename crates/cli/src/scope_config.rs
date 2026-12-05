@@ -143,11 +143,7 @@ impl Checkout {
     }
 
     pub(crate) fn worktree_binding(&self) -> Result<PathBuf> {
-        location(
-            "worktree",
-            self.worktree_git_dir(),
-            Some(self.worktree_root()),
-        )
+        worktree_location(self.worktree_git_dir(), self.worktree_root())
     }
 }
 
@@ -169,6 +165,10 @@ fn scope_dir() -> Option<PathBuf> {
             .expect("client path has a directory")
             .join("scopes"),
     )
+}
+
+pub(crate) fn worktree_location(metadata_dir: &Path, root: &Path) -> Result<PathBuf> {
+    location("worktree", metadata_dir, Some(root))
 }
 
 fn location(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<PathBuf> {

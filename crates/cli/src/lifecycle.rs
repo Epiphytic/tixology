@@ -65,15 +65,8 @@ impl Worktree {
         if !self.git_dir.try_exists().map_err(failure)? {
             return Ok(false);
         }
-        if !self.root.try_exists().map_err(failure)? {
-            // Git retains admin data for a moved, locked or temporarily unmounted worktree.
-            return Ok(true);
-        }
-        let Some(checkout) = crate::scope_config::Checkout::discover(&self.root)? else {
-            // Failure to discover Git is not sufficient evidence of deletion.
-            return Ok(true);
-        };
-        Ok(checkout.is_linked() && checkout.worktree_binding()?.file_name() == self.registration.file_name())
+        let current = crate::scope_config::worktree_location(&self.git_dir, &self.root)?;
+        Ok(current.file_name() == self.registration.file_name())
     }
 }
 #[derive(Deserialize, Serialize)]
@@ -266,6 +259,7 @@ fn managed_key(
 ) -> Result<String> {
     inventory(true, |inv, path| {
         if let Some(prior) = inv.workers.get(profile)
+            && (prior.worktree.is_some() || worktree.is_some())
             && (prior.worktree != worktree
                 || prior.origin != origin
                 || prior.project != project
