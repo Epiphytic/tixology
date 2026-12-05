@@ -42,6 +42,37 @@ struct Worker {
     public_key: String,
     created: i64,
     processes: BTreeMap<u32, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worktree: Option<Worktree>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+struct Worktree {
+    root: PathBuf,
+    registration: PathBuf,
+    common_dir: PathBuf,
+    git_dir: PathBuf,
+}
+
+impl Worktree {
+    fn survives(&self) -> Result<bool> {
+        // A repository on an offline volume may come back with all keys still in use.
+        if !self.common_dir.try_exists().map_err(failure)? {
+            return Ok(true);
+        }
+        if !self.git_dir.try_exists().map_err(failure)? {
+            return Ok(false);
+        }
+        if !self.root.try_exists().map_err(failure)? {
+            // Git retains admin data for a moved, locked or temporarily unmounted worktree.
+            return Ok(true);
+        }
+        let Some(checkout) = crate::scope_config::Checkout::discover(&self.root)? else {
+            // Failure to discover Git is not sufficient evidence of deletion.
+            return Ok(true);
+        };
+        Ok(checkout.is_linked() && checkout.worktree_binding()?.file_name() == self.registration.file_name())
+    }
 }
 #[derive(Deserialize, Serialize)]
 struct Lease {
@@ -186,7 +217,58 @@ pub(crate) fn worker(
     project: &str,
     operation: &str,
 ) -> Result<String> {
+    managed_key(profile, origin, project, operation, None)
+}
+
+pub(crate) fn is_worktree_profile(name: &str) -> bool {
+    name.strip_prefix("tree-").is_some_and(|suffix| {
+        suffix.len() == 24 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+pub(crate) fn scoped_worktree(
+    profile: &str,
+    origin: &str,
+    project: &str,
+    root: &Path,
+    registration: &Path,
+) -> Result<String> {
+    if !is_worktree_profile(profile) {
+        return Err(input_error("invalid managed worktree profile"));
+    }
+    let checkout = crate::scope_config::Checkout::discover(root)?
+        .ok_or_else(|| input_error("worktree registration requires a Git checkout"))?;
+    if !checkout.is_linked() || checkout.worktree_binding()? != registration {
+        return Err(input_error("worktree registration does not match checkout"));
+    }
+    let common_dir = checkout.common_dir().to_owned();
+    let worktree = Worktree {
+        root: root.to_owned(),
+        registration: registration.to_owned(),
+        common_dir,
+        git_dir: checkout.worktree_git_dir().to_owned(),
+    };
+    managed_key(profile, origin, project, "", Some(worktree))
+}
+
+fn managed_key(
+    profile: &str,
+    origin: &str,
+    project: &str,
+    operation: &str,
+    worktree: Option<Worktree>,
+) -> Result<String> {
     inventory(true, |inv, path| {
+        if let Some(prior) = inv.workers.get(profile)
+            && (prior.worktree != worktree
+                || prior.origin != origin
+                || prior.project != project
+                || prior.operation != operation)
+        {
+            return Err(input_error(
+                "existing worker registration does not match enrollment",
+            ));
+        }
         if let Some(secret) = keystore::find(profile, None)? {
             let public = tixology_identity::public_key(&secret).map_err(input_error)?;
             if inv
@@ -212,6 +294,7 @@ pub(crate) fn worker(
                     operation: operation.to_owned(),
                     created: now()?,
                     processes: BTreeMap::new(),
+                    worktree,
                 },
             );
             persist(path, &serde_json::to_vec(inv).map_err(failure)?)
@@ -307,7 +390,11 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
             .map(|lease| lease.owner.as_str())
             .collect::<std::collections::BTreeSet<_>>();
         for (name, w) in &mut inv.workers {
-            if w.processes.is_empty() && time < w.created + LAUNCH_WINDOW {
+            if let Some(registration) = &w.worktree {
+                if registration.survives()? {
+                    continue;
+                }
+            } else if w.processes.is_empty() && time < w.created + LAUNCH_WINDOW {
                 continue;
             }
             if leased.contains(w.public_key.as_str()) {
@@ -335,4 +422,23 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
         Ok(count)
     })?
     .unwrap_or_default())
+}
+
+#[cfg(test)]
+mod worktree_tests {
+    use super::*;
+
+    #[test]
+    fn worktree_profiles_are_distinct_from_disposable_workers_and_repository_keys() {
+        let suffix = "abcdef0123456789abcdef01";
+        assert!(is_worktree_profile(&format!("tree-{suffix}")));
+        for profile in [
+            "repo-abcdef0123456789abcdef01",
+            "tree-short",
+            "tree-0123456789abcdef0123456Z",
+            "agent-abcdef0123456789abcdef01",
+        ] {
+            assert!(!is_worktree_profile(profile));
+        }
+    }
 }
