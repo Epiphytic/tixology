@@ -33,6 +33,7 @@
 @prefix r: <http://www.w3.org/2000/01/rdf-schema#>.
 @prefix dt: <http://www.w3.org/2001/XMLSchema#dateTime>.
 @prefix claimDesign: <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#>.
+@prefix hooks: <urn:tixology:repo:hostTurnHooks>.
 @prefix wc: <urn:tixology:repo:workerCredentialLifecycle>.
 @prefix cr: <urn:tixology:repo:cliReleasePublication>.
 @prefix dr: <urn:tixology:repo:devWorkerRelease>.
@@ -695,7 +696,7 @@ merge: c:de971852e4650a34cf3354b497b5d805ae641c16;
 at: "2026-12-04T04:15:44Z"^^dt:;
 item: "tixology-7o6", "tixology-7o6.1", "tixology-7o6.2", "tixology-7o6.3", "tixology-7o6.4", "tixology-7o6.5", "tixology-7o6.6", "tixology-7o6.7", "tixology-7o6.8";
 after: wdg:, :orgRunnerFleet;
-on: :specification, :migrations, auth:, :delegation, da:, :tasks, :handoff, :queue, lr:, :context, :memory, :watches, :watchRecovery, :cli, :cliLocalInit, signing:, v:, rg:, :agentWorkflows, :claimResume, :claimContext, sub:, :reviewedProposals, :workflowQueueWatches, :hostTurnHooks, wc:, :supervisedWorkerLoop;
+on: :specification, :migrations, auth:, :delegation, da:, :tasks, :handoff, :queue, lr:, :context, :memory, :watches, :watchRecovery, :cli, :cliLocalInit, signing:, v:, rg:, :agentWorkflows, :claimResume, :claimContext, sub:, :reviewedProposals, :workflowQueueWatches, hooks:, wc:, :supervisedWorkerLoop;
 ev: <pull/17/files>, c:28eec477971d998a65510c32f570661f3b3849f9, main:docs\/task-loop.md,
 st:, ht:,
 ot:.
@@ -740,7 +741,7 @@ test:worker_pool.rs.
 l: "Use one authenticated update protocol for three host integrations";
 note: "Use the host's documented turn hook to deliver a signer-bound comment and optional explicit state. Save the outbox alongside its public claim reference and keep the lease token in the OS credential store. Deduplicate against the original signed update after acknowledgement. Retain retryable items and show rejections. Require explicit state for completion.";
 in: wi:;
-on: :hostTurnHooks, lr:, wc:;
+on: hooks:, lr:, wc:;
 ev: c:e71c93d3e27a622534d3968dbc0ab8a8073c70be, main:integrations\/agent-turn\/README.md,
 qa:agent_turn.py, qa:live_agent_turn.py.
 
@@ -755,7 +756,7 @@ ev: cs:init.rs, main:crates\/cli\/README.md.
 l: "Exercise the workflow on both runtimes and with actual agent host launches";
 note: "Run shared signed contracts against native SQLite and local workerd. Use actual installed Codex, Claude Code and Antigravity CLI for turn-hook delivery. Test worker collection with real disposable macOS Keychain and Linux Secret Service stores. The release-check workflow includes a Linux collection job on the configured Epiphytic fleet. The local run also used fresh Codex and Claude Code sessions for a scoped proposal and review, then claimed the approved follow-up with an independent worker. The GitHub check rollup was empty when this history was reconciled.";
 in: wi:;
-on: v:, :hostTurnHooks, wc:, :agentWorkflows;
+on: v:, hooks:, wc:, :agentWorkflows;
 ev: c:83e1d161e39a57f5ca99e41d0df3ad832ad852be,
 c:ef2ab4ad2a6ffe671691ba2c99cbe8847e1ae897, c:4c01710981ef20a6d3e701c17da56bf39c4e8cc2,
 test:agent_context.rs, qa:live_agent_turn.py,
@@ -782,7 +783,7 @@ test:imports.rs, ot:.
 l: "Fence worker continuation on acknowledged ticket completion";
 note: "An explicitly prepared completion, accepted delivery and the server’s completed status gate the next claim. Run the successor in a fresh host process. Preserve the binding when a worker stops before satisfying the gate and remove per-ticket state after completion. On the recorded local run, a pointer-only worker completed two tickets in distinct Claude Code sessions in 19.34 seconds. Twelve deterministic adapter tests passed. The same delivery integration was also exercised in real Codex, Claude Code and Antigravity CLI sessions. The shared conformance run passed 52 cases plus interactive terminal review on each of native SQLite and local workerd.";
 in: wi:;
-on: :supervisedWorkerLoop, :workflowQueueWatches, :hostTurnHooks, wc:, v:;
+on: :supervisedWorkerLoop, :workflowQueueWatches, hooks:, wc:, v:;
 ev: c:d91037c670d225f55fb166d980186ff585e5d625, qa:agent_turn.py,
 qa:live_agent_turn.py, qa:run.py, qa:approval_tui.py.
 
@@ -796,7 +797,7 @@ merge: c:e7480dccde3714ad59c48e23743ed5267d1c6e86;
 at: "2026-12-04T05:07:21Z"^^dt:;
 item: "tixology-tdd";
 after: wi:;
-on: :tasks, :queue, lr:, :claimResume, :claimContext, :delegation, da:, signing:, wc:, :hostTurnHooks, :watches, v:, rg:;
+on: :tasks, :queue, lr:, :claimResume, :claimContext, :delegation, da:, signing:, wc:, hooks:, :watches, v:, rg:;
 ev: <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md>,
 <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/.beads/issues.jsonl>, <pull/18/files>,
 ot:.
@@ -805,7 +806,7 @@ ot:.
 l: "Propose a claim snapshot and explicit revision acknowledgment";
 note: "Acquire the lease and snapshot ticket and specification revisions atomically. Permit authorized ancestors at any depth on the recorded claim grant chain to propose edits while the holder keeps the lease. Fence completion on acknowledgment of the exact revision and apply the same rules across mutation paths. Keep informational comments outside the work revision. Require explicit authorized takeover to rotate the live lease generation and token.";
 in: rd:;
-on: :tasks, :queue, lr:, :claimResume, :claimContext, :delegation, :hostTurnHooks;
+on: :tasks, :queue, lr:, :claimResume, :claimContext, :delegation, hooks:;
 ev: claimDesign:the-work-a-claim-covers.
 
 :delegateScopedSecretManagement a d:;
@@ -819,7 +820,7 @@ ev: claimDesign:who-can-supply-a-secret.
 l: "Propose recipient encryption and generation checks for secret use";
 note: "Execute trusted manager recipes and exchange signed, recipient-encrypted bundles tied to the worker lease and manager checkout. Verify authority before invoking the provider, at delivery and immediately before each plaintext release. Compare expiry only for valid deliveries and replace complete bundles without mixing fields. Cache ciphertext in worker process memory, keep values out of audit and context, and evict on authority loss, expiry or shutdown.";
 in: rd:;
-on: :claimContext, lr:, signing:, wc:, :hostTurnHooks, :watches, v:;
+on: :claimContext, lr:, signing:, wc:, hooks:, :watches, v:;
 ev: claimDesign:request-delivery-and-local-custody,
 claimDesign:acceptance-cases.
 
@@ -832,7 +833,7 @@ at: "2026-12-04T08:01:05Z"^^dt:;
 item: "tixology-94q";
 after: rd:;
 on: :claimedTicketRevisions, :scopedSecretManagement, :secretDelivery,
-:tasks, :claimContext, :hostTurnHooks, :migrations, :release, v:, rg:;
+:tasks, :claimContext, hooks:, :migrations, :release, v:, rg:;
 ev: <pull/19/files>, main:docs\/task-loop.md, main:docs\/scoped-secrets.md,
 main:docs\/superpowers\/plans\/2026-12-03-claimed-secrets.md.
 
@@ -987,7 +988,7 @@ ev: cfm:credentials.py, cfm:discovery.py, cfm:tests\/test_credentials.py, cfm:te
 l: "docs: direct repository agents to the live dev project";
 :number 26; :url <pull/26>; :state "open";
 after: dr:;
-on: rg:, :rdfImports, :beadsImports, :agentWorkflows, :hostTurnHooks;
+on: rg:, :rdfImports, :beadsImports, :agentWorkflows, hooks:;
 ev: <pull/26/files>, main:AGENTS.md, st:, ht:, test:imports.rs.
 
 :useDevProjectForRepositoryWork a d:;
@@ -1000,12 +1001,18 @@ ev: <pull/26>, main:AGENTS.md, beads:issues.jsonl, beads:interactions.jsonl, tes
 :gitScopedIdentityPr a pr:;
 l: "feat(cli): configure scoped identities for repositories and worktrees";
 :number 27; :url <pull/27>; :state "open"; after: :liveDevProject;
-on: :gitScopedIdentities, :cli, signing:, wc:, :hostTurnHooks;
+on: :gitScopedIdentities, :cli, signing:, wc:, hooks:;
 ev: <pull/27/files>, cs:scoped_init.rs, cs:scope_config.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:live_agent_turn.py, qa:README.md.
 
 :separateWorktreeSigners a d:;
 l: "Delegate each worktree's authority from its repository key";
 note: "Share one project target while giving each linked worktree a separately revocable signer. A supervisor selects task, phase or full scope before handing the checkout to an agent. Native key storage and Git registration identify the signer across subdirectories.";
 in: :gitScopedIdentityPr;
-on: :gitScopedIdentities, signing:, :hostTurnHooks;
+on: :gitScopedIdentities, signing:, hooks:;
 ev: <pull/27>, main:AGENTS.md, cs:scoped_init.rs, qa:worktree_identities.py, qa:plugin_discovery.py.
+
+:verifyInstalledPlugin a d:;
+l: "Test plugin changes from the working checkout";
+note: "Refresh Codex from the worktree, verify cached files and test in a fresh host. Claude loads the worktree directly.";
+in: :gitScopedIdentityPr; on: hooks:, v:;
+ev: main:AGENTS.md, qa:live_agent_turn.py.
