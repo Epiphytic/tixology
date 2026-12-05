@@ -1,5 +1,22 @@
 # Repository instructions
 
+## Work on the live dev project
+
+Use project `tixology` at `https://tix.dev.epiphytic.org` for this repository's tickets, claims, comments and completion. Select the delegated keychain profile or identity file supplied by your launcher. Keep deployment profiles for deployment administration.
+
+```sh
+export TIXOLOGY_ORIGIN=https://tix.dev.epiphytic.org
+export TIXOLOGY_PROJECT=tixology
+# The launcher supplies TIXOLOGY_PROFILE or TIXOLOGY_IDENTITY_FILE.
+tix ready
+```
+
+Before claiming in Codex, follow the [bound-session launch instructions](integrations/agent-turn/README.md#claim-and-launch) so the hook has a private binding. For a manual session use `tix claim-next --lease-seconds 900`, keep the returned token private in `TIXOLOGY_LEASE_TOKEN`, and renew before expiry with `tix heartbeat TASK_ID --lease-seconds 900`. Check the returned ticket and its status when a claim resumes. See the [task loop](docs/task-loop.md#work-a-lease) for completion and lease handling. Install `agent-turn@tixology` in the user marketplace and review its Stop and PostToolUse hooks in `/hooks`. Record progress on the live ticket and complete it after verification.
+
+Imported Beads tickets are under `/task/beads/`, source `tracker`. The original Beads ID is in `document.id`. Use the native Tixology task ID from `ready` or the claim for subsequent commands. Track new work directly on dev.
+
+The repository Turtle files remain the reviewed source for its ontologies. After merging a graph update, publish the changed file to dev and compare a Turtle export with the source graph. Reuse `/spec/repository/` sources `specification` and `vocabulary`. An intentional replacement of a reviewed specification requires an explicit conflict policy. Under `/history/repository/`, publish each changed history snapshot with a new source named `history-<short-merge-sha>`. The initial Beads field-change log is available there as `beads-events-05e1621`.
+
 ## Maintain the specification and history ontologies
 
 For **every repository update**, including changes to code, tests, configuration, documentation, or the ontologies themselves, assign an ontology-maintenance subagent before finishing the change. Give it the base revision, the complete change diff (including pending work), relevant tests, and the PR URL when available. Ask it to reconcile **both** graphs in the same change.
@@ -51,7 +68,7 @@ explicitly requests another outcome. Never merge automatically.
 
 ## Build and review preferences
 
-Track each phase in Beads. Use Sol subagents for Rust implementation, with one isolated Git worktree per subagent. Give each agent ownership of specific files and interfaces. Integrate verified commits into the feature branch and remove each temporary worktree as soon as its work is integrated.
+Track each phase in the live dev project. Use Sol subagents for Rust implementation, with one isolated Git worktree per subagent. Give each agent ownership of specific files and interfaces. Integrate verified commits into the feature branch and remove each temporary worktree as soon as its work is integrated.
 
 Use test-driven development. Run each new behavior test and observe the expected failure before implementing it. Verify observable claims with reproducible tests on SQLite and local workerd when both hosts are affected. Profile representative workloads and configured limits, and record commands, workload sizes, and measured results.
 
