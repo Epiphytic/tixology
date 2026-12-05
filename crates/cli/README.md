@@ -8,7 +8,7 @@ tix --version
 ```
 
 `tix` and `tixology` accept the same commands. To set up the local client, run
-`tix init` from any directory. It creates or reuses your native signing profile
+`tix init` or `tix init --global` from any directory. It creates or reuses your native signing profile
 and saves the origin and project under `$XDG_CONFIG_HOME/tixology/client.env`
 or `$HOME/.config/tixology/client.env`. The defaults are
 `http://127.0.0.1:8787` and a project ID formed from the hostname and final two directory names (for example, `atlas-repos-tixology`). Pass `--origin`, `--project`, or
@@ -27,6 +27,47 @@ same named-site workflow as `tixology setup dev`. Install that checkout's
 [deployment prerequisites](../../docs/operations.md#cloudflare-worker) before
 running the command. Run subsequent `tix --site dev` commands from the same
 checkout so they can read the site's pinned configuration.
+
+## Git worktrees
+
+Configure the project from the primary Git checkout in an operator-controlled
+shell. First configure the deployment origin and a working operator profile.
+For a named Cloudflare site, run `tix --site dev init --global` from the
+configured Tixology source checkout. For another endpoint, supply its origin
+and working profile as in the example below.
+
+```sh
+tix --origin https://tix.example.org --profile operator-epoch init --global
+tix --project my-project init --repo
+git worktree add -b review-work ../review-work
+cd ../review-work
+tix init --worktree --task review
+tix credentials workspace
+tix pubkey
+```
+
+Repository initialization bootstraps the project and saves settings locally
+for the Git clone. Worktree enrollment binds a dedicated signer to one
+linked worktree. Use `--task ID` for nondelegable read, write, claim and suggest
+permissions on an existing task and its descendants, with project
+specification and history reads. Use `--phase ID` when the work also requires
+approval and onward delegation within a task branch. Choose `--full`
+explicitly for project maintainer authority. Run enrollment before handing
+the worktree to an agent. The agent can run normal `tix` commands in the
+worktree with the bound signer. A process running under the same OS account
+may be able to access other keys in its unlocked keystore. Use a separate OS
+account or keystore for workers that need credential isolation.
+
+Before deleting the linked worktree, revoke its public key with
+`tix subagent revoke WORKTREE_PUBKEY` from the primary checkout using the
+repository signer.
+
+`tix credentials workspace` reports the origin, project, profile and public
+key of the explicit worktree binding. Use `tix pubkey` to check that the
+local signer is available. The
+[agent-turn plugin](../../integrations/agent-turn/README.md#configure-a-worktree)
+exposes the same setup through a skill and uses the bound identity to
+deliver turn updates after the agent claims a ticket.
 
 ## Nostr signing identities
 

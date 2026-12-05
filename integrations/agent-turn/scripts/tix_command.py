@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 
 
 def tix_binary():
@@ -13,15 +14,15 @@ def tix_binary():
     return binary
 
 
-def identity_selection():
+def identity_selection(project=None):
     profile = os.environ.get("TIXOLOGY_PROFILE")
     if profile is not None:
         if not profile.strip():
             raise ValueError("TIXOLOGY_PROFILE must name a profile")
         return ["profile", profile]
     pointer = os.environ.get("TIXOLOGY_IDENTITY_FILE")
-    if not pointer:
-        raise ValueError("set TIXOLOGY_PROFILE or TIXOLOGY_IDENTITY_FILE")
+    if pointer is None:
+        return workspace_selection(project)
     path = Path(pointer)
     if not path.is_absolute() or not path.is_file():
         raise ValueError("TIXOLOGY_IDENTITY_FILE must name an absolute file")
@@ -32,3 +33,24 @@ def identity_selection():
         raise ValueError("identity pointer requires a profile and public_key")
     # Keep the pointer in the child environment. The CLI verifies the actual key.
     return ["pointer", str(path), identity["profile"], identity["public_key"]]
+
+
+def workspace_selection(project):
+    # Let the CLI resolve Git metadata and enforce the binding's fail-closed rules.
+    probe = subprocess.run(
+        [tix_binary(), "credentials", "workspace"], stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=4,
+    )
+    if probe.returncode:
+        raise ValueError(
+            "a bound Tixology worktree, TIXOLOGY_PROFILE, or TIXOLOGY_IDENTITY_FILE is required"
+        )
+    workspace = json.loads(probe.stdout)
+    fields = ("origin", "project", "profile", "public_key")
+    if not isinstance(workspace, dict) or not all(
+        isinstance(workspace.get(field), str) and workspace[field].strip() for field in fields
+    ):
+        raise ValueError("invalid Tixology worktree identity")
+    if project is not None and project != workspace["project"]:
+        raise ValueError("the claim and worktree belong to different projects")
+    return ["workspace", *(workspace[field] for field in fields)]

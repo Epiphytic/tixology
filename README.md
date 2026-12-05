@@ -22,6 +22,8 @@ tix init
 
 Release binaries target GNU/Linux (Ubuntu 22.04, glibc 2.35) and macOS on x86-64 and ARM64. Installing from a checkout also provides both commands with `cargo install --locked --path crates/cli`. Deploy dev and prod locally from an operator checkout. For a first Cloudflare deployment, [sign in with the Cloudflare CLI and discover the account and zones](deploy/cloudflare/credentials.md), then use `tix init deploy dev` or `tix init deploy prod`. See the [CLI reference](crates/cli/README.md) for local configuration and the [operations guide](docs/operations.md) for deployment.
 
+For repository defaults and dedicated task or phase identities, see [Git worktree setup](crates/cli/README.md#git-worktrees). The [agent-turn plugin](integrations/agent-turn/README.md#configure-a-worktree) includes the worktree setup skill for Codex and Claude Code.
+
 ## Context exports
 
 Run `tixology export yaml selection.json` to export context for an agent. Use `jsonld` or `turtle` for linked-data tools. For example, this selection includes one hop from a project specification and two from an agent role:

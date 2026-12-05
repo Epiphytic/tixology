@@ -27,6 +27,10 @@ class AgentTurn(unittest.TestCase):
         binary.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys, time\n"
+            "if sys.argv[1:3] == ['credentials', 'workspace']:\n"
+            "    if not os.environ.get('TEST_WORKSPACE'): sys.exit(2)\n"
+            "    print(os.environ['TEST_WORKSPACE'])\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1] == 'credentials':\n"
             "    with open(os.environ['TEST_LIFECYCLE_LOG'], 'a') as output:\n"
             "        print(json.dumps(sys.argv[2:]), file=output)\n"
@@ -53,7 +57,10 @@ class AgentTurn(unittest.TestCase):
             "    sys.exit(0)\n"
             "assert sys.argv[1:] == ['turn-update', '--stdin']\n"
             "with Path(os.environ['TEST_BINARY_LOG']).open('a') as output:\n"
-            "    profile = os.environ.get('TIXOLOGY_PROFILE') or json.loads(Path(os.environ['TIXOLOGY_IDENTITY_FILE']).read_text())['profile']\n"
+            "    if os.environ.get('TIXOLOGY_IDENTITY_FILE'):\n"
+            "        profile = json.loads(Path(os.environ['TIXOLOGY_IDENTITY_FILE']).read_text())['profile']\n"
+            "    else:\n"
+            "        profile = os.environ.get('TIXOLOGY_PROFILE') or json.loads(os.environ['TEST_WORKSPACE'])['profile']\n"
             "    print(json.dumps([profile, json.load(sys.stdin)]), file=output)\n"
             "time.sleep(float(os.environ.get('TEST_DELAY', '0')))\n"
             "sys.exit(int(os.environ.get('TEST_EXIT_STATUS', '0')))\n"
@@ -213,6 +220,8 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
         return result, state_dir
 
     def test_worker_loop_waits_for_accepted_completion_then_launches_a_fresh_host(self):
+        self.env.pop("TIXOLOGY_PROFILE")
+        self.env["TEST_WORKSPACE"] = self.workspace()
         result, state_dir = self.worker_loop(complete=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         payloads = [payload for _, payload in self.deliveries()]
@@ -251,6 +260,43 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
         retry = self.invoke(mode="retry")
         self.assertNotEqual(retry.returncode, 0)
         self.assertEqual(len(self.deliveries()), 1)
+
+    def workspace(self, **changes):
+        return json.dumps({
+            "project": "p", "origin": "http://127.0.0.1:8787",
+            "profile": "scoped-profile", "public_key": "a" * 64, **changes,
+        })
+
+    def test_bound_worktree_launches_and_delivers_without_signer_environment(self):
+        self.env.pop("TIXOLOGY_PROFILE")
+        self.env["TEST_WORKSPACE"] = self.workspace()
+        result = subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--", sys.executable, HOOK, "stop"],
+            env=self.env, cwd=self.directory, text=True, capture_output=True,
+            input=json.dumps(self.codex),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.deliveries()[0][0], "scoped-profile")
+        lifecycle = [json.loads(line)[0] for line in self.lifecycle_log.read_text().splitlines()]
+        self.assertEqual(lifecycle, ["attach", "gc"])
+
+    def test_worktree_outbox_is_pinned_to_its_configured_signer(self):
+        self.env.pop("TIXOLOGY_PROFILE")
+        attempt = self.invoke(TEST_WORKSPACE=self.workspace(), TEST_EXIT_STATUS="3")
+        self.assertIn("pending", attempt.stderr)
+        retry = self.invoke(mode="retry", TEST_WORKSPACE=self.workspace(public_key="b" * 64))
+        self.assertNotEqual(retry.returncode, 0)
+        self.assertEqual(len(self.deliveries()), 1)
+
+    def test_unbound_or_wrong_project_fails_closed_before_delivery(self):
+        self.env.pop("TIXOLOGY_PROFILE")
+        for configuration in ("", self.workspace(project="another")):
+            result = self.invoke(TEST_WORKSPACE=configuration)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.deliveries(), [])
+            self.assertFalse(self.binding.with_suffix(".json.sqlite3").exists())
+        no_binding = self.invoke(TIXOLOGY_TURN_BINDING="", TIXOLOGY_TURN_BINARY="unusable")
+        self.assertEqual(no_binding.returncode, 0, no_binding.stderr)
 
     def test_explicit_pointer_can_select_profile_without_overriding_the_pin(self):
         pointer = self.directory / "identity.json"

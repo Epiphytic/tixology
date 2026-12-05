@@ -228,7 +228,6 @@ def run(mode, comment):
         return 0
     if not selected:
         raise ValueError("set TIXOLOGY_TURN_BINDING")
-    selection = identity_selection()
     path = Path(selected)
     if not path.is_absolute():
         raise ValueError("TIXOLOGY_TURN_BINDING must be an absolute path")
@@ -238,6 +237,7 @@ def run(mode, comment):
             print("{}")
             return 0
     binding = read_binding(path)
+    selection = identity_selection(project=binding["project"])
     os.umask(0o077)
     with closing(sqlite3.connect(path.with_suffix(path.suffix + ".sqlite3"), timeout=8)) as database:
         bind_outbox(database, binding, selection)
