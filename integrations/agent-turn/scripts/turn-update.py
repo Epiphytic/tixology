@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-from tix_command import identity_selection, tix_binary
+from tix_command import identity_selection, tix_binary, workspace_directory
 
 
 def identifier(fields, key):
@@ -141,7 +141,7 @@ def send_pending(database, binary):
         # this process crashes after remote commit and before marking accepted.
         try:
             result = subprocess.run(
-                [binary, "turn-update", "--stdin"], input=payload, text=True,
+                [binary, "turn-update", "--stdin"], cwd=workspace_directory(), input=payload, text=True,
                 timeout=max(deadline - time.monotonic(), 0.01),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
             )
@@ -201,7 +201,8 @@ def notify_comments(database, binding, event):
         result = subprocess.run(
             [tix_binary(), "comments", binding["ticket"], "--after", str(after),
              "--project", binding["project"]],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=4,
+            cwd=workspace_directory(), stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=4,
         )
         if result.returncode:
             raise ValueError("could not check ticket comments")

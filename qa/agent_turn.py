@@ -29,7 +29,10 @@ class AgentTurn(unittest.TestCase):
             "import json, os, sys, time\n"
             "if sys.argv[1:3] == ['credentials', 'workspace']:\n"
             "    if not os.environ.get('TEST_WORKSPACE'): sys.exit(2)\n"
-            "    print(os.environ['TEST_WORKSPACE'])\n"
+            "    wrong_workspace = os.getcwd() == os.environ.get('TEST_OTHER_WORKSPACE')\n"
+            "    workspace = json.loads(os.environ['TEST_WORKSPACE'])\n"
+            "    if wrong_workspace: workspace.update(profile='different-worktree', public_key='b' * 64)\n"
+            "    print(json.dumps(workspace))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1] == 'credentials':\n"
             "    with open(os.environ['TEST_LIFECYCLE_LOG'], 'a') as output:\n"
@@ -61,6 +64,7 @@ class AgentTurn(unittest.TestCase):
             "        profile = json.loads(Path(os.environ['TIXOLOGY_IDENTITY_FILE']).read_text())['profile']\n"
             "    else:\n"
             "        profile = os.environ.get('TIXOLOGY_PROFILE') or json.loads(os.environ['TEST_WORKSPACE'])['profile']\n"
+            "        if os.getcwd() == os.environ.get('TEST_OTHER_WORKSPACE'): profile = 'different-worktree'\n"
             "    print(json.dumps([profile, json.load(sys.stdin)]), file=output)\n"
             "time.sleep(float(os.environ.get('TEST_DELAY', '0')))\n"
             "sys.exit(int(os.environ.get('TEST_EXIT_STATUS', '0')))\n"
@@ -279,6 +283,33 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
         self.assertEqual(self.deliveries()[0][0], "scoped-profile")
         lifecycle = [json.loads(line)[0] for line in self.lifecycle_log.read_text().splitlines()]
         self.assertEqual(lifecycle, ["attach", "gc"])
+
+    def test_launcher_rejects_an_unbound_workspace_without_an_explicit_signer(self):
+        self.env.pop("TIXOLOGY_PROFILE")
+        result = subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--", sys.executable, "-c",
+             "print('host started')"],
+            env=self.env, cwd=self.directory, text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("host started", result.stdout)
+        self.assertFalse(self.lifecycle_log.exists())
+
+    def test_launcher_pins_worktree_when_host_changes_directory(self):
+        other_workspace = self.directory / "other"
+        other_workspace.mkdir()
+        self.env.pop("TIXOLOGY_PROFILE")
+        self.env["TEST_WORKSPACE"] = self.workspace()
+        self.env["TEST_OTHER_WORKSPACE"] = str(other_workspace)
+        changed_directory = "import os, sys; os.chdir(sys.argv[1]); os.execv(sys.executable, sys.argv[2:])"
+        result = subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--", sys.executable,
+             "-c", changed_directory, other_workspace, sys.executable, HOOK, "stop"],
+            env=self.env, cwd=self.directory, text=True, capture_output=True,
+            input=json.dumps(self.codex),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.deliveries()[0][0], "scoped-profile")
 
     def test_worktree_outbox_is_pinned_to_its_configured_signer(self):
         self.env.pop("TIXOLOGY_PROFILE")

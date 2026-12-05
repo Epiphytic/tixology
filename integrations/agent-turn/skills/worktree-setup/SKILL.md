@@ -7,6 +7,8 @@ Use the installed `tix` CLI. Installing this plugin or loading this skill does n
 
 ## Choose the configuration target
 
+Run `tix credentials workspace` to check for an existing binding before worktree setup. Leave any existing binding in place. In a worker session, give the setup command to the operator to run in their own shell. Perform enrollment only in an operator-controlled session when the operator has requested that change.
+
 - Use `tix init --global` to remember an existing deployment and its active operator profile for repository setup.
 - Use `tix init --repo` from the primary checkout to bootstrap the project and configure the repository. Use a configured deployment and operator identity.
 - For a linked Git worktree, prefer the narrowest scope the operator requested. Run one of these from the target worktree in an operator-controlled shell:
@@ -19,6 +21,6 @@ Use the installed `tix` CLI. Installing this plugin or loading this skill does n
 
   Select exactly one scope. Use `--full` only if the operator explicitly authorizes project maintainer access for this worktree. If there is no authorized task, phase, or full-access choice, ask the operator for one before enrolling.
 
-Check that `tix init --help` supports these options and use Git to confirm the current worktree before making changes. Scoped enrollment needs the repository's configured origin, project, and sufficient signing authority. If these are missing or enrollment fails, report the failure and preserve the requested scope when resolving it. Keep signing credentials private. Confirm a successful enrollment with `tix pubkey` in the target worktree and report its public principal.
+Check that `tix init --help` supports these options and use Git to confirm the current worktree before making changes. Scoped enrollment needs the repository's configured origin, project, and sufficient signing authority. If these are missing or enrollment fails, report the failure and preserve the requested scope when resolving it. Keep signing credentials private. Confirm enrollment in the target worktree with `tix credentials workspace` and `tix pubkey`. Report the project and public principal.
 
 Run ordinary Tixology commands in the enrolled worktree so the CLI can select the bound identity. Keep operator profiles and signing credentials out of the worker session.

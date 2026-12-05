@@ -68,7 +68,7 @@ Before deleting the linked worktree, revoke its public key with
 repository signer.
 
 `tix credentials workspace` reports the origin, project, profile and public
-key of the explicit worktree binding. Use `tix pubkey` to check that the
+key of the explicit checkout binding. Use `tix pubkey` to check that the
 local signer is available. The
 [agent-turn plugin](../../integrations/agent-turn/README.md#configure-a-worktree)
 exposes the same setup through a skill and uses the bound identity to

@@ -34,7 +34,7 @@ Plugin installation never enrolls a worktree. An operator can bind a worktree wi
 
 ## Claim and launch
 
-Choose a fresh filename in a private persistent directory outside the checkout for the claim binding. From an enrolled worktree, use its bound identity with both `TIXOLOGY_PROFILE` and `TIXOLOGY_IDENTITY_FILE` unset. The launcher and hooks use `tix credentials workspace` to verify the local binding. For a standalone worker profile, select the profile explicitly from a trusted shell. The claim binds the hook to one project, ticket, and lease incarnation. The file holds a non-secret claim reference. Keep it with its outbox until all updates have been delivered or inspected. Use a new binding filename for a new lease incarnation.
+Choose a fresh filename in a private persistent directory outside the checkout for the claim binding. From an enrolled checkout, use its bound identity with both `TIXOLOGY_PROFILE` and `TIXOLOGY_IDENTITY_FILE` unset. The launcher pins the enrolled workspace for the session, and hooks use `tix credentials workspace` to check its identity. A standalone worker profile can be used outside an enrolled repository. Inside an enrolled repository, a worker profile inherited from the environment must match the binding or be a managed identity for the same target. The claim binds the hook to one project, ticket, and lease incarnation. The file holds a non-secret claim reference. Keep it with its outbox until all updates have been delivered or inspected. Use a new binding filename for a new lease incarnation.
 
 ```sh
 umask 077
@@ -113,7 +113,7 @@ python3 "$plugin/scripts/turn-update.py" status
 python3 "$plugin/scripts/turn-update.py" retry
 ```
 
-Use the same profile and binding as the failed run. The outbox keeps the original comment and state for retries. Later Stop hooks also attempt pending updates. The service deduplicates repeated delivery. A transport failure, rate limit, or unavailable service leaves an update pending. Invalid input or an application rejection stays visible as `rejected` in `status`. A stale or reassigned lease will reject a new update even if the same ticket is claimed again later.
+Use the original worktree or explicit identity and the same claim binding as the failed run. The outbox keeps the original comment and state for retries. Later Stop hooks also attempt pending updates. The service deduplicates repeated delivery. A transport failure, rate limit, or unavailable service leaves an update pending. Invalid input or an application rejection stays visible as `rejected` in `status`. A stale or reassigned lease will reject a new update even if the same ticket is claimed again later.
 
 The `tix turn-update --stdin` exit status is 0 for acknowledgement, 1 for an application error, 2 for invalid input, and 3 for a retryable failure. The hook records acknowledged updates as `accepted`. Check `status` when the host reports a hook error.
 

@@ -8,7 +8,7 @@ import signal
 import subprocess
 import sys
 
-from tix_command import identity_selection, tix_binary
+from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
 from worker_loop import serve
 
 
@@ -16,7 +16,7 @@ def attached_host(binary, command):
     # exec preserves this PID. Register it before the host can run any hooks.
     registered = subprocess.run(
         [binary, "credentials", "attach", "--pid", str(os.getpid())],
-        check=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        cwd=workspace_directory(), check=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
     )
     if registered.returncode:
         return registered.returncode
@@ -52,7 +52,7 @@ def launch(binary, runner, command, env=None):
 
 
 def main(arguments):
-    identity_selection()
+    pin_workspace(identity_selection())
     binary = tix_binary()
     if arguments and arguments[0] == "--attached-host":
         return attached_host(binary, arguments[1:])
