@@ -133,7 +133,13 @@ impl SiteConfig {
             .unwrap_or_else(|| self.site.profile("epoch"))
     }
 
-    fn cold_keychain(&self) -> Option<&Path> {
+    pub(crate) fn cold_root(&self) -> Result<&str> {
+        self.config
+            .get(&self.site.setting("COLD_ROOT"))
+            .ok_or_else(|| input_error("the site is missing its pinned cold root"))
+    }
+
+    pub(crate) fn cold_keychain(&self) -> Option<&Path> {
         self.config
             .get(&self.site.setting("COLD_KEYCHAIN"))
             .map(Path::new)
