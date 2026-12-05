@@ -2,14 +2,9 @@
 
 ## Work on the live dev project
 
-Use project `tixology` at `https://tix.dev.epiphytic.org` for this repository's tickets, claims, comments and completion. Select the delegated keychain profile or identity file supplied by your launcher. Keep deployment profiles for deployment administration.
+Use project `tixology` at `https://tix.dev.epiphytic.org` for this repository's tickets, claims, comments and completion. Once the primary checkout is enrolled, run `tix ready` directly. The CLI selects the enrolled server, project and repository signer from any subdirectory.
 
-```sh
-export TIXOLOGY_ORIGIN=https://tix.dev.epiphytic.org
-export TIXOLOGY_PROJECT=tixology
-# The launcher supplies TIXOLOGY_PROFILE or TIXOLOGY_IDENTITY_FILE.
-tix ready
-```
+For a linked worktree, have the supervisor use the [worktree-setup skill](integrations/agent-turn/skills/worktree-setup/SKILL.md) before handing it to a worker. Use `tix init --worktree --task TASK_ID` for a ticket, or `--phase PHASE_ID` for a delegable subtree. Use `--full` only when the supervisor explicitly assigns the repository's complete permission set. The worker can then run plain `tix ready` and `tix claim-next`. See the [CLI setup guide](crates/cli/README.md#git-worktrees) for first-time global and repository enrollment.
 
 Before claiming in Codex, follow the [bound-session launch instructions](integrations/agent-turn/README.md#claim-and-launch) so the hook has a private binding. For a manual session use `tix claim-next --lease-seconds 900`, keep the returned token private in `TIXOLOGY_LEASE_TOKEN`, and renew before expiry with `tix heartbeat TASK_ID --lease-seconds 900`. Check the returned ticket and its status when a claim resumes. See the [task loop](docs/task-loop.md#work-a-lease) for completion and lease handling. Install `agent-turn@tixology` in the user marketplace and review its Stop and PostToolUse hooks in `/hooks`. Record progress on the live ticket and complete it after verification.
 
