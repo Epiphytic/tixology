@@ -41,6 +41,22 @@ printf '{"id":"one","path":"/task/one/","title":"Keyring smoke test"}' |
   "$cli" --profile demo request POST /nodes --json - >/dev/null
 "$cli" --profile demo read one | grep -q 'Keyring smoke test'
 
+# Remove access to Secret Service after preflight. Each subsequent operation
+# uses a fresh CLI process, including the claim lease used for completion.
+"$cli" --profile demo session run -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
+  bash -eu -c '
+    cli=$1
+    binding="$HOME/session-binding.json"
+    "$cli" pubkey >/dev/null
+    "$cli" read one >/dev/null
+    "$cli" claim-next --turn-binding "$binding" >/dev/null
+    export TIXOLOGY_TURN_BINDING="$binding"
+    "$cli" heartbeat one --lease-seconds 300 >/dev/null
+    "$cli" comment one "Verified in a signing session." >/dev/null
+    "$cli" complete one >/dev/null
+    "$cli" status one | python3 -c "import json,sys; assert json.load(sys.stdin)[\"status\"] == \"completed\""
+  ' _ "$cli"
+
 export TIXOLOGY_PROJECT=credential-gc
 "$cli" --profile demo bootstrap >/dev/null
 TIX_QA_PRIVATE_SESSION=1 python3 "$3" "$cli" "$server"
