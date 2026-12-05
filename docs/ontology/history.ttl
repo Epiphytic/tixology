@@ -1071,14 +1071,14 @@ no: 28; :url <pull/28>; s: 'open';
 i: 'tixology-profile-first','phase-p-ontologies','phase-p-ontology-wire-size';
 f: :gitScopedIdentityPr,:externalReferencePlan;
 on: :cli,:executionTraces,hooks:,:agentTraceInputs,v:,:executionTraceReports,rg:;
-n: 'Adds opt-in local traces, debug diagnostics and reports. Live Codex Sol and Claude fixtures verify exact submissions across revisions and one completion per ticket. Opaque context remains unobserved. Compacts Turtle to fit the import cap.';
-ev: cs:execution_trace.rs,cs:trace_store.rs,cs:trace_report.rs,qa:trace_cost.py,qa:live_agent_trace.py,test:imports.rs,ot:.
+n: 'Live Codex Sol and Claude verify exact submissions across revisions and one completion each. Archive tests cover 4,600 records and a 4,300-record interruption. Counts help/version, upgrades JWT verification and compacts Turtle.';
+ev: <pull/28/files>,cs:execution_trace.rs,cs:trace_store.rs,cs:trace_report.rs,qa:trace_cost.py,qa:live_agent_trace.py,qa:test_trace_archive.py,test:imports.rs,ot:,c:48d55a8.
 
 :scopeExecutionEvidenceLocally a d:;
 l: 'Bound private trace retention and export';
 in: :phasePExecutionProfiler; on: :cli,:executionTraces;
-n: 'Keep sensitive evidence under local opt-in and explicit export.';
-ev: cs:execution_trace.rs,cs:trace_store.rs,cs:scope_config.rs.
+n: 'Atomically checkpoint private batches and mark overrun gaps.';
+ev: cs:execution_trace.rs,cs:trace_store.rs,cs:scope_config.rs,qa:trace_archive.py.
 
 :qualifyObservedPromptInputs a d:;
 l: 'Correlate submitted text and mark opaque provider inputs';

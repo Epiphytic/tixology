@@ -513,15 +513,15 @@ t: qa:run.py, ct:scoped_defaults.rs, qa:worktree_identities.py, qa:secret-servic
 :executionTraces a k:;
 u: :cli;
 l: 'Private execution traces';
-c: 'Opt-in traces are shared by linked worktrees for one Git common directory, canonical origin and project. Typed CLI, request and workflow spans record identifiers, timing and outcomes without arguments, bodies or credentials. Inspect reports limits. Disable keeps evidence and purge removes it. Limits are 4,096 events, 64 MiB and 14 days, with 8 KiB per event and 128 KiB per prompt. Default export aggregates; private export includes stored evidence and prompt text. Collector errors report lost observations and preserve ordinary work.';
-i: cl:main.rs,cl:agent.rs,cl:execution_trace.rs,cl:trace_store.rs,cl:scope_config.rs;
-t: ct:trace.rs,cl:trace_store.rs,qa:trace_cost.py.
+c: 'Opt-in traces scope to Git common directory, canonical origin and project. Spans omit arguments, bodies and credentials. Help and version count without output changes. Disable retains and purge deletes. Inspect shows ring caps: 4,096 events, 64 MiB, 14 days, 8 KiB per event and 128 KiB per prompt. Export aggregates by default; private export includes prompts. Collector errors preserve ordinary work. Cursor batches feed a private 512 MiB SQLite archive with atomic checkpoints, deduplication, overrun gaps, expiry and separate purge.';
+i: cl:main.rs,cl:agent.rs,cl:execution_trace.rs,cl:trace_store.rs,cl:scope_config.rs,qa:trace_archive.py;
+t: ct:trace.rs,cl:trace_store.rs,qa:trace_cost.py,qa:test_trace_archive.py.
 
 :agentTraceInputs a k:;
 u: :hostTurnHooks;
 r:seeAlso :executionTraces;
 l: 'Observed agent host inputs';
-c: 'Codex and Claude Code hooks capture submitted user text before delivery. Pseudonymous run, session and turn identifiers join events with public tickets and claims. Outbox retries preserve correlation. A launcher can supply a known revision. Opaque assembled inputs and duplicate callbacks generate coverage gaps. Prompts stay local.';
+c: 'Codex and Claude Code hooks retain submitted user text before delivery. Pseudonymous run, session and turn IDs join public ticket and claim references. Retries preserve correlation. Launchers can supply a revision. Opaque context and duplicate callbacks mark gaps. Prompts stay local.';
 i: h:hooks\/hooks.json,h:scripts\/trace-hook.py,h:scripts\/trace_context.py,h:scripts\/agent-launch.py,h:README.md;
 t: qa:agent_turn.py,qa:live_agent_trace.py,qa:probe_agent_hooks.py.
 
@@ -529,7 +529,7 @@ t: qa:agent_turn.py,qa:live_agent_trace.py,qa:probe_agent_hooks.py.
 u: :verification;
 r:seeAlso :executionTraces,:agentTraceInputs;
 l: 'Execution timing and coverage reports';
-c: 'Reports aggregate retained calls, requests, retries, waits and confirmed claim timing by phase, host and workflow. They show hourly counts, nearest-rank timings, missing endpoints and known drops and evictions. Queue and active time and unobserved attempts stay unknown.';
+c: 'Ring reports group observed calls and task timing by phase, host and workflow with hourly counts, nearest-rank timings and known losses. Archive reports omit prompts and hash ticket and claim IDs. Queue, active and unobserved activity stay unknown.';
 i: cl:trace_report.rs,cl:execution_trace.rs;
 t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py.
 
