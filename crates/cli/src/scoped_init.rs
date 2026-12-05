@@ -88,6 +88,16 @@ fn selected_origin(config: &Config, options: &Options) -> Result<String> {
     Ok(canonical_origin(origin).map_err(input_error)?.0.to_owned())
 }
 
+fn direct_deployment(config: &Config, options: &Options) -> Result<(String, String)> {
+    let origin = selected_origin(config, options)?;
+    let profile = options
+        .profile
+        .as_deref()
+        .or_else(|| config.get(&deployment_key(&origin, "EPOCH_PROFILE")))
+        .ok_or_else(|| input_error("select the active deployment key with --profile"))?;
+    Ok((origin, profile.to_owned()))
+}
+
 fn configure_global(options: &Options) -> Result<()> {
     if options.identity_file.is_some() {
         return Err(input_error(
@@ -128,26 +138,9 @@ fn configure_global(options: &Options) -> Result<()> {
                 Some(cold_root),
             )
         } else {
-            let origin = options
-                .origin
-                .as_deref()
-                .or_else(|| config.get("ORIGIN"))
-                .ok_or_else(|| {
-                    input_error("choose an existing deployment with --site or --origin")
-                })?;
-            let profile = options
-                .profile
-                .as_deref()
-                .or_else(|| config.get("EPOCH_PROFILE"))
-                .ok_or_else(|| input_error("select the active deployment key with --profile"))?;
-            (
-                canonical_origin(origin).map_err(input_error)?.0.to_owned(),
-                profile.to_owned(),
-                signer(profile, None)?,
-                None,
-                None,
-                None,
-            )
+            let (origin, profile) = direct_deployment(&config, options)?;
+            let credentials = signer(&profile, None)?;
+            (origin, profile, credentials, None, None, None)
         };
     check_target(options, &origin, None)?;
     let status = setup::read_status(&origin)?;
@@ -624,4 +617,38 @@ fn enroll_worktree(checkout: &Checkout, args: &InitArgs, options: &Options) -> R
     fs::remove_file(pending).map_err(failure)?;
     report(&binding);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn global_repeat_resolves_only_the_selected_deployment_profile() {
+        let fixture = env::temp_dir().join(profile_name("config").unwrap());
+        let mut config = open_config(&fixture).unwrap();
+        let origin = "https://dev.example.test";
+        let other = "https://prod.example.test";
+        config.set("ACTIVE_ORIGIN", origin).unwrap();
+        config
+            .set(&deployment_key(origin, "EPOCH_PROFILE"), "dev-epoch")
+            .unwrap();
+        let defaults = Options::try_parse_from(["tix", "init", "--global"]).unwrap();
+        assert_eq!(
+            direct_deployment(&config, &defaults).unwrap(),
+            (origin.into(), "dev-epoch".into())
+        );
+
+        let explicit =
+            Options::try_parse_from(["tix", "--origin", other, "init", "--global"]).unwrap();
+        assert!(direct_deployment(&config, &explicit).is_err());
+        config
+            .set(&deployment_key(other, "EPOCH_PROFILE"), "prod-epoch")
+            .unwrap();
+        assert_eq!(
+            direct_deployment(&config, &explicit).unwrap(),
+            (other.into(), "prod-epoch".into())
+        );
+    }
 }
