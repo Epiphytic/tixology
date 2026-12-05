@@ -309,8 +309,11 @@ impl Binding {
         Ok(())
     }
 
-    fn credentials(&self) -> Result<Credentials> {
-        let credentials = Credentials::from_env(Some(&self.profile))?;
+    fn credentials(&self, preloaded: Option<Credentials>) -> Result<Credentials> {
+        let credentials = match preloaded {
+            Some(credentials) => credentials,
+            None => Credentials::from_env(Some(&self.profile))?,
+        };
         if credentials.public_key().map_err(input_error)? != self.public_key {
             return Err(input_error(
                 "Git scope signer does not match its pinned public key",
@@ -324,6 +327,7 @@ pub(crate) fn apply_defaults(
     options: &mut Options,
     explicit_signer: bool,
     explicit_site: bool,
+    preloaded: &mut Option<Credentials>,
 ) -> Result<(bool, Option<Credentials>)> {
     let complete_target = match &options.site {
         Some(_) => explicit_site,
@@ -373,7 +377,7 @@ pub(crate) fn apply_defaults(
         return Err(inherited_signer_error());
     } else if let Some(profile) = &options.profile {
         if !unconfigured_linked && *profile == binding.profile {
-            binding.credentials()?
+            binding.credentials(preloaded.take())?
         } else {
             // A launcher may supply a separately provisioned worker. A worktree
             // signer belongs to its own checkout even when the project matches.
@@ -387,7 +391,10 @@ pub(crate) fn apply_defaults(
             if origin != binding.origin || project != binding.project {
                 return Err(inherited_signer_error());
             }
-            let credentials = Credentials::from_env(Some(profile))?;
+            let credentials = match preloaded.take() {
+                Some(credentials) => credentials,
+                None => Credentials::from_env(Some(profile))?,
+            };
             if credentials.public_key().map_err(input_error)? != public_key {
                 return Err(input_error(
                     "managed worker does not match its pinned public key",
@@ -401,7 +408,7 @@ pub(crate) fn apply_defaults(
                 "unconfigured linked worktree; run tix init --worktree or select a scoped identity",
             ));
         }
-        let credentials = binding.credentials()?;
+        let credentials = binding.credentials(preloaded.take())?;
         options.profile = Some(binding.profile);
         credentials
     };

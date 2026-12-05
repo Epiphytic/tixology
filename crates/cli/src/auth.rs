@@ -15,6 +15,7 @@ use crate::{CliError, Request, Result, failure, input_error, keystore};
 
 pub(crate) enum Credentials {
     Nostr(Zeroizing<String>),
+    Session(crate::session::Signer),
     X509(Box<crate::workload_tls::Transport>),
     Oidc {
         issuer: String,
@@ -37,6 +38,9 @@ pub(crate) enum Credentials {
 
 impl Credentials {
     pub(crate) fn from_env(profile: Option<&str>) -> std::result::Result<Self, CliError> {
+        if crate::session::active() {
+            return crate::session::Signer::connect(profile).map(Self::Session);
+        }
         let nostr = secret("TIXOLOGY_SECRET_KEY")?;
         let token = secret("TIXOLOGY_ACCESS_TOKEN")?;
         let dpop_secret = secret("TIXOLOGY_DPOP_SECRET_KEY")?;
@@ -83,9 +87,35 @@ impl Credentials {
         }
     }
 
+    pub(crate) fn is_nostr(&self) -> bool {
+        matches!(self, Self::Nostr(_) | Self::Session(_))
+    }
+
+    pub(crate) fn sign_nostr(
+        &self,
+        url: &Url,
+        method: &str,
+        body: &[u8],
+    ) -> std::result::Result<Zeroizing<String>, CliError> {
+        match self {
+            Self::Session(signer) => signer.sign(url, method, body),
+            Self::Nostr(secret) => {
+                let (now, nonce) = signing_inputs()?;
+                sign(secret, url.as_str(), method, body, now, &nonce)
+                    .map(Zeroizing::new)
+                    .map_err(|error| match error {
+                        tixology_identity::Error::SecretKey => input_error(error),
+                        _ => failure(error),
+                    })
+            }
+            _ => Err(input_error("Nostr signing credentials are required")),
+        }
+    }
+
     pub(crate) fn public_key(&self) -> Result<String> {
         match self {
             Self::Nostr(secret) => Ok(public_key(secret)?),
+            Self::Session(signer) => Ok(signer.public_key().to_owned()),
             Self::X509(_) | Self::Oidc { .. } | Self::Jwt { .. } | Self::Workload { .. } => {
                 Err("pubkey requires a Nostr signing key".into())
             }
@@ -98,7 +128,7 @@ impl Credentials {
                 issuer, subject, ..
             } => Ok(tixology_identity::jwt_principal(issuer, subject, project)),
             Self::X509(tls) => Ok(tixology_identity::spiffe_principal(&tls.id, project)?),
-            Self::Nostr(_) => self.public_key(),
+            Self::Nostr(_) | Self::Session(_) => self.public_key(),
             Self::Jwt { .. } | Self::Workload { .. } => {
                 Err("managed leases require a named signing profile or a Nostr key".into())
             }
@@ -144,16 +174,8 @@ impl Credentials {
                 }
                 return Ok(());
             }
-            Self::Nostr(secret) => {
-                let (now, nonce) = signing_inputs()?;
-                let signed =
-                    sign(secret, url.as_str(), method, body, now, &nonce).map_err(|error| {
-                        match error {
-                            tixology_identity::Error::SecretKey => input_error(error),
-                            _ => failure(error),
-                        }
-                    })?;
-                sensitive_header(&signed)?
+            Self::Nostr(_) | Self::Session(_) => {
+                sensitive_header(&self.sign_nostr(url, method, body)?)?
             }
             Self::Workload {
                 token,
@@ -231,7 +253,7 @@ impl Credentials {
             Self::Oidc { token, .. } | Self::Jwt { token, .. } | Self::Workload { token, .. } => {
                 message.replace(token.as_str(), "[redacted]")
             }
-            Self::Nostr(_) | Self::X509(_) => message.to_owned(),
+            Self::Nostr(_) | Self::Session(_) | Self::X509(_) => message.to_owned(),
         }
     }
 }

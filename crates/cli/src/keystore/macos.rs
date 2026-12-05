@@ -1,6 +1,17 @@
-use std::path::Path;
+use std::{
+    env,
+    io::{IsTerminal, stderr, stdin},
+    path::Path,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use security_framework::{base::Error, os::macos::keychain::SecKeychain};
+use security_framework::{
+    base::Error,
+    os::macos::keychain::{KeychainUserInteractionLock, SecKeychain},
+};
 
 use super::Secret;
 
@@ -15,10 +26,41 @@ fn native_error(error: Error) -> &'static str {
     }
 }
 
+fn qa_noninteractive() -> bool {
+    env::var_os("TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE").is_some()
+}
+
+static SESSION_START: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn configure_interaction(session_start: bool) {
+    SESSION_START.store(session_start, Ordering::Relaxed);
+}
+
+fn enforce_interaction_policy() -> Result<(), &'static str> {
+    if !qa_noninteractive()
+        && (SESSION_START.load(Ordering::Relaxed)
+            || (stdin().is_terminal() && stderr().is_terminal()))
+    {
+        return Ok(());
+    }
+    // Security.framework's switch is process-local. Keep it set until process exit.
+    static INTERACTION_LOCK: OnceLock<Result<KeychainUserInteractionLock, Error>> = OnceLock::new();
+    INTERACTION_LOCK
+        .get_or_init(SecKeychain::disable_user_interaction)
+        .as_ref()
+        .map(|_| ())
+        .map_err(|_| "could not disable macOS Keychain interaction")
+}
+
 fn selected_keychain(path: Option<&Path>) -> Result<SecKeychain, &'static str> {
+    if crate::session::active() {
+        return Err("native Keychain access is disabled in a signing session");
+    }
+    enforce_interaction_policy()?;
     match path {
         Some(path) if path.is_absolute() => SecKeychain::open(path).map_err(native_error),
         Some(_) => Err("TIXOLOGY_KEYCHAIN requires an absolute path"),
+        None if qa_noninteractive() => Err("noninteractive fixture requires an explicit keychain"),
         None => SecKeychain::default().map_err(native_error),
     }
 }
@@ -58,15 +100,11 @@ fn create_in(keychain: &SecKeychain, name: &str, secret: &Secret) -> Result<(), 
 }
 
 pub(super) fn load_at(path: &Path, name: &str) -> Result<Option<Secret>, &'static str> {
-    load_from(&SecKeychain::open(path).map_err(native_error)?, name)
+    load_from(&selected_keychain(Some(path))?, name)
 }
 
 pub(super) fn create_at(path: &Path, name: &str, secret: &Secret) -> Result<(), &'static str> {
-    create_in(
-        &SecKeychain::open(path).map_err(native_error)?,
-        name,
-        secret,
-    )
+    create_in(&selected_keychain(Some(path))?, name, secret)
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ mod lifecycle;
 mod oidc;
 mod scope_config;
 mod secrets_runtime;
+mod session;
 mod setup;
 mod trace_report;
 mod trace_store;
@@ -137,6 +138,9 @@ struct Options {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start a temporary signing session for a local command
+    #[command(subcommand)]
+    Session(session::Control),
     /// Collect, inspect or delete checkout-scoped execution traces
     #[command(subcommand)]
     Trace(execution_trace::Control),
@@ -429,6 +433,7 @@ impl Command {
             }
             Self::Secrets(cmd) => cmd.request()?,
             Self::Trace(_)
+            | Self::Session(_)
             | Self::Ticket(_)
             | Self::Credentials(_)
             | Self::Subagent(_)
@@ -446,7 +451,7 @@ impl Command {
                 unreachable!("local command does not use HTTP")
             }
             Self::Bootstrap { recipient } => {
-                if !matches!(credentials, Credentials::Nostr(_)) {
+                if !credentials.is_nostr() {
                     return Err("bootstrap requires the Nostr operator key".into());
                 }
                 let recipient = match recipient {
@@ -1006,6 +1011,11 @@ fn main() -> ExitCode {
     }
     let options = Options::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     let is_trace_control = matches!(options.command, Command::Trace(_));
+    #[cfg(target_os = "macos")]
+    keystore::configure_interaction(matches!(
+        options.command,
+        Command::Session(session::Control::Run { .. })
+    ));
     let result = if is_trace_control {
         execution_trace::run_control(options)
     } else {
@@ -1027,13 +1037,38 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if matches!(options.command, Command::Session(session::Control::Check)) {
+        session::require_active()?;
+    }
+    let starting_session = matches!(
+        options.command,
+        Command::Session(session::Control::Run { .. })
+    );
+    if session::active()
+        && matches!(
+            options.command,
+            Command::Session(session::Control::Run { .. })
+                | Command::Key(_)
+                | Command::Init(_)
+                | Command::Setup(_)
+                | Command::Authority(_)
+                | Command::Login
+                | Command::Logout
+                | Command::Subagent(agent::SubagentCommand::New(_))
+                | Command::Secrets(claim_commands::SecretsCommand::Runtime(_))
+        )
+    {
+        return Err(input_error(
+            "this command cannot run inside a signing session",
+        ));
+    }
     if matches!(
         options.command,
         Command::Credentials(lifecycle::Command::Gc)
     ) {
         println!(
             "{}",
-            serde_json::json!({"removed":lifecycle::collect(true)?})
+            serde_json::json!({"removed": if session::active() { 0 } else { lifecycle::collect(true)? }})
         );
         return Ok(());
     }
@@ -1043,7 +1078,14 @@ fn run(
     ) {
         return scope_config::print_workspace(&options);
     }
+    let supplied_profile = options.profile.clone();
+    let mut pointer_credentials = None;
     if let Some(path) = options.identity_file.as_deref() {
+        if starting_session && path == Path::new("-") {
+            return Err(input_error(
+                "signing session requires an identity file path",
+            ));
+        }
         let pointer = agent::read_pointer(path)?;
         if options
             .profile
@@ -1054,7 +1096,7 @@ fn run(
                 "profile conflicts with the selected identity file",
             ));
         }
-        agent::verify_pointer(&pointer)?;
+        pointer_credentials = Some(agent::pointer_credentials(&pointer)?);
         options.profile = Some(pointer.profile);
     }
     let use_client_defaults = !matches!(
@@ -1068,7 +1110,12 @@ fn run(
     );
     let checkout_clock = Clock::start();
     let resolved = if use_client_defaults {
-        scope_config::apply_defaults(&mut options, explicit_signer, explicit_site)
+        scope_config::apply_defaults(
+            &mut options,
+            explicit_signer,
+            explicit_site,
+            &mut pointer_credentials,
+        )
     } else {
         Ok((false, None))
     };
@@ -1093,7 +1140,10 @@ fn run(
     ) {
         lifecycle::attach(options.profile.as_deref(), std::process::id())?;
     }
-    if let Err((_, cause)) = lifecycle::collect(false) {
+    if !starting_session
+        && !session::active()
+        && let Err((_, cause)) = lifecycle::collect(false)
+    {
         eprintln!("Credential cleanup pending: {cause}. Retry with tix credentials gc.");
     }
     if let Command::Init(args) = &options.command {
@@ -1192,8 +1242,12 @@ fn run(
     }
     let identity_clock = Clock::start();
     let selected = (|| match (&site, options.profile.as_deref()) {
-        _ if let Some(credentials) = scoped_credentials => Ok(credentials),
+        _ if let Some(credentials) = scoped_credentials.or(pointer_credentials) => Ok(credentials),
         (Some(site), None) => site.credentials(false),
+        (_, profile) if session::active() => Credentials::from_env(profile),
+        (_, Some(name)) if starting_session && federation::Profile::load(name)?.is_some() => Err(
+            input_error("signing session requires a native Nostr profile"),
+        ),
         (_, Some(name))
             if options.identity_file.is_none()
                 && let Some(profile) = federation::Profile::load(name)? =>
@@ -1205,6 +1259,33 @@ fn run(
     })();
     execution_trace::identity(identity_clock, &selected, options.project.as_deref());
     let credentials = selected?;
+    if let Command::Session(session::Control::Check) = options.command {
+        return session::check(origin.as_deref(), options.project.as_deref(), &credentials);
+    }
+    if let Command::Session(session::Control::Run { command }) = &options.command {
+        if !credentials.is_nostr() || init::has_env_credentials() {
+            return Err(input_error(
+                "signing session requires a native Nostr profile",
+            ));
+        }
+        let site_profile = site.as_ref().map(|site| site.profile(false));
+        let profile = options
+            .profile
+            .as_deref()
+            .or(site_profile.as_deref())
+            .unwrap_or(keystore::DEFAULT_PROFILE);
+        return session::run(
+            command,
+            profile,
+            supplied_profile.as_deref(),
+            options.identity_file.as_deref(),
+            options.site.as_deref(),
+            origin.as_deref(),
+            options.project.as_deref(),
+            &credentials,
+        );
+    }
+
     if matches!(options.command, Command::Pubkey) {
         let key = credentials.public_key().map_err(input_error)?;
         return writeln!(io::stdout().lock(), "{key}").map_err(failure);

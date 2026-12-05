@@ -431,6 +431,9 @@ pub(crate) fn lease(
     expires: i64,
 ) -> Result<()> {
     let entry = keystore::lease_entry(origin, project, claim)?;
+    if crate::session::active() {
+        return crate::session::save_lease(entry, token, expires);
+    }
     inventory(true, |inv, path| {
         inv.leases.insert(
             entry,
@@ -447,11 +450,28 @@ pub(crate) fn lease(
 
 pub(crate) fn tracked(origin: &str, project: &str, claim: &str) -> Result<bool> {
     let entry = keystore::lease_entry(origin, project, claim)?;
+    if crate::session::active() {
+        return Ok(crate::session::load_lease(entry)?.is_some());
+    }
     Ok(inventory(false, |inv, _| Ok(inv.leases.contains_key(&entry)))?.unwrap_or(false))
+}
+
+pub(crate) fn lease_expiry(entry: &str, owner: &str) -> Result<Option<i64>> {
+    Ok(inventory(false, |inv, _| {
+        Ok(inv
+            .leases
+            .get(entry)
+            .filter(|lease| lease.owner == owner)
+            .map(|lease| lease.expires))
+    })?
+    .flatten())
 }
 
 pub(crate) fn retire_lease(origin: &str, project: &str, claim: &str) -> Result<()> {
     let entry = keystore::lease_entry(origin, project, claim)?;
+    if crate::session::active() {
+        return crate::session::delete_lease(entry);
+    }
     inventory(false, |inv, _| {
         if inv.leases.contains_key(&entry) {
             keystore::delete_lease(&entry)?;

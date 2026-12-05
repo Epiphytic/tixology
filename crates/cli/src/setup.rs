@@ -105,7 +105,11 @@ impl SiteConfig {
             check_epoch_binding(&self.config, &self.site, root)?;
         }
         let keychain = cold.then(|| self.cold_keychain()).flatten();
-        let credentials = Credentials::Nostr(keystore::load_in(&profile, keychain)?);
+        let credentials = if crate::session::active() {
+            Credentials::from_env(Some(&profile))?
+        } else {
+            Credentials::Nostr(keystore::load_in(&profile, keychain)?)
+        };
         let expected = self.config.get(&self.site.setting(if cold {
             "COLD_ROOT"
         } else {
