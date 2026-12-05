@@ -20,7 +20,7 @@ fn secret_runtime_exposes_manager_and_worker_commands() {
 #[test]
 fn worker_consumer_requires_an_active_session() {
     let output = Command::new(env!("CARGO_BIN_EXE_tix"))
-        .env_remove("TIXOLOGY_SECRET_SESSION")
+        .env_clear()
         .env("TIXOLOGY_SECRET_KEY", "01".repeat(32))
         .args([
             "--origin",
@@ -35,8 +35,12 @@ fn worker_consumer_requires_an_active_session() {
         ])
         .output()
         .unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("secret session"));
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no active worker secret session"),
+        "{stderr}"
+    );
 }
 
 #[test]
