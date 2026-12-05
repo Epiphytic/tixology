@@ -270,6 +270,32 @@ fn report(binding: &Binding) {
     println!("Signing public key: {}", binding.public_key);
 }
 
+fn repository_target(
+    config: &Config,
+    journal: &Config,
+    options: &Options,
+    root: &Path,
+) -> Result<(String, String)> {
+    let origin = if options.origin.is_none()
+        && options.site.is_none()
+        && let Some(original) = journal.get("ORIGIN")
+    {
+        canonical_origin(original)
+            .map_err(input_error)?
+            .0
+            .to_owned()
+    } else {
+        selected_origin(config, options)?
+    };
+    let project = options
+        .project
+        .as_deref()
+        .or_else(|| journal.get("PROJECT"))
+        .map(str::to_owned)
+        .map_or_else(|| project_at(root), Ok)?;
+    Ok((origin, project))
+}
+
 fn enroll_repository(checkout: &Checkout, options: &Options) -> Result<()> {
     if options.profile.is_some() || options.identity_file.is_some() {
         return Err(input_error(
@@ -298,8 +324,19 @@ fn enroll_repository(checkout: &Checkout, options: &Options) -> Result<()> {
     }
 
     let config = open_config(&global_path()?)?;
-    let selected = selected_origin(&config, options)?;
+    let operation = path.with_extension("provision.env");
+    let mut journal = open_config(&operation)?;
+    let (selected, project) =
+        repository_target(&config, &journal, options, checkout.worktree_root())?;
     let origin = selected.as_str();
+    let project = project.as_str();
+    if journal.get("PROFILE").is_some()
+        && (journal.get("ORIGIN") != Some(origin) || journal.get("PROJECT") != Some(project))
+    {
+        return Err(input_error(
+            "retry repository enrollment with its original origin and project",
+        ));
+    }
     let get = |name| {
         config
             .get(&deployment_key(origin, name))
@@ -307,11 +344,6 @@ fn enroll_repository(checkout: &Checkout, options: &Options) -> Result<()> {
     };
     let epoch_profile = get("EPOCH_PROFILE")?;
     let epoch_public = get("EPOCH_PUBLIC_KEY")?;
-    let project = options
-        .project
-        .clone()
-        .map_or_else(|| project_at(checkout.worktree_root()), Ok)?;
-    let project = project.as_str();
     validate_id(project).map_err(input_error)?;
     check_target(options, origin, Some(project))?;
     let credentials = signer(epoch_profile, Some(epoch_public))?;
@@ -322,17 +354,14 @@ fn enroll_repository(checkout: &Checkout, options: &Options) -> Result<()> {
             "the deployment cold root differs from its existing pin",
         ));
     }
-    let operation = path.with_extension("provision.env");
-    let mut journal = open_config(&operation)?;
+    let pending = path.with_extension("pending.json");
     let profile = if let Some(profile) = journal.get("PROFILE") {
-        if journal.get("ORIGIN") != Some(origin)
-            || journal.get("PROJECT") != Some(project)
-            || journal.get("EPOCH_ID") != Some(epoch)
-            || journal.get("ISSUER") != Some(epoch_public)
-        {
-            return Err(input_error(
-                "retry repository enrollment with its original deployment epoch and project",
-            ));
+        if journal.get("EPOCH_ID") != Some(epoch) || journal.get("ISSUER") != Some(epoch_public) {
+            return Err(input_error(format!(
+                "the deployment epoch changed during repository enrollment. Reconcile the old deployment grants before restarting enrollment. The journal is {} and the pending binding is {}",
+                operation.display(),
+                pending.display()
+            )));
         }
         profile.to_owned()
     } else {
@@ -345,7 +374,6 @@ fn enroll_repository(checkout: &Checkout, options: &Options) -> Result<()> {
         journal.save(&operation)?;
         profile
     };
-    let pending = path.with_extension("pending.json");
     let binding = match Binding::read(&pending)? {
         Some(binding)
             if binding.origin == origin
@@ -622,7 +650,34 @@ fn enroll_worktree(checkout: &Checkout, args: &InitArgs, options: &Options) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Parser;
+
+    fn options() -> Options {
+        Options {
+            origin: None,
+            site: None,
+            project: None,
+            profile: None,
+            identity_file: None,
+            command: crate::Command::Pubkey,
+        }
+    }
+
+    #[test]
+    fn repository_resume_uses_the_original_inferred_target() {
+        let fixture = env::temp_dir().join(profile_name("config").unwrap());
+        let mut config = open_config(&fixture).unwrap();
+        let mut journal = open_config(&fixture).unwrap();
+        config
+            .set("ACTIVE_ORIGIN", "https://prod.example.test")
+            .unwrap();
+        let origin = "https://dev.example.test";
+        journal.set("ORIGIN", origin).unwrap();
+        journal.set("PROJECT", "original-project").unwrap();
+        assert_eq!(
+            repository_target(&config, &journal, &options(), Path::new("/any/path")).unwrap(),
+            (origin.into(), "original-project".into())
+        );
+    }
 
     #[test]
     fn global_repeat_resolves_only_the_selected_deployment_profile() {
@@ -634,14 +689,16 @@ mod tests {
         config
             .set(&deployment_key(origin, "EPOCH_PROFILE"), "dev-epoch")
             .unwrap();
-        let defaults = Options::try_parse_from(["tix", "init", "--global"]).unwrap();
+        let defaults = options();
         assert_eq!(
             direct_deployment(&config, &defaults).unwrap(),
             (origin.into(), "dev-epoch".into())
         );
 
-        let explicit =
-            Options::try_parse_from(["tix", "--origin", other, "init", "--global"]).unwrap();
+        let explicit = Options {
+            origin: Some(other.into()),
+            ..options()
+        };
         assert!(direct_deployment(&config, &explicit).is_err());
         config
             .set(&deployment_key(other, "EPOCH_PROFILE"), "prod-epoch")
