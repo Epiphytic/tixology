@@ -16,7 +16,8 @@ import tempfile
 import math
 import time
 
-from live_agent_turn import SECURITY, command
+from live_agent_turn import command
+from macos_keychain import fixture_keychain
 from run import native
 
 
@@ -36,12 +37,7 @@ def measure(tix, server, samples):
                        XDG_CACHE_HOME=str(base / "cache"), XDG_DATA_HOME=str(base / "data"),
                        GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, TMPDIR=str(base))
             if sys.platform == "darwin":
-                keychain = str(base / "fixture.keychain-db")
-                password = secrets.token_hex(24)
-                command([SECURITY, "create-keychain", "-p", password, keychain], env=env)
-                stack.callback(command, [SECURITY, "delete-keychain", keychain], env=env)
-                command([SECURITY, "unlock-keychain", "-p", password, keychain], env=env)
-                env["TIXOLOGY_KEYCHAIN"] = keychain
+                env.update(stack.enter_context(fixture_keychain(base)))
             elif not (sys.platform.startswith("linux") and env.get("TIX_QA_PRIVATE_SESSION") == "1"):
                 raise RuntimeError("use qa/secret-service.sh for a private Linux keyring")
 

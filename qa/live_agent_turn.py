@@ -10,7 +10,6 @@ from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
-import secrets
 import select
 import shutil
 import signal
@@ -20,10 +19,10 @@ import tempfile
 import time
 
 from agent_turn import HOOK, PLUGIN
+from macos_keychain import fixture_keychain
 
 ROOT = PLUGIN.parents[1]
 LAUNCHER = HOOK.with_name("agent-launch.py")
-SECURITY = "/usr/bin/security"
 PROJECT = "agent-turn-fixture"
 HOSTS = ("codex", "claude", "agy")
 COMMENTS = {
@@ -64,14 +63,8 @@ def fixture(root, tix, server):
     env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
     env.pop("CLAUDECODE", None)
     with ExitStack() as cleanup:
-        keychain = root / "fixture.keychain-db"
-        password = secrets.token_hex(16)
-        command([SECURITY, "create-keychain", "-p", password, keychain], env=env)
-        cleanup.callback(command, [SECURITY, "delete-keychain", keychain], env=env)
-        command([SECURITY, "unlock-keychain", "-p", password, keychain], env=env)
-
         env.update(
-            TIXOLOGY_KEYCHAIN=str(keychain),
+            cleanup.enter_context(fixture_keychain(root)),
             TIXOLOGY_PROFILE="agent-turn-fixture",
             TIXOLOGY_PROJECT=PROJECT,
             TIXOLOGY_TURN_BINARY=str(tix),

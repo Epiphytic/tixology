@@ -8,14 +8,14 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
-import secrets
 import stat
 import subprocess
 import sys
 import tempfile
 from time import perf_counter
 
-from live_agent_turn import HOOK, LAUNCHER, SECURITY, command
+from live_agent_turn import HOOK, LAUNCHER, command
+from macos_keychain import fixture_keychain
 import run
 
 
@@ -46,12 +46,7 @@ def exercise(root, tix, host, native_server=None):
         "commit", "--allow-empty", "-qm", "fixture")
     with ExitStack() as stack:
         if sys.platform == "darwin":
-            password = secrets.token_hex(24)
-            path = str(root / "fixture.keychain-db")
-            env["TIXOLOGY_KEYCHAIN"] = path
-            command([SECURITY, "create-keychain", "-p", password, path], env=env)
-            stack.callback(command, [SECURITY, "delete-keychain", path], env=env)
-            command([SECURITY, "unlock-keychain", "-p", password, path], env=env)
+            env.update(stack.enter_context(fixture_keychain(root)))
         elif not (sys.platform.startswith("linux") and env.get("TIX_QA_PRIVATE_SESSION") == "1"):
             raise RuntimeError("run inside the disposable keyring created by qa/secret-service.sh")
         cold = cli("--profile", "fixture-cold", "key", "generate")

@@ -6,7 +6,7 @@ Secret Service session. Requires Python cryptography and openssl.
 
 import argparse
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import http.server
 import json
@@ -27,6 +27,8 @@ from cryptography.hazmat.primitives.asymmetric.utils import (
     decode_dss_signature,
     encode_dss_signature,
 )
+
+from macos_keychain import fixture_keychain
 
 
 def b64(value):
@@ -235,27 +237,11 @@ def provider(directory):
             thread.join()
 
 
-@contextmanager
-def keychain(directory):
-    if sys.platform != "darwin":
-        yield {}
-        return
-    path = directory / "test.keychain-db"
-    password = secrets.token_urlsafe(16)
-    subprocess.run(["security", "create-keychain", "-p", password, path], check=True)
-    try:
-        subprocess.run(
-            ["security", "unlock-keychain", "-p", password, path], check=True
-        )
-        yield {"TIXOLOGY_KEYCHAIN": str(path)}
-    finally:
-        subprocess.run(["security", "delete-keychain", path], check=True)
-
-
 def exercise(cli, native):
     with tempfile.TemporaryDirectory(prefix="tix-oidc-qa-") as tmp:
         directory = Path(tmp)
-        with provider(directory) as (issuer, ca), keychain(directory) as storage:
+        keychain = fixture_keychain(directory) if sys.platform == "darwin" else nullcontext({})
+        with keychain as storage, provider(directory) as (issuer, ca):
             env = {k: v for k, v in os.environ.items() if not k.startswith("TIXOLOGY_")}
             env.update(
                 storage,

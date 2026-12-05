@@ -73,7 +73,7 @@ pub(super) fn create_at(path: &Path, name: &str, secret: &Secret) -> Result<(), 
 mod tests {
     use super::*;
     use security_framework::os::macos::keychain::CreateOptions;
-    use std::{fs, process::Command};
+    use std::{fs, os::unix::fs::DirBuilderExt, process::Command};
 
     #[test]
     #[ignore = "requires a macOS session that can create disposable keychain files"]
@@ -85,18 +85,11 @@ mod tests {
 
         impl Drop for DisposableKeychains {
             fn drop(&mut self) {
-                for path in &self.paths {
-                    if path.exists() {
-                        let _ = Command::new("/usr/bin/security")
-                            .arg("delete-keychain")
-                            .arg(path)
-                            .output();
-                    }
-                }
                 let _ = fs::remove_dir_all(&self.directory);
             }
         }
 
+        let _noninteractive = SecKeychain::disable_user_interaction().unwrap();
         let default_before = Command::new("/usr/bin/security")
             .arg("default-keychain")
             .output()
@@ -107,9 +100,13 @@ mod tests {
             .unwrap();
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).unwrap();
-        let directory =
-            std::env::temp_dir().join(format!("tixology-keychains-{}", hex::encode(nonce)));
-        fs::create_dir(&directory).unwrap();
+        let parent = std::env::temp_dir().canonicalize().unwrap();
+        assert!(!parent.to_string_lossy().contains("/login.keychain"));
+        let directory = parent.join(format!("tixology-keychains-{}", hex::encode(nonce)));
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
         let temporary = DisposableKeychains {
             paths: [
                 directory.join("first.keychain-db"),
