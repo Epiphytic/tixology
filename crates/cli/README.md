@@ -118,16 +118,20 @@ credential manager on Linux to remove its entry. The macOS service is
 `org.tixology.cli.nostr.v1` with the profile as its account. The Linux item is
 labeled `Tixology Nostr signing key (NAME)`.
 
-On macOS the CLI uses the default Keychain. Keychain may ask you to unlock it
-or authorize access, including after rebuilding an ad-hoc-signed development
-binary. Run unattended agents through a signing session to authorize access
-at launch. On Linux use a session bus and an unlocked Secret Service provider
-with a persistent default collection. For headless use, set
-`TIXOLOGY_SECRET_KEY` in the environment to the 32-byte hex Nostr secret.
-Keep its value out of shell history and omit `--profile`. Explicit profiles
-are incompatible with Nostr or JWT credentials in the environment, and a
-missing, locked, or invalid profile stops the command. The standalone
-`tixology-sign` utility still reads its secrets from the environment.
+On macOS the CLI uses the default Keychain unless you select a specific one.
+Ordinary credential operations run without prompts, even in an interactive
+terminal. If the key is locked or access is denied, the command fails. To
+authorize a key before unattended work, start `tix session run` while you can
+respond to Keychain. Explicit interactive administration can also authorize
+access. Keychain may request approval again after you rebuild an ad-hoc-signed
+binary. The session's descendant commands use the preflighted signer.
+
+On Linux use a session bus and an unlocked Secret Service provider with a
+persistent default collection. A standalone headless process can also use
+`TIXOLOGY_SECRET_KEY` with a 32-byte hex Nostr secret. Keep its value out of
+shell history and omit `--profile`. Explicit profiles are incompatible with
+Nostr or JWT credentials in the environment. The standalone `tixology-sign`
+utility reads its secrets from the environment.
 
 For the deployed Worker, set the origin to its canonical public HTTPS origin, with no project path, query, or default port. Plaintext HTTP is limited to loopback hosts. Loopback requests bypass proxies. For other HTTPS requests, the HTTP client uses supported proxy URLs from `ALL_PROXY`, `HTTPS_PROXY`, or `HTTP_PROXY` (including lowercase variants) and honors `NO_PROXY` or `no_proxy`. It verifies the server certificate. `--origin` and `--project` override the environment. In cold-root mode, bootstrap a project with an authorized working key, for example `tixology --site dev --project demo bootstrap`. In project-only operator mode, bootstrap uses the configured operator’s Nostr key and can assign the initial grants to a specified recipient.
 
@@ -175,8 +179,10 @@ tix --profile my-agent session run -- sh
 The session loads the key before launching the command. If access is denied
 or key loading fails, the host does not start. Descendants use the session
 signer through inherited environment variables. If your host filters shell
-variables, allow `TIXOLOGY_SESSION_SOCKET`, `TIXOLOGY_SESSION_CAPABILITY`, and
-the Tixology selection variables your invocation uses by name.
+variables, pass through `PATH`, `TIXOLOGY_SESSION_SOCKET`,
+`TIXOLOGY_SESSION_CAPABILITY`, and the Tixology selection variables your
+invocation uses. The session puts its own executable first on the child's
+`PATH` under both CLI names and supplies the same executable to the hooks.
 
 The session pins the signer and any selected origin and project. It ends when
 the command exits. Treat the capability value as a credential because a

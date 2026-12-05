@@ -57,7 +57,7 @@ python3 "$plugin/scripts/agent-launch.py" -- agy
 For an explicitly selected standalone profile, set `TIXOLOGY_PROFILE=my-agent` before claiming and launching. For a provisioned identity pointer, unset `TIXOLOGY_PROFILE` and explicitly export
 `TIXOLOGY_IDENTITY_FILE=/absolute/private/worker-identity.json` before claiming and launching. The CLI verifies the pointer's pinned public key.
 
-The launcher opens a [Nostr signing session](../../crates/cli/README.md#unattended-nostr-signing-sessions) before starting the host or verifies a session it inherits. Approve any OS credential-store prompt at launch. The same session supports the host and its hooks. In a supervised loop it also signs claims and status checks across successive host processes. The launcher registers the host PID before it runs. OS credential collection is deferred during the signing session. Run `tix credentials gc` outside the session for immediate collection, including after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher uses `tix` from its trusted `PATH`. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
+The launcher opens a [Nostr signing session](../../crates/cli/README.md#unattended-nostr-signing-sessions) before starting the host or verifies a session it inherits. Start the launcher while you can approve any OS credential-store prompt. If approval or key loading fails, the host never starts. The same session supports the host and its hooks. In a supervised loop it also signs claims and status checks across successive host processes. The launcher registers the host PID before it runs. OS credential collection is deferred during the signing session. Run `tix credentials gc` outside the session for immediate collection, including after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher resolves `tix` from its trusted `PATH` at startup. It pins that executable for the host and hooks. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
 
 ## Opt in to local execution traces
 
@@ -120,13 +120,13 @@ level. For a single-ticket launch with a revision-specific prompt, set the optio
 `TIXOLOGY_TRACE_REVISION` to the actual revision provided in that prompt. The worker loop uses the revision in each claim.
 A Stop update kept in the outbox retains that run and turn on delivery retry.
 
-Run the linked-worktree qualification with authenticated Codex and Claude Code
-and disposable local SQLite and Keychain state. It checks the exact submitted
+Run linked-worktree qualification inside an isolated macOS VM with authenticated
+Codex and Claude Code and disposable SQLite and Keychain state. It checks the exact submitted
 text before and after a real ticket revision, an independently injected rule,
 recorded coverage gaps, private and aggregate exports, and signed completion.
 
 ```sh
-python3 qa/live_agent_trace.py /absolute/path/to/tix /absolute/path/to/tixology-native
+TIX_QA_MACOS_VM=1 python3 qa/live_agent_trace.py /absolute/path/to/tix /absolute/path/to/tixology-native
 python3 qa/probe_agent_hooks.py
 ```
 
@@ -196,15 +196,15 @@ The `tix turn-update --stdin` exit status is 0 for acknowledgement, 1 for an app
 Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. The live test uses the installed host binaries and disposable native service and keystore.
 
 ```sh
-python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native
+TIX_QA_MACOS_VM=1 python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native
 ```
 
-The live test runs on macOS with signed-in Codex, Claude Code, and Antigravity. Select a subset with one `--host` flag per host. It stages Codex in a disposable configuration, uses a per-launch Claude plugin, and installs and removes a temporary Antigravity plugin. Use it when Antigravity's `agent-turn` plugin is absent. Add `--worker-loop` to exercise two fresh Claude Code sessions under one supervised scoped identity.
+Run the live test in an isolated macOS VM with signed-in Codex, Claude Code, and Antigravity. The test refuses to prepare a Keychain on physical Macs. Select a subset with one `--host` flag per host. It stages Codex in a disposable configuration, uses a per-launch Claude plugin, and installs and removes a temporary Antigravity plugin. Use it when Antigravity's `agent-turn` plugin is absent. Add `--worker-loop` to exercise two fresh Claude Code sessions under one supervised scoped identity.
 
-Run the live delegation test on the same binaries with signed-in Codex and Claude Code.
+Run the live delegation test in the same VM with signed-in Codex and Claude Code.
 
 ```sh
-python3 qa/live_agent_workflow.py /absolute/path/to/tix /absolute/path/to/tixology-native
+TIX_QA_MACOS_VM=1 python3 qa/live_agent_workflow.py /absolute/path/to/tix /absolute/path/to/tixology-native
 ```
 
-A fresh Codex session uses a suggest-only profile and runs `tix suggest`. A fresh Claude Code session uses an approve-only profile and lists and approves the proposal. The test verifies both signers in the service audit, confirms the pending proposal cannot be claimed, and checks that a separate worker can claim the approved follow-up.
+A fresh Codex session uses a suggest-only profile and runs `tix suggest`. A fresh Claude Code session uses an approve-only profile and lists and approves the proposal. The test requires a successful Codex command exit, verifies both signers in the service audit, confirms the pending proposal cannot be claimed, and checks that a separate worker can claim the approved follow-up.

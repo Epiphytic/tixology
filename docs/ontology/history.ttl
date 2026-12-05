@@ -1102,17 +1102,17 @@ ev: cs:trace_report.rs,qa:trace_cost.py.
 l: 'fix(cli): preflight credentials for unattended agent sessions';
 no: 29; :url <pull/29>; s: 'open'; f: ep:; i: 'tixology-t5w';
 on: :cli,signing:,:signingSession,hooks:,:supervisedWorkerLoop,v:,rg:;
-n: 'Preflight agent signing, isolate macOS credential tests and reconcile both graphs.';
+n: 'Preflight signing, gate Keychain fixtures to VMs and reconcile both graphs.';
 ev: <pull/29/files>,cs:session.rs,qa:agent_turn.py,qa:secret-service.sh,qa:test_keychain_fixture.py,ot:.
 
 :loadAgentSignerAtLaunch a d:;
 l: 'Keep one signer for the attached command';
 in: :unattendedAgentSession; on: :signingSession, hooks:;
-n: 'Preflight credentials before starting hosts. Hooks and successive worker processes inherit access to the scoped signer.';
-ev: b:integrations\/agent-turn\/scripts\/agent-launch.py,qa:agent_turn.py.
+n: 'Pin the executable and preflight credentials before hosts start. Hooks and workers inherit the signer.';
+ev: cs:session.rs,qa:agent_turn.py,qa:live_agent_workflow.py.
 
 :isolateFixtureKeychains a d:;
-l: 'Open and prepare a disposable Keychain before running a fixture';
+l: 'Gate disposable Keychains to macOS VMs';
 in: :unattendedAgentSession; on: v:,signing:;
-n: 'macOS fixture setup fails before invoking the CLI if the private Keychain cannot be prepared.';
-ev: qa:macos_keychain.py,qa:test_keychain_fixture.py.
+n: 'Require opt-in and a macOS VM before opening or creating a fixture Keychain.';
+ev: cs:keystore\/macos.rs,qa:macos_keychain.py,qa:test_keychain_fixture.py.
