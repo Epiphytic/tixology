@@ -11,6 +11,9 @@ import time
 from live_agent_turn import PLUGIN, LAUNCHER, command, fixture, installed
 
 HOSTS = ("codex", "claude")
+# A cold Sol turn can spend over three minutes between turn.started and Stop.
+CODEX_TIMEOUT_SECONDS = 360
+LEASE_SECONDS = str(2 * CODEX_TIMEOUT_SECONDS + 180)
 
 
 def json_command(args, env, cwd, data=None):
@@ -42,7 +45,7 @@ def run_host(host, workspace, env, prompt, answer, codex_model):
                 *launcher, "codex", "exec", "--skip-git-repo-check", "--dangerously-bypass-hook-trust",
                 "--ephemeral", "--sandbox", "read-only", "--json",
                 "--model", codex_model, "-c", 'model_reasoning_effort="low"', prompt,
-            ], cwd=workspace, env=env, timeout=90)
+            ], cwd=workspace, env=env, timeout=CODEX_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired as error:
             summary = codex_event_summary((error.stdout or b"").splitlines())
             raise RuntimeError(f"Codex exceeded the fixture timeout after events {summary}") from None
@@ -76,7 +79,7 @@ def verify_host(host, root, checkout, tix, env, enabled, codex_model):
     assert before["enabled"] == enabled
     call(["request", "POST", "/nodes", "--json", "-"],
          {"id": ticket, "path": f"/task/{ticket}/", "title": "Synthetic assignment version one"})
-    operator_claim = call(["claim", ticket, "--lease-seconds", "300"])
+    operator_claim = call(["claim", ticket, "--lease-seconds", LEASE_SECONDS])
     binding = root / f"{ticket}.json"
     token_file = root / f"{ticket}.token"
     lease_token = operator_claim["token"]
@@ -84,7 +87,7 @@ def verify_host(host, root, checkout, tix, env, enabled, codex_model):
     token_file.write_text(lease_token)
     started = time.monotonic()
     try:
-        claim = call(["claim-next", "--lease-seconds", "300", "--turn-binding", binding])
+        claim = call(["claim-next", "--lease-seconds", LEASE_SECONDS, "--turn-binding", binding])
         assert claim["resumed"] is True
         turn_env = {**env, "TIXOLOGY_TURN_BINDING": str(binding)}
         prompts = []
