@@ -1,6 +1,7 @@
 mod agent;
 mod auth;
 mod claim_commands;
+mod execution_trace;
 mod federation;
 mod init;
 mod keystore;
@@ -9,6 +10,8 @@ mod oidc;
 mod scope_config;
 mod secrets_runtime;
 mod setup;
+mod trace_report;
+mod trace_store;
 mod workload_tls;
 
 use std::{
@@ -43,6 +46,8 @@ use url::{Host, Url};
 use zeroize::Zeroizing;
 
 use auth::Credentials;
+use execution_trace::Clock;
+use trace_store::TraceKind;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type CliError = (u8, Box<dyn Error>);
@@ -123,12 +128,18 @@ struct Options {
     /// Explicitly selected non-secret signer pointer
     #[arg(long, global = true, env = "TIXOLOGY_IDENTITY_FILE")]
     identity_file: Option<std::path::PathBuf>,
+    /// Print structured execution diagnostics to standard error
+    #[arg(long, global = true)]
+    debug: bool,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Collect, inspect or delete checkout-scoped execution traces
+    #[command(subcommand)]
+    Trace(execution_trace::Control),
     /// Track worker processes and collect retired credentials
     #[command(subcommand)]
     Credentials(lifecycle::Command),
@@ -417,7 +428,8 @@ impl Command {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
             Self::Secrets(cmd) => cmd.request()?,
-            Self::Ticket(_)
+            Self::Trace(_)
+            | Self::Ticket(_)
             | Self::Credentials(_)
             | Self::Subagent(_)
             | Self::Approvals { .. }
@@ -666,6 +678,7 @@ fn connect_watch(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_BODY))
         .max_frame_size(Some(MAX_BODY));
+    let socket_clock = Clock::start();
     let (socket, _) = if let Credentials::X509(tls) = credentials {
         let stream = TcpStream::connect((
             url.host_str()
@@ -682,12 +695,34 @@ fn connect_watch(
         )
         .map_err(|_| failure("X.509 watch handshake failed"))?
     } else {
-        let result = connect_with_config(outgoing, Some(config), 0);
+        let attempt = |outgoing, retry| {
+            let clock = Clock::start();
+            let result = connect_with_config(outgoing, Some(config), 0);
+            let (status, code) = match &result {
+                Ok((_, response)) => (Some(response.status().as_u16()), 0),
+                Err(tungstenite::Error::Http(response)) => {
+                    let status = response.status();
+                    (
+                        Some(status.as_u16()),
+                        if status.is_server_error() || status.as_u16() == 429 {
+                            3
+                        } else {
+                            1
+                        },
+                    )
+                }
+                Err(tungstenite::Error::Io(_)) => (None, 3),
+                Err(_) => (None, 1),
+            };
+            execution_trace::request(&request, clock, status, code, retry);
+            result
+        };
+        let result = attempt(outgoing, false);
         let result = if let Err(tungstenite::Error::Http(response)) = &result
             && let Some(nonce) =
                 resource_challenge(credentials, response.status(), response.headers())
         {
-            connect_with_config(handshake(Some(nonce))?, Some(config), 0)
+            attempt(handshake(Some(nonce))?, true)
         } else {
             result
         };
@@ -702,6 +737,9 @@ fn connect_watch(
             _ => failure(error),
         })?
     };
+    if matches!(credentials, Credentials::X509(_)) {
+        execution_trace::request(&request, socket_clock, Some(101), 0, false);
+    }
     configure_watch_keepalive(socket.get_ref()).map_err(failure)?;
 
     Ok(socket)
@@ -715,7 +753,19 @@ fn watch(
     let mut socket = connect_watch(request, url, credentials)?;
     let mut output = io::stdout().lock();
     loop {
-        match socket.read().map_err(failure)? {
+        let clock = Clock::start();
+        let message = socket.read();
+        execution_trace::emit(TraceKind::Wait, clock, |event| {
+            event.outcome = Some(
+                if message.is_ok() {
+                    "notification"
+                } else {
+                    "disconnected"
+                }
+                .into(),
+            );
+        });
+        match message.map_err(failure)? {
             Message::Text(text) => {
                 let event: Value = serde_json::from_str(text.as_str()).map_err(failure)?;
                 writeln!(output, "{event}").map_err(failure)?;
@@ -834,6 +884,33 @@ fn response(
         }
         .map_err(unknown_outcome)
     };
+    let attempt = |nonce: Option<&str>| {
+        let clock = Clock::start();
+        let result = attempt(nonce);
+        execution_trace::request(
+            &request,
+            clock,
+            result
+                .as_ref()
+                .ok()
+                .map(|response| response.status().as_u16()),
+            result.as_ref().map_or_else(
+                |(code, _)| *code,
+                |response| {
+                    let status = response.status();
+                    if status.is_success() {
+                        0
+                    } else if status.is_server_error() || status.as_u16() == 429 {
+                        3
+                    } else {
+                        1
+                    }
+                },
+            ),
+            nonce.is_some(),
+        );
+        result
+    };
     let mut response = attempt(None)?;
     if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers()) {
         response = attempt(Some(nonce))?;
@@ -865,10 +942,16 @@ fn send(
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
     let stream_export = request.route.starts_with("/exports/");
+    let outcome = execution_trace::task_response_kind(&request);
     let mut response = response(request, url, credentials)?;
     let mut output = io::stdout().lock();
     if !stream_export {
         let body = Zeroizing::new(response.body_mut().read_to_vec().map_err(unknown_outcome)?);
+        if let Some(kind) = outcome
+            && let Ok(value) = serde_json::from_slice::<Value>(&body)
+        {
+            execution_trace::task_response(kind, &value);
+        }
         output.write_all(&body).map_err(unknown_outcome)?;
         if !body.is_empty() && !body.ends_with(b"\n") {
             output.write_all(b"\n").map_err(unknown_outcome)?;
@@ -894,18 +977,40 @@ fn send(
 }
 
 fn main() -> ExitCode {
-    let mut matches = Options::command().get_matches();
+    let clock = Clock::start();
+    let mut matches = Options::command()
+        .try_get_matches()
+        .unwrap_or_else(|error| {
+            if error.exit_code() != 0 && trace_store::TraceStore::might_be_enabled() {
+                execution_trace::parse_error(clock, error.exit_code() as u8);
+            }
+            error.exit()
+        });
     let given = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
     let explicit_signer = given("profile") || given("identity_file");
     let explicit_site = given("site");
-    let options = Options::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
-    match run(options, explicit_signer, explicit_site) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err((code, error)) => {
-            eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
-            ExitCode::from(code)
-        }
+    let mut command = Vec::new();
+    let mut level = &matches;
+    while let Some((name, child)) = level.subcommand() {
+        command.push(name.to_owned());
+        level = child;
     }
+    let options = Options::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
+    let is_trace_control = matches!(options.command, Command::Trace(_));
+    let result = if is_trace_control {
+        execution_trace::run_control(options)
+    } else {
+        execution_trace::begin(clock, &options, command);
+        run(options, explicit_signer, explicit_site)
+    };
+    let code = result.as_ref().err().map_or(0, |(code, _)| *code);
+    if !is_trace_control {
+        execution_trace::finish(clock, code);
+    }
+    if let Err((_, error)) = result {
+        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+    }
+    ExitCode::from(code)
 }
 
 fn run(
@@ -952,11 +1057,23 @@ fn run(
             | Command::SpiffePrincipal { .. }
             | Command::JwtPrincipal { .. }
     );
-    let (scoped, scoped_credentials) = if use_client_defaults {
-        scope_config::apply_defaults(&mut options, explicit_signer, explicit_site)?
+    let checkout_clock = Clock::start();
+    let resolved = if use_client_defaults {
+        scope_config::apply_defaults(&mut options, explicit_signer, explicit_site)
     } else {
-        (false, None)
+        Ok((false, None))
     };
+    execution_trace::emit(TraceKind::Checkout, checkout_clock, |event| {
+        event.outcome = Some(
+            match &resolved {
+                Ok((true, _)) => "scoped",
+                Ok((false, _)) => "defaults",
+                Err(_) => "failure",
+            }
+            .into(),
+        );
+    });
+    let (scoped, scoped_credentials) = resolved?;
     if let Command::Credentials(lifecycle::Command::Attach { pid }) = options.command {
         lifecycle::attach(options.profile.as_deref(), pid)?;
         return Ok(());
@@ -1064,18 +1181,21 @@ fn run(
         validate_id(project).map_err(input_error)?;
         return config.login(name, project, origin.as_deref());
     }
-    let credentials = match (&site, options.profile.as_deref()) {
-        _ if let Some(credentials) = scoped_credentials => credentials,
-        (Some(site), None) => site.credentials(false)?,
+    let identity_clock = Clock::start();
+    let selected = (|| match (&site, options.profile.as_deref()) {
+        _ if let Some(credentials) = scoped_credentials => Ok(credentials),
+        (Some(site), None) => site.credentials(false),
         (_, Some(name))
             if options.identity_file.is_none()
                 && let Some(profile) = federation::Profile::load(name)? =>
         {
             origin.get_or_insert_with(|| profile.origin().to_owned());
-            profile.credentials(name, origin.as_deref())?
+            profile.credentials(name, origin.as_deref())
         }
-        (_, profile) => Credentials::from_env(profile)?,
-    };
+        (_, profile) => Credentials::from_env(profile),
+    })();
+    execution_trace::identity(identity_clock, &selected, options.project.as_deref());
+    let credentials = selected?;
     if matches!(options.command, Command::Pubkey) {
         let key = credentials.public_key().map_err(input_error)?;
         return writeln!(io::stdout().lock(), "{key}").map_err(failure);

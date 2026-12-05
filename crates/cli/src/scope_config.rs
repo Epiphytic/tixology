@@ -129,6 +129,17 @@ impl Checkout {
         location("repository", self.common_dir(), None)
     }
 
+    pub(crate) fn trace_ids(&self) -> Result<(String, String)> {
+        Ok((
+            scope_id("repository", self.common_dir(), None)?,
+            scope_id(
+                "worktree",
+                self.worktree_git_dir(),
+                Some(self.worktree_root()),
+            )?,
+        ))
+    }
+
     fn enrolled_repository(&self) -> Result<Option<Binding>> {
         let repository = Binding::read(&self.repository_binding()?)?;
         if let Some(repository) = &repository
@@ -140,6 +151,13 @@ impl Checkout {
             ));
         }
         Ok(repository)
+    }
+
+    pub(crate) fn trace_binding(&self) -> Result<Option<Binding>> {
+        if let Some(binding) = Binding::read(&self.worktree_binding()?)? {
+            return Ok(Some(binding));
+        }
+        self.enrolled_repository()
     }
 
     pub(crate) fn worktree_binding(&self) -> Result<PathBuf> {
@@ -174,6 +192,10 @@ pub(crate) fn worktree_location(metadata_dir: &Path, root: &Path) -> Result<Path
 fn location(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<PathBuf> {
     let directory =
         scope_dir().ok_or_else(|| input_error("set HOME or an absolute XDG_CONFIG_HOME"))?;
+    Ok(directory.join(format!("{}.json", scope_id(scope, metadata_dir, root)?)))
+}
+
+fn scope_id(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<String> {
     let mut digest = Sha256::new();
     digest.update(scope);
     digest.update(b"\0");
@@ -198,8 +220,7 @@ fn location(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<Pat
         digest.update(b"\0");
         digest.update(root.as_os_str().as_encoded_bytes());
     }
-    let name = format!("{}.json", hex::encode(digest.finalize()));
-    Ok(directory.join(name))
+    Ok(hex::encode(digest.finalize()))
 }
 
 #[derive(Debug, Deserialize, Serialize)]
