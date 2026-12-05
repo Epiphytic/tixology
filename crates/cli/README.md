@@ -120,7 +120,8 @@ labeled `Tixology Nostr signing key (NAME)`.
 
 On macOS the CLI uses the default Keychain. Keychain may ask you to unlock it
 or authorize access, including after rebuilding an ad-hoc-signed development
-binary. On Linux use a session bus and an unlocked Secret Service provider
+binary. Run unattended agents through a signing session to authorize access
+at launch. On Linux use a session bus and an unlocked Secret Service provider
 with a persistent default collection. For headless use, set
 `TIXOLOGY_SECRET_KEY` in the environment to the 32-byte hex Nostr secret.
 Keep its value out of shell history and omit `--profile`. Explicit profiles
@@ -159,6 +160,39 @@ With NIP-98, the CLI signs the HTTP method, full URL, and exact request body. It
 | `3` | The CLI could not confirm the outcome or deliver the complete success response. |
 
 After exit `3`, a mutation may already have committed. Retry an atomic handoff with the same idempotency key and unchanged JSON. A claim whose response was lost may hold a lease until it expires. Wait for that lease to expire and check task availability before retrying the claim. For other mutations, verify the resulting state before repeating them.
+
+## Unattended Nostr signing sessions
+
+Start an agent or a shell through `tix session run` while you can approve access
+to its Nostr key in the OS credential store. Run it from the enrolled worktree
+to use that worktree's identity, or select a dedicated standalone profile.
+
+```sh
+tix session run -- codex
+tix --profile my-agent session run -- sh
+```
+
+The session loads the key before launching the command. If access is denied
+or key loading fails, the host does not start. Descendants use the session
+signer through inherited environment variables. If your host filters shell
+variables, allow `TIXOLOGY_SESSION_SOCKET`, `TIXOLOGY_SESSION_CAPABILITY`, and
+the Tixology selection variables your invocation uses by name.
+
+The session pins the signer and any selected origin and project. It ends when
+the command exits. Treat the capability value as a credential because a
+descendant that holds it can sign within the session's scope. The agent-turn
+launcher handles session setup for both individual hosts and supervised
+worker loops. Use `tix session check` to verify the inherited signer and,
+when a turn binding is set, its live lease.
+
+A new session can load an existing managed lease from the binding selected
+by `TIXOLOGY_TURN_BINDING` before the host starts. Lease tokens acquired inside
+a session live in its memory. To recover a live claim after that session
+ends, unset `TIXOLOGY_TURN_BINDING`, start a fresh session with the same signer,
+and run `tix claim-next --turn-binding PATH` with a fresh binding path.
+
+Run local setup, key management and the scoped-secret runtime separately
+from signing sessions.
 
 ## JWT authentication
 

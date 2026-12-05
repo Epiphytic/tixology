@@ -158,13 +158,24 @@ With 2,048 live deployment grants and 100,000 historical key revocations, the be
 
 `python3 qa/agent_turn.py` runs deterministic adapter tests. With the host CLIs signed in, use [the plugin verification commands](../integrations/agent-turn/README.md#verification) to exercise real agent sessions. Model-provider latency varies. The tests verify server-side signer identity and ticket state directly.
 
+The macOS fixtures prepare an explicit Keychain inside a private temporary
+directory and disable credential prompts in each fixture CLI process. A setup
+failure stops the fixture before it starts the CLI. The fixture setup checks
+run without opening a Keychain.
+
+```sh
+python3 qa/test_keychain_fixture.py
+```
+
 For macOS credential tests, build the CLI and native service, then run:
 
 ```sh
 python3 qa/credential_gc.py crates/cli/target/debug/tix crates/native/target/debug/tixology-native
 ```
 
-On Linux, `bash qa/secret-service.sh crates/cli/target/debug/tix crates/native/target/debug/tixology-native` starts its own D-Bus session and keyring. Install gnome-keyring, D-Bus, libsecret-tools, procps and Python 3. The fixture checks managed and unmanaged profiles, active and crashed worker processes, lease renewal and expiration, and subsequent-run collection.
+On Linux, `bash qa/secret-service.sh crates/cli/target/debug/tix crates/native/target/debug/tixology-native` starts its own D-Bus session and keyring. Install gnome-keyring, D-Bus, libsecret-tools, procps and Python 3. The fixture checks managed and unmanaged profiles, active and crashed worker processes, lease renewal and expiration, and subsequent-run collection. The Linux fixture also disconnects the child from
+Secret Service after session startup, recovers a live claim in a new session,
+and verifies heartbeat and completion.
 
 On Apple Silicon, a 100-sample local run of `python3 qa/profile.py --tasks --samples 100` measured signed HTTP claim-next at 1.79 ms median and 1.97 ms p95 on the native release build, and 3.79 ms median and 5.37 ms p95 on local workerd. Each sample claimed, renewed and completed one ticket from a 101-ticket queue. The first sample was discarded. These measurements cover the configured local service and exclude model time and CLI startup.
 

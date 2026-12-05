@@ -2,7 +2,7 @@
 
 The plugin includes the `agent-turn:worktree-setup` skill for Codex and Claude Code. It also records a ticket comment when Codex, Claude Code, or Google Antigravity finishes a turn. A regular turn leaves the ticket's state unchanged. The hook sends the host turn identifier and a short comment using `tix turn-update --stdin`. The signed ticket update contains only the turn identifier and comment. The local opt-in trace can also record submitted user text. Antigravity reads local transcript metadata to distinguish separate user turns that contain the same prompt text.
 
-The hook needs a recent Tixology CLI with `claim-next --turn-binding`, `turn-update`, and `credentials`, plus Python 3 on a POSIX host. Use an authenticated Tixology keychain profile and a signed-in agent host. Keep the plugin checkout and launch settings under your control.
+The hook needs a recent Tixology CLI with `claim-next --turn-binding`, `turn-update`, `credentials`, and `session run`, plus Python 3 on a POSIX host. Use an authenticated Tixology keychain profile and a signed-in agent host. Keep the plugin checkout and launch settings under your control.
 
 ## Install
 
@@ -57,7 +57,7 @@ python3 "$plugin/scripts/agent-launch.py" -- agy
 For an explicitly selected standalone profile, set `TIXOLOGY_PROFILE=my-agent` before claiming and launching. For a provisioned identity pointer, unset `TIXOLOGY_PROFILE` and explicitly export
 `TIXOLOGY_IDENTITY_FILE=/absolute/private/worker-identity.json` before claiming and launching. The CLI verifies the pointer's pinned public key.
 
-The launcher registers the host PID before the host runs and invokes `tix credentials gc` after it exits. A delivered completion also triggers credential collection. Later runs can collect credentials left after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher uses `tix` from its trusted `PATH`. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
+The launcher opens a [Nostr signing session](../../crates/cli/README.md#unattended-nostr-signing-sessions) before starting the host or verifies a session it inherits. Approve any OS credential-store prompt at launch. The same session supports the host and its hooks. In a supervised loop it also signs claims and status checks across successive host processes. The launcher registers the host PID before it runs. OS credential collection is deferred during the signing session. Run `tix credentials gc` outside the session for immediate collection, including after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher uses `tix` from its trusted `PATH`. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
 
 ## Opt in to local execution traces
 
