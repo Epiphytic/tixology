@@ -77,7 +77,7 @@
 :history a :History;
 l: "Tixology repository history";
 note: "Initial commit and pull requests 1 through 8 on main, followed by capability changes. The scoped-import design reached main through the ontology PR. Merge dates come from GitHub.";
-:includes :initial, :pr1, :pr2, :pr3, :pr4, :pr5, :pr6, :pr7, :pr8, :pr9, :pr10, ii:, cd:, epochs:, :attestedCliReleases, :orgRunnerFleet, wdg:, wi:, rd:, ri:, fp:, :scopedKnowledgePlan, fa:, dr:, :liveDevProject, :gitScopedIdentityPr, :externalReferencePlan.
+:includes :initial, :pr1, :pr2, :pr3, :pr4, :pr5, :pr6, :pr7, :pr8, :pr9, :pr10, ii:, cd:, epochs:, :attestedCliReleases, :orgRunnerFleet, wdg:, wi:, rd:, ri:, fp:, :scopedKnowledgePlan, fa:, dr:, :liveDevProject, :gitScopedIdentityPr, :externalReferencePlan, :phasePExecutionProfiler.
 
 :initial a :Commit;
 l: "Initialize Rust library";
@@ -1064,3 +1064,33 @@ note: "First build CLI diagnostics and profiling. Refresh the local plugin and v
 in: :externalReferencePlan;
 on: :cli, :agentWorkflows, hooks:, v:;
 ev: knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0, knowledgePlan:\#v-review-the-execution-data-and-prioritize-improvements, <pull/24/files>.
+
+:phasePExecutionProfiler a :Change;
+l: "feat(cli): profile checkout-scoped agent execution";
+s: "pending";
+item: "tixology-profile-first", "phase-p-ontologies";
+after: :gitScopedIdentityPr, :externalReferencePlan;
+on: :cli, :executionTraces, hooks:, :agentTraceInputs, v:, :executionTraceReports, rg:;
+note: "Implements Phase P collection, diagnostics, reporting and agent-turn integration. Records observable prompt inputs and explicit coverage gaps. Includes specification and history reconciliation.";
+ev: c:b8bd663, cs:execution_trace.rs, cs:trace_store.rs, cs:trace_report.rs, qa:trace_cost.py, qa:agent_turn.py, qa:live_agent_trace.py, ot:.
+
+:scopeExecutionEvidenceLocally a d:;
+l: "Keep bounded execution evidence in private checkout and project state";
+note: "Share opt-in across linked worktrees for a single canonical origin and project. Record typed command and request observations without payloads or credentials. Keep debugging separate from persisted collection and require explicit private export to expose retained prompt text.";
+in: :phasePExecutionProfiler;
+on: :cli, :executionTraces;
+ev: cs:execution_trace.rs, cs:scope_config.rs, cs:trace_store.rs, main:crates\/cli\/tests\/trace.rs.
+
+:qualifyObservedPromptInputs a d:;
+l: "Record exact observed submissions and mark unavailable host context";
+note: "Use Codex and Claude Code submit and lifecycle callbacks. Correlate through launcher metadata, public claim references and pseudonymous host identifiers. Host callbacks do not expose the assembled model input. Reuse the originating correlation on delivery retry and keep prompt observations out of signed ticket updates.";
+in: :phasePExecutionProfiler;
+on: :agentTraceInputs, hooks:, :executionTraces;
+ev: qa:probe_agent_hooks.py, qa:live_agent_trace.py, qa:agent_turn.py, main:integrations\/agent-turn\/README.md.
+
+:aggregateObservedAgentExecution a d:;
+l: "Report measurements and incomplete observations over retained evidence";
+note: "Deduplicate paired invocation spans and claim-generation completion confirmations. Aggregate observed timing and outcomes and retain explicit coverage indicators. Leave queue time, active time and unobserved activity unknown when the retained events cannot establish them.";
+in: :phasePExecutionProfiler;
+on: :executionTraceReports, v:;
+ev: cs:trace_report.rs, qa:trace_cost.py, main:crates\/cli\/tests\/trace.rs.
