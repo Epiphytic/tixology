@@ -60,7 +60,8 @@ approval and onward delegation within a task branch. Choose `--full`
 explicitly for project maintainer authority. Run enrollment before handing
 the worktree to an agent. The agent can run normal `tix` commands in the
 worktree with the bound signer. A process running under the same OS account
-may be able to access other keys in its unlocked keystore. Use a separate OS
+can select the primary checkout to use its maintainer signer, or enroll another
+worktree using any accessible maintainer key. Use a separate OS
 account or keystore for workers that need credential isolation.
 
 Before deleting the linked worktree, revoke its public key with

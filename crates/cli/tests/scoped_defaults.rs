@@ -393,3 +393,40 @@ fn workspace_probe_returns_the_maintainer_for_the_enrolled_primary_checkout() {
     assert_eq!(reference["profile"], "fixture-maintainer");
     assert!(reference.get("checkout_root").is_none());
 }
+
+#[test]
+fn fully_selected_client_does_not_depend_on_git_metadata() {
+    let fixture = Fixture::new();
+    fixture.bind(
+        "repository",
+        &fixture.checkout.join(".git"),
+        &fixture.checkout,
+        "maintainer",
+    );
+    fs::write(
+        fixture.linked.join(".git"),
+        "gitdir: /unavailable/git/dir\n",
+    )
+    .unwrap();
+    let result = fixture.cli(
+        &fixture.linked,
+        &[
+            "--profile",
+            "operator",
+            "--origin",
+            "http://127.0.0.1:1",
+            "--project",
+            "test",
+            "credentials",
+            "attach",
+            "--pid",
+            "5",
+        ],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(stderr(fixture.cli(&fixture.linked, &["pubkey"])).contains("Git"));
+}

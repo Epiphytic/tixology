@@ -304,6 +304,13 @@ pub(crate) fn apply_defaults(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> Result<(bool, Option<Credentials>)> {
+    let complete_target = match &options.site {
+        Some(_) => explicit_site,
+        None => options.origin.is_some() && options.project.is_some(),
+    };
+    if explicit_signer && complete_target {
+        return Ok((true, None));
+    }
     let Some(directory) = scope_dir() else {
         return Ok((false, None));
     };
