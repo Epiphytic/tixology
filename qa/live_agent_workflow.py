@@ -20,6 +20,17 @@ def require_command(calls, expected):
         raise RuntimeError(f"agent did not issue the required command: {expected}")
 
 
+def require_codex_success(events, expected):
+    for event in events:
+        if event["type"] != "item.completed":
+            continue
+        item = event["item"]
+        if (item["type"] == "command_execution" and expected in item["command"]
+                and item.get("exit_code") == 0):
+            return
+    raise RuntimeError(f"Codex command did not succeed: {expected}")
+
+
 def run_proposer(directory, env, proposal):
     start = time.monotonic()
     # The launcher creates the socket and capability after this command is
@@ -44,11 +55,7 @@ def run_proposer(directory, env, proposal):
         "-c", "shell_environment_policy.include_only=" + json.dumps(shell_names),
         prompt,
     ], env=env, cwd=directory, timeout=120))
-    calls = [
-        event["item"]["command"] for event in events
-        if event["type"] == "item.completed" and event["item"]["type"] == "command_execution"
-    ]
-    require_command(calls, "tix suggest -")
+    require_codex_success(events, "tix suggest -")
     print(f"Codex invoked tix suggest in {time.monotonic() - start:.2f}s", flush=True)
 
 
