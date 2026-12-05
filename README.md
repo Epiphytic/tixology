@@ -20,7 +20,7 @@ export PATH="$HOME/.local/bin:$PATH"
 tix init
 ```
 
-Release binaries target GNU/Linux (Ubuntu 22.04, glibc 2.35) and macOS on x86-64 and ARM64. Installing from a checkout also provides both commands with `cargo install --locked --path crates/cli`. For Cloudflare provisioning from a checkout, use `tix init deploy dev` or `tix init deploy prod`. See the [CLI reference](crates/cli/README.md) for local configuration and the [operations guide](docs/operations.md) for deployment.
+Release binaries target GNU/Linux (Ubuntu 22.04, glibc 2.35) and macOS on x86-64 and ARM64. Installing from a checkout also provides both commands with `cargo install --locked --path crates/cli`. Deploy dev and prod locally from an operator checkout. For a first Cloudflare deployment, [sign in with the Cloudflare CLI and discover the account and zones](deploy/cloudflare/credentials.md), then use `tix init deploy dev` or `tix init deploy prod`. See the [CLI reference](crates/cli/README.md) for local configuration and the [operations guide](docs/operations.md) for deployment.
 
 ## Context exports
 
