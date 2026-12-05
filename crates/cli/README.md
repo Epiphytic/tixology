@@ -64,6 +64,10 @@ can select the primary checkout to use its maintainer signer, or enroll another
 worktree using any accessible maintainer key. Use a separate OS
 account or keystore for workers that need credential isolation.
 
+An explicit signer (`--profile` or `--identity-file`) with both `--origin` and
+`--project` skips Git discovery, including when checkout metadata is unavailable.
+An explicit signer with `--site` also skips discovery and uses that site’s deployment configuration.
+
 Before deleting the linked worktree, revoke its public key with
 `tix subagent revoke WORKTREE_PUBKEY` from the primary checkout using the
 repository signer.
