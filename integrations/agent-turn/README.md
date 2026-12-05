@@ -1,6 +1,6 @@
 # Tixology agent turn plugin
 
-The plugin includes the `agent-turn:worktree-setup` skill for Codex and Claude Code. It also records a ticket comment when Codex, Claude Code, or Google Antigravity finishes a turn. A regular turn leaves the ticket's state unchanged. The hook sends the host turn identifier and a short comment using `tix turn-update --stdin`. Prompts, assistant responses, and transcripts stay with the host. Antigravity reads local transcript metadata to distinguish separate user turns that contain the same prompt text.
+The plugin includes the `agent-turn:worktree-setup` skill for Codex and Claude Code. It also records a ticket comment when Codex, Claude Code, or Google Antigravity finishes a turn. A regular turn leaves the ticket's state unchanged. The hook sends the host turn identifier and a short comment using `tix turn-update --stdin`. The signed ticket update contains only the turn identifier and comment. The local opt-in trace can also record submitted user text. Antigravity reads local transcript metadata to distinguish separate user turns that contain the same prompt text.
 
 The hook needs a recent Tixology CLI with `claim-next --turn-binding`, `turn-update`, and `credentials`, plus Python 3 on a POSIX host. Use an authenticated Tixology keychain profile and a signed-in agent host. Keep the plugin checkout and launch settings under your control.
 
@@ -58,6 +58,76 @@ For an explicitly selected standalone profile, set `TIXOLOGY_PROFILE=my-agent` b
 `TIXOLOGY_IDENTITY_FILE=/absolute/private/worker-identity.json` before claiming and launching. The CLI verifies the pointer's pinned public key.
 
 The launcher registers the host PID before the host runs and invokes `tix credentials gc` after it exits. A delivered completion also triggers credential collection. Later runs can collect credentials left after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher uses `tix` from its trusted `PATH`. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
+
+## Opt in to local execution traces
+
+Use the instrumented CLI and enable collection from the repository whose runs
+you intend to study. The setting applies to that Git checkout and its linked
+worktrees for the selected Tixology project. A worker can launch with the
+enrolled worktree identity or the explicit `TIXOLOGY_IDENTITY_FILE` pointer.
+Use a live claim binding and launch the host executable as shown above so
+the launcher can join its run to the ticket. Set `TIXOLOGY_TRACE_PHASE` to a
+phase identifier if the run is part of a tracked phase.
+
+```sh
+tix trace enable
+tix trace inspect
+tix trace report
+tix trace export
+tix trace export --include-private > /path/to/private/tixology-evidence.json
+tix trace disable
+tix trace purge
+```
+
+The default export contains aggregates. The explicit private export can
+include submitted user text and should go to a user-owned private directory
+outside Git. Set a restrictive `umask` before exporting. The collector uses
+private local state outside Git and applies the retention limits reported
+by `inspect`. `disable` stops new collection and preserves existing data.
+`purge` deletes retained collector evidence for the selected checkout and
+project. Exported files are under your control and are retained separately.
+A launcher or hook collector error reports a dropped observation and leaves
+ordinary ticket delivery usable.
+
+### Observed host inputs
+
+Fresh synthetic fixtures on Codex CLI 0.172.0 and Claude Code 2.1.332 exposed
+exact multiline submissions through `UserPromptSubmit`. Codex included
+`session_id` and `turn_id`. Claude Code included `session_id` and `prompt_id`.
+The adapter uses pseudonymous forms of those identifiers for prompt and Stop
+correlation. Claude can also invoke `UserPromptSubmit` for an internal
+notification on the same prompt ID. Repeated callbacks on that ID are marked
+as gaps and their text is omitted. Use a fresh session after refreshing the
+Codex plugin or changing the Claude plugin directory.
+
+The callback observes the submission before model delivery. Both hosts load
+their local rule files independently and expose no ordered assembled system,
+developer, rule, plugin, or tool-result messages in these callbacks.
+`SubagentStart` exposes lifecycle identifiers. The delegated tool input is
+independent of the child’s assembled request. The adapter does not copy it,
+tool output, the assistant’s final response, or any transcript. Prompt events
+carry partial coverage and a gap event identifies unavailable context.
+Antigravity and other host executables are unqualified for prompt capture.
+
+The launcher forwards the public claim reference, ticket and run identifiers
+to CLI subprocesses. Hook events carry the host-reported session and turn.
+A command whose host does not supply turn metadata can be joined at the run
+level. For a single-ticket launch with a revision-specific prompt, set the optional
+`TIXOLOGY_TRACE_REVISION` to the actual revision provided in that prompt. The worker loop uses the revision in each claim.
+A Stop update kept in the outbox retains that run and turn on delivery retry.
+
+Run the linked-worktree qualification with authenticated Codex and Claude Code
+and disposable local SQLite and Keychain state. It checks the exact submitted
+text before and after a real ticket revision, an independently injected rule,
+recorded coverage gaps, private and aggregate exports, and signed completion.
+
+```sh
+python3 qa/live_agent_trace.py /absolute/path/to/tix /absolute/path/to/tixology-native
+python3 qa/probe_agent_hooks.py
+```
+
+See the [Codex hook protocol](https://developers.openai.com/docs/hooks) and
+[Claude Code hook protocol](https://code.claude.com/docs/en/hooks).
 
 ## Explicit completion and a fresh session
 
