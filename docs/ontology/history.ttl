@@ -765,7 +765,7 @@ rc:.
 
 :profileClaimAndContext a d:;
 l: "Measure authenticated claim and bounded context workloads";
-note: "During implementation, the signed 100-sample queue profile over 101 initially ready tickets measured claim-next p50 and p95 at 1.723 and 1.884 ms on native SQLite and 4.114 and 5.880 ms on local workerd. With 128 readable specifications, the context fixture retrieved seven pages in about 92 ms on both hosts. At the configured 2,048-specification bound, it retrieved 103 pages in 1.61 to 1.71 seconds across the two hosts. The queue command was python3 qa/profile.py --tasks --samples 100. A separate 100-sample Apple Silicon run recorded in the QA guide measured 1.79 and 1.97 ms on the native release build and 3.79 and 5.37 ms on local workerd. The context fixture runs with TIXOLOGY_TEST_URL set to the selected local host and cargo test --locked --manifest-path qa/Cargo.toml --test agent_context claim_context_profile -- --ignored --nocapture.";
+note: "python3 qa/profile.py --tasks --samples 100 over 101 ready tickets measured p50/p95 of 1.723/1.884 ms on SQLite and 4.114/5.880 ms on workerd. Apple Silicon measured 1.79/1.97 and 3.79/5.37 ms respectively. Both hosts paged 128 specs in seven pages (~92 ms), and 2,048 specs in 103 pages (1.61–1.71 s). Set TIXOLOGY_TEST_URL and run cargo test --locked --manifest-path qa/Cargo.toml --test agent_context claim_context_profile -- --ignored --nocapture.";
 in: wi:;
 on: :queue, :claimContext, v:;
 ev: qa:profile.py, qa:README.md\#agent-workflow-verification,
@@ -986,7 +986,7 @@ ev: cfm:credentials.py, cfm:discovery.py, cfm:tests\/test_credentials.py, cfm:te
 
 :liveDevProject a pr:;
 l: "docs: direct repository agents to the live dev project";
-:number 26; :url <pull/26>; :state "open";
+:number 26; :url <pull/26>; :state "merged"; merge: c:0739b39c55f3d0a0a2795bceabcee5f07c620351; at: "2026-12-05T07:22:35Z"^^dt:;
 after: dr:;
 on: rg:, :rdfImports, :beadsImports, :agentWorkflows, hooks:;
 ev: <pull/26/files>, main:AGENTS.md, st:, ht:, test:imports.rs.
@@ -1001,12 +1001,13 @@ ev: <pull/26>, main:AGENTS.md, beads:issues.jsonl, beads:interactions.jsonl, tes
 :gitScopedIdentityPr a pr:;
 l: "feat(cli): configure scoped identities for repositories and worktrees";
 :number 27; :url <pull/27>; :state "open"; after: :liveDevProject;
-on: :gitScopedIdentities, :cli, signing:, wc:, hooks:;
-ev: <pull/27/files>, cs:scoped_init.rs, cs:scope_config.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:live_agent_turn.py, qa:README.md.
+note: "A nested native test server binds its own origin for signed bootstrap requests.";
+on: :gitScopedIdentities, :cli, signing:, wc:, hooks:, v:;
+ev: <pull/27/files>, cs:scoped_init.rs, cs:scope_config.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:live_agent_turn.py, qa:run.py, qa:README.md.
 
 :separateWorktreeSigners a d:;
 l: "Delegate each worktree's authority from its repository key";
-note: "Share one project target while giving each linked worktree a separately revocable signer. A supervisor selects task, phase or full scope before handing the checkout to an agent. Native key storage and Git registration identify the signer across subdirectories.";
+note: "A shared project target has separately revocable worktree signers. Supervisors choose task, phase or full scope. Git registration and native key storage resolve signers from subdirectories.";
 in: :gitScopedIdentityPr;
 on: :gitScopedIdentities, signing:, hooks:;
 ev: <pull/27>, main:AGENTS.md, cs:scoped_init.rs, qa:worktree_identities.py, qa:plugin_discovery.py.

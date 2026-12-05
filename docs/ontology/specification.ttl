@@ -493,9 +493,9 @@
   test: it:secret_event.rs, ct:secrets_cli.rs,
     q:secrets.rs, qa:secret_session.py, cli:secrets_runtime\/manager.rs .
 
-:gitScopedIdentities a cap: ;
-  up: :cli ;
-  l: "Repository and linked worktree signing identities" ;
-  c: "Global enrollment pins a deployment's cold root and active epoch. The epoch grants a repository key maintainer rights in one project. A linked worktree receives a distinct repository-issued key. Task scope permits read, write, claim and suggest on the named task subtree plus specification and history reads. Phase adds approval and onward delegation. Full mirrors repository grants and requires explicit selection. Nested commands use the checkout binding. An unconfigured linked tree cannot inherit its repository signer. Ambient profiles from other worktrees are rejected. Retries retain the original deployment, project, key and scope. Resuming pending worktree enrollment checks live access and rejects revoked grants. The agent-turn worktree-setup skill guides supervisor enrollment." ;
-  impl: cli:scope_config.rs, cli:scoped_init.rs, cli:lifecycle.rs, turn:skills\/worktree-setup\/SKILL.md ;
-  test: ct:scoped_defaults.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:plugin_discovery.py, qa:README.md .
+:gitScopedIdentities a cap:;
+up: :cli;
+l: "Repository and linked worktree signing identities";
+c: "Global enrollment pins a deployment's cold root and active epoch. The epoch grants a repository key maintainer rights in one project. A linked worktree receives a distinct repository-issued key. Task scope permits read, write, claim and suggest on the named task subtree plus specification and history reads. Phase adds approval and onward delegation. Full mirrors repository grants and requires explicit selection. Nested commands use the checkout binding. An unconfigured linked tree cannot inherit its repository signer. Ambient profiles from other worktrees are rejected. Retries retain the original deployment, project, key and scope. Resuming pending worktree enrollment checks live access and rejects revoked grants. The agent-turn worktree-setup skill guides supervisor enrollment.";
+impl: cli:scope_config.rs, cli:scoped_init.rs, cli:lifecycle.rs, turn:skills\/worktree-setup\/SKILL.md;
+test: qa:run.py, ct:scoped_defaults.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:plugin_discovery.py, qa:README.md.
