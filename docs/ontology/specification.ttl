@@ -442,11 +442,11 @@
 :hostTurnHooks a cap: ;
   up: :tasks ;
   l: "Claim-bound turn updates from agent host hooks" ;
-  c: "Trusted POSIX launchers can install the agent-turn integration for Codex, Claude Code or Antigravity CLI and use an explicit identity or enrolled checkout and a claim binding. Supported host hooks call the same authenticated CLI update. Turn records bind the submitting signer, task, claim incarnation and host turn ID. Duplicate acknowledged delivery returns the original outcome, including a same-signer replay with identical content after token retirement. New updates require the active token. Ordinary turns record comments and completion requires explicit state and the acknowledged ticket revision. The same cursor stream delivers informational peer comments to hooks. The local outbox retries transient failures and exposes application rejections. Prompts and transcripts remain local. The user needs a signed-in host, Python and a compatible Tix CLI." ;
+  c: "POSIX agent-turn launchers use a signed-in Codex, Claude Code or Antigravity host, Python and a compatible Tix CLI. An explicit identity or enrolled checkout supplies the signer. The CLI atomically replaces the public claim binding with a private Unix file (0600 before umask). All hooks use one signed update binding signer, task, claim incarnation and host turn ID. Identical same-signer replays return the acknowledged outcome after token retirement. New updates require the live token. Turns record comments. Completion requires explicit state and the acknowledged revision. Hooks receive peer comments by cursor. The local outbox retries transient failures and reports rejections. Prompts and transcripts stay local." ;
   r:seeAlso :verification ;
   impl: <AGENTS.md>, turn:README.md, turn:scripts\/tix_command.py, turn:scripts\/turn-update.py,
     d:tasks.rs, cli:agent.rs ;
-  test: qa:plugin_discovery.py, qa:agent_turn.py, qa:live_agent_turn.py, q:agent_context.rs .
+  test: qa:worktree_identities.py, qa:plugin_discovery.py, qa:agent_turn.py, qa:live_agent_turn.py, q:agent_context.rs .
 
 :workerCredentialLifecycle a cap: ;
   up: :signingProfiles ;

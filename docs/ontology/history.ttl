@@ -1001,9 +1001,9 @@ ev: <pull/26>, main:AGENTS.md, beads:issues.jsonl, beads:interactions.jsonl, tes
 :gitScopedIdentityPr a pr:;
 l: "feat(cli): configure scoped identities for repositories and worktrees";
 :number 27; :url <pull/27>; :state "open"; after: :liveDevProject;
-note: "A nested native test server binds its own origin for signed bootstrap requests.";
+note: "A nested native fixture binds its own signing origin. The CLI creates private Unix turn bindings even under a permissive umask and replaces a destination symlink without writing through it.";
 on: :gitScopedIdentities, :cli, signing:, wc:, hooks:, v:;
-ev: <pull/27/files>, cs:scoped_init.rs, cs:scope_config.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:live_agent_turn.py, qa:run.py, qa:README.md.
+ev: <pull/27/files>, cs:scoped_init.rs, cs:scope_config.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:live_agent_turn.py, qa:run.py, cs:agent.rs, qa:README.md.
 
 :separateWorktreeSigners a d:;
 l: "Delegate each worktree's authority from its repository key";
