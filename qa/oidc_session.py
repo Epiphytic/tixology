@@ -1,7 +1,7 @@
 """Exercise the CLI with a disposable HTTPS OpenID Provider, browser and OS keychain.
 
-macOS creates a disposable keychain. On Linux run inside an unlocked, disposable
-Secret Service session. Requires Python cryptography and openssl.
+Run in an isolated macOS VM with TIX_QA_MACOS_VM=1 or in an unlocked, disposable
+Linux Secret Service session. Requires Python cryptography and openssl.
 """
 
 import argparse

@@ -1,7 +1,8 @@
 """Exercise installed agent plugins with real model turns and a disposable native service.
 
 Usage: python3 qa/live_agent_turn.py /path/to/tixology /path/to/tixology-native
-Requires macOS, authenticated codex/claude/agy, and no installed agy agent-turn plugin.
+Requires an isolated macOS VM with TIX_QA_MACOS_VM=1, authenticated codex/claude/agy,
+and no installed agy agent-turn plugin.
 Only fixed smoke-test prompts are sent to the model providers.
 """
 

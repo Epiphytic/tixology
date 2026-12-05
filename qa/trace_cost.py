@@ -1,7 +1,7 @@
 """Measure CLI trace overhead in a disposable enrolled Git clone and native project.
 
-Run on macOS with a built CLI and native server:
-    python3 qa/trace_cost.py /path/to/tix /path/to/tixology-native
+Run in an isolated macOS VM with a built CLI and native server:
+    TIX_QA_MACOS_VM=1 python3 qa/trace_cost.py /path/to/tix /path/to/tixology-native
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor

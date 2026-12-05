@@ -1,6 +1,7 @@
 """Exercise scoped Git defaults via SQLite or workerd with a disposable native keystore.
 
-Run on macOS: python3 qa/worktree_identities.py /absolute/path/to/tix native worker
+Run in an isolated macOS VM:
+    TIX_QA_MACOS_VM=1 python3 qa/worktree_identities.py /absolute/path/to/tix native worker
 On Linux qa/secret-service.sh runs the native contract inside its disposable D-Bus session.
 """
 import argparse

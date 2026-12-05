@@ -10,8 +10,27 @@ import sys
 import tempfile
 
 
+def require_isolated_vm():
+    guidance = (
+        "Native Keychain QA requires an isolated macOS VM with TIX_QA_MACOS_VM=1. "
+        "For Linux coverage, use the disposable Linux keyring via qa/secret-service.sh."
+    )
+    if sys.platform != "darwin" or os.environ.get("TIX_QA_MACOS_VM") != "1":
+        raise RuntimeError(guidance)
+    try:
+        result = subprocess.run(
+            ["/usr/sbin/sysctl", "-n", "kern.hv_vmm_present"],
+            check=True, capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(guidance) from error
+    if result.stdout.strip() != "1":
+        raise RuntimeError(guidance)
+
+
 @contextmanager
 def fixture_keychain(root):
+    require_isolated_vm()
     with tempfile.TemporaryDirectory(prefix="tix-keychain-", dir=root) as directory:
         path = Path(directory).resolve() / "fixture.keychain-db"
         subprocess.run(
@@ -52,8 +71,7 @@ def native_call(library, name, argtypes, *args, missing_ok=False):
 
 
 def run_native(operation, path, item):
-    if sys.platform != "darwin":
-        raise RuntimeError("private macOS Keychains require macOS")
+    require_isolated_vm()
     if (not path.is_absolute() or path.name != "fixture.keychain-db"
             or not path.parent.name.startswith("tix-keychain-")
             or "/login.keychain" in str(path.resolve())):

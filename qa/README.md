@@ -158,19 +158,12 @@ With 2,048 live deployment grants and 100,000 historical key revocations, the be
 
 `python3 qa/agent_turn.py` runs deterministic adapter tests. With the host CLIs signed in, use [the plugin verification commands](../integrations/agent-turn/README.md#verification) to exercise real agent sessions. Model-provider latency varies. The tests verify server-side signer identity and ticket state directly.
 
-The macOS fixtures prepare an explicit Keychain inside a private temporary
-directory and disable credential prompts in each fixture CLI process. A setup
-failure stops the fixture before it starts the CLI. The fixture setup checks
-run without opening a Keychain.
+Native Keychain fixtures require an isolated macOS VM. Use a disposable guest account without iCloud Keychain or access to host credentials. The fixture requires `TIX_QA_MACOS_VM=1` and a guest that reports `kern.hv_vmm_present=1`. The live agent, credential collection, OIDC, secret delivery, worktree identity, and trace cost fixtures share this requirement when using macOS Keychain.
+
+For credential tests in the isolated VM, build the CLI and native service and run the following.
 
 ```sh
-python3 qa/test_keychain_fixture.py
-```
-
-For macOS credential tests, build the CLI and native service, then run:
-
-```sh
-python3 qa/credential_gc.py crates/cli/target/debug/tix crates/native/target/debug/tixology-native
+TIX_QA_MACOS_VM=1 python3 qa/credential_gc.py crates/cli/target/debug/tix crates/native/target/debug/tixology-native
 ```
 
 On Linux, `bash qa/secret-service.sh crates/cli/target/debug/tix crates/native/target/debug/tixology-native` starts its own D-Bus session and keyring. Install gnome-keyring, D-Bus, libsecret-tools, procps and Python 3. The fixture checks managed and unmanaged profiles, active and crashed worker processes, lease renewal and expiration, and subsequent-run collection. The Linux fixture also disconnects the child from
@@ -181,7 +174,7 @@ On Apple Silicon, a 100-sample local run of `python3 qa/profile.py --tasks --sam
 
 ### Claimed context and scoped secret delivery
 
-On macOS, build the debug CLI and run `python3 qa/secret_session.py native worker`. It creates a disposable Keychain and a separate manager and worker. The consumer verifies a random credential by digest. The fixture checks that ticket takeover prevents further consumption and scans the local fixture for plaintext copies outside the provider.
+In the isolated macOS VM, build the debug CLI and run `TIX_QA_MACOS_VM=1 python3 qa/secret_session.py native worker`. It creates a disposable Keychain and a separate manager and worker. The consumer verifies a random credential by digest. The fixture checks that ticket takeover prevents further consumption and scans the local fixture for plaintext copies outside the provider.
 
 With `TIXOLOGY_TEST_URL` pointing to a disposable host, run the following profiles.
 
@@ -196,7 +189,7 @@ The macOS Keychain canary also times 20 cached consumer invocations. One local r
 
 ### Repository and worktree identities
 
-On macOS, run `python3 qa/worktree_identities.py crates/cli/target/debug/tix native worker`.
+In the isolated macOS VM, run `TIX_QA_MACOS_VM=1 python3 qa/worktree_identities.py crates/cli/target/debug/tix native worker`.
 The fixture uses a disposable Keychain, one primary checkout, and three linked worktrees.
 It checks task, phase, and full grants, interrupted enrollment, revocation, cleanup,
 and hook delivery after the host changes directory. The private Linux Secret Service

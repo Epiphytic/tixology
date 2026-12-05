@@ -114,7 +114,7 @@ mod tests {
     use std::{fs, os::unix::fs::DirBuilderExt, process::Command};
 
     #[test]
-    #[ignore = "requires a macOS session that can create disposable keychain files"]
+    #[ignore = "requires an isolated macOS VM with TIX_QA_MACOS_VM=1"]
     fn dedicated_keychains_keep_same_named_profiles_isolated() {
         struct DisposableKeychains {
             directory: std::path::PathBuf,
@@ -126,6 +126,20 @@ mod tests {
                 let _ = fs::remove_dir_all(&self.directory);
             }
         }
+
+        let guidance = concat!(
+            "Native Keychain QA requires an isolated macOS VM with TIX_QA_MACOS_VM=1. ",
+            "For Linux coverage, use the disposable Linux keyring via qa/secret-service.sh."
+        );
+        assert!(
+            std::env::var("TIX_QA_MACOS_VM").as_deref() == Ok("1"),
+            "{guidance}"
+        );
+        let guest = Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.hv_vmm_present"])
+            .output()
+            .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii() == b"1");
+        assert!(guest, "{guidance}");
 
         let _noninteractive = SecKeychain::disable_user_interaction().unwrap();
         let default_before = Command::new("/usr/bin/security")

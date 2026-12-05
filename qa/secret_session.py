@@ -111,7 +111,7 @@ def exercise(host):
 
 if __name__ == "__main__":
     if sys.platform != "darwin":
-        sys.exit("This fixture requires an isolated macOS Keychain.")
+        sys.exit("This fixture requires an isolated macOS VM with TIX_QA_MACOS_VM=1.")
     hosts = {"native":native, "worker":worker}
     for name in sys.argv[1:] or hosts:
         exercise(hosts[name])
