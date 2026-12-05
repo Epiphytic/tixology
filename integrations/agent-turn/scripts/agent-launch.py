@@ -67,6 +67,9 @@ def main(arguments):
     binary = tix_binary()
     if arguments and arguments[0] == "--attached-host":
         return attached_host(binary, arguments[1:])
+    in_session = bool(arguments and arguments[0] == "--in-session")
+    if in_session:
+        arguments = arguments[1:]
     supervised = bool(arguments and arguments[0] == "--supervised-loop")
     if supervised:
         arguments = arguments[1:]
@@ -80,6 +83,9 @@ def main(arguments):
         parser.error("provide a host command after --")
     if options.max_tickets is not None and (not options.loop or options.max_tickets < 1):
         parser.error("--max-tickets requires --loop and a positive count")
+    if not supervised and not in_session:
+        os.execv(binary, [binary, "session", "run", "--", sys.executable,
+                          str(Path(__file__).resolve()), "--in-session", *arguments])
     if supervised:
         return serve(binary, options.loop, options.max_tickets,
                      lambda env: launch(binary, "--attached-host", host, env))

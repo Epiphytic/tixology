@@ -1,6 +1,6 @@
 {
   "name": "agent-turn",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": {"name": "Tixology"},
   "description": "Configure Tixology worktrees, record ticket updates, and capture opt-in execution traces."
 }

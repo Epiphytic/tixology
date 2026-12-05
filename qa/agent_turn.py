@@ -28,6 +28,12 @@ class AgentTurn(unittest.TestCase):
         binary.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys, time\n"
+            "if sys.argv[1:4] == ['session', 'run', '--']:\n"
+            "    if os.environ.get('TEST_SESSION_FAILURE'): sys.exit(42)\n"
+            "    with open(os.environ['TEST_SESSION_LOG'], 'a') as output: print('start', file=output)\n"
+            "    os.execvpe(sys.argv[4], sys.argv[4:], {**os.environ, 'TEST_SESSION_ACTIVE': '1'})\n"
+            "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
+            "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
             "if sys.argv[1:3] == ['credentials', 'workspace']:\n"
             "    if not os.environ.get('TEST_WORKSPACE'): sys.exit(2)\n"
             "    wrong_workspace = os.getcwd() == os.environ.get('TEST_OTHER_WORKSPACE')\n"
@@ -90,6 +96,7 @@ class AgentTurn(unittest.TestCase):
             "TIXOLOGY_TURN_BINARY": str(binary),
             "TEST_BINARY_LOG": str(self.binary_log),
             "TEST_TRACE_LOG": str(self.trace_log),
+            "TEST_SESSION_LOG": str(self.directory / "session.log"),
             "TEST_LIFECYCLE_LOG": str(self.lifecycle_log),
         }
         for option in tuple(self.env):
@@ -343,6 +350,22 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
             env=self.env, cwd=self.directory, text=True, capture_output=True,
         )
         return result, state_dir
+
+    def test_worker_loop_opens_credentials_once_before_claim_and_all_hooks(self):
+        self.env["TEST_REQUIRE_SESSION"] = "1"
+        result, _ = self.worker_loop(complete=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.directory / "session.log").read_text().splitlines(), ["start"])
+
+    def test_failed_session_preflight_does_not_start_host(self):
+        self.env["TEST_SESSION_FAILURE"] = "1"
+        result = subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--", sys.executable, "-c",
+             "print('host started')"], env=self.env, cwd=self.directory, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 42)
+        self.assertNotIn(b"host started", result.stdout)
+        self.assertFalse(self.lifecycle_log.exists())
 
     def test_worker_loop_waits_for_accepted_completion_then_launches_a_fresh_host(self):
         self.env.pop("TIXOLOGY_PROFILE")
