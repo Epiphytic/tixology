@@ -223,9 +223,10 @@ pub(crate) fn delete_lease(entry: &str) -> Result<(), CliError> {
 }
 
 pub(crate) fn delete_worker(profile: &str, pinned: &str) -> Result<(), CliError> {
-    if !profile
-        .strip_prefix("agent-")
-        .is_some_and(|s| s.len() == 26 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+    if !crate::lifecycle::is_worktree_profile(profile)
+        && !profile
+            .strip_prefix("agent-")
+            .is_some_and(|s| s.len() == 26 && s.bytes().all(|c| c.is_ascii_hexdigit()))
     {
         return Err(input_error("invalid managed worker reference"));
     }

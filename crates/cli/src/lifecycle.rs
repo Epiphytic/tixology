@@ -5,8 +5,10 @@ use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
+    io::ErrorKind,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -18,6 +20,8 @@ const AUTO_INTERVAL: i64 = 60;
 #[derive(Subcommand)]
 pub(crate) enum Command {
     Gc,
+    /// Print the current worktree’s registered public signer and target
+    Workspace,
     Attach {
         #[arg(long)]
         pid: u32,
@@ -42,7 +46,140 @@ struct Worker {
     public_key: String,
     created: i64,
     processes: BTreeMap<u32, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worktree: Option<Worktree>,
 }
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Worktree {
+    root: PathBuf,
+    registration: PathBuf,
+    common_dir: PathBuf,
+    git_dir: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mounts: Option<BTreeSet<PathBuf>>,
+}
+
+impl PartialEq for Worktree {
+    fn eq(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.registration == other.registration
+            && self.common_dir == other.common_dir
+            && self.git_dir == other.git_dir
+    }
+}
+
+impl Worktree {
+    fn survives(&self) -> Result<bool> {
+        // A removed checkout can be collected once the filesystems where Git
+        // and the checkout lived are still available.
+        if let Some(mounts) = &self.mounts {
+            for mount in mounts {
+                if !is_mounted(mount)? {
+                    return Ok(true);
+                }
+            }
+        }
+        if !self.common_dir.try_exists().map_err(failure)? {
+            return Ok(self.mounts.is_none());
+        }
+        if !self.git_dir.try_exists().map_err(failure)? {
+            return Ok(false);
+        }
+        let marker = self.root.join(".git");
+        let backlink = match fs::read(self.git_dir.join("gitdir")) {
+            Ok(path) => path,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(failure(error)),
+        };
+        let path = std::ffi::OsStr::from_bytes(backlink.strip_suffix(b"\n").unwrap_or(&backlink));
+        match fs::canonicalize(self.git_dir.join(path)) {
+            Ok(path) if path == marker => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(failure(error)),
+        }
+        let current = crate::scope_config::worktree_location(&self.git_dir, &self.root)?;
+        Ok(current.file_name() == self.registration.file_name())
+    }
+
+    fn remove_registration(&self, profile: &str, public_key: &str) -> Result<()> {
+        use crate::scope_config::Binding;
+        use crate::setup::config::{Config, lock};
+
+        let path = &self.registration;
+        if !path
+            .parent()
+            .is_some_and(|dir| dir.ends_with("tixology/scopes"))
+            || path.extension().is_none_or(|extension| extension != "json")
+            || !path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| {
+                    stem.len() == 64 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+        {
+            return Err(input_error("invalid managed worktree registration path"));
+        }
+        if !path.parent().unwrap().try_exists().map_err(failure)? {
+            return Ok(());
+        }
+        // Enrollment takes this lock before the inventory lock. Never wait for it
+        // while sweeping the inventory. A concurrent setup can finish first.
+        let _lock = lock(path)?;
+        let pending = path.with_extension("pending.json");
+        let journal = path.with_extension("provision.env");
+        for candidate in [path, &pending] {
+            if let Some(binding) = Binding::read(candidate)?
+                && (binding.profile != profile || binding.public_key != public_key)
+            {
+                return Err(input_error(
+                    "worktree registration belongs to a different identity",
+                ));
+            }
+        }
+        if Config::open(&journal)?
+            .get("PROFILE")
+            .is_some_and(|value| value != profile)
+        {
+            return Err(input_error(
+                "worktree enrollment belongs to a different profile",
+            ));
+        }
+        for entry in [path, &pending, &journal, &path.with_extension("json.lock")] {
+            match fs::remove_file(entry) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(failure(error)),
+            }
+        }
+        Ok(())
+    }
+}
+fn mount_root(path: &Path) -> Result<Option<PathBuf>> {
+    let device = fs::metadata(path).map_err(failure)?.dev();
+    for ancestor in path.ancestors() {
+        let Some(parent) = ancestor.parent() else {
+            return Ok(None);
+        };
+        if fs::metadata(parent).map_err(failure)?.dev() != device {
+            return Ok(Some(ancestor.to_path_buf()));
+        }
+    }
+    Ok(None)
+}
+
+fn is_mounted(path: &Path) -> Result<bool> {
+    let Some(parent) = path.parent() else {
+        return Err(input_error("invalid recorded worktree mount path"));
+    };
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.dev() != fs::metadata(parent).map_err(failure)?.dev()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(failure(error)),
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct Lease {
     owner: String,
@@ -170,12 +307,16 @@ fn process_start(pid: u32) -> Result<Option<String>> {
 }
 
 pub(crate) fn project_target(profile: &str) -> Result<Option<(String, String)>> {
+    Ok(managed_worker_target(profile)?.map(|(origin, project, _)| (origin, project)))
+}
+
+pub(crate) fn managed_worker_target(profile: &str) -> Result<Option<(String, String, String)>> {
     Ok(inventory(false, |inv, _| {
         Ok(inv
             .workers
             .get(profile)
             .filter(|w| !w.origin.is_empty() && !w.project.is_empty())
-            .map(|w| (w.origin.clone(), w.project.clone())))
+            .map(|w| (w.origin.clone(), w.project.clone(), w.public_key.clone())))
     })?
     .flatten())
 }
@@ -186,17 +327,77 @@ pub(crate) fn worker(
     project: &str,
     operation: &str,
 ) -> Result<String> {
+    managed_key(profile, origin, project, operation, None)
+}
+
+pub(crate) fn is_worktree_profile(name: &str) -> bool {
+    name.strip_prefix("tree-").is_some_and(|suffix| {
+        suffix.len() == 24 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+pub(crate) fn scoped_worktree(
+    profile: &str,
+    origin: &str,
+    project: &str,
+    root: &Path,
+    registration: &Path,
+) -> Result<String> {
+    if !is_worktree_profile(profile) {
+        return Err(input_error("invalid managed worktree profile"));
+    }
+    let checkout = crate::scope_config::Checkout::discover(root)?
+        .ok_or_else(|| input_error("worktree registration requires a Git checkout"))?;
+    if !checkout.is_linked() || checkout.worktree_binding()? != registration {
+        return Err(input_error("worktree registration does not match checkout"));
+    }
+    let common_dir = checkout.common_dir().to_owned();
+    let mounts = [mount_root(root)?, mount_root(&common_dir)?]
+        .into_iter()
+        .flatten()
+        .collect();
+    let worktree = Worktree {
+        root: root.to_owned(),
+        registration: registration.to_owned(),
+        common_dir,
+        git_dir: checkout.worktree_git_dir().to_owned(),
+        mounts: Some(mounts),
+    };
+    managed_key(profile, origin, project, "", Some(worktree))
+}
+
+fn managed_key(
+    profile: &str,
+    origin: &str,
+    project: &str,
+    operation: &str,
+    worktree: Option<Worktree>,
+) -> Result<String> {
     inventory(true, |inv, path| {
+        if let Some(prior) = inv.workers.get(profile)
+            && (prior.worktree.is_some() || worktree.is_some())
+            && (prior.worktree != worktree
+                || prior.origin != origin
+                || prior.project != project
+                || prior.operation != operation)
+        {
+            return Err(input_error(
+                "existing worker registration does not match enrollment",
+            ));
+        }
         if let Some(secret) = keystore::find(profile, None)? {
             let public = tixology_identity::public_key(&secret).map_err(input_error)?;
-            if inv
+            let prior = inv
                 .workers
-                .get(profile)
-                .is_none_or(|w| w.public_key != public)
+                .get_mut(profile)
+                .filter(|worker| worker.public_key == public)
+                .ok_or_else(|| {
+                    input_error("existing identity is not the expected managed worker")
+                })?;
+            if let (Some(prior), Some(current)) = (&mut prior.worktree, worktree)
+                && prior.mounts.is_none()
             {
-                return Err(input_error(
-                    "existing identity is not the expected managed worker",
-                ));
+                prior.mounts = current.mounts;
             }
             return Ok(public);
         }
@@ -212,6 +413,7 @@ pub(crate) fn worker(
                     operation: operation.to_owned(),
                     created: now()?,
                     processes: BTreeMap::new(),
+                    worktree,
                 },
             );
             persist(path, &serde_json::to_vec(inv).map_err(failure)?)
@@ -288,51 +490,266 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
         if !force && (0..AUTO_INTERVAL).contains(&(time - inv.last_sweep)) {
             return Ok(0);
         }
-        let mut count = 0;
-        for name in inv
-            .leases
-            .iter()
-            .filter(|(_, v)| v.expires <= time)
-            .map(|(k, _)| k.clone())
-            .collect::<Vec<_>>()
-        {
-            keystore::delete_lease(&name)?;
-            inv.leases.remove(&name);
-            count += 1;
-        }
-        let mut abandoned = Vec::new();
-        let leased = inv
-            .leases
-            .values()
-            .map(|lease| lease.owner.as_str())
-            .collect::<std::collections::BTreeSet<_>>();
-        for (name, w) in &mut inv.workers {
-            if w.processes.is_empty() && time < w.created + LAUNCH_WINDOW {
-                continue;
-            }
-            if leased.contains(w.public_key.as_str()) {
-                continue;
-            }
-            let mut dead = Vec::new();
-            for (pid, stamp) in &w.processes {
-                if process_start(*pid)?.as_ref() != Some(stamp) {
-                    dead.push(*pid);
-                }
-            }
-            for pid in dead {
-                w.processes.remove(&pid);
-            }
-            if w.processes.is_empty() {
-                abandoned.push(name.clone());
-            }
-        }
-        for name in abandoned {
-            keystore::delete_worker(&name, &inv.workers[&name].public_key)?;
-            inv.workers.remove(&name);
-            count += 1;
-        }
-        inv.last_sweep = time;
-        Ok(count)
+        Ok(sweep(
+            inv,
+            time,
+            keystore::delete_lease,
+            keystore::delete_worker,
+        ))
     })?
     .unwrap_or_default())
+}
+
+fn sweep(
+    inv: &mut Inventory,
+    time: i64,
+    delete_lease: impl Fn(&str) -> Result<()>,
+    delete_worker: impl Fn(&str, &str) -> Result<()>,
+) -> usize {
+    let mut count = 0;
+    inv.leases.retain(|name, lease| {
+        if lease.expires > time {
+            return true;
+        }
+        match delete_lease(name) {
+            Ok(()) => {
+                count += 1;
+                false
+            }
+            Err((_, error)) => {
+                eprintln!("Credential cleanup pending for lease {name}: {error}");
+                true
+            }
+        }
+    });
+    let leased = inv
+        .leases
+        .values()
+        .map(|lease| lease.owner.as_str())
+        .collect::<BTreeSet<_>>();
+    inv.workers.retain(|name, worker| {
+        if leased.contains(worker.public_key.as_str()) {
+            return true;
+        }
+        let cleanup = (|| {
+            if !worker_abandoned(worker, time)? {
+                return Ok(false);
+            }
+            if let Some(worktree) = &worker.worktree {
+                worktree.remove_registration(name, &worker.public_key)?;
+            }
+            delete_worker(name, &worker.public_key)?;
+            Ok(true)
+        })();
+        match cleanup {
+            Ok(false) => true,
+            Ok(true) => {
+                count += 1;
+                false
+            }
+            Err((_, error)) => {
+                eprintln!("Credential cleanup pending for worker {name}: {error}");
+                true
+            }
+        }
+    });
+    inv.last_sweep = time;
+    count
+}
+
+fn worker_abandoned(worker: &mut Worker, time: i64) -> Result<bool> {
+    if let Some(registration) = &worker.worktree {
+        if registration.survives()? {
+            return Ok(false);
+        }
+    } else if worker.processes.is_empty() && time < worker.created.saturating_add(LAUNCH_WINDOW) {
+        return Ok(false);
+    }
+    let mut dead = Vec::new();
+    for (pid, stamp) in &worker.processes {
+        if process_start(*pid)?.as_ref() != Some(stamp) {
+            dead.push(*pid);
+        }
+    }
+    for pid in dead {
+        worker.processes.remove(&pid);
+    }
+    Ok(worker.processes.is_empty())
+}
+
+#[cfg(test)]
+mod worktree_tests {
+    use super::*;
+
+    #[test]
+    fn worktree_profiles_are_distinct_from_disposable_workers_and_repository_keys() {
+        let suffix = "abcdef0123456789abcdef01";
+        assert!(is_worktree_profile(&format!("tree-{suffix}")));
+        for profile in [
+            "repo-abcdef0123456789abcdef01",
+            "tree-short",
+            "tree-0123456789abcdef0123456Z",
+            "agent-abcdef0123456789abcdef01",
+        ] {
+            assert!(!is_worktree_profile(profile));
+        }
+    }
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            let mut nonce = [0; 16];
+            getrandom::fill(&mut nonce).unwrap();
+            let path = env::temp_dir().join(format!("tix-gc-{}", hex::encode(nonce)));
+            fs::create_dir(&path).unwrap();
+            Self(fs::canonicalize(path).unwrap())
+        }
+
+        fn worktree(&self) -> Worktree {
+            let root = self.0.join("checkout");
+            let common_dir = self.0.join("repo/.git");
+            let git_dir = common_dir.join("worktrees/checkout");
+            fs::create_dir_all(&git_dir).unwrap();
+            fs::create_dir(&root).unwrap();
+            let marker = root.join(".git");
+            fs::write(&marker, format!("gitdir: {}\n", git_dir.display())).unwrap();
+            fs::write(git_dir.join("gitdir"), format!("{}\n", marker.display())).unwrap();
+            let hash = crate::scope_config::worktree_location(&git_dir, &root).unwrap();
+            let registration = self
+                .0
+                .join("tixology/scopes")
+                .join(hash.file_name().unwrap());
+            fs::create_dir_all(registration.parent().unwrap()).unwrap();
+            Worktree {
+                root,
+                registration,
+                common_dir,
+                git_dir,
+                mounts: Some(BTreeSet::new()),
+            }
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn worktree_move_retires_the_old_binding_when_no_process_or_lease_remains() {
+        let dir = TestDirectory::new();
+        let worktree = dir.worktree();
+        assert!(worktree.survives().unwrap());
+        let moved = dir.0.join("new-checkout");
+        fs::rename(&worktree.root, &moved).unwrap();
+        fs::write(
+            worktree.git_dir.join("gitdir"),
+            format!("{}\n", moved.join(".git").display()),
+        )
+        .unwrap();
+        fs::create_dir(&worktree.root).unwrap();
+        fs::write(worktree.root.join(".git"), b"another checkout").unwrap();
+        assert!(!worktree.survives().unwrap());
+    }
+
+    #[test]
+    fn entire_repository_deleted_from_the_current_filesystem_is_collectable() {
+        let dir = TestDirectory::new();
+        let worktree = dir.worktree();
+        fs::remove_dir_all(worktree.common_dir.parent().unwrap()).unwrap();
+        assert!(!worktree.survives().unwrap());
+    }
+
+    #[test]
+    fn checkout_on_an_unmounted_volume_is_preserved() {
+        let dir = TestDirectory::new();
+        let mut worktree = dir.worktree();
+        // An empty mount point remains as part of the parent filesystem.
+        let unmounted = dir.0.join("unmounted");
+        fs::create_dir(&unmounted).unwrap();
+        worktree.mounts = Some(BTreeSet::from([unmounted]));
+        fs::remove_dir_all(worktree.common_dir.parent().unwrap()).unwrap();
+        assert!(worktree.survives().unwrap());
+    }
+
+    #[test]
+    fn sweep_keeps_failed_records_and_still_removes_independent_records() {
+        let dir = TestDirectory::new();
+        let worktree = dir.worktree();
+        fs::remove_dir_all(&worktree.git_dir).unwrap();
+        fs::write(&worktree.registration, b"invalid registration").unwrap();
+        let mut inventory = Inventory::default();
+        let worker = |worktree| Worker {
+            origin: String::new(),
+            project: String::new(),
+            operation: String::new(),
+            public_key: "worker-pin".into(),
+            created: 0,
+            processes: BTreeMap::new(),
+            worktree,
+        };
+        inventory
+            .workers
+            .insert("bad-registration".into(), worker(Some(worktree)));
+        inventory.workers.insert("good".into(), worker(None));
+        inventory.workers.insert("bad-delete".into(), worker(None));
+        let mut invalid_process = worker(None);
+        invalid_process.processes.insert(1, "uninspectable".into());
+        inventory
+            .workers
+            .insert("bad-process".into(), invalid_process);
+        inventory.leases.insert(
+            "bad-lease".into(),
+            Lease {
+                owner: "other".into(),
+                expires: 0,
+            },
+        );
+        inventory.leases.insert(
+            "good-lease".into(),
+            Lease {
+                owner: "other".into(),
+                expires: 0,
+            },
+        );
+        let time = LAUNCH_WINDOW + 1;
+        let removed = sweep(
+            &mut inventory,
+            time,
+            |lease| {
+                if lease == "bad-lease" {
+                    Err(failure("lease delete failed"))
+                } else {
+                    Ok(())
+                }
+            },
+            |name, _| {
+                if name == "bad-delete" {
+                    Err(failure("worker delete failed"))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(removed, 2);
+        assert_eq!(inventory.last_sweep, time);
+        assert_eq!(
+            inventory
+                .workers
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["bad-delete", "bad-process", "bad-registration"]
+        );
+        assert_eq!(
+            inventory
+                .leases
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["bad-lease"]
+        );
+    }
 }

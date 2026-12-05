@@ -4,7 +4,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use clap::{Args, Subcommand};
+use clap::{ArgGroup, Args, Subcommand};
+
+#[path = "scoped_init.rs"]
+mod scoped_init;
 
 use crate::{
     CliError, Command, Credentials, Options, canonical_origin, failure, input_error, keystore,
@@ -45,6 +48,10 @@ fn project_name(host: &str, directory: &Path) -> String {
 }
 
 fn default_project() -> Result<String, CliError> {
+    project_at(&env::current_dir().map_err(failure)?)
+}
+
+fn project_at(directory: &Path) -> Result<String, CliError> {
     let host = std::process::Command::new("/usr/bin/uname")
         .arg("-n")
         .output()
@@ -54,7 +61,7 @@ fn default_project() -> Result<String, CliError> {
     }
     Ok(project_name(
         std::str::from_utf8(&host.stdout).map_err(input_error)?,
-        &env::current_dir().map_err(failure)?,
+        directory,
     ))
 }
 const AUTH_ENV: [&str; 3] = [
@@ -64,7 +71,27 @@ const AUTH_ENV: [&str; 3] = [
 ];
 
 #[derive(Args)]
+#[command(group(ArgGroup::new("destination").args(["global", "repo", "worktree"])))]
+#[command(group(ArgGroup::new("worktree_scope").args(["full", "task", "phase"]).conflicts_with_all(["global", "repo"])))]
 pub(crate) struct InitArgs {
+    /// Remember the active deployment authority for enrolling repositories
+    #[arg(long)]
+    global: bool,
+    /// Enroll this Git repository with a dedicated project maintainer key
+    #[arg(long)]
+    repo: bool,
+    /// Enroll this linked Git worktree with its own signing key
+    #[arg(long, requires = "worktree_scope")]
+    worktree: bool,
+    /// Give this worktree the repository maintainer's project permissions
+    #[arg(long, requires = "worktree")]
+    full: bool,
+    /// Limit this worktree to the named task subtree
+    #[arg(long, requires = "worktree")]
+    task: Option<String>,
+    /// Delegate the named phase subtree to this worktree
+    #[arg(long, requires = "worktree")]
+    phase: Option<String>,
     #[command(subcommand)]
     mode: Option<Mode>,
 }
@@ -83,7 +110,7 @@ enum Mode {
     },
 }
 
-fn client_path() -> Option<PathBuf> {
+pub(crate) fn client_path() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -96,7 +123,7 @@ fn client_path() -> Option<PathBuf> {
         .map(|base| base.join("tixology/client.env"))
 }
 
-fn has_env_credentials() -> bool {
+pub(crate) fn has_env_credentials() -> bool {
     AUTH_ENV.iter().any(|name| env::var_os(name).is_some())
 }
 
@@ -129,6 +156,12 @@ pub(crate) fn apply_defaults(options: &mut Options) -> Result<(), CliError> {
 }
 
 pub(crate) fn run(args: &InitArgs, options: &Options) -> Result<(), CliError> {
+    if args.global || args.repo || args.worktree {
+        if args.mode.is_some() {
+            return Err(input_error("choose an initialization scope or subcommand"));
+        }
+        return scoped_init::run(args, options);
+    }
     if let Some(Mode::Deploy { repo, setup }) = &args.mode {
         if options.profile.is_some() {
             return Err(input_error(
@@ -223,5 +256,29 @@ mod project_tests {
         );
         assert_eq!(project_name("atlas", Path::new("/a b/f")), "atlas-a-b-f");
         assert!(validate_id(&project_name(&"a".repeat(100), Path::new(&"b".repeat(100)))).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod scope_cli_tests {
+    use crate::Options;
+    use clap::Parser;
+
+    #[test]
+    fn worktree_requires_exactly_one_explicit_scope() {
+        assert!(Options::try_parse_from(["tix", "init", "--worktree", "--task", "ticket"]).is_ok());
+        assert!(
+            Options::try_parse_from(["tix", "init", "--worktree", "--phase", "ticket"]).is_ok()
+        );
+        assert!(Options::try_parse_from(["tix", "init", "--worktree", "--full"]).is_ok());
+        assert!(Options::try_parse_from(["tix", "init", "--worktree"]).is_err());
+        assert!(Options::try_parse_from(["tix", "init", "--repo", "--full"]).is_err());
+        assert!(Options::try_parse_from(["tix", "init", "--full"]).is_err());
+        assert!(Options::try_parse_from(["tix", "init", "--global", "--repo"]).is_err());
+        assert!(Options::try_parse_from(["tix", "init", "deploy", "--repo", "/clone"]).is_ok());
+        assert!(
+            Options::try_parse_from(["tix", "init", "--worktree", "--full", "--task", "ticket"])
+                .is_err()
+        );
     }
 }

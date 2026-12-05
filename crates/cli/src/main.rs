@@ -6,6 +6,7 @@ mod init;
 mod keystore;
 mod lifecycle;
 mod oidc;
+mod scope_config;
 mod secrets_runtime;
 mod setup;
 mod workload_tls;
@@ -21,7 +22,7 @@ use std::{
     time::Duration,
 };
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
 use k256::schnorr::VerifyingKey;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -893,8 +894,12 @@ fn send(
 }
 
 fn main() -> ExitCode {
-    let options = Options::parse();
-    match run(options) {
+    let mut matches = Options::command().get_matches();
+    let given = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
+    let explicit_signer = given("profile") || given("identity_file");
+    let explicit_site = given("site");
+    let options = Options::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
+    match run(options, explicit_signer, explicit_site) {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, error)) => {
             eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
@@ -903,7 +908,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(mut options: Options) -> std::result::Result<(), CliError> {
+fn run(
+    mut options: Options,
+    explicit_signer: bool,
+    explicit_site: bool,
+) -> std::result::Result<(), CliError> {
     if matches!(
         options.command,
         Command::Credentials(lifecycle::Command::Gc)
@@ -913,6 +922,12 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
             serde_json::json!({"removed":lifecycle::collect(true)?})
         );
         return Ok(());
+    }
+    if matches!(
+        options.command,
+        Command::Credentials(lifecycle::Command::Workspace)
+    ) {
+        return scope_config::print_workspace(&options);
     }
     if let Some(path) = options.identity_file.as_deref() {
         let pointer = agent::read_pointer(path)?;
@@ -928,6 +943,20 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
         agent::verify_pointer(&pointer)?;
         options.profile = Some(pointer.profile);
     }
+    let use_client_defaults = !matches!(
+        options.command,
+        Command::Authority(_)
+            | Command::Init(_)
+            | Command::Setup(_)
+            | Command::Key(_)
+            | Command::SpiffePrincipal { .. }
+            | Command::JwtPrincipal { .. }
+    );
+    let (scoped, scoped_credentials) = if use_client_defaults {
+        scope_config::apply_defaults(&mut options, explicit_signer, explicit_site)?
+    } else {
+        (false, None)
+    };
     if let Command::Credentials(lifecycle::Command::Attach { pid }) = options.command {
         lifecycle::attach(options.profile.as_deref(), pid)?;
         return Ok(());
@@ -988,7 +1017,7 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
         }
         return setup::run(args, options.site);
     }
-    if options.site.is_none() && !matches!(options.command, Command::Authority(_)) {
+    if use_client_defaults && !scoped && options.site.is_none() {
         if (options.origin.is_none() || options.project.is_none())
             && let Some(profile) = &options.profile
             && let Some((origin, project)) = lifecycle::project_target(profile)?
@@ -1036,6 +1065,7 @@ fn run(mut options: Options) -> std::result::Result<(), CliError> {
         return config.login(name, project, origin.as_deref());
     }
     let credentials = match (&site, options.profile.as_deref()) {
+        _ if let Some(credentials) = scoped_credentials => credentials,
         (Some(site), None) => site.credentials(false)?,
         (_, Some(name))
             if options.identity_file.is_none()

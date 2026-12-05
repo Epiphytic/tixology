@@ -182,3 +182,15 @@ cargo test --locked --manifest-path qa/Cargo.toml --test secrets -- --ignored --
 With 2,048 visible specs, the first context page took 56 ms on native SQLite and 67 ms on local workerd. Reading all 103 pages took 2.17 s and 1.28 s respectively. With 32 visible secret references and 512 unrelated references, median catalog reads at depths 1, 16 and 64 took 10.21, 10.13 and 10.40 ms on native and 11.16, 11.02 and 11.48 ms on workerd (30 signed HTTP samples per depth, including curl startup). Opening 128 relay connections across 16 identities and checking the limits took 0.63 s and 0.77 s respectively.
 
 The macOS Keychain canary also times 20 cached consumer invocations. One local run measured 42.79 ms median on native and 72.22 ms on workerd, including CLI startup, the authority check, Keychain decryption, and the child Python digest check.
+
+### Repository and worktree identities
+
+On macOS, run `python3 qa/worktree_identities.py crates/cli/target/debug/tix native worker`.
+The fixture uses a disposable Keychain, one primary checkout, and three linked worktrees.
+It checks task, phase, and full grants, interrupted enrollment, revocation, cleanup,
+and hook delivery after the host changes directory. The private Linux Secret Service
+check also runs the native fixture.
+
+On Apple Silicon, ten consecutive `tix pubkey` processes from a nested worktree
+directory took 0.153 s during the SQLite run and 0.154 s during the workerd run.
+This measures CLI startup, local Git scope discovery, and Keychain access.
