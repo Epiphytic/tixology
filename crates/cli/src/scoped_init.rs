@@ -12,10 +12,13 @@ use crate::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
-use ureq::http::Method;
+use tungstenite::handshake::{client::generate_key, derive_accept_key};
+use ureq::http::{self, Method, StatusCode};
 use url::Url;
 
 type Result<T> = std::result::Result<T, CliError>;
@@ -515,6 +518,100 @@ fn worktree_grants(scope: Scope, branch: &str) -> Vec<Value> {
         .collect()
 }
 
+fn verify_live_worktree(
+    binding: &Binding,
+    credentials: &Credentials,
+    scope_id: Option<&str>,
+    branch: &str,
+) -> Result<()> {
+    if let Some(id) = scope_id {
+        let node = project_request(
+            binding,
+            credentials,
+            Request::new(Method::GET, format!("/nodes/{id}"), None),
+        )?;
+        if node["id"] != id || node["path"] != branch {
+            return Err(input_error(
+                "the scoped signer could not verify the enrolled task path",
+            ));
+        }
+        return Ok(());
+    }
+
+    // A branch watch authorizes its entire prefix even when there are no
+    // nodes yet. Check only the upgrade reply and immediately drop the HTTP
+    // connection instead of subscribing to events.
+    let request = Request::new(Method::GET, "/watch?branch=/task/", None);
+    let url = request
+        .url(&binding.origin, &binding.project)
+        .map_err(input_error)?;
+    let key = generate_key();
+    let mut outgoing = http::Request::builder()
+        .method(Method::GET)
+        .uri(url.as_str())
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", &key);
+    credentials.headers(
+        &request,
+        &url,
+        outgoing
+            .headers_mut()
+            .ok_or_else(|| input_error("invalid watch request"))?,
+    )?;
+    let reply = crate::http_agent(&url, Duration::from_secs(5))
+        .run(outgoing.body(()).map_err(input_error)?)
+        .map_err(unknown_outcome)?;
+    if reply.status() != StatusCode::SWITCHING_PROTOCOLS {
+        return Err(failure(format!(
+            "could not verify the worktree's task authority: HTTP {}",
+            reply.status()
+        )));
+    }
+    if reply
+        .headers()
+        .get("Sec-WebSocket-Accept")
+        .is_none_or(|accept| accept != derive_accept_key(key.as_bytes()).as_str())
+    {
+        return Err(failure(
+            "invalid watch upgrade reply while verifying worktree grants",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_worktree_grants(
+    reply: &Value,
+    issuer: &str,
+    recipient: &str,
+    grants: &[Value],
+    delegable: bool,
+) -> Result<()> {
+    let mut expected: BTreeSet<_> = grants
+        .iter()
+        .map(|grant| (grant["branch"].as_str(), grant["action"].as_str()))
+        .collect();
+    let valid = reply.get("task") == Some(&Value::Null)
+        && reply["grants"].as_array().is_some_and(|granted| {
+            granted.iter().all(|grant| {
+                grant["issuer"] == issuer
+                    && grant["recipient"] == recipient
+                    && grant["delegable"] == delegable
+                    && grant.get("revoked_at") == Some(&Value::Null)
+                    && grant["actions"].as_array().is_some_and(|actions| {
+                        actions.len() == 1
+                            && expected.remove(&(grant["branch"].as_str(), actions[0].as_str()))
+                    })
+            })
+        })
+        && expected.is_empty();
+    if !valid {
+        return Err(failure("project returned unexpected worktree grants"));
+    }
+    Ok(())
+}
+
 fn enroll_worktree(checkout: &Checkout, args: &InitArgs, options: &Options) -> Result<()> {
     if options.site.is_some() || options.profile.is_some() || options.identity_file.is_some() {
         return Err(input_error(
@@ -599,7 +696,9 @@ fn enroll_worktree(checkout: &Checkout, args: &InitArgs, options: &Options) -> R
     };
 
     let pending = path.with_extension("pending.json");
-    let binding = match Binding::read(&pending)? {
+    let prior = Binding::read(&pending)?;
+    let replay = prior.is_some();
+    let binding = match prior {
         Some(binding)
             if binding.origin == repository.origin
                 && binding.project == repository.project
@@ -627,8 +726,10 @@ fn enroll_worktree(checkout: &Checkout, args: &InitArgs, options: &Options) -> R
             binding
         }
     };
-    signer(&binding.profile, Some(&binding.public_key))?;
-    project_request(
+    let scoped_credentials = signer(&binding.profile, Some(&binding.public_key))?;
+    let grants = worktree_grants(scope, &branch);
+    let delegable = scope != Scope::Task;
+    let reply = project_request(
         &binding,
         &credentials,
         Request::post(
@@ -636,11 +737,21 @@ fn enroll_worktree(checkout: &Checkout, args: &InitArgs, options: &Options) -> R
             json!({
                 "idempotency_key": binding.profile,
                 "assignee": binding.public_key,
-                "grants": worktree_grants(scope, &branch),
-                "nogrants": scope == Scope::Task,
+                "grants": grants,
+                "nogrants": !delegable,
             }),
         ),
     )?;
+    verify_worktree_grants(
+        &reply,
+        &repository.public_key,
+        &binding.public_key,
+        &grants,
+        delegable,
+    )?;
+    if replay {
+        verify_live_worktree(&binding, &scoped_credentials, id, &branch)?;
+    }
     binding.write(&path)?;
     fs::remove_file(pending).map_err(failure)?;
     report(&binding);
@@ -650,6 +761,96 @@ fn enroll_worktree(checkout: &Checkout, args: &InitArgs, options: &Options) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    #[test]
+    fn interrupted_worktree_replay_requires_live_authorization() {
+        for (node, branch, status) in [
+            (Some("ticket"), "/task/ticket/", 404),
+            (Some("ticket"), "/task/ticket/", 200),
+            (None, "/task/", 101),
+            (None, "/task/", 403),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let child = Credentials::Nostr(zeroize::Zeroizing::new(format!("{:064x}", 1)));
+            let binding = Binding {
+                origin,
+                project: "example".into(),
+                profile: "test".into(),
+                public_key: child.public_key().unwrap(),
+                checkout_root: None,
+            };
+            let server = thread::spawn(move || {
+                let (mut connection, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&connection);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if node.is_some() {
+                    assert!(line.starts_with("GET /projects/example/nodes/ticket "));
+                } else {
+                    assert!(line.starts_with("GET /projects/example/watch?branch=/task/ "));
+                }
+                let mut key = String::new();
+                let mut authorized = false;
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    let (name, value) = line.split_once(':').unwrap();
+                    if name.eq_ignore_ascii_case("sec-websocket-key") {
+                        key = value.trim().into();
+                    }
+                    authorized |= name.eq_ignore_ascii_case("authorization");
+                }
+                assert!(authorized);
+                if status == 101 {
+                    let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+                    write!(connection, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").unwrap();
+                } else {
+                    let body = r#"{"id":"ticket","path":"/task/ticket/"}"#;
+                    write!(connection, "HTTP/1.1 {status} Reply\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                }
+            });
+            let verified = verify_live_worktree(&binding, &child, node, branch).is_ok();
+            assert_eq!(verified, matches!(status, 200 | 101), "status {status}");
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn cached_provision_reply_must_match_every_requested_grant() {
+        let grants = vec![
+            json!({"action":"read","branch":"/task/ticket/"}),
+            json!({"action":"write","branch":"/task/ticket/"}),
+        ];
+        let read = json!({"actions":["read"],"branch":"/task/ticket/","issuer":"repo","recipient":"child","delegable":false,"revoked_at":null});
+        let write = json!({"actions":["write"],"branch":"/task/ticket/","issuer":"repo","recipient":"child","delegable":false,"revoked_at":null});
+        let valid = json!({"task":null,"grants":[read,write]});
+        assert!(verify_worktree_grants(&valid, "repo", "child", &grants, false).is_ok());
+        for (field, bad_value) in [
+            ("actions", json!(["read"])),
+            ("branch", json!("/task/")),
+            ("issuer", json!("other-issuer")),
+            ("recipient", json!("other-key")),
+            ("delegable", json!(true)),
+            ("revoked_at", json!(1)),
+        ] {
+            let mut bad = valid.clone();
+            bad["grants"][1][field] = bad_value;
+            assert!(
+                verify_worktree_grants(&bad, "repo", "child", &grants, false).is_err(),
+                "{field}"
+            );
+        }
+    }
 
     fn options() -> Options {
         Options {
