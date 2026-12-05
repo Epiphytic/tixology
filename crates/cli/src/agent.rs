@@ -490,11 +490,14 @@ fn write_reference(path: &Path, value: &Value) -> Output<()> {
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| failure("random source unavailable"))?;
     let tmp = parent.join(format!(".tix-{}.tmp", hex::encode(nonce)));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(failure)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp).map_err(failure)?;
     let result = (|| {
         writeln!(file, "{value}")?;
         file.sync_all()?;

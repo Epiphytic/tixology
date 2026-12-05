@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -110,7 +111,17 @@ def exercise(root, tix, host, native_server=None):
                 denied("init", "--worktree", "--full", cwd=nested)
                 denied("claim", "phase", cwd=nested)
                 binding = root / "task-binding.json"
-                claim = json.loads(cli("claim-next", "--turn-binding", binding, cwd=nested))
+                previous = root / "previous-binding.json"
+                previous.write_text("unchanged")
+                binding.symlink_to(previous)
+                # A permissive caller must still produce a binding the hook accepts.
+                original_umask = os.umask(0)
+                try:
+                    claim = json.loads(cli("claim-next", "--turn-binding", binding, cwd=nested))
+                finally:
+                    os.umask(original_umask)
+                assert not binding.is_symlink() and previous.read_text() == "unchanged"
+                assert stat.S_IMODE(binding.stat().st_mode) == 0o600
                 assert claim["task"]["id"] == "child" and not claim["context"]["can_grant"]
                 # Model hosts may change cwd between launch and the Stop callback.
                 callback = (
