@@ -24,7 +24,10 @@ pub(crate) enum Control {
     Report,
     /// Delete this checkout's retained trace evidence for the selected project
     Purge,
-    /// Record typed agent host evidence; prompt text is read from standard input
+    /// Record typed agent host evidence with optional prompt input
+    #[command(
+        long_about = "Record typed agent host evidence. When capture is enabled, the prompt kind reads stdin to EOF, retaining at most 128 KiB and marking truncation. When disabled it returns without reading stdin. Check trace inspect before starting a prompt producer."
+    )]
     Record(Record),
 }
 
@@ -240,8 +243,8 @@ fn record_plugin(
     let prompt = if matches!(record.kind, PluginKind::Prompt) {
         const MAX_PROMPT: u64 = 128 * 1024;
         let mut bytes = Zeroizing::new(Vec::new());
-        io::stdin()
-            .lock()
+        let mut input = io::stdin().lock();
+        (&mut input)
             .take(MAX_PROMPT + 1)
             .read_to_end(&mut bytes)
             .map_err(failure)?;
@@ -252,6 +255,7 @@ fn record_plugin(
                 .rposition(|byte| *byte == b'\n')
                 .map_or(0, |index| index + 1);
             bytes.truncate(last_line);
+            io::copy(&mut input, &mut io::sink()).map_err(failure)?;
         }
         let mut text = Zeroizing::new(match std::str::from_utf8(&bytes) {
             Ok(text) => text.to_owned(),
@@ -361,15 +365,6 @@ pub(crate) fn begin(clock: Clock, options: &Options, command: Vec<String>) {
     }
     let mut context = metadata();
     context.command = command;
-    let mut nonce = [0; 16];
-    if getrandom::fill(&mut nonce).is_err() {
-        let _ = writeln!(
-            io::stderr().lock(),
-            "trace dropped: random source unavailable"
-        );
-        return;
-    }
-    context.invocation_id = Some(hex::encode(nonce));
     match &options.command {
         Command::Claim { id: ticket, .. }
         | Command::Status { id: ticket }
@@ -382,29 +377,35 @@ pub(crate) fn begin(clock: Clock, options: &Options, command: Vec<String>) {
     }
     let scope = (|| {
         if !TraceStore::might_be_enabled() {
-            return Ok::<_, CliError>(None);
+            return None;
         }
-        let Some(checkout) = checkout()? else {
-            return Ok(None);
-        };
-        let Some((origin, project)) = target(options, &checkout)? else {
-            return Ok(None);
-        };
-        let (store, worktree_id) = checkout_store(&checkout, &origin, &project)?;
-        if store.enabled().map_err(failure)? {
-            context.worktree_id = Some(worktree_id);
-            Ok(Some(store))
-        } else {
-            Ok(None)
-        }
+        let checkout = checkout().ok()??;
+        let (origin, project) = target(options, &checkout).ok()??;
+        checkout_store(&checkout, &origin, &project).ok()
     })();
     let (scope, dropped) = match scope {
-        Ok(scope) => (scope, 0),
-        Err(_) => (None, 1),
+        Some((store, id)) => match store.enabled() {
+            Ok(true) => {
+                context.worktree_id = Some(id);
+                (Some(store), 0)
+            }
+            Ok(false) => (None, 0),
+            Err(_) => (None, 1),
+        },
+        None => (None, 0),
     };
     if !options.debug && scope.is_none() && dropped == 0 {
         return;
     }
+    let mut nonce = [0; 16];
+    if getrandom::fill(&mut nonce).is_err() {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "trace dropped: random source unavailable"
+        );
+        return;
+    }
+    context.invocation_id = Some(hex::encode(nonce));
     RECORDER.with_borrow_mut(|recorder| {
         *recorder = Some(Recorder {
             scope,
@@ -706,6 +707,22 @@ pub(crate) fn completion(value: &Value, replayable: bool) {
     });
 }
 
+pub(crate) fn wait_message(
+    clock: Clock,
+    message: &std::result::Result<Message, tungstenite::Error>,
+) {
+    let outcome = match message {
+        Ok(Message::Text(_)) => "notification",
+        Ok(Message::Close(_)) => "closed",
+        Ok(Message::Binary(_)) => "unexpected_message",
+        Ok(_) => return,
+        Err(_) => "disconnected",
+    };
+    emit(TraceKind::Wait, clock, |event| {
+        event.outcome = Some(outcome.into())
+    });
+}
+
 pub(crate) fn wait_backoff(duration: Duration) {
     let clock = Clock::start();
     std::thread::sleep(duration);
@@ -736,4 +753,75 @@ pub(crate) fn parse_error(clock: Clock, code: u8) {
     };
     begin(clock, &options, vec!["parse-error".into()]);
     finish(clock, code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn x509_watch_handshake_failure_records_a_request_span() {
+        const CHILD: &str = "TIXOLOGY_TEST_X509_WATCH_CHILD";
+        if env::var_os(CHILD).is_some() {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = Url::parse(&format!(
+                "https://{}/projects/test/watch",
+                listener.local_addr().unwrap()
+            ))
+            .unwrap();
+            let server = std::thread::spawn(move || {
+                // Closing after accepting TCP forces a TLS handshake failure.
+                let (_stream, _) = listener.accept().unwrap();
+            });
+            RECORDER.with_borrow_mut(|recorder| {
+                *recorder = Some(Recorder {
+                    scope: None,
+                    debug: true,
+                    context: TraceEvent::default(),
+                    dropped: 0,
+                });
+            });
+            let tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+            let creds = Credentials::X509(Box::new(workload_tls::Transport {
+                origin: url.origin().ascii_serialization(),
+                id: "spiffe://fixture.test/worker".into(),
+                http: ureq::tls::TlsConfig::builder().build(),
+                socket: std::sync::Arc::new(tls),
+            }));
+            let request = Request::new(Method::GET, "/watch", None);
+            assert!(matches!(connect_watch(request, url, &creds), Err((1, _))));
+            server.join().unwrap();
+            return;
+        }
+
+        let output = std::process::Command::new(env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .args([
+                "--exact",
+                "execution_trace::tests::x509_watch_handshake_failure_records_a_request_span",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let event = stderr
+            .lines()
+            .find_map(|line| {
+                serde_json::from_str::<Value>(line)
+                    .ok()
+                    .filter(|event| event["kind"] == "request")
+            })
+            .expect("missing request span for failed TLS handshake");
+        assert_eq!(event["request_route"], "/watch");
+        assert_eq!(event["request_method"], "GET");
+        assert_eq!(event["outcome"], "failure");
+        assert!(event["http_status"].is_null());
+    }
 }

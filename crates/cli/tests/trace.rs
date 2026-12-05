@@ -207,3 +207,102 @@ fn plugin_record_keeps_prompt_text_private_and_redacts_known_secrets() {
         "First line\nSecond line [REDACTED]\n"
     );
 }
+
+#[test]
+fn unrelated_failed_invocation_keeps_its_stderr_when_another_checkout_has_traces() {
+    let fixture = Fixture::new();
+    let origin = "http://127.0.0.1:49152";
+    let args = [
+        "--identity-file",
+        "missing-identity",
+        "status",
+        "fixture-ticket",
+    ];
+    // Omit an explicit target to exercise pointer resolution by the collector.
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_tix"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &fixture.0)
+            .env("XDG_STATE_HOME", fixture.0.join("state"))
+            .current_dir(fixture.0.join("other"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let expected = run();
+    assert!(!expected.status.success());
+    json(fixture.cli("repo", origin, &["trace", "enable"]));
+    let actual = run();
+    assert_eq!(actual.status, expected.status);
+    assert_eq!(actual.stdout, expected.stdout);
+    assert_eq!(actual.stderr, expected.stderr);
+}
+
+#[test]
+fn watch_control_frames_do_not_look_like_task_notifications() {
+    use tungstenite::{
+        Message,
+        protocol::{CloseFrame, frame::coding::CloseCode},
+    };
+    let fixture = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    json(fixture.cli("repo", &origin, &["trace", "enable"]));
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept(stream).unwrap();
+        ws.send(Message::Ping(vec![42].into())).unwrap();
+        ws.send(Message::Text(r#"{"status":"ready"}"#.into()))
+            .unwrap();
+        ws.close(Some(CloseFrame {
+            code: CloseCode::Normal,
+            reason: "".into(),
+        }))
+        .unwrap();
+    });
+    let output = fixture.cli("repo", &origin, &["watch", "--task", "fixture-ticket"]);
+    server.join().unwrap();
+    assert_eq!(json(output)["status"], "ready");
+    let value = json(fixture.cli("repo", &origin, &["trace", "export", "--include-private"]));
+    let waits: Vec<_> = value["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "wait")
+        .filter_map(|event| event["outcome"].as_str())
+        .collect();
+    assert_eq!(
+        waits
+            .iter()
+            .filter(|&&outcome| outcome == "notification")
+            .count(),
+        1
+    );
+    assert!(waits.contains(&"closed"));
+}
+
+#[test]
+fn enabled_truncated_prompt_drains_the_pipe_and_marks_the_input_partial() {
+    let fixture = Fixture::new();
+    let origin = "http://127.0.0.1:49152";
+    json(fixture.cli("repo", origin, &["trace", "enable"]));
+    let mut child = fixture
+        .command(
+            "repo",
+            origin,
+            &["trace", "record", "prompt", "--host", "codex"],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"Complete first line\n").unwrap();
+    input.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap();
+    drop(input);
+    assert_eq!(json(child.wait_with_output().unwrap())["recorded"], true);
+    let result = json(fixture.cli("repo", origin, &["trace", "export", "--include-private"]));
+    assert_eq!(result["events"][0]["coverage"], "partial");
+    assert_eq!(result["events"][0]["private_text"], "Complete first line\n");
+}

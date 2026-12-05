@@ -135,25 +135,17 @@ impl Client<'_> {
             if let Some(value) = refresh()? {
                 return Ok(value);
             }
+            let mut clock = Clock::start();
             loop {
-                let clock = Clock::start();
                 let received = socket.read();
-                execution_trace::emit(TraceKind::Wait, clock, |event| {
-                    event.outcome = Some(
-                        if received.is_ok() {
-                            "notification"
-                        } else {
-                            "disconnected"
-                        }
-                        .into(),
-                    );
-                });
+                execution_trace::wait_message(clock, &received);
                 match received {
                     Ok(Message::Text(_)) => {
                         delay = 1;
                         if let Some(value) = refresh()? {
                             return Ok(value);
                         }
+                        clock = Clock::start();
                     }
                     Ok(Message::Ping(_)) => {
                         if socket.flush().is_err() {

@@ -678,22 +678,37 @@ fn connect_watch(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_BODY))
         .max_frame_size(Some(MAX_BODY));
-    let socket_clock = Clock::start();
     let (socket, _) = if let Credentials::X509(tls) = credentials {
-        let stream = TcpStream::connect((
+        let clock = Clock::start();
+        let address = (
             url.host_str()
                 .ok_or_else(|| input_error("missing watch host"))?,
             url.port_or_known_default()
                 .ok_or_else(|| input_error("missing watch port"))?,
-        ))
-        .map_err(failure)?;
-        tungstenite::client_tls_with_config(
+        );
+        let stream = TcpStream::connect(address).map_err(failure);
+        let stream = match stream {
+            Ok(stream) => stream,
+            Err(error) => {
+                execution_trace::request(&request, clock, None, error.0, false);
+                return Err(error);
+            }
+        };
+        let result = tungstenite::client_tls_with_config(
             outgoing,
             stream,
             Some(config),
             Some(tungstenite::Connector::Rustls(tls.socket.clone())),
-        )
-        .map_err(|_| failure("X.509 watch handshake failed"))?
+        );
+        let status = match &result {
+            Ok((_, response)) => Some(response.status().as_u16()),
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
+                Some(response.status().as_u16())
+            }
+            Err(_) => None,
+        };
+        execution_trace::request(&request, clock, status, u8::from(result.is_err()), false);
+        result.map_err(|_| failure("X.509 watch handshake failed"))?
     } else {
         let attempt = |outgoing, retry| {
             let clock = Clock::start();
@@ -737,9 +752,6 @@ fn connect_watch(
             _ => failure(error),
         })?
     };
-    if matches!(credentials, Credentials::X509(_)) {
-        execution_trace::request(&request, socket_clock, Some(101), 0, false);
-    }
     configure_watch_keepalive(socket.get_ref()).map_err(failure)?;
 
     Ok(socket)
@@ -752,24 +764,16 @@ fn watch(
 ) -> std::result::Result<(), CliError> {
     let mut socket = connect_watch(request, url, credentials)?;
     let mut output = io::stdout().lock();
+    let mut clock = Clock::start();
     loop {
-        let clock = Clock::start();
         let message = socket.read();
-        execution_trace::emit(TraceKind::Wait, clock, |event| {
-            event.outcome = Some(
-                if message.is_ok() {
-                    "notification"
-                } else {
-                    "disconnected"
-                }
-                .into(),
-            );
-        });
+        execution_trace::wait_message(clock, &message);
         match message.map_err(failure)? {
             Message::Text(text) => {
                 let event: Value = serde_json::from_str(text.as_str()).map_err(failure)?;
                 writeln!(output, "{event}").map_err(failure)?;
                 output.flush().map_err(failure)?;
+                clock = Clock::start();
             }
             Message::Ping(_) => socket.flush().map_err(failure)?,
             Message::Close(frame) => {
