@@ -25,7 +25,7 @@ codex plugin marketplace add "$repo" &&
   diff -qr -x __pycache__ "$repo/integrations/agent-turn" "$installed"
 ```
 
-Codex copies the plugin from the local marketplace into its cache. Re-run the refresh until the directory comparison passes, then start a fresh Codex process and exercise the changed hook or skill. For Claude Code, start a fresh session with `claude --plugin-dir "$repo/integrations/agent-turn"` to load the worktree directory directly.
+Codex copies the plugin from the local marketplace into its cache. If the cache still differs, run `codex plugin remove agent-turn@tixology` in that test home and repeat the installation and comparison. Once they match, start a fresh Codex process and exercise the changed hook or skill. For Claude Code, start a fresh session with `claude --plugin-dir "$repo/integrations/agent-turn"` to load the worktree directory directly.
 
 ## Maintain the specification and history ontologies
 
