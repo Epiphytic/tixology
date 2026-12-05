@@ -11,7 +11,7 @@ export TIXOLOGY_PROJECT=tixology
 tix ready
 ```
 
-Use `tix claim-next` when ready to work. Check the returned ticket and its status when a claim resumes. For Codex turn updates, follow the [bound-session launch instructions](integrations/agent-turn/README.md#claim-and-launch) **before claiming** so the hook has a private binding. Install `agent-turn@tixology` in the user marketplace and review its Stop and PostToolUse hooks in `/hooks`. Record progress on the live ticket and complete it after verification.
+Before claiming in Codex, follow the [bound-session launch instructions](integrations/agent-turn/README.md#claim-and-launch) so the hook has a private binding. For a manual session use `tix claim-next --lease-seconds 900`, keep the returned token private in `TIXOLOGY_LEASE_TOKEN`, and renew before expiry with `tix heartbeat TASK_ID --lease-seconds 900`. Check the returned ticket and its status when a claim resumes. See the [task loop](docs/task-loop.md#work-a-lease) for completion and lease handling. Install `agent-turn@tixology` in the user marketplace and review its Stop and PostToolUse hooks in `/hooks`. Record progress on the live ticket and complete it after verification.
 
 Imported Beads tickets are under `/task/beads/`, source `tracker`. The original Beads ID is in `document.id`. Use the native Tixology task ID from `ready` or the claim for subsequent commands. Track new work directly on dev.
 
