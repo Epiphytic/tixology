@@ -322,7 +322,7 @@
 :siteSetup a :Capability ;
   :partOf :cloudflareSites ;
   r:label "Named-site setup and initial epoch provisioning" ;
-  r:comment "Init deploy selects a site and checkout, defaulting to dev. Setup prompts without echoing tokens and reuses settings and distinct OS-keystore profiles. Read-only Wrangler OAuth discovery finds the account and most-specific active zones, then saves settings privately. Onboarding verifies provisioning and bucket-scoped state credentials before local delivery. Failed delivery triggers revocation. After operator approval of a saved plan, setup verifies the HTTPS cold root and issues the first epoch. Later issuance uses an authority command. Operator-key upgrades require explicit Terraform apply before issuance." ;
+  r:comment "Init deploy selects a site and checkout, defaulting to dev. Setup prompts without echoing tokens and reuses settings and distinct OS-keystore profiles. Authenticated cf discovers the account and most-specific active zones and issues account tokens. Onboarding saves settings privately, verifies the provisioning token scoped to Workers Scripts Write and configured zone routes, and probes the bucket-scoped R2 credential before delivery. Failed delivery triggers revocation. After operator approval of a saved plan, setup verifies the HTTPS cold root and issues the first epoch. Later issuance uses an authority command. Operator-key upgrades require explicit Terraform apply before issuance." ;
   :implementedBy cli:init.rs, cli:setup.rs, cli:setup\/config.rs,
     cf:deploy.sh, cf:credentials.py, cf:discovery.py, doc:operations.md ;
   :verifiedBy ct:init.rs, ct:http.rs,
