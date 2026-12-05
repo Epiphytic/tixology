@@ -423,6 +423,62 @@ impl TraceStore {
         Ok(self.report_snapshot()?.events)
     }
 
+    pub fn archive_batch(&self, after: Option<&str>) -> io::Result<Value> {
+        const BATCH_SIZE: usize = 64;
+        let mut result = json!({
+            "format": 1,
+            "scope": hex::encode(Sha256::digest(self.directory.as_os_str().as_bytes())),
+            "generation": null,
+            "cursor_found": after.is_none(),
+            "dropped": 0,
+            "evicted": 0,
+            "more": false,
+            "rows": [],
+        });
+        let Some(dir) = self.locked(false)? else {
+            return Ok(result);
+        };
+        let generation = Self::read_setting(&dir)?
+            .map(|generation| String::from_utf8(generation).expect("validated hex"));
+        let records = self.prune(&dir, now_ms()?, 0, 0)?;
+        let cursor = after.and_then(|id| records.iter().position(|record| record.id() == id));
+        let remaining = &records[cursor.map_or(0, |index| index + 1)..];
+        let mut rows = Vec::new();
+        for record in remaining.iter().take(BATCH_SIZE) {
+            // Advance past a malformed event while preserving its missing slot.
+            let event = record.read_event(&dir)?;
+            let prompt = match &event {
+                Some(TraceEvent {
+                    kind: TraceKind::Prompt,
+                    ..
+                }) => record.read_prompt(&dir)?,
+                _ => None,
+            };
+            rows.push((record, event, prompt));
+        }
+        let losses = read_losses(&dir.directory).ok();
+        drop(dir);
+        result["generation"] = json!(generation);
+        result["cursor_found"] = json!(after.is_none() || cursor.is_some());
+        result["dropped"] = json!(losses.map(|(dropped, _)| dropped));
+        result["evicted"] = json!(losses.map(|(_, evicted)| evicted));
+        result["more"] = json!(remaining.len() > BATCH_SIZE);
+        result["rows"] = Value::Array(
+            rows.into_iter()
+                .map(|(record, event, prompt)| {
+                    json!({
+                        "id": record.id(),
+                        "sequence": record.sequence,
+                        "recorded_ms": record.timestamp,
+                        "event": event,
+                        "prompt": prompt,
+                    })
+                })
+                .collect(),
+        );
+        Ok(result)
+    }
+
     pub fn report_snapshot(&self) -> io::Result<ReportSnapshot> {
         let mut snapshot = ReportSnapshot {
             events: Vec::new(),
@@ -496,18 +552,7 @@ impl TraceStore {
                 *outcomes.entry(outcome.to_owned()).or_insert(0) += 1;
             }
             if include_private {
-                let prompt = match dir.read(&record.prompt(), MAX_PROMPT_BYTES) {
-                    Ok(bytes) => String::from_utf8(bytes).ok(),
-                    Err(err)
-                        if matches!(
-                            err.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                        ) =>
-                    {
-                        None
-                    }
-                    Err(err) => return Err(err),
-                };
+                let prompt = record.read_prompt(&dir)?;
                 let mut row = serde_json::to_value(event)?;
                 row["recorded_ms"] = json!(record.timestamp);
                 if let Some(prompt) = prompt {
@@ -670,6 +715,25 @@ impl Record {
             let _ = update_losses(&dir.directory, 1, 0);
         }
         Ok(event)
+    }
+
+    fn read_prompt(&self, dir: &LockedDir) -> io::Result<Option<String>> {
+        match dir.read(&self.prompt(), MAX_PROMPT_BYTES) {
+            Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn id(&self) -> &str {
+        self.stem.rsplit('-').next().expect("validated record stem")
     }
 
     fn event(&self) -> String {

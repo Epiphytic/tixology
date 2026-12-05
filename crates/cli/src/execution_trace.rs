@@ -20,6 +20,11 @@ pub(crate) enum Control {
         #[arg(long)]
         include_private: bool,
     },
+    /// Read a bounded batch of private records for a local archive
+    ArchiveBatch {
+        #[arg(long, value_parser = hex_id::<32>)]
+        after: Option<String>,
+    },
     /// Summarize invocation counts and task timing from structured evidence
     Report,
     /// Delete this checkout's retained trace evidence for the selected project
@@ -175,6 +180,9 @@ pub(crate) fn control(
             store.inspect().map_err(failure)?
         }
         Control::Inspect => store.inspect().map_err(failure)?,
+        Control::ArchiveBatch { after } => {
+            store.archive_batch(after.as_deref()).map_err(failure)?
+        }
         Control::Report => {
             let snapshot = store.report_snapshot().map_err(failure)?;
             let mut report = trace_report::summarize(&snapshot.events);
