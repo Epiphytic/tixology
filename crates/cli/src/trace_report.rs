@@ -46,32 +46,33 @@ pub fn summarize(events: &[TraceEvent]) -> Value {
                     unlinked_finishes.push(event);
                 }
             }
-            TraceKind::Request | TraceKind::Retry => {
-                let is_retry = matches!(event.kind, TraceKind::Retry);
-                let is_request = !is_retry
-                    || event.request_method.is_some()
+            TraceKind::Request => requests.record(event),
+            TraceKind::Retry => {
+                // A retry of an HTTP request emits both a Request and a Retry.
+                // Count only the Request toward attempts and HTTP outcomes.
+                let is_request = event.request_method.is_some()
                     || event.request_route.is_some()
                     || event.http_status.is_some();
-                if is_request {
-                    requests.record(event, is_retry);
-                }
-                if is_retry {
-                    let retry = match (is_request, event.outcome.as_deref()) {
-                        (true, _) => "request",
-                        (_, Some("retry_backoff")) => "retry_backoff",
-                        (_, Some("retry")) => "marker",
-                        _ => "unknown",
-                    };
-                    increment(&mut retries, retry);
-                    if let Some(key) = invocation {
-                        invocations.entry(key).or_default().retried = true;
+                let retry = match (is_request, event.outcome.as_deref()) {
+                    (true, _) => {
+                        requests.retry_attempts += 1;
+                        "request"
                     }
+                    (_, Some("retry_backoff")) => "retry_backoff",
+                    (_, Some("retry")) => "marker",
+                    _ => "unknown",
+                };
+                increment(&mut retries, retry);
+                if let Some(key) = invocation {
+                    invocations.entry(key).or_default().retried = true;
                 }
             }
             TraceKind::Wait => {
                 let reason = match event.outcome.as_deref() {
                     Some("notification") => "notification",
                     Some("disconnected") => "disconnected",
+                    Some("closed") => "closed",
+                    Some("unexpected_message") => "unexpected_message",
                     Some("retry_backoff") => "retry_backoff",
                     Some("wait") => "marker",
                     _ => "unknown",
@@ -79,8 +80,14 @@ pub fn summarize(events: &[TraceEvent]) -> Value {
                 let waits = waits.entry(reason).or_default();
                 waits.events += 1;
                 // Plugin wait markers time their recording, rather than a wait.
-                if matches!(reason, "notification" | "disconnected" | "retry_backoff")
-                    && let Some(elapsed) = event.elapsed_us
+                if matches!(
+                    reason,
+                    "notification"
+                        | "disconnected"
+                        | "closed"
+                        | "unexpected_message"
+                        | "retry_backoff"
+                ) && let Some(elapsed) = event.elapsed_us
                 {
                     waits.elapsed.push(elapsed);
                 }
@@ -127,7 +134,12 @@ pub fn summarize(events: &[TraceEvent]) -> Value {
 
     let mut totals = Tasks::default();
     let mut task_groups = BTreeMap::<_, Tasks>::new();
-    for attempt in attempts.into_values() {
+    let mut ticket_lifecycles = BTreeMap::<_, TicketLifecycle>::new();
+    for ((ticket, _), attempt) in attempts {
+        ticket_lifecycles
+            .entry(ticket)
+            .or_default()
+            .record(&attempt);
         let anchor = attempt
             .claim
             .or(attempt.resume)
@@ -148,6 +160,7 @@ pub fn summarize(events: &[TraceEvent]) -> Value {
     invocation_report["retry_without_invocation"] = json!(retry_without_invocation);
 
     let mut task_report = totals.summary();
+    task_report["ticket_lifecycle"] = summarize_tickets(ticket_lifecycles.into_values());
     task_report["unlinked_claims"] = json!(unlinked_task_events.get("claim").copied().unwrap_or(0));
     task_report["unlinked_resumes"] =
         json!(unlinked_task_events.get("resume").copied().unwrap_or(0));
@@ -511,9 +524,8 @@ struct Requests {
 }
 
 impl Requests {
-    fn record(&mut self, event: &TraceEvent, retry: bool) {
+    fn record(&mut self, event: &TraceEvent) {
         self.attempts += 1;
-        self.retry_attempts += usize::from(retry);
         let outcome = outcome(event);
         increment(&mut self.outcomes, outcome);
         let status = match event.http_status {
@@ -615,6 +627,75 @@ impl Tasks {
     }
 }
 
+/// Join each observed ticket's first accepted claim to the latest distinct
+/// completion. A replay retains the first observed confirmation for its claim.
+#[derive(Default)]
+struct TicketLifecycle {
+    has_claim: bool,
+    has_completion: bool,
+    has_untimed_event: bool,
+    first_claim_ms: Option<u64>,
+    last_completion_ms: Option<u64>,
+}
+
+impl TicketLifecycle {
+    fn record(&mut self, attempt: &Attempt<'_>) {
+        if let Some(claim) = attempt.claim {
+            self.has_claim = true;
+            self.has_untimed_event |= timestamp(claim).is_none();
+            if let Some(time) = timestamp(claim) {
+                self.first_claim_ms =
+                    Some(self.first_claim_ms.map_or(time, |first| first.min(time)));
+            }
+        }
+        if let Some(completion) = attempt.confirmation {
+            self.has_completion = true;
+            self.has_untimed_event |= timestamp(completion).is_none();
+            if let Some(time) = timestamp(completion) {
+                self.last_completion_ms =
+                    Some(self.last_completion_ms.map_or(time, |last| last.max(time)));
+            }
+        }
+    }
+}
+
+fn summarize_tickets(tickets: impl Iterator<Item = TicketLifecycle>) -> Value {
+    let mut observed = 0;
+    let mut confirmed = 0;
+    let mut missing_claim = 0;
+    let mut missing_timestamp = 0;
+    let mut invalid_clock = 0;
+    let mut elapsed = Vec::new();
+
+    for ticket in tickets {
+        observed += 1;
+        missing_claim += usize::from(!ticket.has_claim);
+        if ticket.has_completion {
+            confirmed += 1;
+            if ticket.has_claim {
+                if ticket.has_untimed_event {
+                    missing_timestamp += 1;
+                    continue;
+                }
+                match (ticket.first_claim_ms, ticket.last_completion_ms) {
+                    (Some(start), Some(finish)) if finish >= start => elapsed.push(finish - start),
+                    (Some(_), Some(_)) => invalid_clock += 1,
+                    _ => missing_timestamp += 1,
+                }
+            }
+        }
+    }
+    json!({
+        "observed_tickets": observed,
+        "confirmed_tickets": confirmed,
+        "incomplete_tickets": observed - confirmed,
+        "missing_first_claim": missing_claim,
+        "missing_timestamp": missing_timestamp,
+        "invalid_clock": invalid_clock,
+        "first_claim_to_last_completion_ms": quantiles(&mut elapsed),
+    })
+}
+
 fn quantiles(values: &mut [u64]) -> Value {
     values.sort_unstable();
     let nearest_rank = |percentile: usize| {
@@ -632,6 +713,7 @@ fn command(event: &TraceEvent) -> &'static str {
         (None, _, _, _) => "unknown",
         (Some(root), None, _, _) => match root {
             "init" => "init",
+            "parse-error" => "parse-error",
             "setup" => "setup",
             "pubkey" => "pubkey",
             "login" => "login",
@@ -666,6 +748,8 @@ fn command(event: &TraceEvent) -> &'static str {
             "reassign" => "reassign",
             _ => "other",
         },
+        (Some("init"), Some("local"), None, _) => "init local",
+        (Some("init"), Some("deploy"), None, _) => "init deploy",
         (Some("key"), Some("generate"), None, _) => "key generate",
         (Some("key"), Some("import"), None, _) => "key import",
         (Some("credentials"), Some("gc"), None, _) => "credentials gc",
@@ -876,12 +960,16 @@ mod tests {
         bad_input.exit_status = Some(2);
         let mut uncertain = invocation(Invocation, 1, "retried");
         uncertain.exit_status = Some(3);
-        let mut failed = event(Request, 1, "failure");
-        failed.http_status = Some(403);
+        let mut failed = invocation(Request, 1, "retried").with_outcome("failure");
+        failed.request_method = Some("GET".into());
+        failed.http_status = Some(401);
         let mut retry = invocation(Retry, 2, "retried");
         retry.request_method = Some("GET".into());
-        retry.http_status = Some(429);
-        retry.outcome = Some("failure".into());
+        retry.http_status = Some(200);
+        let request_retry = TraceEvent {
+            kind: Request,
+            ..retry.clone()
+        };
         let mut backoff = invocation(Wait, 2, "retried");
         backoff.outcome = Some("retry_backoff".into());
         backoff.elapsed_us = Some(1000);
@@ -893,6 +981,7 @@ mod tests {
             bad_input,
             uncertain,
             failed,
+            request_retry,
             retry,
             backoff,
             notification,
@@ -906,10 +995,10 @@ mod tests {
         assert_eq!(report["invocations"]["retried"], 1);
         assert_eq!(report["requests"]["attempts"], 2);
         assert_eq!(report["requests"]["retry_attempts"], 1);
-        assert_eq!(report["requests"]["http_classes"], json!({"4xx":2}));
+        assert_eq!(report["requests"]["http_classes"], json!({"4xx":1,"2xx":1}));
         assert_eq!(
             report["requests"]["failure_classes"],
-            json!({"forbidden":1,"rate_limited":1})
+            json!({"unauthorized":1})
         );
         assert_eq!(report["retries"], json!({"request":1,"retry_backoff":1}));
         assert_eq!(report["waits"]["retry_backoff"]["elapsed_us"]["p50"], 1000);
@@ -920,6 +1009,75 @@ mod tests {
         assert_eq!(
             report["waits"]["marker"].get("observed_total_us"),
             Some(&Value::Null)
+        );
+    }
+
+    #[test]
+    fn completed_and_unexpected_socket_frames_keep_the_measured_waits() {
+        let events = [
+            TraceEvent {
+                elapsed_us: Some(6_000_000),
+                ..event(TraceKind::Wait, 10, "closed")
+            },
+            TraceEvent {
+                elapsed_us: Some(500_000),
+                ..event(TraceKind::Wait, 20, "unexpected_message")
+            },
+        ];
+        let report = summarize(&events);
+        assert_eq!(report["waits"]["closed"]["observed_total_us"], 6_000_000);
+        assert_eq!(
+            report["waits"]["unexpected_message"]["observed_total_us"],
+            500_000
+        );
+        assert_eq!(report["waits"]["closed"]["without_duration"], 0);
+    }
+
+    #[test]
+    fn report_keeps_static_init_subcommand_labels() {
+        let events = ["local", "deploy"].map(|subcommand| TraceEvent {
+            command: vec!["init".into(), subcommand.into()],
+            ..invocation(TraceKind::Invocation, 10, subcommand)
+        });
+        let report = summarize(&events);
+        let groups = report["invocations"]["groups"].as_array().unwrap();
+        assert_eq!(groups[0]["command"], "init deploy");
+        assert_eq!(groups[1]["command"], "init local");
+    }
+
+    #[test]
+    fn ticket_timing_spans_abandoned_claims_and_ignores_confirmation_replays() {
+        use TraceKind::*;
+        let mut no_claim = task(Completion, 1150, "a", "acknowledged");
+        no_claim.ticket_id = Some("no observed claim".into());
+        let mut incomplete = task(Claim, 1100, "a", "accepted");
+        incomplete.ticket_id = Some("incomplete ticket".into());
+
+        let events = [
+            task(Claim, 1000, "first", "accepted"),
+            task(Claim, 1100, "second", "accepted"),
+            task(Completion, 1200, "second", "acknowledged"),
+            task(Claim, 1210, "third", "accepted"),
+            task(Completion, 1300, "third", "acknowledged"),
+            task(Completion, 1400, "third", "acknowledged"),
+            task(Completion, 1600, "second", "acknowledged"),
+            no_claim,
+            incomplete,
+        ];
+        let report = summarize(&events);
+        let tasks = &report["tasks"];
+        assert_eq!(
+            tasks["claim_to_completion_ms"],
+            json!({"samples":2,"p50":90,"p95":100})
+        );
+        let tickets = &tasks["ticket_lifecycle"];
+        assert_eq!(tickets["observed_tickets"], 3);
+        assert_eq!(tickets["confirmed_tickets"], 2);
+        assert_eq!(tickets["incomplete_tickets"], 1);
+        assert_eq!(tickets["missing_first_claim"], 1);
+        assert_eq!(
+            tickets["first_claim_to_last_completion_ms"],
+            json!({"samples":1,"p50":300,"p95":300})
         );
     }
 
