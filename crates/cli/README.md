@@ -8,7 +8,7 @@ tix --version
 ```
 
 `tix` and `tixology` accept the same commands. To set up the local client, run
-`tix init` or `tix init --global` from any directory. It creates or reuses your native signing profile
+`tix init` from any directory. It creates or reuses your native signing profile
 and saves the origin and project under `$XDG_CONFIG_HOME/tixology/client.env`
 or `$HOME/.config/tixology/client.env`. The defaults are
 `http://127.0.0.1:8787` and a project ID formed from the hostname and final two directory names (for example, `atlas-repos-tixology`). Pass `--origin`, `--project`, or
@@ -39,6 +39,11 @@ and working profile as in the example below.
 ```sh
 tix --origin https://tix.example.org --profile operator-epoch init --global
 tix --project my-project init --repo
+```
+
+Once the project contains the task `review`, enroll the worktree.
+
+```sh
 git worktree add -b review-work ../review-work
 cd ../review-work
 tix init --worktree --task review

@@ -7,7 +7,7 @@ Use the installed `tix` CLI. Installing this plugin or loading this skill does n
 
 ## Choose the configuration target
 
-- Use `tix init --global` for user-wide client defaults.
+- Use `tix init --global` to remember an existing deployment and its active operator profile for repository setup.
 - Use `tix init --repo` from the primary checkout to bootstrap the project and configure the repository. Use a configured deployment and operator identity.
 - For a linked Git worktree, prefer the narrowest scope the operator requested. Run one of these from the target worktree in an operator-controlled shell:
 
