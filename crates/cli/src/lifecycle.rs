@@ -193,6 +193,11 @@ fn now() -> Result<i64> {
         .as_secs() as i64)
 }
 
+pub(crate) fn inventory_namespace() -> String {
+    let provider = env::var_os("TIXOLOGY_KEYCHAIN").unwrap_or_default();
+    hex::encode(Sha256::digest(provider.as_encoded_bytes()))
+}
+
 fn inventory_path() -> Option<PathBuf> {
     let base = env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -208,8 +213,15 @@ fn inventory_path() -> Option<PathBuf> {
                 .filter(|p| p.is_absolute())
                 .map(|p| p.join(".local/state"))
         })?;
-    let provider = env::var_os("TIXOLOGY_KEYCHAIN").unwrap_or_default();
-    let digest = hex::encode(Sha256::digest(provider.as_encoded_bytes()));
+    let digest = if crate::session::active() {
+        let namespace = env::var(crate::session::INVENTORY).ok()?;
+        if namespace.len() != 64 || !namespace.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        namespace
+    } else {
+        inventory_namespace()
+    };
     Some(
         base.join("tixology/credentials")
             .join(format!("{digest}.json")),

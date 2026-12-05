@@ -1012,10 +1012,22 @@ fn main() -> ExitCode {
     let options = Options::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     let is_trace_control = matches!(options.command, Command::Trace(_));
     #[cfg(target_os = "macos")]
-    keystore::configure_interaction(matches!(
-        options.command,
-        Command::Session(session::Control::Run { .. })
-    ));
+    keystore::configure_interaction(
+        matches!(
+            options.command,
+            Command::Session(session::Control::Run { .. })
+        ) || (matches!(
+            options.command,
+            Command::Key(_)
+                | Command::Init(_)
+                | Command::Setup(_)
+                | Command::Authority(_)
+                | Command::Login
+                | Command::Logout
+                | Command::Subagent(agent::SubagentCommand::New(_))
+        ) && io::stdin().is_terminal()
+            && io::stderr().is_terminal()),
+    );
     let result = if is_trace_control {
         execution_trace::run_control(options)
     } else {

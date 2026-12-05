@@ -1,6 +1,5 @@
 use std::{
     env,
-    io::{IsTerminal, stderr, stdin},
     path::Path,
     sync::{
         OnceLock,
@@ -30,17 +29,14 @@ fn qa_noninteractive() -> bool {
     env::var_os("TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE").is_some()
 }
 
-static SESSION_START: AtomicBool = AtomicBool::new(false);
+static ALLOW_INTERACTION: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn configure_interaction(session_start: bool) {
-    SESSION_START.store(session_start, Ordering::Relaxed);
+pub(crate) fn configure_interaction(allowed: bool) {
+    ALLOW_INTERACTION.store(allowed, Ordering::Relaxed);
 }
 
 fn enforce_interaction_policy() -> Result<(), &'static str> {
-    if !qa_noninteractive()
-        && (SESSION_START.load(Ordering::Relaxed)
-            || (stdin().is_terminal() && stderr().is_terminal()))
-    {
+    if !qa_noninteractive() && ALLOW_INTERACTION.load(Ordering::Relaxed) {
         return Ok(());
     }
     // Security.framework's switch is process-local. Keep it set until process exit.

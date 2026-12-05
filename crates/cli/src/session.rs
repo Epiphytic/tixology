@@ -7,7 +7,7 @@ use std::{
     io::{BufRead, BufReader},
     os::fd::AsRawFd,
     os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, MetadataExt},
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, symlink},
         net::{UnixListener, UnixStream},
         process::ExitStatusExt,
     },
@@ -21,6 +21,7 @@ use subtle::ConstantTimeEq;
 
 const SOCKET: &str = "TIXOLOGY_SESSION_SOCKET";
 const CAPABILITY: &str = "TIXOLOGY_SESSION_CAPABILITY";
+pub(crate) const INVENTORY: &str = "TIXOLOGY_SESSION_INVENTORY";
 const MAX_LEASES: usize = 128;
 const FRAME_LIMIT: usize = MAX_BODY * 5 + 16 * 1024;
 
@@ -435,7 +436,9 @@ impl Directory {
 
 impl Drop for Directory {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.0.join("sock"));
+        for name in ["sock", "tix", "tixology"] {
+            let _ = fs::remove_file(self.0.join(name));
+        }
         let _ = fs::remove_dir(&self.0);
     }
 }
@@ -548,11 +551,23 @@ pub(crate) fn run(
         project,
         leases,
     };
+    let executable = env::current_exe().map_err(failure)?;
+    let tix = directory.0.join("tix");
+    symlink(&executable, &tix).map_err(failure)?;
+    symlink(&executable, directory.0.join("tixology")).map_err(failure)?;
+    let search_path = env::var_os("PATH").unwrap_or_default();
+    let search_path =
+        env::join_paths(std::iter::once(directory.0.clone()).chain(env::split_paths(&search_path)))
+            .map_err(failure)?;
     let mut process = Process::new(&command[0]);
     process
         .args(&command[1..])
         .env(SOCKET, &socket)
         .env(CAPABILITY, capability.as_str())
+        .env(INVENTORY, lifecycle::inventory_namespace())
+        .env("PATH", search_path)
+        .env("TIXOLOGY_TURN_BINARY", tix)
+        .env_remove("TIXOLOGY_KEYCHAIN")
         .env_remove("TIXOLOGY_SECRET_KEY")
         .env_remove("TIXOLOGY_ACCESS_TOKEN")
         .env_remove("TIXOLOGY_DPOP_SECRET_KEY");
@@ -699,11 +714,19 @@ mod tests {
     // The outer process keeps the test runner's environment and signal handlers isolated.
     #[test]
     fn independent_commands_share_only_the_scoped_broker() {
+        use std::os::unix::fs::PermissionsExt;
+        let old = Directory::new().unwrap();
+        let old_tix = old.0.join("tix");
+        fs::write(&old_tix, "#!/bin/sh\nexit 99\n").unwrap();
+        fs::set_permissions(&old_tix, fs::Permissions::from_mode(0o700)).unwrap();
         let out = Process::new(env::current_exe().unwrap())
             .args(["--exact", "session::tests::isolated_broker", "--nocapture"])
             .env_clear()
             .env("TIX_TEST_ISOLATED_BROKER", "1")
+            .env("PATH", &old.0)
             .env("TIXOLOGY_SECRET_KEY", format!("{:064x}", 1))
+            .env("TIXOLOGY_KEYCHAIN", "/unavailable-private-keychain")
+            .env("TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE", "1")
             .output()
             .unwrap();
         assert!(
@@ -786,6 +809,10 @@ mod tests {
         let script = r#"
             set -eu
             test -z "${TIXOLOGY_SECRET_KEY+x}"
+            test -z "$(/usr/bin/printenv TIXOLOGY_KEYCHAIN 2>/dev/null || true)" || exit 7
+            test "$TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE" = 1 || exit 6
+            test "$(command -v tix)" = "$(/usr/bin/dirname "$TIXOLOGY_SESSION_SOCKET")/tix" || exit 8
+            test "$TIXOLOGY_TURN_BINARY" = "$(command -v tix)" || exit 9
             tix() { TIX_TEST_CLI_ARGUMENTS="$1" "$2" --exact "$3" --nocapture; }
             tix '["tix","request","GET","/tasks/a"]' "$1" "$2" || exit 10
             tix '["tix","request","GET","/tasks/b"]' "$1" "$2" || exit 11
@@ -811,7 +838,7 @@ mod tests {
             Some("fixture"),
             &credentials,
         );
-        server.join().unwrap();
         assert_eq!(result.unwrap_err().0, 17);
+        server.join().unwrap();
     }
 }
