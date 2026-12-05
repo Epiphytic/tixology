@@ -180,9 +180,13 @@ pub(crate) fn control(
             store.inspect().map_err(failure)?
         }
         Control::Inspect => store.inspect().map_err(failure)?,
-        Control::ArchiveBatch { after } => {
-            store.archive_batch(after.as_deref()).map_err(failure)?
-        }
+        Control::ArchiveBatch { after } => match store.archive_batch(after.as_deref()) {
+            Ok(batch) => batch,
+            Err(err) if err.kind() == io::ErrorKind::TimedOut => {
+                json!({"format": 1, "busy": true})
+            }
+            Err(err) => return Err(failure(err)),
+        },
         Control::Report => {
             let snapshot = store.report_snapshot().map_err(failure)?;
             let mut report = trace_report::summarize(&snapshot.events);

@@ -118,13 +118,18 @@ def fetch(args, cursor):
                "trace", "archive-batch"]
     if cursor is not None:
         command.extend(["--after", cursor])
-    result = subprocess.run(command, capture_output=True, timeout=10, check=False)
-    if result.returncode != 0:
-        raise ValueError("trace archive-batch failed; verify the selected CLI and trace scope")
-    batch = json.loads(result.stdout)
-    if batch.get("format") != 1:
-        raise ValueError("unsupported trace archive batch format")
-    return batch
+    for delay in (0.05, 0.1, 0.2, 0.4, 0):
+        result = subprocess.run(command, capture_output=True, timeout=10, check=False)
+        if result.returncode != 0:
+            raise ValueError("trace archive-batch failed; verify the selected CLI and trace scope")
+        batch = json.loads(result.stdout)
+        if batch.get("format") != 1:
+            raise ValueError("unsupported trace archive batch format")
+        if not batch.get("busy"):
+            return batch
+        if delay:
+            time.sleep(delay)
+    raise ValueError("trace source remained busy over five attempts")
 
 
 def collect_page(db, args):

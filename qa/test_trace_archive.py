@@ -1,5 +1,6 @@
 """Exercise the real CLI ring and collector without credentials or a server."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 
@@ -144,6 +146,43 @@ class ArchiveTest(unittest.TestCase):
         self.archive.symlink_to(destination)
         self.assertNotEqual(self.collect(ok=False).returncode, 0)
         self.assertFalse((destination / "evidence.sqlite").exists())
+
+    def test_collector_recovers_from_transient_ring_contention(self):
+        self.start_trace()
+        ring, = (self.base / "state/tixology/traces").iterdir()
+        with (ring / ".lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            release = threading.Timer(1.5, fcntl.flock, args=(lock, fcntl.LOCK_UN))
+            release.start()
+            try:
+                self.collect()
+            finally:
+                release.join()
+        self.assertEqual(self.report()["events"], 1)
+
+    def test_failed_batch_leaves_cursor_and_records_at_last_commit(self):
+        self.start_trace()
+        self.collect()
+        self.add_records(1, 4, "completion")
+        database = self.archive / "evidence.sqlite"
+        with sqlite3.connect(database) as db:
+            before, = db.execute("SELECT data FROM checkpoint").fetchone()
+            db.execute("""
+                CREATE TRIGGER simulate_write_failure BEFORE INSERT ON events
+                WHEN NEW.kind = 'completion'
+                BEGIN
+                    SELECT RAISE(ABORT, 'fixture archive write failed');
+                END
+            """)
+        self.assertNotEqual(self.collect(ok=False).returncode, 0)
+        with sqlite3.connect(database) as db:
+            self.assertEqual(db.execute("SELECT data FROM checkpoint").fetchone(), (before,))
+            self.assertEqual(db.execute("SELECT count(*) FROM events").fetchone(), (1,))
+            db.execute("DROP TRIGGER simulate_write_failure")
+        self.collect()
+        report = self.report()
+        self.assertEqual(report["events"], 4)
+        self.assertEqual(report["coverage"]["gaps"], {})
 
     def test_archive_destination_failure_leaves_default_ring_intact(self):
         self.start_trace()

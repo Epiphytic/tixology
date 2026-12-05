@@ -218,8 +218,8 @@ The foreground collector polls every 5 seconds by default. The initial poll
 copies already-retained records from the ring. The collector then resumes from
 its last committed event ID, in batches of at most 64. SQLite commits records
 and cursor together, and replay deduplicates by event ID. Restart the same
-command following any interruption. A nonzero exit means the collector needs
-attention. If the ring overwrites the last cursor before collection resumes,
+command following any interruption. Source lock contention is retried up to five
+times. A nonzero exit means the collector needs attention. If the ring overwrites the last cursor before collection resumes,
 the report marks the missing window. A busy source, disabled capture, trace
 loss, and host coverage can limit what evidence exists. Only observed evidence
 contributes to counts and timing.
