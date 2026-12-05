@@ -6,7 +6,10 @@ use std::{
     io::{self, Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
-        unix::{ffi::OsStrExt, fs::MetadataExt},
+        unix::{
+            ffi::OsStrExt,
+            fs::{FileExt, MetadataExt},
+        },
     },
     path::{Component, Path, PathBuf},
     sync::OnceLock,
@@ -26,6 +29,7 @@ const BUDGET: &str = ".budget";
 const STAGED_BUDGET: &str = ".budget.tmp";
 const MAX_EVENT_BYTES: u64 = 8 * 1024;
 const MAX_PROMPT_BYTES: u64 = 128 * 1024;
+const LOSS_FILE: &CStr = c".loss";
 const LOCK_WAIT: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
@@ -141,14 +145,40 @@ impl TraceStore {
     }
 
     pub fn might_be_enabled() -> bool {
-        state_home().is_some_and(|state| state.join("tixology/traces").exists())
+        state_home().is_some_and(|state| state.join("tixology/traces").try_exists().unwrap_or(true))
+    }
+
+    pub fn enrollment_exists(&self) -> bool {
+        match std::fs::symlink_metadata(self.directory.join(ENABLED)) {
+            Ok(_) => true,
+            Err(err) => err.kind() != io::ErrorKind::NotFound,
+        }
     }
 
     pub fn enabled(&self) -> io::Result<bool> {
-        let Some(dir) = self.locked(false)? else {
+        let Some(dir) = self.capture_lock()? else {
             return Ok(false);
         };
-        self.capture_enabled(&dir)
+        let enabled = self.capture_enabled(&dir)?;
+        if !enabled {
+            self.expire_if_due(&dir, now_ms()?)?;
+        }
+        Ok(enabled)
+    }
+
+    fn capture_lock(&self) -> io::Result<Option<LockedDir>> {
+        let result = self.locked(false);
+        if result
+            .as_ref()
+            .is_err_and(|err| err.kind() == io::ErrorKind::TimedOut)
+            && self.enrollment_exists()
+            && let Ok(dir) = open_trace_directory(&self.directory, false)
+        {
+            // The independent loss counter can record contention even
+            // between short-lived processes that never acquire the main lock.
+            let _ = update_losses(&dir, 1, 0);
+        }
+        result
     }
 
     fn capture_enabled(&self, dir: &LockedDir) -> io::Result<bool> {
@@ -161,28 +191,36 @@ impl TraceStore {
     fn read_setting(dir: &LockedDir) -> io::Result<Option<Vec<u8>>> {
         match dir.read(ENABLED, 32) {
             Ok(generation) if valid_hex(&generation, 32) => Ok(Some(generation)),
-            Ok(_) => Err(io::Error::other("invalid trace setting")),
+            Ok(_) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid trace setting",
+            )),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
         }
     }
 
     fn write_setting(dir: &LockedDir) -> io::Result<()> {
-        dir.publish(STAGED_SETTING, ENABLED, random_id()?.as_bytes())
+        dir.publish(STAGED_SETTING, ENABLED, random_id()?.as_bytes(), true)?;
+        dir.directory.sync_all()
     }
 
     pub fn enable(&self) -> io::Result<()> {
         let dir = self.locked(true)?.expect("created trace directory");
-        if Self::read_setting(&dir)?.is_none() {
-            Self::write_setting(&dir)?;
-        }
         self.prune(&dir, now_ms()?, 0, 0)?;
+        match Self::read_setting(&dir) {
+            Ok(Some(_)) => {}
+            Ok(None) => Self::write_setting(&dir)?,
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => Self::write_setting(&dir)?,
+            Err(err) => return Err(err),
+        }
         Ok(())
     }
 
     pub fn disable(&self) -> io::Result<()> {
         if let Some(dir) = self.locked(false)? {
             dir.remove(ENABLED)?;
+            dir.directory.sync_all()?;
             self.prune(&dir, now_ms()?, 0, 0)?;
         }
         Ok(())
@@ -207,6 +245,7 @@ impl TraceStore {
                     dir.remove(&name)?;
                 }
             }
+            dir.directory.sync_all()?;
         }
         Ok(())
     }
@@ -221,12 +260,27 @@ impl TraceStore {
         private_text: Option<&str>,
         now: u64,
     ) -> io::Result<bool> {
-        let Some(dir) = self.locked(false)? else {
+        let Some(dir) = self.capture_lock()? else {
             return Ok(false);
         };
         if !self.capture_enabled(&dir)? {
+            self.expire_if_due(&dir, now)?;
             return Ok(false);
         }
+        let result = self.write_event(&dir, event, private_text, now);
+        if result.is_err() {
+            let _ = update_losses(&dir.directory, 1, 0);
+        }
+        result.map(|()| true)
+    }
+
+    fn write_event(
+        &self,
+        dir: &LockedDir,
+        event: TraceEvent,
+        private_text: Option<&str>,
+        now: u64,
+    ) -> io::Result<()> {
         let event = serde_json::to_vec(&event)?;
         if private_text.is_some_and(|text| text.len() as u64 > MAX_PROMPT_BYTES) {
             return Err(io::Error::other("trace prompt exceeds storage limit"));
@@ -242,29 +296,47 @@ impl TraceStore {
             return Err(io::Error::other("trace record exceeds storage limit"));
         }
 
-        let sequence = self.reserve_append(&dir, now, total)?;
+        let sequence = self.reserve_append(dir, now, total)?;
         let stem = format!("{sequence:020}-{now:020}-{total:06}-{}", random_id()?);
         let prompt_name = format!("{stem}.prompt");
         if let Some(prompt) = prompt {
-            dir.publish(STAGED_TEXT, &prompt_name, prompt)?;
+            dir.publish(STAGED_TEXT, &prompt_name, prompt, false)?;
         }
         // Readers only recognize records with a published event file. If a
         // process exits before that rename, prune removes its orphan prompt.
-        if let Err(err) = dir.publish(STAGED_EVENT, &format!("{stem}.json"), &event) {
+        if let Err(err) = dir.publish(STAGED_EVENT, &format!("{stem}.json"), &event, false) {
             let _ = dir.remove(&prompt_name);
             return Err(err);
         }
-        Ok(true)
+        Ok(())
+    }
+
+    fn expire_if_due(&self, dir: &LockedDir, now: u64) -> io::Result<()> {
+        if Self::cached_budget(dir)?.is_none_or(|budget| budget.expires_ms < now) {
+            self.prune(dir, now, 0, 0)?;
+        }
+        Ok(())
+    }
+
+    fn cached_budget(dir: &LockedDir) -> io::Result<Option<AppendBudget>> {
+        match dir.read(BUDGET, 256) {
+            Ok(data) => Ok(serde_json::from_slice(&data).ok()),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     fn reserve_append(&self, dir: &LockedDir, now: u64, bytes: u64) -> io::Result<u64> {
-        let cached = match dir.read(BUDGET, 256) {
-            Ok(data) => serde_json::from_slice::<AppendBudget>(&data).ok(),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-            Err(err) => return Err(err),
-        };
-        let mut budget = match cached {
-            Some(budget) if budget.permits(now, bytes, self.limits) => budget,
+        let boot = boot_session();
+        let mut budget = match Self::cached_budget(dir)? {
+            Some(budget) if budget.permits(now, bytes, self.limits, boot) => budget,
             _ => {
                 // At a limit, make room for a small batch. Reservations never
                 // exceed the configured hard limit even after process death.
@@ -290,6 +362,7 @@ impl TraceStore {
                     .expect("contains current timestamp")
                     .saturating_add(self.limits.age_ms);
                 AppendBudget {
+                    boot: boot.map(str::to_owned),
                     records_left: self.limits.count - records.len(),
                     bytes_left: self.limits.bytes
                         - records.iter().map(|record| record.bytes).sum::<u64>(),
@@ -305,9 +378,11 @@ impl TraceStore {
         budget.next_sequence = sequence
             .checked_add(1)
             .ok_or_else(|| io::Error::other("trace sequence overflow"))?;
-        // Save the reservation before publishing either file. A process dying
-        // here only reduces available quota until the next full reconciliation.
-        dir.publish(STAGED_BUDGET, BUDGET, &serde_json::to_vec(&budget)?)?;
+        // Reserve quota before publishing either file. Process death can
+        // waste reserved capacity. A machine restart invalidates the budget
+        // because the persisted reservation and event may have rolled back
+        // independently.
+        dir.publish(STAGED_BUDGET, BUDGET, &serde_json::to_vec(&budget)?, false)?;
         Ok(sequence)
     }
 
@@ -323,10 +398,13 @@ impl TraceStore {
         let Some(dir) = self.locked(false)? else {
             return Ok(Vec::new());
         };
-        self.prune(&dir, now_ms()?, 0, 0)?
-            .iter()
-            .map(|record| record.read_event(&dir))
-            .collect()
+        let mut events = Vec::new();
+        for record in self.prune(&dir, now_ms()?, 0, 0)? {
+            if let Some(event) = record.read_event(&dir)? {
+                events.push(event);
+            }
+        }
+        Ok(events)
     }
 
     fn snapshot_at(&self, include_private: bool, now: u64) -> io::Result<Value> {
@@ -336,6 +414,8 @@ impl TraceStore {
             "enabled": false,
             "records": 0,
             "bytes": 0,
+            "dropped": 0,
+            "evicted": 0,
             "limits": {
                 "records": self.limits.count,
                 "bytes": self.limits.bytes,
@@ -352,16 +432,24 @@ impl TraceStore {
         let Some(dir) = dir else {
             return Ok(result);
         };
-        result["enabled"] = json!(Self::read_setting(&dir)?.is_some());
+        result["enabled"] = json!(match Self::read_setting(&dir) {
+            Ok(setting) => setting.is_some(),
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => false,
+            Err(err) => return Err(err),
+        });
         let records = self.prune(&dir, now, 0, 0)?;
-        result["records"] = json!(records.len());
-        result["bytes"] = json!(records.iter().map(|record| record.bytes).sum::<u64>());
+        let mut record_count = 0;
+        let mut encoded_bytes = 0;
 
         let mut counts = BTreeMap::new();
         let mut outcomes = BTreeMap::new();
         let mut private_events = Vec::new();
         for record in records {
-            let event = record.read_event(&dir)?;
+            let Some(event) = record.read_event(&dir)? else {
+                continue;
+            };
+            record_count += 1;
+            encoded_bytes += record.bytes;
             let kind = serde_json::to_value(event.kind)?;
             *counts
                 .entry(kind.as_str().expect("trace kind is a string").to_owned())
@@ -373,8 +461,15 @@ impl TraceStore {
             }
             if include_private {
                 let prompt = match dir.read(&record.prompt(), MAX_PROMPT_BYTES) {
-                    Ok(bytes) => Some(String::from_utf8(bytes).map_err(io::Error::other)?),
-                    Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                    Ok(bytes) => String::from_utf8(bytes).ok(),
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) =>
+                    {
+                        None
+                    }
                     Err(err) => return Err(err),
                 };
                 let mut row = serde_json::to_value(event)?;
@@ -385,6 +480,11 @@ impl TraceStore {
                 private_events.push(row);
             }
         }
+        result["records"] = json!(record_count);
+        result["bytes"] = json!(encoded_bytes);
+        let (dropped, evicted) = read_losses(&dir.directory)?;
+        result["dropped"] = json!(dropped);
+        result["evicted"] = json!(evicted);
         result["counts"] = json!(counts);
         result["outcomes"] = json!(outcomes);
         if include_private {
@@ -424,8 +524,10 @@ impl TraceStore {
         let mut retained = Vec::new();
         let mut bytes = reserved_bytes;
         let mut has_capacity = true;
+        let mut evicted = 0;
         for record in records.into_iter().rev() {
             if record.timestamp < cutoff {
+                evicted += 1;
                 dir.remove(&record.event())?;
                 dir.remove(&record.prompt())?;
                 continue;
@@ -434,6 +536,7 @@ impl TraceStore {
                 && retained.len() + reserved_count < self.limits.count
                 && bytes.saturating_add(record.bytes) <= self.limits.bytes;
             if !has_capacity {
+                evicted += 1;
                 dir.remove(&record.event())?;
                 dir.remove(&record.prompt())?;
             } else {
@@ -443,6 +546,10 @@ impl TraceStore {
         }
         if retained.is_empty() {
             dir.remove(BUDGET)?;
+        }
+        if evicted != 0 {
+            dir.directory.sync_all()?;
+            let _ = update_losses(&dir.directory, 0, evicted);
         }
         retained.reverse();
         Ok(retained)
@@ -459,6 +566,8 @@ impl TraceStore {
 
 #[derive(Deserialize, Serialize)]
 struct AppendBudget {
+    #[serde(default)]
+    boot: Option<String>,
     records_left: usize,
     bytes_left: u64,
     next_sequence: u64,
@@ -467,8 +576,10 @@ struct AppendBudget {
 }
 
 impl AppendBudget {
-    fn permits(&self, now: u64, bytes: u64, limits: Limits) -> bool {
-        self.records_left > 0
+    fn permits(&self, now: u64, bytes: u64, limits: Limits, boot: Option<&str>) -> bool {
+        boot.is_some()
+            && self.boot.as_deref() == boot
+            && self.records_left > 0
             && self.records_left <= limits.count
             && bytes <= self.bytes_left
             && self.bytes_left <= limits.bytes
@@ -503,10 +614,26 @@ impl Record {
         })
     }
 
-    fn read_event(&self, dir: &LockedDir) -> io::Result<TraceEvent> {
-        Ok(serde_json::from_slice(
-            &dir.read(&self.event(), MAX_EVENT_BYTES)?,
-        )?)
+    fn read_event(&self, dir: &LockedDir) -> io::Result<Option<TraceEvent>> {
+        let event = match dir.read(&self.event(), MAX_EVENT_BYTES) {
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) =>
+            {
+                None
+            }
+            Err(err) => return Err(err),
+        };
+        if event.is_none() {
+            dir.remove(&self.event())?;
+            dir.remove(&self.prompt())?;
+            dir.directory.sync_all()?;
+            let _ = update_losses(&dir.directory, 1, 0);
+        }
+        Ok(event)
     }
 
     fn event(&self) -> String {
@@ -524,10 +651,18 @@ impl Record {
 fn filter_prompt(prompt: &str) -> String {
     let mut text = String::with_capacity(prompt.len());
     let mut key_block = false;
+    let mut block_indent = None;
     for line in prompt.split_inclusive('\n') {
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        if let Some(parent_indent) = block_indent {
+            if line.trim().is_empty() || indent > parent_indent {
+                continue;
+            }
+            block_indent = None;
+        }
         let lower = line.to_ascii_lowercase();
-        let key_start = lower.contains("-----begin ") && lower.contains("private key-----");
-        let key_end = lower.contains("-----end ") && lower.contains("private key-----");
+        let key_start = lower.contains("-----begin ") && lower.contains("private key");
+        let key_end = lower.contains("-----end ") && lower.contains("private key");
         if key_start {
             key_block = true;
             text.push_str("[REDACTED]");
@@ -542,6 +677,14 @@ fn filter_prompt(prompt: &str) -> String {
             continue;
         }
 
+        // YAML block scalars put the value on subsequent indented lines.
+        if let Some((label, value)) = lower.trim_start().split_once(':')
+            && credential_label(label.trim_matches([' ', '\t', '\'', '"']))
+            && matches!(value.trim().chars().next(), Some('|' | '>') | None)
+        {
+            block_indent = Some(indent);
+        }
+
         let credential = lower.match_indices([':', '=']).any(|(index, _)| {
             let label = lower[..index]
                 .trim_end_matches([' ', '\t', '"', '\''])
@@ -550,43 +693,31 @@ fn filter_prompt(prompt: &str) -> String {
                 })
                 .next()
                 .unwrap_or_default();
-            matches!(
-                label,
-                "authorization"
-                    | "proxy-authorization"
-                    | "password"
-                    | "passwd"
-                    | "secret"
-                    | "client_secret"
-                    | "client-secret"
-                    | "lease_token"
-                    | "lease-token"
-                    | "access_token"
-                    | "access-token"
-                    | "refresh_token"
-                    | "refresh-token"
-                    | "api_key"
-                    | "api-key"
-                    | "private_key"
-                    | "private-key"
-                    | "signing_key"
-                    | "signing-key"
-                    | "secret_provider_output"
-                    | "secret-provider-output"
-            ) || label.ends_with("_token")
-                || label.ends_with("_secret")
-                || label.ends_with("_password")
+            credential_label(label)
         }) || lower.contains("bearer ")
-            || lower
-                .split(|character: char| !character.is_ascii_alphanumeric())
-                .any(|token| token.starts_with("nsec1") && token.len() >= 50)
+            || lower.split_whitespace().any(|word| {
+                matches!(
+                    word.trim_matches(['"', '\'', '[', ']', ',', '(', ')']),
+                    "--password"
+                        | "--passwd"
+                        | "--token"
+                        | "--secret"
+                        | "--api-key"
+                        | "--lease-token"
+                )
+            })
+            || lower.match_indices("://").any(|(index, _)| {
+                let authority = lower[index + 3..]
+                    .split(['/', '?', '#', ' ', '\t', '\n'])
+                    .next()
+                    .unwrap_or_default();
+                authority.contains('@')
+            })
             || line
                 .split(|character: char| {
                     !character.is_ascii_alphanumeric() && !matches!(character, '.' | '-' | '_')
                 })
-                .any(|token| {
-                    token.starts_with("eyJ") && token.len() >= 40 && token.matches('.').count() == 2
-                });
+                .any(credential_token);
         if credential {
             text.push_str("[REDACTED]");
             if line.ends_with('\n') {
@@ -599,6 +730,59 @@ fn filter_prompt(prompt: &str) -> String {
     text
 }
 
+fn credential_label(label: &str) -> bool {
+    matches!(
+        label,
+        "authorization"
+            | "proxy-authorization"
+            | "password"
+            | "passwd"
+            | "secret"
+            | "token"
+            | "apikey"
+            | "cookie"
+            | "set-cookie"
+            | "secret_provider_output"
+            | "secret-provider-output"
+    ) || [
+        "_token",
+        "-token",
+        "_secret",
+        "-secret",
+        "_password",
+        "-password",
+        "_key",
+        "-key",
+    ]
+    .iter()
+    .any(|suffix| label.ends_with(suffix))
+}
+
+fn credential_token(token: &str) -> bool {
+    let length = token.len();
+    (length >= 50 && token.starts_with("nsec1"))
+        || (length >= 40 && token.starts_with("eyJ") && token.matches('.').count() == 2)
+        || (length >= 24
+            && [
+                "ghp_",
+                "gho_",
+                "ghu_",
+                "ghs_",
+                "ghr_",
+                "github_pat_",
+                "sk-",
+                "xoxb-",
+                "xoxp-",
+            ]
+            .iter()
+            .any(|prefix| token.starts_with(prefix)))
+        || (length == 20
+            && (token.starts_with("AKIA") || token.starts_with("ASIA"))
+            && token
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()))
+}
+
 fn state_home() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -609,6 +793,38 @@ fn state_home() -> Option<PathBuf> {
                 .filter(|path| path.is_absolute())
                 .map(|path| path.join(".local/state"))
         })
+}
+
+fn boot_session() -> Option<&'static str> {
+    static BOOT: OnceLock<Option<String>> = OnceLock::new();
+    BOOT.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        #[cfg(target_os = "macos")]
+        let id = {
+            let mut buffer = [0_u8; 64];
+            let mut length = buffer.len();
+            // SAFETY: sysctlbyname writes no more than length bytes to buffer.
+            syscall(unsafe {
+                libc::sysctlbyname(
+                    c"kern.bootsessionuuid".as_ptr(),
+                    buffer.as_mut_ptr().cast(),
+                    &mut length,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            })
+            .ok()?;
+            CStr::from_bytes_until_nul(buffer.get(..length)?)
+                .ok()?
+                .to_str()
+                .ok()?
+                .to_owned()
+        };
+        let id = id.trim();
+        (!id.is_empty()).then(|| hex::encode(Sha256::digest(id)))
+    })
+    .as_deref()
 }
 
 fn now_ms() -> io::Result<u64> {
@@ -640,49 +856,14 @@ struct LockedDir {
 
 impl LockedDir {
     fn open(path: &Path, create: bool) -> io::Result<Self> {
-        let mut directory = File::open("/")?;
-        let mut components = path.components();
-        if components.next() != Some(Component::RootDir) {
-            return Err(io::Error::other("trace state path must be absolute"));
-        }
-        let count = components.clone().count();
-        for (index, component) in components.enumerate() {
-            let Component::Normal(name) = component else {
-                return Err(io::Error::other("invalid trace state path"));
-            };
-            check_outside_git(&directory)?;
-            directory = open_directory(&directory, name, create)?;
-            if index + 3 >= count {
-                let mask = if index + 3 == count { 0o022 } else { 0o077 };
-                let metadata = directory.metadata()?;
-                if metadata.uid() != effective_uid() || metadata.mode() & mask != 0 {
-                    return Err(io::Error::other("trace directory permissions are unsafe"));
-                }
-            }
-        }
-
+        let directory = open_trace_directory(path, create)?;
         let lock = open_relative(
             &directory,
             c".lock",
             libc::O_RDWR | libc::O_CREAT | libc::O_NONBLOCK,
         )?;
         validate_file(&lock.metadata()?)?;
-        let start = Instant::now();
-        loop {
-            match lock.try_lock() {
-                Ok(()) => break,
-                Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => {
-                    thread::sleep(Duration::from_millis(1));
-                }
-                Err(TryLockError::WouldBlock) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "trace collector is busy",
-                    ));
-                }
-                Err(TryLockError::Error(err)) => return Err(err),
-            }
-        }
+        lock_file(&lock, LOCK_WAIT)?;
         Ok(Self {
             directory,
             _lock: lock,
@@ -695,17 +876,23 @@ impl LockedDir {
         let metadata = file.metadata()?;
         validate_file(&metadata)?;
         if metadata.len() > limit {
-            return Err(io::Error::other("trace file exceeds storage limit"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "trace file exceeds storage limit",
+            ));
         }
         let mut bytes = Vec::new();
         file.take(limit + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {
-            return Err(io::Error::other("trace file exceeds storage limit"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "trace file exceeds storage limit",
+            ));
         }
         Ok(bytes)
     }
 
-    fn publish(&self, staged: &str, target: &str, bytes: &[u8]) -> io::Result<()> {
+    fn publish(&self, staged: &str, target: &str, bytes: &[u8], durable: bool) -> io::Result<()> {
         self.remove(staged)?;
         let staged_name = entry_name(staged)?;
         let target_name = entry_name(target)?;
@@ -716,6 +903,9 @@ impl LockedDir {
         )?;
         let fd = self.directory.as_raw_fd();
         file.write_all(bytes)?;
+        if durable {
+            file.sync_all()?;
+        }
         // Rename under the lock so no reader observes partial writes.
         // SAFETY: both names and the directory descriptor remain valid.
         syscall(unsafe { libc::renameat(fd, staged_name.as_ptr(), fd, target_name.as_ptr()) })
@@ -761,6 +951,87 @@ impl LockedDir {
             }
         }
     }
+}
+
+fn open_trace_directory(path: &Path, create: bool) -> io::Result<File> {
+    let mut directory = File::open("/")?;
+    let mut components = path.components();
+    if components.next() != Some(Component::RootDir) {
+        return Err(io::Error::other("trace state path must be absolute"));
+    }
+    let count = components.clone().count();
+    for (index, component) in components.enumerate() {
+        let Component::Normal(name) = component else {
+            return Err(io::Error::other("invalid trace state path"));
+        };
+        check_outside_git(&directory)?;
+        directory = open_directory(&directory, name, create)?;
+        if index + 3 >= count {
+            let mask = if index + 3 == count { 0o022 } else { 0o077 };
+            let metadata = directory.metadata()?;
+            if metadata.uid() != effective_uid() || metadata.mode() & mask != 0 {
+                return Err(io::Error::other("trace directory permissions are unsafe"));
+            }
+        }
+    }
+
+    Ok(directory)
+}
+
+fn lock_file(file: &File, wait: Duration) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) if start.elapsed() < wait => {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "trace collector is busy",
+                ));
+            }
+            Err(TryLockError::Error(err)) => return Err(err),
+        }
+    }
+}
+
+fn loss_file(directory: &File, create: bool) -> io::Result<File> {
+    let flags = libc::O_RDWR | libc::O_NONBLOCK | if create { libc::O_CREAT } else { 0 };
+    let file = open_relative(directory, LOSS_FILE, flags)?;
+    validate_file(&file.metadata()?)?;
+    lock_file(&file, Duration::from_millis(20))?;
+    Ok(file)
+}
+
+fn loss_counts(file: &File) -> io::Result<(u64, u64)> {
+    let mut counts = [0; 16];
+    match file.read_exact_at(&mut counts, 0) {
+        Ok(()) => Ok((
+            u64::from_le_bytes(counts[..8].try_into().expect("fixed counter width")),
+            u64::from_le_bytes(counts[8..].try_into().expect("fixed counter width")),
+        )),
+        Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Ok((0, 0)),
+        Err(err) => Err(err),
+    }
+}
+
+fn read_losses(directory: &File) -> io::Result<(u64, u64)> {
+    match loss_file(directory, false) {
+        Ok(file) => loss_counts(&file),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok((0, 0)),
+        Err(err) => Err(err),
+    }
+}
+
+fn update_losses(directory: &File, dropped: u64, evicted: u64) -> io::Result<()> {
+    let file = loss_file(directory, true)?;
+    let (existing_dropped, existing_evicted) = loss_counts(&file)?;
+    let mut counts = [0; 16];
+    counts[..8].copy_from_slice(&existing_dropped.saturating_add(dropped).to_le_bytes());
+    counts[8..].copy_from_slice(&existing_evicted.saturating_add(evicted).to_le_bytes());
+    file.write_all_at(&counts, 0)
 }
 
 struct DirectoryStream(*mut libc::DIR);
@@ -833,9 +1104,11 @@ fn open_directory(parent: &File, name: &OsStr, create: bool) -> io::Result<File>
             let result =
                 syscall(unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) });
             match result {
-                Err(err) if err.kind() != io::ErrorKind::AlreadyExists => Err(err),
-                _ => open_relative(parent, &name, flags),
+                Ok(()) => parent.sync_all()?,
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err),
             }
+            open_relative(parent, &name, flags)
         }
         result => result,
     }
@@ -871,7 +1144,12 @@ fn syscall(result: libc::c_int) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::symlink, sync::Arc, thread};
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+        sync::Arc,
+        thread,
+    };
 
     struct Fixture(PathBuf);
 
@@ -996,7 +1274,8 @@ mod tests {
         );
         assert_eq!(store.snapshot_at(true, 900).unwrap()["records"], 1);
         assert_eq!(store.snapshot_at(true, 1901).unwrap()["records"], 0);
-        assert_eq!(fs::read_dir(&store.directory).unwrap().count(), 2);
+        assert_eq!(store.snapshot_at(true, 1901).unwrap()["evicted"], 5);
+        assert_eq!(fs::read_dir(&store.directory).unwrap().count(), 3);
     }
 
     #[test]
@@ -1017,6 +1296,126 @@ mod tests {
         assert!(exported.contains("[REDACTED]"));
         assert!(exported.contains("read the ticket"));
         assert!(exported.contains("keep this line"));
+    }
+
+    #[test]
+    fn redacts_provider_tokens_urls_headers_and_flag_values() {
+        let prompt = concat!(
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----\npgp-sentinel\n-----END PGP PRIVATE KEY BLOCK-----\n",
+            "AWS_SECRET_ACCESS_KEY=aws-sentinel\nOPENAI_KEY=openai-sentinel\n",
+            "X-Api-Key: header-sentinel\nx-auth-token: header2-sentinel\n",
+            "token: token-sentinel\napikey=api-sentinel\nCookie: session=cookie-sentinel\n",
+            "https://user:password-sentinel@host.example\n--password cli-sentinel\n",
+            "ghp_githubsentinel0123456789abcdef0123456789\n",
+            "sk-ant-anthropicsentinel0123456789abcdef\nAKIA0123456789ABCDEF\n",
+            "secret_provider_output: |\n  provider-block-sentinel\n  second-line-sentinel\n",
+            "[\"--password\", \"literal-flag-sentinel\"]\n",
+            "keep ordinary context\n",
+        );
+        assert_eq!(filter_prompt(prompt).matches("[REDACTED]").count(), 15);
+        assert!(!filter_prompt(prompt).contains("sentinel"));
+        assert!(filter_prompt(prompt).ends_with("keep ordinary context\n"));
+    }
+
+    #[test]
+    fn recovers_corrupt_events_budgets_and_enrollment() {
+        let fixture = Fixture::new();
+        let store = fixture.store("project");
+        store.enable().unwrap();
+        assert!(store.append(TraceEvent::default(), None).unwrap());
+        let stem = format!(
+            "{:020}-{:020}-000010-{}",
+            99,
+            now_ms().unwrap(),
+            random_id().unwrap()
+        );
+        let bad = store.directory.join(format!("{stem}.json"));
+        let text = store.directory.join(format!("{stem}.prompt"));
+        for path in [&bad, &text] {
+            fs::write(path, "").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(store.inspect().unwrap()["records"], 1);
+        assert!(!bad.exists());
+        assert!(!text.exists());
+
+        fs::write(store.directory.join(BUDGET), "x".repeat(1024)).unwrap();
+        assert!(store.append(TraceEvent::default(), None).unwrap());
+        fs::write(store.directory.join(ENABLED), "").unwrap();
+        assert!(!store.enabled().unwrap_or(false));
+        store.enable().unwrap();
+        let fresh = fixture.store("project");
+        assert!(fresh.enabled().unwrap());
+        assert_eq!(fresh.events().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn rebuilds_budget_from_older_boot_before_using_capacity() {
+        let fixture = Fixture::new();
+        let mut store = fixture.store("project");
+        store.limits.count = 8;
+        store.enable().unwrap();
+        let event = TraceEvent::default();
+        for _ in 0..8 {
+            assert!(store.append(event.clone(), None).unwrap());
+        }
+        let now = now_ms().unwrap();
+        let older = AppendBudget {
+            boot: Some("previous boot".to_owned()),
+            records_left: 7,
+            bytes_left: store.limits.bytes,
+            next_sequence: 1,
+            oldest_ms: now,
+            expires_ms: now + store.limits.age_ms,
+        };
+        fs::write(
+            store.directory.join(BUDGET),
+            serde_json::to_vec(&older).unwrap(),
+        )
+        .unwrap();
+        for _ in 0..7 {
+            assert!(store.append(event.clone(), None).unwrap());
+        }
+        let files = fs::read_dir(&store.directory)
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".json")
+            })
+            .count();
+        assert_eq!(files, 8);
+        assert_eq!(store.inspect().unwrap()["evicted"], 7);
+    }
+
+    #[test]
+    fn disabled_activity_expires_private_text() {
+        let fixture = Fixture::new();
+        let mut store = fixture.store("project");
+        store.limits.age_ms = 1000;
+        let now = now_ms().unwrap();
+        store.enable().unwrap();
+        assert!(
+            store
+                .append_at(TraceEvent::default(), Some("retained"), now)
+                .unwrap()
+        );
+        store.disable().unwrap();
+        assert!(
+            !store
+                .append_at(TraceEvent::default(), None, now + 1001)
+                .unwrap()
+        );
+        assert!(!fs::read_dir(&store.directory).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".prompt")
+        }));
     }
 
     #[test]
@@ -1065,6 +1464,13 @@ mod tests {
         drop(_lock);
         contender.join().unwrap();
         assert_eq!(result.unwrap().unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let oversized = "x".repeat(MAX_PROMPT_BYTES as usize + 1);
+        assert!(
+            store
+                .append(TraceEvent::default(), Some(&oversized))
+                .is_err()
+        );
+        assert_eq!(store.inspect().unwrap()["dropped"], 2);
     }
 
     #[test]
@@ -1111,6 +1517,7 @@ mod tests {
         assert!(store.export(true).is_err());
         fs::remove_file(&store.directory).unwrap();
         fs::create_dir(&store.directory).unwrap();
+        fs::set_permissions(&store.directory, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(store.enable().is_err());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     }
