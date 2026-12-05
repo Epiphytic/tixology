@@ -22,7 +22,7 @@
 
 :specification a :Specification ;
   r:label "Tixology as-built specification" ;
-  r:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tasks. Deployment authority governs work across project boundaries through working epochs and scoped grants. Ticket revisions pin claim inputs and scoped secret checkouts supply recipient-encrypted credentials. The agent CLI has a verified binary installer and a local initializer. Agent workflows combine claim recovery, scoped subagents, reviewed suggestions and signed host turn updates." ;
+  r:comment "Tixology stores task, specification and history graphs for agents. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the task. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tasks. Deployment authority governs work across project boundaries through working epochs and scoped grants. Ticket revisions pin claim inputs and scoped secret checkouts supply recipient-encrypted credentials. The agent CLI has a verified binary installer and a local initializer. Agent workflows combine claim recovery, scoped subagents, reviewed suggestions and signed host turn updates. Repository work uses the live dev project." ;
   r:seeAlso <../7c29943939bcaf612c68fdb2f06a14cdf74e9522/docs/superpowers/specs/2026-12-03-scoped-imports-design.md>,
     <../3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md>,
     <../e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md> .
@@ -378,15 +378,15 @@
 :repositoryOntologies a :Capability ;
   :partOf :specification ;
   r:label "Repository specification and history ontologies" ;
-  r:comment "The checked-in Turtle specification documents delivered capabilities and links them to supporting sources and tests. The repository history records pull requests and decisions, tracing them to capabilities through stable IRIs. AGENTS.md assigns a subagent to reconcile both graphs on every repository update and requires linked evidence validation. After successful verification, push the feature branch and open a pull request for review unless the user requests a different outcome. The graphs are maintained with the repository independently of the project-context API." ;
+  r:comment "The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tasks and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. Compare exported and checked-in graphs." ;
   :implementedBy <AGENTS.md>, doc:ontology\/vocabulary.ttl ;
-  :verifiedBy q:repository_ontology.rs .
+  :verifiedBy q:repository_ontology.rs, q:imports.rs .
 
 :agentWorkflows a :Capability ;
   :partOf :tasks ;
   r:label "Predetermined assignments and dynamic worker pools" ;
-  r:comment "A lead can create ticket dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both workflows use the same signer-scoped claims and dependency readiness. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker." ;
-  :implementedBy doc:task-loop.md, d:tasks.rs, d:provision.rs,
+  r:comment "A lead can create ticket dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both use signer-scoped claims and dependency readiness. Repository agents track new work on dev, resume active claims and use a bound session for turn updates. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker." ;
+  :implementedBy <AGENTS.md>, doc:task-loop.md, d:tasks.rs, d:provision.rs,
     cli:agent.rs ;
   :verifiedBy qa:live_agent_workflow.py, q:agent_context.rs, q:proposals.rs,
     q:worker_pool.rs .
