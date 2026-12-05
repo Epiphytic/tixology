@@ -31,7 +31,8 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
         [executable, "--port", "0", "--db-dir", state],
         stdout=subprocess.PIPE, text=True,
         env={
-            **os.environ,
+            # Port zero selects a new origin. An enclosing fixture may export its own.
+            **{name: value for name, value in os.environ.items() if name != "TIXOLOGY_ORIGIN"},
             **({"TIXOLOGY_COLD_ROOT": cold_root} if cold_root else {}),
             "TIXOLOGY_JWT_CONFIG": JWT_CONFIG,
             "TIXOLOGY_FEDERATED_AUTH_CONFIG": federated_config,
