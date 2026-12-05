@@ -631,7 +631,7 @@ impl Tasks {
 /// completion. A replay retains the first observed confirmation for its claim.
 #[derive(Default)]
 struct TicketLifecycle {
-    has_claim: bool,
+    has_missing_claim: bool,
     has_completion: bool,
     has_untimed_event: bool,
     first_claim_ms: Option<u64>,
@@ -640,8 +640,8 @@ struct TicketLifecycle {
 
 impl TicketLifecycle {
     fn record(&mut self, attempt: &Attempt<'_>) {
+        self.has_missing_claim |= attempt.claim.is_none();
         if let Some(claim) = attempt.claim {
-            self.has_claim = true;
             self.has_untimed_event |= timestamp(claim).is_none();
             if let Some(time) = timestamp(claim) {
                 self.first_claim_ms =
@@ -669,10 +669,10 @@ fn summarize_tickets(tickets: impl Iterator<Item = TicketLifecycle>) -> Value {
 
     for ticket in tickets {
         observed += 1;
-        missing_claim += usize::from(!ticket.has_claim);
+        missing_claim += usize::from(ticket.has_missing_claim);
         if ticket.has_completion {
             confirmed += 1;
-            if ticket.has_claim {
+            if !ticket.has_missing_claim {
                 if ticket.has_untimed_event {
                     missing_timestamp += 1;
                     continue;
@@ -1079,6 +1079,37 @@ mod tests {
             tickets["first_claim_to_last_completion_ms"],
             json!({"samples":1,"p50":300,"p95":300})
         );
+    }
+
+    #[test]
+    fn ticket_timing_counts_missing_claims_missing_times_and_invalid_clocks() {
+        use TraceKind::*;
+        let mut missing_time = task(Claim, 0, "a", "accepted");
+        missing_time.started_ms = None;
+        missing_time.finished_ms = None;
+        missing_time.ticket_id = Some("missing time".into());
+        let mut missing_time_completion = task(Completion, 21, "a", "acknowledged");
+        missing_time_completion.ticket_id = missing_time.ticket_id.clone();
+
+        let mut invalid_claim = task(Claim, 45, "a", "accepted");
+        invalid_claim.ticket_id = Some("invalid clock".into());
+        let mut invalid_completion = task(Completion, 40, "a", "acknowledged");
+        invalid_completion.ticket_id = invalid_claim.ticket_id.clone();
+
+        let report = summarize(&[
+            task(Resume, 1, "unobserved first", "accepted"),
+            task(Claim, 15, "later", "accepted"),
+            task(Completion, 20, "later", "acknowledged"),
+            missing_time,
+            missing_time_completion,
+            invalid_claim,
+            invalid_completion,
+        ]);
+        let tickets = &report["tasks"]["ticket_lifecycle"];
+        assert_eq!(tickets["missing_first_claim"], 1);
+        assert_eq!(tickets["missing_timestamp"], 1);
+        assert_eq!(tickets["invalid_clock"], 1);
+        assert_eq!(tickets["first_claim_to_last_completion_ms"]["samples"], 0);
     }
 
     #[test]
