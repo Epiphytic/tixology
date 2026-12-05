@@ -1,4 +1,5 @@
 import hashlib
+import subprocess
 import pathlib
 import sys
 import tempfile
@@ -17,7 +18,7 @@ class CredentialTests(unittest.TestCase):
         self.assertIsNotNone(c, 'onboarding CLI required')
         self.account = 'a' * 32
         self.zone = 'b' * 32
-        self.groups = {'Workers Admin': '1' * 32, 'Workers Routes Write': '2' * 32,
+        self.groups = {'Workers Scripts Write': '1' * 32, 'Workers Routes Write': '2' * 32,
                        'Workers R2 Storage Bucket Item Write': '3' * 32}
 
     def test_terraform_limited_to_account_and_configured_zones(self):
@@ -47,8 +48,8 @@ class CredentialTests(unittest.TestCase):
         def fail(_):
             raise RuntimeError('delivery failed')
         with self.assertRaisesRegex(RuntimeError, 'delivery failed'):
-            c.issue(api, '/tokens', 'name', [], fail)
-        self.assertEqual(api.call_args.args, ('DELETE', '/tokens/' + self.zone))
+            c.issue(api, self.account, 'name', [], fail)
+        self.assertEqual(api.call_args.args, ('accounts', 'tokens', 'delete', self.zone, '--force'))
 
     def test_refuses_public_bucket(self):
         api = Mock(side_effect=[{'name':'test-state'}, {'enabled': True}])
@@ -68,12 +69,28 @@ class CredentialTests(unittest.TestCase):
         self.assertNotIn('1' * 64, repr(commands))
         self.assertEqual(len({cmd[-1] for cmd in commands}), 1)
 
+    def test_r2_probe_retries_temporary_new_token_authorization(self):
+        values = {}
+        def curl(argv, **kwargs):
+            method = argv[argv.index('--request') + 1]
+            if not values:
+                values['pending'] = True
+                raise subprocess.CalledProcessError(22, argv, output=b'401')
+            if method == 'PUT':
+                values['body'] = pathlib.Path(argv[argv.index('--upload-file')+1]).read_bytes()
+            return Mock(stdout=(values['body'] if method == 'GET' else b'') + b'200')
+        with patch.object(c.subprocess,'run',side_effect=curl) as run, patch('time.sleep'):
+            c.verify_r2(self.account, 'test-state', {'R2_ACCESS_KEY_ID': self.zone,
+                        'R2_SECRET_ACCESS_KEY':'1'*64})
+        self.assertEqual(run.call_count,4)
+
     def test_local_delivery_validates_issuer_response_id_before_persisting(self):
         api = Mock(return_value={'status':'active','id':'c' * 32})
-        with patch.object(c, 'cloudflare', return_value=api):
+        with patch.object(c, 'cf', api):
             with self.assertRaisesRegex(ValueError, 'verification'):
                 c.verify_identity(self.account, {'value':'child', 'id':self.zone})
-        self.assertEqual(api.call_args.args, ('GET', f'/accounts/{self.account}/tokens/verify'))
+        self.assertEqual(api.call_args.args, ('accounts', 'tokens', 'verify'))
+        self.assertEqual(api.call_args.kwargs['token'],'child')
 
 if __name__ == '__main__':
     unittest.main()

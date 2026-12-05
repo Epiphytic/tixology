@@ -3,7 +3,6 @@
 import argparse
 import discovery
 import fcntl
-import getpass
 import hashlib
 import json
 import os
@@ -14,14 +13,11 @@ import secrets
 import subprocess
 import sys
 import tempfile
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import build_opener, HTTPRedirectHandler, Request
+import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SECRET = 'CLOUDFLARE_API_TOKEN'
-ISSUER = 'CLOUDFLARE_TOKEN_ISSUER'
 
 
 def hex_id(value):
@@ -46,7 +42,7 @@ def policies(mode, account, groups, *, zones=(), bucket=''):
     if mode == 'terraform':
         if not zones:
             raise ValueError('Set the deployment zone IDs in .env')
-        return [allow('Workers Admin', {account_key: '*'}),
+        return [allow('Workers Scripts Write', {account_key: '*'}),
                 allow('Workers Routes Write', {'com.cloudflare.api.account.zone.' + hex_id(z): '*'
                                               for z in zones})]
     if mode == 'r2':
@@ -55,29 +51,36 @@ def policies(mode, account, groups, *, zones=(), bucket=''):
     raise ValueError('Unknown credential purpose')
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
+def cf(*command, account=None, token=None, missing_bucket=False):
+    env = scrub_env()
+    credential = token or os.getenv(SECRET)
+    if credential:
+        env[SECRET] = credential
+    if account:
+        env['CLOUDFLARE_ACCOUNT_ID'] = hex_id(account)
+    # Avoid loading deployment secrets or endpoint overrides from project .env.
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            result = subprocess.run(['cf', *command], env=env, cwd=directory, check=True,
+                                    text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        except FileNotFoundError:
+            raise RuntimeError('Install the Cloudflare cf CLI, then run cf auth login') from None
+        except subprocess.CalledProcessError as exc:
+            detail = exc.stderr or ''
+            if missing_bucket and '[10006]' in detail and '404 Not Found' in detail:
+                return None
+            # A token creation response can contain the credential. Never echo raw diagnostics.
+            raise RuntimeError(f'cf {command[0]} request failed. Check cf auth whoami, '
+                               'cf auth scopes, and permissions for the selected account.') from None
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise RuntimeError(f'Expected JSON output from cf {command[0]}') from None
 
 
-def cloudflare(token, *, read_only=False):
-    opener = build_opener(NoRedirect)
-    def call(method, path, payload=None, *, with_page=False):
-        if read_only and (method != 'GET' or payload is not None):
-            raise ValueError('Discovery uses a read-only Cloudflare client')
-        request = Request('https://api.cloudflare.com/client/v4' + path,
-                          method=method, data=json.dumps(payload).encode() if payload else None,
-                          headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
-        with opener.open(request, timeout=30) as response:
-            body = json.load(response)
-        if body.get('success') is not True:
-            raise RuntimeError('Cloudflare rejected ' + method + ' ' + path)
-        return body if with_page else body['result']
-    return call
-
-
-def issue(api, path, name, grants, deliver):
-    result = api('POST', path, {'name': name, 'policies': grants})
+def issue(api, account, name, grants, deliver):
+    result = api('accounts', 'tokens', 'create', '--name', name, '--policies', json.dumps(grants),
+                 account=account)
     token_id = hex_id(result['id'])
     try:
         if not re.fullmatch(r'[a-zA-Z0-9_\-]+', result['value']):
@@ -85,14 +88,16 @@ def issue(api, path, name, grants, deliver):
         deliver(result)
     except BaseException:
         try:
-            api('DELETE', path + '/' + token_id)
+            revoked = api('accounts', 'tokens', 'delete', token_id, '--force', account=account)
+            if revoked.get('id') != token_id:
+                raise RuntimeError('Cloudflare did not confirm revocation')
         except Exception:
             print(f'Could not confirm revocation. Inspect token ID {token_id}.', file=sys.stderr)
         raise
 
 
 def verify_identity(account, token):
-    identity = cloudflare(token['value'])('GET', f'/accounts/{account}/tokens/verify')
+    identity = cf('accounts', 'tokens', 'verify', account=account, token=token['value'])
     if identity.get('status') != 'active' or identity.get('id') != token['id']:
         raise ValueError('Issued token failed identity verification')
 
@@ -103,19 +108,15 @@ def r2_credentials(token):
 
 
 def ensure_private_bucket(api, account, name):
-    buckets = '/accounts/' + hex_id(account) + '/r2/buckets'
-    path = buckets + '/' + bucket_name(name)
-    try:
-        result = api('GET', path)
-    except HTTPError as exc:
-        if exc.code != 404:
-            raise
-        result = api('POST', buckets, {'name': name})
+    bucket_name(name)
+    result = api('r2', 'buckets', 'get', name, account=account, missing_bucket=True)
+    if result is None:
+        result = api('r2', 'buckets', 'create', '--name', name, account=account)
     if result['name'] != name or result.get('jurisdiction', 'default') not in ('default', None):
         raise ValueError('Expected the configured default-jurisdiction bucket')
-    if api('GET', path + '/domains/managed')['enabled'] is not False:
+    if api('r2', 'buckets', 'domains', 'managed', 'get', name, account=account)['enabled'] is not False:
         raise ValueError('State bucket is public through r2.dev')
-    if api('GET', path + '/domains/custom')['domains']:
+    if api('r2', 'buckets', 'domains', 'custom', 'list', '--bucket-name', name, account=account)['domains']:
         raise ValueError('State bucket has custom domains')
 
 
@@ -132,8 +133,16 @@ def verify_r2(account, bucket, keys):
     common = ['curl', '--disable', '--silent', '--show-error', '--fail', '--max-time', '30',
               '--aws-sigv4', 'aws:amz:auto:s3', '--config', '-']
     def send(method, *extra):
-        return subprocess.run([*common, '--request', method, *extra, url], input=auth,
-                              env=scrub_env(), check=True, stdout=subprocess.PIPE).stdout
+        for attempt in range(5):
+            try:
+                result = subprocess.run([*common, '--write-out', '%{http_code}', '--request', method,
+                                         *extra, url], input=auth, env=scrub_env(), check=True,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                return result.stdout[:-3]
+            except subprocess.CalledProcessError as exc:
+                if attempt == 4 or exc.returncode != 22 or exc.stdout not in (b'401', b'403'):
+                    raise
+                time.sleep(2)
     expected = secrets.token_bytes(64)
     with tempfile.NamedTemporaryFile() as body:
         body.write(expected)
@@ -186,7 +195,9 @@ def save_env(path, raw, changes):
 
 def scrub_env():
     return {k: v for k, v in os.environ.items()
-            if k not in {ISSUER, SECRET, 'CLOUDFLARE_R2_BOOTSTRAP_TOKEN',
+            if k not in {SECRET, 'CLOUDFLARE_TOKEN_ISSUER', 'CLOUDFLARE_R2_BOOTSTRAP_TOKEN',
+                         'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_BASE_URL', 'WRANGLER_API_BASE_URL',
+                         'DEBUG', 'WRANGLER_LOG', 'WRANGLER_LOG_SANITIZE',
                          'R2_SECRET_ACCESS_KEY', 'AWS_SECRET_ACCESS_KEY'}}
 
 
@@ -198,8 +209,7 @@ def onboard(args):
     raw = path.read_bytes() if path.exists() else (ROOT / '.env.example').read_bytes()
     config = settings(raw)
     if args.command == 'discover':
-        api = cloudflare(discovery.oauth_token(scrub_env()), read_only=True)
-        changes = discovery.discover(args, config, api, hex_id, bucket_name)
+        changes = discovery.discover(args, config, cf, hex_id, bucket_name)
         if changes or not path.exists():
             save_env(path, raw, changes)
         print('Verified the Cloudflare account, dev and prod zones, and local state bucket name.')
@@ -213,16 +223,11 @@ def onboard(args):
             raise ValueError('Incomplete local R2 credentials')
         print('Local R2 credentials are already configured.')
         return
-    issuer = os.getenv(ISSUER)
-    if not issuer and not sys.stdin.isatty():
-        raise ValueError(f'Set {ISSUER} through your secret manager or run interactively')
-    api = cloudflare(issuer or getpass.getpass('Cloudflare token issuer credential: '))
-    tokens = f'/accounts/{account}/tokens'
-    roles = {'terraform': ['Workers Admin', 'Workers Routes Write'],
+    roles = {'terraform': ['Workers Scripts Write', 'Workers Routes Write'],
              'r2': ['Workers R2 Storage Bucket Item Write']}[args.command]
     groups = {}
     for role in roles:
-        available = api('GET', tokens + '/permission_groups?' + urlencode({'name':role}))
+        available = cf('accounts', 'tokens', 'permission-groups', 'list', '--name', role, account=account)
         matches = [g for g in available if g['name'] == role and g.get('is_selectable') is not False]
         if len(matches) != 1:
             raise ValueError('Issuer cannot select the required permission ' + role)
@@ -233,23 +238,22 @@ def onboard(args):
         def deliver_terraform(token):
             verify_identity(account, token)
             save_env(path, raw, {SECRET: token['value']})
-        issue(api, tokens, 'Tixology local Terraform', grants, deliver_terraform)
+        issue(cf, account, 'Tixology local Terraform', grants, deliver_terraform)
     else:
         bucket = bucket_name(config.get('R2_STATE_BUCKET'))
-        bootstrap = os.getenv('CLOUDFLARE_R2_BOOTSTRAP_TOKEN')
-        ensure_private_bucket(cloudflare(bootstrap) if bootstrap else api, account, bucket)
+        ensure_private_bucket(cf, account, bucket)
         grants = policies('r2', account, groups, bucket=bucket)
         def deliver_state(token):
             keys = r2_credentials(token)
             verify_r2(account, bucket, keys)
             save_env(path, raw, keys)
-        issue(api, tokens, 'Tixology state ' + bucket, grants, deliver_state)
+        issue(cf, account, 'Tixology state ' + bucket, grants, deliver_state)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    discover = commands.add_parser('discover', help='discover account and zone IDs using Wrangler OAuth')
+    discover = commands.add_parser('discover', help='discover account and zone IDs using the cf CLI')
     discover.add_argument('--account-id', help='choose an accessible Cloudflare account')
     discover.add_argument('--dev-hostname', help='development DNS hostname')
     discover.add_argument('--prod-hostname', help='production DNS hostname')
@@ -268,5 +272,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, RuntimeError, KeyError, OSError, URLError, subprocess.SubprocessError) as exc:
+    except (ValueError, RuntimeError, KeyError, OSError, subprocess.SubprocessError) as exc:
         sys.exit(f'Credential onboarding failed: {exc}')

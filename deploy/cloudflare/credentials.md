@@ -1,35 +1,40 @@
 # Generate deployment credentials
 
-## Sign in and discover the deployment settings
+## Sign in with the Cloudflare CLI
 
-Install Node.js 22.12 or later with npm. The commands below use `npx` to download the same Wrangler version used in Tixology’s Worker tests. Use a shell with exported Cloudflare API tokens unset. Run the login commands outside the checkout so Wrangler uses your personal session even if the repository already has a Terraform token in its `.env`. Wrangler opens a browser for authorization. Select the account that owns the Worker sites and grant access to read its accounts and zones. Use `whoami` to confirm the expected account is listed. [Install Node.js](https://nodejs.org/en/download) · [Cloudflare’s Wrangler installation guide](https://developers.cloudflare.com/workers/wrangler/install-and-update/) · [Wrangler login and whoami](https://developers.cloudflare.com/workers/wrangler/commands/general/)
+Install Node.js 22.18 or later and Cloudflare’s `cf` CLI. These commands use the version tested with this checkout. Run login and identity checks from outside the checkout so its private `.env` does not select an existing Terraform token.
 
 ```sh
-npx --yes wrangler@4.170.0 --version
-npx --yes wrangler@4.170.0 login
-npx --yes wrangler@4.170.0 whoami
+npm install --global cf@1.0.0-rc.7
+cf auth login
+cf auth whoami
+cf auth scopes --filter account_api_tokens
 ```
 
-From the repository root, run the discovery command. It reads the Wrangler login, offers the accessible accounts when a choice is needed, and asks for any missing site hostnames. For each hostname it looks up the most specific matching active Cloudflare zone in the chosen account. It also offers a default R2 state bucket name on first setup. It records the settings in the private, ignored `.env`; bucket creation happens later in the `r2` step. Discovery can run before you have a token issuer.
+The provisioning identity needs access to the account and zones, permission to create account-owned API tokens and grant the requested Worker, route and R2 permissions, and permission to manage the state bucket. Cloudflare checks both the identity’s account policy and its login scopes. Inspect the current session with `cf auth scopes --all`. If you change the account permissions, sign in again using `cf auth login --force`. [Cloudflare CLI authentication](https://developers.cloudflare.com/cf/get-started/) · [Account-owned tokens](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/)
+
+The script runs `cf` in a temporary directory. It uses the default login, a named profile selected with `CLOUDFLARE_AUTH_PROFILE`, or an operator credential supplied through the standard `CLOUDFLARE_API_TOKEN` environment variable. An exported token takes precedence over profiles. Keep an operator token out of the checkout’s `.env`. The script writes only the narrower credentials it issues.
+
+## Discover the deployment settings
+
+From the repository root, run the discovery command. It offers the accessible accounts and active zones when you need to choose, then resolves each hostname to the most specific matching active zone in the selected account. It also offers a default name for the private R2 state bucket. Discovery writes nonsecret settings to the ignored `.env` and preserves existing values.
 
 ```sh
 python3 deploy/cloudflare/credentials.py discover
 ```
 
-For a noninteractive run, pass missing hostnames as `--dev-hostname` and `--prod-hostname`. Use `--account-id` to select among multiple accessible accounts and `--state-bucket` to choose a bucket name. Existing values are checked before the file is updated.
+For a noninteractive run, pass missing hostnames as `--dev-hostname` and `--prod-hostname`. Use `--account-id` to select among multiple accessible accounts and `--state-bucket` to choose a bucket name.
 
-## Issue the scoped credentials
-
-The one-time issuer is an operator credential with **Account API Tokens Write** on that account, whose principal can select the permission groups described below. If you have API Token Provisioning or Super Administrator access, select the discovered account in the Cloudflare dashboard and open **Manage account → Account API tokens → Create Token**. Otherwise ask your account administrator to supply the issuer through your credential manager. Each command prompts without echo, or reads the issuer from `CLOUDFLARE_TOKEN_ISSUER` set by your credential manager. The issuer stays local to the script. Cloudflare verifies the authority to mint each child. [Cloudflare account API token setup](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/)
+## Issue the scoped credentials and deploy locally
 
 ```sh
 python3 deploy/cloudflare/credentials.py terraform
 python3 deploy/cloudflare/credentials.py r2
-tix init deploy dev
-tix init deploy prod
+env -u CLOUDFLARE_API_TOKEN tix init deploy dev
+env -u CLOUDFLARE_API_TOKEN tix init deploy prod
 ```
 
-- **terraform** creates an account-owned token with Workers Admin on the selected account so Terraform can create Workers, and Workers Routes Write on only the configured zones. It writes the token to the private checkout’s `CLOUDFLARE_API_TOKEN`. All configured sites use it for manual provisioning. [Workers authorization](https://developers.cloudflare.com/workers/authorization/workers/)
-- **r2** needs **Workers R2 Storage Write** to create and inspect the bucket. Give this access to the issuer, or supply a separate `CLOUDFLARE_R2_BOOTSTRAP_TOKEN` for the bucket operations. It checks that r2.dev is disabled and there are no custom domains, then mints an object read/write credential scoped to that single bucket. Using curl with AWS SigV4 support it writes a random probe object, reads and compares its bytes, and deletes it. The script stores the token ID and SHA-256 of the token value as `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the local file. The bucket persists if a later step fails. [Cloudflare R2 credential format](https://developers.cloudflare.com/r2/api/tokens/)
+- **terraform** creates an account-owned token with Workers Scripts Write on the selected account and Workers Routes Write on only the configured zones. The script verifies the child token’s ID and status before saving it to the private checkout’s `CLOUDFLARE_API_TOKEN`. All configured sites use that token for local provisioning. [Workers authorization](https://developers.cloudflare.com/workers/authorization/workers/)
+- **r2** uses the signed-in operator to create or inspect the state bucket. It checks that r2.dev is disabled and there are no custom domains, then creates a token with Workers R2 Storage Bucket Item Write scoped to that bucket. Using curl with AWS SigV4 support, it writes a random probe object, compares its bytes on readback and deletes it. It allows a short interval for newly issued credentials to propagate. The script stores the token ID and SHA-256 of its value as the local `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. The bucket persists if a later step fails. [Cloudflare R2 credentials](https://developers.cloudflare.com/r2/api/tokens/)
 
-For an interrupted onboarding run, rerun the same command. Each command preserves an existing destination credential. If delivery fails, it tries to revoke the newly issued token and reports its ID if revocation fails. If the client lost contact during token creation or exited abruptly, check the account’s API Tokens listing for an unused token named `Tixology local Terraform` or `Tixology state BUCKET` before retrying. To rotate, schedule a deployment pause, revoke the old child in Cloudflare, clear its matching entries in the local `.env`, and rerun the command with the issuer.
+Rerunning the command preserves existing destination credentials. If delivery fails, the script requests revocation and reports the token ID when it cannot confirm revocation. If the process exited abruptly during issuance, check the account’s tokens for an unused `Tixology local Terraform` or `Tixology state BUCKET` before retrying. To rotate, pause deployments, revoke the old token in Cloudflare, clear its matching local `.env` entries, and rerun the corresponding provisioning command.

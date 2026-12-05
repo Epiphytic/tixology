@@ -43,14 +43,14 @@ cargo install worker-build --version 0.9.0 --locked
 cargo install --path crates/cli --locked
 ```
 
-Sign in to Cloudflare with Wrangler, then run discovery from the checkout. It fills the private `.env` with the selected account and site zone IDs. The next two commands provision the credentials for Terraform and its private R2 state bucket. [Install Wrangler, sign in, and issue deployment credentials](../deploy/cloudflare/credentials.md)
+Sign in with the Cloudflare CLI using `cf auth login`, then run discovery from the checkout. It fills the private `.env` with the selected account and site zone IDs. The next two commands provision the credentials for Terraform and its private R2 state bucket. [Install the Cloudflare CLI and issue deployment credentials](../deploy/cloudflare/credentials.md)
 
 ```sh
 python3 deploy/cloudflare/credentials.py discover
 python3 deploy/cloudflare/credentials.py terraform
 python3 deploy/cloudflare/credentials.py r2
-tix init deploy dev
-tix init deploy prod
+env -u CLOUDFLARE_API_TOKEN tix init deploy dev
+env -u CLOUDFLARE_API_TOKEN tix init deploy prod
 ```
 
 Existing installations using a local state file must migrate each site's state before running setup. Terraform stores dev and prod under separate keys in the private R2 bucket. Cloudflare manages DNS and TLS for each Worker's custom domain. [State configuration and migration](../deploy/cloudflare/state.md) · [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
