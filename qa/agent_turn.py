@@ -28,7 +28,7 @@ class AgentTurn(unittest.TestCase):
         binary.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys, time\n"
-            "if sys.argv[1:] == ['pubkey']:\n"
+            "if sys.argv[1:] == ['session', 'check']:\n"
             "    sys.exit(0 if os.environ.get('TEST_SESSION_ACTIVE') == '1' else 1)\n"
             "if sys.argv[1:4] == ['session', 'run', '--']:\n"
             "    if os.environ.get('TEST_SESSION_FAILURE'): sys.exit(42)\n"

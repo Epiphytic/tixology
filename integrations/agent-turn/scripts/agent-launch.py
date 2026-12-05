@@ -92,7 +92,7 @@ def main(arguments):
         if options.loop:
             os.environ.pop("TIXOLOGY_TURN_BINDING", None)
         if socket:
-            subprocess.run([binary, "pubkey"], cwd=workspace_directory(), check=True,
+            subprocess.run([binary, "session", "check"], cwd=workspace_directory(), check=True,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         else:
             os.execv(binary, [binary, "session", "run", "--", sys.executable,
