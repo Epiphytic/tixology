@@ -59,3 +59,12 @@ class ReleaseWorkflows(unittest.TestCase):
             checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
             self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
             self.assertEqual(checkout["with"]["persist-credentials"], "false")
+
+    def test_release_publishes_the_cli_without_a_cloud_deployment(self):
+        release = workflow("release.yml")
+        self.assertEqual(set(release["jobs"]), {"select", "build", "publish"})
+        for file in WORKFLOWS.glob("*.yml"):
+            for name, job in workflow(file.name)["jobs"].items():
+                with self.subTest(workflow=file.name, job=name):
+                    self.assertNotIn(job.get("environment"), ("dev", "prod"))
+                    self.assertNotIn("secrets.CLOUDFLARE", str(job))

@@ -1,6 +1,6 @@
 # Tixology agent turn plugin
 
-The plugin records a ticket comment when Codex, Claude Code, or Google Antigravity finishes a turn. A regular turn leaves the ticket's state unchanged. The hook sends the host turn identifier and a short comment using `tix turn-update --stdin`. Prompts, assistant responses, and transcripts stay with the host. Antigravity reads local transcript metadata to distinguish separate user turns that contain the same prompt text.
+The plugin includes the `agent-turn:worktree-setup` skill for Codex and Claude Code. It also records a ticket comment when Codex, Claude Code, or Google Antigravity finishes a turn. A regular turn leaves the ticket's state unchanged. The hook sends the host turn identifier and a short comment using `tix turn-update --stdin`. Prompts, assistant responses, and transcripts stay with the host. Antigravity reads local transcript metadata to distinguish separate user turns that contain the same prompt text.
 
 The hook needs a recent Tixology CLI with `claim-next --turn-binding`, `turn-update`, and `credentials`, plus Python 3 on a POSIX host. Use an authenticated Tixology keychain profile and a signed-in agent host. Keep the plugin checkout and launch settings under your control.
 
@@ -26,15 +26,20 @@ In Codex, use `/hooks` to review and trust the installed Stop command. Review ch
 
 The host mechanisms are documented by [OpenAI](https://developers.openai.com/docs/hooks), [Anthropic](https://code.claude.com/docs/en/hooks), and [Google](https://antigravity.google/docs/hooks).
 
+## Configure a worktree
+
+In Codex, select `agent-turn:worktree-setup` from the installed plugin's skills. In Claude Code, use `/agent-turn:worktree-setup`. The skill guides the same CLI workflow described in the [CLI reference](../../crates/cli/README.md#git-worktrees). For an existing Codex installation from a local marketplace, update the trusted checkout, then refresh the installed copy with `codex plugin remove agent-turn@tixology` and `codex plugin add agent-turn@tixology`. Start a new session to load the updated plugin.
+
+Plugin installation never enrolls a worktree. An operator can bind a worktree with `tix init --worktree --task TICKET_ID` before launching the agent. Use `--phase PHASE_ID` for a phase and reserve `--full` for an explicit full-access choice.
+
 ## Claim and launch
 
-From a trusted shell outside the agent workspace, select the Tixology profile and a fresh filename in a private persistent directory for the claim binding. The claim binds the hook to one project, ticket, and lease incarnation. The file holds a non-secret claim reference. Keep it with its outbox until all updates have been delivered or inspected. Use a new binding filename for a new lease incarnation.
+Choose a fresh filename in a private persistent directory outside the checkout for the claim binding. From an enrolled checkout, use its bound identity with both `TIXOLOGY_PROFILE` and `TIXOLOGY_IDENTITY_FILE` unset. The launcher pins the enrolled workspace for the session, and hooks use `tix credentials workspace` to check its identity. A standalone worker profile can be used outside an enrolled repository. Inside an enrolled repository, a worker profile inherited from the environment must match the binding or be a managed identity for the same target. The claim binds the hook to one project, ticket, and lease incarnation. The file holds a non-secret claim reference. Keep it with its outbox until all updates have been delivered or inspected. Use a new binding filename for a new lease incarnation.
 
 ```sh
 umask 077
 mkdir -p "$HOME/.local/state/tixology/agent-turns"
 turn_dir=$(mktemp -d "$HOME/.local/state/tixology/agent-turns/claim.XXXXXXXX")
-export TIXOLOGY_PROFILE=my-agent
 export TIXOLOGY_TURN_BINDING="$turn_dir/binding.json"
 tix claim-next --lease-seconds 900 --turn-binding "$TIXOLOGY_TURN_BINDING"
 ```
@@ -49,7 +54,7 @@ python3 "$plugin/scripts/agent-launch.py" -- claude --plugin-dir "$plugin"
 python3 "$plugin/scripts/agent-launch.py" -- agy
 ```
 
-For a provisioned identity pointer, unset `TIXOLOGY_PROFILE` and explicitly export
+For an explicitly selected standalone profile, set `TIXOLOGY_PROFILE=my-agent` before claiming and launching. For a provisioned identity pointer, unset `TIXOLOGY_PROFILE` and explicitly export
 `TIXOLOGY_IDENTITY_FILE=/absolute/private/worker-identity.json` before claiming and launching. The CLI verifies the pointer's pinned public key.
 
 The launcher registers the host PID before the host runs and invokes `tix credentials gc` after it exits. A delivered completion also triggers credential collection. Later runs can collect credentials left after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher uses `tix` from its trusted `PATH`. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
@@ -108,13 +113,13 @@ python3 "$plugin/scripts/turn-update.py" status
 python3 "$plugin/scripts/turn-update.py" retry
 ```
 
-Use the same profile and binding as the failed run. The outbox keeps the original comment and state for retries. Later Stop hooks also attempt pending updates. The service deduplicates repeated delivery. A transport failure, rate limit, or unavailable service leaves an update pending. Invalid input or an application rejection stays visible as `rejected` in `status`. A stale or reassigned lease will reject a new update even if the same ticket is claimed again later.
+Use the original worktree or explicit identity and the same claim binding as the failed run. The outbox keeps the original comment and state for retries. Later Stop hooks also attempt pending updates. The service deduplicates repeated delivery. A transport failure, rate limit, or unavailable service leaves an update pending. Invalid input or an application rejection stays visible as `rejected` in `status`. A stale or reassigned lease will reject a new update even if the same ticket is claimed again later.
 
 The `tix turn-update --stdin` exit status is 0 for acknowledgement, 1 for an application error, 2 for invalid input, and 3 for a retryable failure. The hook records acknowledged updates as `accepted`. Check `status` when the host reports a hook error.
 
 ## Verification
 
-Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. The live test uses the installed host binaries and disposable native service and keystore.
+Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. The live test uses the installed host binaries and disposable native service and keystore.
 
 ```sh
 python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native

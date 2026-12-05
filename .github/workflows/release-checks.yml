@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/scripts/**'
       - '.github/workflows/release*.yml'
+      - 'deploy/cloudflare/**'
       - 'crates/cli/**'
       - 'setup.sh'
       - 'qa/installer.sh'
@@ -36,6 +37,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/cloudflare/tests
       - run: bash qa/installer.sh
       - name: Check both installed command names outside the checkout
         env:

@@ -1,5 +1,5 @@
 {
   "name": "agent-turn",
-  "version": "0.1.0",
-  "description": "Record a Tixology ticket update when the agent finishes a turn."
+  "version": "0.2.0",
+  "description": "Configure Tixology worktrees and record ticket updates when agents finish turns."
 }

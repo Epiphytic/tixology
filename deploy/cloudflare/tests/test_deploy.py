@@ -28,6 +28,7 @@ class DeployTests(unittest.TestCase):
         self.env_file = self.root / ".env"
         self.env_file.write_text(
             "CLOUDFLARE_API_TOKEN=fake-token\n"
+            "R2_STATE_BUCKET=state-bucket\nR2_ACCESS_KEY_ID=r2-id\nR2_SECRET_ACCESS_KEY=r2-secret\n"
             f"STATE_DIR='{self.state}'\n"
             f"CLOUDFLARE_ACCOUNT_ID={'a' * 32}\n"
             f"DEV_ZONE_ID={'b' * 32}\n"
@@ -42,14 +43,23 @@ class DeployTests(unittest.TestCase):
         recorder = """#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
-if Path(sys.argv[0]).name == "terraform" and sys.argv[2:3] == ["output"]:
-    if terraform := os.environ.get("REAL_TERRAFORM_STATE_READER"):
-        os.execv(terraform, [terraform, *sys.argv[1:]])
-    state = next(arg.removeprefix("-state=") for arg in sys.argv if arg.startswith("-state="))
-    try:
-        print(json.loads(Path(state).read_text())["outputs"]["cold_root"]["value"])
-    except KeyError:
+if Path(sys.argv[0]).name == "aws":
+    remote = Path(os.environ["MOCK_STATE"])
+    if "put-object" in sys.argv:
+        assert sys.argv[sys.argv.index("--if-none-match") + 1] == "*"
+        if remote.exists():
+            print("PreconditionFailed", file=sys.stderr)
+            sys.exit(1)
+        remote.write_bytes(Path(sys.argv[sys.argv.index("--body") + 1]).read_bytes())
+    elif "get-object" in sys.argv:
+        Path(sys.argv[-1]).write_bytes(remote.read_bytes())
+    else:
         sys.exit(1)
+    sys.exit(0)
+if sys.argv[1:3] == ["state", "pull"]:
+    remote = Path(os.environ["MOCK_STATE"])
+    if remote.exists():
+        print(remote.read_text())
     sys.exit(0)
 with open(os.environ["CALL_LOG"], "a") as log:
     json.dump({
@@ -58,23 +68,23 @@ with open(os.environ["CALL_LOG"], "a") as log:
         "cwd": os.getcwd(),
         "site": {k: v for k, v in os.environ.items() if k.startswith("TF_VAR_")},
         "data_dir": os.environ.get("TF_DATA_DIR"),
+        "has_r2": os.environ.get("AWS_SECRET_ACCESS_KEY") == "r2-secret",
     }, log)
     log.write("\\n")
 """
-        for name in ("terraform", "worker-build"):
+        for name in ("terraform", "worker-build", "aws"):
             command = self.bin / name
             command.write_text(recorder)
             command.chmod(0o755)
 
-    def run_deploy(self, *args, script=None, input=None, real_state_reader=False):
+    def run_deploy(self, *args, script=None, input=None):
         script = self.script if script is None else script
         self.assertTrue(script.exists(), "Cloudflare deploy entry point is missing")
         env = {
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "CALL_LOG": str(self.log),
+            "MOCK_STATE": str(self.root / "remote-state"),
         }
-        if real_state_reader:
-            env["REAL_TERRAFORM_STATE_READER"] = shutil.which("terraform")
         return subprocess.run(["bash", str(script), *args], env=env, text=True, capture_output=True, input=input)
 
     def calls(self):
@@ -88,6 +98,7 @@ with open(os.environ["CALL_LOG"], "a") as log:
             result = self.run_deploy(env, "plan")
             self.assertEqual(result.returncode, 0, result.stderr)
             build, init, plan = self.calls()[-3:]
+            self.assertFalse(build["has_r2"])
             self.assertEqual(build["command"], "worker-build")
             self.assertEqual(build["args"][:2], ["--release", "--out-dir"])
             self.assertEqual(build["args"][3:], ["--locked"])
@@ -97,10 +108,12 @@ with open(os.environ["CALL_LOG"], "a") as log:
             self.assertEqual(build["cwd"], str(self.root / "crates/worker"))
             self.assertEqual(init["args"][0], "init")
             self.assertIn(
-                f"-backend-config=path={self.state / env / 'terraform.tfstate'}",
+                f"-backend-config=key=tixology/{env}/terraform.tfstate",
                 init["args"],
             )
-            self.assertEqual(init["data_dir"], str(self.state / env / "data"))
+            self.assertIn("-backend-config=bucket=state-bucket", init["args"])
+            self.assertTrue(init["has_r2"])
+            self.assertEqual(init["data_dir"], str(self.state / env / "r2-data"))
             self.assertEqual(plan["args"][0], "plan")
             self.assertEqual(
                 plan["site"],
@@ -128,12 +141,14 @@ with open(os.environ["CALL_LOG"], "a") as log:
             result = self.run_deploy("dev", "plan", script=script)
             self.assertEqual(result.returncode, 0, result.stderr)
             init, plan = self.calls()[-2:]
-            self.assertIn(f"-backend-config=path={self.state / 'dev' / 'terraform.tfstate'}", init["args"])
-            self.assertEqual(init["data_dir"], str(self.state / "dev" / "data"))
+            self.assertIn("-backend-config=key=tixology/dev/terraform.tfstate", init["args"])
+            self.assertIn("-backend-config=bucket=state-bucket", init["args"])
+            self.assertTrue(init["has_r2"])
+            self.assertEqual(init["data_dir"], str(self.state / "dev" / "r2-data"))
             self.assertEqual(plan["args"], ["plan", "-lock-timeout=30s"])
 
         self.assertEqual((self.state / "dev").stat().st_mode & 0o777, 0o700)
-        self.assertEqual((self.state / "dev" / "data").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.state / "dev" / "r2-data").stat().st_mode & 0o777, 0o700)
 
     def test_rejects_missing_relative_and_checkout_state(self):
         contents = self.env_file.read_text()
@@ -212,7 +227,7 @@ with open(os.environ["CALL_LOG"], "a") as log:
         result = self.run_deploy("staging", "plan")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls()[-1]["site"]["TF_VAR_cold_root"], self.operator)
-        self.assertEqual(self.calls()[-1]["data_dir"], str(self.state / "staging" / "data"))
+        self.assertEqual(self.calls()[-1]["data_dir"], str(self.state / "staging" / "r2-data"))
         self.assertFalse(marker.exists())
 
     def test_malformed_executable_dotenv_lines_never_run(self):
@@ -238,50 +253,94 @@ with open(os.environ["CALL_LOG"], "a") as log:
         self.assertEqual([call["args"][0] for call in self.calls()[-2:]], ["init", "plan"])
 
     def test_setup_preserves_existing_terraform_cold_root(self):
-        state = self.state / "dev" / "terraform.tfstate"
-        state.parent.mkdir(parents=True)
+        state = self.root / "remote-state"
         state.write_text(json.dumps({"outputs": {"cold_root": {"value": "previous-root"}}}))
         result = self.run_deploy("dev", "setup")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("existing Terraform cold root", result.stderr)
-        self.assertFalse(self.log.exists())
-
+        self.assertNotIn("plan", [c["args"][0] for c in self.calls()])
         state.write_text(json.dumps({"outputs": {"cold_root": {"value": self.operator}}}))
         result = self.run_deploy("dev", "setup", input="yes\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([call["args"][0] for call in self.calls()[-2:]], ["plan", "apply"])
 
-    def test_setup_requires_explicit_review_when_existing_state_has_no_cold_root(self):
-        state = self.state / "dev" / "terraform.tfstate"
-        state.parent.mkdir(parents=True)
-        state.write_text('{"outputs":{}}')
+    def test_setup_requires_review_when_resources_exist_without_root(self):
+        (self.root / "remote-state").write_text('{"outputs":{}, "resources":[{}]}')
         result = self.run_deploy("dev", "setup")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("could not verify the cold root", result.stderr)
+
+    def test_empty_root_in_existing_remote_state_is_rejected(self):
+        (self.root / "remote-state").write_text('{"outputs":{"cold_root":{"value":""}}, "resources":[{}]}')
+        result = self.run_deploy("dev", "setup", input="yes\n")
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_legacy_state_stops_even_plan(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        state.write_text('{"resources":[]}')
+        result = self.run_deploy("dev", "plan")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("migrate-state", result.stderr)
         self.assertFalse(self.log.exists())
 
-    @unittest.skipUnless(shutil.which("terraform"), "requires Terraform for a local state fixture")
-    def test_setup_reads_output_from_previously_initialized_local_state(self):
-        terraform = shutil.which("terraform")
-        state = self.state / "dev"
-        config = self.root / "local-state-fixture"
-        config.mkdir()
-        (config / "main.tf").write_text(
-            'terraform {\n  backend "local" {}\n}\n'
-            f'output "cold_root" {{\n  value = "{self.operator}"\n}}\n'
-        )
-        env = {**os.environ, "TF_DATA_DIR": str(state / "data"), "TF_WORKSPACE": "default"}
-        for args in (
-            ["init", "-input=false", f"-backend-config=path={state / 'terraform.tfstate'}"],
-            ["apply", "-input=false", "-auto-approve"],
-        ):
-            result = subprocess.run(
-                [terraform, f"-chdir={config}", *args],
-                env=env, text=True, capture_output=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.run_deploy("dev", "setup", input="yes\n", real_state_reader=True)
+    def test_migration_only_archives_verified_identical_state(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        local = '{"version":4,"serial":4,"lineage":"old","resources":[],"outputs":{}}'
+        state.write_text(local)
+        remote = self.root / "remote-state"
+        remote.write_text(local.replace("old", "other"))
+        result = self.run_deploy("dev", "migrate-state")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(state.exists())
+        self.assertIn("other", remote.read_text())
+        remote.unlink()
+        result = self.run_deploy("dev", "migrate-state")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("migrated to R2", state.read_text())
+        self.assertEqual(self.run_deploy("dev", "plan").returncode, 0)
+        self.assertEqual(remote.read_text(), local)
+        self.assertEqual((state.parent / "terraform.tfstate.pre-r2").read_text(), local)
+
+    def test_existing_unrelated_backup_blocks_upload(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        state.write_text('{"version":4,"lineage":"original","resources":[]}')
+        state.with_suffix(".tfstate.pre-r2").mkdir()
+        result = self.run_deploy("dev", "migrate-state")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "remote-state").exists())
+
+    def test_resumes_identical_migration(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        local = '{"version":4,"lineage":"original","resources":[]}'
+        state.write_text(local)
+        (self.root / "remote-state").write_text(local)
+        result = self.run_deploy("dev", "migrate-state")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_refuses_migration_of_unrelated_resources(self):
+        state = self.state / "dev" / "terraform.tfstate"
+        state.parent.mkdir(parents=True)
+        resource = {"type": "cloudflare_worker", "name": "site",
+                    "instances": [{"attributes": {"name": "different", "account_id": "a" * 32}}]}
+        for resources in ([resource], [{"type": "unrelated", "name": "site"}]):
+            state.write_text(json.dumps({"version": 4, "lineage": "original", "resources": resources}))
+            result = self.run_deploy("dev", "migrate-state")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((self.root / "remote-state").exists())
+
+    def test_uses_private_locked_s3_backend(self):
+        hcl = (self.script.parent / "main.tf").read_text()
+        self.assertIn('backend "s3"', hcl)
+        self.assertRegex(hcl, r"use_lockfile\s*= true")
+        result = self.run_deploy("dev", "plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        init = self.calls()[-2]
+        self.assertNotIn("-reconfigure", init["args"])
+        self.assertNotIn("r2-secret", str(init["args"]))
+        self.assertIn("a" * 32 + ".r2.cloudflarestorage.com", str(init["args"]))
 
     def test_apply_keeps_terraform_confirmation(self):
         result = self.run_deploy("prod", "apply")
