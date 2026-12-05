@@ -73,6 +73,7 @@ def exercise(root, tix, host):
             assert key not in keys
             keys.add(key)
             cli("init", "--worktree", *flags, cwd=worktree)
+            cli("credentials", "gc", cwd=nested)
             assert cli("pubkey", cwd=nested) == key
             assert json.loads(cli("read", "child", cwd=nested))["id"] == "child"
             if scope == "full":
@@ -82,13 +83,26 @@ def exercise(root, tix, host):
             if scope == "task":
                 denied("init", "--worktree", "--full", cwd=nested)
                 denied("claim", "phase", cwd=nested)
+                claim = json.loads(cli("claim-next", cwd=nested))
+                assert claim["task"]["id"] == "child" and not claim["context"]["can_grant"]
             if scope == "phase":
                 assert json.loads(cli("read", "phase", cwd=nested))["id"] == "phase"
+                result = json.loads(cli("subagent", "new", "--operation", "phase-reader",
+                                        "--grant", "read:/task/phase/child/", cwd=nested))
+                assert result["identity"]["public_key"] not in keys
         before = perf_counter()
         for _ in range(10):
             assert cli("pubkey", cwd=nested) == key
+        elapsed = perf_counter() - before
+        profile = json.loads(cli("credentials", "workspace", cwd=nested))["profile"]
+        cli("subagent", "revoke", key)
+        denied("read", "child", cwd=nested)
+        git("worktree", "remove", "--force", str(worktree))
+        cli("credentials", "gc")
+        denied("--profile", profile, "pubkey", cwd=root)
+        assert cli("pubkey") == parent
         print(f"{host.__name__}: verified four distinct scoped identities and two authority keys. "
-              f"10 nested Git resolution + Keychain pubkey CLI calls: {perf_counter() - before:.3f}s.")
+              f"10 nested Git resolution + Keychain pubkey CLI calls: {elapsed:.3f}s.")
 
 
 if __name__ == "__main__":
