@@ -1001,7 +1001,7 @@ ev: <pull/26>, main:AGENTS.md, beads:issues.jsonl, beads:interactions.jsonl, tes
 l: "feat(cli): configure scoped identities for repositories and worktrees";
 :number 27; :url <pull/27>; :state "open"; after: :liveDevProject;
 on: :gitScopedIdentities, :cli, signing:, wc:, :hostTurnHooks;
-ev: <pull/27/files>, cs:scoped_init.rs, cs:scope_config.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:live_agent_turn.py.
+ev: <pull/27/files>, cs:scoped_init.rs, cs:scope_config.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:live_agent_turn.py, qa:README.md.
 
 :separateWorktreeSigners a d:;
 l: "Delegate each worktree's authority from its repository key";
