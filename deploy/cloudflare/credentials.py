@@ -69,11 +69,19 @@ def cf(*command, account=None, token=None, missing_bucket=False):
             detail = exc.stderr or ''
             if missing_bucket and '[10006]' in detail and '404 Not Found' in detail:
                 return None
+            if (command[:3] == ('accounts', 'tokens', 'get') and
+                    f'404 Not Found · HTTP /accounts/{account}/tokens/{command[3]}' in detail):
+                return None
             # A token creation response can contain the credential. Never echo raw diagnostics.
             raise RuntimeError(f'cf {command[0]} request failed. Check cf auth whoami, '
                                'cf auth scopes, and permissions for the selected account.') from None
+    if not result.stdout.strip() and command[:3] == ('accounts', 'tokens', 'delete') and '--force' in command:
+        return None
     try:
-        return json.loads(result.stdout)
+        value = json.loads(result.stdout)
+        if value is None:
+            raise RuntimeError('Expected a resource in the Cloudflare CLI response')
+        return value
     except json.JSONDecodeError:
         raise RuntimeError(f'Expected JSON output from cf {command[0]}') from None
 
@@ -89,7 +97,10 @@ def issue(api, account, name, grants, deliver):
     except BaseException:
         try:
             revoked = api('accounts', 'tokens', 'delete', token_id, '--force', account=account)
-            if revoked.get('id') != token_id:
+            if revoked is None:
+                if api('accounts', 'tokens', 'get', token_id, account=account) is not None:
+                    raise RuntimeError('Token still exists after deletion')
+            elif revoked.get('id') != token_id:
                 raise RuntimeError('Cloudflare did not confirm revocation')
         except Exception:
             print(f'Could not confirm revocation. Inspect token ID {token_id}.', file=sys.stderr)
@@ -141,7 +152,9 @@ def verify_r2(account, bucket, keys):
                 return result.stdout[:-3]
             except subprocess.CalledProcessError as exc:
                 if attempt == 4 or exc.returncode != 22 or exc.stdout not in (b'401', b'403'):
-                    raise
+                    status = exc.stdout if exc.stdout and re.fullmatch(rb'[0-9]{3}', exc.stdout) else None
+                    reason = f'HTTP {status.decode()}' if status else f'curl exit {exc.returncode}'
+                    raise RuntimeError(f'R2 probe {method} failed ({reason})') from None
                 time.sleep(2)
     expected = secrets.token_bytes(64)
     with tempfile.NamedTemporaryFile() as body:
@@ -152,8 +165,14 @@ def verify_r2(account, bucket, keys):
                  '--upload-file', body.name)
             if send('GET') != expected:
                 raise ValueError('R2 probe failed its binary round trip')
-        finally:
-            send('DELETE')
+        except BaseException:
+            # Even a timed-out PUT can have reached R2. Preserve the original failure.
+            try:
+                send('DELETE')
+            except Exception as cleanup:
+                print(f'R2 probe cleanup failed for {url}: {cleanup}', file=sys.stderr)
+            raise
+        send('DELETE')
 
 
 def settings(raw):
@@ -196,7 +215,8 @@ def save_env(path, raw, changes):
 def scrub_env():
     return {k: v for k, v in os.environ.items()
             if k not in {SECRET, 'CLOUDFLARE_TOKEN_ISSUER', 'CLOUDFLARE_R2_BOOTSTRAP_TOKEN',
-                         'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_BASE_URL', 'WRANGLER_API_BASE_URL',
+                         'CLOUDFLARE_ACCOUNT_ID', 'CF_ACCOUNT_ID', 'CLOUDFLARE_API_KEY', 'CF_API_KEY',
+                         'CLOUDFLARE_EMAIL', 'CF_EMAIL', 'CF_API_TOKEN', 'CLOUDFLARE_API_BASE_URL', 'WRANGLER_API_BASE_URL',
                          'DEBUG', 'WRANGLER_LOG', 'WRANGLER_LOG_SANITIZE',
                          'R2_SECRET_ACCESS_KEY', 'AWS_SECRET_ACCESS_KEY'}}
 

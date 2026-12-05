@@ -1,4 +1,7 @@
 import hashlib
+import io
+import os
+from contextlib import redirect_stderr
 import subprocess
 import pathlib
 import sys
@@ -83,6 +86,48 @@ class CredentialTests(unittest.TestCase):
             c.verify_r2(self.account, 'test-state', {'R2_ACCESS_KEY_ID': self.zone,
                         'R2_SECRET_ACCESS_KEY':'1'*64})
         self.assertEqual(run.call_count,4)
+
+    def test_child_identity_overrides_exported_global_keys_and_aliases(self):
+        aliases = dict.fromkeys(['CF_API_KEY','CF_EMAIL','CF_API_TOKEN','CF_ACCOUNT_ID',
+                                 'CLOUDFLARE_EMAIL','CLOUDFLARE_API_KEY'], 'unexpected')
+        with patch.dict(os.environ, aliases), patch.object(c.subprocess,'run',return_value=Mock(stdout='{}')) as run:
+            c.cf('accounts','tokens','verify',account=self.account,token='narrow-child')
+        env=run.call_args.kwargs['env']
+        self.assertEqual(env['CLOUDFLARE_API_TOKEN'], 'narrow-child')
+        self.assertFalse(set(aliases).intersection(env))
+
+    def test_empty_delete_result_checks_absence_before_confirming(self):
+        argv = ['accounts','tokens','get',self.zone]
+        missing = subprocess.CalledProcessError(1, argv, stderr=(
+            f'404 Not Found · HTTP /accounts/{self.account}/tokens/{self.zone}'))
+        def run(argv, **kwargs):
+            if 'create' in argv:
+                return Mock(stdout='{"id":"' + self.zone + '","value":"new-secret"}')
+            if 'delete' in argv:
+                self.assertIn('--force',argv)
+                return Mock(stdout='')
+            raise missing
+        log = io.StringIO()
+        with patch.object(c.subprocess,'run', side_effect=run) as runner, redirect_stderr(log):
+            with self.assertRaisesRegex(RuntimeError,'delivery'):
+                c.issue(c.cf,self.account,'sample',[],Mock(side_effect=RuntimeError('delivery')))
+        self.assertEqual(runner.call_args.args[0], ['cf',*argv])
+        self.assertEqual(log.getvalue(),'')
+
+    def test_failed_probe_and_cleanup_report_primary_error(self):
+        def curl(argv, **kwargs):
+            method = argv[argv.index('--request')+1]
+            if method=='GET':
+                raise subprocess.CalledProcessError(22,argv,output=b'500')
+            if method=='DELETE':
+                raise subprocess.CalledProcessError(22,argv,output=b'503')
+            return Mock(stdout=b'200')
+        with patch.object(c.subprocess,'run',side_effect=curl), redirect_stderr(io.StringIO()) as log:
+            with self.assertRaisesRegex(RuntimeError,'GET.*500'):
+                c.verify_r2(self.account,'test-state',
+                            {'R2_ACCESS_KEY_ID':self.zone,'R2_SECRET_ACCESS_KEY':'1'*64})
+        self.assertIn('cleanup',log.getvalue())
+        self.assertNotIn('1'*64,log.getvalue())
 
     def test_local_delivery_validates_issuer_response_id_before_persisting(self):
         api = Mock(return_value={'status':'active','id':'c' * 32})
