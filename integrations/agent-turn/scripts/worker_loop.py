@@ -70,7 +70,7 @@ def serve(binary, directory, max_tickets, launch):
                 raise ValueError("the service did not confirm completion")
         except BaseException:
             if binding.exists():
-                print(f"Worker stopped. Resume with binding {binding}", file=sys.stderr)
+                print(f"Worker stopped. Retained binding {binding}. Restart the loop with the same signer to resume its live claim.", file=sys.stderr)
             elif not any(state.iterdir()):
                 state.rmdir()
             raise
