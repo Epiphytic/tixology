@@ -184,7 +184,8 @@ The session loads the key before launching the command. If access is denied
 or key loading fails, the host does not start. Descendants use the session
 signer through inherited environment variables. If your host filters shell
 variables, pass through `PATH`, `TIXOLOGY_SESSION_SOCKET`,
-`TIXOLOGY_SESSION_CAPABILITY`, and the Tixology selection variables your
+`TIXOLOGY_SESSION_CAPABILITY`, `TIXOLOGY_SESSION_INVENTORY`,
+`TIXOLOGY_TURN_BINARY`, and the Tixology selection variables your
 invocation uses. The session puts its own executable first on the child's
 `PATH` under both CLI names and supplies the same executable to the hooks.
 
