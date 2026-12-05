@@ -1,6 +1,7 @@
-"""Exercise scoped Git defaults via SQLite or workerd and a disposable macOS keychain.
+"""Exercise scoped Git defaults via SQLite or workerd with a disposable native keystore.
 
 Run on macOS: python3 qa/worktree_identities.py /absolute/path/to/tix native worker
+On Linux qa/secret-service.sh runs the native contract inside its disposable D-Bus session.
 """
 import argparse
 from contextlib import ExitStack
@@ -17,10 +18,10 @@ from live_agent_turn import HOOK, LAUNCHER, SECURITY, command
 import run
 
 
-def exercise(root, tix, host):
+def exercise(root, tix, host, native_server=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "TIXOLOGY_"))}
     env.update(XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"),
-               TIXOLOGY_KEYCHAIN=str(root / "fixture.keychain-db"), GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.devnull)
     repo = root / "repository"
     repo.mkdir()
@@ -43,14 +44,19 @@ def exercise(root, tix, host):
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",
         "commit", "--allow-empty", "-qm", "fixture")
     with ExitStack() as stack:
-        password = secrets.token_hex(24)
-        path = env["TIXOLOGY_KEYCHAIN"]
-        command([SECURITY, "create-keychain", "-p", password, path], env=env)
-        stack.callback(command, [SECURITY, "delete-keychain", path], env=env)
-        command([SECURITY, "unlock-keychain", "-p", password, path], env=env)
+        if sys.platform == "darwin":
+            password = secrets.token_hex(24)
+            path = str(root / "fixture.keychain-db")
+            env["TIXOLOGY_KEYCHAIN"] = path
+            command([SECURITY, "create-keychain", "-p", password, path], env=env)
+            stack.callback(command, [SECURITY, "delete-keychain", path], env=env)
+            command([SECURITY, "unlock-keychain", "-p", password, path], env=env)
+        elif not (sys.platform.startswith("linux") and env.get("TIX_QA_PRIVATE_SESSION") == "1"):
+            raise RuntimeError("run inside the disposable keyring created by qa/secret-service.sh")
         cold = cli("--profile", "fixture-cold", "key", "generate")
         epoch = cli("--profile", "fixture-epoch", "key", "generate")
-        origin = stack.enter_context(host(str(root / "db"), cold_root=cold))
+        host_options = {"executable": native_server} if host is run.native else {}
+        origin = stack.enter_context(host(str(root / "db"), cold_root=cold, **host_options))
         cli("--origin", origin, "--profile", "fixture-cold", "authority", "epoch", "initial", epoch)
         cli("--origin", origin, "--profile", "fixture-epoch", "init", "--global")
         cli("--project", "fixture", "init", "--repo")
@@ -130,7 +136,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
     parser.add_argument("hosts", nargs="+", choices=("native", "worker"))
+    parser.add_argument("--native-server", type=Path, help="use an already built native server")
     args = parser.parse_args()
     for name in args.hosts:
         with tempfile.TemporaryDirectory(prefix="tix-worktree-qa-") as directory:
-            exercise(Path(directory).resolve(), args.cli.resolve(), getattr(run, name))
+            exercise(Path(directory).resolve(), args.cli.resolve(), getattr(run, name), args.native_server)

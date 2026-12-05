@@ -20,13 +20,15 @@ FEDERATED_CONFIG = fixture_json("federated-auth.json")
 
 
 @contextmanager
-def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG):
+def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG, *, executable=None):
     manifest = ROOT / "crates/native/Cargo.toml"
     profile_args = ["--release"] if release else []
     profile_dir = "release" if release else "debug"
-    subprocess.run(["cargo", "build", "--locked", *profile_args, "--manifest-path", manifest], check=True)
+    if executable is None:
+        subprocess.run(["cargo", "build", "--locked", *profile_args, "--manifest-path", manifest], check=True)
+        executable = manifest.parent / "target" / profile_dir / "tixology-native"
     server = subprocess.Popen(
-        [manifest.parent / "target" / profile_dir / "tixology-native", "--port", "0", "--db-dir", state],
+        [executable, "--port", "0", "--db-dir", state],
         stdout=subprocess.PIPE, text=True,
         env={
             **os.environ,
