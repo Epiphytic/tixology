@@ -9,18 +9,29 @@ import subprocess
 import sys
 
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
+from trace_context import configure, dropped
+from turn_binding import read_binding
 from worker_loop import serve
 
 
 def attached_host(binary, command):
+    try:
+        path = os.environ.get("TIXOLOGY_TURN_BINDING")
+        binding = read_binding(Path(path)) if path else None
+    except (OSError, ValueError, AttributeError):
+        dropped()
+        binding = None
+    env = configure(command, binding)
+
     # exec preserves this PID. Register it before the host can run any hooks.
     registered = subprocess.run(
         [binary, "credentials", "attach", "--pid", str(os.getpid())],
-        cwd=workspace_directory(), check=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        cwd=workspace_directory(), env=env, check=False,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
     )
     if registered.returncode:
         return registered.returncode
-    os.execvp(command[0], command)
+    os.execvpe(command[0], command, env)
 
 
 def launch(binary, runner, command, env=None):

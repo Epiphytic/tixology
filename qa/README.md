@@ -194,3 +194,69 @@ check also runs the native fixture.
 On Apple Silicon, ten consecutive `tix pubkey` processes from a nested worktree
 directory took 0.153 s during the SQLite run and 0.154 s during the workerd run.
 This measures CLI startup, local Git scope discovery, and Keychain access.
+
+## Archive a live execution trace
+
+The CLI trace ring retains up to 4,096 records, 64 MiB, or 14 days. For a
+multi-phase run, start the local archive collector before Phase 0 and supervise it
+until Phase V finishes. It reads only the enrolled checkout, origin, and project
+selected by the CLI. Linked worktrees share their checkout's trace scope. Use a
+fresh archive directory for each study.
+
+Run from the enrolled checkout using a CLI build that supports
+`trace archive-batch`. Set the origin and project to the live workflow's values.
+Use a directory outside Git whose parent already exists.
+
+```sh
+archive="${XDG_STATE_HOME:-$HOME/.local/state}/tixology/phase-p/evidence"
+tix trace enable
+python3 qa/trace_archive.py --archive "$archive" collect \
+  --tix "$(command -v tix)" --origin "$TIXOLOGY_ORIGIN" --project "$TIXOLOGY_PROJECT"
+```
+
+The foreground collector polls every 5 seconds by default. The initial poll
+copies already-retained records from the ring. The collector then resumes from
+its last committed event ID, in batches of at most 64. SQLite commits records
+and cursor together, and replay deduplicates by event ID. Restart the same
+command following any interruption. Source lock contention is retried up to five
+times. A nonzero exit means the collector needs attention. If the ring overwrites the last cursor before collection resumes,
+the report marks the missing window. A busy source, disabled capture, trace
+loss, and host coverage can limit what evidence exists. Only observed evidence
+contributes to counts and timing.
+
+At the end of the workflow, stop the collector with Ctrl-C or SIGTERM. Run the
+same collect command with `--once` for a final drain. Then report:
+
+```sh
+python3 qa/trace_archive.py --archive "$archive" report
+```
+
+The report prints event counts and observed task timelines keyed by scoped
+hashes of ticket and claim generation. Missing timestamps and unobserved,
+queue, and active time appear as JSON nulls. Compare `last_caught_up_ms` to the
+end of the study and check both source gaps and host gap events before using
+the results. The report omits private prompt text and the raw event metadata.
+
+The collector creates the archive directory with mode 0700 and the SQLite
+database with mode 0600. The database contains private prompt text already
+retained by the ring. Keep it local and out of backups and version control.
+A database is capped at 512 MiB, plus the bounded SQLite rollback journal
+needed for the current transaction. If a commit fails, the checkpoint and batch
+remain uncommitted, and the collector exits nonzero. The default lifetime is
+45 days from creation. Set `--retain-days` at creation to choose 1–90 days,
+covering Phase V. A running collector purges the database at expiry. If stopped,
+the next archive command enforces expiry. To delete it earlier, stop collection
+and run:
+
+```sh
+python3 qa/trace_archive.py --archive "$archive" purge
+```
+
+Archive purge and CLI ring purge are separate operations. Each deletes its own
+local store.
+
+Run the overflow, interruption, and isolation checks against the compiled CLI:
+
+```sh
+TIX_ARCHIVE_TEST_CLI=/absolute/path/to/tix python3 qa/test_trace_archive.py
+```

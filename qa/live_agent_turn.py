@@ -106,7 +106,7 @@ def fixture(root, tix, server):
 
 
 @contextmanager
-def installed(root, env, hosts):
+def installed(root, env, hosts, verify_copy=False):
     with ExitStack() as cleanup:
         if "codex" in hosts:
             current_home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
@@ -119,6 +119,16 @@ def installed(root, env, hosts):
             codex_env = {**env, "CODEX_HOME": str(isolated_home)}
             command(["codex", "plugin", "marketplace", "add", ROOT], env=codex_env)
             command(["codex", "plugin", "add", "agent-turn@tixology"], env=codex_env)
+            if verify_copy:
+                copies = list((isolated_home / "plugins" / "cache").glob("**/trace-hook.py"))
+                assert len(copies) == 1, "expected one freshly installed trace hook"
+                for relative in (
+                    "scripts/trace-hook.py", "scripts/trace_context.py", "scripts/turn_binding.py",
+                    "scripts/turn-update.py", "hooks/hooks.json",
+                ):
+                    source = PLUGIN / relative
+                    installed_file = copies[0].parents[1] / relative
+                    assert installed_file.read_bytes() == source.read_bytes(), relative
             env["CODEX_HOME"] = str(isolated_home)
         if "agy" in hosts:
             plugins = json.loads(command(["agy", "plugin", "list", "--json"], env=env))

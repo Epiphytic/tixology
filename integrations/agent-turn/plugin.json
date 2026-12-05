@@ -1,5 +1,5 @@
 {
   "name": "agent-turn",
-  "version": "0.2.0",
-  "description": "Configure Tixology worktrees and record ticket updates when agents finish turns."
+  "version": "0.3.0",
+  "description": "Configure Tixology worktrees, record ticket updates, and capture opt-in execution traces."
 }

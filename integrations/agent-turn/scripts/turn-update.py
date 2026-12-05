@@ -8,19 +8,15 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import stat
 import subprocess
 import sys
 import time
 
 from tix_command import identity_selection, tix_binary, workspace_directory
-
-
-def identifier(fields, key):
-    value = fields.get(key)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"missing {key}")
-    return value
+from trace_context import (
+    PROJECT, PREFIX, delivery_environment, event_environment, record_deliveries, saved_selectors,
+)
+from turn_binding import identifier, read_binding
 
 
 def host_turn(event):
@@ -66,6 +62,12 @@ def bind_outbox(database, binding, selection):
             )
         """)
         database.execute("CREATE TABLE IF NOT EXISTS completion_request (comment TEXT NOT NULL)")
+        database.execute("""
+            CREATE TABLE IF NOT EXISTS update_trace (
+                turn_id TEXT PRIMARY KEY,
+                selectors TEXT NOT NULL
+            )
+        """)
         identity = json.dumps([selection, binding], sort_keys=True)
         entry = database.execute("SELECT value FROM binding").fetchone()
         if entry is None:
@@ -86,7 +88,7 @@ def request_completion(database, comment):
             raise ValueError("a different completion is already prepared for this binding")
 
 
-def enqueue(database, binding, host, turn_id):
+def enqueue(database, binding, host, turn_id, trace_env):
     comment = os.environ.get("TIXOLOGY_TURN_COMMENT") or f"{host} turn finished."
     state = None
     with database:
@@ -112,9 +114,12 @@ def enqueue(database, binding, host, turn_id):
             "INSERT INTO updates (turn_id, payload, state) VALUES (?, ?, ?)",
             (turn_id, json.dumps(payload), state),
         )
+        if trace_env is not None:
+            database.execute("INSERT INTO update_trace VALUES (?, ?)",
+                             (turn_id, json.dumps(saved_selectors(trace_env))))
 
 
-def deliver(database, lock_path):
+def deliver(database, lock_path, retry):
     binary = tix_binary()
     with lock_path.open("a") as lock:
         try:
@@ -122,26 +127,34 @@ def deliver(database, lock_path):
         except BlockingIOError:
             print("Another hook is delivering. This update is pending.", file=sys.stderr)
             return 1
-        return send_pending(database, binary)
+        observations = []
+        status = send_pending(database, binary, retry, observations)
+    record_deliveries(observations)
+    return status
 
 
-def send_pending(database, binary):
+def send_pending(database, binary, retry, observations):
     deadline = time.monotonic() + 12
     rejected = False
     while time.monotonic() < deadline:
         row = database.execute("""
-            SELECT turn_id, payload, state FROM updates
-            WHERE delivery = 'pending' ORDER BY rowid LIMIT 1
+            SELECT updates.turn_id, payload, state, selectors FROM updates
+            LEFT JOIN update_trace ON updates.turn_id = update_trace.turn_id
+            WHERE delivery = 'pending' ORDER BY updates.rowid LIMIT 1
         """).fetchone()
         if row is None:
             return int(rejected)
-        turn_id, payload, state = row
+        turn_id, payload, state, selectors = row
+        delivery_env = delivery_environment(json.loads(selectors) if selectors else {})
+        if retry and selectors:
+            observations.append(("retry", delivery_env))
         # The delivery lock serializes CLI calls while SQLite stays free for
         # concurrent enqueue and status. The service deduplicates a retry if
         # this process crashes after remote commit and before marking accepted.
         try:
             result = subprocess.run(
                 [binary, "turn-update", "--stdin"], cwd=workspace_directory(), input=payload, text=True,
+                env=delivery_env,
                 timeout=max(deadline - time.monotonic(), 0.01),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
             )
@@ -159,15 +172,17 @@ def send_pending(database, binary):
         with database:
             database.execute("UPDATE updates SET delivery = ? WHERE turn_id = ?", (delivery, turn_id))
         if delivery == "accepted" and state == "completed":
-            collect_credentials(binary)
+            if selectors:
+                observations.append(("completion", delivery_env))
+            collect_credentials(binary, delivery_env)
     print("tix turn updates may remain pending. Run the hook with retry.", file=sys.stderr)
     return 1
 
 
-def collect_credentials(binary):
+def collect_credentials(binary, env):
     try:
         result = subprocess.run(
-            [binary, "credentials", "gc"], timeout=4, check=False, stdin=subprocess.DEVNULL,
+            [binary, "credentials", "gc"], env=env, timeout=4, check=False, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
         )
         if result.returncode == 0:
@@ -175,17 +190,6 @@ def collect_credentials(binary):
     except (OSError, subprocess.TimeoutExpired):
         pass
     print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
-
-
-def read_binding(path):
-    parent = path.parent.stat()
-    source = path.lstat()
-    if parent.st_uid != os.getuid() or parent.st_mode & 0o077:
-        raise ValueError("place the turn binding in a private, user-owned directory")
-    if not stat.S_ISREG(source.st_mode) or source.st_uid != os.getuid() or source.st_mode & 0o022:
-        raise ValueError("turn binding must be a regular, user-owned file")
-    binding = json.loads(path.read_text(encoding="utf-8"))
-    return {field: identifier(binding, field) for field in ("project", "ticket", "claim")}
 
 
 def notify_comments(database, binding, event):
@@ -233,7 +237,8 @@ def run(mode, comment):
     if not path.is_absolute():
         raise ValueError("TIXOLOGY_TURN_BINDING must be an absolute path")
     if mode == "stop":
-        turn = host_turn(json.load(sys.stdin))
+        event = json.load(sys.stdin)
+        turn = host_turn(event)
         if turn is None:
             print("{}")
             return 0
@@ -257,8 +262,12 @@ def run(mode, comment):
             print(json.dumps([dict(row) for row in rows]))
             return 0
         if mode == "stop":
-            enqueue(database, binding, *turn)
-        status = deliver(database, path.with_suffix(path.suffix + ".lock"))
+            trace_env = event_environment(event)
+            if (trace_env and (trace_env[PROJECT] != binding["project"]
+                               or trace_env.get(PREFIX + "TICKET_ID") != binding["ticket"])):
+                trace_env = None
+            enqueue(database, binding, *turn, trace_env)
+        status = deliver(database, path.with_suffix(path.suffix + ".lock"), mode == "retry")
     if mode == "stop" and status == 0:
         print("{}")
     return status

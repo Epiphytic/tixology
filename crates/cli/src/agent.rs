@@ -47,7 +47,7 @@ pub(crate) struct NewAgent {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pointer {
     pub(crate) profile: String,
-    public_key: String,
+    pub(crate) public_key: String,
 }
 
 pub(crate) fn read_pointer(path: &Path) -> std::result::Result<Pointer, CliError> {
@@ -107,7 +107,7 @@ impl Client<'_> {
             loop {
                 match check() {
                     Err((3, _)) if wait => {
-                        std::thread::sleep(Duration::from_secs(delay));
+                        execution_trace::wait_backoff(Duration::from_secs(delay));
                         delay = (delay * 2).min(8);
                     }
                     outcome => return outcome,
@@ -125,7 +125,7 @@ impl Client<'_> {
             let mut socket = match self.watch_queue(queue) {
                 Ok(socket) => socket,
                 Err((3, _)) => {
-                    std::thread::sleep(Duration::from_secs(delay));
+                    execution_trace::wait_backoff(Duration::from_secs(delay));
                     delay = (delay * 2).min(8);
                     continue;
                 }
@@ -135,16 +135,21 @@ impl Client<'_> {
             if let Some(value) = refresh()? {
                 return Ok(value);
             }
+            let mut clock = Clock::start();
             loop {
-                match socket.read() {
+                let received = socket.read();
+                execution_trace::wait_message(clock, &received);
+                match received {
                     Ok(Message::Text(_)) => {
                         delay = 1;
                         if let Some(value) = refresh()? {
                             return Ok(value);
                         }
+                        clock = Clock::start();
                     }
                     Ok(Message::Ping(_)) => {
                         if socket.flush().is_err() {
+                            execution_trace::socket_wait_outcome(clock, "disconnected");
                             break;
                         }
                     }
@@ -155,7 +160,7 @@ impl Client<'_> {
                     Ok(_) => {}
                 }
             }
-            std::thread::sleep(Duration::from_secs(delay));
+            execution_trace::wait_backoff(Duration::from_secs(delay));
             delay = (delay * 2).min(8);
         }
     }
@@ -240,6 +245,7 @@ impl Client<'_> {
         } else {
             Request::lease(route, Some(token), seconds).map_err(input_error)?
         };
+        execution_trace::task_context(id, Some(&reference), revision);
         if !from_binding && !lifecycle::tracked(self.origin, self.project, &reference)? {
             let url = req.url(self.origin, self.project).map_err(input_error)?;
             return send(req, url, self.credentials);
@@ -264,6 +270,7 @@ impl Client<'_> {
                 result.as_object_mut().unwrap().remove("token");
             }
         } else {
+            execution_trace::completion(&result, false);
             secrets_runtime::evict_active(self.origin, self.project, self.credentials);
             lifecycle::retire_lease(self.origin, self.project, &reference)?;
         }
@@ -421,6 +428,7 @@ pub(crate) fn dispatch(
                 )?;
                 Ok((!value.is_null()).then_some(value))
             })?;
+            execution_trace::claim(&claim);
             if let (Some(path), Some(owner)) = (turn_binding, binding_owner)
                 && !claim.is_null()
             {
@@ -451,6 +459,7 @@ pub(crate) fn dispatch(
             validate_id(&id).map_err(input_error)?;
             let reference = field(&input, "claim")?.to_owned();
             let completed = input["state"] == "completed";
+            execution_trace::task_context(&id, Some(&reference), input["revision"].as_u64());
             let token = keystore::load_lease(origin, project, &reference)?;
             let fields = input
                 .as_object_mut()
@@ -463,6 +472,7 @@ pub(crate) fn dispatch(
             );
             let result = c.query(Request::post(format!("/tasks/{id}/turn"), input))?;
             if completed {
+                execution_trace::completion(&result, true);
                 secrets_runtime::evict_active(origin, project, credentials);
                 lifecycle::retire_lease(origin, project, &reference)?;
             }
