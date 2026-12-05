@@ -12,6 +12,21 @@ Imported Beads tickets are under `/task/beads/`, source `tracker`. The original 
 
 The repository Turtle files remain the reviewed source for its ontologies. After merging a graph update, publish the changed file to dev and compare a Turtle export with the source graph. Reuse `/spec/repository/` sources `specification` and `vocabulary`. An intentional replacement of a reviewed specification requires an explicit conflict policy. Under `/history/repository/`, publish each changed history snapshot with a new source named `history-<short-merge-sha>`. The initial Beads field-change log is available there as `beads-events-05e1621`.
 
+## Test plugin changes from the current checkout
+
+Whenever you change the agent-turn plugin or its marketplace entry, refresh the local test installation **before testing**, including after edits that keep the same plugin version. Run the following in the worktree containing the change. Keep the same `CODEX_HOME` when starting the Codex test session.
+
+```sh
+repo=$(git rev-parse --show-toplevel)
+export CODEX_HOME="$(git rev-parse --absolute-git-dir)/tixology-plugin-test"
+mkdir -p -m 700 "$CODEX_HOME"
+codex plugin marketplace add "$repo" &&
+  installed=$(codex plugin add agent-turn@tixology --json | jq -er .installedPath) &&
+  diff -qr -x __pycache__ "$repo/integrations/agent-turn" "$installed"
+```
+
+Codex copies the plugin from the local marketplace into its cache. Re-run the refresh until the directory comparison passes, then start a fresh Codex process and exercise the changed hook or skill. For Claude Code, start a fresh session with `claude --plugin-dir "$repo/integrations/agent-turn"` to load the worktree directory directly.
+
 ## Maintain the specification and history ontologies
 
 For **every repository update**, including changes to code, tests, configuration, documentation, or the ontologies themselves, assign an ontology-maintenance subagent before finishing the change. Give it the base revision, the complete change diff (including pending work), relevant tests, and the PR URL when available. Ask it to reconcile **both** graphs in the same change.
