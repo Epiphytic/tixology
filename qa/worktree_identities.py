@@ -112,6 +112,9 @@ def exercise(root, tix, host):
             assert cli("pubkey", cwd=nested) == key
         elapsed = perf_counter() - before
         profile = json.loads(cli("credentials", "workspace", cwd=nested))["profile"]
+        ambient = subprocess.run([tix, "pubkey"], cwd=root / "task", env={**env, "TIXOLOGY_PROFILE": profile},
+                                 text=True, capture_output=True, timeout=15)
+        assert ambient.returncode != 0, "inherited full-worktree profile replaced the task signer"
         cli("subagent", "revoke", key)
         denied("read", "child", cwd=nested)
         git("worktree", "remove", "--force", str(worktree))

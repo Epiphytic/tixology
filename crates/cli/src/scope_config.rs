@@ -347,6 +347,11 @@ pub(crate) fn apply_defaults(
         if !unconfigured_linked && *profile == binding.profile {
             binding.credentials()?
         } else {
+            // A launcher may supply a separately provisioned worker. A worktree
+            // signer belongs to its own checkout even when the project matches.
+            if lifecycle::is_worktree_profile(profile) {
+                return Err(inherited_signer_error());
+            }
             let Some((origin, project, public_key)) = lifecycle::managed_worker_target(profile)?
             else {
                 return Err(inherited_signer_error());
