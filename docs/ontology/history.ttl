@@ -33,6 +33,15 @@
 @prefix r: <http://www.w3.org/2000/01/rdf-schema#>.
 @prefix dt: <http://www.w3.org/2001/XMLSchema#dateTime>.
 @prefix claimDesign: <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md#>.
+@prefix wc: <urn:tixology:repo:workerCredentialLifecycle>.
+@prefix cr: <urn:tixology:repo:cliReleasePublication>.
+@prefix dr: <urn:tixology:repo:devWorkerRelease>.
+@prefix cd: <urn:tixology:repo:cloudDeployAndKeystore>.
+@prefix cfsite: <urn:tixology:repo:cloudflareSites>.
+@prefix sub: <urn:tixology:repo:subagentProvisioning>.
+@prefix item: <urn:tixology:repo:workItem>.
+@prefix at: <urn:tixology:repo:mergedAt>.
+@prefix after: <urn:tixology:repo:follows>.
 
 @prefix ontology: <blob/main/docs/ontology/>.
 
@@ -51,7 +60,7 @@
 :history a :History;
 l: "Tixology repository history";
 note: "Initial commit and pull requests 1 through 8 on main, followed by capability changes. The scoped-import design reached main through the ontology PR. Merge dates come from GitHub.";
-:includes :initial, :pr1, :pr2, :pr3, :pr4, :pr5, :pr6, :pr7, :pr8, :pr9, :pr10, ii:, :cloudDeployAndKeystore, epochs:, :attestedCliReleases, :orgRunnerFleet, wdg:, wi:, rd:, ri:, fp:, :scopedKnowledgePlan, fa:, :devWorkerRelease, :liveDevProject.
+:includes :initial, :pr1, :pr2, :pr3, :pr4, :pr5, :pr6, :pr7, :pr8, :pr9, :pr10, ii:, cd:, epochs:, :attestedCliReleases, :orgRunnerFleet, wdg:, wi:, rd:, ri:, fp:, :scopedKnowledgePlan, fa:, dr:, :liveDevProject, :gitScopedIdentityPr.
 
 :initial a :Commit;
 l: "Initialize Rust library";
@@ -65,92 +74,92 @@ note: "Defines the project forest, Nostr-first recursive authority, seven delive
 :url <pull/1>;
 merge: c:47d2bc9358733c76e3b349159602a7009cb432de;
 :state "merged";
-:mergedAt "2026-12-03T06:24:51Z"^^dt:;
-:follows :initial;
+at: "2026-12-03T06:24:51Z"^^dt:;
+after: :initial;
 on: :specification, :runtime, auth:.
 
 :pr2 a pr:;
 l: "Prove SQLite persistence on native Rust and Cloudflare Workers";
 note: "Establishes the native SQLite and local Cloudflare Worker baselines with a shared HTTP conformance fixture and reproducible native measurements.";
 :number 2;
-:workItem "tixology-qai";
+item: "tixology-qai";
 :url <pull/2>;
 merge: c:f297a9bd0f94ae82d360d4ea2c3124f8d38cd814;
 :state "merged";
-:mergedAt "2026-12-03T06:31:32Z"^^dt:;
-:follows :pr1;
+at: "2026-12-03T06:31:32Z"^^dt:;
+after: :pr1;
 on: :runtime.
 
 :pr3 a pr:;
 l: "Authenticate project operations and enforce hierarchical grants";
 note: "Adds NIP-98 authentication, typed forest nodes, signed project bootstrap, replay protection, and hierarchical grants with use-time ancestry checks.";
 :number 3;
-:workItem "tixology-dn8";
+item: "tixology-dn8";
 :url <pull/3>;
 merge: c:cabce4cbe1d648bef00aef51bb7a43e19136b19b;
 :state "merged";
-:mergedAt "2026-12-03T06:43:44Z"^^dt:;
-:follows :pr2;
+at: "2026-12-03T06:43:44Z"^^dt:;
+after: :pr2;
 on: auth:, :runtime.
 
 :pr4 a pr:;
 l: "Assign delegated subtasks and recover expiring agent leases";
 note: "Adds atomic multitree handoffs, dependency-ready selection, signed CLI commands and expiring, fenced leases with host-specific recovery.";
 :number 4;
-:workItem "tixology-jiq";
+item: "tixology-jiq";
 :url <pull/4>;
 merge: c:fc90f142382c2f009df66d95842f30986b18291b;
 :state "merged";
-:mergedAt "2026-12-03T06:59:26Z"^^dt:;
-:follows :pr3;
+at: "2026-12-03T06:59:26Z"^^dt:;
+after: :pr3;
 on: :tasks, auth:, :runtime.
 
 :pr5 a pr:;
 l: "Export layered authorized graph context as JSON-LD, YAML and Turtle";
 note: "Adds bounded whole-forest, subtree and layered neighborhood selection with visible edge boundaries and JSON-LD, YAML and Turtle serialization.";
 :number 5;
-:workItem "tixology-0zw";
+item: "tixology-0zw";
 :url <pull/5>;
 merge: c:4d9e1fb6cff56701776344a9ab3fbbd2612ae3ba;
 :state "merged";
-:mergedAt "2026-12-03T07:08:16Z"^^dt:;
-:follows :pr4;
+at: "2026-12-03T07:08:16Z"^^dt:;
+after: :pr4;
 on: :context, auth:.
 
 :pr6 a pr:;
 l: "Add scoped project memory and immutable decision history";
 note: "Adds FTS5 search, immutable scoped timelines, independently bounded export history and shared schema upgrades.";
 :number 6;
-:workItem "tixology-cnl";
+item: "tixology-cnl";
 :url <pull/6>;
 merge: c:68e73f75d248f9241554f02b32c7b5f41a501933;
 :state "merged";
-:mergedAt "2026-12-03T07:18:12Z"^^dt:;
-:follows :pr5;
+at: "2026-12-03T07:18:12Z"^^dt:;
+after: :pr5;
 on: :memory, :context, :runtime.
 
 :pr7 a pr:;
 l: "Stream authorized task status over hibernatable WebSockets";
 note: "Adds authorized task and branch watches with commit-only delivery through native and hibernatable Worker sockets.";
 :number 7;
-:workItem "tixology-b1c";
+item: "tixology-b1c";
 :url <pull/7>;
 merge: c:fe4d290d798d3ee60fb349c91ea2533c2216eda9;
 :state "merged";
-:mergedAt "2026-12-03T07:31:47Z"^^dt:;
-:follows :pr6;
+at: "2026-12-03T07:31:47Z"^^dt:;
+after: :pr6;
 on: :watches, :tasks, auth:.
 
 :pr8 a pr:;
 l: "Release the task graph with JWT delegation and verified restore";
 note: "Closes dual-host release acceptance with a delegated spec approval fixture, proof-bound writes, idle credential expiry, backup and restore checks, and operations guidance.";
 :number 8;
-:workItem "tixology-gx4";
+item: "tixology-gx4";
 :url <pull/8>;
 merge: c:e1f76a6fbadc48587a7daf08c7a50f6c9d70c793;
 :state "merged";
-:mergedAt "2026-12-03T07:48:42Z"^^dt:;
-:follows :pr7;
+at: "2026-12-03T07:48:42Z"^^dt:;
+after: :pr7;
 on: :release, auth:, :watches, :runtime.
 
 :pr9 a pr:;
@@ -160,8 +169,8 @@ note: "Adds linked RDF/Turtle graphs for implemented capabilities, evidence, pul
 :url <pull/9>;
 merge: c:bc2f9fa7a7ecc53143e19e5098850c0c258d0d54;
 :state "merged";
-:mergedAt "2026-12-03T17:42:11Z"^^dt:;
-:follows :pr8;
+at: "2026-12-03T17:42:11Z"^^dt:;
+after: :pr8;
 on: rg:.
 
 :pr10 a pr:;
@@ -171,8 +180,8 @@ note: "Proposes signed POST /imports for branch-scoped import and explicit task 
 :url <pull/10>;
 merge: c:1118c20baf06c02a19efdcd4e6a4b9ff4ed3608c;
 :state "merged";
-:mergedAt "2026-12-03T17:41:53Z"^^dt:;
-:follows :pr9;
+at: "2026-12-03T17:41:53Z"^^dt:;
+after: :pr9;
 on: :specification, :imports, :runtime, auth:, :tasks, :context, :watches, :cli, v:, rg:;
 ev: im:.
 
@@ -180,12 +189,12 @@ ii: a pr:;
 l: "Import scoped Turtle graphs and Beads tasks with explicit conflict policies";
 note: "Adds signed scoped imports and source graph exports on native SQLite and the Worker, CLI uploads, task projection and provenance, conflict clocks, shared conformance and an import profiling workload. Records the build and review preferences and reconciles both repository ontologies, including prior merge metadata.";
 :number 11;
-:workItem "tixology-4ke";
+item: "tixology-4ke";
 :url <pull/11>;
 merge: c:34d48be41c2be892fa7dc11d4481a669d65e0408;
 :state "merged";
-:mergedAt "2026-12-03T21:48:00Z"^^dt:;
-:follows :pr10, :pr9;
+at: "2026-12-03T21:48:00Z"^^dt:;
+after: :pr10, :pr9;
 on: :specification, :imports, :importConflicts, :beadsImports, :rdfImports, :runtime, :migrations, :nodes, :edges, auth:, :tasks, :context, :watches, :cli, v:, rg:;
 ev: c:157af9cd21008111c8c68a7ed322f8f30f507428,
 c:e4e5bb5330d5d2280a71dd2cd038daf2a1ef89fc, c:795a97c122546fe7746c66dea5468bf9c2d24401,
@@ -193,17 +202,17 @@ c:57108241cdc19e4e4aeafb24e0f39580f7eab425, test:imports.rs,
 qa:profile.py,
 <blob/dbffb0052abdf4be257f310c2ff52588a7058afc/qa/README.md#scoped-import-profile>.
 
-:cloudDeployAndKeystore a pr:;
+cd: a pr:;
 l: "Deploy Cloudflare Workers with Terraform and store CLI signing keys natively";
 note: "Adds Terraform deployment for distinct development and production Worker sites, local Nostr signing profiles, and deployment and credential verification. Updates the repository ontologies and reconciles the scoped-import pull request's merge metadata.";
 :number 12;
 :url <pull/12>;
 merge: c:01a19bef912ecd8367ec3f2ef06279546b62b854;
 :state "merged";
-:mergedAt "2026-12-03T23:23:55Z"^^dt:;
-:workItem "tixology-jmd", "tixology-jmd.1", "tixology-jmd.2";
-:follows ii:;
-on: :release, :operations, :cloudflareSites, :cli, signing:, v:, rg:;
+at: "2026-12-03T23:23:55Z"^^dt:;
+item: "tixology-jmd", "tixology-jmd.1", "tixology-jmd.2";
+after: ii:;
+on: :release, :operations, cfsite:, :cli, signing:, v:, rg:;
 ev: c:ff3c3cb0d4487b21b582c3c336d981369bcdf48e,
 c:90566b2ab8d4abe5347a79b3f91014c62a847c0c, c:7a3af9b65c6b090a2c277e9cb63580dd22fb2b94,
 c:653de593cf32433e0511d7e77ce19ea8a78db266.
@@ -215,10 +224,10 @@ note: "Adds deployment-wide working epochs, attenuated grants and principal revo
 :url <pull/13>;
 merge: c:5795c474bc17039d168007a73dd09b79fd00f80d;
 :state "merged";
-:mergedAt "2026-12-03T23:23:51Z"^^dt:;
-:workItem "tixology-f49";
-:follows :cloudDeployAndKeystore;
-on: :specification, :runtime, :migrations, auth:, :delegation, da:, :deploymentRecovery, lr:, :watchRecovery, :release, :cli, signing:, :operations, :cloudflareSites, :siteSetup, v:, rg:;
+at: "2026-12-03T23:23:51Z"^^dt:;
+item: "tixology-f49";
+after: cd:;
+on: :specification, :runtime, :migrations, auth:, :delegation, da:, :deploymentRecovery, lr:, :watchRecovery, :release, :cli, signing:, :operations, cfsite:, :siteSetup, v:, rg:;
 ev: c:b5f08ce28a6bf9339178b84128fd07a7867fab82,
 c:b7c666ef5c506d5f146e96e39633844beb5b4c1c, c:2264e1efc166a929dc9317b16c9427135168a2a9,
 c:6675e0dc61ed5e89261204a0f087107bec85b067, test:deployment.rs,
@@ -233,10 +242,10 @@ note: "Adds the tix command and preserves tixology, initializes local clients or
 :url <pull/14>;
 merge: c:a022bd8c5deca0da04acdd3dcfca48d7b6514ead;
 :state "merged";
-:mergedAt "2026-12-03T23:40:17Z"^^dt:;
-:workItem "tixology-siz";
-:follows :cloudDeployAndKeystore, epochs:;
-on: :specification, :release, :cliReleasePublication, :cliInstaller, :cli, :cliLocalInit, :siteSetup, v:, rg:;
+at: "2026-12-03T23:40:17Z"^^dt:;
+item: "tixology-siz";
+after: cd:, epochs:;
+on: :specification, :release, cr:, :cliInstaller, :cli, :cliLocalInit, :siteSetup, v:, rg:;
 ev: <pull/14/files>, <actions/runs/47229463523>, rc:,
 st:, ht:.
 
@@ -247,10 +256,10 @@ note: "Moves GitHub Actions jobs to Epiphytic self-hosted runners, documents dow
 :url <pull/15>;
 merge: c:28eec477971d998a65510c32f570661f3b3849f9;
 :state "merged";
-:mergedAt "2026-12-03T23:49:45Z"^^dt:;
-:workItem "tixology-35h";
-:follows :attestedCliReleases;
-on: :release, :cliReleasePublication, :cliInstaller, v:, rg:;
+at: "2026-12-03T23:49:45Z"^^dt:;
+item: "tixology-35h";
+after: :attestedCliReleases;
+on: :release, cr:, :cliInstaller, v:, rg:;
 ev: <pull/15/files>, rel:,
 rc:, ci:test_workflows.py,
 main:setup.sh, qa:installer.sh, main:README.md\#install-and-initialize-the-cli,
@@ -263,8 +272,8 @@ note: "Proposes agent claim and resume, scoped subagent provisioning, reviewed s
 :url <pull/16>;
 :state "closed";
 :closedAt "2026-12-04T08:01:47Z"^^dt:;
-:workItem "tixology-7o6", "tixology-7o6.1", "tixology-7o6.2", "tixology-7o6.3", "tixology-7o6.4", "tixology-7o6.5", "tixology-7o6.6", "tixology-7o6.7";
-:follows :orgRunnerFleet;
+item: "tixology-7o6", "tixology-7o6.1", "tixology-7o6.2", "tixology-7o6.3", "tixology-7o6.4", "tixology-7o6.5", "tixology-7o6.6", "tixology-7o6.7";
+after: :orgRunnerFleet;
 on: :specification, :tasks, :context, auth:, :delegation, signing:, :memory, :watches, :cli, :cliLocalInit, v:, rg:;
 ev: wd:,
 <blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/.beads/issues.jsonl>, <pull/16/files>,
@@ -543,8 +552,8 @@ ev: c:0d8cf3b5bc2f6b2fcf81aa7b6f47abb3887fd5e1.
 :separateCloudflareSites a d:;
 l: "Provision independent Cloudflare Workers on custom HTTPS domains";
 note: "Give development and production separate Worker names, hostnames and local Terraform state. Keep the state outside the checkout to reuse it across worktrees, with a lock for each site. Configure each Worker to verify signed requests for its own canonical HTTPS origin, with public operator verification parameters and an independent SQLite Durable Object namespace.";
-in: :cloudDeployAndKeystore;
-on: :operations, :cloudflareSites;
+in: cd:;
+on: :operations, cfsite:;
 ev: cf:main.tf,
 cf:deploy.sh,
 <blob/ee7172c96d9ada173496599e263c7e8157461c17/deploy/cloudflare/tests/sites.tftest.hcl>.
@@ -552,7 +561,7 @@ cf:deploy.sh,
 :nativeSigningProfiles a d:;
 l: "Use operating system credential storage for CLI signing profiles";
 note: "Keep Nostr signing keys in macOS Keychain or Linux Secret Service. Preserve environment credentials for headless use and reject requests that select both an explicit stored profile and environment credentials. Serialize CLI creation on Linux with a non-preemptible D-Bus name while checking and writing the profile.";
-in: :cloudDeployAndKeystore;
+in: cd:;
 on: :cli, signing:;
 ev: c:90566b2ab8d4abe5347a79b3f91014c62a847c0c,
 c:7a3af9b65c6b090a2c277e9cb63580dd22fb2b94, c:653de593cf32433e0511d7e77ce19ea8a78db266.
@@ -580,7 +589,7 @@ l: "Provision named sites with a cold public key and an explicit plan";
 note: "Keep the independent Worker, HTTPS origin, SQLite namespace and external Terraform state per site. Generalize the site names and configure the Worker with a cold public key. Keep private keys in the OS credential store. Apply a reviewed Terraform plan before initial epoch issuance. Pin site signing profiles to their public keys and verify the active epoch before enabling its working profile. Preserve the explicit issuance path for later rotations.";
 in: epochs:;
 :supersedes :separateCloudflareSites;
-on: :cli, signing:, :operations, :cloudflareSites, :siteSetup;
+on: :cli, signing:, :operations, cfsite:, :siteSetup;
 ev: c:2264e1efc166a929dc9317b16c9427135168a2a9,
 c:98831028f9a1759c1a61b5579f8081ae6968e4f9, c:514e49444d07ee576c14e05d255137b21b2dd2f3,
 main:deploy\/cloudflare\/tests\/sites.tftest.hcl, qa:setup-keyring.sh.
@@ -599,7 +608,7 @@ main:crates\/worker\/tests\/local.py.
 l: "Bind release provenance to the main-branch merge";
 note: "Use main pushes to attest the exact merge result and GitHub pull request data to identify release-eligible changes. Retry confirmation while GitHub indexes merge metadata and report a failed release selection if provenance remains unavailable. Calculate the version from the strongest change in the merged commit messages. Keep the tag on that commit and publish only after all four binaries have been attested and the draft assets have been checked. The active main ruleset requires a pull request, blocks non-fast-forward updates and deletion, and lists no bypass actors.";
 in: :attestedCliReleases;
-on: :release, :cliReleasePublication;
+on: :release, cr:;
 ev: <https://api.github.com/repos/Epiphytic/tixology/rulesets/28706046>,
 main:AGENTS.md\#trigger-a-cli-release, rel:,
 ci:release.py, ci:publish.sh.
@@ -608,7 +617,7 @@ ci:release.py, ci:publish.sh.
 l: "Require GitHub artifact attestations before installing tix";
 note: "Pin the attestation to the repository and main-branch release workflow, the tag's actual commit, and GitHub-hosted runners before replacing an installation. Private repository attestation publication requires GitHub Enterprise Cloud. Failed or unavailable verification leaves the current installation in place.";
 in: :attestedCliReleases;
-on: :cliInstaller, :cliReleasePublication;
+on: :cliInstaller, cr:;
 ev: <blob/a022bd8c5deca0da04acdd3dcfca48d7b6514ead/setup.sh>,
 <blob/a022bd8c5deca0da04acdd3dcfca48d7b6514ead/qa/installer.sh>,
 <https://docs.github.com/en/enterprise-cloud%40latest/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations>.
@@ -618,7 +627,7 @@ l: "Require signed self-hosted runner provenance for CLI installation";
 note: "Route release and check jobs to the Epiphytic epiphytic-ci runner group. Preserve GitHub attestation verification of the artifact, workflow identity and source commit. Admit an attestation only when its verified signing certificate carries the self-hosted environment, with group selection enforced by the workflow's runner routing.";
 in: :orgRunnerFleet;
 :supersedes :requireCliArtifactAttestation;
-on: :release, :cliReleasePublication, :cliInstaller, v:;
+on: :release, cr:, :cliInstaller, v:;
 ev: <pull/15/files>,
 <https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml>,
 rel:, main:setup.sh, qa:installer.sh.
@@ -683,10 +692,10 @@ note: "Implements predetermined ticket assignment and dynamic worker pools, same
 :url <pull/17>;
 merge: c:de971852e4650a34cf3354b497b5d805ae641c16;
 :state "merged";
-:mergedAt "2026-12-04T04:15:44Z"^^dt:;
-:workItem "tixology-7o6", "tixology-7o6.1", "tixology-7o6.2", "tixology-7o6.3", "tixology-7o6.4", "tixology-7o6.5", "tixology-7o6.6", "tixology-7o6.7", "tixology-7o6.8";
-:follows wdg:, :orgRunnerFleet;
-on: :specification, :migrations, auth:, :delegation, da:, :tasks, :handoff, :queue, lr:, :context, :memory, :watches, :watchRecovery, :cli, :cliLocalInit, signing:, v:, rg:, :agentWorkflows, :claimResume, :claimContext, :subagentProvisioning, :reviewedProposals, :workflowQueueWatches, :hostTurnHooks, :workerCredentialLifecycle, :supervisedWorkerLoop;
+at: "2026-12-04T04:15:44Z"^^dt:;
+item: "tixology-7o6", "tixology-7o6.1", "tixology-7o6.2", "tixology-7o6.3", "tixology-7o6.4", "tixology-7o6.5", "tixology-7o6.6", "tixology-7o6.7", "tixology-7o6.8";
+after: wdg:, :orgRunnerFleet;
+on: :specification, :migrations, auth:, :delegation, da:, :tasks, :handoff, :queue, lr:, :context, :memory, :watches, :watchRecovery, :cli, :cliLocalInit, signing:, v:, rg:, :agentWorkflows, :claimResume, :claimContext, sub:, :reviewedProposals, :workflowQueueWatches, :hostTurnHooks, wc:, :supervisedWorkerLoop;
 ev: <pull/17/files>, c:28eec477971d998a65510c32f570661f3b3849f9, main:docs\/task-loop.md,
 st:, ht:,
 ot:.
@@ -703,7 +712,7 @@ c:cb54b4aa717c9bca932ab84243160fad3a51a0a7, test:agent_context.rs.
 l: "Separate provisioned worker credentials from server authority";
 note: "Retry with the same client provisioning operation, keychain identity and server-side digest. Pin explicit handoff pointers to public keys and store project origin and ID with managed worker profiles. A worker can start with that profile and recover its project defaults. The keystore fixture exercises the assigned-key handoff, cold start, revocation, abandoned launches and retention of unmanaged signers. Collect only marked worker identities and bound tokens, honor a registered process or live lease, and renew the local deadline with a bound heartbeat. Issuer revocation remains a signed service operation over grant ancestry. Explicit local selection fails closed on a mismatched pointer.";
 in: wi:;
-on: :subagentProvisioning, :workerCredentialLifecycle, signing:, lr:;
+on: sub:, wc:, signing:, lr:;
 ev: c:4863462b58315f06331c016edf060ece50ef1647,
 c:0f37f8a1e05cb3342e41df83e32d2f7201c8a821, c:bef21a0a58ba490f8ba34df15beb4c6eb757e10d,
 c:4769654fb6f696b434aa96bcfa7b03029468c22d, c:81309e9b9b821f0898915a25af00b67410a57d1e,
@@ -731,7 +740,7 @@ test:worker_pool.rs.
 l: "Use one authenticated update protocol for three host integrations";
 note: "Use the host's documented turn hook to deliver a signer-bound comment and optional explicit state. Save the outbox alongside its public claim reference and keep the lease token in the OS credential store. Deduplicate against the original signed update after acknowledgement. Retain retryable items and show rejections. Require explicit state for completion.";
 in: wi:;
-on: :hostTurnHooks, lr:, :workerCredentialLifecycle;
+on: :hostTurnHooks, lr:, wc:;
 ev: c:e71c93d3e27a622534d3968dbc0ab8a8073c70be, main:integrations\/agent-turn\/README.md,
 qa:agent_turn.py, qa:live_agent_turn.py.
 
@@ -746,7 +755,7 @@ ev: cs:init.rs, main:crates\/cli\/README.md.
 l: "Exercise the workflow on both runtimes and with actual agent host launches";
 note: "Run shared signed contracts against native SQLite and local workerd. Use actual installed Codex, Claude Code and Antigravity CLI for turn-hook delivery. Test worker collection with real disposable macOS Keychain and Linux Secret Service stores. The release-check workflow includes a Linux collection job on the configured Epiphytic fleet. The local run also used fresh Codex and Claude Code sessions for a scoped proposal and review, then claimed the approved follow-up with an independent worker. The GitHub check rollup was empty when this history was reconciled.";
 in: wi:;
-on: v:, :hostTurnHooks, :workerCredentialLifecycle, :agentWorkflows;
+on: v:, :hostTurnHooks, wc:, :agentWorkflows;
 ev: c:83e1d161e39a57f5ca99e41d0df3ad832ad852be,
 c:ef2ab4ad2a6ffe671691ba2c99cbe8847e1ae897, c:4c01710981ef20a6d3e701c17da56bf39c4e8cc2,
 test:agent_context.rs, qa:live_agent_turn.py,
@@ -773,7 +782,7 @@ test:imports.rs, ot:.
 l: "Fence worker continuation on acknowledged ticket completion";
 note: "An explicitly prepared completion, accepted delivery and the server’s completed status gate the next claim. Run the successor in a fresh host process. Preserve the binding when a worker stops before satisfying the gate and remove per-ticket state after completion. On the recorded local run, a pointer-only worker completed two tickets in distinct Claude Code sessions in 19.34 seconds. Twelve deterministic adapter tests passed. The same delivery integration was also exercised in real Codex, Claude Code and Antigravity CLI sessions. The shared conformance run passed 52 cases plus interactive terminal review on each of native SQLite and local workerd.";
 in: wi:;
-on: :supervisedWorkerLoop, :workflowQueueWatches, :hostTurnHooks, :workerCredentialLifecycle, v:;
+on: :supervisedWorkerLoop, :workflowQueueWatches, :hostTurnHooks, wc:, v:;
 ev: c:d91037c670d225f55fb166d980186ff585e5d625, qa:agent_turn.py,
 qa:live_agent_turn.py, qa:run.py, qa:approval_tui.py.
 
@@ -784,10 +793,10 @@ note: "Proposes acknowledged revisions, forced takeover, informational comments 
 :url <pull/18>;
 :state "merged";
 merge: c:e7480dccde3714ad59c48e23743ed5267d1c6e86;
-:mergedAt "2026-12-04T05:07:21Z"^^dt:;
-:workItem "tixology-tdd";
-:follows wi:;
-on: :tasks, :queue, lr:, :claimResume, :claimContext, :delegation, da:, signing:, :workerCredentialLifecycle, :hostTurnHooks, :watches, v:, rg:;
+at: "2026-12-04T05:07:21Z"^^dt:;
+item: "tixology-tdd";
+after: wi:;
+on: :tasks, :queue, lr:, :claimResume, :claimContext, :delegation, da:, signing:, wc:, :hostTurnHooks, :watches, v:, rg:;
 ev: <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md>,
 <blob/e7d61770ec25b77058c2dd53ddc7a033f8d06379/.beads/issues.jsonl>, <pull/18/files>,
 ot:.
@@ -803,14 +812,14 @@ ev: claimDesign:the-work-a-claim-covers.
 l: "Propose per-reference secret designation and exclusive checkout";
 note: "Resolve each reference to the nearest designation with explicit inheritance blocking. Even offline designations reserve the reference. Multiple managers can be designated at one scope and only one holds checkout. Rotate its generation on acquisition, invalidate dependent checkouts on revocation, and require the current worker claim and manager recipient policy for issuance.";
 in: rd:;
-on: :delegation, da:, :claimContext, :workerCredentialLifecycle;
+on: :delegation, da:, :claimContext, wc:;
 ev: claimDesign:who-can-supply-a-secret.
 
 :fenceSecretDeliveryAndCustody a d:;
 l: "Propose recipient encryption and generation checks for secret use";
 note: "Execute trusted manager recipes and exchange signed, recipient-encrypted bundles tied to the worker lease and manager checkout. Verify authority before invoking the provider, at delivery and immediately before each plaintext release. Compare expiry only for valid deliveries and replace complete bundles without mixing fields. Cache ciphertext in worker process memory, keep values out of audit and context, and evict on authority loss, expiry or shutdown.";
 in: rd:;
-on: :claimContext, lr:, signing:, :workerCredentialLifecycle, :hostTurnHooks, :watches, v:;
+on: :claimContext, lr:, signing:, wc:, :hostTurnHooks, :watches, v:;
 ev: claimDesign:request-delivery-and-local-custody,
 claimDesign:acceptance-cases.
 
@@ -819,9 +828,9 @@ l: "feat: protect claimed revisions and deliver scoped secrets";
 note: "Implements acknowledged revisions, immutable context, forced takeover, cursor comments, scoped manager checkouts and credential delivery. Moves release checks to pull_request. Reconciles the graphs with the merged design and compacts Turtle.";
 :number 19 ; :url <pull/19> ; :state "merged";
 merge: c:737e4e8dcc6009816a4654a76a73967e50df1eb2;
-:mergedAt "2026-12-04T08:01:05Z"^^dt:;
-:workItem "tixology-94q";
-:follows rd:;
+at: "2026-12-04T08:01:05Z"^^dt:;
+item: "tixology-94q";
+after: rd:;
 on: :claimedTicketRevisions, :scopedSecretManagement, :secretDelivery,
 :tasks, :claimContext, :hostTurnHooks, :migrations, :release, v:, rg:;
 ev: <pull/19/files>, main:docs\/task-loop.md, main:docs\/scoped-secrets.md,
@@ -849,12 +858,12 @@ fp: a pr:;
 l: "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants";
 :number 20 ; :url <pull/20> ; :state "merged";
 merge: c:16995ab1db7a7dc740d635809a2c348cdc78522e;
-:mergedAt "2026-12-04T17:24:12Z"^^dt:;
+at: "2026-12-04T17:24:12Z"^^dt:;
 note: "Introduces the OIDC and SPIFFE plan and integrates the implementation from PR 22 into main. Includes principal mapping, trust rotation, interactive login, workload reads and writes, pool reads, individual mutation grants and cross-host verification. Reconciles both repository graphs with the scoped knowledge plan merged in PR 21.";
-:workItem "tixology-78t";
-:follows ri:;
+item: "tixology-78t";
+after: ri:;
 on: auth:, :jwt, :federatedTrust, :spiffe, :delegation, :federatedPools, :migrations,
-:runtime, :cli, :cliFederatedProfiles, signing:, :cloudflareSites, :queue, :claimResume, :watches, :watchRecovery, v:, rg:;
+:runtime, :cli, :cliFederatedProfiles, signing:, cfsite:, :queue, :claimResume, :watches, :watchRecovery, v:, rg:;
 ev: <pull/20/files>, c:aa66e3605780221023faecc31722c49d8e7da729,
 main:docs\/superpowers\/plans\/2026-12-04-federated-auth.md, main:\.beads\/issues.jsonl,
 <pull/16>, <pull/19>, <pull/21>, <pull/22>, main:docs\/federated-auth.md, main:docs\/federated-auth-performance.md,
@@ -881,25 +890,25 @@ in: fp:;
 on: auth:, :delegation, :queue, :claimResume, :watches, v:;
 ev: federated:recommended-pattern-for-pools-and-individual-agents.
 
-:scopedKnowledgePlan a pr: ;
-  l: "docs: plan scoped knowledge graphs and custom schemas" ;
-  :number 21 ; :url <pull/21> ; :state "merged" ;
-  merge: c:49f57ad84442774cd7dc6e110ff5e06183376c35 ;
-  :mergedAt "2026-12-04T15:50:09Z"^^dt: ;
-  :follows ri: ;
-  on: :rdfImports, :search, :claimContext, rg: ;
-  note: "Proposes source-owned assertions, permission-filtered traversal and versioned project shapes. Geas remains authoritative for accepted research snapshots. Includes cross-host fixtures and a profiling plan." ;
-  ev: <pull/21/files>, <blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md> .
+:scopedKnowledgePlan a pr:;
+l: "docs: plan scoped knowledge graphs and custom schemas";
+:number 21; :url <pull/21>; :state "merged";
+merge: c:49f57ad84442774cd7dc6e110ff5e06183376c35;
+at: "2026-12-04T15:50:09Z"^^dt:;
+after: ri:;
+on: :rdfImports, :search, :claimContext, rg:;
+note: "Proposes source-owned assertions, permission-filtered traversal and versioned project shapes. Geas remains authoritative for accepted research snapshots. Includes cross-host fixtures and a profiling plan.";
+ev: <pull/21/files>, <blob/main/docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md>.
 
 fa: a pr:;
 l: "feat(auth): authenticate OIDC and SPIFFE agents with scoped grants";
 :number 22; :url <pull/22>; :state "merged";
 merge: c:37885b42b02a330364d31489095f40c77dfc215c;
-:mergedAt "2026-12-04T17:19:19Z"^^dt:;
-:workItem "tixology-78t";
-:follows fp:;
+at: "2026-12-04T17:19:19Z"^^dt:;
+item: "tixology-78t";
+after: fp:;
 on: auth:, :jwt, :federatedTrust, :spiffe, :delegation, :federatedPools, :migrations,
-:runtime, :cliFederatedProfiles, signing:, :cloudflareSites, :queue, :claimResume, :watches, :watchRecovery, v:, rg:;
+:runtime, :cliFederatedProfiles, signing:, cfsite:, :queue, :claimResume, :watches, :watchRecovery, v:, rg:;
 ev: <pull/22/files>, main:docs\/federated-auth.md, main:docs\/federated-auth-performance.md, st:, ht:, ot:.
 
 :enforceFederatedCredentialBoundaries a d:;
@@ -926,58 +935,58 @@ in: fa:;
 on: :cliFederatedProfiles, signing:, :spiffe, :claimResume;
 ev: cs:oidc.rs, cs:federation.rs, cs:workload_tls.rs, qa:oidc_session.py, qa:spiffe_session.py.
 
-:devWorkerRelease a pr: ;
-  l: "feat(deploy): provision dev and prod locally with R2 state" ;
-  :number 25 ; :url <pull/25> ; :state "merged" ;
-  merge: c:05e162110157d222dc098555f283660636aeda5a ;
-  :mergedAt "2026-12-05T06:22:20Z"^^dt: ;
-  :workItem "tixology-nub", "tixology-d6c", "tixology-qbs", "tixology-hcq", "tixology-rvt", "tixology-wcp", "tixology-at3" ;
-  note: "Uses local Terraform, cf onboarding and private R2. CLI releases stay separate. Live dev/prod passed state pulls, epochs, bootstrap and signed ready. Records PR 20’s merge." ;
-  :follows fp: ;
-  on: :release, :cliReleasePublication, :operations, :cloudflareSites, :siteSetup, v:, rg: ;
-  ev: <pull/25/files>, rel:, cfm:deploy.sh, main:docs\/operations.md, main:\.beads\/issues.jsonl, ot: .
+dr: a pr:;
+l: "feat(deploy): provision dev and prod locally with R2 state";
+:number 25; :url <pull/25>; :state "merged";
+merge: c:05e162110157d222dc098555f283660636aeda5a;
+at: "2026-12-05T06:22:20Z"^^dt:;
+item: "tixology-nub", "tixology-d6c", "tixology-qbs", "tixology-hcq", "tixology-rvt", "tixology-wcp", "tixology-at3";
+note: "Uses local Terraform, cf onboarding and private R2. CLI releases stay separate. Live dev/prod passed state pulls, epochs, bootstrap and signed ready. Records PR 20’s merge.";
+after: fp:;
+on: :release, cr:, :operations, cfsite:, :siteSetup, v:, rg:;
+ev: <pull/25/files>, rel:, cfm:deploy.sh, main:docs\/operations.md, main:\.beads\/issues.jsonl, ot:.
 
-:deployPublishedReleaseToDev a d: ;
-  l: "Gate development deployment on published release provenance" ;
-  note: "Earlier PR revision verified the latest release commit, inherited dev bindings, and checked traffic and HTTPS cold root. It used a Worker-scoped GitHub token." ;
-  in: :devWorkerRelease ;
-  on: :release, :cliReleasePublication, :operations, :cloudflareSites ;
-  ev: c:ab96a92a2b3bbc266c74d956f1a86681a76f4fee .
+:deployPublishedReleaseToDev a d:;
+l: "Gate development deployment on published release provenance";
+note: "Earlier PR revision verified the latest release commit, inherited dev bindings, and checked traffic and HTTPS cold root. It used a Worker-scoped GitHub token.";
+in: dr:;
+on: :release, cr:, :operations, cfsite:;
+ev: c:ab96a92a2b3bbc266c74d956f1a86681a76f4fee.
 
-:onboardDeploymentCredentials a d: ;
-  l: "Separate deployment and state credentials" ;
-  note: "Earlier PR revision used Wrangler OAuth for discovery and a separate manually supplied issuer for provisioning and R2 tokens." ;
-  in: :devWorkerRelease ;
-  on: :siteSetup, :cloudflareSites, :operations ;
-  ev: c:e7fc2d61ac8c8af3ca704f2e97218154dd42430c .
+:onboardDeploymentCredentials a d:;
+l: "Separate deployment and state credentials";
+note: "Earlier PR revision used Wrangler OAuth for discovery and a separate manually supplied issuer for provisioning and R2 tokens.";
+in: dr:;
+on: :siteSetup, cfsite:, :operations;
+ev: c:e7fc2d61ac8c8af3ca704f2e97218154dd42430c.
 
-:storeTerraformStateInR2 a d: ;
-  l: "Keep per-site Terraform state in private R2" ;
-  note: "Lock per-site S3 keys. Guard the backup path before conditional upload. Verify remote bytes before retaining a backup and marking local state migrated." ;
-  in: :devWorkerRelease ;
-  on: :siteSetup, :cloudflareSites, :operations ;
-  ev: cfm:main.tf, cfm:deploy.sh, cfm:tests\/test_deploy.py, cfm:state.md, rc: .
+:storeTerraformStateInR2 a d:;
+l: "Keep per-site Terraform state in private R2";
+note: "Lock per-site S3 keys. Guard the backup path before conditional upload. Verify remote bytes before retaining a backup and marking local state migrated.";
+in: dr:;
+on: :siteSetup, cfsite:, :operations;
+ev: cfm:main.tf, cfm:deploy.sh, cfm:tests\/test_deploy.py, cfm:state.md, rc:.
 
-:deployBothSitesLocally a d: ;
-  l: "Deploy dev and prod from operator checkouts" ;
-  note: "Approve local Terraform plans for both sites. Keep locked R2 state and separate attested CLI releases." ;
-  in: :devWorkerRelease ;
-  :supersedes :deployPublishedReleaseToDev ;
-  on: :release, :operations, :cloudflareSites, :siteSetup ;
-  ev: cfm:deploy.sh, rel:, ci:test_workflows.py, main:docs\/operations.md .
+:deployBothSitesLocally a d:;
+l: "Deploy dev and prod from operator checkouts";
+note: "Approve local Terraform plans for both sites. Keep locked R2 state and separate attested CLI releases.";
+in: dr:;
+:supersedes :deployPublishedReleaseToDev;
+on: :release, :operations, cfsite:, :siteSetup;
+ev: cfm:deploy.sh, rel:, ci:test_workflows.py, main:docs\/operations.md.
 
-:useCfForOnboarding a d: ;
-  l: "Use the cf CLI session for deployment onboarding" ;
-  note: "Use the authenticated cf session for discovery, scoped token issuance and private R2 checks. Narrow provisioning to Workers Scripts Write and configured zones. Verify issued credentials before local delivery." ;
-  in: :devWorkerRelease ;
-  :supersedes :onboardDeploymentCredentials ;
-  on: :siteSetup, :cloudflareSites, :operations ;
-  ev: cfm:credentials.py, cfm:discovery.py, cfm:tests\/test_credentials.py, cfm:tests\/test_discover.py, cfm:credentials.md, rc: .
+:useCfForOnboarding a d:;
+l: "Use the cf CLI session for deployment onboarding";
+note: "Use the authenticated cf session for discovery, scoped token issuance and private R2 checks. Narrow provisioning to Workers Scripts Write and configured zones. Verify issued credentials before local delivery.";
+in: dr:;
+:supersedes :onboardDeploymentCredentials;
+on: :siteSetup, cfsite:, :operations;
+ev: cfm:credentials.py, cfm:discovery.py, cfm:tests\/test_credentials.py, cfm:tests\/test_discover.py, cfm:credentials.md, rc:.
 
 :liveDevProject a pr:;
 l: "docs: direct repository agents to the live dev project";
 :number 26; :url <pull/26>; :state "open";
-:follows :devWorkerRelease;
+after: dr:;
 on: rg:, :rdfImports, :beadsImports, :agentWorkflows, :hostTurnHooks;
 ev: <pull/26/files>, main:AGENTS.md, st:, ht:, test:imports.rs.
 
@@ -987,3 +996,16 @@ note: "Track new work on dev. The local Beads export and 49-issue main snapshot 
 in: :liveDevProject;
 on: rg:, :rdfImports, :beadsImports, :agentWorkflows;
 ev: <pull/26>, main:AGENTS.md, beads:issues.jsonl, beads:interactions.jsonl, test:imports.rs.
+
+:gitScopedIdentityPr a pr:;
+l: "feat(cli): configure scoped identities for repositories and worktrees";
+:number 27; :url <pull/27>; :state "open"; after: :liveDevProject;
+on: :gitScopedIdentities, :cli, signing:, wc:, :hostTurnHooks;
+ev: <pull/27/files>, cs:scoped_init.rs, cs:scope_config.rs, qa:worktree_identities.py.
+
+:separateWorktreeSigners a d:;
+l: "Delegate each worktree's authority from its repository key";
+note: "Share one project target while giving each linked worktree a separately revocable signer. A supervisor selects task, phase or full scope before handing the checkout to an agent. Native key storage and Git registration identify the signer across subdirectories.";
+in: :gitScopedIdentityPr;
+on: :gitScopedIdentities, signing:, :hostTurnHooks;
+ev: <pull/27>, main:AGENTS.md, cs:scoped_init.rs, qa:worktree_identities.py, qa:plugin_discovery.py.
