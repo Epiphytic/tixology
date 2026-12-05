@@ -169,12 +169,16 @@ After exit `3`, a mutation may already have committed. Retry an atomic handoff w
 
 Start an agent or a shell through `tix session run` while you can approve access
 to its Nostr key in the OS credential store. Run it from the enrolled worktree
-to use that worktree's identity, or select a dedicated standalone profile.
+to use its configured identity, origin and project. Outside an enrolled checkout,
+supply the origin and project along with the worker profile.
 
 ```sh
 tix session run -- codex
-tix --profile my-agent session run -- sh
+tix --origin https://tix.example.org --project example --profile my-agent session run -- sh
 ```
+
+For a scheduled job on macOS, use `tix session run --no-prompt -- COMMAND`
+to fail immediately if startup would require an authorization dialog.
 
 The session loads the key before launching the command. If access is denied
 or key loading fails, the host does not start. Descendants use the session
@@ -184,7 +188,7 @@ variables, pass through `PATH`, `TIXOLOGY_SESSION_SOCKET`,
 invocation uses. The session puts its own executable first on the child's
 `PATH` under both CLI names and supplies the same executable to the hooks.
 
-The session pins the signer and any selected origin and project. It ends when
+The session pins the signer, origin and project. It ends when
 the command exits. Treat the capability value as a credential because a
 descendant that holds it can sign within the session's scope. The agent-turn
 launcher handles session setup for both individual hosts and supervised
