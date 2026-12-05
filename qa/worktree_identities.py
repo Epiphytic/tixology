@@ -1,0 +1,101 @@
+"""Exercise scoped Git defaults via SQLite or workerd and a disposable macOS keychain.
+
+Run on macOS: python3 qa/worktree_identities.py /absolute/path/to/tix native worker
+"""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+from time import perf_counter
+
+from live_agent_turn import SECURITY, command
+import run
+
+
+def exercise(root, tix, host):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "TIXOLOGY_"))}
+    env.update(XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"),
+               TIXOLOGY_KEYCHAIN=str(root / "fixture.keychain-db"), GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL=os.devnull)
+    repo = root / "repository"
+    repo.mkdir()
+
+    def cli(*args, cwd=repo, data=None):
+        return command([tix, *args], cwd=cwd, env=env, data=data)
+
+    def git(*args):
+        return command(["git", *args], cwd=repo, env=env)
+
+    def denied(*args, cwd):
+        result = subprocess.run([tix, *args], cwd=cwd, env=env, capture_output=True, timeout=15)
+        assert result.returncode != 0, args
+
+    def node(key, path):
+        return cli("request", "POST", "/nodes", "--json", "-",
+                   data=json.dumps({"id": key, "path": path, "title": key}))
+
+    git("init", "-q")
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",
+        "commit", "--allow-empty", "-qm", "fixture")
+    with ExitStack() as stack:
+        password = secrets.token_hex(24)
+        path = env["TIXOLOGY_KEYCHAIN"]
+        command([SECURITY, "create-keychain", "-p", password, path], env=env)
+        stack.callback(command, [SECURITY, "delete-keychain", path], env=env)
+        command([SECURITY, "unlock-keychain", "-p", password, path], env=env)
+        cold = cli("--profile", "fixture-cold", "key", "generate")
+        epoch = cli("--profile", "fixture-epoch", "key", "generate")
+        origin = stack.enter_context(host(str(root / "db"), cold_root=cold))
+        cli("--origin", origin, "--profile", "fixture-cold", "authority", "epoch", "initial", epoch)
+        cli("--origin", origin, "--profile", "fixture-epoch", "init", "--global")
+        cli("--project", "fixture", "init", "--repo")
+        parent = cli("pubkey")
+        assert parent not in (cold, epoch)
+        cli("--project", "fixture", "init", "--repo")
+        assert cli("pubkey") == parent
+        node("phase", "/task/phase/")
+        node("child", "/task/phase/child/")
+        node("outside", "/task/outside/")
+        keys = {parent, cold, epoch}
+        for scope, flags in [("task", ["--task", "child"]), ("phase", ["--phase", "phase"]),
+                             ("full", ["--full"])]:
+            worktree = root / scope
+            git("worktree", "add", "--detach", str(worktree))
+            nested = worktree / "subdir"
+            nested.mkdir()
+            denied("pubkey", cwd=nested)
+            cli("init", "--worktree", *flags, cwd=nested)
+            key = cli("pubkey", cwd=worktree)
+            assert key not in keys
+            keys.add(key)
+            cli("init", "--worktree", *flags, cwd=worktree)
+            assert cli("pubkey", cwd=nested) == key
+            assert json.loads(cli("read", "child", cwd=nested))["id"] == "child"
+            if scope == "full":
+                assert json.loads(cli("read", "outside", cwd=nested))["id"] == "outside"
+            else:
+                denied("claim", "outside", cwd=nested)
+            if scope == "task":
+                denied("init", "--worktree", "--full", cwd=nested)
+                denied("claim", "phase", cwd=nested)
+            if scope == "phase":
+                assert json.loads(cli("read", "phase", cwd=nested))["id"] == "phase"
+        before = perf_counter()
+        for _ in range(10):
+            assert cli("pubkey", cwd=nested) == key
+        print(f"{host.__name__}: verified four distinct scoped identities and two authority keys. "
+              f"10 nested Git resolution + Keychain pubkey CLI calls: {perf_counter() - before:.3f}s.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cli", type=Path)
+    parser.add_argument("hosts", nargs="+", choices=("native", "worker"))
+    args = parser.parse_args()
+    for name in args.hosts:
+        with tempfile.TemporaryDirectory(prefix="tix-worktree-qa-") as directory:
+            exercise(Path(directory).resolve(), args.cli.resolve(), getattr(run, name))
