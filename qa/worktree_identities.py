@@ -67,6 +67,17 @@ def exercise(root, tix, host, native_server=None):
         node("phase", "/task/phase/")
         node("child", "/task/phase/child/")
         node("outside", "/task/outside/")
+        def verify_revoked_retry(tree, flags, key, active):
+            # This issuer-scoped operation revokes provisioned grants, leaving the
+            # successful response in the server's operation replay cache.
+            receipt = json.loads(cli("subagent", "revoke", key))
+            assert receipt["revoked"] > 0 and receipt["assignee"] == key
+            denied("read", "child", cwd=tree)
+            active.rename(active.with_suffix(".pending.json"))
+            denied("init", "--worktree", *flags, cwd=tree)
+            assert not active.exists(), "a replay published a revoked signer"
+
+        limited = []
         keys = {parent, cold, epoch}
         for scope, flags in [("task", ["--task", "child"]), ("phase", ["--phase", "phase"]),
                              ("full", ["--full"])]:
@@ -93,6 +104,7 @@ def exercise(root, tix, host, native_server=None):
             if scope == "full":
                 assert json.loads(cli("read", "outside", cwd=nested))["id"] == "outside"
             else:
+                limited.append((worktree, flags, key, active))
                 denied("claim", "outside", cwd=nested)
             if scope == "task":
                 denied("init", "--worktree", "--full", cwd=nested)
@@ -126,15 +138,13 @@ def exercise(root, tix, host, native_server=None):
         ambient = subprocess.run([tix, "pubkey"], cwd=root / "task", env={**env, "TIXOLOGY_PROFILE": profile},
                                  text=True, capture_output=True, timeout=15)
         assert ambient.returncode != 0, "inherited full-worktree profile replaced the task signer"
-        cli("subagent", "revoke", key)
-        denied("read", "child", cwd=nested)
-        active.rename(pending)
-        denied("init", "--worktree", "--full", cwd=nested)
-        assert not active.exists(), "a replay published a revoked signer"
+        verify_revoked_retry(worktree, flags, key, active)
         git("worktree", "remove", "--force", str(worktree))
         cli("credentials", "gc")
         denied("--profile", profile, "pubkey", cwd=root)
         assert set(enrollments.iterdir()) == prior_records, "removed worktree left local enrollment records"
+        for enrollment in limited:
+            verify_revoked_retry(*enrollment)
         assert cli("pubkey") == parent
         print(f"{host.__name__}: verified four distinct scoped identities and two authority keys. "
               f"10 nested Git resolution + Keychain pubkey CLI calls: {elapsed:.3f}s.")
