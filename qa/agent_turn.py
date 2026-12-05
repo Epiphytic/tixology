@@ -28,6 +28,8 @@ class AgentTurn(unittest.TestCase):
         binary.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys, time\n"
+            "if sys.argv[1:] == ['pubkey']:\n"
+            "    sys.exit(0 if os.environ.get('TEST_SESSION_ACTIVE') == '1' else 1)\n"
             "if sys.argv[1:4] == ['session', 'run', '--']:\n"
             "    if os.environ.get('TEST_SESSION_FAILURE'): sys.exit(42)\n"
             "    with open(os.environ['TEST_SESSION_LOG'], 'a') as output: print('start', file=output)\n"
@@ -356,6 +358,19 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
         result, _ = self.worker_loop(complete=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.directory / "session.log").read_text().splitlines(), ["start"])
+
+    def test_launcher_reuses_verified_session_and_refuses_stale_session(self):
+        self.env["TIXOLOGY_SESSION_SOCKET"] = "/unused/test-socket"
+        self.env["TIXOLOGY_SESSION_CAPABILITY"] = "fixture"
+        args = [sys.executable, HOOK.with_name("agent-launch.py"), "--", sys.executable,
+                "-c", "print('host started')"]
+        for active in ("0", "1"):
+            with self.subTest(active=active):
+                result = subprocess.run(args, env={**self.env, "TEST_SESSION_ACTIVE": active},
+                                        cwd=self.directory, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, active == "1", result.stderr)
+                self.assertEqual("host started" in result.stdout, active == "1")
+                self.assertFalse((self.directory / "session.log").exists())
 
     def test_failed_session_preflight_does_not_start_host(self):
         self.env["TEST_SESSION_FAILURE"] = "1"

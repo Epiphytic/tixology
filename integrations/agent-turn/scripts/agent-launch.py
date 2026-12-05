@@ -84,8 +84,14 @@ def main(arguments):
     if options.max_tickets is not None and (not options.loop or options.max_tickets < 1):
         parser.error("--max-tickets requires --loop and a positive count")
     if not supervised and not in_session:
-        os.execv(binary, [binary, "session", "run", "--", sys.executable,
-                          str(Path(__file__).resolve()), "--in-session", *arguments])
+        if options.loop:
+            os.environ.pop("TIXOLOGY_TURN_BINDING", None)
+        if any(key in os.environ for key in ("TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY")):
+            subprocess.run([binary, "pubkey"], cwd=workspace_directory(), check=True,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        else:
+            os.execv(binary, [binary, "session", "run", "--", sys.executable,
+                              str(Path(__file__).resolve()), "--in-session", *arguments])
     if supervised:
         return serve(binary, options.loop, options.max_tickets,
                      lambda env: launch(binary, "--attached-host", host, env))
