@@ -451,10 +451,10 @@
   up: :signingProfiles ;
   l: "Bind, renew and collect disposable worker credentials" ;
   r:seeAlso :delegateScopedSecretManagement, :fenceSecretDeliveryAndCustody ;
-  c: "The binding and local inventory carry public references while signing keys and lease tokens stay in macOS Keychain or Linux Secret Service. An acknowledged completion retires its token. A successful bound heartbeat refreshes the stored deadline. The launcher registers the worker process and start identity and requests collection at exit. Explicit collection and periodic CLI sweeps retire expired tokens. Enrolled worktree keys survive while their Git registration remains live. Other newly provisioned workers have up to 24 hours to attach a process. A later sweep collects its managed key once neither a live registered process nor an active bound lease protects it. Manually created profiles, cold roots and working epoch keys remain outside the managed worker inventory. Local cleanup and issuer-scoped server revocation are separate operations. Separate OS accounts or isolated keychains are required when workers must be prevented from reading one another’s secrets." ;
+  c: "The binding and local inventory carry public references while signing keys and lease tokens stay in macOS Keychain or Linux Secret Service. An acknowledged completion retires its token. A successful bound heartbeat refreshes the stored deadline. The launcher registers the worker process and start identity and requests collection at exit. Explicit collection and periodic CLI sweeps retire expired tokens. Enrolled keys survive while their Git worktree registration remains live. Collection removes the retired key and its matching local enrollment files. Other newly provisioned workers have up to 24 hours to attach a process. A later sweep collects its managed key once neither a live registered process nor an active bound lease protects it. Manually created profiles, cold roots and working epoch keys remain outside the managed worker inventory. Local cleanup and issuer-scoped server revocation are separate operations. Separate OS accounts or isolated keychains are required when workers must be prevented from reading one another’s secrets." ;
   impl: cli:lifecycle.rs, cli:keystore.rs,
     turn:scripts\/agent-launch.py, gh:release-checks.yml ;
-  test: qa:credential_gc.py, ct:keystore.rs, qa:live_agent_turn.py .
+  test: qa:credential_gc.py, ct:keystore.rs, qa:worktree_identities.py, qa:live_agent_turn.py .
 
 :supervisedWorkerLoop a cap: ;
   up: :agentWorkflows ;
@@ -495,6 +495,6 @@
 :gitScopedIdentities a cap: ;
   up: :cli ;
   l: "Repository and linked worktree signing identities" ;
-  c: "Global enrollment pins a deployment's cold root and active epoch. The epoch grants a repository key maintainer rights in one project. A linked worktree receives a distinct repository-issued key. Task scope permits read, write, claim and suggest on the named task subtree plus specification and history reads. Phase adds approval and onward delegation. Full mirrors repository grants and requires explicit selection. Nested commands use the checkout binding. An unconfigured linked tree cannot inherit its repository signer. Repeating enrollment preserves the identity and scope. The agent-turn worktree-setup skill guides supervisor enrollment." ;
+  c: "Global enrollment pins a deployment's cold root and active epoch. The epoch grants a repository key maintainer rights in one project. A linked worktree receives a distinct repository-issued key. Task scope permits read, write, claim and suggest on the named task subtree plus specification and history reads. Phase adds approval and onward delegation. Full mirrors repository grants and requires explicit selection. Nested commands use the checkout binding. An unconfigured linked tree cannot inherit its repository signer. Ambient profiles from other worktrees are rejected. Retries retain the original deployment, project, key and scope. The agent-turn worktree-setup skill guides supervisor enrollment." ;
   impl: cli:scope_config.rs, cli:scoped_init.rs, cli:lifecycle.rs, turn:skills\/worktree-setup\/SKILL.md ;
-  test: ct:scoped_defaults.rs, qa:worktree_identities.py, qa:plugin_discovery.py .
+  test: ct:scoped_defaults.rs, qa:worktree_identities.py, qa:secret-service.sh, qa:plugin_discovery.py .
