@@ -744,10 +744,26 @@ pub(crate) fn wait_backoff(duration: Duration) {
     });
 }
 
-pub(crate) fn parse_error(clock: Clock, code: u8) {
-    // Recover selector arguments through Clap itself. Persist only the fixed
-    // failure category when the submitted command could not be parsed.
-    let Ok(matches) = Options::command().ignore_errors(true).try_get_matches() else {
+pub(crate) fn parse_exit(clock: Clock, error: &clap::Error) {
+    use clap::error::ErrorKind;
+
+    let command = match error.kind() {
+        ErrorKind::DisplayHelp => "help",
+        ErrorKind::DisplayVersion => "version",
+        _ if error.exit_code() != 0 => "parse-error",
+        _ => return,
+    };
+    let mut parser = Options::command().ignore_errors(true);
+    if command != "parse-error" {
+        // Clap always returns display requests as errors, even in partial
+        // parsing mode. With the built-ins disabled, the same token stops
+        // parsing as an unknown argument and leaves the preceding selectors.
+        parser = parser
+            .disable_help_flag(true)
+            .disable_help_subcommand(true)
+            .disable_version_flag(true);
+    }
+    let Ok(matches) = parser.try_get_matches() else {
         return;
     };
     let options = Options {
@@ -761,8 +777,8 @@ pub(crate) fn parse_error(clock: Clock, code: u8) {
         debug: false,
         command: Command::Pubkey,
     };
-    begin(clock, &options, vec!["parse-error".into()]);
-    finish(clock, code);
+    begin(clock, &options, vec![command.into()]);
+    finish(clock, error.exit_code() as u8);
 }
 
 #[cfg(test)]

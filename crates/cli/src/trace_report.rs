@@ -714,6 +714,8 @@ fn command(event: &TraceEvent) -> &'static str {
         (Some(root), None, _, _) => match root {
             "init" => "init",
             "parse-error" => "parse-error",
+            "help" => "help",
+            "version" => "version",
             "setup" => "setup",
             "pubkey" => "pubkey",
             "login" => "login",

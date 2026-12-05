@@ -328,3 +328,83 @@ fn enabled_truncated_prompt_drains_the_pipe_and_marks_the_input_partial() {
     assert_eq!(result["events"][0]["coverage"], "partial");
     assert_eq!(result["events"][0]["private_text"], "Complete first line\n");
 }
+
+#[test]
+fn help_and_version_are_counted_in_the_enrolled_project_without_changing_output() {
+    let fixture = Fixture::new();
+    let origin = "http://127.0.0.1:49152";
+    let calls: &[(&[&str], &str)] = &[
+        (&["--help"], "help"),
+        (&["credentials", "gc", "--help"], "help"),
+        (&["help", "credentials", "gc"], "help"),
+        (&["-V"], "version"),
+    ];
+    let baseline: Vec<_> = calls
+        .iter()
+        .map(|(args, _)| fixture.cli("repo", origin, args))
+        .collect();
+    assert!(baseline.iter().all(|output| output.status.success()));
+    assert_eq!(fs::read_dir(fixture.0.join("state")).unwrap().count(), 0);
+
+    json(fixture.cli("repo", origin, &["trace", "enable"]));
+    for ((args, _), expected) in calls.iter().zip(&baseline) {
+        let actual = fixture.cli("repo", origin, args);
+        assert_eq!(actual.status, expected.status);
+        assert_eq!(actual.stdout, expected.stdout);
+        assert_eq!(actual.stderr, expected.stderr);
+    }
+    assert!(fixture.cli("other", origin, &["--help"]).status.success());
+    assert!(
+        fixture
+            .cli("repo", "http://127.0.0.1:49153", &["--version"])
+            .status
+            .success()
+    );
+
+    assert!(
+        fixture
+            .cli(
+                "repo",
+                origin,
+                &[
+                    "credentials",
+                    "gc",
+                    "--project",
+                    "nested-project-sentinel",
+                    "--help"
+                ]
+            )
+            .status
+            .success()
+    );
+    let export = json(fixture.cli("repo", origin, &["trace", "export", "--include-private"]));
+    assert!(!export.to_string().contains("nested-project-sentinel"));
+    let events = export["events"].as_array().unwrap();
+    let completed: Vec<_> = events
+        .iter()
+        .filter(|event| event["kind"] == "invocation")
+        .collect();
+    assert_eq!(completed.len(), calls.len());
+    for (event, (_, command)) in completed.iter().zip(calls) {
+        assert_eq!(event["command"], serde_json::json!([command]));
+        assert_eq!(event["exit_status"], 0);
+        assert!(
+            events
+                .iter()
+                .any(|start| start["kind"] == "invocation_start"
+                    && start["invocation_id"] == event["invocation_id"])
+        );
+    }
+    let report = json(fixture.cli("repo", origin, &["trace", "report"]));
+    let groups = report["invocations"]["groups"].as_array().unwrap();
+    assert!(
+        groups
+            .iter()
+            .any(|group| group["command"] == "help" && group["count"] == 3)
+    );
+    assert!(
+        groups
+            .iter()
+            .any(|group| group["command"] == "version" && group["count"] == 1)
+    );
+}

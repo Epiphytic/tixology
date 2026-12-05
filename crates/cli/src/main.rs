@@ -990,8 +990,8 @@ fn main() -> ExitCode {
     let mut matches = Options::command()
         .try_get_matches()
         .unwrap_or_else(|error| {
-            if error.exit_code() != 0 && trace_store::TraceStore::might_be_enabled() {
-                execution_trace::parse_error(clock, error.exit_code() as u8);
+            if trace_store::TraceStore::might_be_enabled() {
+                execution_trace::parse_exit(clock, &error);
             }
             error.exit()
         });
