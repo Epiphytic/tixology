@@ -81,6 +81,11 @@ def exercise(root, tix, host, native_server=None):
             key = cli("pubkey", cwd=worktree)
             assert key not in keys
             keys.add(key)
+            # Simulate losing the response after the server committed the grant
+            # but before the client promoted the pending record.
+            active, = [p for p in set(enrollments.iterdir()) - prior_records if p.suffix == ".json"]
+            pending = active.with_suffix(".pending.json")
+            active.rename(pending)
             cli("init", "--worktree", *flags, cwd=worktree)
             cli("credentials", "gc", cwd=nested)
             assert cli("pubkey", cwd=nested) == key
@@ -123,6 +128,9 @@ def exercise(root, tix, host, native_server=None):
         assert ambient.returncode != 0, "inherited full-worktree profile replaced the task signer"
         cli("subagent", "revoke", key)
         denied("read", "child", cwd=nested)
+        active.rename(pending)
+        denied("init", "--worktree", "--full", cwd=nested)
+        assert not active.exists(), "a replay published a revoked signer"
         git("worktree", "remove", "--force", str(worktree))
         cli("credentials", "gc")
         denied("--profile", profile, "pubkey", cwd=root)
