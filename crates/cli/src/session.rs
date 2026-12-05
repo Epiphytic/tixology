@@ -4,7 +4,6 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     fs,
-    io::{BufRead, BufReader},
     os::fd::AsRawFd,
     os::unix::{
         fs::{DirBuilderExt, FileTypeExt, MetadataExt, symlink},
@@ -31,13 +30,18 @@ pub(crate) enum Control {
     Check,
     /// Run a command with a local, profile-scoped signing session
     Run {
+        /// Fail if macOS Keychain access requires user interaction
+        #[arg(long)]
+        no_prompt: bool,
         #[arg(last = true, required = true)]
         command: Vec<OsString>,
     },
 }
 
 pub(crate) fn active() -> bool {
-    env::var_os(SOCKET).is_some() || env::var_os(CAPABILITY).is_some()
+    [SOCKET, CAPABILITY, INVENTORY]
+        .into_iter()
+        .any(|name| env::var_os(name).is_some())
 }
 
 pub(crate) struct Signer {
@@ -65,7 +69,7 @@ struct Inbound {
 enum Action {
     PublicKey,
     Check {
-        target: Option<String>,
+        target: String,
         lease: Option<String>,
     },
     Sign {
@@ -172,16 +176,18 @@ impl Signer {
             return Err(unavailable());
         }
         let stream = UnixStream::connect(&self.socket).map_err(|_| unavailable())?;
-        configure(&stream, Duration::from_secs(5))?;
+        configure(&stream)?;
+        let deadline = Instant::now() + Duration::from_secs(5);
         write_frame(
             &stream,
+            deadline,
             &Outbound {
                 capability: &self.capability,
                 profile: self.profile.as_deref(),
                 action,
             },
         )?;
-        let result: std::result::Result<Option<String>, String> = read_frame(&stream)?;
+        let result: std::result::Result<Option<String>, String> = read_frame(&stream, deadline)?;
         result
             .map(|value| value.map(Zeroizing::new))
             .map_err(input_error)
@@ -192,42 +198,73 @@ fn unavailable() -> CliError {
     input_error("signing session is unavailable or has expired")
 }
 
-fn configure(stream: &UnixStream, timeout: Duration) -> std::result::Result<(), CliError> {
-    stream
-        .set_nonblocking(false)
-        .and_then(|()| stream.set_read_timeout(Some(timeout)))
-        .and_then(|()| stream.set_write_timeout(Some(timeout)))
-        .map_err(|_| unavailable())
+fn configure(stream: &UnixStream) -> std::result::Result<(), CliError> {
+    // On macOS accepted sockets inherit the listener's nonblocking flag.
+    stream.set_nonblocking(false).map_err(|_| unavailable())
+}
+
+fn remaining(deadline: Instant) -> std::result::Result<Duration, CliError> {
+    let timeout = deadline.saturating_duration_since(Instant::now());
+    if timeout.is_zero() {
+        return Err(unavailable());
+    }
+    Ok(timeout)
 }
 
 fn read_frame<T: serde::de::DeserializeOwned>(
-    stream: &UnixStream,
+    mut stream: &UnixStream,
+    deadline: Instant,
 ) -> std::result::Result<T, CliError> {
     let mut data = Zeroizing::new(Vec::new());
-    BufReader::new(stream)
-        .take((FRAME_LIMIT + 1) as u64)
-        .read_until(b'\n', &mut data)
-        .map_err(|_| unavailable())?;
-    if data.len() > FRAME_LIMIT || data.last() != Some(&b'\n') {
-        return Err(unavailable());
+    let mut chunk = Zeroizing::new([0; 4096]);
+    loop {
+        stream
+            .set_read_timeout(Some(remaining(deadline)?))
+            .map_err(|_| unavailable())?;
+        let read = match stream.read(&mut *chunk) {
+            Ok(0) => return Err(unavailable()),
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(unavailable()),
+        };
+        if data.len() + read > FRAME_LIMIT {
+            return Err(unavailable());
+        }
+        data.extend_from_slice(&chunk[..read]);
+        if chunk[..read].contains(&b'\n') {
+            if data.pop() != Some(b'\n') {
+                return Err(unavailable());
+            }
+            return serde_json::from_slice(&data).map_err(|_| unavailable());
+        }
     }
-    serde_json::from_slice(&data).map_err(|_| unavailable())
 }
 
 fn write_frame(
     mut stream: &UnixStream,
+    deadline: Instant,
     frame: &impl Serialize,
 ) -> std::result::Result<(), CliError> {
-    let data = Zeroizing::new(serde_json::to_vec(frame).map_err(failure)?);
+    let mut data = Zeroizing::new(serde_json::to_vec(frame).map_err(failure)?);
     if data.len() >= FRAME_LIMIT {
         return Err(input_error(
             "signing session message exceeds its size limit",
         ));
     }
-    stream
-        .write_all(&data)
-        .and_then(|()| stream.write_all(b"\n"))
-        .map_err(|_| unavailable())
+    data.push(b'\n');
+    let mut unwritten = data.as_slice();
+    while !unwritten.is_empty() {
+        stream
+            .set_write_timeout(Some(remaining(deadline)?))
+            .map_err(|_| unavailable())?;
+        match stream.write(unwritten) {
+            Ok(0) => return Err(unavailable()),
+            Ok(count) => unwritten = &unwritten[count..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(unavailable()),
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn load_lease(
@@ -263,16 +300,15 @@ struct Broker<'a> {
     profile: &'a str,
     capability: &'a str,
     public_key: String,
-    target: Option<Url>,
-    origin: Option<&'a str>,
-    project: Option<&'a str>,
+    target: Target,
     leases: HashMap<String, Lease>,
 }
 
 impl Broker<'_> {
     fn handle(&mut self, stream: UnixStream) -> std::result::Result<(), CliError> {
-        configure(&stream, Duration::from_secs(1))?;
-        let mut request: Inbound = read_frame(&stream)?;
+        configure(&stream)?;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut request: Inbound = read_frame(&stream, deadline)?;
         let authenticated = bool::from(
             request
                 .capability
@@ -293,18 +329,23 @@ impl Broker<'_> {
                 .map_err(|(_, error)| error.to_string())
         };
         // Serialize borrowed values so signed request and token responses remain zeroized.
-        write_frame(&stream, &result.as_ref().map(|value| value.as_deref()))
+        write_frame(
+            &stream,
+            deadline,
+            &result.as_ref().map(|value| value.as_deref()),
+        )
     }
 
     fn perform(
         &mut self,
         action: &Action,
     ) -> std::result::Result<Option<Zeroizing<String>>, CliError> {
-        self.leases.retain(|_, lease| lease.expires > now());
+        let time = now();
+        self.leases.retain(|_, lease| lease.expires > time);
         match action {
             Action::PublicKey => Ok(Some(Zeroizing::new(self.public_key.clone()))),
             Action::Check { target, lease } => {
-                if target.as_deref() != self.target.as_ref().map(Url::as_str) {
+                if target != self.target.url.as_str() {
                     return Err(input_error(
                         "request target does not match the signing session project",
                     ));
@@ -319,13 +360,11 @@ impl Broker<'_> {
             }
             Action::Sign { url, method, body } => {
                 let url = Url::parse(url).map_err(input_error)?;
-                let valid = self.target.as_ref().is_some_and(|target| {
-                    url.origin() == target.origin()
-                        && url.path().starts_with(target.path())
-                        && url.username().is_empty()
-                        && url.password().is_none()
-                        && url.fragment().is_none()
-                });
+                let valid = url.origin() == self.target.url.origin()
+                    && url.path().starts_with(self.target.url.path())
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none();
                 if !valid {
                     return Err(input_error(
                         "request target does not match the signing session project",
@@ -346,15 +385,13 @@ impl Broker<'_> {
                 expires,
             } => {
                 use sha2::{Digest, Sha256};
-                let (origin, project) = self
-                    .origin
-                    .zip(self.project)
-                    .ok_or_else(|| input_error("signing session requires a project for leases"))?;
                 let claim = hex::encode(Sha256::digest(token.as_bytes()));
                 let mut decoded = Zeroizing::new([0u8; 32]);
                 hex::decode_to_slice(token, &mut *decoded)
                     .map_err(|_| input_error("invalid server lease token"))?;
-                if keystore::lease_entry(origin, project, &claim)? != *entry {
+                if keystore::lease_entry(&self.target.origin, &self.target.project, &claim)?
+                    != *entry
+                {
                     return Err(input_error(
                         "lease does not match the signing session project or claim",
                     ));
@@ -362,7 +399,7 @@ impl Broker<'_> {
                 if self.leases.len() >= MAX_LEASES && !self.leases.contains_key(entry) {
                     return Err(input_error("signing session lease limit reached"));
                 }
-                if *expires <= now() {
+                if *expires <= time {
                     return Err(input_error("cannot save an expired signing session lease"));
                 }
                 self.leases.insert(
@@ -453,41 +490,49 @@ pub(crate) fn require_active() -> std::result::Result<(), CliError> {
     if active() { Ok(()) } else { Err(unavailable()) }
 }
 
-fn target(
-    origin: Option<&str>,
-    project: Option<&str>,
-) -> std::result::Result<Option<Url>, CliError> {
-    origin
-        .zip(project)
-        .map(|(origin, project)| Request::new(Method::GET, "/", None).url(origin, project))
-        .transpose()
-        .map_err(input_error)
+pub(crate) struct Target {
+    origin: String,
+    project: String,
+    url: Url,
 }
 
-fn bound_claim(
-    origin: Option<&str>,
-    project: Option<&str>,
-) -> std::result::Result<Option<(String, String)>, CliError> {
+impl Target {
+    pub(crate) fn new(
+        origin: Option<&str>,
+        project: Option<&str>,
+    ) -> std::result::Result<Self, CliError> {
+        let (origin, project) = origin
+            .zip(project)
+            .ok_or_else(|| input_error("signing session requires an origin and project"))?;
+        let url = Request::new(Method::GET, "/", None)
+            .url(origin, project)
+            .map_err(input_error)?;
+        Ok(Self {
+            origin: origin.to_owned(),
+            project: project.to_owned(),
+            url,
+        })
+    }
+}
+
+fn bound_claim(target: &Target) -> std::result::Result<Option<(String, String)>, CliError> {
     let Some(path) = env::var_os("TIXOLOGY_TURN_BINDING") else {
         return Ok(None);
     };
     if path == "-" {
         return Err(input_error("signing session requires a turn binding file"));
     }
-    let (origin, project) = origin
-        .zip(project)
-        .ok_or_else(|| input_error("turn binding requires a signing session project"))?;
     let data: Value = serde_json::from_slice(&read_json(Path::new(&path)).map_err(input_error)?)
         .map_err(input_error)?;
     let claim = data["claim"]
         .as_str()
-        .filter(|_| data["project"] == project)
+        .filter(|_| data["project"] == target.project)
         .ok_or_else(|| input_error("turn binding does not match the signing session project"))?;
     let ticket = data["ticket"]
         .as_str()
         .ok_or_else(|| input_error("missing turn binding ticket"))?;
     validate_id(ticket).map_err(input_error)?;
-    let entry = keystore::lease_entry(origin, project, claim)?;
+    let entry = keystore::lease_entry(&target.origin, &target.project, claim)?;
     Ok(Some((claim.to_owned(), entry)))
 }
 
@@ -498,42 +543,53 @@ fn missing_lease() -> CliError {
 }
 
 pub(crate) fn check(
-    origin: Option<&str>,
-    project: Option<&str>,
+    target: &Target,
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
     let Credentials::Session(signer) = credentials else {
         return Err(unavailable());
     };
-    let target = target(origin, project)?.map(|target| target.to_string());
-    let lease = bound_claim(origin, project)?.map(|(_, entry)| entry);
-    signer.exchange(&Action::Check { target, lease })?;
+    let lease = bound_claim(target)?.map(|(_, entry)| entry);
+    signer.exchange(&Action::Check {
+        target: target.url.to_string(),
+        lease,
+    })?;
     Ok(())
+}
+
+pub(crate) struct Launch<'a> {
+    pub(crate) profile: &'a str,
+    pub(crate) supplied_profile: Option<&'a str>,
+    pub(crate) identity_file: Option<&'a Path>,
+    pub(crate) site: Option<&'a str>,
+    pub(crate) target: Target,
 }
 
 pub(crate) fn run(
     command: &[OsString],
-    profile: &str,
-    supplied_profile: Option<&str>,
-    identity_file: Option<&Path>,
-    site: Option<&str>,
-    origin: Option<&str>,
-    project: Option<&str>,
+    launch: Launch<'_>,
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
-    let target = target(origin, project)?;
+    if !matches!(credentials, Credentials::Nostr(_)) {
+        return Err(input_error(
+            "signing session requires a native Nostr profile",
+        ));
+    }
+    let Launch {
+        profile,
+        supplied_profile,
+        identity_file,
+        site,
+        target,
+    } = launch;
     let public_key = credentials.public_key().map_err(input_error)?;
     let mut leases = HashMap::new();
-    if let Some((claim, entry)) = bound_claim(origin, project)? {
+    if let Some((claim, entry)) = bound_claim(&target)? {
         let expires = lifecycle::lease_expiry(&entry, &public_key)?
             .filter(|expires| *expires > now())
             .ok_or_else(missing_lease)?;
-        let token = keystore::load_lease(
-            origin.expect("bound claim has an origin"),
-            project.expect("bound claim has a project"),
-            &claim,
-        )?
-        .ok_or_else(missing_lease)?;
+        let token = keystore::load_lease(&target.origin, &target.project, &claim)?
+            .ok_or_else(missing_lease)?;
         leases.insert(entry, Lease { token, expires });
     }
     let directory = Directory::new()?;
@@ -547,8 +603,6 @@ pub(crate) fn run(
         capability: &capability,
         public_key,
         target,
-        origin,
-        project,
         leases,
     };
     let executable = env::current_exe().map_err(failure)?;
@@ -567,6 +621,8 @@ pub(crate) fn run(
         .env(INVENTORY, lifecycle::inventory_namespace())
         .env("PATH", search_path)
         .env("TIXOLOGY_TURN_BINARY", tix)
+        .env("TIXOLOGY_ORIGIN", &broker.target.origin)
+        .env("TIXOLOGY_PROJECT", &broker.target.project)
         .env_remove("TIXOLOGY_KEYCHAIN")
         .env_remove("TIXOLOGY_SECRET_KEY")
         .env_remove("TIXOLOGY_ACCESS_TOKEN")
@@ -579,12 +635,6 @@ pub(crate) fn run(
     }
     if let Some(site) = site {
         process.env("TIXOLOGY_SITE", site);
-    }
-    if let Some(origin) = origin {
-        process.env("TIXOLOGY_ORIGIN", origin);
-    }
-    if let Some(project) = project {
-        process.env("TIXOLOGY_PROJECT", project);
     }
     lifecycle::attach(Some(profile), std::process::id())?;
     let _signals = SignalHandler::install()?;
@@ -638,22 +688,40 @@ pub(crate) fn run(
 
 static STOP_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
-extern "C" fn handle_signal(signal: libc::c_int) {
-    STOP_SIGNAL.store(signal, Ordering::Relaxed);
+extern "C" fn handle_signal(signal: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
+    // SAFETY: SA_SIGINFO supplies a valid siginfo pointer for this handler invocation.
+    let terminal_interrupt =
+        signal == libc::SIGINT && !info.is_null() && unsafe { (*info).si_pid() } == 0;
+    STOP_SIGNAL.store(
+        if terminal_interrupt { -signal } else { signal },
+        Ordering::Relaxed,
+    );
 }
 
-struct SignalHandler(Vec<(libc::c_int, libc::sighandler_t)>);
+struct SignalHandler(Vec<(libc::c_int, libc::sigaction)>);
 
 impl SignalHandler {
     fn install() -> std::result::Result<Self, CliError> {
         STOP_SIGNAL.store(0, Ordering::Relaxed);
         let mut handler = Self(Vec::new());
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            // SAFETY: the handler only stores to a lock-free atomic.
-            let previous =
-                unsafe { libc::signal(signal, handle_signal as *const () as libc::sighandler_t) };
-            if previous == libc::SIG_ERR {
-                return Err(failure(io::Error::last_os_error()));
+            // SAFETY: sigaction is a C struct with integer and pointer fields.
+            let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
+            let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+            // SAFETY: both structures are valid storage; the handler writes only to an atomic.
+            unsafe {
+                if libc::sigaction(signal, std::ptr::null(), &mut previous) != 0 {
+                    return Err(failure(io::Error::last_os_error()));
+                }
+                if previous.sa_sigaction == libc::SIG_IGN {
+                    continue;
+                }
+                action.sa_sigaction = handle_signal as *const () as libc::sighandler_t;
+                action.sa_flags = libc::SA_SIGINFO;
+                libc::sigemptyset(&mut action.sa_mask);
+                if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {
+                    return Err(failure(io::Error::last_os_error()));
+                }
             }
             handler.0.push((signal, previous));
         }
@@ -663,16 +731,23 @@ impl SignalHandler {
 
 impl Drop for SignalHandler {
     fn drop(&mut self) {
-        for &(signal, previous) in &self.0 {
-            // SAFETY: previous was returned by libc::signal for this signal.
-            unsafe { libc::signal(signal, previous) };
+        for (signal, previous) in &self.0 {
+            // SAFETY: previous was returned by libc::sigaction for this signal.
+            unsafe { libc::sigaction(*signal, previous, std::ptr::null_mut()) };
         }
     }
 }
 
-fn terminate(child: &mut Child, signal: libc::c_int) -> std::result::Result<(), CliError> {
-    // SAFETY: child has not been reaped, so the positive PID still identifies that child.
-    unsafe { libc::kill(child.id() as libc::pid_t, signal) };
+fn terminate(child: &mut Child, event: libc::c_int) -> std::result::Result<(), CliError> {
+    let signal = event.abs();
+    let pid = child.id() as libc::pid_t;
+    // A terminal SIGINT already reached the child if it shares our process group.
+    // SAFETY: the unreaped child still owns this positive PID.
+    unsafe {
+        if event > 0 || libc::getpgid(pid) != libc::getpgrp() {
+            libc::kill(pid, signal);
+        }
+    }
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         if matches!(child.try_wait(), Ok(Some(_))) {
@@ -689,156 +764,4 @@ fn terminate(child: &mut Child, signal: libc::c_int) -> std::result::Result<(), 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const TEST_CHILD: &str = "session::tests::cli_child";
-
-    #[test]
-    fn cli_child() {
-        let Some(arguments) = env::var_os("TIX_TEST_CLI_ARGUMENTS") else {
-            return;
-        };
-        let arguments: Vec<String> = serde_json::from_str(arguments.to_str().unwrap()).unwrap();
-        let mut matches = Options::command().try_get_matches_from(arguments).unwrap();
-        let explicit_profile = matches.value_source("profile") == Some(ValueSource::CommandLine);
-        let options = Options::from_arg_matches_mut(&mut matches).unwrap();
-        let result = crate::run(options, explicit_profile, false);
-        if let Err((code, error)) = result {
-            eprintln!("{error}");
-            std::process::exit(code.into());
-        }
-        std::process::exit(0);
-    }
-
-    // The outer process keeps the test runner's environment and signal handlers isolated.
-    #[test]
-    fn independent_commands_share_only_the_scoped_broker() {
-        use std::os::unix::fs::PermissionsExt;
-        let old = Directory::new().unwrap();
-        let old_tix = old.0.join("tix");
-        fs::write(&old_tix, "#!/bin/sh\nexit 99\n").unwrap();
-        fs::set_permissions(&old_tix, fs::Permissions::from_mode(0o700)).unwrap();
-        let out = Process::new(env::current_exe().unwrap())
-            .args(["--exact", "session::tests::isolated_broker", "--nocapture"])
-            .env_clear()
-            .env("TIX_TEST_ISOLATED_BROKER", "1")
-            .env("PATH", &old.0)
-            .env("TIXOLOGY_SECRET_KEY", format!("{:064x}", 1))
-            .env("TIXOLOGY_KEYCHAIN", "/unavailable-private-keychain")
-            .env("TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE", "1")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-        );
-    }
-
-    #[test]
-    fn isolated_broker() {
-        if env::var_os("TIX_TEST_ISOLATED_BROKER").is_none() {
-            return;
-        }
-        use std::net::TcpListener;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let server_origin = origin.clone();
-        let server = thread::spawn(move || {
-            let mut nonces = std::collections::HashSet::new();
-            for route in ["/tasks/a", "/tasks/b"] {
-                let deadline = Instant::now() + Duration::from_secs(10);
-                let mut stream = loop {
-                    match listener.accept() {
-                        Ok((stream, _)) => break stream,
-                        Err(err)
-                            if err.kind() == io::ErrorKind::WouldBlock
-                                && Instant::now() < deadline =>
-                        {
-                            thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(err) => panic!("expected CLI request: {err}"),
-                    }
-                };
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                let mut reader = BufReader::new(&stream);
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                assert_eq!(
-                    line.trim_end(),
-                    format!("GET /projects/fixture{route} HTTP/1.1")
-                );
-                let mut authorization = String::new();
-                loop {
-                    line.clear();
-                    assert!(reader.read_line(&mut line).unwrap() > 0);
-                    if line == "\r\n" {
-                        break;
-                    }
-                    let (key, value) = line.split_once(':').unwrap();
-                    if key.eq_ignore_ascii_case("authorization") {
-                        authorization = value.trim().to_owned();
-                    }
-                }
-                let verified = tixology_identity::verify(
-                    &authorization,
-                    &format!("{server_origin}/projects/fixture{route}"),
-                    "GET",
-                    b"",
-                    now(),
-                )
-                .unwrap();
-                assert_eq!(
-                    verified.principal,
-                    "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
-                );
-                assert!(nonces.insert(authorization));
-                stream
-                    .write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
-                    )
-                    .unwrap();
-            }
-        });
-        let exe = env::current_exe().unwrap().into_os_string();
-        let script = r#"
-            set -eu
-            test -z "${TIXOLOGY_SECRET_KEY+x}"
-            test -z "$(/usr/bin/printenv TIXOLOGY_KEYCHAIN 2>/dev/null || true)" || exit 7
-            test "$TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE" = 1 || exit 6
-            test "$(command -v tix)" = "$(/usr/bin/dirname "$TIXOLOGY_SESSION_SOCKET")/tix" || exit 8
-            test "$TIXOLOGY_TURN_BINARY" = "$(command -v tix)" || exit 9
-            tix() { TIX_TEST_CLI_ARGUMENTS="$1" "$2" --exact "$3" --nocapture; }
-            tix '["tix","request","GET","/tasks/a"]' "$1" "$2" || exit 10
-            tix '["tix","request","GET","/tasks/b"]' "$1" "$2" || exit 11
-            if tix '["tix","--profile","wrong","pubkey"]' "$1" "$2"; then exit 12; fi
-            if tix '["tix","--project","wrong","request","GET","/tasks/a"]' "$1" "$2"; then exit 13; fi
-            exit 17
-        "#;
-        let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
-        let result = run(
-            &[
-                "/bin/sh".into(),
-                "-c".into(),
-                script.into(),
-                "_".into(),
-                exe,
-                TEST_CHILD.into(),
-            ],
-            "fixture",
-            Some("fixture"),
-            None,
-            None,
-            Some(&origin),
-            Some("fixture"),
-            &credentials,
-        );
-        assert_eq!(result.unwrap_err().0, 17);
-        server.join().unwrap();
-    }
-}
+mod tests;

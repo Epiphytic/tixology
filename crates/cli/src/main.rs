@@ -1012,22 +1012,10 @@ fn main() -> ExitCode {
     let options = Options::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     let is_trace_control = matches!(options.command, Command::Trace(_));
     #[cfg(target_os = "macos")]
-    keystore::configure_interaction(
-        matches!(
-            options.command,
-            Command::Session(session::Control::Run { .. })
-        ) || (matches!(
-            options.command,
-            Command::Key(_)
-                | Command::Init(_)
-                | Command::Setup(_)
-                | Command::Authority(_)
-                | Command::Login
-                | Command::Logout
-                | Command::Subagent(agent::SubagentCommand::New(_))
-        ) && io::stdin().is_terminal()
-            && io::stderr().is_terminal()),
-    );
+    keystore::configure_interaction(allows_keychain_ui(
+        &options.command,
+        io::stdin().is_terminal() && io::stderr().is_terminal(),
+    ));
     let result = if is_trace_control {
         execution_trace::run_control(options)
     } else {
@@ -1044,11 +1032,35 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
+#[cfg(target_os = "macos")]
+fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
+    match command {
+        Command::Session(session::Control::Run { no_prompt, .. }) => !no_prompt,
+        Command::Key(_)
+        | Command::Init(_)
+        | Command::Setup(_)
+        | Command::Authority(_)
+        | Command::Login
+        | Command::Logout
+        | Command::Subagent(agent::SubagentCommand::New(_)) => terminal,
+        _ => false,
+    }
+}
+
 fn run(
     mut options: Options,
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    #[cfg(not(target_os = "macos"))]
+    if let Command::Session(session::Control::Run {
+        no_prompt: true, ..
+    }) = options.command
+    {
+        return Err(input_error(
+            "session run --no-prompt is supported on macOS only",
+        ));
+    }
     if matches!(options.command, Command::Session(session::Control::Check)) {
         session::require_active()?;
     }
@@ -1090,9 +1102,14 @@ fn run(
     ) {
         return scope_config::print_workspace(&options);
     }
+    if starting_session && init::has_env_credentials() {
+        return Err(input_error(
+            "signing session requires a native Nostr profile",
+        ));
+    }
     let supplied_profile = options.profile.clone();
     let mut pointer_credentials = None;
-    if let Some(path) = options.identity_file.as_deref() {
+    let pointer = if let Some(path) = options.identity_file.as_deref() {
         if starting_session && path == Path::new("-") {
             return Err(input_error(
                 "signing session requires an identity file path",
@@ -1108,9 +1125,14 @@ fn run(
                 "profile conflicts with the selected identity file",
             ));
         }
-        pointer_credentials = Some(agent::pointer_credentials(&pointer)?);
-        options.profile = Some(pointer.profile);
-    }
+        if !starting_session {
+            pointer_credentials = Some(agent::pointer_credentials(&pointer)?);
+        }
+        options.profile = Some(pointer.profile.clone());
+        Some(pointer)
+    } else {
+        None
+    };
     let use_client_defaults = !matches!(
         options.command,
         Command::Authority(_)
@@ -1252,11 +1274,19 @@ fn run(
         validate_id(project).map_err(input_error)?;
         return config.login(name, project, origin.as_deref());
     }
+    let session_target = if matches!(options.command, Command::Session(_)) {
+        Some(session::Target::new(
+            origin.as_deref(),
+            options.project.as_deref(),
+        )?)
+    } else {
+        None
+    };
     let identity_clock = Clock::start();
     let selected = (|| match (&site, options.profile.as_deref()) {
         _ if let Some(credentials) = scoped_credentials.or(pointer_credentials) => Ok(credentials),
         (Some(site), None) => site.credentials(false),
-        (_, profile) if session::active() => Credentials::from_env(profile),
+        (_, profile) if session::active() || pointer.is_some() => Credentials::from_env(profile),
         (_, Some(name)) if starting_session && federation::Profile::load(name)?.is_some() => Err(
             input_error("signing session requires a native Nostr profile"),
         ),
@@ -1271,31 +1301,41 @@ fn run(
     })();
     execution_trace::identity(identity_clock, &selected, options.project.as_deref());
     let credentials = selected?;
-    if let Command::Session(session::Control::Check) = options.command {
-        return session::check(origin.as_deref(), options.project.as_deref(), &credentials);
-    }
-    if let Command::Session(session::Control::Run { command }) = &options.command {
-        if !credentials.is_nostr() || init::has_env_credentials() {
-            return Err(input_error(
-                "signing session requires a native Nostr profile",
-            ));
+    if let Some(target) = session_target {
+        match &options.command {
+            Command::Session(session::Control::Check) => {
+                return session::check(&target, &credentials);
+            }
+            Command::Session(session::Control::Run { command, .. }) => {
+                if let Some(pointer) = pointer
+                    && credentials.public_key().map_err(input_error)? != pointer.public_key
+                {
+                    return Err(input_error(
+                        "selected identity does not match the pinned public key",
+                    ));
+                }
+                let site_profile = site.as_ref().map(|site| site.profile(false));
+                let profile = options
+                    .profile
+                    .as_deref()
+                    .or(site_profile.as_deref())
+                    .unwrap_or(keystore::DEFAULT_PROFILE);
+                return session::run(
+                    command,
+                    session::Launch {
+                        profile,
+                        supplied_profile: supplied_profile.as_deref(),
+                        identity_file: options.identity_file.as_deref(),
+                        site: options.site.as_deref(),
+                        target,
+                    },
+                    &credentials,
+                );
+            }
+            _ => {
+                unreachable!("validated signing session target requires a signing session command")
+            }
         }
-        let site_profile = site.as_ref().map(|site| site.profile(false));
-        let profile = options
-            .profile
-            .as_deref()
-            .or(site_profile.as_deref())
-            .unwrap_or(keystore::DEFAULT_PROFILE);
-        return session::run(
-            command,
-            profile,
-            supplied_profile.as_deref(),
-            options.identity_file.as_deref(),
-            options.site.as_deref(),
-            origin.as_deref(),
-            options.project.as_deref(),
-            &credentials,
-        );
     }
 
     if matches!(options.command, Command::Pubkey) {
@@ -1489,6 +1529,29 @@ mod agent_command_tests {
                 Options::try_parse_from(std::iter::once("tix").chain(command.clone())).is_ok(),
                 "{command:?}"
             );
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod keychain_interaction_tests {
+    use super::*;
+
+    #[test]
+    fn background_signing_and_explicit_no_prompt_never_enable_keychain_ui() {
+        for (arguments, terminal, allowed) in [
+            (&["tix", "pubkey"][..], true, false),
+            (&["tix", "key", "generate"][..], false, false),
+            (&["tix", "key", "generate"][..], true, true),
+            (&["tix", "session", "run", "--", "true"][..], false, true),
+            (
+                &["tix", "session", "run", "--no-prompt", "--", "true"][..],
+                true,
+                false,
+            ),
+        ] {
+            let options = Options::try_parse_from(arguments).unwrap();
+            assert_eq!(allows_keychain_ui(&options.command, terminal), allowed);
         }
     }
 }
