@@ -78,6 +78,9 @@ fn trace_records_the_invocation_and_request_only_in_the_enrolled_checkout() {
     assert_eq!(fs::read_dir(fixture.0.join("state")).unwrap().count(), 0);
 
     json(fixture.cli("repo", &origin, &["trace", "enable"]));
+    let coverage = json(fixture.cli("repo", &origin, &["trace", "report"]))["coverage"].clone();
+    assert_eq!(coverage["known_dropped_events"], 0);
+    assert_eq!(coverage["known_evicted_events"], 0);
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         use std::io::{BufRead, BufReader};

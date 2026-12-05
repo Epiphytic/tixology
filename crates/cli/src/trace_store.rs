@@ -418,6 +418,7 @@ impl TraceStore {
         self.snapshot_at(include_private, now_ms()?)
     }
 
+    #[cfg(test)]
     pub fn events(&self) -> io::Result<Vec<TraceEvent>> {
         Ok(self.report_snapshot()?.events)
     }

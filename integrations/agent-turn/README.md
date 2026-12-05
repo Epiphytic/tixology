@@ -87,7 +87,11 @@ by `inspect`. `disable` stops new collection and preserves existing data.
 `purge` deletes retained collector evidence for the selected checkout and
 project. Exported files are under your control and are retained separately.
 A launcher or hook collector error reports a dropped observation and leaves
-ordinary ticket delivery usable.
+ordinary ticket delivery usable. The report includes known dropped and evicted
+event counts. These are lower bounds when an unavailable disk or collector
+cannot persist a loss. A null counter means its value was unavailable. The
+CLI checks for expired records on subsequent use, including after disable.
+Use purge to remove retained evidence immediately.
 
 ### Observed host inputs
 

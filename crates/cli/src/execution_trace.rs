@@ -175,7 +175,13 @@ pub(crate) fn control(
             store.inspect().map_err(failure)?
         }
         Control::Inspect => store.inspect().map_err(failure)?,
-        Control::Report => trace_report::summarize(&store.events().map_err(failure)?),
+        Control::Report => {
+            let snapshot = store.report_snapshot().map_err(failure)?;
+            let mut report = trace_report::summarize(&snapshot.events);
+            report["coverage"]["known_dropped_events"] = json!(snapshot.dropped);
+            report["coverage"]["known_evicted_events"] = json!(snapshot.evicted);
+            report
+        }
         Control::Purge => {
             store.purge().map_err(failure)?;
             store.inspect().map_err(failure)?
