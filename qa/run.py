@@ -73,8 +73,12 @@ if __name__ == "__main__":
     for host in (native, worker):
         with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state, host(state) as url:
             print(f"Checking {host.__name__} at {url}", flush=True)
-            exercise_approval_terminal(cli, url)
+            # Tix subprocesses run inside this checkout, which may be enrolled
+            # against a real service. Isolate the per-user binding registry.
+            client_env = {**os.environ, "XDG_CONFIG_HOME": str(Path(state) / "client-config"),
+                          "XDG_STATE_HOME": str(Path(state) / "client-state")}
+            exercise_approval_terminal(cli, url, client_env)
             subprocess.run(
                 ["cargo", "test", "--locked", "--manifest-path", ROOT / "qa/Cargo.toml"],
-                env={**os.environ, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
+                env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
             )
