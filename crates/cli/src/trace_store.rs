@@ -29,7 +29,7 @@ const BUDGET: &str = ".budget";
 const STAGED_BUDGET: &str = ".budget.tmp";
 const MAX_EVENT_BYTES: u64 = 8 * 1024;
 const MAX_PROMPT_BYTES: u64 = 128 * 1024;
-const LOSS_FILE: &CStr = c".loss";
+const LOSS_FILE: &str = ".loss";
 const LOCK_WAIT: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
@@ -123,6 +123,12 @@ pub struct TraceStore {
     directory: PathBuf,
     generation: OnceLock<Vec<u8>>,
     limits: Limits,
+}
+
+pub struct ReportSnapshot {
+    pub events: Vec<TraceEvent>,
+    pub dropped: Option<u64>,
+    pub evicted: Option<u64>,
 }
 
 impl TraceStore {
@@ -245,6 +251,7 @@ impl TraceStore {
                     dir.remove(&name)?;
                 }
             }
+            dir.remove(LOSS_FILE)?;
             dir.directory.sync_all()?;
         }
         Ok(())
@@ -312,8 +319,25 @@ impl TraceStore {
     }
 
     fn expire_if_due(&self, dir: &LockedDir, now: u64) -> io::Result<()> {
-        if Self::cached_budget(dir)?.is_none_or(|budget| budget.expires_ms < now) {
-            self.prune(dir, now, 0, 0)?;
+        if Self::cached_budget(dir)?.is_some_and(|budget| {
+            budget.expires_ms >= now
+                && (budget.boot.is_none() || budget.boot.as_deref() == boot_session())
+        }) {
+            return Ok(());
+        }
+        let records = self.prune(dir, now, 0, 0)?;
+        if let Some(oldest_ms) = records.iter().map(|record| record.timestamp).min() {
+            // An expiry-only checkpoint avoids rescanning on each invocation
+            // while disabled. A later append must rebuild the quota.
+            let expiry = AppendBudget {
+                boot: None,
+                records_left: 0,
+                bytes_left: 0,
+                next_sequence: 0,
+                oldest_ms,
+                expires_ms: oldest_ms.saturating_add(self.limits.age_ms),
+            };
+            dir.publish(STAGED_BUDGET, BUDGET, &serde_json::to_vec(&expiry)?, false)?;
         }
         Ok(())
     }
@@ -395,16 +419,27 @@ impl TraceStore {
     }
 
     pub fn events(&self) -> io::Result<Vec<TraceEvent>> {
-        let Some(dir) = self.locked(false)? else {
-            return Ok(Vec::new());
+        Ok(self.report_snapshot()?.events)
+    }
+
+    pub fn report_snapshot(&self) -> io::Result<ReportSnapshot> {
+        let mut snapshot = ReportSnapshot {
+            events: Vec::new(),
+            dropped: None,
+            evicted: None,
         };
-        let mut events = Vec::new();
-        for record in self.prune(&dir, now_ms()?, 0, 0)? {
-            if let Some(event) = record.read_event(&dir)? {
-                events.push(event);
+        if let Some(dir) = self.locked(false)? {
+            for record in self.prune(&dir, now_ms()?, 0, 0)? {
+                if let Some(event) = record.read_event(&dir)? {
+                    snapshot.events.push(event);
+                }
+            }
+            if let Ok((dropped, evicted)) = read_losses(&dir.directory) {
+                snapshot.dropped = Some(dropped);
+                snapshot.evicted = Some(evicted);
             }
         }
-        Ok(events)
+        Ok(snapshot)
     }
 
     fn snapshot_at(&self, include_private: bool, now: u64) -> io::Result<Value> {
@@ -482,9 +517,9 @@ impl TraceStore {
         }
         result["records"] = json!(record_count);
         result["bytes"] = json!(encoded_bytes);
-        let (dropped, evicted) = read_losses(&dir.directory)?;
-        result["dropped"] = json!(dropped);
-        result["evicted"] = json!(evicted);
+        let losses = read_losses(&dir.directory).ok();
+        result["dropped"] = json!(losses.map(|(dropped, _)| dropped));
+        result["evicted"] = json!(losses.map(|(_, evicted)| evicted));
         result["counts"] = json!(counts);
         result["outcomes"] = json!(outcomes);
         if include_private {
@@ -999,7 +1034,8 @@ fn lock_file(file: &File, wait: Duration) -> io::Result<()> {
 
 fn loss_file(directory: &File, create: bool) -> io::Result<File> {
     let flags = libc::O_RDWR | libc::O_NONBLOCK | if create { libc::O_CREAT } else { 0 };
-    let file = open_relative(directory, LOSS_FILE, flags)?;
+    let name = entry_name(LOSS_FILE)?;
+    let file = open_relative(directory, &name, flags)?;
     validate_file(&file.metadata()?)?;
     lock_file(&file, Duration::from_millis(20))?;
     Ok(file)
@@ -1007,13 +1043,19 @@ fn loss_file(directory: &File, create: bool) -> io::Result<File> {
 
 fn loss_counts(file: &File) -> io::Result<(u64, u64)> {
     let mut counts = [0; 16];
-    match file.read_exact_at(&mut counts, 0) {
-        Ok(()) => Ok((
-            u64::from_le_bytes(counts[..8].try_into().expect("fixed counter width")),
-            u64::from_le_bytes(counts[8..].try_into().expect("fixed counter width")),
+    match file.metadata()?.len() {
+        0 => Ok((0, 0)),
+        16 => {
+            file.read_exact_at(&mut counts, 0)?;
+            Ok((
+                u64::from_le_bytes(counts[..8].try_into().expect("fixed counter width")),
+                u64::from_le_bytes(counts[8..].try_into().expect("fixed counter width")),
+            ))
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid trace loss counters",
         )),
-        Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Ok((0, 0)),
-        Err(err) => Err(err),
     }
 }
 
@@ -1027,7 +1069,14 @@ fn read_losses(directory: &File) -> io::Result<(u64, u64)> {
 
 fn update_losses(directory: &File, dropped: u64, evicted: u64) -> io::Result<()> {
     let file = loss_file(directory, true)?;
-    let (existing_dropped, existing_evicted) = loss_counts(&file)?;
+    let (existing_dropped, existing_evicted) = match loss_counts(&file) {
+        Ok(counts) => counts,
+        Err(err) if err.kind() == io::ErrorKind::InvalidData => {
+            file.set_len(0)?;
+            (0, 0)
+        }
+        Err(err) => return Err(err),
+    };
     let mut counts = [0; 16];
     counts[..8].copy_from_slice(&existing_dropped.saturating_add(dropped).to_le_bytes());
     counts[8..].copy_from_slice(&existing_evicted.saturating_add(evicted).to_le_bytes());
@@ -1392,6 +1441,49 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_loss_counts_do_not_hide_retained_events() {
+        let fixture = Fixture::new();
+        let store = fixture.store("project");
+        store.enable().unwrap();
+        assert!(store.append(TraceEvent::default(), None).unwrap());
+        let counter = store.directory.join(".loss");
+        fs::write(&counter, b"incomplete").unwrap();
+        fs::set_permissions(&counter, fs::Permissions::from_mode(0o600)).unwrap();
+        let report = store.inspect().unwrap();
+        assert_eq!(report["records"], 1);
+        assert_eq!(report["dropped"], Value::Null);
+        assert_eq!(report["evicted"], Value::Null);
+        let snapshot = store.report_snapshot().unwrap();
+        assert_eq!(snapshot.events.len(), 1);
+        assert_eq!(snapshot.dropped, None);
+        assert_eq!(snapshot.evicted, None);
+    }
+
+    #[test]
+    fn disabled_store_checkpoints_the_next_record_expiration() {
+        let fixture = Fixture::new();
+        let mut store = fixture.store("project");
+        store.limits.age_ms = 1000;
+        let now = now_ms().unwrap();
+        store.enable().unwrap();
+        assert!(store.append_at(TraceEvent::default(), None, now).unwrap());
+        assert!(
+            store
+                .append_at(TraceEvent::default(), None, now + 250)
+                .unwrap()
+        );
+        store.disable().unwrap();
+        assert!(
+            !store
+                .append_at(TraceEvent::default(), None, now + 1100)
+                .unwrap()
+        );
+        let dir = store.locked(false).unwrap().unwrap();
+        let budget = TraceStore::cached_budget(&dir).unwrap().unwrap();
+        assert_eq!(budget.expires_ms, now + 1250);
+    }
+
+    #[test]
     fn disabled_activity_expires_private_text() {
         let fixture = Fixture::new();
         let mut store = fixture.store("project");
@@ -1429,6 +1521,13 @@ mod tests {
                 .unwrap()
         );
 
+        let oversized = "x".repeat(MAX_PROMPT_BYTES as usize + 1);
+        assert!(
+            store
+                .append(TraceEvent::default(), Some(&oversized))
+                .is_err()
+        );
+        assert_eq!(store.inspect().unwrap()["dropped"], 1);
         fs::write(store.directory.join(ENABLED), "malformed").unwrap();
         fs::write(store.directory.join(STAGED_EVENT), "partial event").unwrap();
         fs::write(store.directory.join(STAGED_TEXT), "partial prompt").unwrap();
@@ -1436,6 +1535,7 @@ mod tests {
         store.purge().unwrap();
         assert!(!store.enabled().unwrap());
         assert_eq!(store.inspect().unwrap()["records"], 0);
+        assert_eq!(store.inspect().unwrap()["dropped"], 0);
         assert_eq!(fs::read_dir(&store.directory).unwrap().count(), 1);
     }
 
