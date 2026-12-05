@@ -289,7 +289,7 @@ t: qa:installer.sh, rc:.
 :cli a k:;
 u: :release;
 l: 'Agent CLI and transport behavior';
-c: 'The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync and RDF timestamp flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client, enrolls deployments and Git checkouts, or runs named Cloudflare setup. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, spiffe-principal, login, logout, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. The workflow also exposes next-task, subagent new and revoke, suggest, approvals, approve, reject, turn-update and credentials. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Claims can write a public turn binding backed by an OS-keystore lease token. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate. Trace is opt-in. Debug emits structured stderr.';
+c: 'The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync and RDF timestamp flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client, enrolls deployments and Git checkouts, or runs named Cloudflare setup. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, spiffe-principal, login, logout, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. The workflow also exposes next-task, subagent new and revoke, suggest, approvals, approve, reject, turn-update and credentials. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Claims can write a public turn binding backed by an OS-keystore lease token. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate. Checkout traces are opt-in. --debug emits structured diagnostics on stderr.';
 i: cl:scope_config.rs, cl:scoped_init.rs, cl:agent.rs, cl:lifecycle.rs, <crates/cli/Cargo.toml>,
   cl:tix.rs, cl:setup.rs, cl:setup\/config.rs,
   cl:main.rs, cl:auth.rs;
@@ -514,7 +514,7 @@ t: qa:run.py, ct:scoped_defaults.rs, qa:worktree_identities.py, qa:secret-servic
 u: :cli;
 l: 'Private execution traces';
 c: 'Opt-in traces are shared by linked worktrees for one Git common directory, canonical origin and project. Typed CLI, request and workflow spans record identifiers, timing and outcomes without arguments, bodies or credentials. Inspect reports limits. Disable keeps evidence and purge removes it. Limits are 4,096 events, 64 MiB and 14 days, with 8 KiB per event and 128 KiB per prompt. Default export aggregates; private export includes stored evidence and prompt text. Collector errors report lost observations and preserve ordinary work.';
-i: cl:execution_trace.rs,cl:trace_store.rs,cl:scope_config.rs;
+i: cl:main.rs,cl:agent.rs,cl:execution_trace.rs,cl:trace_store.rs,cl:scope_config.rs;
 t: ct:trace.rs,cl:trace_store.rs,qa:trace_cost.py.
 
 :agentTraceInputs a k:;
@@ -530,7 +530,7 @@ u: :verification;
 r:seeAlso :executionTraces,:agentTraceInputs;
 l: 'Execution timing and coverage reports';
 c: 'Reports aggregate retained calls, requests, retries, waits and confirmed claim timing by phase, host and workflow. They show hourly counts, nearest-rank elapsed percentiles and missing endpoints. Queue and active time, dropped events and unobserved attempts remain unknown.';
-i: cl:trace_report.rs;
+i: cl:trace_report.rs,cl:execution_trace.rs;
 t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py.
 
 # Links to proposals in the history graph.

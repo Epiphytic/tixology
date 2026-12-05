@@ -1076,15 +1076,18 @@ ev: cs:execution_trace.rs,cs:trace_store.rs,cs:trace_report.rs,qa:trace_cost.py,
 
 :scopeExecutionEvidenceLocally a d:;
 l: 'Bound private trace retention and export';
-in: :phasePExecutionProfiler; on: :executionTraces;
-ev: cs:execution_trace.rs,cs:trace_store.rs.
+in: :phasePExecutionProfiler; on: :cli,:executionTraces;
+n: 'Keep sensitive evidence under local opt-in and explicit export.';
+ev: cs:execution_trace.rs,cs:trace_store.rs,cs:scope_config.rs.
 
 :qualifyObservedPromptInputs a d:;
 l: 'Correlate submitted text and mark opaque provider inputs';
 in: :phasePExecutionProfiler; on: :agentTraceInputs,hooks:;
+n: 'Public hooks see submissions before model delivery.';
 ev: qa:probe_agent_hooks.py,qa:live_agent_trace.py,qa:agent_turn.py.
 
 :aggregateObservedAgentExecution a d:;
 l: 'Summarize retained observations and report gaps';
-in: :phasePExecutionProfiler; on: :executionTraceReports;
+in: :phasePExecutionProfiler; on: :executionTraceReports,v:;
+n: 'Retained events cannot reconstruct total activity.';
 ev: cs:trace_report.rs,qa:trace_cost.py.
