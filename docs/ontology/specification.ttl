@@ -401,7 +401,7 @@ t: q:repository_ontology.rs, q:imports.rs.
 :continuousOntologyReview a k:;
 u: :repositoryOntologies;
 l: 'Continuously review worker proposals for the main project ontology';
-c: 'A worker submits a complete replacement for the designated specification source using the observed graph version, preserving unrelated assertions and attaching evidence. A separately scoped, independent reviewer waits for and drains pending proposals, checks the semantic diff and evidence, and records a disposition with a distinct signer. After reconnect, refresh the authorized queue and check the audit before retrying an uncertain decision. Stale proposals require a fresh graph baseline and a new review. The coordinator monitors reviewer liveness and outstanding dispositions and reconciles live outcomes with the reviewed repository source before publication.';
+c: 'A worker submits a complete replacement for the designated specification source using the observed graph version, preserving unrelated assertions and attaching evidence. A separately scoped, independent reviewer waits for and drains pending proposals, checks the semantic diff and evidence, and records a disposition with a distinct signer. After reconnect, refresh the authorized queue and check the audit before retrying an uncertain decision. Stale proposals require a fresh graph baseline and a new review. The coordinator monitors reviewer liveness and outstanding dispositions and reconciles live outcomes with the reviewed repository source before publication. PR 37 adds read-only evidence of proposal outcomes and approval coverage for the current pull request head to support these checks.';
 i: h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase, doc:task-loop.md\#continuous-ontology-review;
 t: q:repository_ontology.rs, pp:, qa:plugin_discovery.py;
 r:seeAlso :maintainIndependentOntologyReview, :observeScopedBuildActivity.
@@ -420,7 +420,7 @@ u: :continuousOntologyReview;
 l: 'Observe live build work and review handoffs';
 c: 'Planned in PR 37. A read-only scoped observer compares registered local process births, current ticket status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting ticket or graph revisions. It deduplicates evidenced ticket creations, claims, completions and informational comments while reporting scope and telemetry gaps.';
 i: <../36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/scripts/build-observer.py>,
-  h:scripts\/build-observer.py, h:skills\/phase-dependency-review\/SKILL.md\#observe-active-builds-and-keep-a-phase-ledger;
+  <../36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
 t: <../36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>, qa:test_build_observer.py;
 r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals.
 

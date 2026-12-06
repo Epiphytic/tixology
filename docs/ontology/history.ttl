@@ -1234,8 +1234,8 @@ l: 'feat(plugin): observe scoped build and review activity';
 no: 37; :url <pull/37>; s: 'open';
 f: :continuousOntologyReviewChange;
 on: :observeScopedBuildActivity,:continuousOntologyReview,wf:,rg:;
-n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. Adds observer tests and reconciles both repository ontologies.';
-ev: <pull/37>, <pull/37/files>, c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, st:, ht:, ot:,
+n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. The review follow-up validates saved ledger structure and phase start, clarifies which reviews contribute approval commit evidence and documents the proposal history page limit. The exact observer revision passed 15 observer tests. Reconciles both repository ontologies.';
+ev: <pull/37>, <pull/37/files>, c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, c:26398ece9d7c272e6cc9b54f9d12bbebee830d1f, c:2fd6b5652d2663ef146664c036a4b45108b0c0b2, st:, ht:, ot:,
 <blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>.
 
 :useScopedBuildObservationLedger a d:;
@@ -1257,3 +1257,13 @@ ev: <pull/36/files>,
   <blob/887ec210bf715a3f9f8996eea24616f23c3ae4f9/integrations/agent-turn/scripts/codex_preflight.py>,
   <blob/887ec210bf715a3f9f8996eea24616f23c3ae4f9/qa/agent_turn.py>,
   <blob/3f2f1ee777a7786b122e87d5b3830dbf4686fefe/qa/codex_preflight_contract.py>, st:, ht:.
+
+:pinObserverEvidenceAfterStacking a d:;
+l: 'Pin observer evidence to the reachable tested revision';
+in: :scopedBuildObservationChange;
+i: 'repair-observer-evidence';
+on: :observeScopedBuildActivity,:continuousOntologyReview,rg:;
+n: 'Stacking PR 37 changed the reachable implementation history. Pin the evidence to 36ac3a9, which remained an ancestor when the qualified signing preflight was integrated. Independent review ran all 15 observer tests and repository ontology conformance. Disposable native and workerd trials each paged 21 submitted proposals and verified a real approval, one created follow-up and restart-safe claim and comment counts. The separate independently approved live repair advanced /spec/repository/, source specification, from version 7 to 8. Its signed export matched all 722 candidate triples, with two evidence replacements and 720 preserved triples.';
+ev: c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, c:2fd6b5652d2663ef146664c036a4b45108b0c0b2,
+  <https://tix.dev.epiphytic.org/projects/tixology/proposals/52e1631e23417456d3b5704a5cdf80efa8bd013fa84ee4414439d763e4d35063>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/repair-observer-evidence/turns?after=88>.
