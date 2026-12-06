@@ -45,6 +45,38 @@ signing session to sample worker, ticket, proposal and GitHub review status.
 Its optional phase ledger keeps deduplicated activity and coverage across
 restarts. [Observer setup](skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger).
 
+## Recover a ticket-edit approval
+
+Run `scripts/review-apply.py` inside the separate scoped reviewer's signing
+session. Use an absolute private state directory outside Git. Read the exact
+proposal with `tix approvals show ID` and review its target, base version,
+previous fields and proposed changes. `inspect` reports a digest of that
+proposal ID, proposer, submission time, change and baseline. After independent
+approval, record the exact digest and attempt to apply it.
+
+```sh
+python3 /absolute/plugin/scripts/review-apply.py --state-dir /private/review inspect "$proposal_id"
+python3 /absolute/plugin/scripts/review-apply.py --state-dir /private/review apply "$proposal_id" --reviewed-digest "$digest"
+python3 /absolute/plugin/scripts/review-apply.py --state-dir /private/review resume "$proposal_id" --wait-seconds 30
+```
+
+The receipt records the decision and base version separately from each
+retained-work HTTP 409, the pending outcome and the final signed readback.
+Recovery allows one additional apply attempt, within the same reviewer,
+project and origin, after signed task completion at the reviewed node version.
+An expired lease can leave retained work on an open ticket. The optional wait
+uses intervals of one, two, four and up to eight seconds. Each signed probe has
+a five-second timeout. Later invocations can resume the saved receipt.
+
+A changed target version or replacement proposal needs fresh review. After an
+uncertain mutation, resume checks the exact proposal outcome without sending a
+second write. A settled approval records the service's reviewer and resulting
+version and checks the requested fields at that version. The receipt preserves
+a verified readback if the ticket changes later. Preserve the
+receipt when handing off an unresolved apply, and keep the proposer and
+reviewer grants available through the decision. The build observer remains
+read-only and can track these same proposal IDs.
+
 ## Configure a worktree
 
 In Codex, select `agent-turn:worktree-setup` from the installed plugin's skills. In Claude Code, use `/agent-turn:worktree-setup`. The skill guides the same CLI workflow described in the [CLI reference](../../crates/cli/README.md#git-worktrees). For an existing Codex installation from a local marketplace, update the trusted checkout, then refresh the installed copy with `codex plugin remove agent-turn@tixology` and `codex plugin add agent-turn@tixology`. Start a new session to load the updated plugin.
