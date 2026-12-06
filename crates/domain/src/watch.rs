@@ -5,6 +5,7 @@ use crate::{
     Db, Failure, Operation, PoolEvidence,
     authority::{CLAIM, READ, has_review_overlap, permitted_for},
     forest::{not_found, tree},
+    phase_acceptance::accepted_phase_gate,
     tasks::accessible_queue_branches,
     validate_id,
 };
@@ -230,7 +231,16 @@ pub fn authorize_federated_watch_event(
         if task_readable(db, principal, &event.path, now, evidence)?
             && permitted_for(db, now, principal, "task", &event.path, CLAIM)?
         {
-            return Ok(true);
+            let eligible = db
+                .query(
+                    concat!(
+                        "SELECT id FROM nodes n WHERE n.id = ?1 AND ",
+                        accepted_phase_gate!()
+                    ),
+                    &[json!(event.id)],
+                )
+                .map_err(|_| Failure::internal())?;
+            return Ok(!eligible.is_empty());
         }
         return authorize_federated_watch(db, principal, filter, now, evidence).map(|()| false);
     }
@@ -270,25 +280,38 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         );
     }
     // The native background reaper also opens unmigrated legacy projects.
-    if !db
+    let queue_schema = db
         .query(
-            "SELECT name FROM sqlite_schema WHERE name = 'task_queue_dirty'",
+            "SELECT name FROM sqlite_schema
+         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges')",
             &[],
         )
-        .map_err(|_| Failure::internal())?
-        .is_empty()
+        .map_err(|_| Failure::internal())?;
+    if queue_schema
+        .iter()
+        .any(|row| row["name"] == "task_queue_dirty")
     {
+        let gate = if queue_schema
+            .iter()
+            .any(|row| row["name"] == "workflow_blocked_phase_edges")
+        {
+            concat!(" AND ", accepted_phase_gate!())
+        } else {
+            ""
+        };
         rows.extend(
             db.query(
-                "SELECT n.id, n.path, 'ready' AS status
+                &format!(
+                    "SELECT n.id, n.path, 'ready' AS status
              FROM task_queue_dirty changed JOIN nodes n ON n.id = changed.task_id
-             WHERE n.task_open = 1
+             WHERE n.task_open = 1 {gate}
                AND NOT EXISTS (SELECT 1 FROM task_leases l WHERE l.task_id = n.id)
                AND NOT EXISTS (
                    SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
                    WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL
                )
-             ORDER BY n.id",
+             ORDER BY n.id"
+                ),
                 &[],
             )
             .map_err(|_| Failure::internal())?,

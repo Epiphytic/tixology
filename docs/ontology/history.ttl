@@ -1192,6 +1192,24 @@ on: wf:,:queue,wa:,:workflowQueueWatches,hooks:,:supervisedWorkerLoop,v:;
 n: 'Use a shared eligibility query and a scoped snapshot with replay and resync. Preserve valid claims on restart, report failures, and qualify recovery and phase limits on native SQLite and local workerd.';
 ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-roll-out.
 
+:history :includes :phaseAcceptanceGatesPr.
+
+:phaseAcceptanceGatesPr a pr:;
+l: 'feat(workflow): persist phase acceptance and inherited gates';
+no: 34; :url <pull/34>; s: 'open';
+f: :workflowHandoffPlan;
+i: 'workflow-handoffs-1', 'tixology-knf.1';
+on: :phaseAcceptanceGates,tk:,:queue,auth:,mg:,wa:,v:,rg:;
+n: 'Delivers the first workflow handoff slice: persisted acceptance, inherited phase prerequisites, audited revision-bound exceptions and stale-claim notices. After review fixes, domain tests recorded 90 passes and 2 ignored, and seven root schema tests passed. The focused suite recorded 29 passes and 1 ignored on each of native SQLite and local workerd, including eight phase acceptance cases. The separate repository graph round trip was excluded after HTTP 413 with the unchanged base ontology inputs and request limit. The full local Worker suite passed at f84ef1e, including version 14 migration rollback and acceptance. At implementation checkpoint dc50ced, the profile command python3 qa/profile.py --phase-acceptance --samples 100 used 300 blocked and 101 released tasks, 100 measured claims and ready pages, and four timed 100-task batches on each host. Native p50/p95 in milliseconds were 2.700/2.928 for claim-next, 1.075/1.238 for ready pages and 2.035/2.174 for acceptance. Workerd p50/p95 were 4.543/5.593, 2.888/3.568 and 11.406/12.120 respectively.';
+ev: <pull/34/files>, c:915880338c5b0b8af064a22b59108e64d884f5c9, c:dc50ced58409f66e6e72811b98fab9d10211a064, c:f84ef1ec91897d4710481ee6f18b098b4a4bcc75, ms:0014_phase_acceptance.sql, test:phase_acceptance.rs, qa:profile.py, st:, ht:, ot:.
+
+:enforceVerifiedPhaseRelease a d:;
+l: 'Release phase dependencies on verified integration or an exact reviewed exception';
+in: :phaseAcceptanceGatesPr;
+on: :phaseAcceptanceGates,:queue,auth:;
+n: 'Task-root approval can designate a live scoped grant for workflow administration. A consumer-scoped administrator can override one prerequisite at an exact review-approved producer revision. The public progress API cannot assert verified integration. The domain adapter expects authenticated, independently verified merge evidence from its caller, while host integration and target-branch verification remain later work.';
+ev: <pull/34/files>, c:915880338c5b0b8af064a22b59108e64d884f5c9, c:dc50ced58409f66e6e72811b98fab9d10211a064, test:phase_acceptance.rs.
+
 :documentPhaseDependencyReview a d:;
 l: 'Document dependency review before parallel dispatch';
 in: :workflowHandoffPlan;

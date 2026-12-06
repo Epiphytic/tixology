@@ -158,6 +158,9 @@ impl Operation<'_> {
             .next()
             .ok_or_else(|| Failure::new(409, "node ID or path already exists"))?;
         let stored: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
+        if tree(&stored.path) == "task" {
+            self.accept_standalone_task(&stored.id)?;
+        }
         self.record_attribution(attribution, &stored.id, stored.version)?;
         stored.response()
     }
@@ -361,20 +364,7 @@ impl Operation<'_> {
     }
 
     pub(super) fn check_dependency_cycle(&self, from: &str, to: &str) -> Result<(), Failure> {
-        let cycle = self.query(
-            "WITH RECURSIVE dependencies(id) AS (
-                 SELECT ?2
-                 UNION
-                 SELECT e.to_id FROM dependencies d JOIN edges e ON e.from_id = d.id
-                 WHERE e.kind = 'depends_on'
-             )
-             SELECT id FROM dependencies WHERE id = ?1 LIMIT 1",
-            &[json!(from), json!(to)],
-        )?;
-        if !cycle.is_empty() {
-            return Err(Failure::new(409, "task dependency would form a cycle"));
-        }
-        Ok(())
+        crate::phase_acceptance::check_workflow_task_cycle(self, from, to)
     }
 
     pub(super) fn require_mutation(&self, path: &str) -> Result<(), Failure> {

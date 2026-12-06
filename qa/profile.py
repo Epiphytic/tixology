@@ -38,6 +38,52 @@ def profile_tasks(call, count):
     return measurements
 
 
+def profile_phase_acceptance(call, count):
+    call("POST", "/phases", {"id": "producer", "path": "/task/producer/"}, 201)
+    measurements = {"phase claim-next": [], "phase ready page": [], "phase accept (100 tasks)": []}
+    queue_sizes = {
+        "blocked": max(3 * count, 101),
+        "released": max(count + 1, 101),
+    }
+    for phase, size in queue_sizes.items():
+        branch = f"/task/{phase}/"
+        call("POST", "/phases", {"id": phase, "path": branch}, 201)
+        call("POST", f"/phases/{phase}/prerequisites", {"phase": "producer"}, 201)
+        ids = []
+        for i in range(size):
+            task = f"{phase}-{i:08d}"
+            ids.append(task)
+            call("POST", "/nodes", {"id": task, "path": f"{branch}{i:08d}/", "title": task}, 201)
+        call("POST", f"/phases/{phase}/accept", {"tasks": ids[:101]}, 400)
+        for offset in range(0, size, 100):
+            batch = ids[offset:offset + 100]
+            took, response = call("POST", f"/phases/{phase}/accept", {"tasks": batch}, 200)
+            assert len(response["tasks"]) == len(batch)
+            if len(batch) == 100:
+                measurements["phase accept (100 tasks)"].append(took)
+    revision = "a" * 40
+    call("POST", "/phases/producer/progress", {
+        "expected_revision": None, "revision": revision,
+        "stage": "review_approved", "evidence": "profile fixture",
+    }, 200)
+    call("POST", "/phases/released/prerequisites/producer/override", {
+        "revision": revision, "reason": "profile fixture",
+    }, 200)
+    print(f"phase queue workload: {queue_sizes}", flush=True)
+    for i in range(count + 1):
+        ready_time, page = call("GET", "/tasks/ready", None, 200)
+        task = f"released-{i:08d}"
+        assert page[0]["id"] == task
+        assert len(page) == min(100, queue_sizes["released"] - i)
+        claim_time, lease = call("POST", "/tasks/claim-next", {"lease_seconds": 30}, 200)
+        assert lease["task"]["id"] == task
+        call("POST", f"/tasks/{task}/complete", {"token": lease["token"]}, 200)
+        if i:
+            measurements["phase ready page"].append(ready_time)
+            measurements["phase claim-next"].append(claim_time)
+    return measurements
+
+
 def server_rss_kib(host):
     """Sum RSS for this harness's server descendants (workerd may use multiple processes)."""
     rows = subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss=,comm="], text=True)
@@ -83,7 +129,7 @@ def profile_imports(call, samples, host):
     return measurements
 
 
-def measure(host, count, task_workload, export_workload, memory_workload, watch_workload, import_workload):
+def measure(host, count, task_workload, export_workload, memory_workload, watch_workload, import_workload, phase_workload):
     manifest = ROOT / "crates/identity/Cargo.toml"
     signer = manifest.parent / "target/release/tixology-sign"
     env = {**os.environ, "TIXOLOGY_SECRET_KEY": SECRET}
@@ -148,13 +194,15 @@ def measure(host, count, task_workload, export_workload, memory_workload, watch_
                 )
             if import_workload:
                 measurements.update(profile_imports(call, count, host))
+            if phase_workload:
+                measurements.update(profile_phase_acceptance(call, count))
             if task_workload:
                 measurements.update(profile_tasks(call, count))
         finally:
             client.close()
     for label, values in measurements.items():
         p95 = sorted(values)[math.ceil(0.95 * len(values)) - 1]
-        print(f"{host.__name__} signed {label} n={count} p50={statistics.median(values):.3f} ms p95={p95:.3f} ms", flush=True)
+        print(f"{host.__name__} signed {label} n={len(values)} p50={statistics.median(values):.3f} ms p95={p95:.3f} ms", flush=True)
 
 
 
@@ -196,6 +244,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--samples", type=int, default=100)
     parser.add_argument("--tasks", action="store_true", help="also measure draining a queue with claims, heartbeats and completions")
+    parser.add_argument("--phase-acceptance", action="store_true", help="measure explicit batch acceptance and draining ready work past phase gates")
     parser.add_argument("--exports", action="store_true", help="measure all three encodings over the fixture forest")
     parser.add_argument("--memory", action="store_true", help="measure search, timeline and capped context")
     parser.add_argument("--watches", action="store_true", help="measure commit to delivery for 16 sockets over 100 changes")
@@ -211,7 +260,7 @@ if __name__ == "__main__":
     if not args.federated_only:
         subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "crates/identity/Cargo.toml"], check=True)
         for host in (native, worker):
-            measure(host, args.samples, args.tasks, args.exports, args.memory, args.watches, args.imports)
+            measure(host, args.samples, args.tasks, args.exports, args.memory, args.watches, args.imports, args.phase_acceptance)
     if args.federated or args.federated_only:
         for host in (native, worker):
             profile_federated(host)

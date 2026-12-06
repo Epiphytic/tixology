@@ -3087,3 +3087,6 @@ fn one_federated_mutation_records_each_grant_check_once() {
         .unwrap();
     assert_eq!(repeated, vec![json!({"count":2})]);
 }
+
+#[path = "authority/phase_acceptance.rs"]
+mod phase_acceptance;

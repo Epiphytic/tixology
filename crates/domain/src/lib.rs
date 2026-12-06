@@ -18,6 +18,8 @@ mod export;
 mod forest;
 mod history;
 mod imports;
+mod phase_acceptance;
+pub use phase_acceptance::{VerifiedPhaseIntegration, record_verified_phase_integration};
 mod pools;
 pub use pools::PoolEvidence;
 mod proposals;
@@ -65,6 +67,9 @@ pub const MIGRATION_SECRETS: &str = include_str!("../../../migrations/0012_secre
 
 pub const MIGRATION_POOLS: &str = include_str!("../../../migrations/0013_federated_pools.sql");
 
+pub const MIGRATION_PHASE_ACCEPTANCE: &str =
+    include_str!("../../../migrations/0014_phase_acceptance.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
@@ -79,6 +84,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_V11,
     MIGRATION_SECRETS,
     MIGRATION_POOLS,
+    MIGRATION_PHASE_ACCEPTANCE,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -328,6 +334,13 @@ fn dispatch_with_context(
         ("POST", ["search"]) => {
             return operation.search().map(|body| Reply { status: 200, body });
         }
+        ("POST", ["phases"] | ["phases", "authority"] | ["phases", _, "prerequisites"]) => true,
+        (
+            "POST",
+            ["phases", _, "accept" | "progress"]
+            | ["phases", _, "prerequisites", _, "override"]
+            | ["tasks", _, "accept"],
+        ) => false,
         ("POST", ["imports"] | ["search", "rebuild"]) => false,
         ("POST", ["tasks", "handoff" | "provision"] | ["proposals"]) => true,
         ("POST", ["tasks", "provision", _, "revoke"]) => false,
@@ -371,6 +384,15 @@ fn dispatch_with_context(
         ["edges"] => operation.create_edge(),
         ["imports"] => operation.import(),
         ["search", "rebuild"] => operation.rebuild_search(),
+        ["phases"] => operation.create_workflow_phase(),
+        ["phases", "authority"] => operation.designate_phase_authority(),
+        ["phases", id, "accept"] => operation.accept_workflow_phase(id),
+        ["phases", id, "progress"] => operation.record_phase_progress(id),
+        ["phases", id, "prerequisites"] => operation.add_phase_prerequisite(id),
+        ["phases", id, "prerequisites", producer, "override"] => {
+            operation.override_phase_prerequisite(id, producer)
+        }
+        ["tasks", id, "accept"] => operation.accept_workflow_task(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),

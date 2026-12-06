@@ -520,6 +520,9 @@ impl Operation<'_> {
         if rows.is_empty() {
             return Err(conflict(&issue.id, "node version exhausted"));
         }
+        if completion.is_none() {
+            self.accept_standalone_task(&candidate.id)?;
+        }
         // A source closure still has its own timestamp in the document. The
         // scheduler keeps the timestamp recorded by the native completion operation.
         if !candidate.has_native_completion()
