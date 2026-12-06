@@ -93,7 +93,7 @@ class LeaseHeartbeat:
                 result = subprocess.run(
                     [self.binary, "heartbeat", self.binding["ticket"], "--lease-seconds", str(LEASE_SECONDS)],
                     cwd=workspace_directory(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, **options,
+                    stderr=subprocess.DEVNULL, start_new_session=True, **options,
                 )
         except subprocess.TimeoutExpired:
             return "uncertain"
