@@ -408,3 +408,35 @@ fn help_and_version_are_counted_in_the_enrolled_project_without_changing_output(
             .any(|group| group["command"] == "version" && group["count"] == 1)
     );
 }
+
+#[test]
+fn recovery_report_is_available_without_profiling_or_credentials() {
+    let fixture = Fixture::new();
+    let origin = "https://example.test";
+    let run = "0123456789abcdef0123456789abcdef";
+    let output = fixture
+        .command(
+            "repo",
+            origin,
+            &[
+                "trace",
+                "recovery-report",
+                "--since-ms",
+                "42",
+                "--run-id",
+                run,
+            ],
+        )
+        .env_remove("TIXOLOGY_SECRET_KEY")
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{:?}", output);
+    let report = json(output);
+    assert_eq!(report["format"], 1);
+    assert_eq!(report["scope"]["since_ms"], 42);
+    assert_eq!(report["scope"]["kind"], "checkout_project");
+    assert_eq!(report["scope"]["run_filtered"], true);
+    assert_eq!(report["events"], serde_json::json!([]));
+    assert_eq!(report["issues"], serde_json::json!([]));
+    assert_eq!(fs::read_dir(fixture.0.join("state")).unwrap().count(), 0);
+}

@@ -241,6 +241,44 @@ A watch streams committed status changes as one JSON object per line, with `id`,
 
 Watches start with future changes and do not replay missed events. TCP keepalive probes an idle connection after 30 seconds without sending WebSocket messages. Transport failures and close code 1001 (going away) exit with status 1. After a disconnect, open a new watch and use `tixology status ID` in a separate invocation to refresh the current state of each task of interest.
 
+## Review transient recovery after a run
+
+`tix trace recovery-report` prints a versioned JSON report without contacting
+the server or loading a signer. Recovery recording is on by default and
+continues after `tix trace disable`. Recovered transients stay out of ordinary
+command output. Use `--debug` to see live diagnostics on stderr.
+
+For an isolated report, generate a run ID before launching the commands and
+pass the environment variable to every participating process:
+
+```sh
+export TIXOLOGY_RECOVERY_RUN_ID="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+# Run the workflow and let its workers finish.
+tix trace recovery-report --run-id "$TIXOLOGY_RECOVERY_RUN_ID"
+```
+
+Run the report with the same checkout, origin, and project as the commands.
+Linked worktrees share the checkout's journal. Commands outside Git use a
+separate journal for the origin and project. Without a run ID, use
+`--since-ms` with the workflow start time in Unix milliseconds to limit the
+report to recent entries in that scope.
+
+Each event records a random invocation ID, an episode and attempt number,
+classified operation, reason and outcome, finish time, and elapsed
+microseconds. `issues` groups episodes by operation and reason. A group has
+`repeated_recovered: true` after two or more recovered episodes. An episode
+with a terminal failure or without observed recovery counts as unresolved in
+the selected evidence. Review the retained events and any known dropped or
+evicted counts before drawing conclusions from the summary.
+
+Each private local journal retains at most 512 records, 512 KiB of event data,
+and seven days of history, pruned on append and report. It lives outside Git
+under `$XDG_STATE_HOME/tixology/recovery` or
+`$HOME/.local/state/tixology/recovery`. It stores fixed categories and hashed
+scope and workflow identifiers. Request inputs, bodies, tokens, prompts,
+paths, and raw error text are excluded. The separate opt-in trace
+export and purge commands apply to profiling data.
+
 ## Release footprint
 
 On arm64 macOS with Rust 1.96.1, the stripped release binary occupied 3,734,184 bytes (3.56 MiB). Across 100 fresh processes using `TIXOLOGY_SECRET_KEY`, `pubkey` took 3.11 ms at the median and 3.66 ms at the 95th percentile. This includes process startup and local public-key derivation with warm filesystem caches.

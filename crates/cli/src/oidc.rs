@@ -1,13 +1,19 @@
 use crate::{CliError, Credentials, canonical_origin, failure, http_agent, input_error, keystore};
+use crate::{retry::Transient, session::recovery::Deadline};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    io::{Read, Write},
+    io::{self, Read, Write},
     net::TcpListener,
+    os::unix::fs::{FileExt, MetadataExt},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use ureq::unversioned::{
+    resolver::DefaultResolver,
+    transport::{ConnectionDetails, Connector, DefaultConnector, Transport},
 };
 use url::Url;
 use zeroize::{Zeroize, Zeroizing};
@@ -72,40 +78,181 @@ fn random() -> Result<String> {
     Ok(B64.encode(bytes.as_ref()))
 }
 
+// ureq's raw I/O errors can also occur after transmission. Label the
+// reconnectable ones at the connector boundary, before a grant can be sent.
+#[derive(Debug, Default)]
+struct ProviderConnector(DefaultConnector);
+
+impl Connector for ProviderConnector {
+    type Out = Box<dyn Transport>;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<()>,
+    ) -> std::result::Result<Option<Self::Out>, ureq::Error> {
+        self.0
+            .connect(details, chained)
+            .map_err(|error| match &error {
+                ureq::Error::Io(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionRefused
+                            | io::ErrorKind::HostUnreachable
+                            | io::ErrorKind::NetworkUnreachable
+                            | io::ErrorKind::NetworkDown
+                    ) =>
+                {
+                    ureq::Error::ConnectionFailed
+                }
+                _ => error,
+            })
+    }
+}
+
+fn pre_send_failure(error: &ureq::Error) -> Option<&'static str> {
+    match error {
+        ureq::Error::Timeout(ureq::Timeout::Connect | ureq::Timeout::Resolve) => Some("timeout"),
+        ureq::Error::ConnectionFailed => Some("connect"),
+        _ => None,
+    }
+}
+
+fn refresh_held(lock: &std::fs::File) -> Result<bool> {
+    let metadata = lock.metadata().map_err(failure)?;
+    // SAFETY: geteuid only reads the effective user ID of this process.
+    let uid = unsafe { libc::geteuid() };
+    if !metadata.is_file()
+        || metadata.uid() != uid
+        || metadata.mode() & 0o077 != 0
+        || metadata.nlink() != 1
+    {
+        return Err(input_error(
+            "OIDC profile lock must be a private file owned by the current user",
+        ));
+    }
+    if metadata.len() == 0 {
+        return Ok(false);
+    }
+    let mut byte = [0];
+    if metadata.len() == 1 && lock.read_at(&mut byte, 0).map_err(failure)? == 1 && byte == [0] {
+        return Ok(true);
+    }
+    Err(input_error("OIDC profile lock has unrecognized contents"))
+}
+
+fn check_refresh(lock: &std::fs::File) -> Result<()> {
+    if refresh_held(lock)? {
+        return Err(input_error(
+            "OIDC refresh may already have been consumed; run login again",
+        ));
+    }
+    Ok(())
+}
+
+fn hold_refresh(lock: &std::fs::File) -> Result<()> {
+    check_refresh(lock)?;
+    // The existing profile lock serializes refresh and login. Store only a
+    // flag, so a crash after submission cannot expose or replay the token.
+    lock.set_len(1)
+        .and_then(|()| lock.sync_data())
+        .map_err(failure)
+}
+
+fn release_refresh(lock: &std::fs::File) -> Result<()> {
+    if refresh_held(lock)? {
+        lock.set_len(0)
+            .and_then(|()| lock.sync_data())
+            .map_err(failure)?;
+    }
+    Ok(())
+}
+
+fn uncertain_exchange() -> CliError {
+    crate::unknown_outcome("OIDC token exchange outcome is uncertain; run login again")
+}
+
 impl Config {
     fn provider_agent(&self, url: &Url, timeout: Duration) -> Result<ureq::Agent> {
-        let Some(path) = &self.issuer_ca else {
-            return Ok(http_agent(url, timeout));
+        #[cfg(test)]
+        if let Some(agent) = tests::AGENT.with(|agent| agent.borrow().clone()) {
+            return Ok(agent);
+        }
+        let agent = if let Some(path) = &self.issuer_ca {
+            if !path.is_absolute() {
+                return Err(input_error("issuer_ca requires an absolute PEM path"));
+            }
+            let roots = crate::workload_tls::root_certificates(path)?;
+            let roots: Vec<_> = roots
+                .iter()
+                .map(|c| ureq::tls::Certificate::from_der(c).to_owned())
+                .collect();
+            let tls = ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::new_with_certs(&roots))
+                .build();
+            crate::http_agent_tls(url, timeout, Some(&tls))
+        } else {
+            http_agent(url, timeout)
         };
-        if !path.is_absolute() {
-            return Err(input_error("issuer_ca requires an absolute PEM path"));
-        }
-        let roots = crate::workload_tls::root_certificates(path)?;
-        let roots: Vec<_> = roots
-            .iter()
-            .map(|c| ureq::tls::Certificate::from_der(c).to_owned())
-            .collect();
-        let tls = ureq::tls::TlsConfig::builder()
-            .root_certs(ureq::tls::RootCerts::new_with_certs(&roots))
-            .build();
-        Ok(crate::http_agent_tls(url, timeout, Some(&tls)))
+        Ok(ureq::Agent::with_parts(
+            agent.config().clone(),
+            ProviderConnector::default(),
+            DefaultResolver::default(),
+        ))
     }
-    fn provider_json<T: serde::de::DeserializeOwned>(&self, url: &Url) -> Result<T> {
-        let mut response = self
-            .provider_agent(url, Duration::from_secs(10))?
-            .get(url.as_str())
-            .call()
-            .map_err(|_| failure("provider request failed"))?;
-        if !response.status().is_success() {
-            return Err(failure("provider request rejected"));
+
+    fn provider_json<T: serde::de::DeserializeOwned>(
+        &self,
+        url: &Url,
+        deadline: Deadline,
+        operation: &'static str,
+    ) -> Result<T> {
+        let mut recovery = deadline.attempt(operation);
+        while let Some(remaining) = recovery.remaining() {
+            let agent = self
+                .provider_agent(url, remaining.min(Duration::from_secs(3)))
+                .inspect_err(|_| recovery.event("provider_config", "permanent"))?;
+            let mut response = match agent.get(url.as_str()).call() {
+                Ok(response) => response,
+                Err(error) => {
+                    if let Ok(interruption) = Transient::transport(error, false) {
+                        recovery.retry(interruption.reason);
+                        continue;
+                    }
+                    recovery.event("transport", "permanent");
+                    return Err(failure("provider request failed"));
+                }
+            };
+            let status = response.status();
+            if !status.is_success() {
+                if let Some(interruption) = Transient::status(status, response.headers()) {
+                    recovery.retry_after(interruption.reason, interruption.retry_after);
+                    continue;
+                }
+                recovery.event("provider_rejected", "permanent");
+                return Err(failure("provider request rejected"));
+            }
+            let body = match response.body_mut().with_config().limit(65536).read_to_vec() {
+                Ok(body) => body,
+                Err(error) => {
+                    if let Ok(interruption) = Transient::transport(error, true) {
+                        recovery.retry(interruption.reason);
+                        continue;
+                    }
+                    recovery.event("protocol", "permanent");
+                    return Err(failure("invalid provider response"));
+                }
+            };
+            let value = serde_json::from_slice(&body).map_err(|_| {
+                recovery.event("protocol", "permanent");
+                failure("invalid provider response")
+            })?;
+            recovery.recovered();
+            return Ok(value);
         }
-        let body = response
-            .body_mut()
-            .with_config()
-            .limit(65536)
-            .read_to_vec()
-            .map_err(|_| failure("invalid provider response size"))?;
-        serde_json::from_slice(&body).map_err(|_| failure("invalid provider response"))
+        Err(failure(
+            "provider request did not recover within the recovery deadline",
+        ))
     }
 }
 impl Config {
@@ -127,7 +274,7 @@ impl Config {
         }
         Ok(())
     }
-    fn discover(&self) -> Result<Discovery> {
+    fn discover(&self, deadline: Deadline) -> Result<Discovery> {
         let issuer = Url::parse(&self.issuer).map_err(input_error)?;
         let origin = issuer.origin().ascii_serialization();
         canonical_origin(&origin).map_err(input_error)?;
@@ -144,7 +291,7 @@ impl Config {
             self.issuer.trim_end_matches('/')
         ))
         .map_err(input_error)?;
-        let doc: Discovery = self.provider_json(&url)?;
+        let doc: Discovery = self.provider_json(&url, deadline, "oidc_discovery")?;
         if doc.issuer != self.issuer {
             return Err(input_error("OIDC discovery issuer mismatch"));
         }
@@ -329,12 +476,22 @@ impl Config {
         endpoint: &str,
         fields: &[(&str, &str)],
         proof: Option<&str>,
+        deadline: Deadline,
     ) -> Result<Tokens> {
+        let mut recovery = deadline.attempt("oidc_token_exchange");
         let url = Url::parse(endpoint).map_err(input_error)?;
-        let agent = self.provider_agent(&url, Duration::from_secs(15))?;
         let mut nonce = None;
-        for attempt in 0..2 {
-            let mut req = agent.post(endpoint);
+        while let Some(remaining) = recovery.remaining() {
+            let agent = self
+                .provider_agent(&url, remaining)
+                .inspect_err(|_| recovery.event("provider_config", "permanent"))?;
+            let phase_timeout = Some(Duration::from_secs(3));
+            let mut req = agent
+                .post(endpoint)
+                .config()
+                .timeout_resolve(phase_timeout)
+                .timeout_connect(phase_timeout)
+                .build();
             if let Some(secret) = proof {
                 let jti = hex::encode(B64.decode(random()?).map_err(failure)?);
                 let signed = tixology_identity::sign_token_endpoint_dpop(
@@ -347,42 +504,90 @@ impl Config {
                 .map_err(input_error)?;
                 req = req.header("DPoP", signed);
             }
-            let mut res = req
-                .send_form(fields.iter().copied())
-                .map_err(|_| failure("token exchange failed"))?;
+            let mut res = match req.send_form(fields.iter().copied()) {
+                Ok(response) => response,
+                Err(error) => {
+                    if let Some(reason) = pre_send_failure(&error) {
+                        recovery.retry(reason);
+                        continue;
+                    }
+                    match error {
+                        ureq::Error::Tls(_)
+                        | ureq::Error::Rustls(_)
+                        | ureq::Error::TlsRequired
+                        | ureq::Error::HostNotFound
+                        | ureq::Error::InvalidProxyUrl
+                        | ureq::Error::BadUri(_)
+                        | ureq::Error::Http(_) => {
+                            recovery.event("transport", "permanent");
+                            return Err(failure("token exchange failed"));
+                        }
+                        _ => {
+                            let reason = Transient::transport(error, false)
+                                .map_or("transport", |interruption| interruption.reason);
+                            recovery.event(reason, "uncertain");
+                            return Err(uncertain_exchange());
+                        }
+                    }
+                }
+            };
             let status = res.status();
-            let challenge = res
-                .headers()
-                .get("DPoP-Nonce")
-                .and_then(|s| s.to_str().ok())
-                .filter(|s| !s.is_empty() && s.len() <= 512)
-                .map(str::to_owned);
-            let bytes = Zeroizing::new(
-                res.body_mut()
-                    .with_config()
-                    .limit(65536)
-                    .read_to_vec()
-                    .map_err(|_| failure("invalid token response size"))?,
-            );
             if status.is_success() {
-                return serde_json::from_slice(&bytes)
-                    .map_err(|_| failure("invalid token response"));
-            }
-            if proof.is_some()
-                && attempt == 0
-                && matches!(status.as_u16(), 400 | 401)
-                && challenge.is_some()
-                && serde_json::from_slice::<serde_json::Value>(&bytes)
+                let bytes = res.body_mut().with_config().limit(65536).read_to_vec();
+                let tokens = bytes
                     .ok()
-                    .is_some_and(|v| v["error"] == "use_dpop_nonce")
-            {
-                nonce = challenge;
-                continue;
+                    .and_then(|bytes| serde_json::from_slice(&Zeroizing::new(bytes)).ok())
+                    .ok_or_else(|| {
+                        recovery.event("protocol", "uncertain");
+                        uncertain_exchange()
+                    })?;
+                recovery.recovered();
+                return Ok(tokens);
             }
-            break;
+            if status.is_server_error()
+                || status.is_redirection()
+                || matches!(status.as_u16(), 408 | 429)
+            {
+                recovery.event(
+                    Transient::status(status, res.headers())
+                        .map_or("provider_rejected", |interruption| interruption.reason),
+                    "uncertain",
+                );
+                return Err(uncertain_exchange());
+            }
+            if proof.is_some() && nonce.is_none() && matches!(status.as_u16(), 400 | 401) {
+                let challenge = res
+                    .headers()
+                    .get("DPoP-Nonce")
+                    .and_then(|s| s.to_str().ok())
+                    .filter(|s| !s.is_empty() && s.len() <= 512)
+                    .map(str::to_owned);
+                if challenge.is_some()
+                    && res
+                        .body_mut()
+                        .with_config()
+                        .limit(65536)
+                        .read_to_vec()
+                        .ok()
+                        .is_some_and(|bytes| {
+                            serde_json::from_slice::<serde_json::Value>(&Zeroizing::new(bytes))
+                                .ok()
+                                .is_some_and(|v| v["error"] == "use_dpop_nonce")
+                        })
+                {
+                    // This protocol response explicitly rejects the previous proof.
+                    nonce = challenge;
+                    recovery.retry("dpop_nonce");
+                    continue;
+                }
+            }
+            recovery.event("provider_rejected", "permanent");
+            return Err(input_error(
+                "provider rejected token exchange; run login again if the session expired",
+            ));
         }
-        Err(input_error(
-            "provider rejected token exchange; run login again if the session expired",
+        Err(failure(
+            "token provider did not recover within the recovery deadline",
         ))
     }
     fn accept(
@@ -392,8 +597,13 @@ impl Config {
         proof: Option<String>,
         nonce: Option<&str>,
         previous: Option<&Session>,
+        deadline: Deadline,
     ) -> Result<Session> {
-        let keys: JwkSet = self.provider_json(&Url::parse(&doc.jwks_uri).map_err(input_error)?)?;
+        let keys: JwkSet = self.provider_json(
+            &Url::parse(&doc.jwks_uri).map_err(input_error)?,
+            deadline,
+            "oidc_jwks",
+        )?;
         let mut login_subject = previous
             .map(|s| s.login_subject.clone())
             .unwrap_or_default();
@@ -465,8 +675,8 @@ impl Config {
     }
     pub(crate) fn login(&self, name: &str, project: &str, origin: Option<&str>) -> Result<()> {
         self.check(origin)?;
-        let _lock = super::federation::profile_lock(name)?;
-        let doc = self.discover()?;
+        let lock = super::federation::profile_lock(name)?;
+        let doc = self.discover(Deadline::new())?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(failure)?;
         let redirect = format!(
             "http://{}/callback",
@@ -510,6 +720,7 @@ impl Config {
         } else {
             None
         };
+        let deadline = Deadline::new();
         let tokens = self.exchange(
             &doc.token_endpoint,
             &[
@@ -520,8 +731,9 @@ impl Config {
                 ("code_verifier", verifier.as_str()),
             ],
             proof.as_deref(),
+            deadline,
         )?;
-        let session = self.accept(&doc, tokens, proof, Some(&nonce), None)?;
+        let session = self.accept(&doc, tokens, proof, Some(&nonce), None, deadline)?;
         let principal = tixology_identity::jwt_principal(&self.issuer, &session.subject, project);
         keystore::store_session(
             name,
@@ -529,6 +741,7 @@ impl Config {
                 serde_json::to_vec(&session).map_err(failure)?,
             )),
         )?;
+        release_refresh(&lock)?;
         println!(
             "{}",
             serde_json::json!({"principal":principal,"credential":if session.proof.is_some() {"dpop"} else {"bearer-read-only"}})
@@ -536,26 +749,35 @@ impl Config {
         Ok(())
     }
     pub(crate) fn logout(&self, name: &str) -> Result<()> {
-        let _lock = super::federation::profile_lock(name)?;
-        keystore::store_session(name, None)
+        let lock = super::federation::profile_lock(name)?;
+        keystore::store_session(name, None)?;
+        release_refresh(&lock)
     }
     pub(crate) fn credentials(&self, name: &str, origin: Option<&str>) -> Result<Credentials> {
         self.check(origin)?;
-        let _lock = super::federation::profile_lock(name)?;
-        let bytes =
-            keystore::session(name)?.ok_or_else(|| input_error("OIDC profile requires login"))?;
+        let lock = super::federation::profile_lock(name)?;
+        let bytes = keystore::session(name)?.ok_or_else(|| {
+            Deadline::new()
+                .attempt("oidc_token_exchange")
+                .event("authority_ended", "permanent");
+            input_error("OIDC profile requires login")
+        })?;
         let mut s: Session = serde_json::from_slice(&bytes)
             .map_err(|_| input_error("invalid saved OIDC session"))?;
         if s.configuration != self.binding()? {
             return Err(input_error("OIDC profile changed; run login"));
         }
         if s.expires <= now()?.saturating_add(15) {
-            let refresh = s
-                .refresh
-                .as_deref()
-                .ok_or_else(|| input_error("OIDC session expired; run login"))?;
-            let doc = self.discover()?;
-            let tokens = self.exchange(
+            let deadline = Deadline::new();
+            let recovery = deadline.attempt("oidc_token_exchange");
+            let refresh = s.refresh.as_deref().ok_or_else(|| {
+                recovery.event("authority_ended", "permanent");
+                input_error("OIDC session expired; run login")
+            })?;
+            check_refresh(&lock).inspect_err(|_| recovery.event("refresh_pending", "permanent"))?;
+            let doc = self.discover(deadline)?;
+            hold_refresh(&lock)?;
+            let tokens = match self.exchange(
                 &doc.token_endpoint,
                 &[
                     ("grant_type", "refresh_token"),
@@ -563,12 +785,22 @@ impl Config {
                     ("refresh_token", refresh),
                 ],
                 s.proof.as_deref(),
-            )?;
-            s = self.accept(&doc, tokens, s.proof.clone(), None, Some(&s))?;
+                deadline,
+            ) {
+                Ok(tokens) => tokens,
+                Err(error) => {
+                    if error.0 != 3 {
+                        release_refresh(&lock)?;
+                    }
+                    return Err(error);
+                }
+            };
+            s = self.accept(&doc, tokens, s.proof.clone(), None, Some(&s), deadline)?;
             keystore::store_session(
                 name,
                 Some(&Zeroizing::new(serde_json::to_vec(&s).map_err(failure)?)),
             )?;
+            release_refresh(&lock)?;
         }
         Ok(Credentials::Oidc {
             subject: std::mem::take(&mut s.subject),
@@ -587,6 +819,242 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn test_config() -> Config {
+        serde_json::from_value(serde_json::json!({
+            "origin": "https://api.example", "issuer": "https://issuer.example",
+            "client_id": "test", "audience": "test", "server_profile": "test"
+        }))
+        .unwrap()
+    }
+
+    use std::{
+        cell::RefCell,
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+    };
+    use ureq::{
+        Body, SendBody,
+        http::{Request, Response},
+        middleware::MiddlewareNext,
+    };
+
+    thread_local! {
+        pub(super) static AGENT: RefCell<Option<ureq::Agent>> = const { RefCell::new(None) };
+    }
+
+    fn provider(
+        replies: Vec<std::result::Result<Response<Body>, ureq::Error>>,
+        check: impl FnOnce(&Url),
+    ) {
+        let replies = Arc::new(Mutex::new(VecDeque::from(replies)));
+        let script = replies.clone();
+        let handler = move |_: Request<SendBody>, _: MiddlewareNext<'_>| {
+            script
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected provider replay")
+        };
+        let agent = ureq::Agent::config_builder()
+            .middleware(handler)
+            .build()
+            .into();
+        AGENT.with(|slot| {
+            slot.replace(Some(agent));
+            check(&Url::parse("https://issuer.example").unwrap());
+            slot.replace(None);
+        });
+        assert!(
+            replies.lock().unwrap().is_empty(),
+            "missing provider requests"
+        );
+    }
+
+    fn response(status: u16, body: Body) -> std::result::Result<Response<Body>, ureq::Error> {
+        Ok(Response::builder().status(status).body(body).unwrap())
+    }
+
+    #[test]
+    fn provider_documents_recover_from_unavailable_and_truncated_responses() {
+        struct Truncated;
+        impl Read for Truncated {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::UnexpectedEof.into())
+            }
+        }
+        for endpoint in ["/.well-known/openid-configuration", "/jwks"] {
+            provider(
+                vec![
+                    response(503, Body::builder().data("")),
+                    response(200, Body::builder().reader(Truncated)),
+                    response(200, Body::builder().data("{}")),
+                ],
+                |issuer| {
+                    let url = issuer.join(endpoint).unwrap();
+                    assert_eq!(
+                        test_config()
+                            .provider_json::<serde_json::Value>(
+                                &url,
+                                Deadline::new(),
+                                "oidc_discovery"
+                            )
+                            .unwrap(),
+                        serde_json::json!({})
+                    );
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn provider_exchange_reports_ambiguous_grants_without_replay() {
+        for grant in ["authorization_code", "refresh_token"] {
+            provider(
+                vec![Err(ureq::Error::Io(io::ErrorKind::ConnectionReset.into()))],
+                |url| {
+                    let error = test_config()
+                        .exchange(
+                            url.as_str(),
+                            &[("grant_type", grant), ("code", "grant-secret")],
+                            None,
+                            Deadline::new(),
+                        )
+                        .err()
+                        .unwrap()
+                        .1
+                        .to_string();
+                    assert!(error.contains("outcome is uncertain"), "{error}");
+                    assert!(error.contains("run login"), "{error}");
+                    assert!(!error.contains("secret"));
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn provider_exchange_does_not_assume_unstaged_io_errors_occur_before_send() {
+        provider(
+            vec![Err(ureq::Error::Io(
+                io::ErrorKind::ConnectionRefused.into(),
+            ))],
+            |url| {
+                let error = test_config()
+                    .exchange(
+                        url.as_str(),
+                        &[("grant_type", "refresh_token")],
+                        None,
+                        Deadline::new(),
+                    )
+                    .err()
+                    .unwrap();
+                assert_eq!(error.0, 3);
+            },
+        );
+    }
+
+    #[test]
+    fn provider_exchange_recovers_a_pre_send_connect_failure() {
+        provider(
+            vec![
+                Err(ureq::Error::ConnectionFailed),
+                response(
+                    200,
+                    Body::builder().data(r#"{"access_token":"test","token_type":"Bearer"}"#),
+                ),
+            ],
+            |url| {
+                let result = test_config()
+                    .exchange(
+                        url.as_str(),
+                        &[("grant_type", "refresh_token")],
+                        None,
+                        Deadline::new(),
+                    )
+                    .unwrap();
+                assert_eq!(result.access_token, "test");
+            },
+        );
+    }
+
+    #[test]
+    fn provider_exchange_retries_an_explicit_dpop_nonce_challenge_once() {
+        let challenge = Response::builder()
+            .status(400)
+            .header("DPoP-Nonce", "fixture-nonce")
+            .body(Body::builder().data(r#"{"error":"use_dpop_nonce"}"#))
+            .unwrap();
+        provider(
+            vec![
+                Ok(challenge),
+                response(
+                    200,
+                    Body::builder().data(r#"{"access_token":"test","token_type":"DPoP"}"#),
+                ),
+            ],
+            |url| {
+                let result = test_config()
+                    .exchange(
+                        url.as_str(),
+                        &[("grant_type", "refresh_token")],
+                        Some(&"01".repeat(32)),
+                        Deadline::new(),
+                    )
+                    .unwrap();
+                assert_eq!(result.access_token, "test");
+            },
+        );
+    }
+
+    #[test]
+    fn provider_exchange_treats_a_gateway_error_as_uncertain() {
+        provider(
+            vec![response(503, Body::builder().data("provider-secret"))],
+            |url| {
+                let error = test_config()
+                    .exchange(
+                        url.as_str(),
+                        &[("grant_type", "refresh_token")],
+                        None,
+                        Deadline::new(),
+                    )
+                    .err()
+                    .unwrap();
+                assert_eq!(error.0, 3);
+                assert!(!error.1.to_string().contains("provider-secret"));
+            },
+        );
+    }
+
+    #[test]
+    fn a_refresh_with_unrecorded_outcome_cannot_be_reused() {
+        let directory = std::env::temp_dir().join(format!("tix-oidc-{}", random().unwrap()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("fixture.json");
+        let before = crate::setup::config::open_lock(&path).unwrap();
+        hold_refresh(&before).unwrap();
+        drop(before);
+        let after = crate::setup::config::open_lock(&path).unwrap();
+        let denied = hold_refresh(&after);
+        release_refresh(&after).unwrap();
+        assert!(hold_refresh(&after).is_ok());
+        std::fs::remove_dir_all(directory).unwrap();
+        assert!(denied.unwrap_err().1.to_string().contains("run login"));
+    }
+
+    #[test]
+    fn clearing_refresh_state_preserves_unrecognized_lock_contents() {
+        let directory = std::env::temp_dir().join(format!("tix-oidc-{}", random().unwrap()));
+        std::fs::create_dir(&directory).unwrap();
+        let lock = crate::setup::config::open_lock(&directory.join("fixture.json")).unwrap();
+        let fixture = b"unrecognized";
+        (&lock).write_all(fixture).unwrap();
+        let result = release_refresh(&lock);
+        let contents = std::fs::read(directory.join("fixture.json.lock")).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(&contents, fixture);
+        assert!(result.is_err());
+    }
+
     #[test]
     fn callback_accepts_only_the_registered_endpoint_and_unique_state() {
         let host = "127.0.0.1:5000";

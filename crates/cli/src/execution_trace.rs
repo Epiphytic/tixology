@@ -7,6 +7,20 @@ use std::{
 };
 use trace_store::{TraceEvent, TraceKind, TraceStore};
 
+mod recovery;
+pub(crate) use recovery::{RecoveryAttempt, begin as begin_recovery};
+
+/// Record an HTTP or watch recovery attempt using fixed operation, reason, and outcome labels.
+#[allow(dead_code, reason = "called by HTTP and watch recovery paths")]
+pub(crate) fn recovery_event(
+    operation: &str,
+    reason: &str,
+    elapsed: std::time::Duration,
+    outcome: &str,
+) {
+    recovery::recovery_event(operation, reason, elapsed, outcome);
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Control {
     /// Enable collection for this project and Git checkout, including linked worktrees
@@ -27,6 +41,15 @@ pub(crate) enum Control {
     },
     /// Summarize invocation counts and task timing from structured evidence
     Report,
+    /// Report retained recovery events and unresolved or recurring issues as JSON
+    RecoveryReport {
+        /// Only include events at or after this Unix timestamp in milliseconds
+        #[arg(long)]
+        since_ms: Option<u64>,
+        /// Restrict the report to this TIXOLOGY_RECOVERY_RUN_ID
+        #[arg(long, value_parser = hex_id::<32>)]
+        run_id: Option<String>,
+    },
     /// Delete this checkout's retained trace evidence for the selected project
     Purge,
     /// Record typed agent host evidence with optional prompt input
@@ -194,6 +217,7 @@ pub(crate) fn control(
             report["coverage"]["known_evicted_events"] = json!(snapshot.evicted);
             report
         }
+        Control::RecoveryReport { .. } => unreachable!("handled before selecting trace store"),
         Control::Purge => {
             store.purge().map_err(failure)?;
             store.inspect().map_err(failure)?
@@ -398,7 +422,7 @@ pub(crate) fn begin(clock: Clock, options: &Options, command: Vec<String>) {
             return None;
         }
         let checkout = checkout().ok()??;
-        let (origin, project) = target(options, &checkout).ok()??;
+        let (origin, project) = target(options, Some(&checkout)).ok()??;
         checkout_store(&checkout, &origin, &project).ok()
     })();
     let (scope, dropped) = match scope {
@@ -437,7 +461,7 @@ pub(crate) fn begin(clock: Clock, options: &Options, command: Vec<String>) {
 
 pub(crate) fn target(
     options: &Options,
-    checkout: &scope_config::Checkout,
+    checkout: Option<&scope_config::Checkout>,
 ) -> std::result::Result<Option<(String, String)>, CliError> {
     let site = options
         .site
@@ -473,7 +497,8 @@ pub(crate) fn target(
             options.project.clone().unwrap_or(managed_project),
         )));
     }
-    if let Some(binding) = checkout.trace_binding()?
+    if let Some(checkout) = checkout
+        && let Some(binding) = checkout.trace_binding()?
         && options.site.is_none()
     {
         if origin.is_some_and(|origin| {
@@ -494,9 +519,26 @@ pub(crate) fn target(
 }
 
 pub(crate) fn run_control(mut options: Options) -> std::result::Result<(), CliError> {
+    if let Command::Trace(Control::RecoveryReport {
+        since_ms,
+        ref run_id,
+    }) = options.command
+    {
+        let checkout = checkout()?;
+        let (origin, project) = target(&options, checkout.as_ref())?
+            .ok_or_else(|| input_error("recovery report requires a project and origin"))?;
+        let value = recovery::report(
+            checkout.as_ref(),
+            &origin,
+            &project,
+            since_ms,
+            run_id.as_deref(),
+        )?;
+        return writeln!(io::stdout().lock(), "{value}").map_err(failure);
+    }
     let checkout =
         checkout()?.ok_or_else(|| input_error("trace control requires a Git checkout"))?;
-    let (origin, project) = target(&options, &checkout)?
+    let (origin, project) = target(&options, Some(&checkout))?
         .ok_or_else(|| input_error("trace control requires a project and origin"))?;
     if options.profile.is_none() && options.identity_file.is_none() && !init::has_env_credentials()
     {
@@ -873,3 +915,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod recovery_tests;

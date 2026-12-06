@@ -1,7 +1,10 @@
 use super::*;
 use clap::Args;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Instant};
+use watch_runtime::{Recovery, WatchEvent, connect_watch_until, read_watch};
+
+const QUEUE_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Subcommand)]
 pub(crate) enum QueueCommand {
@@ -91,81 +94,43 @@ impl Client<'_> {
         serde_json::from_slice(&body).map_err(unknown_outcome)
     }
 
-    fn watch_queue(&self, queue: &str) -> Output<WatchSocket> {
-        let watch = Request::new(Method::GET, format!("/watch?queue={queue}"), None);
-        let url = watch.url(self.origin, self.project).map_err(input_error)?;
-        connect_watch(watch, url, self.credentials)
+    fn query_until(
+        &self,
+        request: Request,
+        deadline: Instant,
+    ) -> std::result::Result<Value, AttemptFailure> {
+        let url = request
+            .url(self.origin, self.project)
+            .map_err(input_error)?;
+        // The queue owns the retry budget, including its watch reconnects.
+        // Use the shared HTTP attempt and response classification here.
+        let deadline = deadline.min(Instant::now() + Duration::from_secs(3));
+        let res = http_exchange(&request, &url, self.credentials, Some(deadline), false)?;
+        let status = res.status();
+        if let Some(error) = retry::Transient::status(status, res.headers()) {
+            return Err(AttemptFailure::Transient(error));
+        }
+        if !status.is_success() {
+            return Err(failure(format!("HTTP {status}")).into());
+        }
+        let mut res = res;
+        let body = Zeroizing::new(http_bytes(&mut res)?);
+        Ok(serde_json::from_slice(&body).map_err(unknown_outcome)?)
     }
 
     fn wait_for(
         &self,
         queue: &str,
         wait: bool,
-        mut check: impl FnMut() -> Output<Option<Value>>,
+        lease: Option<Duration>,
+        check: impl FnMut(Instant) -> std::result::Result<Option<Value>, AttemptFailure>,
     ) -> Output<Value> {
-        // Both refresh operations are safe after an uncertain outcome: a
-        // claim by this signer is resumed, and approval listing is read-only.
-        let mut refresh = || {
-            let mut delay = 1;
-            loop {
-                match check() {
-                    Err((3, _)) if wait => {
-                        execution_trace::wait_backoff(Duration::from_secs(delay));
-                        delay = (delay * 2).min(8);
-                    }
-                    outcome => return outcome,
-                }
-            }
-        };
-        let mut delay = 1;
-        loop {
-            if let Some(value) = refresh()? {
-                return Ok(value);
-            }
-            if !wait {
-                return Ok(Value::Null);
-            }
-            let mut socket = match self.watch_queue(queue) {
-                Ok(socket) => socket,
-                Err((3, _)) => {
-                    execution_trace::wait_backoff(Duration::from_secs(delay));
-                    delay = (delay * 2).min(8);
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            // Catch changes between the first queue check and subscription.
-            if let Some(value) = refresh()? {
-                return Ok(value);
-            }
-            let mut clock = Clock::start();
-            loop {
-                let received = socket.read();
-                execution_trace::wait_message(clock, &received);
-                match received {
-                    Ok(Message::Text(_)) => {
-                        delay = 1;
-                        if let Some(value) = refresh()? {
-                            return Ok(value);
-                        }
-                        clock = Clock::start();
-                    }
-                    Ok(Message::Ping(_)) => {
-                        if socket.flush().is_err() {
-                            execution_trace::socket_wait_outcome(clock, "disconnected");
-                            break;
-                        }
-                    }
-                    Ok(Message::Close(Some(frame))) if u16::from(frame.code) == 4003 => {
-                        return Err(failure("subscription authority ended"));
-                    }
-                    Ok(Message::Close(_)) | Err(_) => break,
-                    Ok(_) => {}
-                }
-            }
-            execution_trace::wait_backoff(Duration::from_secs(delay));
-            delay = (delay * 2).min(8);
-        }
+        let watch = Request::new(Method::GET, format!("/watch?queue={queue}"), None);
+        let url = watch.url(self.origin, self.project).map_err(input_error)?;
+        wait_queue(wait, lease, check, |deadline| {
+            let mut socket = connect_watch_until(&watch, &url, self.credentials, deadline)?;
+            Ok(move |deadline, clock| read_watch(&mut socket, deadline, clock))
+        })
     }
 
     fn finish_context(&self, claim: &mut Value) -> Output<()> {
@@ -308,14 +273,15 @@ impl Client<'_> {
         }
         let mut skipped = std::collections::BTreeSet::new();
         loop {
-            let value = self.wait_for("approvals", wait, || {
+            let value = self.wait_for("approvals", wait, None, |deadline| {
                 let mut cursor = after.clone();
                 loop {
                     let route = cursor
                         .as_ref()
                         .map(|id| format!("/proposals?after={id}"))
                         .unwrap_or_else(|| "/proposals".into());
-                    let mut v = self.query(Request::new(Method::GET, route, None))?;
+                    let mut v =
+                        self.query_until(Request::new(Method::GET, route, None), deadline)?;
                     let rows = v["proposals"]
                         .as_array_mut()
                         .ok_or_else(|| failure("invalid approvals response"))?;
@@ -328,7 +294,7 @@ impl Client<'_> {
                     };
                     validate_id(next).map_err(failure)?;
                     if cursor.as_deref() == Some(next) {
-                        return Err(failure("repeated approval cursor"));
+                        return Err(failure("repeated approval cursor").into());
                     }
                     cursor = Some(next.to_owned());
                 }
@@ -371,6 +337,134 @@ impl Client<'_> {
             }
             if !wait && value["next"].is_null() {
                 return Ok(());
+            }
+        }
+    }
+}
+
+fn refresh_queue(
+    subscription: &mut Recovery,
+    lease: Option<Duration>,
+    check: &mut impl FnMut(Instant) -> std::result::Result<Option<Value>, AttemptFailure>,
+) -> Output<Option<Value>> {
+    // An empty snapshot cannot settle a socket outage. Keep its deadline
+    // across attempts while allowing a result to resolve the wait.
+    let mut refresh = Recovery::new("http");
+    let socket_outage = subscription.active_deadline().is_some();
+    let mut ambiguous_claim = None;
+    let recovery = if socket_outage {
+        subscription
+    } else {
+        &mut refresh
+    };
+    loop {
+        let started = Instant::now();
+        let deadline = recovery.deadline(started);
+        match check(deadline) {
+            Ok(result) => {
+                recovery.ensure_time()?;
+                if Instant::now() >= deadline {
+                    return Err(unknown_outcome("queue refresh deadline expired"));
+                }
+                if !socket_outage || result.is_some() {
+                    recovery.recovered();
+                }
+                return Ok(result);
+            }
+            Err(AttemptFailure::Terminal { error, .. }) => {
+                let outcome = if error.0 == 3 {
+                    "uncertain"
+                } else {
+                    "permanent"
+                };
+                return recovery
+                    .terminal(started, "refresh", error, outcome)
+                    .map(|()| None);
+            }
+            Err(AttemptFailure::Transient(error)) => {
+                // A lost claim response can be replayed only while the lease
+                // possibly acquired by that attempt is still live.
+                let replay_deadline = lease
+                    .filter(|_| !error.rejected)
+                    .map(|lease| started + lease.saturating_sub(Duration::from_secs(1)));
+                if replay_deadline.is_some() && ambiguous_claim.is_none() {
+                    ambiguous_claim = Some(error.error.1.to_string());
+                }
+                recovery
+                    .back_off(
+                        started,
+                        error.reason,
+                        error.error,
+                        error.retry_after,
+                        replay_deadline,
+                    )
+                    .map_err(|error| {
+                        ambiguous_claim
+                            .take()
+                            .map_or(error, |message| (3, message.into()))
+                    })?;
+            }
+        }
+    }
+}
+
+fn wait_queue<R>(
+    wait: bool,
+    lease: Option<Duration>,
+    mut check: impl FnMut(Instant) -> std::result::Result<Option<Value>, AttemptFailure>,
+    mut subscribe: impl FnMut(Instant) -> std::result::Result<R, AttemptFailure>,
+) -> Output<Value>
+where
+    R: FnMut(Option<Instant>, Clock) -> Output<WatchEvent>,
+{
+    let mut subscription = Recovery::new("watch");
+    'subscribe: loop {
+        if let Some(value) = refresh_queue(&mut subscription, lease, &mut check)? {
+            return Ok(value);
+        }
+        if !wait {
+            return Ok(Value::Null);
+        }
+        let started = Instant::now();
+        let mut read = match subscribe(subscription.deadline(started)) {
+            Ok(read) => read,
+            Err(error) => {
+                subscription.handshake(started, error)?;
+                continue;
+            }
+        };
+        let mut clock = Clock::start();
+        // Close the race between the initial snapshot and subscription.
+        loop {
+            if let Some(value) = refresh_queue(&mut subscription, lease, &mut check)? {
+                return Ok(value);
+            }
+            let snapshot_at = Instant::now() + QUEUE_SNAPSHOT_INTERVAL;
+            let mut probation = subscription.probation();
+            loop {
+                match read(Some(probation.unwrap_or(snapshot_at)), clock) {
+                    Ok(WatchEvent::Text(_)) => {
+                        subscription.ensure_time()?;
+                        subscription.recovered();
+                        clock = Clock::start();
+                        break;
+                    }
+                    Ok(WatchEvent::Idle) if probation.is_none() => break,
+                    Ok(WatchEvent::Activity) => {}
+                    Ok(WatchEvent::Idle) => {
+                        subscription.ensure_time()?;
+                        subscription.recovered();
+                        probation = None;
+                    }
+                    result => {
+                        let error = result
+                            .err()
+                            .unwrap_or_else(|| unknown_outcome("queue subscription closed"));
+                        drop(read);
+                        subscription.retry(Instant::now(), "disconnected", error)?;
+                        continue 'subscribe;
+                    }
+                }
             }
         }
     }
@@ -424,13 +518,19 @@ pub(crate) fn dispatch(
                 .map(|_| credentials.working_principal(project))
                 .transpose()
                 .map_err(input_error)?;
-            let mut claim = c.wait_for("tasks", wait, || {
-                let value = c.query(
-                    Request::lease("/tasks/claim-next", None, Some(lease_seconds))
-                        .map_err(input_error)?,
-                )?;
-                Ok((!value.is_null()).then_some(value))
-            })?;
+            let mut claim = c.wait_for(
+                "tasks",
+                wait,
+                Some(Duration::from_secs(lease_seconds)),
+                |deadline| {
+                    let value = c.query_until(
+                        Request::lease("/tasks/claim-next", None, Some(lease_seconds))
+                            .map_err(input_error)?,
+                        deadline,
+                    )?;
+                    Ok((!value.is_null()).then_some(value))
+                },
+            )?;
             execution_trace::claim(&claim);
             if let (Some(path), Some(owner)) = (turn_binding, binding_owner)
                 && !claim.is_null()
@@ -592,5 +692,158 @@ mod cleanup_tests {
         ] {
             assert!(Options::try_parse_from(args).is_ok());
         }
+    }
+}
+
+#[cfg(test)]
+mod wait_recovery_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn transient_refresh(message: &'static str) -> AttemptFailure {
+        AttemptFailure::Transient(retry::Transient {
+            reason: "disconnect",
+            retry_after: Duration::ZERO,
+            rejected: false,
+            error: unknown_outcome(message),
+        })
+    }
+
+    fn client(credentials: &Credentials) -> Client<'_> {
+        Client {
+            origin: "http://127.0.0.1:1",
+            project: "fixture",
+            credentials,
+        }
+    }
+
+    #[test]
+    fn claim_next_without_wait_recovers_a_transient_refresh() {
+        let credentials = Credentials::Jwt {
+            token: Zeroizing::new("fixture".into()),
+            dpop_secret: None,
+        };
+        let mut calls = 0;
+        let result =
+            client(&credentials).wait_for("tasks", false, Some(Duration::from_secs(60)), |_| {
+                calls += 1;
+                if calls == 1 {
+                    Err(transient_refresh("disconnected"))
+                } else {
+                    Ok(Some(json!({"task": "available"})))
+                }
+            });
+        assert_eq!(result.unwrap(), json!({"task": "available"}));
+    }
+
+    #[test]
+    fn approvals_wait_surfaces_persistent_refresh_failure_at_the_deadline() {
+        let credentials = Credentials::Jwt {
+            token: Zeroizing::new("fixture".into()),
+            dpop_secret: None,
+        };
+        let started = Instant::now();
+        let result = client(&credentials).wait_for("approvals", true, None, |_| {
+            if started.elapsed() >= Duration::from_secs(16) {
+                return Ok(Some(json!({"proposals": ["too late"]})));
+            }
+            Err(transient_refresh("persistent refresh failure"))
+        });
+        let (code, error) = result.unwrap_err();
+        assert_eq!(code, 3);
+        assert!(error.to_string().contains("persistent refresh failure"));
+        assert!(started.elapsed() < Duration::from_millis(15_750));
+    }
+
+    #[test]
+    fn wait_returns_a_permanent_refresh_error_without_retry() {
+        let credentials = Credentials::Jwt {
+            token: Zeroizing::new("fixture".into()),
+            dpop_secret: None,
+        };
+        let mut calls = 0;
+        let result =
+            client(&credentials).wait_for("tasks", true, Some(Duration::from_secs(60)), |_| {
+                calls += 1;
+                Err(input_error("invalid lease").into())
+            });
+        assert_eq!(result.unwrap_err().0, 2);
+        assert_eq!(calls, 1);
+    }
+}
+
+#[cfg(test)]
+mod queue_snapshot_tests {
+    use super::*;
+    use std::{cell::RefCell, collections::VecDeque};
+
+    #[test]
+    fn queue_wait_checks_before_and_after_subscription_then_refreshes_after_a_wakeup() {
+        let steps = RefCell::new(VecDeque::from([
+            "snapshot",
+            "subscribe",
+            "snapshot",
+            "idle",
+            "snapshot",
+            "disconnect",
+            "snapshot",
+            "subscribe",
+            "snapshot",
+            "notify",
+            "snapshot",
+        ]));
+        let result = wait_queue(
+            true,
+            None,
+            |_| {
+                let mut steps = steps.borrow_mut();
+                assert_eq!(steps.pop_front(), Some("snapshot"));
+                Ok(steps.is_empty().then(|| json!({"proposals": ["ready"]})))
+            },
+            |_| {
+                assert_eq!(steps.borrow_mut().pop_front(), Some("subscribe"));
+                Ok(|deadline: Option<Instant>, _| {
+                    assert!(deadline.unwrap() > Instant::now());
+                    match steps.borrow_mut().pop_front() {
+                        Some("idle") => Ok(WatchEvent::Idle),
+                        Some("disconnect") => Err(unknown_outcome("socket disconnected")),
+                        Some("notify") => Ok(WatchEvent::Text("{}".into())),
+                        step => panic!("unexpected watch read at {step:?}"),
+                    }
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(result, json!({"proposals": ["ready"]}));
+    }
+
+    #[test]
+    fn one_second_lease_is_never_replayed_after_an_unanswered_claim() {
+        let mut attempts = 0;
+        let result = wait_queue(
+            false,
+            Some(Duration::from_secs(1)),
+            |_| {
+                attempts += 1;
+                if attempts > 1 {
+                    return Ok(Some(json!({"task": "another claim"})));
+                }
+                Err(AttemptFailure::Transient(retry::Transient {
+                    reason: "disconnect",
+                    retry_after: Duration::ZERO,
+                    rejected: false,
+                    error: unknown_outcome("claim response lost"),
+                }))
+            },
+            |_| Ok(|_, _| panic!("non-waiting claim opened a subscription")),
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .1
+                .to_string()
+                .contains("claim response lost")
+        );
+        assert_eq!(attempts, 1);
     }
 }

@@ -621,14 +621,69 @@ fn watch_signs_the_http_upgrade_and_flushes_each_event_before_close() {
 }
 
 #[test]
-fn watch_reports_going_away_as_an_interrupted_stream() {
+fn watch_surfaces_an_unresolved_restart_within_the_recovery_budget() {
+    let started = std::time::Instant::now();
     let output = watch_exchange(
         cli(),
         &WireAuth::Nostr,
         Some(tungstenite::protocol::frame::coding::CloseCode::Away),
     );
-    assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("watch closed with code 1001"));
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+    assert!(started.elapsed() < Duration::from_secs(17));
+}
+
+#[test]
+fn watch_recovers_from_a_stalled_upgrade_and_an_abrupt_disconnect() {
+    use std::time::Instant;
+    use tungstenite::{Message, accept};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let child = cli()
+        .env(
+            "TIXOLOGY_ORIGIN",
+            format!("http://{}", listener.local_addr().unwrap()),
+        )
+        .env("TIXOLOGY_PROJECT", "sample")
+        .args(["watch", "--task", "review"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let next = || {
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "expected another upgrade");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream
+    };
+
+    // Keep the first TCP connection open without ever answering its
+    // upgrade. The client's attempt deadline must permit another upgrade.
+    let stalled = next();
+    drop(accept(next()).unwrap());
+    drop(stalled);
+    let mut recovered = accept(next()).unwrap();
+    recovered
+        .send(Message::Text(r#"{"status":"ready"}"#.into()))
+        .unwrap();
+    recovered.close(None).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, b"{\"status\":\"ready\"}\n");
 }
 
 #[test]

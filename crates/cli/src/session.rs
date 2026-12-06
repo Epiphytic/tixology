@@ -1,4 +1,6 @@
 use super::*;
+
+pub(crate) mod recovery;
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -6,7 +8,7 @@ use std::{
     fs,
     os::fd::AsRawFd,
     os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, MetadataExt, symlink},
+        fs::{DirBuilderExt, MetadataExt, symlink},
         net::{UnixListener, UnixStream},
         process::ExitStatusExt,
     },
@@ -131,14 +133,20 @@ impl Signer {
     }
 
     fn from_environment(profile: Option<String>) -> std::result::Result<Self, CliError> {
-        let socket = env::var_os(SOCKET)
-            .map(PathBuf::from)
-            .ok_or_else(unavailable)?;
-        let capability = Zeroizing::new(env::var(CAPABILITY).map_err(|_| unavailable())?);
+        let recovery = recovery::Deadline::new().attempt("signing_socket");
+        let socket = env::var_os(SOCKET).map(PathBuf::from).ok_or_else(|| {
+            recovery.event("socket_missing", "permanent");
+            unavailable()
+        })?;
+        let capability = Zeroizing::new(env::var(CAPABILITY).map_err(|_| {
+            recovery.event("authority_ended", "permanent");
+            unavailable()
+        })?);
         if !socket.is_absolute()
             || capability.len() != 64
             || !capability.bytes().all(|b| b.is_ascii_hexdigit())
         {
+            recovery.event("socket_invalid", "permanent");
             return Err(unavailable());
         }
         Ok(Self {
@@ -171,31 +179,40 @@ impl Signer {
         &self,
         action: &Action,
     ) -> std::result::Result<Option<Zeroizing<String>>, CliError> {
-        // Verify the endpoint before sending the bearer capability or request body.
-        let directory = self.socket.parent().ok_or_else(unavailable)?;
-        let metadata = fs::symlink_metadata(directory).map_err(|_| unavailable())?;
-        // SAFETY: geteuid reads the effective user ID of this process.
-        let uid = unsafe { libc::geteuid() };
-        if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
-            return Err(unavailable());
-        }
-        let metadata = fs::symlink_metadata(&self.socket).map_err(|_| unavailable())?;
-        if !metadata.file_type().is_socket() || metadata.uid() != uid {
-            return Err(unavailable());
-        }
-        let stream = UnixStream::connect(&self.socket).map_err(|_| unavailable())?;
-        configure(&stream)?;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        write_frame(
-            &stream,
-            deadline,
-            &Outbound {
-                capability: &self.capability,
-                profile: self.profile.as_deref(),
-                action,
-            },
-        )?;
-        let result: std::result::Result<Option<String>, String> = read_frame(&stream, deadline)?;
+        let budget = recovery::Deadline::new();
+        let mut recovery = budget.attempt("signing_socket");
+        let stream = recovery::connect(&self.socket, &mut recovery).map_err(|_| unavailable())?;
+        recovery.recovered();
+        let deadline = budget.end().min(Instant::now() + Duration::from_secs(5));
+        self.exchange_connected(action, &stream, deadline, &recovery)
+    }
+
+    fn exchange_connected(
+        &self,
+        action: &Action,
+        stream: &UnixStream,
+        deadline: Instant,
+        recovery: &recovery::Recovery,
+    ) -> std::result::Result<Option<Zeroizing<String>>, CliError> {
+        let frame = encode_frame(&Outbound {
+            capability: &self.capability,
+            profile: self.profile.as_deref(),
+            action,
+        })
+        .inspect_err(|_| recovery.event("protocol", "permanent"))?;
+        let result = write_encoded(stream, deadline, &frame)
+            .and_then(|()| {
+                read_frame::<std::result::Result<Option<String>, String>>(stream, deadline)
+            })
+            .map_err(|error| {
+                recovery.event("socket_exchange_failed", "uncertain");
+                if matches!(action, Action::SaveLease { .. } | Action::DeleteLease(_)) {
+                    unknown_outcome("signing session did not confirm the lease change")
+                } else {
+                    error
+                }
+            })?;
+
         result
             .map(|value| value.map(Zeroizing::new))
             .map_err(input_error)
@@ -203,7 +220,7 @@ impl Signer {
 }
 
 fn unavailable() -> CliError {
-    input_error("signing session is unavailable or has expired")
+    input_error("signing session is unavailable or has expired; start a new signing session")
 }
 
 fn configure(stream: &UnixStream) -> std::result::Result<(), CliError> {
@@ -249,10 +266,14 @@ fn read_frame<T: serde::de::DeserializeOwned>(
 }
 
 fn write_frame(
-    mut stream: &UnixStream,
+    stream: &UnixStream,
     deadline: Instant,
     frame: &impl Serialize,
 ) -> std::result::Result<(), CliError> {
+    write_encoded(stream, deadline, &encode_frame(frame)?)
+}
+
+fn encode_frame(frame: &impl Serialize) -> std::result::Result<Zeroizing<Vec<u8>>, CliError> {
     let mut data = Zeroizing::new(serde_json::to_vec(frame).map_err(failure)?);
     if data.len() >= FRAME_LIMIT {
         return Err(input_error(
@@ -260,7 +281,14 @@ fn write_frame(
         ));
     }
     data.push(b'\n');
-    let mut unwritten = data.as_slice();
+    Ok(data)
+}
+
+fn write_encoded(
+    mut stream: &UnixStream,
+    deadline: Instant,
+    mut unwritten: &[u8],
+) -> std::result::Result<(), CliError> {
     while !unwritten.is_empty() {
         stream
             .set_write_timeout(Some(remaining(deadline)?))

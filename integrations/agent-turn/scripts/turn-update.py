@@ -12,7 +12,9 @@ import subprocess
 import sys
 import time
 
-from tix_command import identity_selection, tix_binary, workspace_directory
+from tix_command import (
+    identity_selection, recovery_deadline, recovery_options, tix_binary, workspace_directory,
+)
 from trace_context import (
     PROJECT, PREFIX, delivery_environment, event_environment, record_deliveries, saved_selectors,
 )
@@ -119,7 +121,7 @@ def enqueue(database, binding, host, turn_id, trace_env):
                              (turn_id, json.dumps(saved_selectors(trace_env))))
 
 
-def deliver(database, lock_path, retry):
+def deliver(database, lock_path, retry, deadline):
     binary = tix_binary()
     with lock_path.open("a") as lock:
         try:
@@ -128,15 +130,14 @@ def deliver(database, lock_path, retry):
             print("Another hook is delivering. This update is pending.", file=sys.stderr)
             return 1
         observations = []
-        status = send_pending(database, binary, retry, observations)
-    record_deliveries(observations)
+        status = send_pending(database, binary, retry, observations, deadline)
+    record_deliveries(observations, deadline=deadline)
     return status
 
 
-def send_pending(database, binary, retry, observations):
-    deadline = time.monotonic() + 12
+def send_pending(database, binary, retry, observations, deadline):
     rejected = False
-    while time.monotonic() < deadline:
+    while True:
         row = database.execute("""
             SELECT updates.turn_id, payload, state, selectors FROM updates
             LEFT JOIN update_trace ON updates.turn_id = update_trace.turn_id
@@ -154,9 +155,8 @@ def send_pending(database, binary, retry, observations):
         try:
             result = subprocess.run(
                 [binary, "turn-update", "--stdin"], cwd=workspace_directory(), input=payload, text=True,
-                env=delivery_env,
-                timeout=max(deadline - time.monotonic(), 0.01),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                **recovery_options(deadline, env=delivery_env),
             )
         except (subprocess.TimeoutExpired, OSError):
             result = None
@@ -174,16 +174,15 @@ def send_pending(database, binary, retry, observations):
         if delivery == "accepted" and state == "completed":
             if selectors:
                 observations.append(("completion", delivery_env))
-            collect_credentials(binary, delivery_env)
-    print("tix turn updates may remain pending. Run the hook with retry.", file=sys.stderr)
-    return 1
+            collect_credentials(binary, delivery_env, deadline)
 
 
-def collect_credentials(binary, env):
+def collect_credentials(binary, env, deadline):
     try:
         result = subprocess.run(
-            [binary, "credentials", "gc"], env=env, timeout=4, check=False, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            [binary, "credentials", "gc"], check=False, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            **recovery_options(min(deadline, time.monotonic() + 4), env=env),
         )
         if result.returncode == 0:
             return
@@ -192,7 +191,7 @@ def collect_credentials(binary, env):
     print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
 
 
-def notify_comments(database, binding, event):
+def notify_comments(database, binding, event, deadline):
     """Advance one bounded page per check. Only trusted routing metadata enters host context."""
     with database:
         database.execute("BEGIN IMMEDIATE")
@@ -202,12 +201,17 @@ def notify_comments(database, binding, event):
         now = time.time()
         if 0 <= now - checked < 3:
             return {}
-        result = subprocess.run(
-            [tix_binary(), "comments", binding["ticket"], "--after", str(after),
-             "--project", binding["project"]],
-            cwd=workspace_directory(), stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=4,
-        )
+        try:
+            result = subprocess.run(
+                [tix_binary(), "comments", binding["ticket"], "--after", str(after),
+                 "--project", binding["project"]],
+                cwd=workspace_directory(), stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, **recovery_options(deadline),
+            )
+        except subprocess.TimeoutExpired:
+            return {}
+        if result.returncode == 3:
+            return {}
         if result.returncode:
             raise ValueError("could not check ticket comments")
         page = json.loads(result.stdout)
@@ -233,6 +237,9 @@ def run(mode, comment):
         return 0
     if not selected:
         raise ValueError("set TIXOLOGY_TURN_BINDING")
+    deadline = None
+    if mode in ("stop", "retry", "comments"):
+        deadline = recovery_deadline(4000) if mode == "comments" else recovery_deadline()
     path = Path(selected)
     if not path.is_absolute():
         raise ValueError("TIXOLOGY_TURN_BINDING must be an absolute path")
@@ -243,13 +250,22 @@ def run(mode, comment):
             print("{}")
             return 0
     binding = read_binding(path)
-    selection = identity_selection(project=binding["project"])
+    # Stop must still verify the local signer and enqueue after the delivery
+    # window expires. Comments are optional and need no durable enqueue.
+    try:
+        selection = identity_selection(project=binding["project"],
+                                       deadline=deadline if mode == "comments" else None)
+    except subprocess.TimeoutExpired:
+        if mode != "comments":
+            raise
+        print("{}")
+        return 0
     os.umask(0o077)
     with closing(sqlite3.connect(path.with_suffix(path.suffix + ".sqlite3"), timeout=8)) as database:
         bind_outbox(database, binding, selection)
         if mode == "comments":
             event = json.load(sys.stdin)
-            print(json.dumps(notify_comments(database, binding, event)))
+            print(json.dumps(notify_comments(database, binding, event, deadline)))
             return 0
         if mode == "prepare-completion":
             if not comment or not comment.strip():
@@ -267,7 +283,7 @@ def run(mode, comment):
                                or trace_env.get(PREFIX + "TICKET_ID") != binding["ticket"])):
                 trace_env = None
             enqueue(database, binding, *turn, trace_env)
-        status = deliver(database, path.with_suffix(path.suffix + ".lock"), mode == "retry")
+        status = deliver(database, path.with_suffix(path.suffix + ".lock"), mode == "retry", deadline)
     if mode == "stop" and status == 0:
         print("{}")
     return status

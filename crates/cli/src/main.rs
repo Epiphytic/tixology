@@ -7,20 +7,22 @@ mod init;
 mod keystore;
 mod lifecycle;
 mod oidc;
+mod recovery_budget;
+mod retry;
 mod scope_config;
 mod secrets_runtime;
 mod session;
 mod setup;
 mod trace_report;
 mod trace_store;
+mod watch_runtime;
 mod workload_tls;
 
 use std::{
     env,
     error::Error,
     fs::File,
-    io::{self, IsTerminal, Read, Write},
-    net::TcpStream,
+    io::{self, IsTerminal, Read, Seek, Write},
     path::Path,
     process::ExitCode,
     time::Duration,
@@ -30,15 +32,9 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSour
 use k256::schnorr::VerifyingKey;
 use serde::Serialize;
 use serde_json::{Value, json};
-use socket2::{SockRef, TcpKeepalive};
 use tixology::{validate_id, validate_path};
 use tixology_identity::jwt_principal;
-use tungstenite::{
-    Message,
-    client::{IntoClientRequest, connect_with_config},
-    protocol::{WebSocketConfig, frame::coding::CloseCode},
-    stream::MaybeTlsStream,
-};
+use tungstenite::{Message, stream::MaybeTlsStream};
 use ureq::{
     Agent,
     http::{self, Method, header::CONTENT_TYPE},
@@ -48,7 +44,9 @@ use zeroize::Zeroizing;
 
 use auth::Credentials;
 use execution_trace::Clock;
+use retry::{AttemptFailure, HttpResponse, http_bytes, http_transport_error, recover_http};
 use trace_store::TraceKind;
+use watch_runtime::{WatchSocket, connect_watch, watch};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type CliError = (u8, Box<dyn Error>);
@@ -639,171 +637,6 @@ fn read_token(file: Option<&Path>) -> Result<Zeroizing<String>> {
     Ok(token)
 }
 
-fn configure_watch_keepalive(stream: &MaybeTlsStream<TcpStream>) -> io::Result<()> {
-    let tcp = match stream {
-        MaybeTlsStream::Plain(tcp) => tcp,
-        MaybeTlsStream::Rustls(tls) => &tls.sock,
-        _ => return Err(io::Error::other("unsupported watch socket transport")),
-    };
-    let keepalive = TcpKeepalive::new().with_time(Duration::from_secs(30));
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    let keepalive = keepalive
-        .with_interval(Duration::from_secs(10))
-        .with_retries(3);
-    SockRef::from(tcp).set_tcp_keepalive(&keepalive)
-}
-
-type WatchSocket = tungstenite::WebSocket<MaybeTlsStream<TcpStream>>;
-
-fn connect_watch(
-    request: Request,
-    mut url: Url,
-    credentials: &Credentials,
-) -> std::result::Result<WatchSocket, CliError> {
-    // Authenticate the HTTP upgrade target, including its query.
-    let http_url = url.clone();
-    let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
-    url.set_scheme(scheme)
-        .map_err(|_| input_error("invalid WebSocket URL"))?;
-    let handshake = |nonce: Option<&str>| {
-        let mut outgoing = url.as_str().into_client_request().map_err(input_error)?;
-        if let Some(nonce) = nonce {
-            credentials.headers_with_nonce(
-                &request,
-                &http_url,
-                outgoing.headers_mut(),
-                Some(nonce),
-            )?;
-        } else {
-            credentials.headers(&request, &http_url, outgoing.headers_mut())?;
-        }
-        Ok::<_, CliError>(outgoing)
-    };
-    let outgoing = handshake(None)?;
-    let config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_BODY))
-        .max_frame_size(Some(MAX_BODY));
-    let (socket, _) = if let Credentials::X509(tls) = credentials {
-        let clock = Clock::start();
-        let address = (
-            url.host_str()
-                .ok_or_else(|| input_error("missing watch host"))?,
-            url.port_or_known_default()
-                .ok_or_else(|| input_error("missing watch port"))?,
-        );
-        let stream = TcpStream::connect(address).map_err(failure);
-        let stream = match stream {
-            Ok(stream) => stream,
-            Err(error) => {
-                execution_trace::request(&request, clock, None, error.0, false);
-                return Err(error);
-            }
-        };
-        let result = tungstenite::client_tls_with_config(
-            outgoing,
-            stream,
-            Some(config),
-            Some(tungstenite::Connector::Rustls(tls.socket.clone())),
-        );
-        let status = match &result {
-            Ok((_, response)) => Some(response.status().as_u16()),
-            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
-                Some(response.status().as_u16())
-            }
-            Err(_) => None,
-        };
-        execution_trace::request(&request, clock, status, u8::from(result.is_err()), false);
-        result.map_err(|_| failure("X.509 watch handshake failed"))?
-    } else {
-        let attempt = |outgoing, retry| {
-            let clock = Clock::start();
-            let result = connect_with_config(outgoing, Some(config), 0);
-            let (status, code) = match &result {
-                Ok((_, response)) => (Some(response.status().as_u16()), 0),
-                Err(tungstenite::Error::Http(response)) => {
-                    let status = response.status();
-                    (
-                        Some(status.as_u16()),
-                        if status.is_server_error() || status.as_u16() == 429 {
-                            3
-                        } else {
-                            1
-                        },
-                    )
-                }
-                Err(tungstenite::Error::Io(_)) => (None, 3),
-                Err(_) => (None, 1),
-            };
-            execution_trace::request(&request, clock, status, code, retry);
-            result
-        };
-        let result = attempt(outgoing, false);
-        let result = if let Err(tungstenite::Error::Http(response)) = &result
-            && let Some(nonce) =
-                resource_challenge(credentials, response.status(), response.headers())
-        {
-            attempt(handshake(Some(nonce))?, true)
-        } else {
-            result
-        };
-        result.map_err(|error| match error {
-            tungstenite::Error::Http(response)
-                if response.status().is_server_error() || response.status().as_u16() == 429 =>
-            {
-                unknown_outcome(format!("watch HTTP {}", response.status()))
-            }
-            tungstenite::Error::Http(response) => failure(format!("HTTP {}", response.status())),
-            tungstenite::Error::Io(_) => unknown_outcome(error),
-            _ => failure(error),
-        })?
-    };
-    configure_watch_keepalive(socket.get_ref()).map_err(failure)?;
-
-    Ok(socket)
-}
-
-fn watch(
-    request: Request,
-    url: Url,
-    credentials: &Credentials,
-) -> std::result::Result<(), CliError> {
-    let mut socket = connect_watch(request, url, credentials)?;
-    let mut output = io::stdout().lock();
-    let mut clock = Clock::start();
-    loop {
-        let message = socket.read();
-        execution_trace::wait_message(clock, &message);
-        match message.map_err(failure)? {
-            Message::Text(text) => {
-                let event: Value = serde_json::from_str(text.as_str()).map_err(failure)?;
-                writeln!(output, "{event}").map_err(failure)?;
-                output.flush().map_err(failure)?;
-                clock = Clock::start();
-            }
-            Message::Ping(_) => {
-                if let Err(error) = socket.flush() {
-                    execution_trace::socket_wait_outcome(clock, "disconnected");
-                    return Err(failure(error));
-                }
-            }
-            Message::Close(frame) => {
-                let _ = socket.flush();
-                if let Some(frame) = frame
-                    && frame.code != CloseCode::Normal
-                {
-                    return Err(failure(format!(
-                        "watch closed with code {}",
-                        u16::from(frame.code)
-                    )));
-                }
-                return Ok(());
-            }
-            Message::Binary(_) => return Err(failure("expected a JSON text event")),
-            Message::Pong(_) | Message::Frame(_) => {}
-        }
-    }
-}
-
 fn http_agent(url: &Url, timeout: Duration) -> Agent {
     http_agent_tls(url, timeout, None)
 }
@@ -862,92 +695,87 @@ fn resource_challenge<'a>(
         .filter(|s| !s.is_empty() && s.len() <= 512)
 }
 
-fn response(
-    request: Request,
-    url: Url,
+fn http_exchange(
+    request: &Request,
+    url: &Url,
     credentials: &Credentials,
-) -> std::result::Result<http::Response<ureq::Body>, CliError> {
+    deadline: Option<std::time::Instant>,
+    retrying: bool,
+) -> std::result::Result<HttpResponse, AttemptFailure> {
+    recovery_budget::with_attempt(deadline, |deadline| {
     let tls = if let Credentials::X509(tls) = credentials {
         Some(&tls.http)
     } else {
         None
     };
-    let agent = http_agent_tls(&url, Duration::from_secs(30), tls);
-    let body = request.body.as_ref().map(|bytes| bytes.as_slice());
-
-    let attempt = |nonce: Option<&str>| {
-        let mut outgoing = http::Request::builder()
-            .method(request.method.clone())
-            .uri(url.as_str());
-        credentials.headers_with_nonce(
-            &request,
-            &url,
-            outgoing
-                .headers_mut()
-                .ok_or_else(|| input_error("invalid HTTP request"))?,
-            nonce,
-        )?;
-        match body {
-            Some(body) => agent.run(
-                outgoing
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(body)
-                    .map_err(input_error)?,
-            ),
-            None => agent.run(outgoing.body(()).map_err(input_error)?),
-        }
-        .map_err(unknown_outcome)
-    };
     let attempt = |nonce: Option<&str>| {
         let clock = Clock::start();
-        let result = attempt(nonce);
-        execution_trace::request(
-            &request,
-            clock,
-            result
-                .as_ref()
-                .ok()
-                .map(|response| response.status().as_u16()),
-            result.as_ref().map_or_else(
-                |(code, _)| *code,
-                |response| {
-                    let status = response.status();
-                    if status.is_success() {
-                        0
-                    } else if status.is_server_error() || status.as_u16() == 429 {
-                        3
-                    } else {
-                        1
-                    }
-                },
-            ),
-            nonce.is_some(),
-        );
+        let exchange = || {
+            let mut outgoing = http::Request::builder()
+                .method(request.method.clone())
+                .uri(url.as_str());
+            credentials.headers_with_nonce(
+                request,
+                url,
+                outgoing
+                    .headers_mut()
+                    .ok_or_else(|| input_error("invalid HTTP request"))?,
+                nonce,
+            )?;
+            let timeout = deadline.map_or(Duration::from_secs(30), |deadline| {
+                deadline.saturating_duration_since(std::time::Instant::now())
+            });
+            if timeout.is_zero() {
+                return Err(AttemptFailure::Transient(retry::Transient::expired()));
+            }
+            let agent = http_agent_tls(url, timeout, tls);
+            match request.body.as_ref() {
+                Some(body) => agent.run(
+                    outgoing
+                        .header(CONTENT_TYPE, "application/json")
+                        .body(body.as_slice())
+                        .map_err(input_error)?,
+                ),
+                None => agent.run(outgoing.body(()).map_err(input_error)?),
+            }
+            .map_err(|error| http_transport_error(error, false))
+        };
+        let result = exchange();
+        let (status, code) = match &result {
+            Ok(response) => {
+                let status = response.status();
+                let code = retry::Transient::status(status, response.headers())
+                    .map_or_else(|| u8::from(!status.is_success()), |error| error.error.0);
+                (Some(status.as_u16()), code)
+            }
+            Err(AttemptFailure::Terminal { error, .. }) => (None, error.0),
+            Err(AttemptFailure::Transient(error)) => (None, error.error.0),
+        };
+        execution_trace::request(request, clock, status, code, retrying || nonce.is_some());
         result
     };
     let mut response = attempt(None)?;
     if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers()) {
         response = attempt(Some(nonce))?;
     }
-    let status = response.status();
-    if !status.is_success() {
-        let body = response.body_mut().read_to_vec().map(Zeroizing::new);
-        let details = match body {
-            Ok(body) if !body.is_empty() => format!(
-                "\n{}",
-                credentials.redact_error(&String::from_utf8_lossy(&body))
-            ),
-            Ok(_) => String::new(),
-            Err(error) => format!(" (could not read error response: {error})"),
-        };
-        let message = format!("HTTP {status}{details}");
-        return Err(if status.is_server_error() || status.as_u16() == 429 {
-            unknown_outcome(message)
-        } else {
-            failure(message)
-        });
-    }
     Ok(response)
+    })
+}
+
+fn response(
+    request: Request,
+    url: Url,
+    credentials: &Credentials,
+) -> std::result::Result<HttpResponse, CliError> {
+    recover_http(
+        &request,
+        &url,
+        credentials,
+        retry::buffered_http,
+        &mut |request, url, deadline, retrying| {
+            http_exchange(request, url, credentials, deadline, retrying)
+        },
+    )
 }
 
 fn send(
@@ -955,42 +783,61 @@ fn send(
     url: Url,
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
-    let stream_export = request.route.starts_with("/exports/");
-    let outcome = execution_trace::task_response_kind(&request);
-    let mut response = response(request, url, credentials)?;
-    let mut output = io::stdout().lock();
-    if !stream_export {
-        let body = Zeroizing::new(response.body_mut().read_to_vec().map_err(unknown_outcome)?);
-        if let Some(kind) = outcome
-            && let Ok(value) = serde_json::from_slice::<Value>(&body)
-        {
-            execution_trace::task_response(kind, &value);
-        }
-        output.write_all(&body).map_err(unknown_outcome)?;
-        if !body.is_empty() && !body.ends_with(b"\n") {
-            output.write_all(b"\n").map_err(unknown_outcome)?;
-        }
+    let mut exchange = |request: &Request, url: &Url, deadline, retrying| {
+        http_exchange(request, url, credentials, deadline, retrying)
+    };
+    if request.route.starts_with("/exports/") {
+        let mut export = recover_http(&request, &url, credentials, spool_export, &mut exchange)?;
+        let mut output = io::stdout().lock();
+        io::copy(&mut export, &mut output).map_err(unknown_outcome)?;
         return output.flush().map_err(unknown_outcome);
     }
+    let body = Zeroizing::new(recover_http(
+        &request,
+        &url,
+        credentials,
+        http_bytes,
+        &mut exchange,
+    )?);
+    if let Some(kind) = execution_trace::task_response_kind(&request)
+        && let Ok(value) = serde_json::from_slice::<Value>(&body)
+    {
+        execution_trace::task_response(kind, &value);
+    }
+    let mut output = io::stdout().lock();
+    output.write_all(&body).map_err(unknown_outcome)?;
+    if !body.is_empty() && !body.ends_with(b"\n") {
+        output.write_all(b"\n").map_err(unknown_outcome)?;
+    }
+    output.flush().map_err(unknown_outcome)
+}
+
+// Spool exports so a failed transfer can be replayed without emitting a
+// partial export. Use an anonymous temporary file to keep memory usage flat.
+fn spool_export(response: &mut HttpResponse) -> std::result::Result<File, AttemptFailure> {
+    let mut export = tempfile::tempfile().map_err(failure)?;
     let mut input = response.body_mut().as_reader();
     let mut chunk = Zeroizing::new([0u8; 8192]);
     let mut last = None;
     loop {
-        let count = input.read(chunk.as_mut()).map_err(unknown_outcome)?;
+        let count = input
+            .read(chunk.as_mut())
+            .map_err(|error| http_transport_error(error.into(), true))?;
         if count == 0 {
             break;
         }
-        output.write_all(&chunk[..count]).map_err(unknown_outcome)?;
+        export.write_all(&chunk[..count]).map_err(failure)?;
         last = Some(chunk[count - 1]);
     }
-    if last.is_some_and(|b| b != b'\n') {
-        output.write_all(b"\n").map_err(unknown_outcome)?;
+    if last.is_some_and(|byte| byte != b'\n') {
+        export.write_all(b"\n").map_err(failure)?;
     }
-    output.flush().map_err(unknown_outcome)?;
-    Ok(())
+    export.rewind().map_err(failure)?;
+    Ok(export)
 }
 
 fn main() -> ExitCode {
+    recovery_budget::initialize();
     let clock = Clock::start();
     let mut matches = Options::command()
         .try_get_matches()
@@ -1348,6 +1195,7 @@ fn run(
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
+    execution_trace::begin_recovery(&origin, &project, options.debug);
     if let Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) = options.command {
         let site_profile = site.as_ref().map(|site| site.profile(false));
         return secrets_runtime::run(
@@ -1452,10 +1300,8 @@ fn run_authority(
 mod tests {
     use std::net::{TcpListener, TcpStream};
 
+    use super::{Duration, watch_runtime::configure_watch_keepalive};
     use socket2::SockRef;
-    use tungstenite::stream::MaybeTlsStream;
-
-    use super::{Duration, configure_watch_keepalive};
 
     #[test]
     fn watch_configures_tcp_keepalive_on_a_connected_socket() {
@@ -1464,11 +1310,7 @@ mod tests {
         let _server = listener.accept().unwrap();
         assert!(!SockRef::from(&client).keepalive().unwrap());
 
-        let stream = MaybeTlsStream::Plain(client);
-        configure_watch_keepalive(&stream).unwrap();
-        let MaybeTlsStream::Plain(client) = stream else {
-            unreachable!()
-        };
+        configure_watch_keepalive(&client).unwrap();
         let options = SockRef::from(&client);
         assert!(options.keepalive().unwrap());
         assert_eq!(
