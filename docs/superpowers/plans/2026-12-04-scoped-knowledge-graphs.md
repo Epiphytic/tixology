@@ -6,9 +6,10 @@
 
 Instrument this repository first. Run phases 0 through J with collection enabled, then use those runs for the final review. Follow the dependencies in this table. The core sequence delivers scoped retrieval at phase 2, schema-aware ticket context at phase 4, and collaborative editing at phase 5. After phase 1, the optional mirror can progress alongside the core work. Phase J brings both tracks together for deployments enabling the complete feature set.
 
-| Phase and outcome | Requires | Beads task | Exit evidence |
+| Phase and outcome | Requires | Tracking task | Exit evidence |
 | --- | --- | --- | --- |
 | P. Build profiling and debugging, update the plugin, and enable collection in this repository | Start | `tixology-profile-first` | A fresh Codex and Claude Code session each completes a fixture ticket with a trace linking its actual prompt inputs, CLI calls, and completion time. Record the installed versions and the run IDs. |
+| A. [Agent activity dashboard](2026-12-05-agent-activity-dashboard.md) | P | `agent-activity-dashboard` (live Tixology) | Drill from phase to task, agent and worktree; verify Git evidence, batched file activity and the latest accepted comment through handoff and reconnect. |
 | 0. Qualify the Geas projection | P | `tixology-har` | Pin a real export and its evidence anchors, measure host limits, and record the multipart decision. |
 | 1. Store source revisions and index assertions | 0 | `tixology-50l` | Rebuild the index from RDF on both hosts and verify atomic replacement, provenance and stable revision identity. Implement multipart if phase 0 establishes it is necessary. |
 | R. Attach external references | 1 | `tixology-414` | Before any Geas import, attach and list Jira, Asana and versioned passage references through the API and CLI. Run RDF round-trip, ownership and zero-fetch tests. |
