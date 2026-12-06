@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import threading
 
+from turn_binding import read_binding
+
 
 class SigningPreflightBlocked(ValueError):
     def __init__(self, reason):
@@ -19,19 +21,19 @@ def probe_command(host):
     config = []
     sandbox = None
     exec_seen = False
+    prompt = None
     args = iter(host[1:])
     for arg in args:
         if arg in ("exec", "e") and not exec_seen:
             exec_seen = True
             continue
-        if arg == "--" or not arg.startswith("-"):
-            # Options after the prompt are ambiguous. An explicit separator lets
-            # a prompt start with a hyphen.
-            rest = list(args)
-            if (arg != "--" and rest) or (arg == "--" and len(rest) > 1):
+        if arg in ("resume", "fork", "review"):
+            raise SigningPreflightBlocked("a fresh local Codex exec is required")
+        if arg in ("--", "-") or not arg.startswith("-"):
+            # An explicit separator lets a prompt start with a hyphen.
+            prompt = next(args, None) if arg == "--" else arg
+            if next(args, None) is not None:
                 raise SigningPreflightBlocked("ambiguous Codex arguments")
-            if arg in ("resume", "fork", "review"):
-                raise SigningPreflightBlocked("a fresh local Codex exec is required")
             break
 
         option, equals, value = arg.partition("=")
@@ -56,6 +58,8 @@ def probe_command(host):
             raise SigningPreflightBlocked("unsupported Codex options")
     if not exec_seen:
         raise SigningPreflightBlocked("a fresh local Codex exec is required")
+    if not prompt or prompt == "-":
+        raise SigningPreflightBlocked("a managed Codex loop requires an inline prompt")
     if sandbox:
         config.extend(("-c", f"sandbox_mode={json.dumps(sandbox)}"))
     return [host[0], "app-server", "--listen", "stdio://", *config]
@@ -73,7 +77,8 @@ def exchange(process, method, params=None, request_id=None):
         return None
     for line in process.stdout:
         response = json.loads(line)
-        if isinstance(response, dict) and response.get("id") == request_id:
+        if (isinstance(response, dict) and response.get("id") == request_id
+                and "method" not in response):
             result = response.get("result")
             if isinstance(result, dict):
                 return result
@@ -90,11 +95,16 @@ def signing_preflight(binary, host, env=None):
         ([binary, "ready"], "signed project read failed in Codex"),
     ]
     if env is not None:
-        checks = [([
-            "/bin/sh", "-c",
-            'test "$TIXOLOGY_TURN_BINDING" = "$1" && exec "$2" session check',
-            "tix-signing-preflight", env["TIXOLOGY_TURN_BINDING"], binary,
-        ], "bound lease unavailable in Codex")]
+        binding = env["TIXOLOGY_TURN_BINDING"]
+        ticket = read_binding(Path(binding))["ticket"]
+        checks = [
+            ([
+                "/bin/sh", "-c",
+                'test "$TIXOLOGY_TURN_BINDING" = "$1" && exec "$2" session check',
+                "tix-signing-preflight", binding, binary,
+            ], "bound lease unavailable in Codex"),
+            ([binary, "read", ticket], "signed ticket read failed in Codex"),
+        ]
     try:
         with subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

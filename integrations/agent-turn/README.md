@@ -188,17 +188,25 @@ stop after a finite number of accepted completions.
 
 When a managed worker invokes `codex exec` directly, the launcher checks the scoped
 signer and runs a signed read in Codex's configured command executor before
-each claim. It checks the inherited binding and lease again before starting
-the turn. It accepts ordinary local Codex exec options and stops on host
-options it cannot mirror, including a separate configuration profile or a
-different working directory. Run from the enrolled worktree with Codex
-configuration overrides on the command line.
+each claim. After the claim, it checks the inherited binding and lease and
+reads the assigned ticket through that executor before starting the turn.
+Use an inline prompt and run from the enrolled worktree. Supported options
+include `-c`, `--enable`, `--disable`, `--strict-config`, `--ephemeral`,
+`--json`, and the read-only and workspace-write sandbox selections. The
+launcher stops on options it cannot mirror, including a separate configuration
+profile, a working-directory override, and a prompt read from stdin. On macOS,
+the launcher requests `session run --no-prompt` when it opens a signing session
+for a managed Codex worker.
 
 If the launcher reports `Signing preflight blocked`, check the signer and a
 signed read from inside the actual worker shell before starting work again.
-When a host policy blocks the socket, use an authorized worker profile that
-allows the exact ephemeral Tixology signing socket if the host supports it.
-Preserve the task-scoped identity. If a binding was retained, resume that live
+When a host policy blocks the socket, use an authorized worker profile
+with an enforced Unix socket allowlist. For Codex CLI 0.172.0 on macOS, the
+`network_proxy` feature enforces the exact ephemeral signer socket entry.
+Use the HTTP proxy with SOCKS disabled and an allowlist for the authorized
+project host. Full proxy mode supports Tixology's signed writes through a TLS
+tunnel. Confirm the profile denies an unrelated socket and host. Preserve the
+task-scoped identity. If a binding was retained, resume that live
 claim in an eligible host with the same signer or arrange reassignment with
 the coordinator. [Codex permission profiles](https://learn.chatgpt.com/docs/permissions).
 
