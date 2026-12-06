@@ -88,7 +88,8 @@ PREFIX recoveryProtocol: <blob/84236a35536c3ee943d458305982bd8e68dd647c/>
 PREFIX recoveryFollowup: <blob/f7e78271b152c1609e6caae6f171d7de28810254/>
 PREFIX recoveryLockCounters: <blob/6f0fae652e577eb0c797571f31a221f933110a95/>
 PREFIX recoveryLockVerification: <blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/>
-PREFIX freshIntake: <blob/cc8ae7a5548976050fd66685071166b9dba1b147/>
+PREFIX freshIntake: <blob/b89aae704a39aa777e230c591d28181c53b3649d/>
+PREFIX claimIntakePage: <blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1499,13 +1500,16 @@ ev: b:README.md, b:docs\/task-loop.md\#agent-task-loop, b:crates\/cli\/README.md
 
 :history :includes :freshTixIntakeChange.
 
-:freshTixIntakeChange a :Change;
-l: 'Refresh authorized ontology at tix intake';
+:freshTixIntakeChange a pr:;
+l: 'feat(plugin): refresh authorized ontology at tix intake';
+no: 43; :url <pull/43>; s: 'open';
 f: :tixTerminologyChange;
-on: cc:, :currentOntologyIntake, hooks:, :boundHostIntake, :supervisedWorkerLoop, rg:;
-n: 'Developed on feat/fresh-tix-intake from 59d7d68. The change adds a signed current intake route, assembles model-visible context on bound startup, gates explicit manual resume on a startup receipt, and reconciles both repository ontology graphs. The feature pull request is pending. Feature verification reported 10 passing agent_context tests on native SQLite and 10 on local workerd. The signed tests exercise live ontology updates, pinned rules, revocation and stale cursors. The qa/agent_turn.py fixtures exercise host payload delivery, same-claim resume, changed snapshot and cross-claim rejection, and refusal to launch after failed intake. A real Codex process sent the marker in its first request to a local provider. A real Claude Code process returned the marker with all tools disabled. Antigravity startup delivery was verified with an adapter fixture.';
-ev: c:59d7d68d921b2fba41af7ccdee0c50212043849f, c:fb7d363014d925859bc8af6432bba00c3fefd210,
-  c:cc8ae7a5548976050fd66685071166b9dba1b147, freshIntake:qa\/tests\/agent_context.rs,
+on: cc:, :claimResume, :currentOntologyIntake, hooks:, :boundHostIntake, :supervisedWorkerLoop, rg:;
+n: 'Developed on feat/fresh-tix-intake from 59d7d68. The change adds a signed current intake route, assembles model-visible context on bound startup, gates explicit manual resume on a startup receipt, and reconciles both repository ontology graphs. The local follow-up embeds the current first page in direct claim responses. Signed QA verifies the route and refreshed intake on lease resumption and the fresh first page on reacquisition. At 17 readable project ontology bindings it checks that the intake route returns 422 and that the resumed claim returns the same error body while retaining its claim ID and pinned context. The signed suite also exercises live ontology updates, pinned rules, revocation and stale cursors. The qa/agent_turn.py fixtures exercise host payload delivery, same-claim resume, changed snapshot and cross-claim rejection, and refusal to launch after failed intake. The PR reports that a real Codex CLI sent the marker and assignment in its first request to a local provider and that a real Claude Code process returned the marker with all tools disabled. Antigravity startup evidence comes from the adapter fixture.';
+ev: <pull/43>, <pull/43/files>, c:59d7d68d921b2fba41af7ccdee0c50212043849f,
+  c:fb7d363014d925859bc8af6432bba00c3fefd210, c:cc8ae7a5548976050fd66685071166b9dba1b147,
+  c:b89aae704a39aa777e230c591d28181c53b3649d, c:6e4b99784fc9d676db0047c7c1e5e9d65e470a16,
+  claimIntakePage:qa\/tests\/agent_context.rs,
   freshIntake:qa\/agent_turn.py, st:, ht:, ot:.
 
 :readCurrentOntologyWithPinnedExecutionRules a d:;
@@ -1513,10 +1517,18 @@ l: 'Read current ontology while retaining acknowledged execution rules';
 in: :freshTixIntakeChange;
 on: cc:, :currentOntologyIntake, :boundHostIntake, :claimedTicketRevisions;
 n: 'Use the claim signer to page current authorized knowledge at startup and to retrieve rules for the effective revision. Read the effective assignment by revision for manual launches and use the matching claim assignment in the supervisor. Bind the live view to the claim and effective revision and require a fresh traversal when the cursor becomes stale. Compare the readable-branch digest within and across the two context views and stop startup if it changes. Assemble current project ontology and source versions, specifications and relevant decisions with the effective assignment and readable pinned rules. Cap the serialized payload at 192 KiB and exclude the lease token, secret catalog and historical graph snapshots.';
-ev: freshIntake:crates\/domain\/src\/lib.rs, freshIntake:crates\/domain\/src\/context.rs, freshIntake:qa\/tests\/agent_context.rs,
+ev: freshIntake:crates\/domain\/src\/lib.rs, freshIntake:crates\/domain\/src\/context.rs, claimIntakePage:qa\/tests\/agent_context.rs,
   freshIntake:integrations\/agent-turn\/scripts\/agent-launch.py, freshIntake:integrations\/agent-turn\/scripts\/intake.py,
   freshIntake:integrations\/agent-turn\/scripts\/worker_loop.py, freshIntake:qa\/agent_turn.py,
   b:crates\/domain\/src\/context.rs, b:integrations\/agent-turn\/scripts\/intake.py, qa:agent_turn.py.
+
+:includeBoundedIntakeWithClaim a d:;
+l: 'Include the bounded live intake page with the claim';
+in: :freshTixIntakeChange;
+on: cc:, :claimResume, :currentOntologyIntake;
+n: 'Build the live first page alongside the revision-pinned context when direct claim-next and claim responses include claim context. Return intake_route for signed continuation through intake.next_cursor. When the live traversal returns 422, embed its error body in intake and preserve the lease and pinned context. The signed regression exercises the fallback with 17 readable ontology bindings.';
+ev: claimIntakePage:crates\/domain\/src\/tasks.rs, claimIntakePage:crates\/domain\/src\/context.rs,
+  claimIntakePage:integrations\/agent-turn\/README.md, claimIntakePage:qa\/tests\/agent_context.rs.
 
 :deliverBoundIntakeAtHostStartup a d:;
 l: 'Deliver the assembled context through each host startup interface';
