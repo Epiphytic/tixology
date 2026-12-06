@@ -94,6 +94,27 @@ TIXOLOGY_IDENTITY_FILE="$PWD/reviewer.json" tix approve PROPOSAL_ID
 
 Approval creates an unassigned ticket. The lead can assign it with `tix reassign unicode PUBLIC_KEY`, or allow an eligible worker to claim it. To guarantee a particular assignee, keep competing workers outside that claim scope until assignment. Open `tix approvals` in a terminal to inspect and act on pending proposals interactively. Writers can also approve changes on their writable targets. The proposer and reviewer must use different identities.
 
+### Continuous ontology review
+
+Start a reviewer with a separate signer and scoped read and approve grants
+before dispatch. Workers need read and suggest on the affected spec paths.
+A worker gets the complete source graph and version together, prepares a full
+Turtle replacement with evidence, and sends an `ontology_edit` with
+`tix suggest`. Use `/spec/repository/` and source `specification` for this
+repository. Keep planned assertions distinct from verified, integrated behavior.
+[Worker proposal and request limits](../integrations/agent-turn/skills/phase-dependency-review/SKILL.md#worker).
+
+A reviewer repeatedly waits with `tix approvals list --wait`, examines each
+page, and inspects each proposal with `tix approvals show PROPOSAL_ID`.
+Verify the full graph diff and current evidence before approving or rejecting.
+On disconnect, refresh the queue and verify any uncertain decisions against
+the audit. A stale proposal needs a refreshed graph, a new proposal and a
+fresh review. The coordinator watches reviewer liveness, active claims and
+overlapping work until decisions and merge evidence are reconciled. The
+repository's reviewed Turtle files govern publication.
+[Reviewer procedure](../integrations/agent-turn/skills/phase-dependency-review/SKILL.md#independent-reviewer),
+[coordinator procedure](../integrations/agent-turn/skills/phase-dependency-review/SKILL.md#coordinator).
+
 ### What workers receive
 
 `claim-next` and `next-task` first resume the same signer's authorized live claim in the project. A resumed ticket carries a status-verification reminder. An empty queue returns JSON `null`; adding `--wait` keeps the process available over an authenticated WebSocket. Queue notifications trigger a fresh authorized claim or review query. Multiple workers racing for a ticket can produce one successful claim.

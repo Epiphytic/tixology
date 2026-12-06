@@ -28,6 +28,18 @@ The host mechanisms are documented by [OpenAI](https://developers.openai.com/doc
 
 Use the [phase dependency review skill](skills/phase-dependency-review/SKILL.md) (Claude Code: `/agent-turn:phase-dependency-review`; Codex: select `agent-turn:phase-dependency-review`) before a large parallel dispatch or an increase in phase concurrency.
 
+## Supervise ontology review
+
+Keep a separate scoped reviewer session running while workers propose versioned
+ontology changes with `tix suggest`. The reviewer drains the pending pages,
+checks the complete graph diff and evidence, and waits again with
+`tix approvals list --wait`. The coordinator monitors that session and links
+live review outcomes to the repository's reviewed source and PR. The plugin
+provides the skill instructions. The coordinator starts and supervises the
+session separately from the plugin's ticket worker loop.
+[Reviewer and coordinator procedure](skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase),
+[task loop](../../docs/task-loop.md#continuous-ontology-review).
+
 ## Configure a worktree
 
 In Codex, select `agent-turn:worktree-setup` from the installed plugin's skills. In Claude Code, use `/agent-turn:worktree-setup`. The skill guides the same CLI workflow described in the [CLI reference](../../crates/cli/README.md#git-worktrees). For an existing Codex installation from a local marketplace, update the trusted checkout, then refresh the installed copy with `codex plugin remove agent-turn@tixology` and `codex plugin add agent-turn@tixology`. Start a new session to load the updated plugin.
@@ -195,7 +207,7 @@ The `tix turn-update --stdin` exit status is 0 for acknowledgement, 1 for an app
 
 ## Verification
 
-Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. The live test uses the installed host binaries and disposable native service and keystore.
+Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. To smoke-test the phase review skill, install the current checkout in an isolated Codex home and use a fresh session to rehearse a scoped ontology proposal, reviewer reconnect and stale replacement in a disposable project. Use the [task loop](../../docs/task-loop.md#continuous-ontology-review) to verify the independent signers and recorded outcomes. The live test uses the installed host binaries and disposable native service and keystore.
 
 ```sh
 TIX_QA_MACOS_VM=1 python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native

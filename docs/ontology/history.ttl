@@ -85,7 +85,7 @@ PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/a
 :history a :History;
 l: 'Tixology repository history';
 n: 'Initial commit and PRs. The ontology PR carried the scoped-import design. GitHub supplies merge dates.';
-:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan.
+:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange.
 
 :initial a :Commit;
 l: 'Initialize Rust library';
@@ -1128,7 +1128,9 @@ ev: <pull/30/files>,<blob/main/docs/superpowers/plans/2026-12-05-agent-activity-
 
 :workflowHandoffPlan a pr:;
 l: 'docs: plan durable workflow handoffs and guide parallel dispatch';
-no: 31; :url <pull/31>; s: 'open';
+no: 31; :url <pull/31>; s: 'merged';
+m: c:345c141bb8945f35504bfd7faffca33a8fbab0dc;
+at: '2026-12-06T02:37:50Z'^^dt:;
 f: er:;
 on: wf:,tk:,:handoff,:queue,lr:,auth:,wa:,:workflowQueueWatches,hooks:,:supervisedWorkerLoop,:cli,v:,rg:;
 n: 'Plans acceptance and phase gates, durable role handoffs, bounded phase scheduling and observable worker dispatch. Adds dependency-review guidance for the existing CLI and reconciles both repository graphs.';
@@ -1168,3 +1170,29 @@ in: :workflowHandoffPlan;
 on: wf:,:queue,:cli;
 n: 'Use current CLI reads and the authorized graph to identify independent work, directional prerequisite proposals and a justified worker count. Send scope and graph changes through the ordinary approval workflow.';
 ev: depsReview:,<pull/31/files>.
+
+:continuousOntologyReviewChange a pr:;
+l: 'docs(plugin): guide continuous independent ontology review';
+no: 32; :url <pull/32>; s: 'open';
+f: :workflowHandoffPlan;
+i: 'workflow-handoffs-4', 'tixology-knf.4';
+on: :continuousOntologyReview,:proposeAcceptedPhaseGates,rg:,wf:;
+n: 'Extends the phase dependency review skill and task-loop guidance with versioned worker proposals, independent reviewer wait and recovery, and coordinator supervision. Updates the phase dispatch ticket and plugin manifests and reconciles both repository graphs.';
+ev: <pull/32/files>, c:97ef1faa4870bf13a250ed778b5d41a2cee95d01, c:7efb907e9d87b6b88b7ac2d80bbc2d5db8c2c14b,
+<blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase>,
+<blob/main/docs/task-loop.md#continuous-ontology-review>, <blob/main/.beads/issues.jsonl>, st:, ht:, ot:.
+
+:maintainIndependentOntologyReview a d:;
+l: 'Give ongoing main-ontology review to an independent role';
+in: :continuousOntologyReviewChange;
+on: :continuousOntologyReview,:proposeAcceptedPhaseGates,rg:,wf:;
+n: 'Use existing scoped proposal and approval commands in a separately supervised reviewer session. The reviewer checks full versioned replacements with a distinct signer, and the coordinator tracks decisions and divergence from the reviewed repository source.';
+ev: <blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase>, <pull/32/files>.
+
+:preserveApprovedPhaseGates a d:;
+l: 'Preserve the independently approved live phase gates in the repository specification';
+in: :continuousOntologyReviewChange;
+i: 'workflow-handoffs-1';
+on: :proposeAcceptedPhaseGates,:continuousOntologyReview,rg:,:tasks;
+n: 'The receipt for the signed review of proposal e200a081c1b802326e0df66985c7b3c9571128f60d84cee50ede9b364c70fa6e records approved by reviewer public signer 68e939a39ccf for proposer public signer a090f9d017d3 and records /spec/repository/, source specification, at version 4. The exported graph matched the prior 703 triples plus the five approved assertions. Preserve those assertions in the repository specification for its next publication.';
+ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, handoffs:\#1-persist-acceptance-and-phase-gates, st:, <pull/32/files>.
