@@ -195,9 +195,11 @@ for a managed Codex worker.
 
 If the launcher reports `Signing preflight blocked`, check the signer and a
 signed read from inside the actual worker shell before starting work again.
-When a host policy blocks the socket, use an authorized worker profile that
-allows the exact ephemeral Tixology signing socket if the host supports it.
-Preserve the task-scoped identity. If a binding was retained, resume that live
+When a host policy blocks the socket, use an authorized worker profile
+with an enforced Unix socket allowlist. For Codex CLI 0.172.0 on macOS, the
+`network_proxy` feature in limited mode enforces the exact ephemeral signer
+socket entry. Enable access only to the authorized project origin and confirm
+the profile denies an unrelated socket. Preserve the task-scoped identity. If a binding was retained, resume that live
 claim in an eligible host with the same signer or arrange reassignment with
 the coordinator. [Codex permission profiles](https://learn.chatgpt.com/docs/permissions).
 

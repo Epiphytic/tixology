@@ -55,42 +55,56 @@ def main():
         root = Path(tmp).resolve()
         binary = root / "tix"
         path = root / "signer.sock"
+        other_path = root / "unrelated.sock"
         home = root / "codex-home"
         home.mkdir()
         os.environ["CODEX_HOME"] = str(home)
-        binary.write_text(
-            f"#!{sys.executable}\n"
-            "import socket\n"
-            "with socket.socket(socket.AF_UNIX) as client:\n"
-            f"    client.connect({str(path)!r})\n"
-        )
-        binary.chmod(0o700)
+        def connect_to(destination):
+            binary.write_text(
+                f"#!{sys.executable}\n"
+                "import socket\n"
+                "with socket.socket(socket.AF_UNIX) as client:\n"
+                f"    client.connect({str(destination)!r})\n"
+            )
+            binary.chmod(0o700)
+
         host = [codex, "exec", "--strict-config", "--enable", "shell_snapshot", "--disable", "apps"]
         denied = [*host, "--sandbox", "workspace-write", "-c",
                   "sandbox_workspace_write.network_access=false", "Unused fixture prompt"]
         allowed = [
-            *host, "-c", 'default_permissions="tix-contract"',
+            *host, "--enable", "network_proxy", "-c", 'default_permissions="tix-contract"',
             "-c", 'permissions.tix-contract.extends=":workspace"',
             "-c", "permissions.tix-contract.network.enabled=true",
+            "-c", 'permissions.tix-contract.network.mode="limited"',
+            "-c", "permissions.tix-contract.network.dangerously_allow_all_unix_sockets=false",
             "-c", f'permissions.tix-contract.network.unix_sockets={{ {json.dumps(str(path))} = "allow" }}',
             "Unused fixture prompt",
         ]
-        with socket.socket(socket.AF_UNIX) as server:
-            server.bind(str(path))
-            server.listen()
-            server.settimeout(2)
-            try:
-                signing_preflight(str(binary), denied)
-            except SigningPreflightBlocked as error:
-                assert "scoped signer unavailable in Codex" in str(error), error
-            else:
-                raise AssertionError("Codex reached the socket without permission")
+        with (socket.socket(socket.AF_UNIX) as signer,
+              socket.socket(socket.AF_UNIX) as unrelated):
+            signer.bind(str(path))
+            signer.listen()
+            signer.settimeout(2)
+            unrelated.bind(str(other_path))
+            unrelated.listen()
+            for denied_host, destination, error_message in (
+                (denied, path, "The workspace-write sandbox reached the signer socket."),
+                (allowed, other_path, "The scoped profile reached an unrelated Unix socket."),
+            ):
+                connect_to(destination)
+                try:
+                    signing_preflight(str(binary), denied_host)
+                except SigningPreflightBlocked as error:
+                    assert "scoped signer unavailable in Codex" in str(error), error
+                else:
+                    raise AssertionError(error_message)
+            connect_to(path)
             signing_preflight(str(binary), allowed)
             for _ in range(2):
-                client, _ = server.accept()
+                client, _ = signer.accept()
                 client.close()
         verify_limits(denied, os.environ)
-        print(f"{version}: denied sandbox, exact socket access, timeout and output cap verified")
+        print(f"{version}: denied sandbox and decoy, allowed signer socket, timeout and output cap verified")
 
 
 if __name__ == "__main__":
