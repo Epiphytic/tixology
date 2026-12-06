@@ -1,0 +1,114 @@
+# Host delivery qualification
+
+This evidence covers `phase-p-host-delivery-contract` under `phase-p-host`
+and the profiling gate tracked by `tixology-profile-first`. The
+[Phase P plan](../docs/superpowers/plans/2026-12-04-scoped-knowledge-graphs.md#p-instrument-the-cli-and-activate-the-plugin-before-phase-0)
+requires ordered inputs at delivery, linked child handoffs, revision evidence
+and redaction before persistence. The
+[existing hook adapter](../integrations/agent-turn/README.md#observed-host-inputs)
+captures submissions before delivery and reports gaps for opaque context and
+duplicate callbacks. That behavior is shipped. The observations below leave the
+assembled-delivery gate open.
+
+| Interface | Qualification evidence |
+| --- | --- |
+| Codex CLI 0.172.0 `debug prompt-input` | Two offline previews in fresh Codex state directories each returned seven ordered items. The independently loaded revision rule preceded the exact multiline submission at indices 5 and 6. Neither preview carried a thread, turn, parent thread or inference ID on its items. The two invocations had no live handoff or delivery. |
+| Codex 0.172.0 rollout tracing | The version-pinned recorder describes a shared parent/child bundle with thread, turn and inference evidence. The prepared prompt has base instructions and ordered history. The outgoing request can contain incremental input with a previous-response reference. The writer persists raw requests, tool inputs and results before the reducer runs. This persistence order fails the phase privacy requirement. [Pinned recorder documentation](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/rollout-trace/README.md) |
+| Codex app-server and ordinary OTel | The locally generated app-server schemas show thread/turn IDs, client inputs and raw **response** item notifications. None of those inspected message types provides an assembled request. Ordinary OTel documents submission and request metadata. [App-server protocol](https://developers.openai.com/codex/app-server), [Codex observability configuration](https://developers.openai.com/codex/config-advanced#observability-and-telemetry) |
+| Claude Code 2.1.332 inline OTel request bodies | Anthropic documents `claude_code.api_request_body` with a body and per-attempt `request_body_id`, plus common session/prompt and subagent API-event attributes. The body has system instructions and ordered Messages API input. It can be truncated and Claude redacts prior extended thinking. The synthetic tests cover a proposed in-memory projection. A live join of each body event's agent and prompt IDs to the corresponding handoff remains unverified. [Claude request-body events and correlation](https://code.claude.com/docs/en/monitoring-usage#api-request-body-event) |
+| Claude ordinary OTel, detailed beta tracing and file mode | Ordinary request events carry metadata. Detailed beta tracing exposes bounded previews and new context, with tool data possible in that context. File mode writes untruncated raw bodies first. Those surfaces fail the ordered-input or pre-persistence requirement. [Claude trace content and privacy](https://code.claude.com/docs/en/monitoring-usage#content-attributes-under-detailed-beta-tracing) |
+
+## Reproduce the local checks
+
+```sh
+python3 -B -m unittest discover -s qa -p test_host_delivery_contract.py -v
+codex --version
+claude --version
+```
+
+To reproduce the preview, use separate empty state and fixture directories
+under ignored `target/`. Run this snippet from the worktree root. It prints
+role metadata and verifies the two synthetic strings in memory.
+
+```bash
+probe=$(mktemp -d "$PWD/target/codex-preview.XXXXXX")
+mkdir "$probe/state" "$probe/fixture" "$probe/schema"
+for revision in 1 2; do
+  role=parent
+  if [ "$revision" = 2 ]; then role=child; fi
+  rule="Fixture rule revision $revision."
+  prompt=$(printf 'Fixture %s line one.\nFixture %s line two.' "$role" "$role")
+  printf '%s\n' "$rule" > "$probe/fixture/AGENTS.md"
+  (
+    cd "$probe/fixture" || exit
+    env -i PATH="$PATH" CODEX_HOME="$probe/state" codex debug prompt-input "$prompt"
+  ) | python3 -c '
+import json, sys
+items = json.load(sys.stdin)
+rule, prompt = sys.argv[1:]
+texts = [[b.get("text", "") for b in i.get("content", [])] for i in items]
+rule_at, = [i for i, blocks in enumerate(texts) if any(rule in b for b in blocks)]
+prompt_at, = [i for i, blocks in enumerate(texts) if prompt in blocks]
+assert rule_at < prompt_at
+keys = {"thread_id", "turn_id", "parent_thread_id", "inference_call_id"}
+assert not any(keys & i.keys() for i in items)
+print(len(items), rule_at, prompt_at, [i.get("role") for i in items])
+' "$rule" "$prompt" || exit
+done
+codex app-server generate-json-schema --experimental --out "$probe/schema"
+```
+
+The fixture uses decoded event attributes, synthetic IDs and an independent
+handoff map. A child can share its parent's prompt ID and needs its own agent
+identity and a matching handoff. Each request attempt keeps its own ID.
+The fixture retains exact approved text and SHA-256 of its UTF-8 bytes.
+Tool blocks and other unapproved content become ordered redaction
+markers before serialization. The SHA-256 values cover the approved blocks
+only. The 60 KiB UTF-8 fixture cap is local to QA, distinct from the host's
+inline truncation limit. The canary test inspects the serialized record. No
+collector, persistent sink or exporter is implemented by this patch.
+
+Five runs projecting and JSON-encoding 10,000 alternating synthetic parent
+and child events took 83–88 ms locally, with an 83 ms median and 5,900,000
+bytes of encoded records per run. This measures the Python QA projection.
+
+```sh
+PYTHONPATH=qa python3 -B - <<'PY'
+import json
+from time import perf_counter
+from host_delivery_contract import observe
+from test_host_delivery_contract import CHILD, HANDOFFS, PARENT, PUBLIC, RULE_V1, RULE_V2, request
+
+events = [
+    request("attempt-1", PARENT, RULE_V1),
+    request("attempt-2", CHILD, RULE_V2, child=True),
+]
+for _ in range(5):
+    start = perf_counter()
+    size = 0
+    for i in range(10_000):
+        record = observe("claude-inline", events[i % 2], PUBLIC, HANDOFFS)
+        size += len(json.dumps(record).encode("utf-8"))
+    print(round((perf_counter() - start) * 1000), "ms,", size, "bytes")
+PY
+```
+
+## Pending independent evidence
+
+A Python listener on `127.0.0.1` failed at bind with `Operation not permitted`.
+Run a fresh synthetic Claude parent and child in an authorized disposable
+environment with an in-memory first receiver for inline request events. Disable
+raw logging and durable queues on the receiver and assert that the only
+persisted objects are filtered records. Discard response-body events. Compare
+the system/user text and role positions to the fixture oracle, exercise two
+children with the same prompt ID and a retry, and verify explicit gaps for
+truncation, unbound requests and redactions. Use out-of-band lifecycle IDs for
+the join. If the host omits a reliable child link, record the missing link.
+A console exporter, a raw spool and operator transcripts are outside this probe.
+Recheck these properties on each host-version change.
+
+The QA patch changes neither storage host. The release gate still needs the
+real completion, retry, timing and overhead evidence specified in Phase P.
+For Codex, that requires an interface that can observe the assembled request
+without first writing the raw rollout bundle.
+An independent Claude auto-mode review ran all seven synthetic tests and the benchmark. Each of its five runs encoded 5,900,000 bytes in 78–80 ms. The preview fixture sits beneath the repository root, so inherited repository instructions can affect the observed item count and offsets. The projection uses synthetic correlation identifiers; a persistent collector would also need an explicit identifier-retention policy.
