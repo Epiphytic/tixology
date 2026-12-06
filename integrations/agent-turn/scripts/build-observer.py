@@ -307,7 +307,7 @@ def record_creation_receipts(ledger, receipts, now):
         try:
             if not isinstance(receipt, dict) or type(receipt.get("recorded_at")) is not int:
                 raise ProbeError("invalid_receipt")
-            ticket = identifier(receipt.get("id"))
+            ticket = identifier(receipt.get("id"), SERVER_ID)
             evidence_id = identifier(receipt.get("evidence_id"))
         except ProbeError:
             errors.append(f"verified_creations[{index}]")
@@ -367,7 +367,7 @@ def record_task_event(ledger, event):
     finished = event.get("finished_ms")
     ticket = event.get("ticket_id")
     if (type(finished) is not int or finished < ledger["since"] * 1000
-            or not isinstance(ticket, str) or not ID.fullmatch(ticket)
+            or not isinstance(ticket, str) or not SERVER_ID.fullmatch(ticket)
             or event.get("outcome") not in ("accepted", "acknowledged")):
         return
     kind = event.get("kind")

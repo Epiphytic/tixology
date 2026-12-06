@@ -261,7 +261,8 @@ class BuildObserverTest(unittest.TestCase):
         base = {"outcome": "approved", "change": {"kind": "follow_up"}, "proposed_at": 100000000,
                 "reviewed_at": 101000000}
         pages = iter([
-            {"proposals": [dict(base, id="bad", resulting_revisions=[{"id": "/not safe", "version": 1}]),
+            {"proposals": [dict(base, id="bad", resulting_revisions=[{"id": "partial", "version": 1},
+                                                               {"id": "/not safe", "version": 1}]),
                            None, dict(base, id="good", resulting_revisions=[{"id": "safe", "version": 1}])],
              "next": "good"},
             {"proposals": [dict(base, id="later", resulting_revisions=[{"id": "later", "version": 1}])],
@@ -273,6 +274,17 @@ class BuildObserverTest(unittest.TestCase):
         self.assertFalse(queue["complete"])
         self.assertEqual(queue["invalid_entries"], 2)
         self.assertEqual(ledger["created"], ["safe", "later"])
+
+    def test_leading_ticket_ids_are_accepted_in_other_lifecycle_metadata(self):
+        ledger = self.observer.new_ledger(100)
+        issues = self.observer.record_creation_receipts(
+            ledger, [{"id": "_receipt", "recorded_at": 100, "evidence_id": "verified"}], 101)
+        self.observer.record_task_event(ledger, {
+            "kind": "handoff", "command": ["handoff"], "ticket_id": "-handoff",
+            "finished_ms": 101_000, "outcome": "accepted",
+        })
+        self.assertEqual(issues, [])
+        self.assertEqual(ledger["created"], ["_receipt", "-handoff"])
 
 
 if __name__ == "__main__":
