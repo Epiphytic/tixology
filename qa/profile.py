@@ -83,6 +83,41 @@ def profile_imports(call, samples, host):
     return measurements
 
 
+def profile_repository_rdf(call, samples):
+    measurements = {}
+    destination = "/spec/repository/"
+    for name in ("specification", "history"):
+        checked_in = (ROOT / "docs/ontology" / f"{name}.ttl").read_text()
+        payload = {"destination": destination, "source": name, "format": "turtle", "content": checked_in}
+        call("POST", "/imports", payload, 200)
+        _, canonical = call("POST", "/exports/turtle", {
+            "mode": "import", "destination": destination, "source": name,
+        }, 200, raw=True)
+        for encoding, text in (("checked-in", checked_in), ("canonical", canonical.decode())):
+            payload["content"] = text
+            wire_bytes = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+            print(f"{name} {encoding}: {len(canonical.splitlines())} triples, "
+                  f"{len(text.encode())} RDF bytes, {wire_bytes} JSON bytes", flush=True)
+            measurements[f"{name} {encoding} replay"] = []
+            for _ in range(samples):
+                elapsed, report = call("POST", "/imports", payload, 200)
+                if report["skipped"] != 1:
+                    raise RuntimeError(f"Repository graph changed during replay: {report}")
+                measurements[f"{name} {encoding} replay"].append(elapsed)
+
+    limit = 528 * 1024
+    payload = {"destination": destination, "source": "limit", "format": "turtle",
+               "content": "<urn:s> <urn:p> <urn:o> .\n#"}
+    overhead = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+    content = payload["content"]
+    for size, status in ((limit, 200), (limit + 1, 413)):
+        payload["content"] = content + "x" * (size - overhead)
+        measurements[f"Turtle HTTP boundary ({size} JSON bytes, status {status})"] = [
+            call("POST", "/imports", payload, status)[0] for _ in range(samples)
+        ]
+    return measurements
+
+
 def measure(host, count, task_workload, export_workload, memory_workload, watch_workload, import_workload):
     manifest = ROOT / "crates/identity/Cargo.toml"
     signer = manifest.parent / "target/release/tixology-sign"
@@ -93,7 +128,7 @@ def measure(host, count, task_workload, export_workload, memory_workload, watch_
         client = http.client.HTTPConnection(address.hostname, address.port, timeout=10)
 
         def call(method, path, payload, expected, raw=False):
-            body = json.dumps(payload, separators=(",", ":")).encode() if payload is not None else b""
+            body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode() if payload is not None else b""
             target = "/projects/profile" + path
             header = subprocess.check_output([signer, "sign", method, origin + target], input=body, env=env).decode().strip()
             start = time.perf_counter_ns()
@@ -148,6 +183,7 @@ def measure(host, count, task_workload, export_workload, memory_workload, watch_
                 )
             if import_workload:
                 measurements.update(profile_imports(call, count, host))
+                measurements.update(profile_repository_rdf(call, count))
             if task_workload:
                 measurements.update(profile_tasks(call, count))
         finally:

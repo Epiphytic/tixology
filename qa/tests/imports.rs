@@ -99,6 +99,11 @@ fn repository_graphs_round_trip_as_turtle() {
                 .unwrap()
         };
         assert_eq!(graph(content), graph(&output));
+        let reimport = envelope("turtle", "/spec/repository/", source, &output);
+        assert_eq!(
+            p.check(1, "POST", "/imports", Some(reimport), 200)["skipped"],
+            1
+        );
     }
 }
 
@@ -493,8 +498,14 @@ fn format_and_size_errors_do_not_reserve_the_source() {
     };
     send("turtle", "@prefix invalid", 400);
     send("json-ld", "{}", 400);
-    let too_large = "#".repeat(65536);
-    send("turtle", &too_large, 413);
+    let ordinary_limit = "#".repeat(64 * 1024);
+    send("beads", &ordinary_limit, 413);
+    send("json-ld", &ordinary_limit, 413);
+    let too_many_bytes = format!("<urn:s> <urn:p> \"{}\" .", "x".repeat(256 * 1024));
+    assert_eq!(
+        send("turtle", &too_many_bytes, 413)["error"],
+        "RDF graph exceeds processing limits"
+    );
     let too_many = "<a:a> <a:p> <a:o> .\n".repeat(2049);
     send("turtle", &too_many, 413);
     let too_many_issues = (0..513)
@@ -635,4 +646,71 @@ fn a_source_closure_can_sync_after_native_completion() {
     source["status"] = "open".into();
     source.as_object_mut().unwrap().remove("closed_at");
     post(source, Some("trust_import"), 409);
+}
+
+#[test]
+fn signed_rdf_envelopes_have_bounded_http_ingress() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpStream,
+        time::Duration,
+    };
+
+    let p = Project::new();
+    p.bootstrap();
+    let limit = 528 * 1024;
+    let mut graph = envelope(
+        "turtle",
+        "/spec/repository/",
+        "boundary",
+        "<urn:s> <urn:p> <urn:o> .",
+    )
+    .to_string()
+    .into_bytes();
+    graph.resize(limit, b' ');
+    let route = "/imports?probe=exact";
+    let header = p.signed(1, "POST", route, &graph);
+    assert_eq!(p.send("POST", route, &graph, Some(&header)).0, 200);
+
+    // The reader should return 413 even when the sender has not ended the body.
+    // Splitting the upload into chunks exercises the running byte count.
+    graph.push(b' ');
+    let header = p.signed(1, "POST", route, &graph);
+    let (host, project_path) =
+        p.0.strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+    let mut stream = TcpStream::connect(host).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "POST /{project_path}{route} HTTP/1.1\r\nHost: {host}\r\nAuthorization: {header}\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n"
+    )
+    .unwrap();
+    for chunk in graph.chunks(32 * 1024) {
+        write!(stream, "{:x}\r\n", chunk.len()).unwrap();
+        stream.write_all(chunk).unwrap();
+        stream.write_all(b"\r\n").unwrap();
+    }
+    let mut status = String::new();
+    BufReader::new(stream).read_line(&mut status).unwrap();
+    assert_eq!(status.split_whitespace().nth(1), Some("413"), "{status}");
+
+    let mut task_edit =
+        json!({"kind":"ticket_edit","target_id":"missing","expected_version":1,"title":"Changed"})
+            .to_string()
+            .into_bytes();
+    task_edit.resize(64 * 1024 + 1, b' ');
+    for route in ["/proposals", "/nodes"] {
+        let header = p.signed(1, "POST", route, &task_edit);
+        let (status, body) = p.send("POST", route, &task_edit, Some(&header));
+        assert_eq!(status, 413);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["error"],
+            "request body too large"
+        );
+    }
 }

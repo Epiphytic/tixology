@@ -2,8 +2,51 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// Maximum signed request envelope size, including JSON encoding.
+/// Default maximum signed request envelope size, including JSON encoding.
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
+
+/// Maximum expanded bytes for a single RDF graph.
+pub const MAX_RDF_GRAPH_BYTES: usize = 256 * 1024;
+
+/// Space for an expanded graph, JSON escaping, and envelope metadata.
+pub const MAX_RDF_BODY_BYTES: usize = 2 * MAX_RDF_GRAPH_BYTES + 16 * 1024;
+
+/// Only these HTTP routes can carry an envelope above the default limit.
+#[derive(Clone, Copy)]
+pub enum RdfRequest {
+    Import,
+    Proposal,
+}
+
+impl RdfRequest {
+    pub fn for_route(method: &str, route: &str) -> Option<Self> {
+        match (method, route.split('?').next().unwrap_or_default()) {
+            ("POST", "/imports") => Some(Self::Import),
+            ("POST", "/proposals") => Some(Self::Proposal),
+            _ => None,
+        }
+    }
+
+    pub fn body_limit(method: &str, route: &str) -> usize {
+        Self::for_route(method, route).map_or(MAX_BODY_BYTES, |_| MAX_RDF_BODY_BYTES)
+    }
+}
+
+/// Discriminators for oversized RDF envelopes. Full validation belongs to the handlers.
+#[derive(Deserialize)]
+pub struct RdfEnvelope {
+    format: Option<String>,
+    kind: Option<String>,
+}
+
+impl RdfEnvelope {
+    pub fn matches(&self, request: RdfRequest) -> bool {
+        match request {
+            RdfRequest::Import => self.format.as_deref() == Some("turtle"),
+            RdfRequest::Proposal => self.kind.as_deref() == Some("ontology_edit"),
+        }
+    }
+}
 
 /// Initial project schema. Hosts enforce foreign keys on each connection and apply this
 /// in the transaction that records version 1 (native user_version or Worker schema table).

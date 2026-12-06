@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent,
+    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, RdfRequest, SecretTransport, WatchEvent,
     WatchFilter, apply_deployment_page, authorize_deployment_bootstrap,
     dispatch_authenticated_project, drain_watch_events, is_nostr_principal, is_read_only,
     next_deadline, parse_root_recipient, reap_expired,
@@ -141,20 +141,6 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         .map(|(_, target)| format!("/{target}"))
         .ok_or_else(|| Error::from("Missing request target"))?;
     let method = request.method().to_string();
-    let mut body = Vec::new();
-    if request.inner().body().is_some() {
-        let mut stream = request.stream()?;
-        while let Some(chunk) = stream.next().await {
-            let Ok(chunk) = chunk else {
-                return error_response("invalid request body", 400);
-            };
-            if chunk.len() > MAX_BODY_BYTES - body.len() {
-                return error_response("request body too large", 413);
-            }
-            body.extend(chunk);
-        }
-    }
-    let now = unix_seconds();
     let selection = target
         .strip_prefix("/projects/")
         .and_then(|rest| rest.split_once('/'));
@@ -168,6 +154,25 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     } else {
         format!("/{route}")
     };
+    let limit = if selection.is_some() {
+        RdfRequest::body_limit(&method, &relative_route)
+    } else {
+        MAX_BODY_BYTES
+    };
+    let mut body = Vec::new();
+    if request.inner().body().is_some() {
+        let mut stream = request.stream()?;
+        while let Some(chunk) = stream.next().await {
+            let Ok(chunk) = chunk else {
+                return error_response("invalid request body", 400);
+            };
+            if chunk.len() > limit - body.len() {
+                return error_response("request body too large", 413);
+            }
+            body.extend(chunk);
+        }
+    }
+    let now = unix_seconds();
     let proof = request.headers().get("dpop")?;
     let selected_profile = request.headers().get("tixology-auth-profile")?;
     if deployment && selected_profile.is_some() {

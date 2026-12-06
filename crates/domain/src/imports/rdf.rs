@@ -4,6 +4,7 @@ use oxrdf::{BlankNodeRef, NamedOrBlankNodeRef, TermRef, Triple, TripleRef};
 use oxttl::{NTriplesParser, TurtleParser};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tixology::MAX_RDF_GRAPH_BYTES;
 
 use crate::{
     Failure, Operation,
@@ -14,7 +15,6 @@ use crate::{
 use super::{Counts, Import, Outcome, conflict, decide};
 
 const MAX_TRIPLES: usize = 2_048;
-const MAX_GRAPH_BYTES: usize = 256 * 1024;
 const MAX_BLANK_NODES: usize = 256;
 const MAX_LOCAL_REFERENCES: usize = 256;
 const MAX_ISOMORPHISM_STEPS: usize = 65_536;
@@ -302,7 +302,7 @@ fn parse_graph(content: &str) -> Result<HashSet<Triple>, Failure> {
         let triple = triple.map_err(|_| Failure::bad_request("invalid Turtle graph"))?;
         bytes += triple.to_string().len() + 3;
         blank.extend(blank_nodes(triple.as_ref()).map(|node| node.as_str().to_owned()));
-        if bytes > MAX_GRAPH_BYTES || blank.len() > MAX_BLANK_NODES {
+        if bytes > MAX_RDF_GRAPH_BYTES || blank.len() > MAX_BLANK_NODES {
             return Err(rdf_limit());
         }
         graph.insert(triple);

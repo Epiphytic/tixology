@@ -21,7 +21,7 @@ use axum::{
 };
 use tixology::validate_id;
 use tixology_domain::{
-    MAX_BODY_BYTES, PoolEvidence, SecretTransport, is_nostr_principal, is_read_only,
+    MAX_BODY_BYTES, PoolEvidence, RdfRequest, SecretTransport, is_nostr_principal, is_read_only,
 };
 use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig};
 
@@ -175,19 +175,6 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     }) {
         return unauthorized.into_response();
     }
-    let body = match to_bytes(body, MAX_BODY_BYTES).await {
-        Ok(body) => body,
-        Err(err)
-            if err
-                .source()
-                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>()) =>
-        {
-            return error(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
-        }
-        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid request body"),
-    };
-    let now = unix_seconds();
-    let url = format!("{}{target}", server.origin);
     let selection = target
         .as_str()
         .strip_prefix("/projects/")
@@ -203,6 +190,24 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     } else {
         format!("/{route}")
     };
+    let limit = if selection.is_some() {
+        RdfRequest::body_limit(parts.method.as_str(), &relative_route)
+    } else {
+        MAX_BODY_BYTES
+    };
+    let body = match to_bytes(body, limit).await {
+        Ok(body) => body,
+        Err(err)
+            if err
+                .source()
+                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>()) =>
+        {
+            return error(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
+        }
+        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid request body"),
+    };
+    let now = unix_seconds();
+    let url = format!("{}{target}", server.origin);
     let proof = match parts
         .headers
         .get("dpop")
