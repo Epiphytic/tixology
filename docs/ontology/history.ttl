@@ -1160,7 +1160,9 @@ ev: <pull/30/files>,<blob/main/docs/superpowers/plans/2026-12-05-agent-activity-
 
 :taskActionEvidencePr a pr:;
 l: 'feat(actions): record claim-bound task actions';
-no: 35; :url <pull/35>; s: 'open';
+no: 35; :url <pull/35>; s: 'merged';
+m: c:88c3c35f8ebb7683d8de187892e5a3e19726de42;
+at: '2026-12-06T04:52:56Z'^^dt:;
 f: :agentActivityPlan;
 i: 'agent-activity-dashboard-action-api';
 on: :taskActionEvidence,wf:,tk:,:cli,mg:,v:,rg:;
@@ -1469,3 +1471,21 @@ on: :cli,:siteSetup,:claimResume,wc:,hooks:;
 n: 'Allow deployment verification to retry a temporary 404 or DNS or TLS provisioning failure after fresh deployment. Ordinary authority status retains terminal 404 behavior. If local binding persistence or lease bookkeeping fails after a confirmed task operation, return exit 3 with the server acceptance and direct the caller to inspect the ticket and binding before repeating the operation.';
 ev: recoveryProtocol:crates\/cli\/src\/setup.rs, recoveryProtocol:crates\/cli\/src\/agent.rs,
   recoveryProtocol:crates\/cli\/tests\/recovery.rs.
+
+:history :includes :tixTerminologyChange.
+
+:tixTerminologyChange a :Change;
+l: 'Standardize the domain noun tix';
+on: sp:,tk:,:agentWorkflows,:cli,wa:,:gitScopedIdentities,hooks:,:beadsImports,rg:;
+n: 'Updates documentation, both agent-turn manifest descriptions and the repository ontologies to use tix for a Tixology work record in singular and plural prose. The change retains protocol and CLI identifiers, stable graph IRIs and existing documentation anchors. It also reconciles PR 35 with the merge on the starting main revision. Pull request association is pending.';
+ev: c:88c3c35f8ebb7683d8de187892e5a3e19726de42, <pull/35>, b:README.md, b:docs\/task-loop.md,
+  b:crates\/cli\/README.md, b:integrations\/agent-turn\/README.md,
+  b:integrations\/agent-turn\/plugin.json, b:integrations\/agent-turn\/.claude-plugin\/plugin.json, st:, ht:, ot:.
+
+:useTixAsDomainNoun a d:;
+l: 'Use tix for one work record or several';
+in: :tixTerminologyChange;
+on: sp:,tk:,:cli,hooks:,rg:;
+n: 'Use tix in human-facing prose for the Tixology record. Keep wire names such as /tasks, task_id and the task tree, CLI names such as next-task, and source-system terminology. Provide explicit anchors for renamed headings with existing fragment identifiers.';
+ev: b:README.md, b:docs\/task-loop.md\#agent-task-loop, b:crates\/cli\/README.md\#watch-task-status,
+  b:docs\/watches.md\#watching-task-status, b:integrations\/agent-turn\/README.md\#recover-a-ticket-edit-approval, st:.

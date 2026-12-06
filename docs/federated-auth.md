@@ -107,7 +107,9 @@ Use a separate client profile for this listener. The optional `server_ca` is a P
 
 The mTLS handshake supplies the peer ID. A mutation additionally requires a fresh `Tixology-Mutation-Id` and Unix-second `Tixology-Issued-At` within 60 seconds. The CLI generates both. The server consumes the ID transactionally and retains it through the full acceptance window, including when the client rotates its certificate. A previously consumed ID returns HTTP 409. The Worker has no peer-certificate write adapter. Enabling one requires a separately qualified ingress that verifies private trust bundles and supplies the authenticated SPIFFE URI on every route.
 
-## Give a pool common context and an agent its ticket
+<a name="give-a-pool-common-context-and-an-agent-its-ticket"></a>
+
+## Give a pool common context and an agent its tix
 
 With project `alpha` selected, run these commands under an authorized administrator profile. The first request registers membership. The next issues the scope and privilege. Repeat the grant for additional trees such as `/task/` when the workers need project-wide visibility there.
 

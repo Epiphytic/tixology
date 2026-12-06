@@ -2,7 +2,7 @@
 
 Run `python3 qa/run.py` from the repository root. It starts the native service and Wrangler on loopback with separate temporary project stores and runs the same Rust assertions against each. The fixture covers creation, retrieval, project isolation, path conflicts, validation, and absence of a partial write after a conflict. Both runtimes stop when the fixture exits.
 
-Build the CLI with `cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix`, then run `python3 qa/approval_recovery.py crates/cli/target/debug/tix`. The fixture uses independent signers against both local hosts and verifies the original conflict, unchanged pending proposal, single post-completion retry, and resulting ticket revision.
+Build the CLI with `cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix`, then run `python3 qa/approval_recovery.py crates/cli/target/debug/tix`. The fixture uses independent signers against both local hosts and verifies the original conflict, unchanged pending proposal, single post-completion retry, and resulting tix revision.
 
 Run `python3 qa/test_build_observer.py` for the plugin observer checks, including proposal paging, identifier handling, private summaries and persistent phase counts.
 
@@ -35,9 +35,9 @@ On macOS 26.6 arm64, the phase 2 authenticated fixture over 100 pairs measured t
 | Native release | 0.776 / 0.909 ms | 0.449 / 0.518 ms |
 | Local workerd release | 2.328 / 2.763 ms | 2.061 / 2.857 ms |
 
-For the task loop, use `python3 qa/profile.py --samples 100 --tasks`. This seeds 101 tasks with distinct ordered paths, verifies the claim order, renews and completes each lease, and reports each operation separately. The first claim, renewal, and completion serve as warm-up.
+For the tix loop, use `python3 qa/profile.py --samples 100 --tasks`. This seeds 101 tix with distinct ordered paths, verifies the claim order, renews and completes each lease, and reports each operation separately. The first claim, renewal, and completion serve as warm-up.
 
-On the phase 3 release build (macOS 26.6 arm64), draining the ordered 101-task fixture produced the following measurements over 100 timed requests per operation:
+On the phase 3 release build (macOS 26.6 arm64), draining the ordered fixture with 101 tix produced the following measurements over 100 timed requests per operation:
 
 | Operation | Native p50 / p95 | Local workerd p50 / p95 |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ Measured the final native and CLI binaries at `f718424`, the Worker at `cde1b7c`
 | Worker upload, raw | 437.99 KiB | 1,223.57 KiB | 2.79× |
 | Worker upload, gzip | 163.90 KiB | 470.09 KiB | 2.87× |
 
-The same-machine phase 1 rebuild reproduced the executable size. Idle RSS was 32 KiB below the original 2,320 KiB reading, and Wrangler's gzip estimate differed from the original by 0.01 KiB. Native Mach-O `__text` grew from 2,411,384 to 3,441,304 bytes, accounting for 72% of the file growth. The Worker Wasm code section grew from 205,617 to 824,937 bytes and accounted for 77% of the upload growth. The Wasm data section grew by 77,776 bytes and the JavaScript shim by 10,505 bytes. These section totals capture the cumulative cost of authentication, graph and task operations, format serialization, memory, and watches.
+The same-machine phase 1 rebuild reproduced the executable size. Idle RSS was 32 KiB below the original 2,320 KiB reading, and Wrangler's gzip estimate differed from the original by 0.01 KiB. Native Mach-O `__text` grew from 2,411,384 to 3,441,304 bytes, accounting for 72% of the file growth. The Worker Wasm code section grew from 205,617 to 824,937 bytes and accounted for 77% of the upload growth. The Wasm data section grew by 77,776 bytes and the JavaScript shim by 10,505 bytes. These section totals capture the cumulative cost of authentication, graph and tix operations, format serialization, memory, and watches.
 
 From the repository root, build the release binaries and run the profiles:
 
@@ -93,11 +93,11 @@ python3 qa/profile.py --samples 100 --tasks
 
 Use the Wrangler dry-run command above for the Worker upload sizes. It bundles the release build with size optimization and LTO, including the JavaScript shim and excluding the test storage probe.
 
-On the phase 7 profiling build (`4a906d9`), the native baseline script measured 5.441 ms to report its listening address and 10.762 ms for authenticated bootstrap with all migrations. Its 1,200 signed task-node creation and read pairs measured POST at 1.064 / 2.697 ms and GET at 0.498 / 0.657 ms (p50 / p95). The unsigned phase 1 rebuild needed 5.414 ms for its first POST including migration, followed by 0.308 / 0.379 ms for POST and 0.143 / 0.176 ms for GET over 100 pairs. The final workload adds bootstrap, HTTP authentication, authorization and replay bookkeeping, so the runs compare the costs of the two delivered contracts.
+On the phase 7 profiling build (`4a906d9`), the native baseline script measured 5.441 ms to report its listening address and 10.762 ms for authenticated bootstrap with all migrations. Its 1,200 signed tix-node creation and read pairs measured POST at 1.064 / 2.697 ms and GET at 0.498 / 0.657 ms (p50 / p95). The unsigned phase 1 rebuild needed 5.414 ms for its first POST including migration, followed by 0.308 / 0.379 ms for POST and 0.143 / 0.176 ms for GET over 100 pairs. The final workload adds bootstrap, HTTP authentication, authorization and replay bookkeeping, so the runs compare the costs of the two delivered contracts.
 
 The two-second native sample at a one-millisecond interval showed wait frames most often. Named leaf frames included `kevent` (1,510), `__psynch_cvwait` (1,166), and `semaphore_wait_trap` (1,011). File operations included `fsync` (73), `__open` (51), and `pwrite` (39). These are wall-clock samples across threads, and the single client signs between requests. The stripped profile identifies kernel waits and file operations without attributing application CPU time to individual features.
 
-The signed comparison at `4a906d9` used the same node and task workloads as the phase 2 and 3 profiles above. The requests used NIP-98 against hosts configured with the QA JWT issuer fixture. Each runtime created and retrieved 101 specification nodes and processed an ordered queue of 101 tasks with a single client. The first response for each operation warmed the path, leaving 100 measured requests per operation. The clock excludes client signing and includes response transfer, signature verification, permission checks and SQLite operations. Worker results include the local proxy.
+The signed comparison at `4a906d9` used the same node and tix workloads as the phase 2 and 3 profiles above. The requests used NIP-98 against hosts configured with the QA JWT issuer fixture. Each runtime created and retrieved 101 specification nodes and processed an ordered queue of 101 tix with a single client. The first response for each operation warmed the path, leaving 100 measured requests per operation. The clock excludes client signing and includes response transfer, signature verification, permission checks and SQLite operations. Worker results include the local proxy.
 
 | Operation | Native p50 / p95 (ms) | Local workerd p50 / p95 (ms) |
 | --- | ---: | ---: |
@@ -111,7 +111,7 @@ For signature-verification costs in isolation, run `cargo test --release --locke
 
 ## Scoped import profile
 
-Run `python3 qa/profile.py --imports --samples 10` from the repository root. Each signed create uses a fresh source binding followed by an identical replay. The Beads inputs contain independent open tasks. The Turtle inputs contain distinct triples with named subjects. Each workload gets one warm-up pair and ten timed pairs using the existing loopback signing harness. The table reports median and p95 wall time in milliseconds on macOS 26.6 arm64 at `c23073b`.
+Run `python3 qa/profile.py --imports --samples 10` from the repository root. Each signed create uses a fresh source binding followed by an identical replay. The Beads inputs contain independent open issues. The Turtle inputs contain distinct triples with named subjects. Each workload gets one warm-up pair and ten timed pairs using the existing loopback signing harness. The table reports median and p95 wall time in milliseconds on macOS 26.6 arm64 at `c23073b`.
 
 | Input | SQLite create | SQLite replay | Local workerd create | Local workerd replay |
 | --- | ---: | ---: | ---: | ---: |
@@ -160,7 +160,7 @@ With 2,048 live deployment grants and 100,000 historical key revocations, the be
 
 `python3 qa/run.py` runs the HTTP and CLI contracts on disposable native SQLite and local workerd instances. It drives the interactive approval terminal with a PTY. The worker-pool fixture starts four independent CLI processes, admits a suggested child through a separate reviewer, and verifies that exactly one worker receives it before more work is added.
 
-`python3 qa/agent_turn.py` runs deterministic adapter tests. With the host CLIs signed in, use [the plugin verification commands](../integrations/agent-turn/README.md#verification) to exercise real agent sessions. Model-provider latency varies. The tests verify server-side signer identity and ticket state directly.
+`python3 qa/agent_turn.py` runs deterministic adapter tests. With the host CLIs signed in, use [the plugin verification commands](../integrations/agent-turn/README.md#verification) to exercise real agent sessions. Model-provider latency varies. The tests verify server-side signer identity and tix state directly.
 
 Native Keychain fixtures require an isolated macOS VM. Use a disposable guest account without iCloud Keychain or access to host credentials. The fixture requires `TIX_QA_MACOS_VM=1` and a guest that reports `kern.hv_vmm_present=1`. The live agent, credential collection, OIDC, secret delivery, worktree identity, and trace cost fixtures share this requirement when using macOS Keychain.
 
@@ -174,11 +174,11 @@ On Linux, `bash qa/secret-service.sh crates/cli/target/debug/tix crates/native/t
 Secret Service after session startup, recovers a live claim in a new session,
 and verifies heartbeat and completion.
 
-On Apple Silicon, a 100-sample local run of `python3 qa/profile.py --tasks --samples 100` measured signed HTTP claim-next at 1.79 ms median and 1.97 ms p95 on the native release build, and 3.79 ms median and 5.37 ms p95 on local workerd. Each sample claimed, renewed and completed one ticket from a 101-ticket queue. The first sample was discarded. These measurements cover the configured local service and exclude model time and CLI startup.
+On Apple Silicon, a 100-sample local run of `python3 qa/profile.py --tasks --samples 100` measured signed HTTP claim-next at 1.79 ms median and 1.97 ms p95 on the native release build, and 3.79 ms median and 5.37 ms p95 on local workerd. Each sample claimed, renewed and completed one tix from a queue of 101 tix. The first sample was discarded. These measurements cover the configured local service and exclude model time and CLI startup.
 
 ### Claimed context and scoped secret delivery
 
-In the isolated macOS VM, build the debug CLI and run `TIX_QA_MACOS_VM=1 python3 qa/secret_session.py native worker`. It creates a disposable Keychain and a separate manager and worker. The consumer verifies a random credential by digest. The fixture checks that ticket takeover prevents further consumption and scans the local fixture for plaintext copies outside the provider.
+In the isolated macOS VM, build the debug CLI and run `TIX_QA_MACOS_VM=1 python3 qa/secret_session.py native worker`. It creates a disposable Keychain and a separate manager and worker. The consumer verifies a random credential by digest. The fixture checks that tix takeover prevents further consumption and scans the local fixture for plaintext copies outside the provider.
 
 With `TIXOLOGY_TEST_URL` pointing to a disposable host, run the following profiles.
 
@@ -195,7 +195,7 @@ The macOS Keychain canary also times 20 cached consumer invocations. One local r
 
 In the isolated macOS VM, run `TIX_QA_MACOS_VM=1 python3 qa/worktree_identities.py crates/cli/target/debug/tix native worker`.
 The fixture uses a disposable Keychain, one primary checkout, and three linked worktrees.
-It checks task, phase, and full grants, interrupted enrollment, revocation, cleanup,
+It checks tix, phase, and full grants, interrupted enrollment, revocation, cleanup,
 and hook delivery after the host changes directory. The private Linux Secret Service
 check also runs the native fixture.
 
@@ -239,8 +239,8 @@ same collect command with `--once` for a final drain. Then report:
 python3 qa/trace_archive.py --archive "$archive" report
 ```
 
-The report prints event counts and observed task timelines keyed by scoped
-hashes of ticket and claim generation. Missing timestamps and unobserved,
+The report prints event counts and observed tix timelines keyed by scoped
+hashes of tix and claim generation. Missing timestamps and unobserved,
 queue, and active time appear as JSON nulls. Compare `last_caught_up_ms` to the
 end of the study and check both source gaps and host gap events before using
 the results. The report omits private prompt text and the raw event metadata.
