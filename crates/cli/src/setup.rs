@@ -709,7 +709,7 @@ fn deploy(root: &Path, site: &Site) -> Result<()> {
 fn wait_for_deployment(origin: &str, cold: &str) -> Result<Value> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        match read_status(origin)? {
+        match authority_status(origin, true)? {
             status if status["cold_root"].as_str() == Some(cold) => return Ok(status),
             _ if Instant::now() < deadline => thread::sleep(Duration::from_secs(2)),
             _ => {
@@ -790,6 +790,21 @@ fn authorize_initial(status: &Value, cold: &str, issue: impl FnOnce() -> Result<
 }
 
 pub(crate) fn read_status(origin: &str) -> Result<Value> {
+    authority_status(origin, false)
+}
+
+fn pending_deployment() -> crate::AttemptFailure {
+    crate::AttemptFailure::Transient(crate::retry::Transient {
+        reason: "deployment_pending",
+        retry_after: Duration::ZERO,
+        not_sent: false,
+        error: failure(
+            "deployed HTTPS route is not ready; rerun setup after routing and certificate provisioning finish",
+        ),
+    })
+}
+
+fn authority_status(origin: &str, provisioning: bool) -> Result<Value> {
     let (origin, _) = canonical_origin(origin).map_err(input_error)?;
     let url = Url::parse(&format!("{origin}{AUTHORITY}")).map_err(input_error)?;
     let mut outage: Option<crate::retry::Recovery> = None;
@@ -797,9 +812,14 @@ pub(crate) fn read_status(origin: &str) -> Result<Value> {
     loop {
         let attempt = || -> std::result::Result<Value, crate::AttemptFailure> {
             let max = Duration::from_secs(5);
-            let timeout = outage.as_ref().map_or(max, |window| {
-                max.min(window.deadline().saturating_duration_since(Instant::now()))
-            });
+            let timeout = crate::recovery_budget::with_attempt(
+                outage.as_ref().map(|window| window.deadline()),
+                |limit| {
+                    limit.map_or(max, |end| {
+                        max.min(end.saturating_duration_since(Instant::now()))
+                    })
+                },
+            );
             if timeout.is_zero() {
                 return Err(crate::AttemptFailure::Transient(
                     crate::retry::Transient::expired(),
@@ -808,8 +828,23 @@ pub(crate) fn read_status(origin: &str) -> Result<Value> {
             let mut response = crate::http_agent(&url, timeout)
                 .get(url.as_str())
                 .call()
-                .map_err(|err| crate::http_transport_error(err, false))?;
+                .map_err(|err| {
+                    if provisioning
+                        && matches!(
+                            err,
+                            ureq::Error::HostNotFound
+                                | ureq::Error::Tls(_)
+                                | ureq::Error::Rustls(_)
+                        )
+                    {
+                        return pending_deployment();
+                    }
+                    crate::http_transport_error(err, false)
+                })?;
             let status = response.status();
+            if provisioning && status == ureq::http::StatusCode::NOT_FOUND {
+                return Err(pending_deployment());
+            }
             if let Some(error) = crate::retry::Transient::status(status, response.headers()) {
                 return Err(crate::AttemptFailure::Transient(error));
             }
@@ -915,6 +950,36 @@ mod tests {
         });
         assert_eq!(read_status(&origin).unwrap(), json!({}));
         host.join().unwrap();
+    }
+
+    #[test]
+    fn freshly_deployed_route_can_be_temporarily_absent() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for (code, body) in [
+                ("404 Not Found", ""),
+                ("200 OK", r#"{"cold_root":"expected"}"#),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0; 4096];
+                stream.read(&mut buf).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        assert_eq!(
+            wait_for_deployment(&origin, "expected").unwrap()["cold_root"],
+            "expected"
+        );
     }
 
     #[test]

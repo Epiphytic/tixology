@@ -232,3 +232,19 @@ fn pending_approval_queue_and_retry_after_obey_the_caller_deadline() {
         assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
     }
 }
+
+#[test]
+fn local_binding_failure_after_a_confirmed_claim_reports_partial_success() {
+    let body = r#"{"task":{"id":"ticket"},"claim_id":"invalid reference","token":"private-lease-fixture","expires_at":100}"#;
+    let reply = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let (out, _) = exchange(
+        &["claim-next", "--turn-binding", "binding.json"],
+        &[("POST /projects/sample/tasks/claim-next HTTP/1.1", &reply)],
+    );
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("server accepted"));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("private-lease-fixture"));
+}

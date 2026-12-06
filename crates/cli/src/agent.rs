@@ -4,6 +4,11 @@ use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 use watch_runtime::{Recovery, WatchEvent, connect_watch_until, read_watch};
 
+// The server receipt is final even when its local lease bookkeeping fails.
+fn committed_lease_error(_: CliError) -> CliError {
+    (3, "the server accepted the task operation, but local lease bookkeeping did not finish. Check the ticket and binding before retrying".into())
+}
+
 const QUEUE_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Subcommand)]
@@ -233,14 +238,16 @@ impl Client<'_> {
                     .working_principal(self.project)
                     .map_err(input_error)?,
                 expires,
-            )?;
+            )
+            .map_err(committed_lease_error)?;
             if from_binding {
                 result.as_object_mut().unwrap().remove("token");
             }
         } else {
             execution_trace::completion(&result, false);
             secrets_runtime::evict_active(self.origin, self.project, self.credentials);
-            lifecycle::retire_lease(self.origin, self.project, &reference)?;
+            lifecycle::retire_lease(self.origin, self.project, &reference)
+                .map_err(committed_lease_error)?;
         }
         print_json(&result)
     }
@@ -526,11 +533,13 @@ pub(crate) fn dispatch(
                 let expires = claim["expires_at"]
                     .as_i64()
                     .ok_or_else(|| failure("missing lease deadline"))?;
-                lifecycle::lease(origin, project, reference, token, &owner, expires)?;
+                lifecycle::lease(origin, project, reference, token, &owner, expires)
+                    .map_err(committed_lease_error)?;
                 write_reference(
                     &path,
                     &json!({"project":project,"ticket":ticket,"claim":reference}),
-                )?;
+                )
+                .map_err(committed_lease_error)?;
                 claim.as_object_mut().unwrap().remove("token");
             }
             c.finish_context(&mut claim)?;
@@ -562,7 +571,8 @@ pub(crate) fn dispatch(
             if completed {
                 execution_trace::completion(&result, true);
                 secrets_runtime::evict_active(origin, project, credentials);
-                lifecycle::retire_lease(origin, project, &reference)?;
+                lifecycle::retire_lease(origin, project, &reference)
+                    .map_err(committed_lease_error)?;
             }
             print_json(&result)?;
         }

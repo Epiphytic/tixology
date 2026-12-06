@@ -1374,22 +1374,31 @@ mod tests {
         let store = Arc::new(fixture.store("project"));
         store.enable().unwrap();
         assert!(store.enabled().unwrap());
+        let deadline = Instant::now() + Duration::from_secs(10);
         thread::scope(|scope| {
             for _ in 0..8 {
                 let store = Arc::clone(&store);
                 scope.spawn(move || {
                     for _ in 0..32 {
-                        assert!(
-                            store
-                                .append(TraceEvent::default(), Some("fixture"))
-                                .unwrap()
-                        );
+                        loop {
+                            match store.append(TraceEvent::default(), Some("fixture")) {
+                                Ok(saved) => {
+                                    assert!(saved);
+                                    break;
+                                }
+                                // This timeout occurs before the append acquires its lock.
+                                Err(error)
+                                    if error.kind() == io::ErrorKind::TimedOut
+                                        && Instant::now() < deadline => {}
+                                Err(error) => panic!("trace append did not complete: {error}"),
+                            }
+                        }
                     }
                 });
             }
         });
-        assert_eq!(store.inspect().unwrap()["records"], 256);
         let admin = fixture.store("project");
+        assert_eq!(admin.inspect().unwrap()["records"], 256);
         admin.purge().unwrap();
         assert!(admin.enabled().unwrap());
         assert_eq!(admin.inspect().unwrap()["records"], 0);
@@ -1397,6 +1406,7 @@ mod tests {
         admin.disable().unwrap();
         admin.enable().unwrap();
         assert!(!store.append(TraceEvent::default(), None).unwrap());
+        assert_eq!(admin.inspect().unwrap()["records"], 0);
     }
 
     #[test]

@@ -1096,7 +1096,7 @@ fn one_shot_next_task_exits_cleanly_on_empty_queue() {
 }
 
 #[test]
-fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
+fn wait_leaves_a_claim_unresolved_after_an_ambiguous_server_failure() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut child = cli()
@@ -1107,13 +1107,12 @@ fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
         .env("TIXOLOGY_PROJECT", "sample")
         .args(["next-task", "--wait"])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    for response in [
-        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
-        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
-    ] {
+    {
+        const RESPONSE: &str =
+            "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
         let deadline = std::time::Instant::now() + Duration::from_secs(6);
         let mut stream = loop {
             match listener.accept() {
@@ -1121,7 +1120,7 @@ fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     assert!(
                         child.try_wait().unwrap().is_none(),
-                        "worker exited instead of retrying"
+                        "worker exited before its first claim"
                     );
                     assert!(std::time::Instant::now() < deadline);
                     thread::sleep(Duration::from_millis(20));
@@ -1135,6 +1134,11 @@ fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
             .unwrap();
         let mut reader = BufReader::new(&mut stream);
         let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(
+            line.trim_end(),
+            "POST /projects/sample/tasks/claim-next HTTP/1.1"
+        );
         let mut length = 0;
         loop {
             line.clear();
@@ -1150,10 +1154,20 @@ fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
         }
         let mut body = vec![0; length];
         reader.read_exact(&mut body).unwrap();
-        stream.write_all(response.as_bytes()).unwrap();
+        stream.write_all(RESPONSE.as_bytes()).unwrap();
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while child.try_wait().unwrap().is_none() {
+        if listener.accept().is_ok() || std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            panic!("an ambiguous claim was replayed or the caller did not stop");
+        }
+        thread::sleep(Duration::from_millis(10));
     }
     let output = child.wait_with_output().unwrap();
-    assert!(output.status.success());
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("HTTP 503"));
 }
 
 #[test]

@@ -577,7 +577,6 @@ impl Config {
                 {
                     // This protocol response explicitly rejects the previous proof.
                     nonce = challenge;
-                    recovery.retry("dpop_nonce");
                     continue;
                 }
             }
@@ -978,6 +977,20 @@ mod tests {
 
     #[test]
     fn provider_exchange_retries_an_explicit_dpop_nonce_challenge_once() {
+        const CHILD: &str = "TIX_TEST_ZERO_NONCE";
+        if std::env::var_os(CHILD).is_none() {
+            let test =
+                "oidc::tests::provider_exchange_retries_an_explicit_dpop_nonce_challenge_once";
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test, "--nocapture"])
+                .env(CHILD, "1")
+                .env("TIXOLOGY_RECOVERY_BUDGET_MS", "0")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            return;
+        }
+        crate::recovery_budget::initialize();
         let challenge = Response::builder()
             .status(400)
             .header("DPoP-Nonce", "fixture-nonce")

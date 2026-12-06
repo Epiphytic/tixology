@@ -1,5 +1,4 @@
 use std::{
-    fs,
     net::TcpListener,
     process::Command,
     time::{Duration, Instant},
@@ -7,8 +6,8 @@ use std::{
 
 #[test]
 fn caller_budget_shortens_transient_connection_failure_and_records_it() {
-    let temp = std::env::temp_dir().join(format!("tix-recovery-budget-{}", std::process::id()));
-    fs::create_dir_all(&temp).unwrap();
+    let scratch = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let temp = scratch.path();
     let port = TcpListener::bind(("127.0.0.1", 0))
         .unwrap()
         .local_addr()
@@ -55,5 +54,4 @@ fn caller_budget_shortens_transient_connection_failure_and_records_it() {
             .any(|i| i["unresolved"].as_u64().unwrap_or(0) != 0),
         "{report}"
     );
-    fs::remove_dir_all(temp).unwrap();
 }
