@@ -12,6 +12,8 @@ on:
       - 'qa/installer.sh'
       - 'qa/secret-service.sh'
       - 'qa/oidc_session.py'
+      - 'qa/macos_keychain.py'
+      - 'qa/test_keychain_fixture.py'
 
 permissions:
   contents: read
@@ -40,6 +42,7 @@ jobs:
           persist-credentials: false
       - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
       - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/cloudflare/tests
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 qa/test_keychain_fixture.py
       - run: bash qa/installer.sh
       - name: Check both installed command names outside the checkout
         env:

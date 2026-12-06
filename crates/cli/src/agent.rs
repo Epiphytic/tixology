@@ -59,15 +59,18 @@ pub(crate) fn read_pointer(path: &Path) -> std::result::Result<Pointer, CliError
 }
 
 pub(crate) fn verify_pointer(pointer: &Pointer) -> std::result::Result<(), CliError> {
-    let key = Credentials::from_env(Some(&pointer.profile))?
-        .public_key()
-        .map_err(input_error)?;
+    pointer_credentials(pointer).map(drop)
+}
+
+pub(crate) fn pointer_credentials(pointer: &Pointer) -> std::result::Result<Credentials, CliError> {
+    let credentials = Credentials::from_env(Some(&pointer.profile))?;
+    let key = credentials.public_key().map_err(input_error)?;
     if key != pointer.public_key {
         return Err(input_error(
             "selected identity does not match the pinned public key",
         ));
     }
-    Ok(())
+    Ok(credentials)
 }
 
 type Output<T> = std::result::Result<T, CliError>;
