@@ -20,10 +20,10 @@ BREAKING_FOOTER = re.compile(r"(?m)^BREAKING[ -]CHANGE: \S")
 
 
 # Inputs to cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix.
-# The three crates have independent locks; only the CLI lock resolves this build.
+# The crates have independent locks; only the CLI lock resolves this build.
 RELEASE_INPUTS = (
-    "src", "crates/cli/src", "crates/identity/src",
-    "Cargo.toml", "crates/cli/Cargo.toml", "crates/identity/Cargo.toml",
+    "src", "crates/cli/src", "crates/identity/src", "crates/workflow/src",
+    "Cargo.toml", "crates/cli/Cargo.toml", "crates/identity/Cargo.toml", "crates/workflow/Cargo.toml",
     "crates/cli/Cargo.lock", "build.rs", "crates/cli/build.rs", "crates/identity/build.rs",
     ".github/scripts/runner-rust.sh",
     ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml",

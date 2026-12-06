@@ -43,6 +43,7 @@ PREFIX mir: <urn:tixology:repo:proposeOutboundGitHubMirror>
 PREFIX pe: <urn:tixology:repo:profileRoadmapExecution>
 PREFIX recovery: <../cfa6827c98685e144e372edd26986772bc773e55/>
 PREFIX w2Plan: <../ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
+PREFIX w2a: <https://github.com/Epiphytic/tixology/blob/feat/workflow-packages-w2a/>
 
 :specification a :Specification;
 l: 'Tixology as-built specification';
@@ -437,7 +438,34 @@ c: 'A lead can create tix dependencies before starting assigned workers or provi
 i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
   cl:agent.rs, recoveryLockCounters:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md;
 t: qa:live_agent_workflow.py, ac:, pp:,
-  wp:.
+  wp:;
+r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation.
+
+:workflowPackageValidation a k:;
+u: :agentWorkflows;
+l: 'Bounded validation and digest of named Turtle workflow packages';
+c: 'The validator accepts a closed Turtle vocabulary with one versioned workflow root and named states, roles, events and transitions. It checks declarations, cardinalities and references, requires every state to be reachable from the nonterminal initial state and able to reach a terminal state, and forbids transitions out of terminal states. It rejects overlapping guards for the same state, role and event, overlapping automatic guards from the same state and cycles of automatic transitions. It caps source at 128 KiB, parsed triples at 2,048 and expanded triple lines at 256 KiB. Duplicate statements count against the triple and expanded-byte limits. The SHA-256 digest uses a versioned domain prefix and lexically sorted unique expanded triple lines. Changes to statement order, whitespace, prefix aliases or duplicate statements within the limits preserve the digest.';
+i: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/README.md;
+t: w2a:crates\/workflow\/tests\/workflow_package.rs;
+r:seeAlso :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
+
+:workflowPackageEvaluation a k:;
+u: :agentWorkflows;
+l: 'Deterministic evaluation of signed and automatic workflow events';
+c: 'For one caller-supplied state, role, event and event kind, the evaluator selects the unique transition whose registered Boolean guards match, then checks the required registered evidence kinds. It distinguishes unavailable events, wrong event kind, failed guards and missing evidence. The caller authenticates event origin and supplies trusted roles, facts and evidence. The result names the transition and next state and can describe a registered adapter operation for signed events. Automatic events cannot declare operations. The predetermined-tree and suggestion-pool source packages enter through phase dependency acceptance and suggestion acceptance respectively and share the enrollment, artifact, ontology review, tix review, integration and closeout steps.';
+i: w2a:crates\/workflow\/src\/lib.rs,
+  w2a:crates\/workflow\/packages\/predetermined-tree.ttl,
+  w2a:crates\/workflow\/packages\/suggestion-pool.ttl;
+t: w2a:crates\/workflow\/tests\/workflow_package.rs;
+r:seeAlso :workflowPackageValidation, :proposeValidatedWorkflowPackages.
+
+:cliWorkflowValidation a k:;
+u: :cli;
+l: 'Validate a workflow package offline';
+c: 'Run tix workflow validate FILE with a local Turtle file or use a hyphen for standard input. The command reads bounded UTF-8 input without project credentials and returns JSON with id (the workflow IRI), version, initial (the initial state IRI) and digest (lowercase hexadecimal) on success. Invalid input produces a nonzero exit.';
+i: w2a:crates\/cli\/src\/main.rs, w2a:crates\/workflow\/README.md;
+t: w2a:crates\/cli\/tests\/workflow.rs;
+r:seeAlso :workflowPackageValidation.
 
 :taskActionEvidence a k:;
 u: :agentWorkflows;
@@ -728,7 +756,7 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :handoff r:seeAlso :proposeWorkflowMergeReconciliation, w2Plan:\#2c-persist-role-handoffs-and-evidence.
 :queue r:seeAlso :proposeWorkflowMergeReconciliation.
 :workflowQueueWatches r:seeAlso :proposeWorkflowMergeReconciliation.
-:cli r:seeAlso :proposeWorkflowPackageConsent.
+:cli r:seeAlso :cliWorkflowValidation, :proposeWorkflowPackageConsent.
 :verification r:seeAlso :workflowOntologyHandoffsPlan, w2Plan:\#5-qualify-and-roll-out.
 
 # Proposed extensions. The contracts and qualification links above describe shipped behavior.

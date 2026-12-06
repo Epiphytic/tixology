@@ -29,6 +29,7 @@ tokio = { version = "1", features = ["rt", "time", "net"] }
 socket2 = { version = "0.6.5", features = ["all"] }
 tixology = { path = "../.." }
 tixology-identity = { path = "../identity" }
+tixology-workflow = { path = "../workflow" }
 tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 url = "2.5"

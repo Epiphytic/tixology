@@ -93,6 +93,7 @@ PREFIX recoveryLockVerification: <blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/
 PREFIX freshIntake: <blob/b89aae704a39aa777e230c591d28181c53b3649d/>
 PREFIX linkedRdfPlan: <blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>
 PREFIX claimIntakePage: <blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/>
+PREFIX w2a: <blob/feat/workflow-packages-w2a/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1620,11 +1621,12 @@ ev: linkedRdfPlan:.
 
 :cliBuildInputReleaseGate a pr:;
 l: 'fix(release): build only for changes to CLI inputs';
-no: 45; :url <pull/45>; s: 'open';
+no: 45; :url <pull/45>; s: 'merged';
+m: c:9ff4647294f1a08c55cd340540a9f7bf5b888781; at: '2026-12-06T06:55:59Z'^^dt:;
 f: rr:, :orgRunnerFleet;
 on: rl:,cr:,rg:;
 n: 'Introduces a CLI build-input eligibility check for release version selection and documents the qualifying merge rule. The PR check compares the locked tix build dependency file with the selector and rejects missing repository-tracked inputs. Reconciles the recorded merge of PR 44.';
-ev: <pull/45>, <pull/45/files>, rc:, ci:release.py, ci:test_release_inputs.py,
+ev: <pull/45>, <pull/45/files>, c:9ff4647294f1a08c55cd340540a9f7bf5b888781, rc:, ci:release.py, ci:test_release_inputs.py,
   ci:test_workflows.py, b:AGENTS.md\#trigger-a-cli-release, <pull/44>, st:, ht:, ot:.
 
 :gateCliBuildsOnMergeInputs a d:;
@@ -1635,3 +1637,39 @@ on: rl:,cr:;
 n: 'Keep main merge provenance and the strongest Angular increment for an eligible PR. Compare the net PR change to the inputs for building the shipped CLI. A PR that changes only documentation, repository ontologies or release publication consumes no version. Count local build dependencies, embedded assets, compiler setup and binary build recipe changes. Keep file-level matches conservative within compiled sources.';
 ev: <pull/45/files>, ci:release.py, ci:test_release_inputs.py, ci:test_workflows.py,
   b:AGENTS.md\#trigger-a-cli-release.
+
+:history :includes :workflowPackageValidatorChange.
+
+:workflowPackageValidatorChange a :Change;
+l: 'Implement W2a workflow package validation and offline evaluation';
+f: :workflowOntologyHandoffsPlan, :cliBuildInputReleaseGate;
+i: 'tixology-knf.2.1';
+on: wf:, :workflowPackageValidation, :workflowPackageEvaluation, :cli, :cliWorkflowValidation, cr:, rg:;
+n: 'Pending pull request on feat/workflow-packages-w2a, based on 9ff4647. Adds the bounded named Turtle validator, deterministic signed and automatic event evaluation, the predetermined-tree and suggestion-pool source packages, and an offline CLI validator. The release selector includes the workflow crate manifest and Rust sources as CLI build inputs. The implementation checks recorded nine workflow crate tests, two CLI integration tests and five release-input Python tests passing. The workflow tests cover digest equivalence, validation failures, guard and evidence denials, the signed and automatic event boundary and local evaluation of both source packages through terminal closeout. Server digest pinning, grant and revision enforcement, adapter dispatch and runtime event replay on SQLite and local workerd remain planned.';
+r:seeAlso :proposeValidatedWorkflowPackages;
+ev: c:9ff4647294f1a08c55cd340540a9f7bf5b888781,
+  w2a:crates\/workflow\/README.md, w2a:crates\/workflow\/src\/lib.rs,
+  w2a:crates\/workflow\/packages\/predetermined-tree.ttl,
+  w2a:crates\/workflow\/packages\/suggestion-pool.ttl,
+  w2a:crates\/workflow\/tests\/workflow_package.rs,
+  w2a:crates\/cli\/src\/main.rs, w2a:crates\/cli\/tests\/workflow.rs,
+  <blob/feat/workflow-packages-w2a/.github/scripts/release.py>,
+  <blob/feat/workflow-packages-w2a/.github/scripts/test_release_inputs.py>,
+  <blob/feat/workflow-packages-w2a/.github/workflows/release-checks.yml>, st:, ht:, ot:.
+
+:boundWorkflowPackageDigests a d:;
+l: 'Digest a bounded graph of named workflow resources';
+in: :workflowPackageValidatorChange;
+on: :workflowPackageValidation, :cliWorkflowValidation;
+n: 'Use a closed named-resource schema and a domain-separated SHA-256 digest of sorted unique expanded triples. Count parsed statements and expanded bytes before deduplication so redundant input consumes the configured budget while equivalent valid graphs share a digest.';
+ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_package.rs,
+  w2a:crates\/cli\/tests\/workflow.rs.
+
+:evaluateWorkflowEventsWithCallerContext a d:;
+l: 'Select one workflow transition from trusted caller context';
+in: :workflowPackageValidatorChange;
+on: :workflowPackageEvaluation;
+n: 'Require mutually exclusive guard conjunctions per state, role and event and across automatic rules from the same state. Check event kind before guard selection and require the selected rule to have all its registered evidence. Reject automatic cycles and restrict registered operation declarations to signed events. The evaluator returns transition data for the caller. Authentication, authorization and dispatch require host integration.';
+r:seeAlso :proposeValidatedWorkflowPackages;
+ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_package.rs,
+  w2Plan:\#2a-describe-workflow-options-as-versioned-tixology-plugins.
