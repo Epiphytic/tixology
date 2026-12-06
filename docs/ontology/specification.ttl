@@ -418,12 +418,12 @@ r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding.
 :deterministicTurtleEncoding a k:;
 u: :rdfImports;
 l: 'Document-scoped Turtle encoding for CLI imports';
-c: 'The CLI validates each UTF-8 Turtle document before sending it. Relative IRIs require an absolute base supplied by the document or by --base. Base and prefix directives take effect in order. With --base the CLI sends resolved N-Triples in the signed Turtle import envelope. With a self-contained document and no flag it sends the original text. The envelope limit is 64 KiB. The v1 codec emits one UTF-8 N-Triples statement per parser emission, ending each with LF. It numbers blank nodes _:b0, _:b1 and so on at first encounter, including anonymous nodes and collection cells. Literal encoding uses fixed escapes, lowercase language tags and preserves numeric lexical forms. Duplicate statements count toward the statement and encoded-byte limits. The CLI allows up to 2,048 statements and 256 distinct blank nodes. The first parse or limit error terminates the stream. A separate helper computes SHA-256 over the original input bytes.';
-i: <src/rdf.rs>, cl:main.rs;
-t: ct:rdf_v1.rs, ct:http.rs, q:cli.rs;
+c: 'The CLI preflights each UTF-8 Turtle document before sending it. Relative IRIs require an absolute base supplied by the document or by --base. Base and prefix directives take effect in order. With --base the CLI sends resolved N-Triples in the signed Turtle import envelope. With a self-contained document and no flag it sends the original text. The envelope limit is 64 KiB. The v1 codec emits one UTF-8 N-Triples statement per parser emission, ending each with LF. It numbers blank nodes _:b0, _:b1 and so on at first encounter, including anonymous nodes and collection cells. Literal encoding uses fixed escapes, lowercase language tags and preserves numeric lexical forms. Duplicate statements count toward the statement and encoded-byte limits. The signed legacy import allows up to 2,048 statements and 256 distinct blank nodes. The first parse or limit error terminates the stream. A separate helper computes SHA-256 over the original input bytes.';
+i: <src/rdf.rs>, cl:main.rs, cl:rdf_preflight.rs;
+t: ct:rdf_v1.rs, ct:rdf_preflight.rs, ct:http.rs, q:cli.rs;
 r:seeAlso :cli, <README.md>.
 
-:deterministicTurtleEncoding r:seeAlso :orderedRdfPackingV1.
+:deterministicTurtleEncoding r:seeAlso :orderedRdfPackingV1, :rdfPublicationPreflightV1.
 
 :orderedRdfPackingV1 a k:;
 u: :deterministicTurtleEncoding;
@@ -431,6 +431,14 @@ l: 'Greedy RDF publication packing and ordered manifest v1';
 c: 'Pack the emitted UTF-8 N-Triples greedily into parts of at most 256 statements and 48 KiB each. Keep statements intact and preserve document-wide blank labels, emission order and duplicates. The binary manifest starts with ASCII TIXRDF11, including one ASCII digit each for format and profile. It records the exact length and UTF-8 bytes of the external base, with zero length for an absent base, followed by the part count. In order, each entry records its byte length, statement count and 32 raw SHA-256 digest bytes over the part body. Integers use unsigned big-endian 32-bit encoding. Caps of 4,096 base bytes and 1,280 parts yield a maximum 55,312-byte raw manifest under the 64 KiB request cap. Part bodies have ceilings of 60 MiB and 327,680 statements, and the whole document can use at most 256 distinct blank nodes. The manifest carries content metadata only. The decoder checks the header, lengths, counts and the external base. Part verification is separate.';
 i: <src/rdf/packing.rs>;
 t: ct:rdf_packing.rs.
+
+:rdfPublicationPreflightV1 a k:;
+u: :deterministicTurtleEncoding;
+l: 'Local Turtle publication preflight and part replay';
+c: 'Read a complete UTF-8 Turtle file or stdin within a 64 MiB raw source limit and pack the resolved statements under the v1 limits. Offline preflight retains encoded parts in a private anonymous temporary file that closes on exit. Preparing a legacy request uses bounded memory without opening that file. Report malformed Turtle with the parser location and oversized statements by emitted statement number. The preflight option prints the ordered manifest and SHA-256 of the original bytes as hexadecimal JSON fields without selecting credentials or contacting the server. The prepared input exposes its parts by index. A fresh process supplied the same input bytes and base reproduces the manifest. Ordinary imports preflight locally before sending a signed legacy request. When the raw source fits the legacy request limit, a base or a statement above the v1 packing limit uses legacy validation and remains subject to the legacy envelope and processing limits.';
+i: cl:main.rs, cl:rdf_preflight.rs, <src/rdf/packing.rs>;
+t: ct:rdf_preflight.rs, ct:http.rs, q:cli.rs;
+r:seeAlso :orderedRdfPackingV1, :rdfImports.
 
 :repositoryOntologies a k:;
 u: :specification;

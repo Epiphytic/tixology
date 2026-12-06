@@ -8,6 +8,7 @@ mod init;
 mod keystore;
 mod lifecycle;
 mod oidc;
+mod rdf_preflight;
 mod recovery_budget;
 mod retry;
 mod scope_config;
@@ -33,7 +34,10 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSour
 use k256::schnorr::VerifyingKey;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tixology::{validate_id, validate_path};
+use tixology::{
+    rdf::{packing::PackError, raw_sha256},
+    validate_id, validate_path,
+};
 use tixology_identity::jwt_principal;
 use tungstenite::{Message, stream::MaybeTlsStream};
 use ureq::{
@@ -211,6 +215,9 @@ enum Command {
         /// Absolute IRI used to resolve relative IRIs in Turtle input
         #[arg(long, value_name = "IRI")]
         base: Option<String>,
+        /// Validate Turtle locally and print its v1 manifest and raw SHA-256
+        #[arg(long)]
+        preflight: bool,
     },
     /// Export the readable graph using a JSON selection file (- for stdin)
     Export {
@@ -491,52 +498,8 @@ impl Command {
                 route,
                 json.as_deref().map(read_json).transpose()?,
             ),
-            Self::Import {
-                format,
-                destination,
-                source,
-                file,
-                policy,
-                sync,
-                updated_at,
-                base,
-            } => {
-                validate_path(&destination)?;
-                if sync && format != "beads" {
-                    return Err("--sync requires beads input".into());
-                }
-                if updated_at.is_some() && format != "turtle" {
-                    return Err("--updated-at requires turtle input".into());
-                }
-                if base.is_some() && format != "turtle" {
-                    return Err("--base requires turtle input".into());
-                }
-                let input = read_input(&file)?;
-                let content = if format == "turtle" {
-                    turtle_import_content(input, base.as_deref())?
-                } else {
-                    String::from_utf8(input)?
-                };
-                let mut envelope = json!({ "format":format, "destination":destination, "source":source, "content":content });
-                if sync {
-                    envelope["sync"] = true.into();
-                }
-                if let Some(value) = policy {
-                    envelope["policy"] = value.into();
-                }
-                if let Some(value) = updated_at {
-                    envelope["updated_at"] = value.into();
-                }
-                let body = serde_json::to_vec(&envelope)?;
-                if body.len() > MAX_BODY {
-                    return Err(if base.is_some() {
-                        "Turtle import envelope with resolved IRIs exceeds 64 KiB"
-                    } else {
-                        "import envelope exceeds 64 KiB"
-                    }
-                    .into());
-                }
-                Request::new(Method::POST, "/imports", Some(body))
+            Self::Import { .. } => {
+                unreachable!("imports are prepared before selecting credentials")
             }
             Self::Export { format, file } => Request::new(
                 Method::POST,
@@ -628,44 +591,93 @@ impl Command {
     }
 }
 
-fn turtle_import_content(input: Vec<u8>, base: Option<&str>) -> Result<String> {
-    use tixology::rdf::{Limits, TurtleV1};
-
-    let text = String::from_utf8(input)?;
-    let parser = TurtleV1::new(
-        &text,
-        base,
-        Limits {
-            statements: 2_048,
-            blank_nodes: 256,
-            // Legacy hosts measure their own serialized bytes. With an external
-            // base, the encoded statements themselves must fit the HTTP envelope.
-            bytes: if base.is_some() { MAX_BODY } else { usize::MAX },
-        },
-    )?;
-    let mut expanded = String::new();
-    for statement in parser {
-        let statement = statement?;
-        if base.is_some() {
-            expanded.push_str(&statement);
-        }
-    }
-    // N-Triples is valid Turtle and carries resolved IRIs to older servers.
-    if base.is_some() {
-        Ok(expanded)
-    } else {
-        Ok(text)
-    }
+enum ImportPreparation {
+    Request(Request),
+    Preflight(Value),
 }
 
-fn read_input(file: &Path) -> Result<Vec<u8>> {
-    let source: Box<dyn Read> = if file == Path::new("-") {
+fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
+    let Command::Import {
+        format,
+        destination,
+        source,
+        file,
+        policy,
+        sync,
+        updated_at,
+        base,
+        preflight,
+    } = command
+    else {
+        return Ok(None);
+    };
+    validate_path(destination)?;
+    if *sync && format != "beads" {
+        return Err("--sync requires beads input".into());
+    }
+    if updated_at.is_some() && format != "turtle" {
+        return Err("--updated-at requires turtle input".into());
+    }
+    if base.is_some() && format != "turtle" {
+        return Err("--base requires turtle input".into());
+    }
+    if *preflight && format != "turtle" {
+        return Err("--preflight requires turtle input".into());
+    }
+
+    let content = if format == "turtle" {
+        let raw = rdf_preflight::read_source(input_reader(file)?)?;
+        if *preflight {
+            let prepared = rdf_preflight::PreparedTurtle::pack(&raw, base.as_deref())?;
+            return Ok(Some(ImportPreparation::Preflight(json!({
+                "manifest": hex::encode(prepared.manifest.encode()),
+                "raw_sha256": hex::encode(raw_sha256(raw.as_bytes())?),
+            }))));
+        }
+        rdf_preflight::legacy_content(raw, base.as_deref())?
+    } else {
+        String::from_utf8(read_input(file)?)?
+    };
+    let mut envelope =
+        json!({"format": format, "destination": destination, "source": source, "content": content});
+    if *sync {
+        envelope["sync"] = true.into();
+    }
+    if let Some(value) = policy {
+        envelope["policy"] = value.as_str().into();
+    }
+    if let Some(value) = updated_at {
+        envelope["updated_at"] = value.as_str().into();
+    }
+    let body = serde_json::to_vec(&envelope)?;
+    if body.len() > MAX_BODY {
+        return Err(if base.is_some() {
+            "Turtle import envelope with resolved IRIs exceeds 64 KiB"
+        } else {
+            "import envelope exceeds 64 KiB"
+        }
+        .into());
+    }
+    Ok(Some(ImportPreparation::Request(Request::new(
+        Method::POST,
+        "/imports",
+        Some(body),
+    ))))
+}
+
+fn input_reader(file: &Path) -> io::Result<Box<dyn Read>> {
+    Ok(if file == Path::new("-") {
         Box::new(io::stdin().lock())
     } else {
         Box::new(File::open(file)?)
-    };
+    })
+}
+
+fn read_input(file: &Path) -> Result<Vec<u8>> {
     let mut data = Vec::new();
-    source.take(MAX_BODY as u64 + 1).read_to_end(&mut data)?;
+    input_reader(file)?
+        .take(MAX_BODY as u64 + 1)
+        .read_to_end(&mut data)?;
     if data.len() > MAX_BODY {
         return Err("input exceeds 64 KiB".into());
     }
@@ -1007,6 +1019,20 @@ fn run(
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);
     }
+    let import = prepare_import(&options.command).map_err(|error| {
+        if matches!(error.downcast_ref::<PackError>(), Some(PackError::Sink(_))) {
+            failure(error)
+        } else {
+            input_error(error)
+        }
+    })?;
+    let import = match import {
+        Some(ImportPreparation::Preflight(report)) => {
+            return writeln!(io::stdout().lock(), "{report}").map_err(failure);
+        }
+        Some(ImportPreparation::Request(request)) => Some(request),
+        None => None,
+    };
     #[cfg(not(target_os = "macos"))]
     if let Command::Session(session::Control::Run {
         no_prompt: true, ..
@@ -1314,6 +1340,10 @@ fn run(
             &credentials,
             options.profile.as_deref().or(site_profile.as_deref()),
         );
+    }
+    if let Some(request) = import {
+        let url = request.url(&origin, &project).map_err(input_error)?;
+        return send(request, url, &credentials);
     }
     let command = agent::dispatch(options.command, &origin, &project, &credentials)?;
     let Some(command) = command else {

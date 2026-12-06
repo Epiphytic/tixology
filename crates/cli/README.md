@@ -235,6 +235,31 @@ recipient to `tixology bootstrap`.
 
 <a name="watch-task-status"></a>
 
+## Preflight a Turtle publication
+
+```sh
+tix import turtle /spec/docs/ handbook handbook.ttl --preflight
+cat handbook.ttl | tix import turtle /spec/docs/ handbook - --preflight
+```
+
+Both commands validate the whole document locally and print JSON with the
+hex-encoded v1 `manifest` and a separate `raw_sha256`. Use the same
+`--base` value and source bytes to reproduce both values in a new process.
+Supply an absolute `--base` for relative IRIs when the document has no
+applicable base directive. Turtle syntax errors report the parser's line and
+column. A statement that exceeds the part size reports its emission number.
+
+Preflight accepts up to 64 MiB of raw Turtle. Profile 1 uses an anonymous spool
+for up to 1,280 packed parts of at most 48 KiB and 256 statements each, for
+ceilings of 60 MiB and 327,680 statements. Greedy boundaries can reach the part
+limit sooner. The base is limited to 4,096 UTF-8 bytes and the document to 256
+distinct blank nodes. The spool is released when the process exits.
+
+The signed import route still uses its existing 64 KiB JSON envelope and
+2,048-statement limit. A preflight result can be reproduced from the source
+after an exit. Server-side staging and upload lookup by manifest require
+multipart publication support.
+
 ## Watch tix status
 
 ```sh

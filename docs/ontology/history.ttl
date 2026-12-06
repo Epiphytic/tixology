@@ -1771,7 +1771,8 @@ ev: c:9ed1dcbf485fc70812f1b7378ba5b1fde53dc40b, cs:agent.rs.
 
 :deterministicRdfUploadA2Change a pr:;
 l: 'feat(rdf): pack deterministic v1 publication manifests';
-no: 51; :url <pull/51>; s: 'open';
+no: 51; :url <pull/51>; s: 'merged';
+m: c:0fc81cf926675964c2089d46b78619fe128e9926; at: '2026-12-06T08:01:29Z'^^dt:;
 i: 'rdf-publication-a2';
 f: :deterministicRdfUploadA1Change, :linkedRdfPublicationPlan;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding, rg:;
@@ -1785,3 +1786,22 @@ in: :deterministicRdfUploadA2Change;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding;
 n: 'Add parts greedily in parser emission order within the v1 byte and statement bounds. The ordered manifest binds the supplied external base and each part length, statement count and SHA-256 digest independently of credentials and timestamps. Binary encoding keeps a maximum-length manifest under the existing raw request cap.';
 ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs.
+
+:history :includes :deterministicRdfUploadA3Change.
+
+:deterministicRdfUploadA3Change a :Change;
+l: 'Preflight and spool Turtle publication inputs locally';
+i: 'rdf-publication-a3';
+f: :deterministicRdfUploadA2Change, :linkedRdfPublicationPlan;
+on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:;
+n: 'Implements section A preflight and reproducible manifests for file and stdin input. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. Reconciles the recorded merge of PR 51.';
+ev: <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
+  c:0fc81cf926675964c2089d46b78619fe128e9926, <pull/51>,
+  cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs, st:, ht:, ot:.
+
+:preflightCompleteRdfInputLocally a d:;
+l: 'Validate complete bounded Turtle input before remote submission';
+in: :deterministicRdfUploadA3Change;
+on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding;
+n: 'Use the same input snapshot for the original-byte SHA-256 and ordered v1 packing. For offline preflight, spool only complete encoded parts in a bounded anonymous file and retain their lengths in the manifest so a part can be read by index. Bound legacy request preparation in memory so an ordinary import needs no writable temporary directory. Recreate the manifest and parts from identical input in a new process. Report parser or packing failures before selecting credentials or submitting an import. Keep legacy validation available for ordinary imports inside the raw request limit when the external base or a statement exceeds a v1-only packing limit.';
+ev: cs:main.rs, cs:rdf_preflight.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_preflight.rs, b:crates\/cli\/tests\/http.rs, test:cli.rs.

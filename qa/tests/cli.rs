@@ -265,3 +265,54 @@ fn cli_turtle_limits_match_legacy_import_route() {
         }
     }
 }
+
+#[test]
+fn cli_preflight_rejects_invalid_tail_before_creating_a_source() {
+    let project = format!(
+        "cli-rdf-preflight-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    rdf_cli(&project, &["bootstrap"], b"", 0);
+    let args = ["import", "turtle", "/spec/docs/", "preflight", "-"];
+    let exact = format!("<urn:s> <urn:p> \"{}\" .\n", "x".repeat(49_152 - 21));
+    let broken = format!("{exact}{}", "# padding\n".repeat(2_000)) + "<urn:s> <urn:p> ] .\n";
+    let output = rdf_cli(&project, &args, broken.as_bytes(), 2);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("line 2002"), "{stderr}");
+
+    let selection = json!({"mode":"import","destination":"/spec/docs/","source":"preflight"});
+    let absent = rdf_cli(
+        &project,
+        &["export", "turtle", "-"],
+        selection.to_string().as_bytes(),
+        1,
+    );
+    let stderr = String::from_utf8(absent.stderr).unwrap();
+    assert!(stderr.contains("404"), "{stderr}");
+    let published = rdf_cli(&project, &args, exact.as_bytes(), 0);
+    let result: Value = serde_json::from_slice(&published.stdout).unwrap();
+    assert_eq!(result["created"], 1);
+    let replay = rdf_cli(&project, &args, exact.as_bytes(), 0);
+    let result: Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(result["skipped"], 1);
+}
+
+#[test]
+fn cli_legacy_turtle_accepts_a_statement_above_the_part_limit() {
+    let project = format!(
+        "cli-rdf-legacy-part-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    rdf_cli(&project, &["bootstrap"], b"", 0);
+    let args = ["import", "turtle", "/spec/docs/", "legacy", "-"];
+    let statement = format!("<urn:s> <urn:p> \"{}\" .\n", "x".repeat(55 * 1024));
+    let output = rdf_cli(&project, &args, statement.as_bytes(), 0);
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["created"], 1);
+}
