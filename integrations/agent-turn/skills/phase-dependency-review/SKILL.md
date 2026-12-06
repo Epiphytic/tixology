@@ -1,6 +1,6 @@
 ---
 name: phase-dependency-review
-description: Use when reviewing dependencies before parallel dispatch, increasing phase concurrency, or coordinating independent review of ontology proposals during active work.
+description: Use when reviewing phase dependencies, increasing concurrency, coordinating independent ontology review, or reviewing transient CLI recovery after phase execution.
 ---
 
 Run this review when a coordinator requests high parallelism, before increasing a phase worker limit, or when a handoff changes an assumption other workers rely on.
@@ -47,9 +47,32 @@ Start a separate reviewer before dispatch. Give each worker `read` and `suggest`
 
 ### Coordinator
 
+- Before launching a phase, record its start time in Unix milliseconds and generate a fresh run ID with `python3 -c 'import secrets; print(secrets.token_hex(16))'`. Export it as `TIXOLOGY_RECOVERY_RUN_ID` for the coordinator and pass it through to workers that run `tix`. Keep the same ID when resuming the phase.
 - Give agents clear phase boundaries, file ownership and integration milestones. Check active claims and competing edits before dispatch and after boundary changes. Resolve conflicting files or source bindings before dispatching overlapping work. Record dependency pauses, blocked proposals, expired claims and repair actions on the phase ticket.
 - Monitor reviewer liveness and queue age during the phase. Register a managed reviewer's long-lived host with `tix credentials attach --pid REVIEWER_PID` under its scoped identity when started outside a launcher that registers it. Relaunch a disconnected reviewer with its approved scoped identity or provision another independent signer. If an unattended host cannot access the scoped signing socket, use an authorized session that preserves the reviewer's signer and role. Escalate if that is unavailable. Do not substitute a proposer or broad operator identity for review.
 - Before closing the phase, verify pending decisions or explicitly hand them off, reconcile completed claims and repository evidence, stop standby sessions and clean up temporary worktrees and private artifacts after delivery. Let leases expire or use authorized reassignment where appropriate. Keep proposer grants live through pending decisions. Revoke temporary grants after completion or an explicit handoff, and close their signing sessions. Run credential collection outside the session where applicable.
+
+#### Review recovery after execution
+
+After the workers finish, run this from the phase checkout with the same
+origin and project:
+
+```sh
+tix trace recovery-report --run-id "$TIXOLOGY_RECOVERY_RUN_ID"
+tix trace recovery-report --local --run-id "$TIXOLOGY_RECOVERY_RUN_ID"
+```
+
+The second report covers startup failures before the CLI selected a project. For a bound worker, run the installed `scripts/turn-update.py recovery-status` with its binding to check outbox lock contention, recovery and exhaustion counts. These are lower bounds when the outbox database is busy.
+
+If workers could not inherit the run ID, run
+`tix trace recovery-report --since-ms "$phase_started_ms"` and account for
+overlapping activity in the checkout and project. Review `issues` for
+unresolved episodes and groups where `repeated_recovered` is true. Use
+`events` to check invocation IDs, attempts, outcomes, and time spent.
+Check the final task or queue state for unresolved mutations before retrying.
+Record recurring or unresolved issues and known coverage gaps in the phase
+handoff, using the classified labels and counts. This review is available
+when opt-in trace collection is disabled.
 
 Tixology tracks standby role dispatch and queue supervision under `workflow-handoffs-4` (Beads `tixology-knf.4`). This procedure uses the existing proposal commands with a separately supervised reviewer session. See the [workflow handoff plan](https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#4-dispatch-workers-and-supervise-queues).
 

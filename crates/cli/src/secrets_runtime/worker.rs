@@ -2,6 +2,7 @@ use super::{
     bundle::{Bundle, open},
     *,
 };
+use crate::session::recovery;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -652,16 +653,34 @@ pub(super) fn session(
 }
 
 fn local(target: &Target<'_>, action: Action) -> Output<LocalResponse> {
-    let socket =
-        env::var_os(SESSION).ok_or_else(|| input_error("no active worker secret session"))?;
-    let capability = env::var(CAPABILITY)
-        .map_err(|_| input_error("no active worker secret session capability"))?;
-    require_native_key()?;
-    let stream =
-        UnixStream::connect(socket).map_err(|_| failure("worker secret session is unavailable"))?;
+    let mut recovery = recovery::Deadline::new().attempt("worker_socket");
+    let socket = env::var_os(SESSION).ok_or_else(|| {
+        recovery.event("socket_missing", "permanent");
+        input_error("no active worker secret session")
+    })?;
+    let capability = Zeroizing::new(env::var(CAPABILITY).map_err(|_| {
+        recovery.event("authority_ended", "permanent");
+        input_error("no active worker secret session capability")
+    })?);
+    require_native_key().inspect_err(|_| recovery.event("authority_ended", "permanent"))?;
+    let stream = recovery::connect(Path::new(&socket), &mut recovery).map_err(|_| {
+        failure("worker secret session is unavailable; start a new secrets session")
+    })?;
+    local_exchange(target, action, capability, stream, &recovery)
+}
+
+fn local_exchange(
+    target: &Target<'_>,
+    action: Action,
+    mut capability: Zeroizing<String>,
+    stream: UnixStream,
+    recovery: &recovery::Recovery,
+) -> Output<LocalResponse> {
     if !same_account(&stream) {
+        recovery.event("socket_peer_mismatch", "permanent");
         return Err(failure("worker secret session account mismatch"));
     }
+    recovery.recovered();
     stream
         .set_read_timeout(Some(Duration::from_secs(75)))
         .map_err(failure)?;
@@ -671,13 +690,17 @@ fn local(target: &Target<'_>, action: Action) -> Output<LocalResponse> {
     write_frame(
         &stream,
         &LocalRequest {
-            capability,
+            capability: std::mem::take(&mut *capability),
             worker: target.key.clone(),
             deployment: target.deployment.clone(),
             action,
         },
-    )?;
-    read_frame(&stream)
+    )
+    .and_then(|()| read_frame(&stream))
+    .map_err(|_| {
+        recovery.event("socket_exchange_failed", "uncertain");
+        crate::unknown_outcome("worker secret session did not confirm the local action")
+    })
 }
 
 pub(super) fn fetch(target: &Target<'_>, reference: String, refresh: bool) -> Output<()> {
@@ -789,6 +812,29 @@ pub(super) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_local_eviction_reply_leaves_the_outcome_uncertain() {
+        let credentials = Credentials::Nostr(Zeroizing::new("01".repeat(32)));
+        let target = Target::new("http://127.0.0.1:1", "p", &credentials).unwrap();
+        let (client, broker) = UnixStream::pair().unwrap();
+        let broker = thread::spawn(move || {
+            let request: LocalRequest = read_frame(&broker).unwrap();
+            assert!(matches!(request.action, Action::Evict));
+        });
+        let recovery = recovery::Deadline::new().attempt("worker_socket");
+        let result = local_exchange(
+            &target,
+            Action::Evict,
+            Zeroizing::new("fixture-capability".into()),
+            client,
+            &recovery,
+        );
+        broker.join().unwrap();
+        let error = result.err().unwrap();
+        assert_eq!(error.0, 3);
+        assert!(!error.1.to_string().contains("fixture-capability"));
+    }
 
     #[test]
     fn demand_resumes_the_signed_prefetch_request_before_creating_a_new_one() {

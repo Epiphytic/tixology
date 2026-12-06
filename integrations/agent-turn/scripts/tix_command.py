@@ -5,6 +5,45 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
+
+RECOVERY_BUDGET = "TIXOLOGY_RECOVERY_BUDGET_MS"
+RECOVERY_MAX_MS = 15_000
+
+
+def caller_budget_ms(env):
+    value = env.get(RECOVERY_BUDGET, "").removeprefix("+")
+    if value.isascii() and value.isdecimal():
+        digits = value.lstrip("0") or "0"
+        if len(digits) <= 20:
+            budget = int(digits)
+            if budget <= 2**64 - 1:
+                return min(budget, RECOVERY_MAX_MS)
+    return RECOVERY_MAX_MS
+
+
+def recovery_deadline(limit_ms=RECOVERY_MAX_MS):
+    return time.monotonic() + min(caller_budget_ms(os.environ), limit_ms) / 1000
+
+
+def recovery_options(deadline, *, env=None):
+    """Let tix settle and log its outcome before the caller stops the child."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise subprocess.TimeoutExpired("tix", 0)
+    slack = min(0.1, remaining / 10)
+    budget = min(RECOVERY_MAX_MS, int((remaining - slack) * 1000))
+    return {"env": {**(os.environ if env is None else env), RECOVERY_BUDGET: str(budget)},
+            "timeout": remaining}
+
+
+def probe_options(*, timeout=5, env=None):
+    env = os.environ if env is None else env
+    budget = caller_budget_ms(env)
+    if budget == 0:
+        # Allow one initial probe while disabling native recovery.
+        return {"env": {**env, RECOVERY_BUDGET: "0"}, "timeout": timeout}
+    return recovery_options(time.monotonic() + min(timeout, budget / 1000), env=env)
 
 
 def tix_binary():
@@ -14,7 +53,7 @@ def tix_binary():
     return binary
 
 
-def identity_selection(project=None):
+def identity_selection(project=None, *, deadline=None):
     profile = os.environ.get("TIXOLOGY_PROFILE")
     pointer = os.environ.get("TIXOLOGY_IDENTITY_FILE")
     if workspace_directory() is not None and (profile is not None or pointer is not None):
@@ -24,7 +63,7 @@ def identity_selection(project=None):
             raise ValueError("TIXOLOGY_PROFILE must name a profile")
         return ["profile", profile]
     if pointer is None:
-        return workspace_selection(project)
+        return workspace_selection(project, deadline=deadline)
     path = Path(pointer)
     if not path.is_absolute() or not path.is_file():
         raise ValueError("TIXOLOGY_IDENTITY_FILE must name an absolute file")
@@ -50,12 +89,20 @@ def pin_workspace(selection):
         os.environ["TIXOLOGY_TURN_WORKSPACE_PIN"] = json.dumps(selection)
 
 
-def workspace_selection(project):
+def workspace_selection(project, *, deadline=None):
     # Let the CLI resolve Git metadata and enforce the binding's fail-closed rules.
     directory = workspace_directory()
+    if deadline is None:
+        # This local check is needed to persist an outbox row even when no
+        # remote recovery budget remains.
+        env = dict(os.environ)
+        env.pop(RECOVERY_BUDGET, None)
+        options = {"timeout": 2, "env": env}
+    else:
+        options = recovery_options(min(deadline, time.monotonic() + 2))
     probe = subprocess.run(
         [tix_binary(), "credentials", "workspace"], cwd=directory,
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, **options,
     )
     if probe.returncode:
         raise ValueError(

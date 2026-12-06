@@ -14,7 +14,7 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-from tix_command import tix_binary
+from tix_command import RECOVERY_BUDGET, probe_options, tix_binary
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
 TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -46,10 +46,12 @@ def identifier(value, pattern):
 
 
 def command(*args):
+    # The supervisor owns the approval decision and retry budget.
+    env = {**os.environ, RECOVERY_BUDGET: "0"} if args[:1] == ("approve",) else None
     try:
         result = subprocess.run(
             [tix_binary(), *args], stdin=subprocess.DEVNULL, capture_output=True,
-            text=True, timeout=5,
+            text=True, **probe_options(env=env),
         )
         if result.returncode:
             failure = HTTP_FAILURE.search(result.stderr)

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 
-from tix_command import tix_binary
+from tix_command import probe_options, tix_binary
 
 PROBE_TIMEOUT = 5
 DEBUG_BYTES = 256 * 1024
@@ -52,12 +52,13 @@ class ProbeError(Exception):
     """A summary-safe failure category."""
 
 
-def command(args, *, allow_missing=False):
+def command(args, *, allow_missing=False, tix=False):
+    env = {**os.environ, "LC_ALL": "C", "TZ": "UTC"}
+    options = probe_options(timeout=PROBE_TIMEOUT, env=env) if tix else {"timeout": PROBE_TIMEOUT, "env": env}
     try:
         result = subprocess.run(
             args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True,
-            stderr=subprocess.DEVNULL, timeout=PROBE_TIMEOUT,
-            env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
+            stderr=subprocess.DEVNULL, **options,
         )
     except subprocess.TimeoutExpired:
         raise ProbeError("timeout") from None
@@ -70,9 +71,9 @@ def command(args, *, allow_missing=False):
     return result.stdout.strip()
 
 
-def json_command(args):
+def json_command(args, *, tix=False):
     try:
-        result = json.loads(command(args))
+        result = json.loads(command(args, tix=tix))
     except ValueError:
         raise ProbeError("invalid_response") from None
     if not isinstance(result, dict):
@@ -566,14 +567,14 @@ def main():
             parser.error(str(error).replace("_", " "))
 
     def read(*command_args):
-        return json_command([binary, *command_args])
+        return json_command([binary, *command_args], tix=True)
 
     while True:
         try:
             config = json.loads(args.roster.read_text(encoding="utf-8"))
             snapshot = observe(config, time.time(), read, args.max_pages, ledger)
             try:
-                signer = command([binary, "pubkey"])
+                signer = command([binary, "pubkey"], tix=True)
                 snapshot["signer"] = signer if re.fullmatch(r"[a-f0-9]{64}", signer) else None
             except ProbeError:
                 snapshot["signer"] = None

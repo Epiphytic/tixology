@@ -228,8 +228,8 @@ impl<'a> Target<'a> {
         let mut socket = connect_watch(request, url, self.credentials)
             .map_err(|_| failure("could not connect to secret relay"))?;
         let tcp = match socket.get_ref() {
-            MaybeTlsStream::Plain(tcp) => tcp,
-            MaybeTlsStream::Rustls(tls) => &tls.sock,
+            MaybeTlsStream::Plain(stream) => &stream.tcp,
+            MaybeTlsStream::Rustls(tls) => &tls.sock.tcp,
             _ => return Err(failure("unsupported secret relay socket")),
         };
         tcp.set_read_timeout(Some(Duration::from_secs(2)))

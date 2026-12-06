@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -28,6 +29,27 @@ class BuildObserverTest(unittest.TestCase):
             process.terminate()
             process.wait()
         self.assertEqual(self.observer.worker_state(process.pid, started), "missing")
+
+    def test_tix_probes_cap_child_budget_and_keep_zero_for_an_initial_read(self):
+        from unittest.mock import patch
+
+        result = subprocess.CompletedProcess([], 0, stdout="{}", stderr="")
+        for supplied, cap in [("15000", 5000), ("750", 750), ("0", 0)]:
+            with self.subTest(supplied=supplied), patch.dict(
+                os.environ, {"TIXOLOGY_RECOVERY_BUDGET_MS": supplied}
+            ), patch.object(self.observer.subprocess, "run", return_value=result) as run:
+                self.assertEqual(self.observer.json_command(["/fixture/tix", "ready"], tix=True), {})
+                run.assert_called_once()
+                options = run.call_args.kwargs
+                self.assertGreater(options["timeout"], 0)
+                self.assertLessEqual(options["timeout"], 5)
+                child = int(options["env"]["TIXOLOGY_RECOVERY_BUDGET_MS"])
+                if cap:
+                    self.assertGreater(child, 0)
+                    self.assertLess(child, cap)
+                else:
+                    self.assertEqual(child, 0)
+                    self.assertEqual(options["timeout"], 5)
 
     def test_reads_all_pages_without_exposing_proposal_payloads(self):
         pages = iter([

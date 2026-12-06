@@ -11,12 +11,14 @@ p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
 clap = { version = "4.6", features = ["derive", "env"] }
 getrandom = "0.3"
 hex = "0.4"
+httpdate = "1"
 k256 = { version = "0.13.4", default-features = false, features = ["schnorr"] }
 nostr = { version = "0.44.8", features = ["nip44"] }
 oxrdf = "0.3"
 oxttl = "0.2"
 libc = "0.2"
 subtle = "2"
+tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

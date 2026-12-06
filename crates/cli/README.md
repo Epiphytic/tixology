@@ -163,6 +163,10 @@ With NIP-98, the CLI signs the HTTP method, full URL, and exact request body. It
 | `2` | Input or configuration was invalid. |
 | `3` | The CLI could not confirm the outcome or deliver the complete success response. |
 
+The CLI recovers transient interruptions quietly for up to 15 seconds. Reads can be repeated. For a mutation, recovery depends on whether the request was sent, whether the endpoint guarantees idempotency, and whether a signed read can confirm the outcome. Authorization, invalid input and conflicting independent edits surface immediately. A supervisor that owns a shorter deadline can pass the remaining milliseconds in `TIXOLOGY_RECOVERY_BUDGET_MS`. Zero permits the initial operation and disables retries.
+
+An approval blocked by a claimed ticket can wait for the claim to finish. Before retrying it checks the proposal, reviewer and unchanged target version. If recovery requires an operator decision, the CLI reports it.
+
 After exit `3`, a mutation may already have committed. Retry an atomic handoff with the same idempotency key and unchanged JSON. A claim whose response was lost may hold a lease until it expires. Wait for that lease to expire and check task availability before retrying the claim. For other mutations, verify the resulting state before repeating them.
 
 ## Unattended Nostr signing sessions
@@ -239,7 +243,51 @@ tixology status review
 
 A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. It accepts exactly one scope, `--task` or `--branch`. Use `--status open`, `claimed`, or `completed` to filter events. A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin without using HTTP proxy settings. HTTPS origins use certificate-verified WebSockets.
 
-Watches start with future changes and do not replay missed events. TCP keepalive probes an idle connection after 30 seconds without sending WebSocket messages. Transport failures and close code 1001 (going away) exit with status 1. After a disconnect, open a new watch and use `tixology status ID` in a separate invocation to refresh the current state of each task of interest.
+Watches start with future changes and do not replay missed events. TCP keepalive probes an idle connection after 30 seconds without sending WebSocket messages. Transient disconnects, including close code 1001, start bounded reconnection. A healthy idle watch can wait longer than 15 seconds. After an interruption, use `tixology status ID` to refresh a task snapshot. The claim and approval queue waiters automatically recheck the queue after subscribing.
+
+## Review transient recovery after a run
+
+`tix trace recovery-report` prints a versioned JSON report without contacting
+the server or loading a signer. Recovery recording is on by default and
+continues after `tix trace disable`. Recovered transients stay out of ordinary
+command output. Use `--debug` to see live diagnostics on stderr.
+
+For an isolated report, generate a run ID before launching the commands and
+pass the environment variable to every participating process:
+
+```sh
+export TIXOLOGY_RECOVERY_RUN_ID="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+# Run the workflow and let its workers finish.
+tix trace recovery-report --run-id "$TIXOLOGY_RECOVERY_RUN_ID"
+```
+
+Run the report with the same checkout, origin, and project as the commands.
+Linked worktrees share the checkout's journal. Commands outside Git use a
+separate journal for the origin and project. Failures before project resolution,
+including argument parsing failures, go to the local journal for the checkout
+or the current directory outside Git. Use `tix trace recovery-report --local`
+to inspect those events even when a default project is configured. With no
+target, the report chooses that local journal automatically. Without a run ID, use
+`--since-ms` with the workflow start time in Unix milliseconds to limit the
+report to recent entries in that scope.
+
+Each event records a random invocation ID, an episode and attempt-observation
+number, a normalized command path, classified operation, reason and outcome,
+finish time, and elapsed microseconds. Nonzero command exits also record a
+separate terminal event with the exit status. A quiet successful invocation
+without recovery events does not create a journal. `issues` groups episodes by operation and reason. A group has
+`repeated_recovered: true` after two or more recovered episodes. An episode
+with a terminal failure or without observed recovery counts as unresolved in
+the selected evidence. Review the retained events and any known dropped or
+evicted counts before drawing conclusions from the summary.
+
+Each private local journal retains at most 512 records, 512 KiB of event data,
+and seven days of history, pruned on append and report. It lives outside Git
+under `$XDG_STATE_HOME/tixology/recovery` or
+`$HOME/.local/state/tixology/recovery`. It stores fixed categories and hashed
+scope and workflow identifiers. Request inputs, bodies, tokens, prompts,
+paths, and raw error text are excluded. The separate opt-in trace
+export and purge commands apply to profiling data.
 
 ## Release footprint
 

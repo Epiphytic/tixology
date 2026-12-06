@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from tix_command import tix_binary, workspace_directory
+from tix_command import recovery_deadline, recovery_options, tix_binary, workspace_directory
 
 PREFIX = "TIXOLOGY_TRACE_"
 HOST = "TIXOLOGY_TURN_TRACE_HOST"
@@ -25,8 +25,9 @@ def dropped():
 def invoke(arguments, env, payload=None, *, timeout=2):
     return subprocess.run(
         [tix_binary(), "--project", env[PROJECT], "trace", *arguments],
-        cwd=workspace_directory(), env=env, encoding="utf-8",
-        input=payload or "", capture_output=True, timeout=timeout, check=False,
+        cwd=workspace_directory(), encoding="utf-8",
+        input=payload or "", capture_output=True, check=False,
+        **recovery_options(min(recovery_deadline(), time.monotonic() + timeout), env=env),
     )
 
 
@@ -48,8 +49,8 @@ def record(kind, env=None, *, coverage=None, role=None, payload=None, timeout=2)
         dropped()
 
 
-def record_deliveries(observations):
-    deadline = time.monotonic() + 2
+def record_deliveries(observations, *, deadline):
+    deadline = min(deadline, time.monotonic() + 2)
     for kind, env in observations:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
