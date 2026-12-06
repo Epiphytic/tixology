@@ -430,3 +430,30 @@ fn fully_selected_client_does_not_depend_on_git_metadata() {
     );
     assert!(stderr(fixture.cli(&fixture.linked, &["pubkey"])).contains("Git"));
 }
+
+#[test]
+fn an_explicit_session_selection_can_reach_its_broker_from_another_bound_checkout() {
+    let fixture = Fixture::new();
+    fixture.bind(
+        "repository",
+        &fixture.checkout.join(".git"),
+        &fixture.checkout,
+        "fixture-maintainer",
+    );
+    let run = |capability| {
+        fixture
+            .command(&fixture.checkout, &["pubkey"])
+            .env("TIXOLOGY_ORIGIN", "http://127.0.0.1:2")
+            .env("TIXOLOGY_PROJECT", "selected")
+            .env("TIXOLOGY_PROFILE", "selected-worker")
+            .env(
+                "TIXOLOGY_SESSION_SOCKET",
+                fixture.root.join("nonexistent-socket"),
+            )
+            .env("TIXOLOGY_SESSION_CAPABILITY", capability)
+            .output()
+            .unwrap()
+    };
+    assert!(stderr(run("0".repeat(64))).contains("origin conflicts with the configured Git scope"));
+    assert!(stderr(run("1".repeat(64))).contains("signing session is unavailable"));
+}

@@ -23,10 +23,19 @@ class AgentTurn(unittest.TestCase):
         self.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": "c"}))
         self.lifecycle_log = self.directory / "lifecycle.jsonl"
         self.binary_log = self.directory / "deliveries.jsonl"
+        self.trace_log = self.directory / "trace.jsonl"
         binary = self.directory / "tix"
         binary.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys, time\n"
+            "if sys.argv[1:] == ['session', 'check']:\n"
+            "    sys.exit(0 if os.environ.get('TEST_SESSION_ACTIVE') == '1' else 1)\n"
+            "if sys.argv[1:4] == ['session', 'run', '--']:\n"
+            "    if os.environ.get('TEST_SESSION_FAILURE'): sys.exit(42)\n"
+            "    with open(os.environ['TEST_SESSION_LOG'], 'a') as output: print('start', file=output)\n"
+            "    os.execvpe(sys.argv[4], sys.argv[4:], {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
+            "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
+            "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
             "if sys.argv[1:3] == ['credentials', 'workspace']:\n"
             "    if not os.environ.get('TEST_WORKSPACE'): sys.exit(2)\n"
             "    wrong_workspace = os.getcwd() == os.environ.get('TEST_OTHER_WORKSPACE')\n"
@@ -39,6 +48,18 @@ class AgentTurn(unittest.TestCase):
             "        print(json.dumps(sys.argv[2:]), file=output)\n"
             "    sys.exit(0)\n"
             "from pathlib import Path\n"
+            "args = sys.argv[1:]\n"
+            "if args[:1] == ['--project']: args = args[2:]\n"
+            "if args[:2] == ['trace', 'inspect']:\n"
+            "    if os.environ.get('TEST_OLD_CLI'): sys.exit(2)\n"
+            "    print(json.dumps({'enabled': os.environ.get('TEST_TRACE') == '1'}))\n"
+            "    sys.exit(0)\n"
+            "if args[:2] == ['trace', 'record']:\n"
+            "    selectors = {k.removeprefix('TIXOLOGY_TRACE_'): v for k,v in os.environ.items() if k.startswith('TIXOLOGY_TRACE_')}\n"
+            "    with open(os.environ['TEST_TRACE_LOG'], 'a') as output:\n"
+            "        print(json.dumps([args[2:], selectors, sys.stdin.read()]), file=output)\n"
+            "    print(json.dumps({'recorded': True}))\n"
+            "    sys.exit(int(os.environ.get('TEST_TRACE_EXIT', '0')))\n"
             "calls = Path(os.environ['TEST_BINARY_LOG']).with_suffix('.claims')\n"
             "if sys.argv[1] == 'claim-next':\n"
             "    assert '--wait' in sys.argv\n"
@@ -76,9 +97,15 @@ class AgentTurn(unittest.TestCase):
             "TIXOLOGY_TURN_BINDING": str(self.binding),
             "TIXOLOGY_TURN_BINARY": str(binary),
             "TEST_BINARY_LOG": str(self.binary_log),
+            "TEST_TRACE_LOG": str(self.trace_log),
+            "TEST_SESSION_LOG": str(self.directory / "session.log"),
             "TEST_LIFECYCLE_LOG": str(self.lifecycle_log),
         }
-        for option in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT"):
+        for option in tuple(self.env):
+            if option.startswith("TIXOLOGY_TRACE_"):
+                self.env.pop(option)
+        for option in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_SESSION_SOCKET",
+                       "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_KEYCHAIN"):
             self.env.pop(option, None)
         self.codex = {
             "hook_event_name": "Stop",
@@ -98,6 +125,110 @@ class AgentTurn(unittest.TestCase):
         if self.binary_log.exists():
             return [json.loads(line) for line in self.binary_log.read_text().splitlines()]
         return []
+
+    def launch_trace_fixture(self, host, **overrides):
+        host_program = self.directory / host
+        event = {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "0123456789abcdef0123456789abcdef",
+            "turn_id" if host == "codex" else "prompt_id": "fedcba9876543210fedcba9876543210",
+            "prompt": "" if "TEST_EMPTY_PROMPT" in overrides else "Assignment, line one.\nAssignment, line two.",
+            "tool_input": "FIXTURE_SECRET_TOOL_INPUT",
+            "transcript_path": str(self.directory / "DO_NOT_OPEN"),
+        }
+        host_program.write_text(
+            f"#!{sys.executable}\n"
+            "import json, subprocess, sys\n"
+            f"event = {event!r}\n"
+            "prompt_hook = subprocess.run([sys.executable, sys.argv[1]], check=True, "
+            "input=json.dumps(event), text=True, capture_output=True)\n"
+            "assert json.loads(prompt_hook.stdout) == {}\n"
+            "if 'TEST_DUPLICATE_PROMPT' in __import__('os').environ:\n"
+            "    subprocess.run([sys.executable, sys.argv[1]], check=True, text=True, "
+            "input=json.dumps(dict(event, prompt='FIXTURE_SECRET_HOST_NOTIFICATION')))\n"
+            "event.update(hook_event_name='Stop', last_assistant_message='FIXTURE_SECRET_REPLY')\n"
+            f"subprocess.run([sys.executable, {str(HOOK)!r}, 'stop'], check=True, "
+            "input=json.dumps(event), text=True)\n"
+        )
+        host_program.chmod(0o700)
+        return subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--",
+             host_program, HOOK.with_name("trace-hook.py")],
+            env={**self.env, **overrides}, cwd=self.directory, capture_output=True, text=True,
+        )
+
+    def trace_rows(self):
+        return [json.loads(line) for line in self.trace_log.read_text().splitlines()]
+
+    def test_trace_captures_only_observed_prompt_and_records_unknown_context(self):
+        for host in ("codex", "claude"):
+            with self.subTest(host=host):
+                self.trace_log.unlink(missing_ok=True)
+                result = self.launch_trace_fixture(host, TEST_TRACE="1", TIXOLOGY_TURN_STATE="completed")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rows = self.trace_rows()
+                self.assertEqual([row[0][0] for row in rows], ["launch", "prompt", "gap", "completion"])
+                observed = rows[1]
+                self.assertIn(host, observed[0])
+                self.assertIn("partial", observed[0])
+                self.assertIn("user", observed[0])
+                self.assertEqual(observed[2], "Assignment, line one.\nAssignment, line two.")
+                self.assertEqual(rows[2][2], "")
+                for index in (2, 3):
+                    self.assertEqual(observed[1]["SESSION_ID"], rows[index][1]["SESSION_ID"])
+                    self.assertEqual(observed[1]["TURN_ID"], rows[index][1]["TURN_ID"])
+                self.assertEqual({row[1]["RUN_ID"] for row in rows}, {observed[1]["RUN_ID"]})
+                self.assertEqual({row[1]["TICKET_ID"] for row in rows}, {"t"})
+                self.assertNotIn("FIXTURE_SECRET_", self.trace_log.read_text())
+                self.assertNotIn("DO_NOT_OPEN", self.trace_log.read_text())
+                self.binding = self.directory / f"after-{host}.json"
+                self.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": host}))
+                self.env["TIXOLOGY_TURN_BINDING"] = str(self.binding)
+
+    def test_claude_drops_followup_callback_with_same_prompt_id(self):
+        result = self.launch_trace_fixture("claude", TEST_TRACE="1", TEST_DUPLICATE_PROMPT="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row[0][0] for row in self.trace_rows()], ["launch", "prompt", "gap", "gap"])
+        self.assertNotIn("FIXTURE_SECRET_HOST_NOTIFICATION", self.trace_log.read_text())
+
+    def test_claude_marks_empty_first_submission_before_notifying(self):
+        result = self.launch_trace_fixture("claude", TEST_TRACE="1", TEST_DUPLICATE_PROMPT="1",
+                                           TEST_EMPTY_PROMPT="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row[0][0] for row in self.trace_rows()], ["launch", "gap", "gap"])
+        self.assertNotIn("FIXTURE_SECRET_HOST_NOTIFICATION", self.trace_log.read_text())
+
+    def test_old_cli_without_trace_still_delivers(self):
+        result = self.launch_trace_fixture("codex", TEST_OLD_CLI="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.trace_log.exists())
+        self.assertEqual(len(self.deliveries()), 1)
+
+    def test_retry_uses_original_trace_after_launcher_exits(self):
+        pending = self.launch_trace_fixture(
+            "codex", TEST_TRACE="1", TIXOLOGY_TURN_STATE="completed", TEST_EXIT_STATUS="3",
+        )
+        self.assertNotEqual(pending.returncode, 0)
+        self.assertEqual([row[0][0] for row in self.trace_rows()], ["launch", "prompt", "gap"])
+        retried = self.invoke(mode="retry", TEST_TRACE="1")
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        original = self.trace_rows()[1][1]
+        rows = self.trace_rows()[3:]
+        self.assertEqual([row[0][0] for row in rows], ["retry", "completion"])
+        for row in rows:
+            self.assertEqual(row[1], original)
+
+    def test_disabled_trace_records_no_events(self):
+        result = self.launch_trace_fixture("codex")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.trace_log.exists())
+
+    def test_trace_failure_does_not_prevent_stop_delivery(self):
+        result = self.launch_trace_fixture("claude", TEST_TRACE="1", TEST_TRACE_EXIT="3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.deliveries()), 1)
+        self.assertIn("trace", result.stderr.lower())
+        self.assertNotIn("FIXTURE_SECRET_", result.stderr)
 
     def test_comment_hook_resumes_without_repeating_or_injecting_peer_text(self):
         for host, event, field in (
@@ -222,6 +353,50 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
             env=self.env, cwd=self.directory, text=True, capture_output=True,
         )
         return result, state_dir
+
+    def test_worker_loop_opens_credentials_once_before_claim_and_all_hooks(self):
+        self.env["TEST_REQUIRE_SESSION"] = "1"
+        result, _ = self.worker_loop(complete=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.directory / "session.log").read_text().splitlines(), ["start"])
+
+    def test_launcher_reuses_verified_session_and_refuses_stale_session(self):
+        self.env["TIXOLOGY_SESSION_SOCKET"] = "/unused/test-socket"
+        self.env["TIXOLOGY_SESSION_CAPABILITY"] = "fixture"
+        args = [sys.executable, HOOK.with_name("agent-launch.py"), "--", sys.executable,
+                "-c", "print('host started')"]
+        for active in ("0", "1"):
+            with self.subTest(active=active):
+                result = subprocess.run(args, env={**self.env, "TEST_SESSION_ACTIVE": active},
+                                        cwd=self.directory, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, active == "1", result.stderr)
+                self.assertEqual("host started" in result.stdout, active == "1")
+                self.assertFalse((self.directory / "session.log").exists())
+
+    def test_internal_or_partial_session_cannot_start_host(self):
+        launcher = HOOK.with_name("agent-launch.py")
+        for args, extra in [
+            (["--in-session"], {}), (["--attached-host"], {}),
+            ([], {"TIXOLOGY_SESSION_SOCKET": "/partial", "TEST_SESSION_ACTIVE": "1"}),
+        ]:
+            with self.subTest(args=args, extra=extra):
+                host = [sys.executable, "-c", "print('host started')"]
+                command = [*args, *([] if args == ["--attached-host"] else ["--"]), *host]
+                result = subprocess.run([sys.executable, launcher, *command], cwd=self.directory,
+                                        env={**self.env, **extra}, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(b"host started", result.stdout)
+                self.assertFalse(self.lifecycle_log.exists())
+
+    def test_failed_session_preflight_does_not_start_host(self):
+        self.env["TEST_SESSION_FAILURE"] = "1"
+        result = subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--", sys.executable, "-c",
+             "print('host started')"], env=self.env, cwd=self.directory, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 42)
+        self.assertNotIn(b"host started", result.stdout)
+        self.assertFalse(self.lifecycle_log.exists())
 
     def test_worker_loop_waits_for_accepted_completion_then_launches_a_fresh_host(self):
         self.env.pop("TIXOLOGY_PROFILE")

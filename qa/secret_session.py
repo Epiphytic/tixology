@@ -10,7 +10,8 @@ import sys
 import tempfile
 import time
 
-from live_agent_turn import SECURITY, command
+from live_agent_turn import command
+from macos_keychain import fixture_keychain
 from run import ROOT, native, worker
 
 
@@ -19,16 +20,12 @@ def exercise(host):
     with tempfile.TemporaryDirectory(prefix="tix-secret-") as directory, ExitStack() as cleanup:
         root = Path(directory)
         env = {k: v for k, v in os.environ.items() if not k.startswith("TIXOLOGY_")}
-        keychain = root / "fixture.keychain-db"
-        password = secrets.token_hex(20)
-        command([SECURITY, "create-keychain", "-p", password, keychain], env=env)
-        cleanup.callback(command, [SECURITY, "delete-keychain", keychain], env=env)
-        command([SECURITY, "unlock-keychain", "-p", password, keychain], env=env)
+        env.update(cleanup.enter_context(fixture_keychain(root)))
         state = root / "host"
         state.mkdir()
         origin = cleanup.enter_context(host(str(state)))
         env.update(TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT="secret-canary",
-                   TIXOLOGY_KEYCHAIN=str(keychain), XDG_STATE_HOME=str(root / "state"),
+                   XDG_STATE_HOME=str(root / "state"),
                    XDG_CONFIG_HOME=str(root / "config"))
 
         def invoke(profile, *args, body=None):
@@ -114,7 +111,7 @@ def exercise(host):
 
 if __name__ == "__main__":
     if sys.platform != "darwin":
-        sys.exit("This fixture requires an isolated macOS Keychain.")
+        sys.exit("This fixture requires an isolated macOS VM with TIX_QA_MACOS_VM=1.")
     hosts = {"native":native, "worker":worker}
     for name in sys.argv[1:] or hosts:
         exercise(hosts[name])

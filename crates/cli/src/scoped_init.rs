@@ -854,6 +854,7 @@ mod tests {
 
     fn options() -> Options {
         Options {
+            debug: false,
             origin: None,
             site: None,
             project: None,

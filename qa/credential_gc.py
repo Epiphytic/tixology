@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from live_agent_turn import fixture
+from macos_keychain import contains_keychain_item
 
 
 def verify(tix, server, root):
@@ -60,10 +61,8 @@ def verify(tix, server, root):
             if sys.platform.startswith("linux"):
                 lookup = ["secret-tool", "lookup", "application", "org.tixology.cli",
                           "purpose", "nostr-signing", "version", "1", "profile", entry]
-            else:
-                lookup = ["/usr/bin/security", "find-generic-password", "-s", "org.tixology.cli.nostr.v1",
-                          "-a", entry, env["TIXOLOGY_KEYCHAIN"]]
-            return subprocess.run(lookup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+                return subprocess.run(lookup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+            return contains_keychain_item(env["TIXOLOGY_KEYCHAIN"], "org.tixology.cli.nostr.v1", entry)
 
         assert token_exists()
         update = {**json.loads(binding.read_text()), "turn_id": "gc/first", "comment": "Done", "state": "completed"}

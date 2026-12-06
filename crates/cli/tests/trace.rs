@@ -1,0 +1,410 @@
+use serde_json::Value;
+use std::{
+    fs,
+    io::Write,
+    net::TcpListener,
+    path::PathBuf,
+    process::{Command, Output, Stdio},
+};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).unwrap();
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("tix-trace-{}", hex::encode(nonce)));
+        for path in ["repo", "other", "state"] {
+            fs::create_dir_all(root.join(path)).unwrap();
+        }
+        for path in ["repo", "other"] {
+            assert!(
+                Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(root.join(path))
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        Self(root)
+    }
+
+    fn command(&self, repo: &str, origin: &str, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tix"));
+        command
+            .current_dir(self.0.join(repo))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &self.0)
+            .env("XDG_CONFIG_HOME", &self.0)
+            .env("XDG_STATE_HOME", self.0.join("state"))
+            .env("TIXOLOGY_SECRET_KEY", format!("{:064}", 1))
+            .args(["--origin", origin, "--project", "fixture"])
+            .args(args);
+        command
+    }
+
+    fn cli(&self, repo: &str, origin: &str, args: &[&str]) -> Output {
+        self.command(repo, origin, args).output().unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn json(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn trace_records_the_invocation_and_request_only_in_the_enrolled_checkout() {
+    let fixture = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let pubkey = fixture.cli("repo", &origin, &["pubkey"]);
+    assert!(pubkey.status.success());
+    assert_eq!(fs::read_dir(fixture.0.join("state")).unwrap().count(), 0);
+
+    json(fixture.cli("repo", &origin, &["trace", "enable"]));
+    let coverage = json(fixture.cli("repo", &origin, &["trace", "report"]))["coverage"].clone();
+    assert_eq!(coverage["known_dropped_events"], 0);
+    assert_eq!(coverage["known_evicted_events"], 0);
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        use std::io::{BufRead, BufReader};
+        let mut reader = BufReader::new(&mut stream);
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                break;
+            }
+        }
+        stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 15\r\n\r\nresponse-secret")
+            .unwrap();
+    });
+    let failed = fixture.cli(
+        "repo",
+        &origin,
+        &["--debug", "request", "GET", "/route-secret"],
+    );
+    server.join().unwrap();
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(failed.stdout.is_empty());
+    let stderr = String::from_utf8(failed.stderr).unwrap();
+    let debug: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    assert!(
+        debug
+            .iter()
+            .any(|event| event["kind"] == "request" && event["http_status"] == 404)
+    );
+    assert!(
+        debug
+            .iter()
+            .all(|event| !event.to_string().contains("secret"))
+    );
+    let export = json(fixture.cli("repo", &origin, &["trace", "export", "--include-private"]));
+    let events = export["events"].as_array().unwrap();
+    let invocations: Vec<_> = events
+        .iter()
+        .filter(|event| event["kind"] == "invocation")
+        .collect();
+    assert_eq!(invocations.len(), 1);
+    let invocation = invocations[0];
+    assert_eq!(invocation["command"], serde_json::json!(["request"]));
+    assert_eq!(invocation["outcome"], "failure");
+    assert_eq!(invocation["exit_status"], 1);
+    assert!(invocation["elapsed_us"].as_u64().unwrap() > 0);
+    assert!(events.iter().any(|event| event["kind"] == "request"
+        && event["invocation_id"] == invocation["invocation_id"]
+        && event["request_route"] == "<custom>"
+        && event["http_status"] == 404));
+    assert!(!export.to_string().contains("secret"));
+
+    assert_eq!(
+        json(fixture.cli("other", &origin, &["trace", "inspect"]))["enabled"],
+        false
+    );
+    json(fixture.cli("repo", &origin, &["trace", "disable"]));
+    assert_eq!(
+        fixture.cli("repo", &origin, &["pubkey"]).stdout,
+        pubkey.stdout
+    );
+    let disabled = json(fixture.cli("repo", &origin, &["trace", "export", "--include-private"]));
+    assert_eq!(disabled["events"].as_array().unwrap().len(), events.len());
+    json(fixture.cli("repo", &origin, &["trace", "purge"]));
+    assert_eq!(
+        json(fixture.cli("repo", &origin, &["trace", "export", "--include-private"]))["events"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn plugin_record_keeps_prompt_text_private_and_redacts_known_secrets() {
+    let fixture = Fixture::new();
+    let origin = "http://127.0.0.1:49152";
+    let args = [
+        "trace",
+        "record",
+        "prompt",
+        "--host",
+        "codex",
+        "--role",
+        "user",
+        "--coverage",
+        "partial",
+        "--revision",
+        "2",
+    ];
+    let mut disabled = fixture
+        .command("repo", origin, &args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Keep the writer open so a reader would block waiting for EOF.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while disabled.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            disabled.kill().unwrap();
+            disabled.wait().unwrap();
+            panic!("disabled collector tried to read prompt input");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        json(disabled.wait_with_output().unwrap())["recorded"],
+        false
+    );
+    json(fixture.cli("repo", origin, &["trace", "enable"]));
+    let mut child = fixture
+        .command("repo", origin, &args)
+        .env(
+            "TIXOLOGY_TRACE_RUN_ID",
+            "32161d7f-f89f-4f86-ab52-25004a158aba",
+        )
+        .env("TIXOLOGY_TRACE_TICKET_ID", "fixture-ticket")
+        .env("TIXOLOGY_LEASE_TOKEN", "lease-token-sentinel")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"First line\nSecond line lease-token-sentinel\n")
+        .unwrap();
+    assert_eq!(json(child.wait_with_output().unwrap())["recorded"], true);
+    let shareable = json(fixture.cli("repo", origin, &["trace", "export"]));
+    for marker in ["First line", "Second line", "fixture-ticket", "32161d7f"] {
+        assert!(!shareable.to_string().contains(marker));
+    }
+    let private = json(fixture.cli("repo", origin, &["trace", "export", "--include-private"]));
+    let event = &private["events"][0];
+    assert_eq!(event["kind"], "prompt");
+    assert_eq!(event["coverage"], "partial");
+    assert_eq!(event["role"], "user");
+    assert_eq!(event["host"], "codex");
+    assert_eq!(event["ticket_revision"], "2");
+    assert_eq!(event["ticket_id"], "fixture-ticket");
+    assert_eq!(event["run_id"], "32161d7ff89f4f86ab5225004a158aba");
+    assert_eq!(
+        event["private_text"],
+        "First line\nSecond line [REDACTED]\n"
+    );
+}
+
+#[test]
+fn unrelated_failed_invocation_keeps_its_stderr_when_another_checkout_has_traces() {
+    let fixture = Fixture::new();
+    let origin = "http://127.0.0.1:49152";
+    let args = [
+        "--identity-file",
+        "missing-identity",
+        "status",
+        "fixture-ticket",
+    ];
+    // Omit an explicit target to exercise pointer resolution by the collector.
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_tix"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", &fixture.0)
+            .env("XDG_STATE_HOME", fixture.0.join("state"))
+            .current_dir(fixture.0.join("other"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let expected = run();
+    assert!(!expected.status.success());
+    json(fixture.cli("repo", origin, &["trace", "enable"]));
+    let actual = run();
+    assert_eq!(actual.status, expected.status);
+    assert_eq!(actual.stdout, expected.stdout);
+    assert_eq!(actual.stderr, expected.stderr);
+}
+
+#[test]
+fn watch_control_frames_do_not_look_like_task_notifications() {
+    use tungstenite::{
+        Message,
+        protocol::{CloseFrame, frame::coding::CloseCode},
+    };
+    let fixture = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    json(fixture.cli("repo", &origin, &["trace", "enable"]));
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept(stream).unwrap();
+        ws.send(Message::Ping(vec![42].into())).unwrap();
+        ws.send(Message::Text(r#"{"status":"ready"}"#.into()))
+            .unwrap();
+        ws.close(Some(CloseFrame {
+            code: CloseCode::Normal,
+            reason: "".into(),
+        }))
+        .unwrap();
+    });
+    let output = fixture.cli("repo", &origin, &["watch", "--task", "fixture-ticket"]);
+    server.join().unwrap();
+    assert_eq!(json(output)["status"], "ready");
+    let value = json(fixture.cli("repo", &origin, &["trace", "export", "--include-private"]));
+    let waits: Vec<_> = value["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "wait")
+        .filter_map(|event| event["outcome"].as_str())
+        .collect();
+    assert_eq!(
+        waits
+            .iter()
+            .filter(|&&outcome| outcome == "notification")
+            .count(),
+        1
+    );
+    assert!(waits.contains(&"closed"));
+}
+
+#[test]
+fn enabled_truncated_prompt_drains_the_pipe_and_marks_the_input_partial() {
+    let fixture = Fixture::new();
+    let origin = "http://127.0.0.1:49152";
+    json(fixture.cli("repo", origin, &["trace", "enable"]));
+    let mut child = fixture
+        .command(
+            "repo",
+            origin,
+            &["trace", "record", "prompt", "--host", "codex"],
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"Complete first line\n").unwrap();
+    input.write_all(&vec![b'x'; 2 * 1024 * 1024]).unwrap();
+    drop(input);
+    assert_eq!(json(child.wait_with_output().unwrap())["recorded"], true);
+    let result = json(fixture.cli("repo", origin, &["trace", "export", "--include-private"]));
+    assert_eq!(result["events"][0]["coverage"], "partial");
+    assert_eq!(result["events"][0]["private_text"], "Complete first line\n");
+}
+
+#[test]
+fn help_and_version_are_counted_in_the_enrolled_project_without_changing_output() {
+    let fixture = Fixture::new();
+    let origin = "http://127.0.0.1:49152";
+    let calls: &[(&[&str], &str)] = &[
+        (&["--help"], "help"),
+        (&["credentials", "gc", "--help"], "help"),
+        (&["help", "credentials", "gc"], "help"),
+        (&["-V"], "version"),
+    ];
+    let baseline: Vec<_> = calls
+        .iter()
+        .map(|(args, _)| fixture.cli("repo", origin, args))
+        .collect();
+    assert!(baseline.iter().all(|output| output.status.success()));
+    assert_eq!(fs::read_dir(fixture.0.join("state")).unwrap().count(), 0);
+
+    json(fixture.cli("repo", origin, &["trace", "enable"]));
+    for ((args, _), expected) in calls.iter().zip(&baseline) {
+        let actual = fixture.cli("repo", origin, args);
+        assert_eq!(actual.status, expected.status);
+        assert_eq!(actual.stdout, expected.stdout);
+        assert_eq!(actual.stderr, expected.stderr);
+    }
+    assert!(fixture.cli("other", origin, &["--help"]).status.success());
+    assert!(
+        fixture
+            .cli("repo", "http://127.0.0.1:49153", &["--version"])
+            .status
+            .success()
+    );
+
+    assert!(
+        fixture
+            .cli(
+                "repo",
+                origin,
+                &[
+                    "credentials",
+                    "gc",
+                    "--project",
+                    "nested-project-sentinel",
+                    "--help"
+                ]
+            )
+            .status
+            .success()
+    );
+    let export = json(fixture.cli("repo", origin, &["trace", "export", "--include-private"]));
+    assert!(!export.to_string().contains("nested-project-sentinel"));
+    let events = export["events"].as_array().unwrap();
+    let completed: Vec<_> = events
+        .iter()
+        .filter(|event| event["kind"] == "invocation")
+        .collect();
+    assert_eq!(completed.len(), calls.len());
+    for (event, (_, command)) in completed.iter().zip(calls) {
+        assert_eq!(event["command"], serde_json::json!([command]));
+        assert_eq!(event["exit_status"], 0);
+        assert!(
+            events
+                .iter()
+                .any(|start| start["kind"] == "invocation_start"
+                    && start["invocation_id"] == event["invocation_id"])
+        );
+    }
+    let report = json(fixture.cli("repo", origin, &["trace", "report"]));
+    let groups = report["invocations"]["groups"].as_array().unwrap();
+    assert!(
+        groups
+            .iter()
+            .any(|group| group["command"] == "help" && group["count"] == 3)
+    );
+    assert!(
+        groups
+            .iter()
+            .any(|group| group["command"] == "version" && group["count"] == 1)
+    );
+}

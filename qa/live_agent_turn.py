@@ -1,7 +1,8 @@
 """Exercise installed agent plugins with real model turns and a disposable native service.
 
 Usage: python3 qa/live_agent_turn.py /path/to/tixology /path/to/tixology-native
-Requires macOS, authenticated codex/claude/agy, and no installed agy agent-turn plugin.
+Requires an isolated macOS VM with TIX_QA_MACOS_VM=1, authenticated codex/claude/agy,
+and no installed agy agent-turn plugin.
 Only fixed smoke-test prompts are sent to the model providers.
 """
 
@@ -10,7 +11,6 @@ from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
-import secrets
 import select
 import shutil
 import signal
@@ -20,10 +20,10 @@ import tempfile
 import time
 
 from agent_turn import HOOK, PLUGIN
+from macos_keychain import fixture_keychain
 
 ROOT = PLUGIN.parents[1]
 LAUNCHER = HOOK.with_name("agent-launch.py")
-SECURITY = "/usr/bin/security"
 PROJECT = "agent-turn-fixture"
 HOSTS = ("codex", "claude", "agy")
 COMMENTS = {
@@ -64,14 +64,8 @@ def fixture(root, tix, server):
     env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
     env.pop("CLAUDECODE", None)
     with ExitStack() as cleanup:
-        keychain = root / "fixture.keychain-db"
-        password = secrets.token_hex(16)
-        command([SECURITY, "create-keychain", "-p", password, keychain], env=env)
-        cleanup.callback(command, [SECURITY, "delete-keychain", keychain], env=env)
-        command([SECURITY, "unlock-keychain", "-p", password, keychain], env=env)
-
         env.update(
-            TIXOLOGY_KEYCHAIN=str(keychain),
+            cleanup.enter_context(fixture_keychain(root)),
             TIXOLOGY_PROFILE="agent-turn-fixture",
             TIXOLOGY_PROJECT=PROJECT,
             TIXOLOGY_TURN_BINARY=str(tix),
@@ -106,7 +100,7 @@ def fixture(root, tix, server):
 
 
 @contextmanager
-def installed(root, env, hosts):
+def installed(root, env, hosts, verify_copy=False):
     with ExitStack() as cleanup:
         if "codex" in hosts:
             current_home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
@@ -119,6 +113,16 @@ def installed(root, env, hosts):
             codex_env = {**env, "CODEX_HOME": str(isolated_home)}
             command(["codex", "plugin", "marketplace", "add", ROOT], env=codex_env)
             command(["codex", "plugin", "add", "agent-turn@tixology"], env=codex_env)
+            if verify_copy:
+                copies = list((isolated_home / "plugins" / "cache").glob("**/trace-hook.py"))
+                assert len(copies) == 1, "expected one freshly installed trace hook"
+                for relative in (
+                    "scripts/trace-hook.py", "scripts/trace_context.py", "scripts/turn_binding.py",
+                    "scripts/turn-update.py", "hooks/hooks.json",
+                ):
+                    source = PLUGIN / relative
+                    installed_file = copies[0].parents[1] / relative
+                    assert installed_file.read_bytes() == source.read_bytes(), relative
             env["CODEX_HOME"] = str(isolated_home)
         if "agy" in hosts:
             plugins = json.loads(command(["agy", "plugin", "list", "--json"], env=env))

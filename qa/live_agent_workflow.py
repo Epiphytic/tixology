@@ -20,16 +20,27 @@ def require_command(calls, expected):
         raise RuntimeError(f"agent did not issue the required command: {expected}")
 
 
+def require_codex_success(events, expected):
+    for event in events:
+        if event["type"] != "item.completed":
+            continue
+        item = event["item"]
+        if (item["type"] == "command_execution" and expected in item["command"]
+                and item.get("exit_code") == 0):
+            return
+    raise RuntimeError(f"Codex command did not succeed: {expected}")
+
+
 def run_proposer(directory, env, proposal):
     start = time.monotonic()
-    # Shell tools get only fixture settings and the executable search path.
-    shell_env = {
-        key: env[key] for key in (
-            "PATH", "TIXOLOGY_PROFILE", "TIXOLOGY_PROJECT", "TIXOLOGY_ORIGIN",
-            "TIXOLOGY_KEYCHAIN", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
-        )
-    }
-    set_env = ", ".join(f"{key}={json.dumps(value)}" for key, value in shell_env.items())
+    # The launcher creates the socket and capability after this command is
+    # assembled. Pass their names through the host policy, never their values.
+    shell_names = [
+        "PATH", "TIXOLOGY_PROFILE", "TIXOLOGY_PROJECT", "TIXOLOGY_ORIGIN",
+        "TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY",
+        "TIXOLOGY_TURN_BINARY", "TIXOLOGY_SESSION_INVENTORY", "TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE",
+        "XDG_CONFIG_HOME", "XDG_STATE_HOME",
+    ]
     prompt = (
         "This is a disposable local Tixology smoke test. You have authority to propose a follow-up. "
         "Run the command below using your shell tool. Actually execute it and confirm success. "
@@ -40,15 +51,11 @@ def run_proposer(directory, env, proposal):
         sys.executable, LAUNCHER, "--", "codex", "exec",
         "--ephemeral", "--skip-git-repo-check", "--json", "--sandbox", "workspace-write",
         "-c", "sandbox_workspace_write.network_access=true",
-        "-c", 'shell_environment_policy.inherit="none"',
-        "-c", "shell_environment_policy.set={" + set_env + "}",
+        "-c", 'shell_environment_policy.inherit="all"',
+        "-c", "shell_environment_policy.include_only=" + json.dumps(shell_names),
         prompt,
     ], env=env, cwd=directory, timeout=120))
-    calls = [
-        event["item"]["command"] for event in events
-        if event["type"] == "item.completed" and event["item"]["type"] == "command_execution"
-    ]
-    require_command(calls, "tix suggest -")
+    require_codex_success(events, "tix suggest -")
     print(f"Codex invoked tix suggest in {time.monotonic() - start:.2f}s", flush=True)
 
 

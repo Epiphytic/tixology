@@ -80,6 +80,8 @@ explicitly requests another outcome. Never merge automatically.
 
 Track each phase in the live dev project. Use Sol subagents for Rust implementation, with one isolated Git worktree per subagent. Give each agent ownership of specific files and interfaces. Integrate verified commits into the feature branch and remove each temporary worktree as soon as its work is integrated.
 
+Run credential integration tests in a disposable Linux Secret Service or an isolated macOS VM. On a developer Mac, use the mocked fixture checks. A fixture password dialog is a test failure. Stop the run and record it.
+
 Use test-driven development. Run each new behavior test and observe the expected failure before implementing it. Verify observable claims with reproducible tests on SQLite and local workerd when both hosts are affected. Profile representative workloads and configured limits, and record commands, workload sizes, and measured results.
 
 Have Claude review the plan and each implementation phase in auto mode with access to run tests. Verify findings against the implementation, apply relevant fixes, and rerun the affected checks before continuing. Push validated work and open a pull request promptly. Merge to main when the user explicitly authorizes that merge.

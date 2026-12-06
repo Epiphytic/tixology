@@ -193,6 +193,11 @@ fn now() -> Result<i64> {
         .as_secs() as i64)
 }
 
+pub(crate) fn inventory_namespace() -> String {
+    let provider = env::var_os("TIXOLOGY_KEYCHAIN").unwrap_or_default();
+    hex::encode(Sha256::digest(provider.as_encoded_bytes()))
+}
+
 fn inventory_path() -> Option<PathBuf> {
     let base = env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
@@ -208,8 +213,15 @@ fn inventory_path() -> Option<PathBuf> {
                 .filter(|p| p.is_absolute())
                 .map(|p| p.join(".local/state"))
         })?;
-    let provider = env::var_os("TIXOLOGY_KEYCHAIN").unwrap_or_default();
-    let digest = hex::encode(Sha256::digest(provider.as_encoded_bytes()));
+    let digest = if crate::session::active() {
+        let namespace = env::var(crate::session::INVENTORY).ok()?;
+        if namespace.len() != 64 || !namespace.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        namespace
+    } else {
+        inventory_namespace()
+    };
     Some(
         base.join("tixology/credentials")
             .join(format!("{digest}.json")),
@@ -431,6 +443,9 @@ pub(crate) fn lease(
     expires: i64,
 ) -> Result<()> {
     let entry = keystore::lease_entry(origin, project, claim)?;
+    if crate::session::active() {
+        return crate::session::save_lease(entry, token, expires);
+    }
     inventory(true, |inv, path| {
         inv.leases.insert(
             entry,
@@ -447,11 +462,28 @@ pub(crate) fn lease(
 
 pub(crate) fn tracked(origin: &str, project: &str, claim: &str) -> Result<bool> {
     let entry = keystore::lease_entry(origin, project, claim)?;
+    if crate::session::active() {
+        return Ok(crate::session::load_lease(entry)?.is_some());
+    }
     Ok(inventory(false, |inv, _| Ok(inv.leases.contains_key(&entry)))?.unwrap_or(false))
+}
+
+pub(crate) fn lease_expiry(entry: &str, owner: &str) -> Result<Option<i64>> {
+    Ok(inventory(false, |inv, _| {
+        Ok(inv
+            .leases
+            .get(entry)
+            .filter(|lease| lease.owner == owner)
+            .map(|lease| lease.expires))
+    })?
+    .flatten())
 }
 
 pub(crate) fn retire_lease(origin: &str, project: &str, claim: &str) -> Result<()> {
     let entry = keystore::lease_entry(origin, project, claim)?;
+    if crate::session::active() {
+        return crate::session::delete_lease(entry);
+    }
     inventory(false, |inv, _| {
         if inv.leases.contains_key(&entry) {
             keystore::delete_lease(&entry)?;

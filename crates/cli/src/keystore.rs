@@ -15,6 +15,9 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos as native;
 
+#[cfg(target_os = "macos")]
+pub(crate) use macos::configure_interaction;
+
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod native {
     use super::Secret;
@@ -71,6 +74,7 @@ pub(crate) fn find(
     name: &str,
     keychain: Option<&Path>,
 ) -> Result<Option<Zeroizing<String>>, CliError> {
+    require_native()?;
     let name = profile_name(name)?;
     let stored = match keychain {
         None => native::load(name),
@@ -109,6 +113,7 @@ pub(crate) fn generate_recorded(
     keychain: Option<&Path>,
     record: impl FnOnce(&str) -> Result<(), CliError>,
 ) -> Result<String, CliError> {
+    require_native()?;
     let name = profile_name(name)?;
     let mut secret = Secret::default();
     loop {
@@ -122,6 +127,7 @@ pub(crate) fn generate_recorded(
 }
 
 pub(crate) fn import(name: &str, input: impl Read) -> Result<String, CliError> {
+    require_native()?;
     let name = profile_name(name)?;
     // Allow 64 hex bytes and one optional LF or CRLF.
     let mut data = Zeroizing::new(Vec::with_capacity(68));
@@ -188,6 +194,7 @@ pub(crate) fn save_lease(
     claim: &str,
     token: &str,
 ) -> Result<(), CliError> {
+    require_native()?;
     let entry = lease_entry(origin, project, claim)?;
     let mut secret = Secret::default();
     hex::decode_to_slice(token, secret.as_mut())
@@ -207,12 +214,16 @@ pub(crate) fn load_lease(
     claim: &str,
 ) -> Result<Option<Zeroizing<String>>, CliError> {
     let entry = lease_entry(origin, project, claim)?;
+    if crate::session::active() {
+        return crate::session::load_lease(entry);
+    }
     Ok(native::load(&entry)
         .map_err(failure)?
         .map(|s| Zeroizing::new(hex::encode(s.as_ref()))))
 }
 
 pub(crate) fn delete_lease(entry: &str) -> Result<(), CliError> {
+    require_native()?;
     if !entry
         .strip_prefix("lease:")
         .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
@@ -240,8 +251,19 @@ pub(crate) fn delete_worker(profile: &str, pinned: &str) -> Result<(), CliError>
 }
 
 pub(crate) fn session(profile: &str) -> Result<Option<Zeroizing<Vec<u8>>>, CliError> {
+    require_native()?;
     native::session(profile_name(profile)?).map_err(failure)
 }
 pub(crate) fn store_session(profile: &str, value: Option<&[u8]>) -> Result<(), CliError> {
+    require_native()?;
     native::store_session(profile_name(profile)?, value).map_err(failure)
+}
+
+fn require_native() -> Result<(), CliError> {
+    if crate::session::active() {
+        return Err(input_error(
+            "native credential storage is disabled in a signing session",
+        ));
+    }
+    Ok(())
 }
