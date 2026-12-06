@@ -18,7 +18,7 @@ from tix_command import tix_binary
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
 TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
-HTTP_FAILURE = re.compile(r"\Atix(?:ology)?: HTTP ([0-9]{3}) [^\n]+\n([^\n]+)\s*\Z")
+HTTP_FAILURE = re.compile(r"^tix(?:ology)?: HTTP ([0-9]{3}) [^\n]+\n([^\n]+)\s*\Z", re.MULTILINE)
 RETAINED_WORK = "task has retained work; use an explicit ticket revision"
 OUTCOMES = {"pending", "approved", "rejected", "stale", "ineligible"}
 MAX_WAIT_SECONDS = 30
@@ -137,6 +137,8 @@ class Recovery:
     @contextmanager
     def _lock(self, proposal_id):
         identifier(proposal_id, DIGEST)
+        if not self.directory.is_absolute():
+            raise RecoveryError("private_receipt_directory_required")
         self.directory.mkdir(mode=0o700, exist_ok=True)
         metadata = self.directory.lstat()
         if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
@@ -192,8 +194,13 @@ class Recovery:
         if type(reviewed_at) is int and reviewed_at > 0:
             state["service_reviewed_at"] = reviewed_at
         reviewer = proposal.get("reviewer")
+        state["reviewer_matches"] = reviewer == state["reviewer"]
         if isinstance(reviewer, str) and DIGEST.fullmatch(reviewer):
             state["applied_by"] = reviewer
+            if not state["reviewer_matches"]:
+                state["blocker"] = "settled_by_other_reviewer"
+        else:
+            state["blocker"] = "service_reviewer_unverified"
         if proposal["outcome"] == "approved":
             revisions = proposal.get("resulting_revisions")
             expected = {"id": state["target"], "version": state["base_version"] + 1}
@@ -234,6 +241,8 @@ class Recovery:
                 record["work_revision"] = work_revision
                 state["apply_conflicts"].append(record)
                 state["phase"] = "deferred" if state["attempts"] < MAX_ATTEMPTS else "exhausted"
+            elif failure.http_status in {400, 401, 403, 404, 422}:
+                state.update(phase="blocked", blocker="apply_denied")
             else:
                 state["phase"] = "uncertain"
             state["last_apply"] = record
@@ -277,8 +286,14 @@ class Recovery:
             if not path.is_file() or path.is_symlink():
                 raise RecoveryError("reviewed_decision_required")
             state = json.loads(path.read_text())
+            if not isinstance(state, dict):
+                raise RecoveryError("invalid_review_receipt")
             if state.get("id") != proposal_id or any(state.get(key) != value for key, value in self._binding().items()):
                 raise RecoveryError("reviewed_session_mismatch")
+            if state["phase"] == "settled" and (
+                state["outcome"] != "approved" or state.get("readback_verified") is True
+            ):
+                return state
             deadline = self.monotonic() + wait_seconds
             delay = 1
             while True:

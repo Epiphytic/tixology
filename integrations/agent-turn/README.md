@@ -70,8 +70,9 @@ a five-second timeout. Later invocations can resume the saved receipt.
 
 A changed target version or replacement proposal needs fresh review. After an
 uncertain mutation, resume checks the exact proposal outcome without sending a
-second write. A settled approval records the service's resulting version and
-checks that the requested fields are readable at that version. Preserve the
+second write. A settled approval records the service's reviewer and resulting
+version and checks the requested fields at that version. The receipt preserves
+a verified readback if the ticket changes later. Preserve the
 receipt when handing off an unresolved apply, and keep the proposer and
 reviewer grants available through the decision. The build observer remains
 read-only and can track these same proposal IDs.

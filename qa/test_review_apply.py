@@ -151,6 +151,27 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(self.recovery.resume(PROPOSAL)["phase"], "settled")
         self.assertEqual(self.fixture.writes, 1)
 
+    def test_external_settlement_is_distinct_from_the_reviewed_signer(self):
+        self.start()
+        self.fixture.version = 2
+        self.fixture.proposal.update(outcome="approved", reviewer="d" * 64,
+                                     resulting_revisions=[{"id": "task", "version": 2}])
+        settled = self.session().resume(PROPOSAL)
+        self.assertEqual(settled["outcome"], "approved")
+        self.assertEqual(settled["applied_by"], "d" * 64)
+        self.assertFalse(settled["reviewer_matches"])
+        self.assertEqual(settled["blocker"], "settled_by_other_reviewer")
+        self.assertEqual(self.fixture.writes, 1)
+
+    def test_later_ticket_edits_preserve_proven_readback(self):
+        self.start()
+        self.fixture.status = "completed"
+        settled = self.session().resume(PROPOSAL)
+        self.assertTrue(settled["readback_verified"])
+        self.fixture.version = 3
+        self.fixture.authorized = False
+        self.assertEqual(self.session().resume(PROPOSAL), settled)
+
     def test_records_crashed_attempt_before_transmission(self):
         self.start()
         journal = next(self.path.glob("*.json"))
