@@ -1,0 +1,415 @@
+use rusqlite::{Connection, params_from_iter, types::ValueRef};
+use serde_json::{Value, json};
+use tixology_domain::{Db, MIGRATIONS, Request, dispatch_project};
+
+const OPERATOR: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PROJECT: &str = "actions";
+const NOW: i64 = 1_800_000_000;
+const DAY: i64 = 86_400;
+const REGISTER: &str = "/tasks/task/actions/runs";
+const ACTIONS: &str = "/tasks/task/actions";
+const PURGE: &str = "/tasks/task/actions/purge";
+
+struct Sqlite<'a>(&'a Connection);
+
+impl Db for Sqlite<'_> {
+    fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String> {
+        let args = args.iter().map(|value| match value {
+            Value::String(value) => rusqlite::types::Value::Text(value.clone()),
+            Value::Number(value) => rusqlite::types::Value::Integer(value.as_i64().unwrap()),
+            Value::Null => rusqlite::types::Value::Null,
+            _ => panic!("unexpected SQL argument {value}"),
+        });
+        let mut stmt = self.0.prepare(sql).map_err(|err| err.to_string())?;
+        let names: Vec<_> = stmt
+            .column_names()
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        let rows = stmt
+            .query_map(params_from_iter(args), |row| {
+                let mut data = serde_json::Map::new();
+                for (index, name) in names.iter().enumerate() {
+                    let value = match row.get_ref(index)? {
+                        ValueRef::Null => Value::Null,
+                        ValueRef::Integer(number) => json!(number),
+                        ValueRef::Text(text) => json!(std::str::from_utf8(text).unwrap()),
+                        other => panic!("unexpected SQL result {other:?}"),
+                    };
+                    data.insert(name.clone(), value);
+                }
+                Ok(Value::Object(data))
+            })
+            .map_err(|err| err.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|err| err.to_string())
+    }
+}
+
+struct Host {
+    conn: Connection,
+    now: i64,
+    nonce: u64,
+}
+
+impl Host {
+    fn new() -> (Self, Value) {
+        let mut host = Self {
+            conn: Connection::open_in_memory().unwrap(),
+            now: NOW,
+            nonce: 0,
+        };
+        host.conn
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .unwrap();
+        for migration in MIGRATIONS {
+            host.conn.execute_batch(migration).unwrap();
+        }
+        host.call("POST", "/bootstrap", json!({"recipient":OPERATOR}), 201);
+        host.call(
+            "POST",
+            "/nodes",
+            json!({"id":"task","path":"/task/task/","title":"Fixture"}),
+            201,
+        );
+        let lease = host.call(
+            "POST",
+            "/tasks/task/claim",
+            json!({"lease_seconds":3600}),
+            200,
+        );
+        let binding = json!({
+            "project":PROJECT,"task":"task","run_id":format!("{:012x}7aac8ccddeeff0123456", NOW * 1000),
+            "worktree_id":"335e563d22634e43ac41813ef7ef8a72","generation":lease["generation"],"host":"codex"
+        });
+        (host, binding)
+    }
+
+    fn call(&mut self, method: &str, route: &str, body: Value, status: u16) -> Value {
+        self.raw(
+            method,
+            route,
+            if body.is_null() {
+                String::new()
+            } else {
+                body.to_string()
+            },
+            status,
+        )
+    }
+
+    fn raw(&mut self, method: &str, route: &str, body: String, status: u16) -> Value {
+        self.nonce += 1;
+        let request = Request {
+            method: method.into(),
+            route: route.into(),
+            principal: OPERATOR.into(),
+            body: body.into_bytes(),
+            event_id: format!("{:064x}", self.nonce),
+            valid_until: self.now + 60,
+            now: self.now,
+            operator: OPERATOR.into(),
+        };
+        let transaction = self.conn.transaction().unwrap();
+        let (actual, body) = match dispatch_project(
+            &Sqlite(&transaction),
+            &request,
+            PROJECT,
+            self.now * 1_000_000,
+        ) {
+            Ok(reply) => {
+                transaction.commit().unwrap();
+                (reply.status, reply.body)
+            }
+            Err(failure) => (failure.status, failure.body),
+        };
+        assert_eq!(actual, status, "{method} {route}: {body}");
+        body
+    }
+
+    fn register(&mut self, binding: &Value) {
+        self.call("POST", REGISTER, binding.clone(), 200);
+    }
+
+    fn append(&mut self, binding: &Value, events: Value, status: u16) -> Value {
+        self.call(
+            "POST",
+            ACTIONS,
+            json!({"run_id":binding["run_id"],"events":events}),
+            status,
+        )
+    }
+}
+
+fn event(id: u64) -> Value {
+    json!({"event_id":format!("{id:032x}"),"observed_at":NOW,"type":"run_start","version":1,"payload":{}})
+}
+
+#[test]
+fn purge_removes_receipts_retires_run_and_requires_cursor_resync() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let accepted = host.append(&binding, json!([event(1)]), 200);
+    let cursor = accepted["receipts"][0]["cursor"].as_str().unwrap();
+    host.call("POST", PURGE, json!({}), 200);
+    host.append(&binding, json!([event(1)]), 410);
+    host.call("POST", REGISTER, binding.clone(), 410);
+    host.call(
+        "GET",
+        &format!("{ACTIONS}?after={cursor}"),
+        Value::Null,
+        410,
+    );
+    assert_eq!(
+        host.call("GET", ACTIONS, Value::Null, 200)["actions"],
+        json!([])
+    );
+
+    host.now += 91 * DAY;
+    host.call("POST", REGISTER, binding, 410);
+}
+
+#[test]
+fn canonical_duplicates_and_unknown_stored_payload_are_handled_safely() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let run_id = binding["run_id"].as_str().unwrap();
+    let first = host.raw("POST", ACTIONS, format!(
+        r#"{{"run_id":"{run_id}","events":[{{"event_id":"1","type":"coverage_gap","version":1,"observed_at":{NOW},"payload":{{"reason":"overflow","count":4,"from":{NOW},"to":{NOW}}}}}]}}"#), 200);
+    let duplicate = host.raw("POST", ACTIONS, format!(
+        r#"{{"events":[{{"version":1,"payload":{{"to":{NOW},"from":{NOW},"count":4,"reason":"overflow"}},"observed_at":{NOW},"type":"coverage_gap","event_id":"1"}}],"run_id":"{run_id}"}}"#), 200);
+    assert_eq!(duplicate, first);
+
+    let malformed = format!(
+        r#"{{"run_id":"{run_id}","events":[{{"event_id":"2","type":"coverage_gap","version":1,"observed_at":{NOW},"payload":{{"reason":"overflow","count":4,"count":5,"from":{NOW},"to":{NOW}}}}}]}}"#
+    );
+    host.raw("POST", ACTIONS, malformed, 400);
+
+    host.conn
+        .execute(
+            "UPDATE task_actions SET version=99, payload='invalid JSON; private contents'",
+            [],
+        )
+        .unwrap();
+    let page = host.call("GET", ACTIONS, Value::Null, 200);
+    assert_eq!(page["actions"][0]["version"], 99);
+    assert_eq!(page["actions"][0]["unknown"], true);
+    assert!(page["actions"][0].get("payload").is_none());
+}
+
+#[test]
+fn expired_evidence_is_hidden_and_cannot_reenter_by_retry() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let accepted = host.append(&binding, json!([event(1)]), 200);
+    let cursor = accepted["receipts"][0]["cursor"].as_str().unwrap();
+    host.now += 90 * DAY;
+    assert_eq!(
+        host.call("GET", ACTIONS, Value::Null, 200)["actions"],
+        json!([])
+    );
+    host.call(
+        "GET",
+        &format!("{ACTIONS}?after={cursor}"),
+        Value::Null,
+        410,
+    );
+    host.append(&binding, json!([event(1)]), 410);
+}
+
+#[test]
+fn action_quota_charges_only_unique_new_rows_and_rolls_back() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let receipt = host.append(&binding, json!([event(1)]), 200);
+    // Set the project and task accounting to one smallest-new-record away
+    // from capacity, without having to bulk-load 25 MiB for this unit check.
+    let event_bytes: i64 = host
+        .conn
+        .query_row("SELECT bytes FROM task_actions", [], |row| row.get(0))
+        .unwrap();
+    host.conn
+        .execute(
+            "UPDATE task_action_usage SET bytes = 25 * 1024 * 1024 - ?1 WHERE scope = 'task'",
+            [event_bytes],
+        )
+        .unwrap();
+
+    let rejected = host.append(&binding, json!([event(1), event(2), event(3)]), 429);
+    assert_eq!(rejected["code"], "action_capacity");
+    let retried = host.append(&binding, json!([event(1)]), 200);
+    assert_eq!(retried, receipt);
+    let accepted = host.append(&binding, json!([event(2), event(2)]), 200);
+    assert_eq!(accepted["receipts"][0], accepted["receipts"][1]);
+    host.append(&binding, json!([event(3)]), 429);
+    assert_eq!(
+        host.call("GET", ACTIONS, Value::Null, 200)["actions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn cursor_has_no_reusable_unfiltered_component() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let accepted = host.append(&binding, json!([event(1)]), 200);
+    let cursor = accepted["receipts"][0]["cursor"].as_str().unwrap();
+    let run_id = binding["run_id"].as_str().unwrap();
+    let filtered = host.call(
+        "GET",
+        &format!("{ACTIONS}?run_id={run_id}"),
+        Value::Null,
+        200,
+    );
+    let filtered_cursor = filtered["next_cursor"].as_str().unwrap();
+    assert_ne!(cursor, filtered_cursor);
+    assert_ne!(
+        &cursor[cursor.len() - 32..],
+        &filtered_cursor[filtered_cursor.len() - 32..]
+    );
+    host.call(
+        "GET",
+        &format!("{ACTIONS}?run_id={run_id}&after={cursor}"),
+        Value::Null,
+        410,
+    );
+    host.call(
+        "GET",
+        &format!("{ACTIONS}?after={filtered_cursor}"),
+        Value::Null,
+        410,
+    );
+}
+
+#[test]
+fn already_accepted_action_answers_an_exact_signed_retry() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let receipt = host.append(&binding, json!([event(1)]), 200);
+    // Simulate retransmitting the same still-valid signed HTTP event.
+    host.nonce -= 1;
+    assert_eq!(host.append(&binding, json!([event(1)]), 200), receipt);
+    assert_eq!(
+        host.call("GET", ACTIONS, Value::Null, 200)["actions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn pages_one_thousand_equal_timestamps_at_seven_entries() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let start = std::time::Instant::now();
+    for batch in (1..=1000).collect::<Vec<_>>().chunks(100) {
+        host.append(
+            &binding,
+            json!(batch.iter().copied().map(event).collect::<Vec<_>>()),
+            200,
+        );
+    }
+    let append_elapsed = start.elapsed();
+    let start = std::time::Instant::now();
+    let mut after = None;
+    let mut count = 0;
+    loop {
+        let query = after.map_or_else(
+            || "?limit=7".to_owned(),
+            |cursor| format!("?limit=7&after={cursor}"),
+        );
+        let page = host.call("GET", &format!("{ACTIONS}{query}"), Value::Null, 200);
+        for action in page["actions"].as_array().unwrap() {
+            count += 1;
+            assert_eq!(action["event_id"], event(count)["event_id"]);
+            assert_eq!(action["observed_at"], NOW);
+        }
+        if page["has_more"] == false {
+            break;
+        }
+        after = Some(page["next_cursor"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(count, 1000);
+    eprintln!(
+        "1000 SQLite inserts, 10 batches: {append_elapsed:?}; 143 pages at 7: {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn configured_quota_accounts_for_a_full_workload() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let paths = (0..15)
+        .map(|index| json!({"operation":"modify","path":format!("src/{index:02}-{}", "a".repeat(4000))}))
+        .collect::<Vec<_>>();
+    let start = std::time::Instant::now();
+    let mut next = 1;
+    loop {
+        let action = json!({
+            "event_id":format!("{next:032x}"),"observed_at":NOW,
+            "type":"file_batch","version":1,"payload":{"changes":paths}
+        });
+        let (used, charge): (i64, i64) = host
+            .conn
+            .query_row(
+                "SELECT u.bytes, coalesce((SELECT bytes FROM task_actions LIMIT 1), 0)
+             FROM task_action_usage u WHERE u.scope = 'task'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        if used + charge > 25 * 1024 * 1024 {
+            assert_eq!(
+                host.append(&binding, json!([action]), 429)["code"],
+                "action_capacity"
+            );
+            let count: i64 = host
+                .conn
+                .query_row("SELECT count(*) FROM task_actions", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, next - 1);
+            assert!(used <= 25 * 1024 * 1024);
+            eprintln!(
+                "{count} SQLite file batches of {charge} bytes, {used} bytes charged: {:?}",
+                start.elapsed()
+            );
+            break;
+        }
+        assert!(next < 600, "workload must hit the configured cap");
+        host.append(&binding, json!([action]), 200);
+        next += 1;
+    }
+}
+
+#[test]
+fn force_claim_preserves_accepted_receipts_but_fences_new_actions() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let status = host.call("GET", "/tasks/task/status", Value::Null, 200);
+    let receipt = host.append(&binding, json!([event(1)]), 200);
+    assert_eq!(
+        host.call("GET", "/tasks/task/status", Value::Null, 200),
+        status
+    );
+    let forced = host.call(
+        "POST",
+        "/tasks/task/force",
+        json!({"lease_seconds":3600}),
+        200,
+    );
+    assert_ne!(forced["generation"], binding["generation"]);
+    host.append(&binding, json!([event(1), event(2)]), 409);
+    assert_eq!(host.append(&binding, json!([event(1)]), 200), receipt);
+    assert_eq!(
+        host.call("GET", ACTIONS, Value::Null, 200)["actions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
