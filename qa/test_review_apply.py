@@ -111,7 +111,16 @@ class RecoveryTest(unittest.TestCase):
                     self.assertEqual(os.environ["TIXOLOGY_RECOVERY_BUDGET_MS"], "750")
 
                     self.module.command("approvals", "show", PROPOSAL)
-                    self.assertIsNone(run.call_args.kwargs.get("env"))
+                    options = run.call_args.kwargs
+                    self.assertEqual(options["env"]["TIX_TEST_MARKER"], "kept")
+                    self.assertLess(int(options["env"]["TIXOLOGY_RECOVERY_BUDGET_MS"]), 750)
+                    self.assertLessEqual(options["timeout"], 0.75)
+
+                    with patch.dict(os.environ, {"TIXOLOGY_RECOVERY_BUDGET_MS": "0"}):
+                        self.module.command("read", "task")
+                    options = run.call_args.kwargs
+                    self.assertEqual(options["env"]["TIXOLOGY_RECOVERY_BUDGET_MS"], "0")
+                    self.assertEqual(options["timeout"], 5)
 
     def test_records_409_and_pending_separately_until_signed_completion(self):
         deferred = self.start()

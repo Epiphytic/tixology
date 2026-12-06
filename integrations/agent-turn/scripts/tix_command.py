@@ -11,15 +11,19 @@ RECOVERY_BUDGET = "TIXOLOGY_RECOVERY_BUDGET_MS"
 RECOVERY_MAX_MS = 15_000
 
 
+def caller_budget_ms(env):
+    value = env.get(RECOVERY_BUDGET, "").removeprefix("+")
+    if value.isascii() and value.isdecimal():
+        digits = value.lstrip("0") or "0"
+        if len(digits) <= 20:
+            budget = int(digits)
+            if budget <= 2**64 - 1:
+                return min(budget, RECOVERY_MAX_MS)
+    return RECOVERY_MAX_MS
+
+
 def recovery_deadline(limit_ms=RECOVERY_MAX_MS):
-    value = os.environ.get(RECOVERY_BUDGET)
-    if value is None:
-        budget = RECOVERY_MAX_MS
-    elif value.isascii() and value.isdecimal():
-        budget = int(value)
-    else:
-        raise ValueError(f"{RECOVERY_BUDGET} must be nonnegative milliseconds")
-    return time.monotonic() + min(budget, limit_ms, RECOVERY_MAX_MS) / 1000
+    return time.monotonic() + min(caller_budget_ms(os.environ), limit_ms) / 1000
 
 
 def recovery_options(deadline, *, env=None):
@@ -31,6 +35,15 @@ def recovery_options(deadline, *, env=None):
     budget = min(RECOVERY_MAX_MS, int((remaining - slack) * 1000))
     return {"env": {**(os.environ if env is None else env), RECOVERY_BUDGET: str(budget)},
             "timeout": remaining}
+
+
+def probe_options(*, timeout=5, env=None):
+    env = os.environ if env is None else env
+    budget = caller_budget_ms(env)
+    if budget == 0:
+        # Allow one initial probe while disabling native recovery.
+        return {"env": {**env, RECOVERY_BUDGET: "0"}, "timeout": timeout}
+    return recovery_options(time.monotonic() + min(timeout, budget / 1000), env=env)
 
 
 def tix_binary():

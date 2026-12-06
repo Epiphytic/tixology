@@ -967,7 +967,7 @@ mod tests {
             ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut buf = [0; 4096];
-                stream.read(&mut buf).unwrap();
+                assert!(stream.read(&mut buf).unwrap() > 0);
                 write!(
                     stream,
                     "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

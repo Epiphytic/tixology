@@ -21,6 +21,8 @@ from trace_context import (
 from turn_binding import identifier, read_binding
 
 
+DELIVERY_LOCK_EVENTS = ("contended", "recovered", "exhausted")
+
 def host_turn(event):
     if event.get("hook_event_name") == "Stop":
         if "turn_id" in event:
@@ -68,6 +70,12 @@ def bind_outbox(database, binding, selection):
             CREATE TABLE IF NOT EXISTS update_trace (
                 turn_id TEXT PRIMARY KEY,
                 selectors TEXT NOT NULL
+            )
+        """)
+        database.execute("""
+            CREATE TABLE IF NOT EXISTS delivery_lock_recovery (
+                event TEXT PRIMARY KEY,
+                count INTEGER NOT NULL
             )
         """)
         identity = json.dumps([selection, binding], sort_keys=True)
@@ -121,12 +129,43 @@ def enqueue(database, binding, host, turn_id, trace_env):
                              (turn_id, json.dumps(saved_selectors(trace_env))))
 
 
-def deliver(database, lock_path, retry, deadline):
-    binary = tix_binary()
-    with lock_path.open("a") as lock:
+def record_lock_event(database, event):
+    with database:
+        database.execute("""
+            INSERT INTO delivery_lock_recovery (event, count) VALUES (?, 1)
+            ON CONFLICT(event) DO UPDATE SET count = count + 1
+        """, (event,))
+
+
+def acquire_delivery_lock(database, lock, deadline):
+    contended = False
+    delay = 0.025
+    while True:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if not contended:
+                record_lock_event(database, "contended")
+                contended = True
+        else:
+            if contended:
+                record_lock_event(database, "recovered")
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(delay, remaining))
+        if time.monotonic() >= deadline:
+            break
+        delay = min(delay * 2, 0.2)
+    record_lock_event(database, "exhausted")
+    return False
+
+
+def deliver(database, lock_path, retry, deadline):
+    binary = tix_binary()
+    with lock_path.open("a") as lock:
+        if not acquire_delivery_lock(database, lock, deadline):
             print("Another hook is delivering. This update is pending.", file=sys.stderr)
             return 1
         observations = []
@@ -272,6 +311,10 @@ def run(mode, comment):
                 raise ValueError("prepare-completion requires a non-empty comment")
             request_completion(database, comment)
             return 0
+        if mode == "recovery-status":
+            counts = dict(database.execute("SELECT event, count FROM delivery_lock_recovery"))
+            print(json.dumps({"delivery_lock": {event: counts.get(event, 0) for event in DELIVERY_LOCK_EVENTS}}))
+            return 0
         if mode == "status":
             database.row_factory = sqlite3.Row
             rows = database.execute("SELECT turn_id, state, delivery FROM updates ORDER BY rowid")
@@ -291,7 +334,7 @@ def run(mode, comment):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("stop", "retry", "status", "comments", "prepare-completion"))
+    parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments", "prepare-completion"))
     parser.add_argument("comment", nargs="?")
     options = parser.parse_args()
     try:

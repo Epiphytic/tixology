@@ -1,6 +1,6 @@
 use crate::{CliError, Credentials, canonical_origin, failure, input_error, keystore};
 use serde::Deserialize;
-use std::{env, fs, io::ErrorKind, path::PathBuf, time::Duration};
+use std::{env, fs, io::ErrorKind, path::PathBuf, time::Instant};
 use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, CliError>;
 
@@ -99,30 +99,22 @@ impl Profile {
                     return Err(input_error("invalid JWT-SVID audience"));
                 }
                 let id = spiffe::SpiffeId::try_from(spiffe_id.as_str()).map_err(input_error)?;
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(failure)?;
-                let svid = runtime
-                    .block_on(async {
-                        tokio::time::timeout(Duration::from_secs(5), async {
-                            let client = spiffe::WorkloadApiClient::connect_env().await?;
-                            client.fetch_jwt_svid([&audience], Some(&id)).await
+                crate::workload_tls::fetch_workload(
+                    "spiffe_jwt",
+                    async |client| client.fetch_jwt_svid([&audience], Some(&id)).await,
+                    |svid| {
+                        if svid.spiffe_id() != &id || !svid.audience().contains(&audience) {
+                            return Err(failure(
+                                "Workload API returned a different identity or audience",
+                            ));
+                        }
+                        Ok(Credentials::Workload {
+                            token: Zeroizing::new(svid.token().to_owned()),
+                            selector: server_profile,
+                            origin: expected.to_owned(),
                         })
-                        .await
-                    })
-                    .map_err(|_| failure("Workload API timed out"))?
-                    .map_err(|_| failure("Workload API could not issue a JWT-SVID"))?;
-                if svid.spiffe_id() != &id || !svid.audience().contains(&audience) {
-                    return Err(failure(
-                        "Workload API returned a different identity or audience",
-                    ));
-                }
-                Ok(Credentials::Workload {
-                    token: Zeroizing::new(svid.token().to_owned()),
-                    selector: server_profile,
-                    origin: expected.to_owned(),
-                })
+                    },
+                )
             }
         }
     }
@@ -144,6 +136,16 @@ pub(super) fn profile_lock(name: &str) -> Result<fs::File> {
     let path =
         profile_path(name).ok_or_else(|| input_error("credential profile directory missing"))?;
     let file = crate::setup::config::open_lock(&path)?;
-    file.lock().map_err(failure)?;
+    let started = Instant::now();
+    crate::recovery_budget::lock_file(
+        &file,
+        crate::recovery_budget::deadline(started).saturating_duration_since(started),
+        "federated_profile_lock",
+        "credential profile is still in use; retry after the other operation finishes",
+    )?;
     Ok(file)
 }
+
+#[cfg(test)]
+#[path = "federation_tests.rs"]
+mod tests;

@@ -229,48 +229,12 @@ fn inventory_path() -> Option<PathBuf> {
 }
 
 fn acquire_inventory_lock(lock: &fs::File, budget: Duration) -> Result<()> {
-    use std::fs::TryLockError;
-    let start = Instant::now();
-    let mut delay = Duration::from_millis(20);
-    let mut contended = false;
-    loop {
-        match lock.try_lock() {
-            Ok(()) => {
-                if contended {
-                    crate::execution_trace::recovery_event(
-                        "inventory",
-                        "lock_busy",
-                        start.elapsed(),
-                        "recovered",
-                    );
-                }
-                return Ok(());
-            }
-            Err(TryLockError::WouldBlock) => {
-                contended = true;
-                crate::execution_trace::recovery_event(
-                    "inventory",
-                    "lock_busy",
-                    start.elapsed(),
-                    "retrying",
-                );
-            }
-            Err(TryLockError::Error(error)) => return Err(failure(error)),
-        }
-        std::thread::sleep(delay.min(budget.saturating_sub(start.elapsed())));
-        if start.elapsed() >= budget {
-            crate::execution_trace::recovery_event(
-                "inventory",
-                "lock_busy",
-                start.elapsed(),
-                "exhausted",
-            );
-            return Err(failure(
-                "credential inventory is still in use; retry after the other operation finishes",
-            ));
-        }
-        delay = (delay * 2).min(Duration::from_millis(250));
-    }
+    crate::recovery_budget::lock_file(
+        lock,
+        budget,
+        "inventory",
+        "credential inventory is still in use; retry after the other operation finishes",
+    )
 }
 
 fn inventory<T>(

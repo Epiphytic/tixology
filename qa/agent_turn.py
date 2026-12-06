@@ -1,9 +1,11 @@
 """Adapter regression tests with a controlled tix process at the delivery boundary."""
 
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 import os
 import runpy
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -314,6 +316,65 @@ class AgentTurn(unittest.TestCase):
         rows = [json.loads(line) for line in path.read_text().splitlines()]
         return [budget for args, budget in rows if args[0] == command]
 
+    def test_short_delivery_lock_contention_recovers_with_private_counts(self):
+        lock_path = self.binding.with_suffix(self.binding.suffix + ".lock")
+        outbox = self.binding.with_suffix(self.binding.suffix + ".sqlite3")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with lock_path.open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                delivery = pool.submit(self.invoke, TIXOLOGY_RECOVERY_BUDGET_MS="3000")
+                deadline = time.monotonic() + 2.5
+                while time.monotonic() < deadline and not delivery.done():
+                    if outbox.exists():
+                        with sqlite3.connect(outbox) as db:
+                            found = db.execute(
+                                "SELECT name FROM sqlite_master WHERE name='delivery_lock_recovery'"
+                            ).fetchone()
+                            if found and db.execute(
+                                "SELECT count FROM delivery_lock_recovery WHERE event='contended'"
+                            ).fetchone():
+                                break
+                    time.sleep(0.01)
+                else:
+                    self.fail("hook did not record contention before delivery")
+                self.assertEqual(self.deliveries(), [])
+            result = delivery.result(timeout=4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.deliveries()), 1)
+        self.assertEqual(
+            json.loads(self.invoke(mode="recovery-status").stdout),
+            {"delivery_lock": {"contended": 1, "recovered": 1, "exhausted": 0}},
+        )
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout), [
+            {"turn_id": "codex:codex-turn-1", "state": None, "delivery": "accepted"}
+        ])
+
+    def test_zero_budget_delivery_lock_contention_keeps_payload_pending(self):
+        lock_path = self.binding.with_suffix(self.binding.suffix + ".lock")
+        with lock_path.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending", result.stderr)
+        self.assertEqual(self.deliveries(), [])
+        self.assertEqual(
+            json.loads(self.invoke(mode="recovery-status").stdout),
+            {"delivery_lock": {"contended": 1, "recovered": 0, "exhausted": 1}},
+        )
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout), [
+            {"turn_id": "codex:codex-turn-1", "state": None, "delivery": "pending"}
+        ])
+
+    def test_invalid_and_overflowing_budget_still_enqueue_stop(self):
+        for turn, budget in [("malformed", "not-a-budget"), ("overflow", "18446744073709551616")]:
+            attempt = self.invoke({**self.codex, "turn_id": turn},
+                                  TIXOLOGY_RECOVERY_BUDGET_MS=budget, TEST_EXIT_STATUS="3")
+            self.assertIn("remains pending", attempt.stderr)
+        self.assertEqual([row["delivery"] for row in json.loads(self.invoke(mode="status").stdout)],
+                         ["pending", "pending"])
+        self.assertEqual(len(self.child_budgets("turn-update")), 2)
+        self.assertTrue(all(0 < int(budget) <= 15000 for budget in self.child_budgets("turn-update")))
+
     def test_turn_recovery_shares_one_budget_across_outbox_rows(self):
         for turn in ("first", "second"):
             attempt = self.invoke({**self.codex, "turn_id": turn}, TIXOLOGY_RECOVERY_BUDGET_MS="0")
@@ -404,7 +465,8 @@ class AgentTurn(unittest.TestCase):
                     break
                 time.sleep(0.02)
             self.assertEqual(len(self.deliveries()), 1)
-            second = self.invoke({**self.codex, "turn_id": "codex-turn-2"})
+            second = self.invoke({**self.codex, "turn_id": "codex-turn-2"},
+                                 TIXOLOGY_RECOVERY_BUDGET_MS="0")
             self.assertIn("pending", second.stderr)
             self.assertEqual(first.result().returncode, 0)
         self.assertEqual([payload["turn_id"] for _, payload in self.deliveries()],

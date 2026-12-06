@@ -63,3 +63,41 @@ pub(crate) fn with_attempt<T>(limit: Option<Instant>, run: impl FnOnce(Option<In
     let _scope = Restore(previous);
     run(limit)
 }
+
+/// Try once even when the budget is zero, and bound contention waits.
+pub(crate) fn lock_file(
+    lock: &std::fs::File,
+    budget: Duration,
+    operation: &'static str,
+    busy_message: &'static str,
+) -> Result<(), crate::CliError> {
+    use crate::{execution_trace::recovery_event, failure};
+    use std::fs::TryLockError;
+
+    let started = Instant::now();
+    let deadline = started + budget;
+    let mut delay = Duration::from_millis(20);
+    let mut contended = false;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => {
+                if contended {
+                    recovery_event(operation, "lock_busy", started.elapsed(), "recovered");
+                }
+                return Ok(());
+            }
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(error)) => return Err(failure(error)),
+        }
+        contended = true;
+        if Instant::now() < deadline {
+            recovery_event(operation, "lock_busy", started.elapsed(), "retry");
+            std::thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
+        }
+        if Instant::now() >= deadline {
+            recovery_event(operation, "lock_busy", started.elapsed(), "exhausted");
+            return Err(failure(busy_message));
+        }
+        delay = (delay * 2).min(Duration::from_millis(250));
+    }
+}

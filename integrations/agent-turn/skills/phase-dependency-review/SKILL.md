@@ -62,7 +62,7 @@ tix trace recovery-report --run-id "$TIXOLOGY_RECOVERY_RUN_ID"
 tix trace recovery-report --local --run-id "$TIXOLOGY_RECOVERY_RUN_ID"
 ```
 
-The second report covers startup failures before the CLI selected a project.
+The second report covers startup failures before the CLI selected a project. For a bound worker, run the installed `scripts/turn-update.py recovery-status` with its binding to check outbox lock contention, recovery and exhaustion counts.
 
 If workers could not inherit the run ID, run
 `tix trace recovery-report --since-ms "$phase_started_ms"` and account for

@@ -20,8 +20,8 @@ fn caller_budget_shortens_transient_connection_failure_and_records_it() {
         }
     }
     command
-        .current_dir(&temp)
-        .env("XDG_STATE_HOME", &temp)
+        .current_dir(temp)
+        .env("XDG_STATE_HOME", temp)
         .env("TIXOLOGY_RECOVERY_BUDGET_MS", "180")
         .env("TIXOLOGY_ORIGIN", format!("http://127.0.0.1:{port}"))
         .env("TIXOLOGY_PROJECT", "budgettest")
@@ -37,8 +37,8 @@ fn caller_budget_shortens_transient_connection_failure_and_records_it() {
     assert!(result.stdout.is_empty());
     let mut report = Command::new(env!("CARGO_BIN_EXE_tix"));
     let output = report
-        .current_dir(&temp)
-        .env("XDG_STATE_HOME", &temp)
+        .current_dir(temp)
+        .env("XDG_STATE_HOME", temp)
         .env("TIXOLOGY_ORIGIN", format!("http://127.0.0.1:{port}"))
         .env("TIXOLOGY_PROJECT", "budgettest")
         .args(["trace", "recovery-report"])
