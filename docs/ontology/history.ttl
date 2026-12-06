@@ -260,7 +260,7 @@ ht:.
 
 rr: a pr:;
 l: 'feat(cli): install tix and publish attested releases on PR merges';
-n: 'Adds the tix command and preserves tixology, initializes local clients or named deployments, installs attestation-verified release binaries, and documents version selection and release recovery. Adds release fixtures and reconciles both repository graphs, including verified merge metadata for pull requests 12 and 13. The release run for this merge was cancelled before publication.';
+n: 'Adds tix alongside tixology, local and named deployment init, attested installation, release selection and recovery, release fixtures and both graphs. Records PR 12/13 merge metadata. Publication was cancelled.';
 no: 14;
 :url <pull/14>;
 m: c:a022bd8c5deca0da04acdd3dcfca48d7b6514ead;
@@ -498,14 +498,14 @@ ev: <blob/bc2f9fa7a7ecc53143e19e5098850c0c258d0d54/AGENTS.md#branch-finishing-pr
 
 :scopedImportIdentity a d:;
 l: 'Propose stable source bindings for RDF and Beads imports';
-n: 'Bind source collections within a project to an explicit source ID and destination. Compare RDF by graph isomorphism and decode Beads directly to preserve issue fields, lifecycle and dependency metadata. Reconcile dependencies only when an issue supplies a list and preserve independently created edges. Separate RDF assertions by source and reject unrelated native ID or path collisions.';
+n: 'Bind sources to project, source ID and destination. Compare RDF by isomorphism. Decode Beads fields, lifecycle and dependencies directly. Reconcile only supplied dependency lists and preserve independent edges. Separate per-source RDF assertions and reject native ID/path collisions.';
 in: :pr10;
 on: rt:,tk:,cx:;
 ev: im:\#identity-and-records.
 
 :scopedImportConflicts a d:;
 l: 'Propose explicit conflict policies for differing imported content';
-n: 'Skip equivalent content and default ordinary imports to conflict on change. Allow explicit policies to trust the incoming record, trust the existing record, or select the later effective timestamp. Propose the timestamp policy as the default for explicit task sync and reject different content with tied or unknown timestamps under that policy. Leave the baseline and comparison timestamp untouched on skips.';
+n: 'Skip equivalents without moving baseline or timestamp. Ordinary imports conflict on change. Explicit policies trust import, existing state or later effective timestamp. Explicit sync proposes latest; tied or unknown times conflict on different records.';
 in: :pr10;
 on: rt:,tk:,:cli;
 ev: im:\#conflict-resolution.
@@ -574,7 +574,7 @@ ev: c:0d8cf3b5bc2f6b2fcf81aa7b6f47abb3887fd5e1.
 
 :separateCloudflareSites a d:;
 l: 'Provision independent Cloudflare Workers on custom HTTPS domains';
-n: 'Give development and production separate Worker names, hostnames and local Terraform state. Keep the state outside the checkout to reuse it across worktrees, with a lock for each site. Configure each Worker to verify signed requests for its own canonical HTTPS origin, with public operator verification parameters and an independent SQLite Durable Object namespace.';
+n: 'Use distinct dev/prod Worker names, hosts and locked Terraform state outside worktrees. Each Worker verifies its canonical HTTPS origin and public operator parameters and uses an independent SQLite Durable Object namespace.';
 in: cd:;
 on: op:,cfsite:;
 ev: cf:main.tf,
@@ -591,7 +591,7 @@ c:7a3af9b65c6b090a2c277e9cb63580dd22fb2b94, c:653de593cf32433e0511d7e77ce19ea8a7
 
 :coldRootWorkingEpochs a d:;
 l: 'Separate the deployment trust anchor from working identities';
-n: 'Keep one configured cold public key per site. The cold key issues working epochs and can revoke epoch keys or itself. Working epochs can delegate across all projects or narrow a grant to a project and branch. A new cold public key retires the previous generation without replacing project storage. Only the cold key and live working epochs can revoke ordinary principals across the deployment.';
+n: 'One configured cold key per site issues or revokes epochs and can revoke itself. Epochs delegate globally or per project/branch. Cold-key replacement retires descendants and retains project storage. Only the cold key or a live epoch can revoke ordinary principals deployment-wide.';
 in: epochs:;
 on: auth:,da:,:deploymentRecovery,op:;
 ev: c:b5f08ce28a6bf9339178b84128fd07a7867fab82,
@@ -600,7 +600,7 @@ b:docs\/authority.md, test:deployment.rs.
 
 :versionedDeploymentProjection a d:;
 l: 'Project deployment grants from a versioned ledger';
-n: 'Project scoped grant IDs into the existing project grant model, including deployment ancestry in the same delegation depth limit as project grants. Reconcile grants and principal revocations before authorization and watch delivery. Compare ledger and revision identity before applying a delta so a missing, rolled back or divergent ledger cannot revive older authority.';
+n: 'Project scoped grants with deployment ancestry under the project depth limit. Reconcile grants and revocations before authorization and watch delivery. Check ledger and revision identity before deltas; missing, rolled-back or divergent ledgers cannot revive grants.';
 in: epochs:;
 on: rt:,mg:,dg:,da:,:deploymentRecovery,lr:,:watchRecovery;
 ev: c:1bb1b28c037baa32eec0955507391a924d8554aa,
@@ -1041,8 +1041,7 @@ in: git:; on: hooks:, v:;
 ev: b:AGENTS.md,qa:live_agent_turn.py.
 
 er: a pr:;
-l: 'docs: plan shared external references for agent context';
-no: 24; :url <pull/24>; s: 'open';
+l: 'feat(cli): profile agent execution and preflight unattended signing';no: 24; :url <pull/24>; s: 'merged'; m: c:c4a7f382ea1c1a2018f99abc07227384921fb2a0; at: '2026-12-06T01:19:28Z'^^dt:;
 i: 'tixology-7he', 'tixology-7o4', 'tixology-profile-first', 'tixology-profile-review';
 n: 'Plans Geas, revisions, references, retrieval, schemas, context, edits and optional GitHub mirroring. Each phase requires tests and review, then both tracks verify both hosts. Records PR 20 merge.';
 f: :scopedKnowledgePlan,:federatedAuthPlan;
@@ -1072,8 +1071,7 @@ on: :cli,wf:,hooks:,v:;
 ev: knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0,knowledgePlan:\#v-review-the-execution-data-and-prioritize-improvements,<pull/24/files>.
 
 ep: a pr:;
-l: 'feat(cli): profile agent execution in scoped worktrees';
-no: 28; :url <pull/28>; s: 'open';
+l: 'feat(cli): profile agent execution in scoped worktrees';no: 28; :url <pull/28>; s: 'merged'; m: c:4bfe2315caed2c66c842944b17d006c20eb33871; at: '2026-12-06T01:14:53Z'^^dt:;
 i: 'tixology-profile-first','phase-p-ontologies','phase-p-ontology-wire-size';
 f: git:,er:;
 on: :cli,:executionTraces,hooks:,:agentTraceInputs,v:,:executionTraceReports,rg:;
@@ -1099,8 +1097,7 @@ n: 'Retained events cannot reconstruct total activity.';
 ev: cs:trace_report.rs,qa:trace_cost.py.
 
 :unattendedAgentSession a pr:;
-l: 'fix(cli): preflight credentials for unattended agent sessions';
-no: 29; :url <pull/29>; s: 'open'; f: ep:; i: 'tixology-t5w';
+l: 'fix(cli): preflight credentials for unattended agent sessions';no: 29; :url <pull/29>; s: 'merged'; m: c:2e84fb8170238b36d12596f20c7fb6bb650f9700; at: '2026-12-06T01:14:11Z'^^dt:; f: ep:; i: 'tixology-t5w';
 on: :cli,signing:,:signingSession,hooks:,:supervisedWorkerLoop,v:,rg:;
 n: 'Preflight signing, gate Keychain fixtures to VMs and reconcile both graphs.';
 ev: <pull/29/files>,cs:session.rs,qa:agent_turn.py,qa:secret-service.sh,qa:test_keychain_fixture.py,ot:.
@@ -1116,3 +1113,6 @@ l: 'Gate disposable Keychains to macOS VMs';
 in: :unattendedAgentSession; on: v:,signing:;
 n: 'Require opt-in and a macOS VM before opening or creating a fixture Keychain.';
 ev: cs:keystore\/macos.rs,qa:macos_keychain.py,qa:test_keychain_fixture.py.
+
+:jwtLibraryUpgrade a pr:; no: 23; :url <pull/23>; s: 'merged'; m: c:60ca86f00be8a700ba1f014ad865a4a070111336; at: '2026-12-06T01:14:25Z'^^dt:; on: :cli; ev: <pull/23/files>.
+:agentActivityPlan a pr:; no: 30; :url <pull/30>; s: 'open'; l: 'Plan agent activity dashboard'; on: :executionTraces,hooks:; i: 'agent-activity-dashboard'; ev: <blob/main/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md>.
