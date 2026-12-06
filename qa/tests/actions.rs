@@ -127,6 +127,40 @@ fn action_receipts_survive_reassignment_with_read_access_only() {
 }
 
 #[test]
+fn task_reader_cannot_distinguish_a_hidden_run_from_an_unknown_run() {
+    let (project, original) = fixture();
+    project.check(2, "POST", RUNS, Some(original.clone()), 200);
+    project.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({
+            "id":"visible", "path":"/task/visible/", "title":"Visible task",
+        })),
+        201,
+    );
+    project.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"reader", "parent_id":"root-task", "recipient":pubkey(3),
+            "branch":"/task/visible/", "actions":["read"],
+        })),
+        201,
+    );
+    let mut hidden = original;
+    hidden["task"] = json!("visible");
+    let mut unknown = hidden.clone();
+    unknown["run_id"] = json!(format!("{:012x}7aac8ccddeeff0123457", now() * 1000));
+    let route = "/tasks/visible/actions/runs";
+    let from_hidden = project.check(3, "POST", route, Some(hidden), 409);
+    let from_unknown = project.check(3, "POST", route, Some(unknown), 409);
+    assert_eq!(from_hidden, from_unknown);
+    assert_eq!(from_hidden["code"], "action_stale_claim");
+}
+
+#[test]
 fn exact_signed_action_receipts_require_current_authentication_and_read_access() {
     let (project, binding) = fixture();
     let register = binding.to_string();

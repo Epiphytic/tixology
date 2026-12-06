@@ -4,10 +4,11 @@ CREATE TABLE task_action_runs (
     binding TEXT,
     registered_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
+    reclaim_at INTEGER NOT NULL CHECK (reclaim_at >= expires_at),
     bytes INTEGER NOT NULL CHECK (bytes > 0)
 ) STRICT;
 CREATE INDEX task_action_runs_task ON task_action_runs(task_id);
-CREATE INDEX task_action_runs_expiry ON task_action_runs(expires_at);
+CREATE INDEX task_action_runs_reclaim ON task_action_runs(reclaim_at);
 
 CREATE TABLE task_actions (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -36,7 +37,10 @@ CREATE TABLE task_action_usage (
     bytes INTEGER NOT NULL CHECK (bytes >= 0)
 ) STRICT;
 
+-- Keep the next reclamation deadline indexed even for runs with many rows.
 CREATE TRIGGER task_action_count_insert AFTER INSERT ON task_actions BEGIN
+    UPDATE task_action_runs SET reclaim_at = new.expires_at
+    WHERE run_id = new.run_id AND reclaim_at < new.expires_at;
     INSERT INTO task_action_usage VALUES ('', new.bytes), (new.task_id, new.bytes)
     ON CONFLICT (scope) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;

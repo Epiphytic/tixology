@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::{
-    Failure, Operation,
+    Db, Failure, Operation,
     authority::{CLAIM, READ, WRITE},
     forest::{StoredNode, not_found, tree},
 };
@@ -15,6 +15,7 @@ const RETENTION: i64 = 90 * 86_400;
 const CLOCK_TOLERANCE: i64 = 300;
 const MAX_BATCH: usize = 128;
 const MAX_PAGE: i64 = 100;
+const REAP_LIMIT: i64 = 128;
 const TASK_BYTES: i64 = 25 * 1024 * 1024;
 const PROJECT_BYTES: i64 = 256 * 1024 * 1024;
 const TOMBSTONE_BYTES: i64 = 128;
@@ -64,26 +65,41 @@ impl Operation<'_> {
         let mut binding = serde_json::to_value(&input).map_err(|_| Failure::internal())?;
         binding["reporter"] = json!(self.req.principal);
         let content = canonical_json(&binding)?;
-        if let Some(existing) = self.action_run(&input.run_id)? {
-            return match existing["binding"].as_str() {
-                Some(stored) if stored == content => Ok(registration_receipt(&binding, &existing)),
-                None if existing["task_id"] == id => Err(retired()),
-                _ => Err(action_conflict(
-                    "action_registration_conflict",
-                    "run ID is bound to a different registration",
-                )),
-            };
+        let existing = self.action_run(&input.run_id)?;
+        if let Some(existing) = &existing
+            && existing["binding"].as_str() == Some(content.as_str())
+        {
+            return Ok(registration_receipt(&binding, existing));
         }
 
+        // Only an authorized writer may learn about a conflicting registration.
+        // The read-only retry exception above is limited to the original binding.
         self.check_action_lease(&task, &binding["generation"])?;
+        if let Some(existing) = existing {
+            if existing["binding"].is_null() && existing["task_id"] == id {
+                return Err(retired());
+            }
+            return Err(action_conflict(
+                "action_registration_conflict",
+                "run ID is bound to a different registration",
+            ));
+        }
         self.consume_action_event()?;
-        self.reap_action_evidence()?;
+        reap_action_evidence(self.db, self.req.now)?;
         let bytes = content.len() as i64 + 256;
         self.check_action_capacity(id, bytes)?;
         self.query(
-            "INSERT INTO task_action_runs(run_id, task_id, binding, registered_at, expires_at, bytes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            &[binding["run_id"].clone(), json!(id), json!(content), json!(self.req.now), json!(expires_at), json!(bytes)],
+            "INSERT INTO task_action_runs
+                 (run_id, task_id, binding, registered_at, expires_at, reclaim_at, bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+            &[
+                binding["run_id"].clone(),
+                json!(id),
+                json!(content),
+                json!(self.req.now),
+                json!(expires_at),
+                json!(bytes),
+            ],
         )?;
         Ok(registration_receipt(
             &binding,
@@ -109,9 +125,9 @@ impl Operation<'_> {
 
     fn check_action_run_window(&self, run_id: &str) -> Result<i64, Failure> {
         let timestamp = run_timestamp(run_id)?;
-        if timestamp > self.req.now {
+        if timestamp > self.req.now.saturating_add(CLOCK_TOLERANCE) {
             return Err(Failure::bad_request(
-                "run ID timestamp is ahead of server time",
+                "run ID timestamp is more than five minutes ahead of server time",
             ));
         }
         let expires_at = timestamp + RETENTION;
@@ -216,7 +232,7 @@ impl Operation<'_> {
             self.check_action_run_window(&batch.run_id)?;
             self.check_action_lease(&task, &binding["generation"])?;
             self.consume_action_event()?;
-            self.reap_action_evidence()?;
+            reap_action_evidence(self.db, self.req.now)?;
             self.check_action_capacity(id, new_bytes)?;
             for row in &mut prepared {
                 if row.cursor.is_some() {
@@ -341,25 +357,13 @@ impl Operation<'_> {
         self.parse_empty()?;
         self.query("DELETE FROM task_actions WHERE task_id = ?1", &[json!(id)])?;
         self.query(
-            "UPDATE task_action_runs SET binding = NULL, registered_at = 0, bytes = ?2
+            "UPDATE task_action_runs
+             SET binding = NULL, registered_at = 0, reclaim_at = expires_at, bytes = ?2
              WHERE task_id = ?1 AND binding IS NOT NULL",
             &[json!(id), json!(TOMBSTONE_BYTES)],
         )?;
-        self.reap_action_evidence()?;
+        reap_action_evidence(self.db, self.req.now)?;
         Ok(json!({"purged":true}))
-    }
-
-    fn reap_action_evidence(&self) -> Result<(), Failure> {
-        self.query(
-            "DELETE FROM task_actions WHERE expires_at <= ?1",
-            &[json!(self.req.now)],
-        )?;
-        self.query(
-            "DELETE FROM task_action_runs WHERE expires_at <= ?1 AND NOT EXISTS
-             (SELECT 1 FROM task_actions WHERE run_id = task_action_runs.run_id)",
-            &[json!(self.req.now)],
-        )?;
-        Ok(())
     }
 
     fn check_action_capacity(&self, id: &str, bytes: i64) -> Result<(), Failure> {
@@ -382,6 +386,52 @@ impl Operation<'_> {
         }
         Ok(())
     }
+}
+
+/// Get the first deadline that can make progress in the maintenance loop.
+/// An expired run with surviving rows is reclaimed after its last row expires.
+pub fn next_action_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
+    let result = db
+        .query(
+            "SELECT min(deadline) AS deadline FROM (
+                SELECT expires_at AS deadline FROM (
+                    SELECT expires_at FROM task_actions ORDER BY expires_at LIMIT 1
+                ) UNION ALL SELECT reclaim_at FROM (
+                    SELECT reclaim_at FROM task_action_runs ORDER BY reclaim_at LIMIT 1
+                )
+             )",
+            &[],
+        )
+        .map_err(|_| Failure::internal())?
+        .pop()
+        .ok_or_else(Failure::internal)?;
+    match &result["deadline"] {
+        Value::Null => Ok(None),
+        deadline => deadline.as_i64().map(Some).ok_or_else(Failure::internal),
+    }
+}
+
+/// Reclaim at most one batch of expired rows and runs in the caller's write transaction.
+pub fn reap_action_evidence(db: &dyn Db, now: i64) -> Result<(), Failure> {
+    db.query(
+        "DELETE FROM task_actions WHERE sequence IN (
+            SELECT sequence FROM task_actions WHERE expires_at <= ?1
+            ORDER BY expires_at, sequence LIMIT ?2
+         )",
+        &[json!(now), json!(REAP_LIMIT)],
+    )
+    .map_err(|_| Failure::internal())?;
+    db.query(
+        "DELETE FROM task_action_runs WHERE run_id IN (
+            SELECT due.run_id FROM (
+                SELECT run_id FROM task_action_runs WHERE reclaim_at <= ?1
+                ORDER BY reclaim_at LIMIT ?2
+            ) due WHERE NOT EXISTS (SELECT 1 FROM task_actions a WHERE a.run_id = due.run_id)
+         )",
+        &[json!(now), json!(REAP_LIMIT)],
+    )
+    .map_err(|_| Failure::internal())?;
+    Ok(())
 }
 
 fn registration_receipt(binding: &Value, stored: &Value) -> Value {

@@ -11,7 +11,7 @@ use tixology_domain::{
     Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent,
     WatchFilter, apply_deployment_page, authorize_deployment_bootstrap,
     dispatch_authenticated_project, drain_watch_events, is_nostr_principal, is_read_only,
-    next_deadline, parse_root_recipient, reap_expired,
+    next_action_deadline, next_deadline, parse_root_recipient, reap_action_evidence, reap_expired,
 };
 use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
@@ -589,7 +589,7 @@ impl DurableObject for Project {
                     Vec::new()
                 } else {
                     let events = drain_watch_events(&db).map_err(database_error)?;
-                    let deadline = next_deadline(&db).map_err(database_error)?;
+                    let deadline = project_deadline(&db)?;
                     #[cfg(feature = "storage-probe")]
                     let deadline = if fail_alarm { Some(0) } else { deadline };
                     rearm(&storage, deadline, watch_deadline).await?;
@@ -662,11 +662,19 @@ impl DurableObject for Project {
                 if reconciled || expired {
                     outcome.replace(drain_watch_events(&db).map_err(database_error)?);
                 }
-                let deadline = if expired {
+                let lease_deadline = if expired {
                     next_deadline(&db).map_err(database_error)?
                 } else {
                     lease_deadline
                 };
+                let mut action_deadline = next_action_deadline(&db).map_err(database_error)?;
+                if action_deadline.is_some_and(|deadline| deadline <= now) {
+                    reap_action_evidence(&db, now).map_err(database_error)?;
+                    action_deadline = next_action_deadline(&db)
+                        .map_err(database_error)?
+                        .map(|deadline| deadline.max(now + 1));
+                }
+                let deadline = lease_deadline.into_iter().chain(action_deadline).min();
                 rearm(&storage, deadline, watch_deadline).await?;
                 Ok(())
             })
@@ -759,12 +767,18 @@ fn unix_seconds() -> i64 {
     (js_sys::Date::now() / 1000.0) as i64
 }
 
+fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
+    let lease = next_deadline(db).map_err(database_error)?;
+    let action = next_action_deadline(db).map_err(database_error)?;
+    Ok(lease.into_iter().chain(action).min())
+}
+
 async fn rearm(
     storage: &Storage,
-    lease_deadline: Option<i64>,
+    project_deadline: Option<i64>,
     watch_deadline: Option<i64>,
 ) -> Result<()> {
-    match lease_deadline.into_iter().chain(watch_deadline).min() {
+    match project_deadline.into_iter().chain(watch_deadline).min() {
         Some(deadline) => {
             let date = js_sys::Date::new(&JsValue::from_f64(deadline as f64 * 1000.0));
             storage.set_alarm(ScheduledTime::new(date)).await
@@ -806,7 +820,7 @@ impl Project {
                 if !apply_deployment_page(&db, &page, unix_seconds()).map_err(database_error)? {
                     return Ok(());
                 }
-                let deadline = next_deadline(&db).map_err(database_error)?;
+                let deadline = project_deadline(&db)?;
                 events.replace(drain_watch_events(&db).map_err(database_error)?);
                 rearm(&storage, deadline, watch_deadline).await?;
                 Ok(())
@@ -846,10 +860,10 @@ impl Project {
             }
         };
         if let Some(expiry) = input.credential_expires_at {
-            let lease_deadline = next_deadline(&Sqlite(sql)).map_err(database_error)?;
+            let deadline = project_deadline(&Sqlite(sql))?;
             let watch_deadline = self.next_watch_deadline().into_iter().chain([expiry]).min();
             // Finish writing the alarm before accepting a socket that depends on it.
-            rearm(&self.storage, lease_deadline, watch_deadline).await?;
+            rearm(&self.storage, deadline, watch_deadline).await?;
             let after_rearm = unix_seconds();
             if after_rearm >= expiry || after_rearm > input.valid_until {
                 return error_response("authentication event expired", 401);
@@ -923,8 +937,8 @@ impl Project {
         }
         let sql = self.storage.sql();
         self.initialize(&sql)?;
-        let lease_deadline = next_deadline(&Sqlite(&sql)).map_err(database_error)?;
-        rearm(&self.storage, lease_deadline, self.next_watch_deadline()).await
+        let deadline = project_deadline(&Sqlite(&sql))?;
+        rearm(&self.storage, deadline, self.next_watch_deadline()).await
     }
 
     async fn publish(&self, events: &[WatchEvent]) {

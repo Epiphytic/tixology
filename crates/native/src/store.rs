@@ -14,12 +14,13 @@ use rusqlite::{
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
-    DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot, DeploymentVersion, Failure,
-    MIGRATIONS, PoolEvidence, Reply, Request, SecretTransport, WatchEvent, WatchFilter,
-    applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
-    authorize_federated_watch, authorize_federated_watch_event, deployment_projection_pending,
-    deployment_snapshot_page, deployment_version, dispatch_authenticated_project,
-    dispatch_deployment, drain_watch_events, next_deadline, parse_root_recipient, reap_expired,
+    ACTION_SCHEMA_VERSION, DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot,
+    DeploymentVersion, Failure, MIGRATIONS, PoolEvidence, Reply, Request, SecretTransport,
+    WatchEvent, WatchFilter, applied_deployment_version, apply_deployment_page,
+    authorize_deployment_bootstrap, authorize_federated_watch, authorize_federated_watch_event,
+    deployment_projection_pending, deployment_snapshot_page, deployment_version,
+    dispatch_authenticated_project, dispatch_deployment, drain_watch_events, next_action_deadline,
+    next_deadline, parse_root_recipient, reap_action_evidence, reap_expired,
     require_legacy_authority,
 };
 
@@ -103,8 +104,8 @@ impl Store {
         let watches = WatchHub::default();
         let timer_watches = watches.clone();
         std::thread::Builder::new()
-            .name("project-lease-timer".to_owned())
-            .spawn(move || run_lease_timer(deadlines, changes, timer_watches))?;
+            .name("project-maintenance-timer".to_owned())
+            .spawn(move || run_project_timer(deadlines, changes, timer_watches))?;
         Ok(Self {
             directory,
             lease_changes,
@@ -485,7 +486,7 @@ fn open_project(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
     Ok(connection)
 }
 
-fn run_lease_timer(
+fn run_project_timer(
     mut deadlines: HashMap<PathBuf, i64>,
     changes: Receiver<PathBuf>,
     watches: WatchHub,
@@ -501,11 +502,11 @@ fn run_lease_timer(
             if *deadline > now {
                 return true;
             }
-            match recover_leases(path, &watches) {
+            match maintain_project(path, &watches, now) {
                 Ok(Some(next)) => *deadline = next,
                 Ok(None) => return false,
                 Err(error) => {
-                    eprintln!("project lease recovery for {}: {error}", path.display());
+                    eprintln!("project maintenance for {}: {error}", path.display());
                     *deadline = crate::unix_seconds() + 1;
                 }
             }
@@ -532,9 +533,10 @@ fn run_lease_timer(
     }
 }
 
-fn recover_leases(
+fn maintain_project(
     path: &Path,
     watches: &WatchHub,
+    now: i64,
 ) -> Result<Option<i64>, Box<dyn Error + Send + Sync>> {
     if !path.try_exists()? {
         return Ok(None);
@@ -546,9 +548,19 @@ fn recover_leases(
     }
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let db = Sqlite(&transaction);
-    reap_expired(&db, crate::unix_seconds()).map_err(|error| error.body.to_string())?;
-    let next = next_deadline(&db).map_err(|error| error.body.to_string())?;
-    let events = if schema_version(&transaction)? >= WATCH_SCHEMA_VERSION {
+    reap_expired(&db, now).map_err(|error| error.body.to_string())?;
+    let lease_deadline = next_deadline(&db).map_err(|error| error.body.to_string())?;
+    let version = schema_version(&transaction)?;
+    let action_deadline = if version >= ACTION_SCHEMA_VERSION {
+        reap_action_evidence(&db, now).map_err(|error| error.body.to_string())?;
+        next_action_deadline(&db)
+            .map_err(|error| error.body.to_string())?
+            .map(|deadline| deadline.max(now + 1))
+    } else {
+        None
+    };
+    let next = lease_deadline.into_iter().chain(action_deadline).min();
+    let events = if version >= WATCH_SCHEMA_VERSION {
         drain_watch_events(&db).map_err(|error| error.body.to_string())?
     } else {
         Vec::new()
@@ -680,6 +692,55 @@ mod scheduler_tests {
                 .status,
             200
         );
+    }
+
+    #[test]
+    fn project_timer_reclaims_expired_actions_without_a_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let directory_path = directory.path().canonicalize().unwrap();
+        let path = directory_path.join(format!("{}.sqlite3", "a".repeat(64)));
+        let mut connection =
+            open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE).unwrap();
+        migrate(&mut connection).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO nodes (id, path, title) VALUES ('task', '/task/idle/', 'Idle');
+             INSERT INTO task_action_runs VALUES ('run', 'task', '{}', 1, 2, 2, 256);
+             INSERT INTO task_actions
+                 (task_id, run_id, event_id, digest, cursor, run_cursor, observed_at,
+                  received_at, expires_at, kind, version, payload, bytes)
+             VALUES ('task', 'run', 'event', 'digest', 'cursor', 'run-cursor', 1, 1, 2,
+                     'run_start', 1, '{}', 256);",
+            )
+            .unwrap();
+        let count = || {
+            connection
+                .query_row("SELECT count(*) FROM task_action_usage", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+
+        assert_eq!(count(), 2);
+        // Startup discovers this project on disk. The timer is its only client.
+        let _store = Store::new(directory_path).unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(3);
+        while count() != 0 {
+            assert!(
+                std::time::Instant::now() < end,
+                "idle action evidence not reclaimed"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for table in ["task_actions", "task_action_runs"] {
+            assert_eq!(
+                connection
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row
+                        .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+        }
     }
 
     #[test]

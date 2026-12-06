@@ -4,6 +4,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 mod actions;
+pub use actions::{next_action_deadline, reap_action_evidence};
 mod authority;
 pub use authority::{is_nostr_principal, parse_root_recipient};
 mod context;
@@ -71,6 +72,7 @@ pub const MIGRATION_POOLS: &str = include_str!("../../../migrations/0013_federat
 pub const MIGRATION_PHASE_ACCEPTANCE: &str =
     include_str!("../../../migrations/0014_phase_acceptance.sql");
 
+pub const ACTION_SCHEMA_VERSION: u32 = 15;
 pub const MIGRATION_ACTIONS: &str = include_str!("../../../migrations/0015_task_actions.sql");
 
 pub const MIGRATIONS: &[&str] = &[

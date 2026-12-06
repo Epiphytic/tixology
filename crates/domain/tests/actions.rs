@@ -1,6 +1,8 @@
 use rusqlite::{Connection, params_from_iter, types::ValueRef};
 use serde_json::{Value, json};
-use tixology_domain::{Db, MIGRATIONS, Request, dispatch_project};
+use tixology_domain::{
+    Db, MIGRATIONS, Request, dispatch_project, next_action_deadline, reap_action_evidence,
+};
 
 const OPERATOR: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PROJECT: &str = "actions";
@@ -412,4 +414,65 @@ fn force_claim_preserves_accepted_receipts_but_fences_new_actions() {
             .len(),
         1
     );
+}
+
+#[test]
+fn registration_tolerates_small_clock_skew() {
+    let (mut host, mut binding) = Host::new();
+    binding["run_id"] = json!(format!("{:012x}7aac8ccddeeff0123456", (NOW + 300) * 1000));
+    host.register(&binding);
+    binding["run_id"] = json!(format!("{:012x}7aac8ccddeeff0123456", (NOW + 301) * 1000));
+    host.call("POST", REGISTER, binding, 400);
+}
+
+#[test]
+fn expiry_work_is_bounded_and_does_not_rearm_blocked_runs() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    host.append(
+        &binding,
+        json!((1..=128).map(event).collect::<Vec<_>>()),
+        200,
+    );
+    host.now += 1;
+    host.append(&binding, json!([event(129), event(130)]), 200);
+    let first_expiry = NOW + 90 * DAY;
+    let db = Sqlite(&host.conn);
+    assert_eq!(next_action_deadline(&db).unwrap(), Some(first_expiry));
+    reap_action_evidence(&db, first_expiry + 1).unwrap();
+    assert_eq!(
+        host.conn
+            .query_row("SELECT count(*) FROM task_actions", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(next_action_deadline(&db).unwrap(), Some(first_expiry + 1));
+    reap_action_evidence(&db, first_expiry + 1).unwrap();
+    assert_eq!(next_action_deadline(&db).unwrap(), None);
+    assert_eq!(
+        host.conn
+            .query_row("SELECT count(*) FROM task_action_usage", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn project_quota_applies_across_task_scopes() {
+    let (mut host, binding) = Host::new();
+    host.register(&binding);
+    let current = host.append(&binding, json!([event(1)]), 200);
+    host.conn
+        .execute(
+            "UPDATE task_action_usage SET bytes = 256 * 1024 * 1024 WHERE scope = ''",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        host.append(&binding, json!([event(2)]), 429)["code"],
+        "action_capacity"
+    );
+    assert_eq!(host.append(&binding, json!([event(1)]), 200), current);
 }
