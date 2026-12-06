@@ -751,7 +751,10 @@ fn invalid_rdf_authentication_precedes_expanded_body_validation() {
     project.bootstrap();
     let body = vec![b' '; 528 * 1024 + 1];
     let wrong_target = project.signed(1, "POST", "/nodes", &body);
-    for (route, auth) in [("/imports", None), ("/proposals", Some(wrong_target.as_str()))] {
+    for (route, auth) in [
+        ("/imports", None),
+        ("/proposals", Some(wrong_target.as_str())),
+    ] {
         // Workerd can drain the incoming HTTP request before exposing its
         // response. An oversized body still yields 401 instead of a body-limit
         // error, showing application authentication runs before the reader.
