@@ -163,16 +163,18 @@ refs. Outbox batches contain up to 128 events and use a conservative 48 KiB
 budget inside the service's 64 KiB envelope limit. The existing 16 MiB local
 outbox and seven-day retention apply.
 
-After SQLite write contention, the observer records the missed interval as a
-coverage gap when writes resume. If storage stays unavailable, it cannot
-persist evidence for that interval.
+When an unreachable checkout returns or the run ends, the observer records
+the interval since it first lost access. After SQLite write contention, it
+records the missed interval when writes resume. If storage stays unavailable,
+it cannot persist evidence for that interval.
 
 External Git invocations can leave ref snapshots when a change persists until
 the next sample. Reads, changes reversed between samples and intermediate
 states inside one sampling interval can be invisible. Absolute executable
 paths, Git libraries and shells that replace `PATH` bypass command capture.
 The command's resulting ref and HEAD come from a post-exit observation.
-Independent ref snapshots carry no causal link to a command.
+The snapshot scope describes where Git state was observed. Its actor and
+causal command are unknown.
 
 Run `python3 qa/git_activity.py` for real Git fixtures and
 `python3 qa/git_activity.py --profile` to measure 100 plain and 100 enrolled

@@ -206,7 +206,7 @@ class Capture:
         self.refs_overflow = False
         self.next_shared_poll = 0
         self.head_waited = self.repo_waited = False
-        self.failed = False
+        self.failed_since = None
         self.presence = None
         self.previous_presence = None
         self.overlap = False
@@ -244,7 +244,7 @@ class Capture:
         if self.thread.is_alive():
             self.thread.join()
         if final:
-            self.sample()
+            self.sample(final=True)
         try:
             if self.presence is not None:
                 self.presence.close()
@@ -254,8 +254,9 @@ class Capture:
                     os.close(fd)
             self.shim.cleanup()
 
-    def sample(self):
+    def sample(self, *, final=False):
         now = int(time.time())
+        available = True
         try:
             present = self.presence.snapshot()
             events = self.observations(now, present)
@@ -265,13 +266,16 @@ class Capture:
                 events = [gap("unattributed", now, 1)]
             self.previous_presence = after
         except (OSError, ValueError, subprocess.SubprocessError):
+            available = False
             self.head = self.refs = None
-            if self.failed:
+            if self.failed_since is not None and not final and self.lost_since is None:
                 return
-            self.failed = True
-            events = [gap("unavailable", now, 1)]
+            if self.failed_since is None:
+                self.failed_since = now
+            events = [gap("unavailable", now, 1, since=self.failed_since)]
         else:
-            self.failed = False
+            if self.failed_since is not None:
+                events.insert(0, gap("unavailable", now, 1, since=self.failed_since))
         if self.lost_since is not None:
             events.insert(0, gap("unavailable", now, 1, since=self.lost_since))
         try:
@@ -279,11 +283,12 @@ class Capture:
         except (OSError, sqlite3.Error):
             # The next usable observation cannot span the lost sample.
             self.head = self.refs = None
-            self.failed = False
             if self.lost_since is None:
                 self.lost_since = now
         else:
             self.lost_since = None
+            if available:
+                self.failed_since = None
 
     def observations(self, now, present):
         metadata = self.checkout.stat()

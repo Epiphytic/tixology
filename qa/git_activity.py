@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
 import activity
@@ -158,6 +159,24 @@ class GitActivity(unittest.TestCase):
             self.assertEqual(self.events(outbox, run, "git_ref_update"), [])
             self.assertEqual([e["payload"]["reason"] for e in
                               self.events(outbox, run, "coverage_gap")], ["unavailable"])
+
+    def test_sampler_closes_the_observation_gap_when_the_checkout_returns(self):
+        with self.capture() as (capture, _, outbox, run):
+            moved = self.root / "moved"
+            now = int(time.time())
+            self.repo.rename(moved)
+            try:
+                for offset in (1, 5):
+                    with patch("git_activity_capture.time.time", return_value=now + offset):
+                        capture.sample()
+            finally:
+                moved.rename(self.repo)
+            with patch("git_activity_capture.time.time", return_value=now + 8):
+                capture.sample()
+            gaps = [e["payload"] for e in self.events(outbox, run, "coverage_gap")]
+            self.assertEqual([(g["reason"], g["from"], g["to"]) for g in gaps],
+                             [("unavailable", now + 1, now + 1),
+                              ("unavailable", now + 1, now + 8)])
 
     def test_other_checkout_and_late_processes_cannot_report_as_this_run(self):
         linked = self.root / "linked"
