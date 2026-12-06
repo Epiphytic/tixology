@@ -47,6 +47,7 @@ PREFIX w2a: <../795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
 PREFIX w2Runtime: <../ade887feaff38c0a1dc0c60ff4b9932e3b860b2e/>
 PREFIX w2RuntimeHardening: <../b40f4a7e8d4d34505e86d2116e78378c4527a80c/>
 PREFIX w2Intake: <https://github.com/Epiphytic/tixology/blob/0558f5e2f3c90127c6105fe1f43abb35879fd54b/>
+PREFIX w2Suggestion: <https://github.com/Epiphytic/tixology/blob/9b077839a6be5270b6f135333ec372690062d3bb/>
 
 :specification a :Specification;
 l: 'Tixology as-built specification';
@@ -500,15 +501,16 @@ r:seeAlso :workflowPackageValidation.
 :workflowRuntimePinning a k:;
 u: :agentWorkflows;
 l: 'Preproduction workflow pinning and scoped readback';
-c: 'In the preproduction runtime draft, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a validated built-in package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. Omitting the digest permits ordinary unpinned acceptance. New pins are rejected for tix with existing recorded acceptance, including migrated acceptance, and for tix with a recorded prior claim acquisition even if phase registration cleared implicit acceptance. An unknown digest returns 400 on an otherwise eligible tix and leaves it unaccepted. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. Schema version 16 keys packages by digest and references that digest from each task pin. Database triggers reject updates and deletes of package rows and reject deletion of pins or updates to their task ID or digest. Pin state can be updated independently. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and returns the effective work revision, or the node version before a work revision is created. The first trusted adapter handles the predetermined-tree phase dependency review. Its availability reflects the current reader and tix, and all unwired steps report missing_adapter. The response includes public transition receipts for the pinned tix.';
+c: 'In the preproduction runtime draft, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a validated built-in package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. Omitting the digest permits ordinary unpinned acceptance. New pins are rejected for tix with existing recorded acceptance, including migrated acceptance, and for tix with a recorded prior claim acquisition even if phase registration cleared implicit acceptance. An unknown digest returns 400 on an otherwise eligible tix and leaves it unaccepted. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. Schema version 16 keys packages by digest and references that digest from each task pin. Database triggers reject updates and deletes of package rows and reject deletion of pins or updates to their task ID or digest. Pin state can be updated independently. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and returns the effective work revision, or the node version before a work revision is created. The installed adapters handle predetermined-tree phase dependency review and suggestion-pool intake. Their availability reflects the current reader and tix. Enrollment and subsequent steps report missing_adapter. The response includes public transition receipts for the pinned tix.';
 i: w2Runtime:crates\/domain\/src\/workflow_packages.rs, w2Runtime:crates\/domain\/src\/phase_acceptance.rs,
   w2Runtime:crates\/domain\/src\/lib.rs, w2Runtime:crates\/workflow\/src\/lib.rs,
-  w2RuntimeHardening:migrations\/0016_workflow_packages.sql, w2Intake:crates\/domain\/src\/workflow_packages.rs;
-t: w2Intake:qa\/tests\/workflow_runtime.rs, w2Runtime:qa\/tests\/phase_acceptance.rs,
+  w2RuntimeHardening:migrations\/0016_workflow_packages.sql, w2Suggestion:crates\/domain\/src\/workflow_packages.rs;
+t: w2Suggestion:qa\/tests\/workflow_runtime.rs, w2Suggestion:qa\/tests\/phase_acceptance.rs,
   w2RuntimeHardening:crates\/domain\/tests\/phase_acceptance_upgrade.rs,
   w2RuntimeHardening:crates\/worker\/tests\/local.py;
 r:seeAlso :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
-  :workflowPackageEvaluation, :workflowLegacyFencing, :workflowPhaseIntake, :workflowRuntimePinningChange,
+  :workflowPackageEvaluation, :workflowLegacyFencing, :workflowPhaseIntake, :workflowSuggestionIntake,
+  :workflowRuntimePinningChange,
   <https://github.com/Epiphytic/tixology/pull/50>.
 
 :workflowPhaseIntake a k:;
@@ -517,7 +519,7 @@ l: 'Preproduction signed phase dependency review';
 c: 'Signed POST /tasks/{id}/workflow/events accepts idempotency_key, workflow_digest, transition, expected_state and expected_revision. The installed adapter is specific to the pinned predetermined-tree package and its accept-phase-transition from phase-dependency-review to enrollment, evaluated for the phase-reviewer role and the signed accept-phase event. A new review requires the exact open, accepted tix with no current lease or recorded prior acquisition, its exact pinned digest and state, and its current effective work revision with no pending revision. Until a work revision exists, the node version is used. The route returns 404 outside tix read scope and 403 without live workflow approval or an independent reviewer.';
 c: 'Live workflow approval comes from task-root approval authority or a designated scoped approval grant. The reviewer must differ from both the recorded acceptor and any assigned builder. The qualifying grant lineage excludes the builder as a recipient or as an issuer on a grant with a parent. The reviewer cannot appear in a live task claim grant lineage held by the builder. Ordinary reassignment of a pinned task returns 409. The server selects a qualifying grant and derives the phaseReview evidence and evaluator facts from stored authority, revision and prerequisite records. Direct tix dependencies must be complete. Prerequisites inherited from containing phases must be satisfied by verified integration or a valid exception for the exact review-approved producer revision. The evidence snapshot records direct dependency IDs, versions and completion times and phase prerequisite edges, overrides and producer revision, stage and merge metadata. The combined limit is 256 dependency records. An oversized snapshot returns 413.';
 c: 'The transaction materializes the work revision if needed, advances the exact pinned state and records one immutable receipt per tix and transition, retaining the acceptor, builder, selected grant and its lineage, and the prerequisite snapshot. A matching retry by the same signer with the same tix and idempotency key returns the original receipt under current tix read scope and live workflow approval, including after the state advances. A different request with that key, mismatched digest or state, stale or pending revision, or blocked prerequisites returns 409. Competing reviews can advance the tix only once. While a reviewed tix is open, phase registration cannot add a containing phase and a containing phase cannot add a prerequisite. Beads imports that would change reviewed work return 409, including under trust_import.';
-c: 'Schema version 17 rejects receipt updates and deletes. GET /tasks/{id}/workflow exposes the tix, transition, digest, prior and resulting states, reviewer, event ID, work revision and recording time to readers with tix scope. Request fingerprints, operation keys, evidence digests, grant lineage and full evidence stay in server storage. For the wired step, the unavailable field is null when the preflight checks pass, or contains permission_denied, not_eligible, not_independent, revision_pending, prerequisite_blocked or evidence_too_large. Enrollment and all other operations still report missing_adapter. Legacy claim, queue and completion fencing continues to apply after review.';
+c: 'Schema version 17 rejects receipt updates and deletes. GET /tasks/{id}/workflow exposes the tix, transition, digest, prior and resulting states, reviewer, event ID, work revision and recording time to readers with tix scope. Request fingerprints, operation keys, evidence digests, grant lineage and full evidence stay in server storage. For the wired step, the unavailable field is null when the preflight checks pass, or contains permission_denied, not_eligible, not_independent, revision_pending, prerequisite_blocked or evidence_too_large. Legacy claim, queue and completion fencing continues to apply after review.';
 i: w2Intake:crates\/domain\/src\/lib.rs, w2Intake:crates\/domain\/src\/workflow_events.rs,
   w2Intake:crates\/domain\/src\/workflow_packages.rs, w2Intake:crates\/domain\/src\/phase_acceptance.rs,
   w2Intake:crates\/domain\/src\/task_revisions.rs, w2Intake:migrations\/0017_workflow_transition_receipts.sql,
@@ -528,6 +530,21 @@ t: w2Intake:qa\/tests\/workflow_runtime.rs, w2Runtime:qa\/tests\/phase_acceptanc
   w2Intake:crates\/worker\/tests\/local.py;
 r:seeAlso :phaseAcceptanceGates, :migrations, :cliWorkflowStatus, :workflowLegacyFencing,
   :recordTrustedWorkflowPhaseIntake, <https://github.com/Epiphytic/tixology/pull/50/files>.
+
+:workflowSuggestionIntake a k:;
+u: :workflowRuntimePinning;
+l: 'Preproduction signed suggestion intake';
+c: 'Signed POST /tasks/{id}/workflow/events with the pinned suggestion-pool digest runs accept-suggestion-transition from suggestion-review to enrollment for the tix-reviewer role and signed accept-suggestion event. The request supplies idempotency_key, workflow_digest, transition, expected_state, expected_revision and proposal_id. Missing proposal_id returns 400 for suggestion intake. Phase intake returns 400 if given a proposal ID. Intake requires the exact open, accepted child tix with no lease or prior recorded acquisition, the current pinned digest and state, and the effective revision with no pending revision. The node version supplies the revision before a work revision exists.';
+c: 'For a new event, the server reads the stored proposal under the signer’s current proposal visibility. An absent or invisible proposal returns 404. The signer must be the recorded reviewer and differ from the proposer. The proposal must be an approved follow_up for that child, with exactly one resulting revision matching its ID and current effective revision. Wrong reviewer or self-review returns 403. A mismatched outcome, child or revision returns 409.';
+c: 'The reviewer needs live workflow approval on the child and must differ from any assigned builder. The qualifying approval lineage excludes the proposer and builder as recipients or issuers of grants with a parent. Proposal submission and the separate approval check scoped authority without selecting or storing the specific suggest or approval grant. The approval records the reviewer, outcome and resulting revision. Intake checks every stored suggest grant lineage for the proposer that covers the proposal parent path, including revoked grants. It rejects the reviewer if they appear in any of those lineages as a recipient or issuer of a grant with a parent. The builder claim check uses only live grants on the child path. Failure to establish independent approval returns 403.';
+c: 'The server derives tixReview evidence from the proposal ID, review time, proposer, reviewer, approved child revision and the same bounded dependency and phase prerequisite snapshot used for phase intake. It advances the pin and writes one immutable receipt for the transition in the same transaction. An exact retry under current tix read scope and live workflow approval returns the original public receipt, even after advancement. Changing the proposal ID under the same tix, signer and idempotency key returns 409. The receipt retains the selected live workflow approval grant and its lineage for intake. The proposal proof, grant evidence and prerequisite snapshot stay in server storage.';
+c: 'Scoped workflow readback reports proposal_evidence_required when the suggestion step passes preflight checks that can run without a proposal ID. Enrollment and subsequent operations report missing_adapter.';
+i: w2Suggestion:crates\/domain\/src\/workflow_events.rs, w2Suggestion:crates\/domain\/src\/workflow_packages.rs,
+  w2Suggestion:crates\/domain\/src\/proposals.rs, w2a:crates\/workflow\/packages\/suggestion-pool.ttl,
+  w2Intake:migrations\/0017_workflow_transition_receipts.sql;
+t: w2Suggestion:qa\/tests\/workflow_runtime.rs;
+r:seeAlso :workflowPhaseIntake, :workflowLegacyFencing, :reviewedProposals, :cliWorkflowStatus,
+  :recordTrustedWorkflowSuggestionIntake, <https://github.com/Epiphytic/tixology/pull/50/files>.
 
 :workflowLegacyFencing a k:;
 u: :workflowRuntimePinning;
@@ -544,7 +561,7 @@ l: 'Read the preproduction workflow pin from the project';
 c: 'In the preproduction runtime draft, tix workflow status ID uses the configured project authentication to request GET /tasks/{id}/workflow and emits the scoped server response, including the effective work revision, step availability and public receipts for pinned tix.';
 i: w2Runtime:crates\/cli\/src\/main.rs, w2Runtime:crates\/domain\/src\/workflow_packages.rs;
 t: w2Runtime:crates\/cli\/tests\/http.rs, w2Intake:qa\/tests\/workflow_runtime.rs;
-r:seeAlso :workflowRuntimePinning, :workflowPhaseIntake, :workflowRuntimePinningChange.
+r:seeAlso :workflowRuntimePinning, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowRuntimePinningChange.
 
 :taskActionEvidence a k:;
 u: :agentWorkflows;
@@ -614,7 +631,7 @@ i: d:proposals.rs, d:authority.rs,
   d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs;
 t: qa:live_agent_workflow.py, qa:approval_tui.py, pp:,
   wp:;
-r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery.
+r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake.
 
 :recoverReviewedTicketEdit a k:;
 u: :reviewedProposals;

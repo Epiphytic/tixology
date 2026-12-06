@@ -97,6 +97,7 @@ PREFIX w2a: <blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
 PREFIX w2Runtime: <blob/ade887feaff38c0a1dc0c60ff4b9932e3b860b2e/>
 PREFIX w2RuntimeHardening: <blob/b40f4a7e8d4d34505e86d2116e78378c4527a80c/>
 PREFIX w2Intake: <https://github.com/Epiphytic/tixology/blob/0558f5e2f3c90127c6105fe1f43abb35879fd54b/>
+PREFIX w2Suggestion: <https://github.com/Epiphytic/tixology/blob/9b077839a6be5270b6f135333ec372690062d3bb/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1729,12 +1730,18 @@ l: 'feat(workflow): prototype immutable task workflow pins';
 no: 50; :url <pull/50>; s: 'open';
 f: :workflowPackageValidatorChange;
 i: 'tixology-knf.2.1';
-on: wf:, :phaseAcceptanceGates, :workflowRuntimePinning, :workflowPhaseIntake, :workflowLegacyFencing,
-  :cliWorkflowStatus, :queue, lr:, :workflowQueueWatches, :beadsImports, mg:, rg:;
-n: 'Open draft PR 50 is the preproduction W2a runtime prototype. It originally targeted the validator branch at 95620cb. After validator PR 48 merged, PR 50 was retargeted to main at 064ca0c. The runtime branch incorporated that base at 009f2b0, the baseline for the phase intake follow-up. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. The phase intake follow-up at 0558f5e adds the first trusted signed transition for the predetermined-tree package. It checks live reviewer independence and stored prerequisites, advances the exact tix to enrollment and records an immutable receipt with scoped readback. Enrollment and other operations remain unwired. W2a remains open. This entry also covers the reconciliation of both repository ontology graphs for the follow-up.';
+on: wf:, :phaseAcceptanceGates, :workflowRuntimePinning, :workflowPhaseIntake, :workflowSuggestionIntake,
+  :workflowLegacyFencing, :reviewedProposals, :cliWorkflowStatus, :queue, lr:, :workflowQueueWatches,
+  :beadsImports, mg:, rg:;
+n: 'Open draft PR 50 is the preproduction W2a runtime prototype. It originally targeted the validator branch at 95620cb. After validator PR 48 merged, PR 50 was retargeted to main at 064ca0c. The runtime branch incorporated that base at 009f2b0, the baseline for the phase intake follow-up. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. The phase intake follow-up at 0558f5e adds the first trusted signed transition for the predetermined-tree package. It checks live reviewer independence and stored prerequisites, advances the exact tix to enrollment and records an immutable receipt with scoped readback. The suggestion intake follow-up at 9b07783 builds on draft head 0b3e12b, which incorporates main at 0fc81cf. It advances a pinned suggestion-pool child to enrollment using the exact visible approved follow-up at the current child revision and the original reviewer. Enrollment and subsequent operations remain unwired. This entry also covers reconciliation of both repository ontology graphs for these follow-ups.';
 v: 'Draft verification reported on native SQLite and local workerd: seven workflow_runtime cases, eight phase_acceptance cases and the workflow_pin_blocks_completion_from_a_source_import case on each host. The signed CLI workflow_status_requests_scoped_server_readback test also passed. At b40f4a7, the SQLite phase_acceptance_upgrade suite passed both tests. Its v15-to-v16 case verifies that the migration preserves an existing lease and creates no pins. It also checks that the database rejects package updates and deletes, pin digest updates, and pin deletes. The full local workerd suite passed with schema version 16 and empty workflow storage after upgrade from v2, including migration rollback checks. The signed workflow and phase cases passed again on both hosts after hardening.';
 v: 'Phase intake follow-up verification reported thirteen workflow_runtime and eight phase_acceptance cases on each of native SQLite and local workerd, including scoped receipt readback after revoking review authority while retaining read scope. The Beads regression rejected a source edit to reviewed work and preserved the reviewed title. The SQLite v16-to-v17 test preserved existing pins and rejected receipt updates and deletes. The full local workerd suite verified migration from v2 to v17, including rollback and empty receipt storage after upgrade. A 30-tix run on each host produced equal normalized receipts, workflow readbacks and legacy ready queue outputs.';
-ev: <pull/50>, <pull/50/files>, c:ade887feaff38c0a1dc0c60ff4b9932e3b860b2e,
+v: 'On both native SQLite and local workerd, the initial suggestion intake run passed fourteen workflow_runtime and eight phase_acceptance cases. The live-only delegation check then returned 200 where the regression expected 403 after revocation on both hosts. The final run passed fifteen workflow_runtime and eight phase_acceptance cases per host. It verified delegation denial before and after revocation, rejection of a stale approved child revision, and a successful intake and exact retry by the original reviewer.';
+v: 'The suggestion intake profile used 30 tix per host. Native SQLite median and p95 times were 5.572 and 6.199 ms for signed intake, 3.205 and 3.653 ms for scoped receipt readback, and 3.100 and 3.441 ms for an idempotent retry. Local workerd times were 5.038 and 9.751 ms, 3.286 and 5.208 ms, and 3.447 and 5.358 ms for the same operations. Both hosts returned equal normalized receipts, workflow state and legacy ready queue results.';
+v: 'The pending ontology reconciliation passed cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: <pull/50>, <pull/50/files>, c:9b077839a6be5270b6f135333ec372690062d3bb,
+  c:0b3e12bd1fca0814d3a5f6aa7a2f4b0d25c5a3fa,
+  c:0fc81cf926675964c2089d46b78619fe128e9926, c:ade887feaff38c0a1dc0c60ff4b9932e3b860b2e,
   c:b40f4a7e8d4d34505e86d2116e78378c4527a80c,
   <pull/48>, c:95620cb1a4fec92c7418128a880b70203f6d85ac, c:064ca0c8f30bf85150ee4f02cb2385172ed2bc99,
   c:009f2b00922f54c9395ca2497f40512496c091b7, c:0558f5e2f3c90127c6105fe1f43abb35879fd54b,
@@ -1748,8 +1755,9 @@ ev: <pull/50>, <pull/50/files>, c:ade887feaff38c0a1dc0c60ff4b9932e3b860b2e,
   w2Intake:crates\/workflow\/README.md, w2Intake:qa\/tests\/workflow_runtime.rs,
   w2Intake:qa\/tests\/imports.rs, w2Intake:crates\/domain\/tests\/phase_acceptance_upgrade.rs,
   w2Intake:crates\/worker\/tests\/local.py,
-  w2Intake:docs\/ontology\/specification.ttl, w2Intake:docs\/ontology\/history.ttl;
-r:seeAlso :recordTrustedWorkflowPhaseIntake.
+  w2Intake:docs\/ontology\/specification.ttl, w2Intake:docs\/ontology\/history.ttl,
+  w2Suggestion:qa\/tests\/workflow_runtime.rs, w2Suggestion:qa\/tests\/phase_acceptance.rs, ot:;
+r:seeAlso :recordTrustedWorkflowPhaseIntake, :recordTrustedWorkflowSuggestionIntake.
 
 :pinWorkflowAtFirstAuthorizedAcceptance a d:;
 l: 'Pin one server-validated digest at first authorized acceptance in preproduction';
@@ -1774,7 +1782,7 @@ in: :workflowRuntimePinningChange;
 on: :workflowPhaseIntake, :workflowRuntimePinning, :cliWorkflowStatus, :phaseAcceptanceGates,
   :workflowLegacyFencing, :beadsImports, mg:;
 :supersedes :exposeUnwiredWorkflowStepsThroughScopedReadback;
-n: 'Install one signed predetermined-tree transition from phase dependency review to enrollment. Supersede the blanket missing_adapter status while retaining the read-scope and package identity checks and the marker for unwired operations. Require live scoped workflow approval and a reviewer distinct from the recorded acceptor and assigned builder. Exclude qualifying grant lineages that involve the builder as a recipient or non-root issuer and reject reviewers who conferred a live claim grant on the builder. Freeze reassignment once the digest is pinned and keep evidence fingerprints inside the private receipt storage. Evaluate the exact pinned tix and revision from server-sourced prerequisites and preserve the bounded evidence and grant lineage in an immutable receipt. Advance state and record the receipt atomically. Scope retry keys to the tix and signer and return only public receipt fields under tix read scope. Preserve the reviewed prerequisite structure and reject Beads edits to reviewed work. Enrollment and other adapters remain unwired.';
+n: 'Install one signed predetermined-tree transition from phase dependency review to enrollment. Supersede the blanket missing_adapter status while retaining the read-scope and package identity checks and the marker for unwired operations. Require live scoped workflow approval and a reviewer distinct from the recorded acceptor and assigned builder. Exclude qualifying grant lineages that involve the builder as a recipient or non-root issuer and reject reviewers who conferred a live claim grant on the builder. Freeze reassignment once the digest is pinned and keep evidence fingerprints inside the private receipt storage. Evaluate the exact pinned tix and revision from server-sourced prerequisites and preserve the bounded evidence and grant lineage in an immutable receipt. Advance state and record the receipt atomically. Scope retry keys to the tix and signer and return only public receipt fields under tix read scope. Preserve the reviewed prerequisite structure and reject Beads edits to reviewed work. At this revision all remaining steps report missing_adapter.';
 ev: <pull/50/files>, w2Intake:crates\/workflow\/README.md,
   w2Intake:crates\/domain\/src\/workflow_events.rs, w2Intake:crates\/domain\/src\/workflow_packages.rs,
   w2Intake:crates\/domain\/src\/phase_acceptance.rs, w2Intake:crates\/domain\/src\/task_revisions.rs,
@@ -1782,6 +1790,15 @@ ev: <pull/50/files>, w2Intake:crates\/workflow\/README.md,
   w2RuntimeHardening:crates\/domain\/src\/imports\/beads.rs,
   w2Intake:qa\/tests\/workflow_runtime.rs, w2Intake:qa\/tests\/imports.rs,
   w2Intake:crates\/domain\/tests\/phase_acceptance_upgrade.rs, w2Intake:crates\/worker\/tests\/local.py.
+
+:recordTrustedWorkflowSuggestionIntake a d:;
+l: 'Bind signed suggestion intake to the approved child revision and reviewer';
+in: :workflowRuntimePinningChange;
+on: :workflowSuggestionIntake, :workflowRuntimePinning, :reviewedProposals, :cliWorkflowStatus;
+n: 'Install the signed suggestion-pool intake transition and require a proposal ID in its request fingerprint. Use the existing proposal visibility check. Derive tixReview evidence from the recorded approval of the exact follow-up child revision by the signer and the bounded prerequisite snapshot. Require a live workflow approval lineage free of the proposer and builder as recipients or non-root issuers. Proposal submission and the separate approval check scoped authority without selecting or storing the specific suggest or approval grant. The approval records the reviewer, outcome and resulting revision. Check all stored suggest grant lineages for the proposer that cover the proposal parent path, including revoked grants, and reject signers who appear as recipients or non-root issuers. Apply the builder claim lineage check to live grants on the child path. Persist the resulting state and immutable receipt atomically, retain the selected intake approval grant and lineage in the receipt, and expose only the public receipt fields. Without a proposal ID, readback can report proposal_evidence_required after the other preflight checks.';
+ev: <pull/50/files>, w2Suggestion:crates\/domain\/src\/workflow_events.rs,
+  w2Suggestion:crates\/domain\/src\/workflow_packages.rs, w2Suggestion:crates\/domain\/src\/proposals.rs,
+  w2a:crates\/workflow\/packages\/suggestion-pool.ttl, w2Suggestion:qa\/tests\/workflow_runtime.rs.
 
 :fencePinnedWorkflowFromLegacyTaskProgress a d:;
 l: 'Fence legacy task progress for pinned workflows in preproduction';
