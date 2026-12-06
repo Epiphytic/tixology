@@ -94,6 +94,8 @@ PREFIX freshIntake: <blob/b89aae704a39aa777e230c591d28181c53b3649d/>
 PREFIX linkedRdfPlan: <blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>
 PREFIX claimIntakePage: <blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/>
 PREFIX w2a: <blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
+PREFIX w2Runtime: <blob/ade887feaff38c0a1dc0c60ff4b9932e3b860b2e/>
+PREFIX w2RuntimeHardening: <blob/b40f4a7e8d4d34505e86d2116e78378c4527a80c/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1677,40 +1679,48 @@ ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_pac
 
 :history :includes :workflowRuntimePinningChange.
 
-:workflowRuntimePinningChange a :Change;
-l: 'Draft preproduction workflow pinning at tix acceptance';
-s: 'draft';
+:workflowRuntimePinningChange a pr:;
+l: 'feat(workflow): prototype immutable task workflow pins';
+no: 50; :url <pull/50>; s: 'open';
 f: :workflowPackageValidatorChange;
 i: 'tixology-knf.2.1';
 on: wf:, :phaseAcceptanceGates, :workflowRuntimePinning, :workflowLegacyFencing,
-  :cliWorkflowStatus, :queue, :workflowQueueWatches, :beadsImports, mg:, rg:;
-n: 'Preproduction W2a runtime draft based on 95620cb, the open and unmerged PR 48 head. The runtime PR is pending. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. This entry covers the updates to both repository ontology graphs. W2a remains open. Trusted transition adapters, runtime role and evidence enforcement, and runtime event receipts remain open.';
-v: 'Draft verification reported on native SQLite and local workerd: seven workflow_runtime cases, eight phase_acceptance cases and the workflow_pin_blocks_completion_from_a_source_import case on each host. The signed CLI workflow_status_requests_scoped_server_readback test also passed.';
-ev: c:95620cb1a4fec92c7418128a880b70203f6d85ac, <pull/48>,
-  b:crates\/domain\/src\/workflow_packages.rs, b:crates\/domain\/src\/phase_acceptance.rs,
-  ms:0016_workflow_packages.sql, test:workflow_runtime.rs, test:phase_acceptance.rs,
-  test:imports.rs, b:crates\/cli\/tests\/http.rs, st:, ht:, ot:.
+  :cliWorkflowStatus, :queue, lr:, :workflowQueueWatches, :beadsImports, mg:, rg:;
+n: 'Open draft PR 50 is the preproduction W2a runtime prototype. It is stacked on feat/workflow-packages-w2a at 95620cb, the open validator PR 48 head. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. This entry covers the updates to both repository ontology graphs. W2a remains open. Trusted transition adapters, runtime role and evidence enforcement, and runtime event receipts remain open.';
+v: 'Draft verification reported on native SQLite and local workerd: seven workflow_runtime cases, eight phase_acceptance cases and the workflow_pin_blocks_completion_from_a_source_import case on each host. The signed CLI workflow_status_requests_scoped_server_readback test also passed. At b40f4a7, the SQLite phase_acceptance_upgrade suite passed both tests. Its v15-to-v16 case verifies that the migration preserves an existing lease and creates no pins. It also checks that the database rejects package updates and deletes, pin digest updates, and pin deletes. The full local workerd suite passed with schema version 16 and empty workflow storage after upgrade from v2, including migration rollback checks. The signed workflow and phase cases passed again on both hosts after hardening.';
+ev: <pull/50>, <pull/50/files>, c:ade887feaff38c0a1dc0c60ff4b9932e3b860b2e,
+  c:b40f4a7e8d4d34505e86d2116e78378c4527a80c,
+  <pull/48>, c:95620cb1a4fec92c7418128a880b70203f6d85ac,
+  w2Runtime:crates\/domain\/src\/workflow_packages.rs, w2Runtime:crates\/domain\/src\/phase_acceptance.rs,
+  w2RuntimeHardening:migrations\/0016_workflow_packages.sql, w2Runtime:qa\/tests\/workflow_runtime.rs,
+  w2RuntimeHardening:crates\/domain\/src\/tasks.rs, w2RuntimeHardening:crates\/domain\/tests\/phase_acceptance_upgrade.rs,
+  w2RuntimeHardening:crates\/worker\/tests\/local.py,
+  w2Runtime:qa\/tests\/phase_acceptance.rs, w2Runtime:qa\/tests\/imports.rs, w2Runtime:crates\/cli\/tests\/http.rs,
+  w2Runtime:docs\/ontology\/specification.ttl, w2Runtime:docs\/ontology\/history.ttl,
+  w2Runtime:qa\/tests\/repository_ontology.rs.
 
 :pinWorkflowAtFirstAuthorizedAcceptance a d:;
 l: 'Pin one server-validated digest at first authorized acceptance in preproduction';
 in: :workflowRuntimePinningChange;
 on: :workflowRuntimePinning, :phaseAcceptanceGates, mg:;
-n: 'In the preproduction draft, accept an optional digest on the tix acceptance route under existing workflow approval authority. Persist the built-in package and initial-state pin atomically with acceptance. Reject a new pin when an acceptance is already recorded or a prior acquisition is recorded. Repeat the same pin idempotently and reject competing digests.';
-ev: b:crates\/domain\/src\/workflow_packages.rs, b:crates\/domain\/src\/phase_acceptance.rs,
-  ms:0016_workflow_packages.sql, test:workflow_runtime.rs.
+n: 'In the preproduction draft, accept an optional digest on the tix acceptance route under existing workflow approval authority. Persist the built-in package and initial-state pin atomically with acceptance. Reject a new pin when an acceptance is already recorded or a prior acquisition is recorded. Repeat the same pin idempotently and reject competing digests. Key packages by digest and enforce identity in the database by rejecting package updates and deletes, pin deletes, and updates to a pin task ID or digest. Allow updates to runtime state independently of pin identity.';
+ev: w2Runtime:crates\/domain\/src\/workflow_packages.rs, w2Runtime:crates\/domain\/src\/phase_acceptance.rs,
+  w2RuntimeHardening:migrations\/0016_workflow_packages.sql, w2Runtime:qa\/tests\/workflow_runtime.rs,
+  w2RuntimeHardening:crates\/domain\/tests\/phase_acceptance_upgrade.rs.
 
 :exposeUnwiredWorkflowStepsThroughScopedReadback a d:;
 l: 'Expose declared workflow steps as unavailable in preproduction';
 in: :workflowRuntimePinningChange;
 on: :workflowRuntimePinning, :cliWorkflowStatus;
 n: 'In the preproduction draft, use the tix read grant for HTTP and CLI readback. Validate stored package identity against the pin before describing the current state and its declared transitions, roles, events, operations and evidence requirements. Mark each step missing_adapter pending trusted execution and receipts.';
-ev: b:crates\/domain\/src\/workflow_packages.rs, cs:main.rs, test:workflow_runtime.rs,
-  b:crates\/cli\/tests\/http.rs.
+ev: w2Runtime:crates\/domain\/src\/workflow_packages.rs, w2Runtime:crates\/cli\/src\/main.rs,
+  w2Runtime:qa\/tests\/workflow_runtime.rs, w2Runtime:crates\/cli\/tests\/http.rs.
 
 :fencePinnedWorkflowFromLegacyTaskProgress a d:;
 l: 'Fence legacy task progress for pinned workflows in preproduction';
 in: :workflowRuntimePinningChange;
-on: :workflowLegacyFencing, :queue, :workflowQueueWatches, :beadsImports;
-n: 'In the preproduction draft, exclude pinned work from legacy ready results, queue wakeups and claim acquisition, including direct and forced claims. Reject a Beads import that would complete a pinned task before native completion even when the import policy trusts source changes.';
-ev: b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/watch.rs,
-  b:crates\/domain\/src\/imports\/beads.rs, test:workflow_runtime.rs, test:imports.rs.
+on: :workflowLegacyFencing, :queue, lr:, :workflowQueueWatches, :beadsImports;
+n: 'In the preproduction draft, exclude pinned work from legacy ready results, queue wakeups and claim acquisition, including direct and forced claims. Exclude pinned work from claim-next resumption and return 409 on legacy completion even when the caller holds a current lease. Reject a Beads import that would complete a pinned task before native completion even when the import policy trusts source changes.';
+ev: w2RuntimeHardening:crates\/domain\/src\/tasks.rs, w2Runtime:crates\/domain\/src\/watch.rs,
+  w2Runtime:crates\/domain\/src\/imports\/beads.rs, w2Runtime:qa\/tests\/workflow_runtime.rs,
+  w2Runtime:qa\/tests\/imports.rs.
