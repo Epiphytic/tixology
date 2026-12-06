@@ -520,8 +520,17 @@ pub(crate) fn target(
         return Ok(Some((binding.origin, binding.project)));
     }
     let defaults = init::trace_target()?;
-    let origin = origin.map(str::to_owned).or(defaults.0);
+    let mut origin = origin.map(str::to_owned).or(defaults.0);
     let project = options.project.clone().or(defaults.1);
+    if origin.is_none()
+        && project.is_some()
+        && options.identity_file.is_none()
+        && !session::active()
+        && let Some(name) = profile
+        && let Some(federated) = federation::Profile::load(name)?
+    {
+        origin = Some(federated.origin().to_owned());
+    }
     Ok(origin.zip(project))
 }
 
@@ -866,8 +875,18 @@ mod tests {
             .unwrap();
             let server = if mode == "handshake" {
                 Some(std::thread::spawn(move || {
-                    // Closing after accepting TCP forces a TLS handshake failure.
-                    let (_stream, _) = listener.accept().unwrap();
+                    // Let the client configure TCP and send its first TLS record,
+                    // then end the handshake without a server TLS response.
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut header = [0; 5];
+                    stream.read_exact(&mut header).unwrap();
+                    assert_eq!(header[0], 22);
+                    let length = usize::from(u16::from_be_bytes([header[3], header[4]]));
+                    stream.read_exact(&mut vec![0; length]).unwrap();
+                    stream.shutdown(std::net::Shutdown::Write).unwrap();
                 }))
             } else {
                 // Refuse the TCP connection before TLS starts.

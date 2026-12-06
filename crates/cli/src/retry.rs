@@ -1,6 +1,7 @@
 mod approval;
 
 use std::{
+    cell::Cell,
     io, thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -143,6 +144,7 @@ pub(crate) struct Recovery {
     started: Instant,
     deadline: Instant,
     consecutive: u32,
+    terminal_recorded: Cell<bool>,
 }
 
 impl Recovery {
@@ -152,6 +154,7 @@ impl Recovery {
             started,
             deadline: recovery_budget::deadline(started),
             consecutive: 0,
+            terminal_recorded: Cell::new(false),
         }
     }
 
@@ -160,6 +163,12 @@ impl Recovery {
     }
 
     pub(crate) fn event(&self, reason: &'static str, outcome: &'static str) {
+        if self.terminal_recorded.get() {
+            return;
+        }
+        if matches!(outcome, "recovered" | "unresolved") {
+            self.terminal_recorded.set(true);
+        }
         recovery_event("http", reason, self.started.elapsed(), outcome);
     }
 
@@ -347,75 +356,6 @@ type HttpExchange<'a> = dyn FnMut(
     ) -> std::result::Result<HttpResponse, AttemptFailure>
     + 'a;
 
-fn retained_update(
-    request: &Request,
-    url: &Url,
-    credentials: &Credentials,
-    revision: u64,
-    recovery: &mut Recovery,
-    exchange: &mut HttpExchange<'_>,
-) -> Option<Value> {
-    let id = request.route.strip_prefix("/nodes/")?;
-    validate_id(id).ok()?;
-    if !matches!(request.method, Method::PUT | Method::PATCH) {
-        return None;
-    }
-    let body: Value = serde_json::from_slice(request.body.as_ref()?.as_slice()).ok()?;
-    // Only reconcile a complete, un-attributed edit with an exact successor
-    // version. An omitted field or a lease/attribution field makes the
-    // request's intended result impossible to establish from the snapshot.
-    let fields = body.as_object()?;
-    let expected = body["expected_version"].as_u64()?.checked_add(1)?;
-    let title = body["title"].as_str()?;
-    let document = fields.get("document")?;
-    if expected <= 1 || fields.len() != 3 {
-        return None;
-    }
-    let project = url.path().strip_prefix("/projects/")?.split('/').next()?;
-    let principal = credentials.working_principal(project).ok()?;
-    let recorded = observe_http(
-        request,
-        url,
-        &format!("/tasks/{id}/revision/{revision}"),
-        credentials,
-        recovery,
-        exchange,
-    )?;
-    let archived = &recorded["task"];
-    if recorded["revision"] != revision
-        || recorded["author"] != principal
-        || archived["id"] != id
-        || archived["version"] != expected
-        || archived["title"] != title
-        || &archived["document"] != document
-    {
-        return None;
-    }
-
-    let current = observe_http(
-        request,
-        url,
-        &format!("/nodes/{id}"),
-        credentials,
-        recovery,
-        exchange,
-    )?;
-    // The revision may be pending, superseded, or filtered. Require the
-    // same version and content in the live node; never promote a pending edit.
-    if current["id"] != id
-        || !current["path"]
-            .as_str()
-            .is_some_and(|path| path.starts_with("/task/"))
-        || current["path"] != archived["path"]
-        || current["version"] != expected
-        || current["title"] != title
-        || &current["document"] != document
-    {
-        return None;
-    }
-    Some(current)
-}
-
 pub(super) fn recover_http<T>(
     request: &Request,
     url: &Url,
@@ -461,24 +401,10 @@ pub(super) fn recover_http<T>(
                         return consume_observation(result?, &mut consume);
                     }
                 }
-                if let Some(revision) = retained_revision
-                    && first_ambiguity.is_some()
-                    && matches!(request.method, Method::PUT | Method::PATCH)
-                    && request.route.starts_with("/nodes/")
-                {
-                    let recovery = recovering.get_or_insert_with(Recovery::start);
-                    recovery.event("retained_work", "retry");
-                    if let Some(value) =
-                        retained_update(request, url, credentials, revision, recovery, exchange)
-                    {
-                        recovery.event("retained_work", "recovered");
-                        return consume_observation(value, &mut consume);
-                    }
-                    recovery.event("retained_work", "unresolved");
-                }
                 if let Some((recovery, reason)) = recovering.as_ref().zip(last_reason) {
                     recovery.event(reason, "unresolved");
-                } else {
+                } else if error.0 != 2 {
+                    // Code 2 is rejected locally before a wire attempt.
                     let outcome = if error.0 == 3 {
                         "unresolved"
                     } else {
@@ -498,7 +424,7 @@ pub(super) fn recover_http<T>(
                         credentials,
                         recovery,
                         exchange,
-                        approval::Cause::LostReply,
+                        approval::Cause::LostReply(error.reason),
                     ) {
                         return consume_observation(result?, &mut consume);
                     }

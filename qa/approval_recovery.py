@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from run import ROOT, native, worker
+from run import native, worker
 
 
 def check(cli, origin, state):
@@ -27,7 +27,7 @@ def check(cli, origin, state):
     def call(key, *args, data=None):
         argv, env = command(key, *args)
         result = subprocess.run(
-            argv, env=env, text=True, input=data, capture_output=True, check=True, timeout=10,
+            argv, cwd=state, env=env, text=True, input=data, capture_output=True, check=True, timeout=10,
         ).stdout
         return result.strip() if args == ("pubkey",) else json.loads(result)
 
@@ -49,7 +49,7 @@ def check(cli, origin, state):
     }))["id"]
     argv, env = command(3, "--debug", "approve", proposal)
     opt_out = subprocess.run(
-        argv, env={**env, "TIXOLOGY_RECOVERY_BUDGET_MS": "0"},
+        argv, cwd=state, env={**env, "TIXOLOGY_RECOVERY_BUDGET_MS": "0"},
         capture_output=True, timeout=5,
     )
     assert opt_out.returncode == 1, opt_out.stderr.decode(errors="replace")
@@ -60,7 +60,7 @@ def check(cli, origin, state):
     assert [event.get("http_status") for event in zero_budget_requests] == [409]
     assert call(2, "approvals", "show", proposal)["outcome"] == "pending"
     started = time.monotonic()
-    reviewer = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    reviewer = subprocess.Popen(argv, cwd=state, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         pending_input = b""
         with selectors.DefaultSelector() as selector:

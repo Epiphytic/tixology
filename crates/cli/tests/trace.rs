@@ -279,15 +279,23 @@ fn watch_control_frames_do_not_look_like_task_notifications() {
     json(fixture.cli("repo", &origin, &["trace", "enable"]));
     let server = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
         let mut ws = tungstenite::accept(stream).unwrap();
         ws.send(Message::Ping(vec![42].into())).unwrap();
         ws.send(Message::Text(r#"{"status":"ready"}"#.into()))
             .unwrap();
+        assert_eq!(ws.read().unwrap(), Message::Pong(vec![42].into()));
         ws.close(Some(CloseFrame {
             code: CloseCode::Normal,
             reason: "".into(),
         }))
         .unwrap();
+        assert!(matches!(
+            ws.read(),
+            Ok(Message::Close(_)) | Err(tungstenite::Error::ConnectionClosed)
+        ));
     });
     let output = fixture.cli("repo", &origin, &["watch", "--task", "fixture-ticket"]);
     server.join().unwrap();
@@ -546,4 +554,49 @@ fn standalone_local_recovery_journals_are_directory_scoped() {
     assert_eq!(report("local-a")["scope"]["kind"], "standalone_local");
     assert_eq!(report("local-a")["events"].as_array().unwrap().len(), 1);
     assert_eq!(report("local-b")["events"], serde_json::json!([]));
+}
+
+#[test]
+fn recovery_report_resolves_federated_profile_origin_without_credentials() {
+    let fixture = Fixture::new();
+    let profiles = fixture.0.join("tixology/profiles");
+    fs::create_dir_all(&profiles).unwrap();
+    fs::write(
+        profiles.join("oidc-fixture.json"),
+        serde_json::json!({
+            "kind": "oidc",
+            "origin": "https://oidc-project.test",
+            "server_profile": "oidc-server",
+            "issuer": "https://issuer.test",
+            "client_id": "fixture",
+            "audience": "fixture",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let command = || {
+        let mut command = fixture.local_command("repo");
+        command.args(["--profile", "oidc-fixture", "--project", "fixture"]);
+        command
+    };
+    // Explicit environment credentials make selection fail without contacting
+    // a provider. The profile has already supplied the resolved project origin.
+    let failed = command()
+        .args(["status", "private-ticket"])
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(2));
+    let report = json(
+        command()
+            .env_remove("TIXOLOGY_SECRET_KEY")
+            .args(["trace", "recovery-report"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(report["scope"]["kind"], "checkout_project");
+    assert_eq!(report["events"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        report["events"][0]["command"],
+        serde_json::json!(["status"])
+    );
 }

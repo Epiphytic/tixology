@@ -20,8 +20,12 @@ enum Operation {
     OidcDiscovery,
     OidcJwks,
     OidcTokenExchange,
+    FederatedProfileLock,
+    SpiffeJwt,
+    SpiffeX509,
     Inventory,
     Command,
+    #[serde(other)]
     Other,
 }
 
@@ -40,6 +44,7 @@ enum Reason {
     #[value(alias = "http_429")]
     RateLimited,
     #[value(
+        alias = "http_500",
         alias = "http_502",
         alias = "http_503",
         alias = "http_504",
@@ -52,9 +57,12 @@ enum Reason {
     Handshake,
     #[value(alias = "authorization", alias = "auth")]
     AuthorityEnded,
+    ApprovalUnconfirmed,
+    RetryBackoff,
     ConnectionRefused,
     Deadline,
     LockBusy,
+    DeploymentPending,
     ProviderConfig,
     ProviderRejected,
     Refresh,
@@ -67,10 +75,12 @@ enum Reason {
     SocketPeerMismatch,
     SocketPermissions,
     InvalidArguments,
+    #[value(alias = "input_error")]
     ActionRequired,
     CommandFailed,
     CommandOutcomeUnknown,
     ChildFailed,
+    #[serde(other)]
     Other,
 }
 
@@ -79,14 +89,16 @@ enum Reason {
 enum Outcome {
     #[value(alias = "retrying")]
     Retry,
-    #[value(alias = "success", alias = "reconnected")]
+    #[value(alias = "reconnected")]
     Recovered,
-    #[value(alias = "failure", alias = "failed", alias = "unknown_outcome")]
+    #[value(alias = "failure", alias = "failed")]
     Unresolved,
     Exhausted,
     Permanent,
+    #[value(alias = "unknown_outcome")]
     Uncertain,
     #[default]
+    #[serde(other)]
     Other,
 }
 
@@ -418,6 +430,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unknown_journal_label_variants_survive_deserialization() {
+        let record = json!({
+            "operation": "future_socket",
+            "reason": "future_condition",
+            "outcome": "future_outcome",
+            "episode": 2,
+            "attempt": 1,
+        });
+        let retained: RecoveryAttempt = serde_json::from_value(record).unwrap();
+        let summarized = serde_json::to_value(retained).unwrap();
+        assert_eq!(summarized["operation"], "other");
+        assert_eq!(summarized["reason"], "other");
+        assert_eq!(summarized["outcome"], "other");
+        assert_eq!(summarized["episode"], 2);
+    }
+
+    #[test]
+    fn only_actual_recovery_is_normalized_as_recovered() {
+        assert!(Outcome::from_str("success", false).is_err());
+        assert!(matches!(
+            Outcome::from_str("unknown_outcome", false),
+            Ok(Outcome::Uncertain)
+        ));
+    }
+
+    #[test]
     fn recovery_caller_categories_are_allowlisted() {
         for label in [
             "http",
@@ -455,6 +493,7 @@ mod tests {
             "protocol",
             "transport",
             "authority_ended",
+            "approval_unconfirmed",
         ] {
             assert!(Reason::from_str(label, false).is_ok(), "{label}");
         }

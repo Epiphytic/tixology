@@ -243,59 +243,6 @@ fn first_retained_work_conflict_is_never_reconciled_as_a_prior_write() {
 }
 
 #[test]
-fn retained_work_requires_the_same_author_live_version_and_content() {
-    let credentials = credentials();
-    let principal = credentials.public_key().unwrap();
-    let route = "/nodes/doc";
-    let archive_route = "/tasks/doc/revision/5";
-    let node = json!({
-        "id":"doc","path":"/task/doc/","version":4,"title":"Edited","document":{"value":1}
-    });
-    for (author, live_version, live_value, accepted) in [
-        (principal.as_str(), 4, 1, true),
-        ("different-author", 4, 1, false),
-        (principal.as_str(), 5, 1, false),
-        (principal.as_str(), 4, 2, false),
-    ] {
-        let request = Request::new(
-            Method::PUT,
-            route,
-            Some(
-                json!({
-                    "expected_version":3,"title":"Edited","document":{"value":1}
-                })
-                .to_string()
-                .into_bytes(),
-            ),
-        );
-        let archive = json!({"revision":5,"author":author,"task":node});
-        let mut live = node.clone();
-        live["version"] = json!(live_version);
-        live["document"]["value"] = json!(live_value);
-        let mut reads = VecDeque::from(vec![(archive_route, archive)]);
-        if author == principal {
-            reads.push_back((route, live));
-        }
-        let url = request.url("http://127.0.0.1:1", "sample").unwrap();
-        let result = retained_update(
-            &request,
-            &url,
-            &credentials,
-            5,
-            &mut Recovery::start(),
-            &mut |request, _, _, _| {
-                let (route, reply) = reads.pop_front().expect("unexpected HTTP attempt");
-                assert_eq!(request.method, Method::GET);
-                assert_eq!(request.route, route);
-                Ok(response(200, reply.to_string()))
-            },
-        );
-        assert!(reads.is_empty());
-        assert_eq!(result, accepted.then_some(node.clone()));
-    }
-}
-
-#[test]
 fn retry_after_beyond_the_window_waits_without_issuing_a_request() {
     let mut recovery = Recovery::start();
     let start = Instant::now();

@@ -12,7 +12,7 @@ use super::{HttpExchange, Recovery, Transient, observe_http};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Cause {
     RetainedWork,
-    LostReply,
+    LostReply(&'static str),
 }
 
 pub(super) fn recover(
@@ -46,11 +46,12 @@ pub(super) fn recover(
         route: format!("/proposals/{id}"),
         principal,
     };
-    let observed = flow.resolve(cause);
     let reason = match cause {
         Cause::RetainedWork => "retained_work",
-        Cause::LostReply => "approval_unconfirmed",
+        Cause::LostReply(reason) => reason,
     };
+    flow.recovery.event(reason, "retry");
+    let observed = flow.resolve(cause);
     flow.recovery.event(
         reason,
         if observed.is_some() {
@@ -112,7 +113,7 @@ impl Approval<'_, '_> {
         if proposal["outcome"] != "pending" {
             return confirm(proposal, &self.principal, ticket.as_ref());
         }
-        if cause == Cause::LostReply {
+        if matches!(cause, Cause::LostReply(_)) {
             // An ambiguous first transmission is reconciled by signed read.
             // Only an explicit retained-work rejection authorizes a retry.
             return None;

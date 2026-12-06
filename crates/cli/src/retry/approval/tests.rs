@@ -109,7 +109,7 @@ fn lost_reply_only_reconciles_an_exact_same_reviewer_receipt() {
     for reviewer in [&principal[..], "another-reviewer"] {
         let receipt = approved(reviewer);
         let result = exercise(
-            Cause::LostReply,
+            Cause::LostReply("disconnect"),
             Duration::from_secs(3),
             &request,
             &url,
@@ -208,4 +208,77 @@ fn expired_recovery_budget_returns_control_without_probing() {
         [],
     );
     assert!(result.is_none());
+}
+
+#[test]
+fn approval_journal_keeps_transport_causes_and_one_terminal_event_per_episode() {
+    const CHILD: &str = "TIX_APPROVAL_JOURNAL_FIXTURE";
+    const TEST: &str = "retry::approval::tests::approval_journal_keeps_transport_causes_and_one_terminal_event_per_episode";
+    if std::env::var_os(CHILD).is_some() {
+        let (request, url, credentials, principal) = fixture();
+        for reason in ["disconnect", "http_503"] {
+            crate::execution_trace::begin_recovery(vec!["approve".into()], true);
+            let receipt = approved(&principal);
+            let result = exercise(
+                Cause::LostReply(reason),
+                Duration::from_secs(3),
+                &request,
+                &url,
+                &credentials,
+                [(Method::GET, PROPOSAL_ROUTE, receipt.clone())],
+            );
+            assert_eq!(result.unwrap().unwrap(), receipt);
+        }
+
+        crate::execution_trace::begin_recovery(vec!["approve".into()], true);
+        let mut recovery = Recovery::start();
+        recovery.deadline = Instant::now();
+        assert!(!recovery.pause(&Transient {
+            reason: "retained_work",
+            retry_after: Duration::ZERO,
+            not_sent: true,
+            error: unknown_outcome("fixture"),
+        }));
+        recovery.event("retained_work", "unresolved");
+        return;
+    }
+
+    let directory = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .env_clear()
+        .env("HOME", directory.path())
+        .env("XDG_STATE_HOME", directory.path())
+        .env(CHILD, "1")
+        .current_dir(directory.path())
+        .args(["--exact", TEST, "--nocapture"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let events: Vec<_> = String::from_utf8(output.stderr)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .map(|event| event["recovery"].clone())
+        .collect();
+    let fields: Vec<_> = events
+        .iter()
+        .map(|record| {
+            (
+                record["reason"].as_str().unwrap(),
+                record["outcome"].as_str().unwrap(),
+                record["episode"].as_u64().unwrap(),
+                record["attempt"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("disconnect", "retry", 1, 1),
+            ("disconnect", "recovered", 1, 2),
+            ("server_unavailable", "retry", 1, 1),
+            ("server_unavailable", "recovered", 1, 2),
+            ("retained_work", "unresolved", 1, 1),
+        ]
+    );
 }
