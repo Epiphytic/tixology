@@ -485,6 +485,9 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TABLE task_workflow_pins;
+            DROP TABLE workflow_packages;
+            DROP INDEX task_workflow_prior_claim;
             DROP TABLE task_actions;
             DROP TABLE task_action_runs;
             DROP TABLE task_action_usage;
@@ -576,7 +579,7 @@ def check_upgrade(config, state, database, signer):
         columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
         assert columns.isdisjoint({"task_open", "accepted_at", "accepted_by", "accepted_implicitly"})
         assert not db.execute(
-            "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases', 'task_actions')"
+            "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases', 'task_actions', 'task_workflow_pins')"
         ).fetchall()
         db.execute("DROP TABLE task_handoffs")
         db.commit()
@@ -587,7 +590,9 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (15,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (16,)
+        assert db.execute("SELECT count(*) FROM task_workflow_pins").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM workflow_packages").fetchone() == (0,)
         accepted_at, accepted_by, implicit = db.execute(
             "SELECT accepted_at, accepted_by, accepted_implicitly FROM nodes WHERE id = 'alarm-task'"
         ).fetchone()

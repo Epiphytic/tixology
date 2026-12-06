@@ -139,7 +139,7 @@ struct Options {
 enum WorkflowCommand {
     /// Validate a Turtle package locally (- for standard input)
     Validate { file: std::path::PathBuf },
-    /// Read the task’s pinned workflow from the project
+    /// Read the task's pinned workflow from the project
     Status { id: String },
 }
 

@@ -27,3 +27,51 @@ fn existing_open_tasks_share_an_upgrade_acceptance_timestamp() {
         .unwrap();
     assert_eq!(state, (2, 1, None));
 }
+
+#[test]
+fn workflow_storage_upgrade_preserves_legacy_leases_and_immutable_package_identity() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    for sql in &tixology_domain::MIGRATIONS[..15] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO nodes (id,path,title,task_open,accepted_at)
+         VALUES ('leased','/task/leased/','Existing lease',1,1),('new','/task/new/','New task',1,NULL);
+         INSERT INTO task_leases (task_id,owner,token,expires_at,claimed_at)
+         VALUES ('leased','owner','fixture-token',100,1);",
+    )
+    .unwrap();
+    for sql in &tixology_domain::MIGRATIONS[15..] {
+        conn.execute_batch(sql).unwrap();
+    }
+    let state: (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM task_leases WHERE task_id='leased' AND expires_at=100),
+                    (SELECT count(*) FROM task_workflow_pins)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(state, (1, 0));
+    conn.execute_batch(
+        "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+         VALUES ('digest', 'urn:workflow', '1', 'fixture'), ('other', 'urn:workflow', '2', 'fixture');
+         INSERT INTO task_workflow_pins (task_id, digest, state)
+         VALUES ('new', 'digest', 'urn:state:ready');",
+    )
+    .unwrap();
+    assert!(
+        conn.execute("UPDATE workflow_packages SET turtle = 'replacement'", [])
+            .is_err()
+    );
+    assert!(
+        conn.execute("UPDATE task_workflow_pins SET digest = 'other'", [])
+            .is_err()
+    );
+    assert!(
+        conn.execute("DELETE FROM workflow_packages WHERE digest = 'other'", [])
+            .is_err()
+    );
+    assert!(conn.execute("DELETE FROM task_workflow_pins", []).is_err());
+}

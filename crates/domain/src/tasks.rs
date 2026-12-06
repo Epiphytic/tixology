@@ -322,17 +322,22 @@ impl Operation<'_> {
         let input: ClaimRequest = self.parse()?;
         let deadline = self.lease_deadline(input.lease_seconds)?;
         for lease in self.query(
-            "SELECT l.task_id, l.token, l.generation, l.claim_grant_id, l.expires_at, n.path
+            concat!(
+                "SELECT l.task_id, l.token, l.generation, l.claim_grant_id, l.expires_at, n.path
              FROM task_leases l
              JOIN nodes n ON n.id = l.task_id
              LEFT JOIN task_state s ON s.task_id = n.id
              WHERE l.owner = ?1 AND l.expires_at > ?2 AND n.task_open = 1
                AND (s.assignee IS NULL OR s.assignee = l.owner)
+               AND ",
+                legacy_workflow_gate!(),
+                "
                AND NOT EXISTS (
                    SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
                    WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL
                )
-             ORDER BY l.claimed_at, l.task_id",
+             ORDER BY l.claimed_at, l.task_id"
+            ),
             &[json!(self.req.principal), json!(self.req.now)],
         )? {
             let id = lease["task_id"].as_str().ok_or_else(Failure::internal)?;
@@ -557,6 +562,12 @@ impl Operation<'_> {
         node: &StoredNode,
         revision: Option<i64>,
     ) -> Result<Value, Failure> {
+        if self.workflow_pin(id)?.is_some() {
+            return Err(Failure::new(
+                409,
+                "pinned workflow controls task completion",
+            ));
+        }
         self.record_work_completion(node, revision)?;
         self.query(
             "INSERT INTO task_state (task_id, completed_at) VALUES (?1, ?2)
