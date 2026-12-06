@@ -85,7 +85,8 @@ PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/a
 :history a :History;
 l: 'Tixology repository history';
 n: 'Initial commit and PRs. The ontology PR carried the scoped-import design. GitHub supplies merge dates.';
-:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange.
+:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange,
+  :managedCodexSignerPreflightChange,:managedCodexSignerPreflightPr.
 
 :initial a :Commit;
 l: 'Initialize Rust library';
@@ -1173,7 +1174,9 @@ ev: depsReview:,<pull/31/files>.
 
 :continuousOntologyReviewChange a pr:;
 l: 'docs(plugin): guide continuous independent ontology review';
-no: 32; :url <pull/32>; s: 'open';
+no: 32; :url <pull/32>; s: 'merged';
+m: c:a160cc0914a3c64a08165acc71bb68d719036b20;
+at: '2026-12-06T03:25:14Z'^^dt:;
 f: :workflowHandoffPlan;
 i: 'workflow-handoffs-4', 'tixology-knf.4';
 on: :continuousOntologyReview,:proposeAcceptedPhaseGates,rg:,wf:;
@@ -1196,3 +1199,41 @@ i: 'workflow-handoffs-1';
 on: :proposeAcceptedPhaseGates,:continuousOntologyReview,rg:,:tasks;
 n: 'The receipt for the signed review of proposal e200a081c1b802326e0df66985c7b3c9571128f60d84cee50ede9b364c70fa6e records approved by reviewer public signer 68e939a39ccf for proposer public signer a090f9d017d3 and records /spec/repository/, source specification, at version 4. The exported graph matched the prior 703 triples plus the five approved assertions. Preserve those assertions in the repository specification for its next publication.';
 ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, handoffs:\#1-persist-acceptance-and-phase-gates, st:, <pull/32/files>.
+
+:managedCodexSignerPreflightChange a :Change;
+l: 'Develop scoped signer preflight for managed Codex workers';
+f: :unattendedAgentSession, :continuousOntologyReviewChange;
+in: :managedCodexSignerPreflightPr;
+i: 'plugin-sandbox-signing-preflight', 'verify-preflight-review', 'tixology-knf.4.1';
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession, :gitScopedIdentities, rg:;
+n: 'Under development on feat/build32-preflight from a160cc0. The initial implementation adds the Codex executor probe, launcher and loop checks, worktree and worker guidance, and plugin manifest updates. The follow-up to c3bf171 adds a signed read of the claimed ticket before turn launch, requires an inline prompt, ignores executor requests whose IDs collide with probe calls and updates the worker guidance. Adapter regressions cover these changes, an executor timeout before claim and the macOS managed Codex no-prompt flag. A separate Codex 0.172.0 macOS contract fixture uses disposable sockets to check that an enabled network proxy permits the exact signer socket and denies an unrelated socket. It also checks command timeout and output bounds. The original direct-network profile did not enforce the socket allowlist. The follow-up enables the proxy, disables SOCKS, and uses a TLS tunnel to an explicitly allowed project host. Both repository ontologies record the follow-up.';
+ev: c:98b0b3116a5fda613d59ae7cd1e38843032f327a, c:c3bf1716d560133b775e9545aea00c50ba8b74aa,
+  c:887ec210bf715a3f9f8996eea24616f23c3ae4f9, c:3f2f1ee777a7786b122e87d5b3830dbf4686fefe,
+  <pull/36>, st:, ht:, ot:.
+
+:managedCodexSignerPreflightPr a pr:;
+l: 'feat(plugin): check scoped signing before Codex worker claims';
+no: 36; :url <pull/36>; s: 'open';
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession, :gitScopedIdentities, rg:;
+n: 'The PR verification notes record regression failures on the base, 41 passing adapter tests, and the pinned macOS Codex 0.172.0 contract. The 3f2f1ee qualification denies a decoy socket and an unrelated HTTPS host, and verifies a signed read in the actual Codex worker shell through the configured proxy. SQLite qualifies signed proposal and Stop attribution from fresh worker sessions and same-signer lease resumption after the binding is filtered.';
+ev: <pull/36>, <pull/36/files>, c:98b0b3116a5fda613d59ae7cd1e38843032f327a, qa:agent_turn.py.
+
+:checkSigningAcrossCodexWorkerBoundary a d:;
+l: 'Require signing checks in the managed worker command executor';
+in: :managedCodexSignerPreflightChange;
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession;
+n: 'Check the enrolled signer and a signed project read before claiming, then check the inherited binding and lease before launching the turn. Fail closed when the probe cannot mirror supported local exec options or run under the worker configuration. Preserve the task-scoped signer and retained binding when recovering from a post-claim failure.';
+ev: <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/codex_preflight.py>,
+  <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/worker_loop.py>,
+  <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/qa/agent_turn.py>.
+
+:checkSignedTicketReadBeforeCodexTurn a d:;
+l: 'Require a signed read of the bound ticket before starting a Codex turn';
+in: :managedCodexSignerPreflightChange;
+:supersedes :checkSigningAcrossCodexWorkerBoundary;
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession;
+n: 'Keep the signed queue read before claiming. Check the expected binding and live lease after claiming, then use the ticket reference from that binding for a signed read in the configured Codex executor. Treat read failure as a bound preflight failure so the launcher stops with the binding retained. Require an inline prompt for a fresh local exec and distinguish executor requests from replies when they use the same ID.';
+ev: <pull/36/files>,
+  <blob/887ec210bf715a3f9f8996eea24616f23c3ae4f9/integrations/agent-turn/scripts/codex_preflight.py>,
+  <blob/887ec210bf715a3f9f8996eea24616f23c3ae4f9/qa/agent_turn.py>,
+  <blob/3f2f1ee777a7786b122e87d5b3830dbf4686fefe/qa/codex_preflight_contract.py>, st:, ht:.

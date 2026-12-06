@@ -17,7 +17,7 @@ def read_result(command, env=None, timeout=30):
     return json.loads(response.stdout)
 
 
-def serve(binary, directory, max_tickets, launch):
+def serve(binary, directory, max_tickets, preflight, launch):
     if not directory.is_absolute():
         raise ValueError("worker state directory must be absolute")
     metadata = directory.stat()
@@ -41,6 +41,7 @@ def serve(binary, directory, max_tickets, launch):
                 "TIXOLOGY_CLAIM_CONTEXT", "TIXOLOGY_TURN_HOOK", "TIXOLOGY_TRACE_REVISION"):
         os.environ.pop(key, None)
     while max_tickets is None or launched < max_tickets:
+        preflight()
         state = Path(tempfile.mkdtemp(prefix="claim-", dir=directory))
         binding = state / "binding.json"
         context = state / "context.json"
@@ -70,7 +71,7 @@ def serve(binary, directory, max_tickets, launch):
                 raise ValueError("the service did not confirm completion")
         except BaseException:
             if binding.exists():
-                print(f"Worker stopped. Retained binding {binding}. Restart the loop with the same signer to resume its live claim.", file=sys.stderr)
+                print(f"Worker stopped. Retained binding {binding}. Resume its live claim with the same signer in a host that can sign.", file=sys.stderr)
             elif not any(state.iterdir()):
                 state.rmdir()
             raise
