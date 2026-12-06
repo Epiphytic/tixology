@@ -21,7 +21,7 @@ def probe_command(host):
     exec_seen = False
     args = iter(host[1:])
     for arg in args:
-        if arg == "exec" and not exec_seen:
+        if arg in ("exec", "e") and not exec_seen:
             exec_seen = True
             continue
         if arg == "--" or not arg.startswith("-"):
@@ -73,7 +73,7 @@ def exchange(process, method, params=None, request_id=None):
         return None
     for line in process.stdout:
         response = json.loads(line)
-        if response.get("id") == request_id:
+        if isinstance(response, dict) and response.get("id") == request_id:
             result = response.get("result")
             if isinstance(result, dict):
                 return result

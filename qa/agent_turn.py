@@ -37,6 +37,9 @@ class AgentTurn(unittest.TestCase):
             "    os.execvpe(command[0], command, {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
             "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
             "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
+            "if sys.argv[1:] == ['ready']:\n"
+            "    print('[]')\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['credentials', 'workspace']:\n"
             "    if not os.environ.get('TEST_WORKSPACE'): sys.exit(2)\n"
             "    wrong_workspace = os.getcwd() == os.environ.get('TEST_OTHER_WORKSPACE')\n"
@@ -447,22 +450,25 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
             "profile": "scoped-profile", "public_key": "a" * 64, **changes,
         })
 
-    def codex_worker_fixture(self, options, probe_exit=0, bound_probe_exit=None):
+    def codex_worker_fixture(self, options, probe_exit=None, bound_probe_exit=None, malformed=False):
         codex = self.directory / "codex"
         log = self.directory / "codex-probe.json"
         codex.write_text(
             f"#!{sys.executable}\n"
-            "import json, os, pathlib, sys\n"
+            "import json, os, pathlib, subprocess, sys\n"
             "if sys.argv[1] == 'app-server':\n"
             "    assert os.environ['TIXOLOGY_SESSION_CAPABILITY'] == 'fake'\n"
+            f"    if {malformed!r}: print('[]', flush=True)\n"
             "    for line in sys.stdin:\n"
             "        request = json.loads(line)\n"
             "        if request['method'] == 'command/exec':\n"
             f"            with pathlib.Path({str(log)!r}).open('a') as log: print(json.dumps([sys.argv[2:], request['params']['command']]), file=log)\n"
-            f"            result = {{'exitCode': {probe_exit}}}\n"
-            f"            bound_exit = {bound_probe_exit!r}\n"
+            f"            exit_code, bound_exit = {probe_exit!r}, {bound_probe_exit!r}\n"
             "            if os.environ.get('TIXOLOGY_TURN_BINDING') and bound_exit is not None:\n"
-            "                result = {'exitCode': bound_exit}\n"
+            "                exit_code = bound_exit\n"
+            "            if exit_code is None:\n"
+            "                exit_code = subprocess.run(request['params']['command']).returncode\n"
+            "            result = {'exitCode': exit_code}\n"
             "        else: result = {}\n"
             "        if 'id' in request: print(json.dumps({'id': request['id'], 'result': result}), flush=True)\n"
             "    sys.exit(0)\n"
@@ -526,6 +532,11 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
         self.assertIn("Signing preflight blocked", result.stderr)
         self.assertEqual(list(state.iterdir()), [])
         self.assertFalse(log.exists())
+
+    def test_codex_signing_probe_ignores_nonobject_output(self):
+        result, _, log = self.codex_worker_fixture([], malformed=True)
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(log.read_text().splitlines()), 3)
 
     def test_bound_worktree_launches_and_delivers_without_signer_environment(self):
         self.env.pop("TIXOLOGY_PROFILE")

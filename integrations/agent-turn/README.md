@@ -181,7 +181,7 @@ delivery it removes its own per-ticket state files. The signer stays attached
 to the supervisor across host sessions. Use `--max-tickets N` before `--` to
 stop after a finite number of accepted completions.
 
-For a managed local `codex exec` worker, the launcher checks the scoped
+When a managed worker invokes `codex exec` directly, the launcher checks the scoped
 signer and runs a signed read in Codex's configured command executor before
 each claim. It checks the inherited binding and lease again before starting
 the turn. It accepts ordinary local Codex exec options and stops on host
