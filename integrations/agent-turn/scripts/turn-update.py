@@ -23,6 +23,7 @@ from turn_binding import identifier, read_binding
 
 DELIVERY_LOCK_EVENTS = ("contended", "recovered", "exhausted")
 
+
 def host_turn(event):
     if event.get("hook_event_name") == "Stop":
         if "turn_id" in event:
@@ -130,11 +131,21 @@ def enqueue(database, binding, host, turn_id, trace_env):
 
 
 def record_lock_event(database, event):
-    with database:
-        database.execute("""
-            INSERT INTO delivery_lock_recovery (event, count) VALUES (?, 1)
-            ON CONFLICT(event) DO UPDATE SET count = count + 1
-        """, (event,))
+    # These counters are lower bounds. Drop an event if the database cannot
+    # accept it immediately so telemetry cannot delay or reject delivery.
+    try:
+        timeout = database.execute("PRAGMA busy_timeout").fetchone()[0]
+        database.execute("PRAGMA busy_timeout = 0")
+        try:
+            with database:
+                database.execute("""
+                    INSERT INTO delivery_lock_recovery (event, count) VALUES (?, 1)
+                    ON CONFLICT(event) DO UPDATE SET count = count + 1
+                """, (event,))
+        finally:
+            database.execute(f"PRAGMA busy_timeout = {timeout}")
+    except sqlite3.Error:
+        pass
 
 
 def acquire_delivery_lock(database, lock, deadline):

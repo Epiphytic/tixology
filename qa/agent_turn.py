@@ -365,6 +365,21 @@ class AgentTurn(unittest.TestCase):
             {"turn_id": "codex:codex-turn-1", "state": None, "delivery": "pending"}
         ])
 
+    def test_busy_counter_database_does_not_reject_pending_delivery(self):
+        lock_path = self.binding.with_suffix(self.binding.suffix + ".lock")
+        outbox = self.binding.with_suffix(self.binding.suffix + ".sqlite3")
+        with mock.patch.object(sys, "path", [str(HOOK.parent), *sys.path]):
+            acquire = runpy.run_path(str(HOOK))["acquire_delivery_lock"]
+        with lock_path.open("a") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn("pending", self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="0").stderr)
+            with sqlite3.connect(outbox, timeout=0.25) as database, sqlite3.connect(outbox) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                with lock_path.open("a") as contender:
+                    self.assertFalse(acquire(database, contender, time.monotonic()))
+                self.assertEqual(database.execute("PRAGMA busy_timeout").fetchone(), (250,))
+                self.assertEqual(database.execute("SELECT delivery FROM updates").fetchall(), [("pending",)])
+
     def test_invalid_and_overflowing_budget_still_enqueue_stop(self):
         for turn, budget in [("malformed", "not-a-budget"), ("overflow", "18446744073709551616")]:
             attempt = self.invoke({**self.codex, "turn_id": turn},

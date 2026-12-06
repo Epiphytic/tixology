@@ -465,6 +465,9 @@ mod tests {
             "oidc_discovery",
             "oidc_jwks",
             "oidc_token_exchange",
+            "federated_profile_lock",
+            "spiffe_jwt",
+            "spiffe_x509",
             "inventory",
         ] {
             assert!(Operation::from_str(label, false).is_ok(), "{label}");
@@ -494,6 +497,7 @@ mod tests {
             "transport",
             "authority_ended",
             "approval_unconfirmed",
+            "deployment_pending",
         ] {
             assert!(Reason::from_str(label, false).is_ok(), "{label}");
         }
