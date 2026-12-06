@@ -1766,7 +1766,8 @@ ev: b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-t
 
 :boundGitActivityChange a pr:;
 l: 'feat(actions): record Git activity for bound host runs';
-no: 52; :url <pull/52>; s: 'open';
+no: 52; :url <pull/52>; s: 'merged';
+m: c:8b74606411de2fb2808deecb572e2db5408a2dab; at: '2026-12-06T08:24:03Z'^^dt:;
 f: :agentActivityPlan, :boundHostActivityChange;
 on: :boundGitActivity, :boundHostActivity, :taskActionEvidence, hooks:, rg:;
 n: 'Delivers Git evidence from phase 3 of the agent activity dashboard plan. Adds host-local command and ref observations under the existing A2 outbox binding. Extends the version 1 Git ref payload to distinguish repository and worktree scopes and to represent a symbolic HEAD change at the same object ID. Keeps separate author and commit timestamps. Twelve real Git fixtures exercise custom hooks, read and failure evidence, external changes, symbolic HEAD transitions, simultaneous linked worktrees, exclusion, batch receipts and unavailable storage. Independent Claude review identified two gaps. Follow-up regressions verify that a newly excluded ref produces a gap without exposing its name and that an unavailable collector import preserves Git output and exit status. A broader independent review reproduced cross-task shared-ref name exposure and false HEAD attribution after a transient nested run. The collector now fences snapshot comparisons with local run presence, suppresses ambiguous evidence and resets its baseline. A SQLite contention fixture verifies that successful collection resumes with a coverage gap before reporting further changes. A separate fixture verifies that a continuing observation failure records its closing interval when the checkout returns. The launcher fixture checks distinct signed runs across a supervised handoff. The eight signed HTTP action tests passed on native SQLite and local workerd, including round-trip and exact replay of real collector envelopes, acceptance of symbolic targets and rejection of invalid scope or unknown fields. Reconciles both repository ontologies and records the verified merge of PR 49.';
@@ -1820,14 +1821,16 @@ ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs
 
 :history :includes :deterministicRdfUploadA3Change.
 
-:deterministicRdfUploadA3Change a :Change;
-l: 'Preflight and spool Turtle publication inputs locally';
+:deterministicRdfUploadA3Change a pr:;
+l: 'feat(rdf): preflight Turtle publication inputs';
+no: 53; :url <pull/53>; s: 'open';
 i: 'rdf-publication-a3';
 f: :deterministicRdfUploadA2Change, :linkedRdfPublicationPlan;
 on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:;
-n: 'Implements section A preflight and reproducible manifests for file and stdin input. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. Reconciles the recorded merge of PR 51.';
-ev: <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
-  c:0fc81cf926675964c2089d46b78619fe128e9926, <pull/51>,
+n: 'Implements section A preflight and reproducible manifests for file and stdin input. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. Reconciles the recorded merges of PRs 51 and 52.';
+ev: <pull/53>, <pull/53/files>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
+  <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
+  c:0fc81cf926675964c2089d46b78619fe128e9926, <pull/51>, c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/52>,
   cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs, st:, ht:, ot:.
 
 :preflightCompleteRdfInputLocally a d:;
