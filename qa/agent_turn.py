@@ -617,6 +617,8 @@ if os.environ.get("TIXOLOGY_INTAKE_HOST") == "claude":
                    input=json.dumps(event), text=True, capture_output=True)
 raw = Path(os.environ["TIXOLOGY_CLAIM_CONTEXT"]).read_text()
 assert all(marker not in raw for marker in ("FIXTURE_LEASE_SECRET", "STALE_GRAPH_ONLY", "PRIVATE_CATALOG"))
+if os.environ.get("TEST_ACTIONS_COMPLETE"):
+    subprocess.run(["git", "status", "--porcelain"], capture_output=True, check=True)
 context = json.loads(raw)
 ticket = context["task"]["id"]
 assert context["context"]["rules"] == ["PINNED"]
@@ -652,13 +654,19 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
         self.assertEqual(result.returncode, 0, result.stderr)
         records = [json.loads(line) for line in actions.read_text().splitlines()]
         self.assertEqual([route for route, _ in records], [
-            "/tasks/ticket-1/actions/runs", "/tasks/ticket-1/actions", "complete", "/tasks/ticket-1/actions",
-            "/tasks/ticket-2/actions/runs", "/tasks/ticket-2/actions", "complete", "/tasks/ticket-2/actions",
+            "/tasks/ticket-1/actions/runs", "/tasks/ticket-1/actions", "/tasks/ticket-1/actions",
+            "complete", "/tasks/ticket-1/actions",
+            "/tasks/ticket-2/actions/runs", "/tasks/ticket-2/actions", "/tasks/ticket-2/actions",
+            "complete", "/tasks/ticket-2/actions",
         ])
-        first, second = records[0][1], records[4][1]
+        first, second = records[0][1], records[5][1]
         self.assertNotEqual(first["run_id"], second["run_id"])
         self.assertEqual(first["worktree_id"], second["worktree_id"])
         self.assertEqual(first["host"], "claude_code")
+        for _, batch in (records[2], records[7]):
+            (command,) = batch["events"]
+            self.assertEqual(command["type"], "git_command")
+            self.assertEqual(command["payload"]["operation"], "status")
         self.assertEqual(list(state.iterdir()), [])
 
     def test_worker_loop_opens_credentials_once_before_claim_and_all_hooks(self):

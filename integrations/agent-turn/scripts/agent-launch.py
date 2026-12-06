@@ -59,7 +59,7 @@ def launch(binary, runner, command, env=None, *, activity_host=None):
     status = None
     try:
         if activity is not None:
-            activity.thread.start()
+            activity.start()
         status = child.wait()
     finally:
         if activity is not None:
