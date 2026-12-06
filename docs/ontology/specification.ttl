@@ -394,9 +394,17 @@ t: wt:local.py, q:imports.rs;
 :repositoryOntologies a k:;
 u: :specification;
 l: 'Repository specification and history ontologies';
-c: 'The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tasks and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. Compare exported and checked-in graphs.';
-i: <AGENTS.md>, doc:ontology\/vocabulary.ttl;
+c: 'The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tasks and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. Compare exported and checked-in graphs. During parallel delivery, an independent reviewer resolves worker proposals for the main project ontology and reports their dispositions to the coordinator.';
+i: <AGENTS.md>, doc:ontology\/vocabulary.ttl, h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase;
 t: q:repository_ontology.rs, q:imports.rs.
+
+:continuousOntologyReview a k:;
+u: :repositoryOntologies;
+l: 'Continuously review worker proposals for the main project ontology';
+c: 'A worker submits a complete replacement for the designated specification source using the observed graph version, preserving unrelated assertions and attaching evidence. A separately scoped, independent reviewer waits for and drains pending proposals, checks the semantic diff and evidence, and records a disposition with a distinct signer. After reconnect, refresh the authorized queue and check the audit before retrying an uncertain decision. Stale proposals require a fresh graph baseline and a new review. The coordinator monitors reviewer liveness and outstanding dispositions and reconciles live outcomes with the reviewed repository source before publication.';
+i: h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase, doc:task-loop.md\#continuous-ontology-review;
+t: q:repository_ontology.rs, pp:, qa:plugin_discovery.py;
+r:seeAlso :maintainIndependentOntologyReview.
 
 :agentWorkflows a k:;
 u: :tasks;
@@ -562,3 +570,11 @@ t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py.
 :workflowQueueWatches r:seeAlso :proposeStageDispatch.
 :supervisedWorkerLoop r:seeAlso :proposeStageDispatch.
 :verification r:seeAlso :workflowHandoffPlan.
+
+:proposeAcceptedPhaseGates a :Capability ;
+    r:label "Propose phase acceptance and prerequisite gates" ;
+    :partOf :tasks ;
+    r:comment "Planned under workflow-handoffs-1. An authorized actor accepts scoped work before a worker may claim it. Tasks inherit phase prerequisites. Verified integration satisfies a prerequisite by default, while an authorized edge override can use review approval for a pinned revision. A newer revision invalidates the override for new claims and affected active claimants receive a notice." ;
+    r:seeAlso <https://github.com/Epiphytic/tixology/blob/345c141bb8945f35504bfd7faffca33a8fbab0dc/docs/superpowers/plans/2026-12-05-workflow-handoffs.md> ;
+    i: doc:superpowers\/plans\/2026-12-05-workflow-handoffs.md\#1-persist-acceptance-and-phase-gates ;
+    t: q:repository_ontology.rs .
