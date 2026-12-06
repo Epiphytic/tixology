@@ -49,7 +49,12 @@ jobs:
           TIX_RELEASE_VERSION: 9.8.7
         run: |
           source .github/scripts/runner-rust.sh
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/cli-target"
           cargo install --locked --path crates/cli --root "$RUNNER_TEMP/cli"
+          cargo build --locked --release --manifest-path crates/cli/Cargo.toml --bin tix
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" \
+            python3 .github/scripts/release.py --verify-dep-info "$CARGO_TARGET_DIR/release/tix.d"
+          unset CARGO_TARGET_DIR
           cd "$RUNNER_TEMP"
           test "$(cli/bin/tix --version)" = 'tix 9.8.7'
           test "$(cli/bin/tixology --version)" = 'tixology 9.8.7'

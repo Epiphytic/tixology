@@ -45,12 +45,33 @@ class ReleaseInputs(unittest.TestCase):
             "docs/ontology/history.ttl", "README.md", "crates/worker/src/lib.rs",
             "qa/tests/imports.rs", "crates/cli/README.md", "crates/cli/tests/cli.rs",
             "Cargo.lock", "crates/identity/src/main.rs", "crates/cli/src/retry/scenarios.rs",
-            ".github/workflows/release.yml", "setup.sh", "integrations/plugin.json",
+            ".github/scripts/publish.sh", "setup.sh", "integrations/plugin.json",
         )})
         prs = [(docs, docs, 1)]
         self.assertIsNone(self.version(prs))
         tip = self.commit("fix: handle retry", {"crates/cli/src/main.rs": "code"})
         self.assertEqual(self.version(prs + [(tip, tip, 2)]), "v0.14.2")
+
+    def test_dep_info_detects_an_unlisted_embedded_input(self):
+        self.commit("add inputs", {"src/lib.rs": "", "data/new fixture.sql": ""})
+        dep = Path("tix.d")
+        dep.write_text(f"bin/tix: {Path.cwd()}/src/lib.rs\n")
+        release.verify_dep_info(dep)
+        dep.write_text(f"bin/tix: {Path.cwd()}/data/new\\ fixture.sql\n")
+        with self.assertRaisesRegex(ValueError, "data/new fixture.sql"):
+            release.verify_dep_info(dep)
+
+    def test_recipe_changes_and_publication_only_edits(self):
+        workflow = Path(release.__file__).resolve().parents[1] / "workflows/release.yml"
+        original = workflow.read_text()
+        path = ".github/workflows/release.yml"
+        self.commit("init recipe", {path: original})
+        publish = self.commit("fix: publish", {path: original.replace("bash .github/scripts/publish.sh", "echo publish")})
+        self.assertIsNone(self.version([(publish, publish, 1)]))
+        build = self.commit("fix: compiler", {path: original.replace("cargo build --locked", "cargo build --offline --locked")})
+        self.assertEqual(self.version([(build, build, 2)]), "v0.14.2")
+        setup = self.commit("fix: toolchain", {".github/scripts/runner-rust.sh": "new compiler"})
+        self.assertEqual(self.version([(setup, setup, 3)]), "v0.14.2")
 
     def test_build_inputs_trigger_individually_including_deletion(self):
         for name in ("crates/cli/src/tix.rs", "crates/cli/Cargo.lock", "Cargo.toml",

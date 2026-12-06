@@ -43,6 +43,9 @@ class ReleaseWorkflows(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(jobs[name]["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
         build = jobs["build"]
+        self.assertEqual(build["if"], "needs.select.outputs.tag != ''")
+        self.assertEqual(jobs["publish"]["needs"], ["select", "build"])
+        self.assertNotIn("if", jobs["publish"])
         self.assertEqual(build["runs-on"], {
             "group": "epiphytic-ci", "labels": "${{ matrix.labels }}",
         })

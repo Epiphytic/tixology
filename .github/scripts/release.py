@@ -3,10 +3,14 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
+
+import yaml
 from dataclasses import dataclass
+from pathlib import Path
 
 SEED = (0, 1, 0)
 WORKFLOW = ".github/workflows/release.yml"
@@ -21,6 +25,7 @@ RELEASE_INPUTS = (
     "src", "crates/cli/src", "crates/identity/src",
     "Cargo.toml", "crates/cli/Cargo.toml", "crates/identity/Cargo.toml",
     "crates/cli/Cargo.lock", "build.rs", "crates/cli/build.rs", "crates/identity/build.rs",
+    ".github/scripts/runner-rust.sh",
     ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml",
     "migrations/0001_initial.sql",  # included by src/lib.rs
     ":(exclude)crates/identity/src/main.rs",  # standalone tixology-sign binary
@@ -32,12 +37,46 @@ RELEASE_INPUTS = (
 )
 
 
-def release_inputs_changed(base, tip):
-    result = subprocess.run(["git", "diff", "--quiet", "--no-ext-diff", base, tip,
-                             "--", *RELEASE_INPUTS])
+def paths_changed(base, tip, paths):
+    result = subprocess.run(["git", "diff", "--quiet", "--no-ext-diff", "--no-renames",
+                             base, tip, "--", *paths])
     if result.returncode in (0, 1):
         return result.returncode == 1
     result.check_returncode()
+
+
+def verify_dep_info(dep_file):
+    root = Path(git("rev-parse", "--show-toplevel")).resolve()
+    covered = set(git("ls-files", "-z", "--", *RELEASE_INPUTS).split("\0"))
+    inputs = shlex.split(dep_file.read_text().split(": ", 1)[1])
+    local = {p.relative_to(root).as_posix() for name in inputs
+             if (p := Path(name).resolve()).is_relative_to(root)}
+    if not local or local - covered:
+        raise ValueError(f"check CLI release inputs against compiler dependencies: {sorted(local - covered)}")
+
+
+def build_recipe(revision):
+    if not git("ls-tree", revision, "--", WORKFLOW):
+        return None
+    workflow = yaml.load(git("show", f"{revision}:{WORKFLOW}"), Loader=yaml.BaseLoader)
+    job = workflow["jobs"]["build"]
+    # Capture compiler setup, target images and commands up to the build.
+    # Publishing and provenance steps run after the binary already exists.
+    steps = []
+    for step in job["steps"]:
+        steps.append({k: v for k, v in step.items() if k not in ("name", "id")})
+        if step.get("id") == "compile" or step.get("name") == "Build and smoke-test release binary":
+            break
+    else:
+        raise ValueError("release workflow build job has no recognized compile step")
+    return (workflow.get("env"), workflow.get("defaults"), job.get("env"), job.get("defaults"),
+            job.get("container"), job["strategy"]["matrix"], steps)
+
+
+def release_inputs_changed(base, tip):
+    if paths_changed(base, tip, RELEASE_INPUTS):
+        return True
+    return paths_changed(base, tip, [WORKFLOW]) and build_recipe(base) != build_recipe(tip)
 
 
 @dataclass(frozen=True)
@@ -194,6 +233,9 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if len(sys.argv) == 3 and sys.argv[1] == "--verify-dep-info":
+            verify_dep_info(Path(sys.argv[2]))
+        else:
+            main()
     except (ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"Release selection failed: {error}")
