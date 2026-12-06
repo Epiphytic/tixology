@@ -354,3 +354,69 @@ fn isolated_broker() {
     assert_eq!(result.unwrap_err().0, 17);
     server.join().unwrap();
 }
+
+#[test]
+fn broker_signs_large_rdf_frames_only_for_the_matching_route() {
+    let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
+    let mut broker = Broker {
+        credentials: &credentials,
+        profile: "fixture",
+        capability: "test",
+        public_key: credentials.public_key().unwrap(),
+        target: Target::new(Some("http://127.0.0.1"), Some("fixture")).unwrap(),
+        leases: HashMap::new(),
+    };
+    let body = br#"{"format":"turtle"}"#;
+    let url = "http://127.0.0.1/projects/fixture/imports?source=fixture";
+    let request = |url: &str, body: &[u8]| {
+        let mut body = body.to_vec();
+        body.resize(MAX_RDF_BODY_BYTES, b' ');
+        Action::Sign {
+            url: url.into(),
+            method: "POST".into(),
+            body,
+        }
+    };
+    let mut send = |action| {
+        let (client, server) = UnixStream::pair().unwrap();
+        thread::scope(|scope| {
+            let broker = &mut broker;
+            let handler = scope.spawn(move || broker.handle(server).unwrap());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            write_frame(
+                &client,
+                deadline,
+                &Outbound {
+                    capability: "test",
+                    profile: Some("fixture"),
+                    action: &action,
+                },
+            )
+            .unwrap();
+            let reply: std::result::Result<Option<String>, String> =
+                read_frame(&client, deadline).unwrap();
+            handler.join().unwrap();
+            reply
+        })
+    };
+
+    let action = request(url, body);
+    let signature = send(action).unwrap().unwrap();
+    let mut signed_body = body.to_vec();
+    signed_body.resize(MAX_RDF_BODY_BYTES, b' ');
+    assert_eq!(
+        tixology_identity::verify(&signature, url, "POST", &signed_body, now())
+            .unwrap()
+            .principal,
+        credentials.public_key().unwrap()
+    );
+    for action in [
+        request(url, br#"{"format":"beads"}"#),
+        request("http://127.0.0.1/projects/fixture/nodes", body),
+    ] {
+        assert_eq!(
+            send(action).unwrap_err(),
+            "request body exceeds signing session limit"
+        );
+    }
+}

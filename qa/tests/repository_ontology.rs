@@ -98,3 +98,28 @@ fn repository_graphs_resolve_vocabulary_capabilities_and_evidence() {
         }
     }
 }
+
+#[test]
+fn checked_in_history_fits_its_current_rdf_processing_budget() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/ontology/history.ttl");
+    let source = fs::read(path).unwrap();
+    let mut parsed = 0;
+    let mut expanded = 0;
+    for quad in RdfParser::from_format(RdfFormat::Turtle).for_slice(&source) {
+        let quad = quad.unwrap();
+        parsed += 1;
+        expanded += oxrdf::Triple::new(quad.subject, quad.predicate, quad.object)
+            .to_string()
+            .len()
+            + 3; // Space, period, newline match the import's canonical accounting.
+    }
+    const MAX_TRIPLES: usize = 2_048;
+    const MAX_BYTES: usize = 256 * 1024;
+    eprintln!(
+        "history: {parsed}/{MAX_TRIPLES} parsed triples, {expanded}/{MAX_BYTES} expanded bytes"
+    );
+    assert!(
+        parsed <= MAX_TRIPLES && expanded <= MAX_BYTES,
+        "history needs a publication scaling decision before it can round trip"
+    );
+}

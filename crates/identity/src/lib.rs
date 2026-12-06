@@ -12,7 +12,7 @@ use std::fmt;
 mod jwt;
 mod spiffe;
 mod trust;
-pub use jwt::{JwtConfig, jwt_principal, verify_http};
+pub use jwt::{JwtConfig, authenticate_http, jwt_principal, verify_http};
 #[cfg(not(target_arch = "wasm32"))]
 pub use jwt::{sign_dpop, sign_dpop_with_nonce, sign_token_endpoint_dpop};
 pub use spiffe::{spiffe_principal, spiffe_trust_domain};
@@ -203,6 +203,44 @@ fn event_hex<const N: usize>(hex: &str) -> Result<[u8; N], Error> {
     Ok(bytes)
 }
 
+enum BodyBinding {
+    Empty,
+    Digest([u8; 32], Error),
+    Independent,
+}
+
+/// An authenticated credential whose request body has not yet been verified.
+pub struct PendingVerification {
+    verified: Verified,
+    body_binding: BodyBinding,
+}
+
+impl PendingVerification {
+    /// Wrap a credential authenticated by a body-independent transport.
+    pub fn from_transport(verified: Verified) -> Self {
+        Self {
+            verified,
+            body_binding: BodyBinding::Independent,
+        }
+    }
+
+    /// Verify the body binding and that authentication is still current.
+    pub fn finish(self, body: &[u8], now: i64) -> Result<Verified, Error> {
+        if now > self.verified.valid_until {
+            return Err(Error::Timestamp);
+        }
+        match self.body_binding {
+            BodyBinding::Empty if !body.is_empty() => Err(Error::Request),
+            BodyBinding::Digest(expected, error)
+                if <[u8; 32]>::from(Sha256::digest(body)) != expected =>
+            {
+                Err(error)
+            }
+            _ => Ok(self.verified),
+        }
+    }
+}
+
 /// Verify a NIP-98 header against the exact absolute URL, method, and body.
 /// Pass the original path and query with the externally visible scheme and authority
 /// from the request or a trusted public-origin configuration.
@@ -214,6 +252,15 @@ pub fn verify(
     body: &[u8],
     now: i64,
 ) -> Result<Verified, Error> {
+    authenticate_nostr(header, url, method, now)?.finish(body, now)
+}
+
+fn authenticate_nostr(
+    header: &str,
+    url: &str,
+    method: &str,
+    now: i64,
+) -> Result<PendingVerification, Error> {
     if header.len() > MAX_HEADER_BYTES {
         return Err(Error::Header);
     }
@@ -235,24 +282,29 @@ pub fn verify(
     if event.tag("u")? != Some(url) || event.tag("method")? != Some(method) {
         return Err(Error::Request);
     }
-    match event.tag("payload")? {
-        Some(payload) if payload == hex::encode(Sha256::digest(body)) => {}
-        None if body.is_empty() => {}
-        _ => return Err(Error::Request),
-    }
+    let body_binding = match event.tag("payload")? {
+        Some(payload) => BodyBinding::Digest(
+            event_hex::<32>(payload).map_err(|_| Error::Request)?,
+            Error::Request,
+        ),
+        None => BodyBinding::Empty,
+    };
     if event.tag("nonce")?.is_some_and(|nonce| !valid_nonce(nonce)) {
         return Err(Error::Event);
     }
     verify_event_signature(&event)?;
 
-    Ok(Verified {
-        principal: event.pubkey,
-        event_id: event.id,
-        valid_until,
-        evidence: None,
-        mechanism: CredentialMechanism::Nostr,
-        credential_expires_at: None,
-        jwt_expires_at: None,
+    Ok(PendingVerification {
+        verified: Verified {
+            principal: event.pubkey,
+            event_id: event.id,
+            valid_until,
+            evidence: None,
+            mechanism: CredentialMechanism::Nostr,
+            credential_expires_at: None,
+            jwt_expires_at: None,
+        },
+        body_binding,
     })
 }
 

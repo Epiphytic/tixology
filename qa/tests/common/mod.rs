@@ -136,10 +136,21 @@ impl Project {
                 "--header",
                 "Content-Type: application/json",
                 "--data-binary",
-                std::str::from_utf8(body).unwrap(),
+                "@-",
             ]);
         }
-        let resp = cmd.arg(format!("{}{path}", self.0)).output().unwrap();
+        let mut process = cmd
+            .arg(format!("{}{path}", self.0))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        if !body.is_empty() {
+            use std::io::Write;
+            process.stdin.take().unwrap().write_all(body).unwrap();
+        }
+        let resp = process.wait_with_output().unwrap();
         assert!(
             resp.status.success(),
             "{}",

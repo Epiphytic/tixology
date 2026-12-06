@@ -982,3 +982,56 @@ fn federated_http_profile() {
         }
     }
 }
+
+#[test]
+fn dpop_rdf_ingress_still_binds_the_exact_payload() {
+    let project = Project::new();
+    project.bootstrap();
+    project.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"jwt-rdf","parent_id":"root-spec","recipient":principal(&project, 1),
+            "branch":"/spec/","actions":["read","write"],
+        })),
+        201,
+    );
+    let route = "/imports";
+    let body = format!(
+        "{}{}",
+        json!({
+            "format":"turtle","destination":"/spec/repository/","source":"jwt-rdf",
+            "content":"<urn:s> <urn:p> <urn:o> .",
+        }),
+        " ".repeat(65 * 1024)
+    );
+    let access = token(1, true, now() + 120);
+    let authorization = format!("DPoP {access}");
+    let proof = proof(1, &access, "POST", &format!("{}{route}", project.0), &body);
+    let changed = format!("{body} ");
+    assert_eq!(
+        project
+            .send_headers(
+                "POST",
+                route,
+                changed.as_bytes(),
+                Some(&authorization),
+                Some(&proof)
+            )
+            .0,
+        401
+    );
+    assert_eq!(
+        project
+            .send_headers(
+                "POST",
+                route,
+                body.as_bytes(),
+                Some(&authorization),
+                Some(&proof)
+            )
+            .0,
+        200
+    );
+}

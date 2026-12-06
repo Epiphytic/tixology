@@ -386,3 +386,63 @@ fn proposal_queue_profile() {
         read.elapsed(),
     );
 }
+
+#[test]
+fn full_rdf_proposal_and_baseline_round_trip_through_review() {
+    let project = project();
+    for (id, key, action) in [("rdf-author", 2, "suggest"), ("rdf-reviewer", 3, "approve")] {
+        project.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":id,"parent_id":"root-spec","recipient":pubkey(key),
+                "branch":"/spec/","actions":["read",action],
+            })),
+            201,
+        );
+    }
+    let destination = "/spec/repository/";
+    let baseline = format!(
+        "<urn:fixture:s> <urn:fixture:p> \"{}\" .",
+        "a".repeat(240 * 1024)
+    );
+    project.check(
+        1,
+        "POST",
+        "/imports",
+        Some(json!({
+            "format":"turtle","destination":destination,"source":"boundary","content":baseline,
+        })),
+        200,
+    );
+
+    let mut change = json!({"kind":"ontology_edit","edits":[{
+        "destination":destination,"source":"boundary","expected_version":1,
+        "content":"<urn:fixture:s> <urn:fixture:p> \"updated\" .\n# ",
+    }]});
+    let fixed = change.to_string().len();
+    let content = format!(
+        "{}{}",
+        change["edits"][0]["content"].as_str().unwrap(),
+        "a".repeat(528 * 1024 - fixed)
+    );
+    change["edits"][0]["content"] = json!(content);
+    let body = change.to_string();
+    assert_eq!(body.len(), 528 * 1024);
+    let header = project.signed(2, "POST", "/proposals", body.as_bytes());
+    let (status, submitted) = project.send("POST", "/proposals", body.as_bytes(), Some(&header));
+    assert_eq!(status, 201);
+    assert!(
+        submitted.len() > 760 * 1024,
+        "response length {}",
+        submitted.len()
+    );
+    let submitted: Value = serde_json::from_str(&submitted).unwrap();
+    assert_eq!(submitted["change"], change);
+    let route = format!("/proposals/{}", submitted["id"].as_str().unwrap());
+    project.check(4, "GET", &route, None, 404);
+    assert_eq!(project.check(3, "GET", &route, None, 200), submitted);
+    let listed = project.check(3, "GET", "/proposals", None, 200);
+    assert_eq!(listed["proposals"], json!([submitted]));
+}

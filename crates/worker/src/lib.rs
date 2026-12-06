@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent,
+    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, RdfRequest, SecretTransport, WatchEvent,
     WatchFilter, apply_deployment_page, authorize_deployment_bootstrap,
     dispatch_authenticated_project, drain_watch_events, is_nostr_principal, is_read_only,
     next_deadline, parse_root_recipient, reap_expired,
 };
-use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
+use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, authenticate_http};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
@@ -95,6 +95,26 @@ fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
         .map_err(|_| ())
 }
 
+async fn read_request_body(
+    request: &mut Request,
+    limit: usize,
+) -> std::result::Result<Vec<u8>, (u16, &'static str)> {
+    let mut body = Vec::new();
+    if request.inner().body().is_some() {
+        let mut stream = request
+            .stream()
+            .map_err(|_| (400, "invalid request body"))?;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| (400, "invalid request body"))?;
+            if chunk.len() > limit - body.len() {
+                return Err((413, "request body too large"));
+            }
+            body.extend(chunk);
+        }
+    }
+    Ok(body)
+}
+
 #[event(fetch)]
 async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response> {
     let config = |key| {
@@ -141,33 +161,36 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         .map(|(_, target)| format!("/{target}"))
         .ok_or_else(|| Error::from("Missing request target"))?;
     let method = request.method().to_string();
-    let mut body = Vec::new();
-    if request.inner().body().is_some() {
-        let mut stream = request.stream()?;
-        while let Some(chunk) = stream.next().await {
-            let Ok(chunk) = chunk else {
-                return error_response("invalid request body", 400);
-            };
-            if chunk.len() > MAX_BODY_BYTES - body.len() {
-                return error_response("request body too large", 413);
-            }
-            body.extend(chunk);
-        }
-    }
-    let now = unix_seconds();
     let selection = target
         .strip_prefix("/projects/")
         .and_then(|rest| rest.split_once('/'));
     let (project, route) = selection.unwrap_or_default();
+    let valid_project = validate_id(project).is_ok();
     let deployment = target == "/v1/deployment" || target.starts_with("/v1/deployment/");
-    if deployment && root.is_none() {
-        return error_response("route not found", 404);
-    }
     let relative_route = if deployment {
         target["/v1/deployment".len()..].to_owned()
     } else {
         format!("/{route}")
     };
+    let limit = if valid_project {
+        RdfRequest::body_limit(&method, &relative_route)
+    } else {
+        MAX_BODY_BYTES
+    };
+    // Keep ordinary ingress behavior. Expanded RDF reads first authenticate
+    // the request headers, then verify the exact body before dispatch.
+    let mut body = if limit == MAX_BODY_BYTES {
+        match read_request_body(&mut request, limit).await {
+            Ok(body) => body,
+            Err((status, message)) => return error_response(message, status),
+        }
+    } else {
+        Vec::new()
+    };
+    let mut now = unix_seconds();
+    if deployment && root.is_none() {
+        return error_response("route not found", 404);
+    }
     let proof = request.headers().get("dpop")?;
     let selected_profile = request.headers().get("tixology-auth-profile")?;
     if deployment && selected_profile.is_some() {
@@ -203,27 +226,25 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             let Ok(keys) = federation::keys(&env, &name, &profile, &header).await else {
                 return error_response("unauthorized", 401);
             };
-            profile.verify_http(
+            profile.authenticate_http(
                 keys.as_ref(),
                 &header,
                 proof.as_deref(),
                 project,
                 &url,
                 &method,
-                &body,
                 unix_seconds(),
                 read_only,
             )
         } else {
             let verify = |jwt: Option<&JwtConfig>| {
-                verify_http(
+                authenticate_http(
                     &header,
                     proof.as_deref(),
                     jwt,
                     project,
                     &url,
                     &method,
-                    &body,
                     now,
                     read_only,
                 )
@@ -243,7 +264,17 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
                 }
             }
         };
-        let Ok(verified) = verified else {
+        let Ok(pending) = verified else {
+            return error_response("unauthorized", 401);
+        };
+        if limit > MAX_BODY_BYTES {
+            body = match read_request_body(&mut request, limit).await {
+                Ok(body) => body,
+                Err((status, message)) => return error_response(message, status),
+            };
+            now = unix_seconds();
+        }
+        let Ok(verified) = pending.finish(&body, now) else {
             return error_response("unauthorized", 401);
         };
         (
@@ -271,7 +302,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         if selection.is_none() {
             return Response::error("Not found", 404);
         }
-        if validate_id(project).is_err() {
+        if !valid_project {
             return Response::error("Invalid project ID", 400);
         }
     }

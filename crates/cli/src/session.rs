@@ -22,7 +22,8 @@ const SOCKET: &str = "TIXOLOGY_SESSION_SOCKET";
 const CAPABILITY: &str = "TIXOLOGY_SESSION_CAPABILITY";
 pub(crate) const INVENTORY: &str = "TIXOLOGY_SESSION_INVENTORY";
 const MAX_LEASES: usize = 128;
-const FRAME_LIMIT: usize = MAX_BODY * 5 + 16 * 1024;
+// Action::Sign serializes each byte as an integer and a delimiter.
+const FRAME_LIMIT: usize = MAX_RDF_BODY_BYTES * 4 + 16 * 1024;
 
 #[derive(Subcommand)]
 pub(crate) enum Control {
@@ -368,8 +369,9 @@ impl Broker<'_> {
             }
             Action::Sign { url, method, body } => {
                 let url = Url::parse(url).map_err(input_error)?;
+                let prefix = self.target.url.path();
                 let valid = url.origin() == self.target.url.origin()
-                    && url.path().starts_with(self.target.url.path())
+                    && url.path().starts_with(prefix)
                     && url.username().is_empty()
                     && url.password().is_none()
                     && url.fragment().is_none();
@@ -378,10 +380,12 @@ impl Broker<'_> {
                         "request target does not match the signing session project",
                     ));
                 }
-                if body.len() > MAX_BODY {
+                let method = Method::from_bytes(method.as_bytes()).map_err(input_error)?;
+                // The project URL ends in the slash that starts the relative route.
+                let route = &url.path()[prefix.len() - 1..];
+                if !request_body_allowed(method.as_str(), route, body) {
                     return Err(input_error("request body exceeds signing session limit"));
                 }
-                let method = Method::from_bytes(method.as_bytes()).map_err(input_error)?;
                 self.credentials
                     .sign_nostr(&url, method.as_str(), body)
                     .map(Some)

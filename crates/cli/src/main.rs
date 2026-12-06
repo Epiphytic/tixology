@@ -53,7 +53,7 @@ use trace_store::TraceKind;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type CliError = (u8, Box<dyn Error>);
 
-use tixology::MAX_BODY_BYTES as MAX_BODY;
+use tixology::{MAX_BODY_BYTES as MAX_BODY, MAX_RDF_BODY_BYTES, RdfEnvelope, RdfRequest};
 
 fn input_error(error: impl Into<Box<dyn Error>>) -> CliError {
     (2, error.into())
@@ -428,9 +428,11 @@ impl Command {
             Self::Approve { id } | Self::Reject { id } => {
                 unreachable!("review command {id} handled separately")
             }
-            Self::Suggest { file } => {
-                Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
-            }
+            Self::Suggest { file } => Request::new(
+                Method::POST,
+                "/proposals",
+                Some(read_request_json(&file, &Method::POST, "/proposals")?),
+            ),
             Self::Secrets(cmd) => cmd.request()?,
             Self::Trace(_)
             | Self::Session(_)
@@ -467,14 +469,17 @@ impl Command {
                 method,
                 route,
                 json,
-            } => Request::new(
-                method
+            } => {
+                let method = method
                     .to_ascii_uppercase()
                     .parse()
-                    .map_err(|_| "invalid HTTP method")?,
-                route,
-                json.as_deref().map(read_json).transpose()?,
-            ),
+                    .map_err(|_| "invalid HTTP method")?;
+                let body = json
+                    .as_deref()
+                    .map(|file| read_request_json(file, &method, &route))
+                    .transpose()?;
+                Request::new(method, route, body)
+            }
             Self::Import {
                 format,
                 destination,
@@ -491,7 +496,12 @@ impl Command {
                 if updated_at.is_some() && format != "turtle" {
                     return Err("--updated-at requires turtle input".into());
                 }
-                let content = String::from_utf8(read_input(&file)?)?;
+                let limit = if format == "turtle" {
+                    MAX_RDF_BODY_BYTES
+                } else {
+                    MAX_BODY
+                };
+                let content = String::from_utf8(read_input_limited(&file, limit)?)?;
                 let mut envelope = json!({ "format":format, "destination":destination, "source":source, "content":content });
                 if sync {
                     envelope["sync"] = true.into();
@@ -503,8 +513,8 @@ impl Command {
                     envelope["updated_at"] = value.into();
                 }
                 let body = serde_json::to_vec(&envelope)?;
-                if body.len() > MAX_BODY {
-                    return Err("import envelope exceeds 64 KiB".into());
+                if body.len() > limit {
+                    return Err(format!("import envelope exceeds {} KiB", limit / 1024).into());
                 }
                 Request::new(Method::POST, "/imports", Some(body))
             }
@@ -599,29 +609,56 @@ impl Command {
 }
 
 fn read_input(file: &Path) -> Result<Vec<u8>> {
+    read_input_limited(file, MAX_BODY)
+}
+
+fn read_input_limited(file: &Path, limit: usize) -> Result<Vec<u8>> {
     let source: Box<dyn Read> = if file == Path::new("-") {
         Box::new(io::stdin().lock())
     } else {
         Box::new(File::open(file)?)
     };
     let mut data = Vec::new();
-    source.take(MAX_BODY as u64 + 1).read_to_end(&mut data)?;
-    if data.len() > MAX_BODY {
-        return Err("input exceeds 64 KiB".into());
+    source.take(limit as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > limit {
+        return Err(format!("input exceeds {} KiB", limit / 1024).into());
     }
     Ok(data)
 }
 
 fn read_json(file: &Path) -> Result<Vec<u8>> {
     let body = read_input(file)?;
-    serde_json::from_slice::<serde::de::IgnoredAny>(&body).map_err(|error| {
+    validate_json(&body)?;
+    Ok(body)
+}
+
+fn read_request_json(file: &Path, method: &Method, route: &str) -> Result<Vec<u8>> {
+    let body = read_input_limited(file, RdfRequest::body_limit(method.as_str(), route))?;
+    if body.len() <= MAX_BODY {
+        validate_json(&body)?;
+    } else if !request_body_allowed(method.as_str(), route, &body) {
+        return Err("input exceeds 64 KiB".into());
+    }
+    Ok(body)
+}
+
+fn validate_json(body: &[u8]) -> Result<()> {
+    serde_json::from_slice::<serde::de::IgnoredAny>(body).map_err(|error| {
         format!(
             "invalid JSON input at line {}, column {}",
             error.line(),
             error.column()
         )
     })?;
-    Ok(body)
+    Ok(())
+}
+
+fn request_body_allowed(method: &str, route: &str, body: &[u8]) -> bool {
+    body.len() <= MAX_BODY
+        || RdfRequest::for_large_body(method, route, body).is_some_and(|request| {
+            serde_json::from_slice::<RdfEnvelope>(body)
+                .is_ok_and(|envelope| envelope.matches(request))
+        })
 }
 
 fn read_token(file: Option<&Path>) -> Result<Zeroizing<String>> {
