@@ -181,6 +181,22 @@ delivery it removes its own per-ticket state files. The signer stays attached
 to the supervisor across host sessions. Use `--max-tickets N` before `--` to
 stop after a finite number of accepted completions.
 
+For a managed local `codex exec` worker, the launcher checks the scoped
+signer and runs a signed read in Codex's configured command executor before
+each claim. It checks the inherited binding and lease again before starting
+the turn. It accepts ordinary local Codex exec options and stops on host
+options it cannot mirror, including a separate configuration profile or a
+different working directory. Run from the enrolled worktree with Codex
+configuration overrides on the command line.
+
+If the launcher reports `Signing preflight blocked`, check the signer and a
+signed read from inside the actual worker shell before starting work again.
+When a host policy blocks the socket, use an authorized worker profile that
+allows the exact ephemeral Tixology signing socket if the host supports it.
+Preserve the task-scoped identity. If a binding was retained, resume that live
+claim in an eligible host with the same signer or arrange reassignment with
+the coordinator. [Codex permission profiles](https://learn.chatgpt.com/docs/permissions).
+
 A fresh process with a fresh conversation gives the successor an empty prior
 conversation. The Stop hook protocols provide responses to allow or continue
 a turn. For interactive context management, Claude Code offers `/compact`

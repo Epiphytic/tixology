@@ -30,10 +30,11 @@ class AgentTurn(unittest.TestCase):
             "import json, os, sys, time\n"
             "if sys.argv[1:] == ['session', 'check']:\n"
             "    sys.exit(0 if os.environ.get('TEST_SESSION_ACTIVE') == '1' else 1)\n"
-            "if sys.argv[1:4] == ['session', 'run', '--']:\n"
+            "if sys.argv[1:3] == ['session', 'run']:\n"
+            "    command = sys.argv[sys.argv.index('--') + 1:]\n"
             "    if os.environ.get('TEST_SESSION_FAILURE'): sys.exit(42)\n"
             "    with open(os.environ['TEST_SESSION_LOG'], 'a') as output: print('start', file=output)\n"
-            "    os.execvpe(sys.argv[4], sys.argv[4:], {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
+            "    os.execvpe(command[0], command, {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
             "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
             "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
             "if sys.argv[1:3] == ['credentials', 'workspace']:\n"
@@ -445,6 +446,86 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
             "project": "p", "origin": "http://127.0.0.1:8787",
             "profile": "scoped-profile", "public_key": "a" * 64, **changes,
         })
+
+    def codex_worker_fixture(self, options, probe_exit=0, bound_probe_exit=None):
+        codex = self.directory / "codex"
+        log = self.directory / "codex-probe.json"
+        codex.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys\n"
+            "if sys.argv[1] == 'app-server':\n"
+            "    assert os.environ['TIXOLOGY_SESSION_CAPABILITY'] == 'fake'\n"
+            "    for line in sys.stdin:\n"
+            "        request = json.loads(line)\n"
+            "        if request['method'] == 'command/exec':\n"
+            f"            with pathlib.Path({str(log)!r}).open('a') as log: print(json.dumps([sys.argv[2:], request['params']['command']]), file=log)\n"
+            f"            result = {{'exitCode': {probe_exit}}}\n"
+            f"            bound_exit = {bound_probe_exit!r}\n"
+            "            if os.environ.get('TIXOLOGY_TURN_BINDING') and bound_exit is not None:\n"
+            "                result = {'exitCode': bound_exit}\n"
+            "        else: result = {}\n"
+            "        if 'id' in request: print(json.dumps({'id': request['id'], 'result': result}), flush=True)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(99)\n"
+        )
+        codex.chmod(0o700)
+        state = self.directory / "state"
+        state.mkdir(mode=0o700)
+        result = subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--loop", str(state),
+             "--max-tickets", "1", "--", str(codex), "exec", *options, "Fixture prompt"],
+            env=self.env, cwd=self.directory, text=True, capture_output=True,
+        )
+        return result, state, log
+
+    def test_codex_signing_probe_denial_never_claims_or_starts_host(self):
+        result, state, log = self.codex_worker_fixture(
+            ["-c", 'default_permissions="worker"'], probe_exit=2,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Signing preflight blocked", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
+        [(_, command)] = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(command, [str(self.directory / "tix"), "session", "check"])
+
+    def test_codex_signing_probe_propagates_explicit_host_profile_and_config(self):
+        result, state, log = self.codex_worker_fixture(
+            ["-c", 'default_permissions="worker"', "-c", "permissions.worker.network.enabled=true"],
+        )
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(list(state.iterdir())), 1)
+        checks = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(checks), 3)
+        self.assertEqual(checks[1][1][-1], "ready")
+        for args, _ in checks:
+            self.assertIn('default_permissions="worker"', args)
+            self.assertIn("permissions.worker.network.enabled=true", args)
+            self.assertNotIn("Fixture prompt", args)
+            self.assertNotIn("--allow-unix-socket", args)
+
+    def test_codex_signing_probe_propagates_legacy_sandbox(self):
+        result, state, log = self.codex_worker_fixture(["--sandbox", "workspace-write"])
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(list(state.iterdir())), 1)
+        [args, _] = json.loads(log.read_text().splitlines()[0])
+        self.assertIn('sandbox_mode="workspace-write"', args)
+
+    def test_codex_signing_probe_retains_claim_if_bound_check_fails(self):
+        result, state, log = self.codex_worker_fixture(["--sandbox", "workspace-write"], bound_probe_exit=2)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Signing preflight blocked", result.stderr)
+        self.assertIn("Retained binding", result.stderr)
+        self.assertNotIn("agent host failed", result.stderr)
+        [binding] = list(state.glob("*/binding.json"))
+        self.assertEqual(json.loads(binding.read_text())["ticket"], "ticket-1")
+        self.assertEqual(len(log.read_text().splitlines()), 3)
+
+    def test_codex_signing_probe_blocks_ambiguous_host_options(self):
+        result, state, log = self.codex_worker_fixture(["--profile", "secondary"])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Signing preflight blocked", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
+        self.assertFalse(log.exists())
 
     def test_bound_worktree_launches_and_delivers_without_signer_environment(self):
         self.env.pop("TIXOLOGY_PROFILE")
