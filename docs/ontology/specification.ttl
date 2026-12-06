@@ -587,7 +587,7 @@ u: :tasks;
 l: 'Claim-bound turn updates from agent host hooks';
 c: 'POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.';
 c: 'Before signing POST /tasks/{id}/turn, the CLI removes the local project, ticket, generation, origin and signer fields. It preserves the claim reference and turn update fields and inserts the lease token from the local keystore.';
-  r:seeAlso :verification, :boundHostIntake, :boundHostActivity;
+  r:seeAlso :verification, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
 i: <AGENTS.md>, h:README.md, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
   recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
   d:tasks.rs, cl:agent.rs;
@@ -645,11 +645,21 @@ t: ct:session.rs, cliRecovery:crates\/cli\/src\/session\/tests.rs, qa:agent_turn
 u: :agentWorkflows;
 l: 'Start a fresh headless session after acknowledged completion';
 c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed tix read checks before turn launch. Each claimed tix receives freshly assembled authorized intake and its public claim binding. Completion preparation applies to that binding. A successful exit, acknowledged outbox completion and completed service status gate removal of tix state and launch of a fresh process. Incomplete bindings, including after a failed intake, remain available for recovery. An optional count bounds the loop.';
-r:seeAlso :managedCodexSignerPreflight, :boundHostIntake, :boundHostActivity;
+c: 'While a bound host is attached, the launcher renews its lease under the original signing session within bounded request deadlines. On an incomplete exit the supervisor retains the binding and available private exit record for review with signed tix status.';
+r:seeAlso :managedCodexSignerPreflight, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
 i: h:scripts\/worker_loop.py,
   h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
   h:README.md\#run-a-headless-worker;
 t: qa:agent_turn.py, qa:live_agent_turn.py.
+
+:boundHostLeaseRenewal a k:;
+u: :hostTurnHooks;
+l: 'Renew the original claim while its bound host is attached';
+c: 'After successful attachment, the launcher can periodically renew the original claim while the child process is alive, even when the host produces no hook events. Each request has a bounded duration and uses the pinned signer and captured launch binding. Renewal stops on observed process exit, a missing or changed binding, or a rejected renewal. Transient renewal failures can be retried within a bounded window. Stop hook delivery and renewal use the same local lock, and a renewal in flight on exit gets its remaining budget to settle.';
+c: 'The launcher records the original binding, renewal outcome and observed exit status in a private local record for review. The record excludes lease tokens and raw service diagnostics. Completion still requires explicit authorization for that binding and the acknowledged revision. The supervised loop consults the acknowledged completion and signed service status before cleaning up and starting another host.';
+i: h:scripts\/lease_heartbeat.py, h:scripts\/agent-launch.py, h:scripts\/worker_loop.py, h:README.md\#keep-a-bound-worker-lease-alive, cl:agent.rs;
+t: qa:agent_turn.py;
+r:seeAlso :supervisedWorkerLoop, :signingSession, :boundHostLeaseRenewalChange.
 
 :managedCodexSignerPreflight a k:;
 u: :supervisedWorkerLoop;
