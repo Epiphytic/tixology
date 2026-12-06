@@ -91,6 +91,7 @@ PREFIX recoveryFollowup: <blob/f7e78271b152c1609e6caae6f171d7de28810254/>
 PREFIX recoveryLockCounters: <blob/6f0fae652e577eb0c797571f31a221f933110a95/>
 PREFIX recoveryLockVerification: <blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/>
 PREFIX freshIntake: <blob/b89aae704a39aa777e230c591d28181c53b3649d/>
+PREFIX linkedRdfPlan: <blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>
 PREFIX claimIntakePage: <blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/>
 
 :history a :History;
@@ -1482,7 +1483,8 @@ ev: recoveryProtocol:crates\/cli\/src\/setup.rs, recoveryProtocol:crates\/cli\/s
 
 :workflowOntologyHandoffsPlan a pr:;
 l: 'docs(workflow): plan ontology-driven handoffs and verified closeout';
-no: 41; :url <pull/41>; s: 'open';
+no: 41; :url <pull/41>; s: 'merged';
+m: c:654e1b06790ba1dfa5949da2fd167ac1bd893d80; at: '2026-12-06T06:00:56Z'^^dt:;
 f: :workflowHandoffPlan, :phaseAcceptanceGatesPr;
 i: 'tixology-knf.2.1', 'tixology-knf.2.2', 'tixology-knf.2.3', 'tixology-knf.2.4';
 on: wf:,:phaseAcceptanceGates,:handoff,:leaseRecovery,:queue,:workflowQueueWatches,auth:,:cli,v:,rg:;
@@ -1541,7 +1543,8 @@ ev: b:README.md, b:docs\/task-loop.md\#agent-task-loop, b:crates\/cli\/README.md
 
 :freshTixIntakeChange a pr:;
 l: 'feat(plugin): refresh authorized ontology at tix intake';
-no: 43; :url <pull/43>; s: 'open';
+no: 43; :url <pull/43>; s: 'merged';
+m: c:58aee621324f66667dcd9d75fa985a611c3dfafe; at: '2026-12-06T06:01:48Z'^^dt:;
 f: :tixTerminologyChange;
 on: cc:, :claimResume, :currentOntologyIntake, hooks:, :boundHostIntake, :supervisedWorkerLoop, rg:;
 n: 'Developed on feat/fresh-tix-intake from 59d7d68. The change adds a signed current intake route, assembles model-visible context on bound startup, gates explicit manual resume on a startup receipt, and reconciles both repository ontology graphs. The local follow-up embeds the current first page in direct claim responses. Signed QA verifies the route and refreshed intake on lease resumption and the fresh first page on reacquisition. At 17 readable project ontology bindings it checks that the intake route returns 422 and that the resumed claim returns the same error body while retaining its claim ID and pinned context. The signed suite also exercises live ontology updates, pinned rules, revocation and stale cursors. The qa/agent_turn.py fixtures exercise host payload delivery, same-claim resume, changed snapshot and cross-claim rejection, and refusal to launch after failed intake. The PR reports that a real Codex CLI sent the marker and assignment in its first request to a local provider and that a real Claude Code process returned the marker with all tools disabled. Antigravity startup evidence comes from the adapter fixture.';
@@ -1579,3 +1582,35 @@ ev: freshIntake:integrations\/agent-turn\/hooks.json, freshIntake:integrations\/
   freshIntake:integrations\/agent-turn\/scripts\/agent-launch.py, freshIntake:qa\/agent_turn.py,
   b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/intake-hook.py,
   b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
+
+:history :includes :linkedRdfPublicationPlan.
+
+:linkedRdfPublicationPlan a pr:;
+l: 'docs: plan resumable RDF publication and linked retrieval';
+no: 44; :url <pull/44>; s: 'open';
+f: :scopedKnowledgePlan, er:, :freshTixIntakeChange;
+i: 'verify-rdf-ingress-and-growth';
+on: :imports,rf:,cx:,:currentOntologyIntake,:reviewedProposals,:cli,v:,rg:;
+n: 'Extends the scoped knowledge graph plan with phased delivery of a deterministic upload format, indexed immutable source revisions, staged signed publication, depth-limited retrieval and cross-host qualification. Specifies how to evaluate the ingress changes from open PR 38 and qualify the checked-in history, specification and Geas fixtures. Reconciles the recorded merges of PRs 41 and 43.';
+ev: <pull/44>, <pull/44/files>, linkedRdfPlan:, <pull/38>, <pull/41>, <pull/43>, st:, ht:, ot:.
+
+:planRepeatableRdfUpload a d:;
+l: 'Plan deterministic resumable uploads of complete RDF triples';
+in: :linkedRdfPublicationPlan;
+on: :imports,rf:,:cli;
+n: 'Parse Turtle in document scope, preserve blank nodes across parts, and bind retryable parts to their order and digests. The upload identity addresses a transfer. Source graph equality still requires equivalent RDF even when statement order or blank node labels change.';
+ev: linkedRdfPlan:.
+
+:planAtomicRdfPublication a d:;
+l: 'Plan atomic publication of source-owned assertions';
+in: :linkedRdfPublicationPlan;
+on: rf:,:reviewedProposals,auth:;
+n: 'Stage a candidate in the project database, validate its scope and base version, and expose accepted changes and their audit evidence in one transaction. Build indexed revisions in bounded resumable steps and preserve independent source ownership. Keep history sources append-only and require a current authorization and validation generation at publication. Qualify reviewed publication, revocation, conflicts and interruption.';
+ev: linkedRdfPlan:.
+
+:planDepthLimitedRdfRetrieval a d:;
+l: 'Plan bounded retrieval of linked entities by depth';
+in: :linkedRdfPublicationPlan;
+on: cx:,cc:,:currentOntologyIntake,rf:;
+n: 'Treat a project root as an entry point into linked entities. Filter traversal by relation and current read authority, bound depth and pagination, and preserve the graph revision across pages. Keep external targets as references. Bound adjacency and qualify equivalent public page boundaries in graphs differing only in hidden edges, cycles and concurrent publication on SQLite and local workerd.';
+ev: linkedRdfPlan:.
