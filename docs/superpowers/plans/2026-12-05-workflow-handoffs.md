@@ -12,6 +12,8 @@ A builder can leave a finished patch behind when its lease expires. Preserve the
 
 #### 2a. Describe workflow options as versioned Tixology plugins
 
+Tracking ticket `tixology-knf.2.1`.
+
 W1 shipped in [#34](https://github.com/Epiphytic/tixology/pull/34). Deliver 2a through 2d in order before enabling generic claimers on a managed queue. These are proposed features. Today the host skills describe procedures in prose.
 
 - [ ] Define a small RDF vocabulary and closed validation rules for a workflow ID and version, initial and terminal states, roles, events, guards, required evidence, permitted adapter operations and next states. Start with finite, typed guards from a registry shared by the Rust CLI and both service hosts. Require one outcome per state, role and event for any valid input. Reject ambiguous rules, dangling references, unreachable required stages, unknown operations and automatic transition cycles. Bound evaluation and graph size. Keep discretionary decisions, such as a reviewer accepting a patch, explicit signed inputs.
@@ -21,6 +23,8 @@ W1 shipped in [#34](https://github.com/Epiphytic/tixology/pull/34). Deliver 2a t
 
 #### 2b. Install, select and update workflow packages with user consent
 
+Tracking ticket `tixology-knf.2.2`.
+
 - [ ] Include the official package catalog with the attested CLI release and install it under user-global configuration on first setup. Support offline operation. Keep shipped versions immutable, preserve user-authored Turtle packages in a separate namespace, and resolve project selections once into explicit version/digest pins inherited by worktrees. Reject identifier collisions and incompatible engine versions with actionable diagnostics. Define a declarative binding from a tool operation to a registered adapter with typed arguments; new executable adapters require separate installation and consent.
 - [ ] Offer automatic updates during interactive setup. Show publisher, package scope and what future upgrades may activate. Silence, declining, and unattended setup leave automatic activation off. Persist inspectable, revocable consent per source. With consent, CLI upgrades validate and atomically install compatible workflow updates for future selections. Changed publisher, new tool permissions, incompatible rules, or broader effects require fresh consent. Repositories cannot grant user consent. Preview differences, pin, update manually and roll back offline. A failed upgrade must leave the last valid version usable.
 - [ ] Scoped project administrators explicitly activate a validated digest for new tickets. Existing tickets retain the original rules, including across CLI upgrades, worker replacement and restart. An explicit, authorized migration must map the current stage and preserve completed reviews and evidence or require re-review. Retain packages while any ticket or replay references them.
@@ -28,16 +32,20 @@ W1 shipped in [#34](https://github.com/Epiphytic/tixology/pull/34). Deliver 2a t
 
 #### 2c. Persist role handoffs and evidence
 
-- [ ] Model scoped, ready to build, building, ready for review, in review, ready to push, integrating and done. Atomically record each handoff, release the old lease, retain exact revision and artifact location, and publish an event. A standby agent on another host must be able to retrieve the patch. Reject stale generations and make replay idempotent.
+Tracking ticket `tixology-knf.2.3`.
+
+- [ ] In the official reviewed-build package, model scoped, ready to build, building, ready for review, in review, ready to push, integrating and done. Atomically record each handoff, release the old lease, retain exact revision and artifact location, and publish an event. A standby agent on another host must be able to retrieve the patch. Reject stale generations and make replay idempotent.
 - [ ] Separate build, review and integration authority. Enforce independent review for required workflows and record reviewer, evidence and reviewed SHA. Changes requested go back to build with findings. A replacement patch needs fresh approval. A phase review can cover its child integration evidence.
 - [ ] Recover an expired lease into its own role queue. Recover an interrupted integration by verifying the remote PR and merge SHA before retrying. Honor branch protection and repository merge authorization. Test simultaneous claims, worker death before and after every handoff, a changed head and duplicate delivery.
 
 #### 2d. Reconcile merges and work covered by another ticket
 
+Tracking ticket `tixology-knf.2.4`.
+
 - [ ] Use the same durable state for ready, watch and claim, including explicit claims. A successful builder handoff atomically stores a retrievable artifact, ticket revision and PR head and removes the ticket from the build queue. A lost response, terminated builder or expired reviewer lease must resume the responsible stage. Comments remain informational.
 - [ ] Record the expected repository, target branch and reviewed head at integration. After a GitHub merge, an authorized integration worker verifies the remote evidence and commits the merge SHA and final ticket state together. Handle manual authorized merges, supported GitHub merge methods, stacked PRs, a lost callback and a crash immediately after merge. Reconcile from a durable cursor on startup and periodically. Validate the actual reviewed change reached the intended target before releasing dependents. Conflicting or unverifiable evidence goes to the integration queue for investigation.
 - [ ] Add a scoped, audited “covered by” relation. An authorized reviewer identifies the exact requirements covered and the covering ticket revision. Disallow cycles, cross-boundary disclosure and closure on partial coverage. Remove fully covered work from builder eligibility once accepted, and settle it exactly once when the covering ticket has verified completion. Surface rejected, reopened or changed coverage for a new decision.
-- [ ] Replay three regressions from the live project. For W1 (#34) and stacked A1 (#35), let the builder exit after handoff, delay integration and merge remotely while the worker is down. For the narrower approval-retry ticket, complete the broader CLI recovery ticket (#40). Assert zero second build claims, one auditable closeout per ticket and consistent ready/watch results after restart. Run repair in preview mode on existing tickets; require scoped authorization and verified evidence before changing live state.
+- [ ] Replay three regressions from the live project. For W1 (#34) and stacked A1 (#35), let the builder exit after handoff, delay integration and merge remotely while the worker is down. For `transparent-cli-approval-recovery`, complete its broader covering ticket `cli-transient-recovery` (#40). Assert zero second build claims, one auditable closeout per ticket and consistent ready/watch results after restart. Run repair in preview mode on existing tickets; require scoped authorization and verified evidence before changing live state.
 
 ### 3. Schedule inside bounded phase capacity
 
@@ -54,7 +62,6 @@ W1 shipped in [#34](https://github.com/Epiphytic/tixology/pull/34). Deliver 2a t
 
 - [ ] Run fresh Codex and Claude sessions against SQLite and local workerd. Kill a builder at handoff, restart a disconnected reviewer, reject once, approve a replacement, and interrupt integration after remote merge. Require one final merge record and no duplicate build or escaped phase limit.
 - [ ] Measure claim latency and query work across queue sizes, parallel claims and reconnect replay. Record commands, workload, version and results. Review each slice and fix with Claude. Update both ontologies, install the tested plugin locally and verify the live dev workflow before declaring the rollout complete.
-
 - [ ] Refresh the installed plugin, then start fresh Codex, Claude Code and supported Antigravity adapters against the same pinned workflow. Compare allowed actions and receipts through rejection, revision, approval and integration. Capture latency, transitions per ticket, missed or duplicate dispatch, reconciliation lag and failed adapter calls. During rollout, alert on an integrated PR with an open build ticket and on aged handoffs without a responsible listener.
 
 ### Review acceptance cases
