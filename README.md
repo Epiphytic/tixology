@@ -8,7 +8,7 @@ The [CLI reference](crates/cli/README.md) explains how to store named Nostr iden
 
 An agent starting in an empty worktree needs to know what it can work on, which rules apply, and why earlier decisions were made. Tixology gives it that context alongside its next tix. As work progresses, agents record decisions, comments and completed tix in the same project graph. Scoped delegation lets a lead assign work under separate identities and trace who proposed, approved and completed each change.
 
-A **predetermined workflow** starts with a tix tree and known dependencies. A **dynamic worker pool** can start with one tix: workers suggest follow-ups, reviewers approve them, and waiting workers claim newly eligible work. Both use the same tix and authority model. See the [workflow examples](docs/task-loop.md#predetermined-workflow) and the [Codex, Claude Code and Antigravity plugin](integrations/agent-turn/README.md).
+A **predetermined workflow** starts with a tix tree and known dependencies. A **dynamic worker pool** can start with one tix: workers suggest follow-ups, reviewers approve them, and waiting workers claim newly eligible work. Both use the same tix and authority model. See the [workflow examples](docs/task-loop.md#predetermined-workflow) and the [Codex, Claude Code and Antigravity plugin](integrations/agent-turn/README.md). A [phased coordinator](docs/task-loop.md#phased-coordinator-approach) owns one phase and dispatches each eligible tix to a fresh agent session.
 
 ## Install and initialize the CLI
 

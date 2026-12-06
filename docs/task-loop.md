@@ -4,6 +4,28 @@
 
 A supervisor grants a new agent access to a tix by its public key. Each agent keeps its own secret. A tix lease starts on claim, so creating and assigning a child tix does not run down its lease while the child is starting up.
 
+## Phased coordinator approach
+
+Assign one coordinator to each authorized phase. The coordinator owns delivery from intake through integration, including resolving blockers, recording decisions and arranging handoffs. Give each implementation tix a fresh agent conversation, scoped signer and worktree. The phase tix holds the evidence a replacement coordinator needs to resume.
+
+| Role | Default placement | When to change it |
+| --- | --- | --- |
+| Coordinator | One per phase | Hand off ownership explicitly. Record the active claims and pending decisions before replacing the coordinator. |
+| Implementer | One fresh session per claimed tix | A shared pool can supply workers. Bind each session to its tix and stop it after its handoff. |
+| Suggestion approver | Shared across phases | Use a dedicated approver for a sensitive subtree or a busy queue. Give it approval access only at the destinations it reviews. |
+| Code or phase reviewer | Shared independent reviewer | Use a phase specialist when domain knowledge matters. Preserve independent review of the implementer's exact revision. |
+| Integrator | Shared per target branch | A phase integrator can prepare or stack changes. Coordinate merges to a shared branch and observe its authorization rules. |
+
+**Start.** Enroll a linked coordinator worktree with `tix init --worktree --phase PHASE_ID`. Record its public identity, phase path, accepted prerequisites, worker limit, role assignments and review destinations on the phase tix. Designate a single dispatcher while the pilot uses an operator-managed worker limit. Verify the reviewer's queue is listening for the actual worker identities and scopes. A role assignment describes responsibility. Its signer still needs the corresponding grants. A phase grant does not authorize edits to a project-wide specification.
+
+**Dispatch.** Read the existing claims and `tix ready` in the phase scope. Check dependencies, available slots and shared-file ownership. For an existing tix, enroll a fresh linked worktree with `tix init --worktree --task TIX_ID` from the authorized repository setup. For newly discovered work, use the child handoff or suggestion flow below. Start the implementer under its own signer, claim atomically, and verify the claimed ID and bound intake before beginning work. Pass the tix, pinned references and recorded decisions. The coordinator's conversation stays with the coordinator.
+
+**Review and integration.** The implementer posts verification evidence and its PR. Suggestions go to the designated approver using the proposal ID. Code review goes to the designated reviewer with the commit SHA. Those are separate decisions. The integrator checks the reviewed revision and merge authorization, then records the resulting commit and outstanding rollout gates. Release the slot at the phase's agreed handoff and verify dependencies before starting another child.
+
+**Resume.** Use `tix watch --branch /task/example-phase/` to wake the coordinator on phase status changes. On startup or reconnect, reconcile the ready list, known child statuses, pending proposals and open PRs. A status watch alone misses PR reviews and some proposal or comment activity. Resume existing live claims, preserve incomplete worktrees, and check a previous handoff before re-dispatching. Record amendments on the relevant tix so sibling workers receive them at intake. Stop the listener and retire temporary identities and completed worktrees when the phase closes.
+
+For a first trial, use one worker slot and shared approval, review and integration. Compare tokens per verified completed tix, repeated intake, claim-to-handoff time and time waiting for review. Record gaps in host-reported token usage. This is an operating procedure using the current CLI and plugin. Scheduling and role routing are the coordinator's responsibility.
+
 ## Assign a child
 
 With the CLI configured for the lead agent and a project already bootstrapped, create a parent tix and hand off a direct child. Substitute a child Nostr public key in the second request.
