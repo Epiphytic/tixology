@@ -36,7 +36,7 @@ query($owner:String!,$repo:String!,$number:Int!) {
   repository(owner:$owner,name:$repo) {
     pullRequest(number:$number) {
       state headRefOid reviewDecision
-      latestReviews(first:100) {
+      latestOpinionatedReviews(first:100) {
         nodes { state commit { oid } }
         pageInfo { hasNextPage }
       }
@@ -197,7 +197,7 @@ def observe_pr(url, expected_head):
     try:
         pr = payload["data"]["repository"]["pullRequest"]
         head = pr["headRefOid"]
-        latest = pr["latestReviews"]
+        latest = pr["latestOpinionatedReviews"]
         complete = latest["pageInfo"]["hasNextPage"] is False
         commits = set()
         for review in latest["nodes"]:
@@ -283,16 +283,24 @@ def record_created(ledger, ticket):
 
 
 def record_creation_receipts(ledger, receipts, now):
+    if not isinstance(receipts, list):
+        return ["verified_creations"]
     verified = ledger.setdefault("creation_receipts", {})
-    for receipt in receipts:
-        ticket = identifier(receipt.get("id"))
-        recorded = receipt.get("recorded_at")
-        evidence_id = identifier(receipt.get("evidence_id"))
-        if type(recorded) is not int:
-            raise ProbeError("invalid_receipt")
+    errors = []
+    for index, receipt in enumerate(receipts, 1):
+        try:
+            if not isinstance(receipt, dict) or type(receipt.get("recorded_at")) is not int:
+                raise ProbeError("invalid_receipt")
+            ticket = identifier(receipt.get("id"))
+            evidence_id = identifier(receipt.get("evidence_id"))
+        except ProbeError:
+            errors.append(f"verified_creations[{index}]")
+            continue
+        recorded = receipt["recorded_at"]
         if ledger["since"] <= recorded <= now:
             verified.setdefault(ticket, {"recorded_at": recorded, "evidence_id": evidence_id})
             record_created(ledger, ticket)
+    return errors
 
 
 def record_proposal(ledger, raw):
@@ -457,7 +465,7 @@ def observe(config, now, read, max_pages, ledger=None):
     snapshot = {"sampled_at": int(now), "workers": workers,
                 "visible_approval_queue": queue, "tracked_proposals": proposals}
     if ledger is not None:
-        record_creation_receipts(ledger, config.get("verified_creations", []), now)
+        roster_errors.extend(record_creation_receipts(ledger, config.get("verified_creations", []), now))
         history = approval_queue(read, now, max_pages, on_item=track, history=True)
         tickets = {worker["ticket"] for worker in workers if "ticket" in worker}
         tickets.update(roster_ids(config, "comment_tickets", roster_errors))

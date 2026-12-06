@@ -168,7 +168,7 @@ class BuildObserverTest(unittest.TestCase):
         head, reviewed = "a" * 40, "b" * 40
         reply = {"data": {"repository": {"pullRequest": {
             "headRefOid": head, "state": "OPEN", "reviewDecision": "APPROVED",
-            "latestReviews": {"nodes": [{"state": "APPROVED", "commit": {"oid": reviewed}}],
+            "latestOpinionatedReviews": {"nodes": [{"state": "APPROVED", "commit": {"oid": reviewed}}],
                               "pageInfo": {"hasNextPage": False}},
         }}}}
         with patch.object(self.observer, "json_command", return_value=reply):
@@ -186,3 +186,15 @@ class BuildObserverTest(unittest.TestCase):
         snapshot = self.observer.observe({"proposal_ids": ["bad id"]}, 101, read, 1)
         self.assertTrue(snapshot["visible_approval_queue"]["complete"])
         self.assertEqual(snapshot["roster_errors"], ["proposal_ids[1]"])
+
+    def test_invalid_creation_receipt_leaves_other_roster_evidence_available(self):
+        def read(*args):
+            return {"proposals": [], "next": None}
+
+        ledger = self.observer.new_ledger(100)
+        snapshot = self.observer.observe({"verified_creations": [None, {
+            "id": "created", "recorded_at": 100, "evidence_id": "verified-create",
+        }]}, 101, read, 1, ledger)
+        self.assertEqual(snapshot["roster_errors"], ["verified_creations[1]"])
+        self.assertEqual(snapshot["activity"]["new_tickets"], 1)
+        self.assertTrue(snapshot["visible_approval_queue"]["complete"])

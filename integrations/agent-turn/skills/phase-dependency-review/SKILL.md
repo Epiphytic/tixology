@@ -109,7 +109,8 @@ A ticket can be reassigned independently of local process state. An open ticket
 after a confirmed claim warrants checking expiry or reassignment. A worktree
 head change or a new PR head warrants checking whether the current review
 covers the new revision. The PR probe records the current head, PR-wide
-review decision and commit hashes from up to 100 latest reviews through `gh`.
+review decision and commit hashes from up to 100 latest approval or change-request reviews
+through `gh`. Later informational reviews leave approval evidence visible.
 A PR-wide decision alone does not identify a review of the current head. The
 observer reports missing review head evidence and leaves decisions to the
 coordinator.
