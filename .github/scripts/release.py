@@ -15,11 +15,37 @@ ANGULAR_HEADER = re.compile(r"([a-z]+)(?:\([^()\n]+\))?(!)?: .+")
 BREAKING_FOOTER = re.compile(r"(?m)^BREAKING[ -]CHANGE: \S")
 
 
+# Inputs to cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix.
+# The three crates have independent locks; only the CLI lock resolves this build.
+RELEASE_INPUTS = (
+    "src", "crates/cli/src", "crates/identity/src",
+    "Cargo.toml", "crates/cli/Cargo.toml", "crates/identity/Cargo.toml",
+    "crates/cli/Cargo.lock", "build.rs", "crates/cli/build.rs", "crates/identity/build.rs",
+    ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml",
+    "migrations/0001_initial.sql",  # included by src/lib.rs
+    ":(exclude)crates/identity/src/main.rs",  # standalone tixology-sign binary
+    ":(exclude)crates/cli/src/federation_tests.rs",
+    ":(exclude)crates/cli/src/execution_trace/recovery_tests.rs",
+    ":(exclude)crates/cli/src/session/tests.rs",
+    ":(exclude)crates/cli/src/retry/approval/tests.rs",
+    ":(exclude)crates/cli/src/retry/scenarios.rs",
+)
+
+
+def release_inputs_changed(base, tip):
+    result = subprocess.run(["git", "diff", "--quiet", "--no-ext-diff", base, tip,
+                             "--", *RELEASE_INPUTS])
+    if result.returncode in (0, 1):
+        return result.returncode == 1
+    result.check_returncode()
+
+
 @dataclass(frozen=True)
 class Commit:
     sha: str
     pull: int | None
     messages: list[str]
+    changes_release: bool = True
 
 
 def severity(message):
@@ -55,8 +81,11 @@ def plan_release(commits, pushed_count, version=SEED):
     if merged_this_push[0].sha != commits[-1].sha:
         raise ValueError("merged PR is behind the push tip and cannot use its provenance")
 
+    if not merged_this_push[0].changes_release:
+        return None
+
     for commit in commits:
-        if commit.pull is not None:
+        if commit.pull is not None and commit.changes_release:
             version = bump(version, commit.messages)
     return "v" + ".".join(map(str, version))
 
@@ -107,6 +136,7 @@ def merged_pulls(repo, sha, require_tip):
 
 def commits_for(repo, shas):
     rebased_messages = {}
+    rebased_bases = {}
     for sha in shas:
         pulls = merged_pulls(repo, sha, require_tip=sha == shas[-1])
         merged = [pull for pull in pulls if pull["merge_commit_sha"] == sha]
@@ -117,19 +147,25 @@ def commits_for(repo, shas):
         messages = [message.lstrip("\n") for message in messages]
         if not merged:
             for pull in pulls:
+                rebased_bases.setdefault(pull["number"], parents[0])
                 rebased_messages.setdefault(pull["number"], []).extend(messages)
             yield Commit(sha, None, messages)
             continue
         number = merged[0]["number"]
         if len(parents) == 1:
             messages.extend(rebased_messages.pop(number, []))
-        yield Commit(sha, number, messages)
+        base = rebased_bases.pop(number, parents[0]) if len(parents) == 1 else parents[0]
+        yield Commit(sha, number, messages, release_inputs_changed(base, sha))
 
 
 def main():
     tip = os.environ["GITHUB_SHA"]
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
         before = json.load(event)["before"]
+
+    if not release_inputs_changed(before, tip):
+        print("Skipping release: no CLI build inputs changed.")
+        return
 
     history = git("rev-list", "--first-parent", "--reverse", tip).splitlines()
     added = git(
