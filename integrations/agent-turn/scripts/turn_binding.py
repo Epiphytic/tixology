@@ -13,7 +13,7 @@ def identifier(fields, key):
 
 
 
-def read_binding(path):
+def read_binding(path, *, activity=False):
     if not path.is_absolute():
         raise ValueError("TIXOLOGY_TURN_BINDING must be an absolute path")
     parent = path.parent.stat()
@@ -23,4 +23,8 @@ def read_binding(path):
     if not stat.S_ISREG(source.st_mode) or source.st_uid != os.getuid() or source.st_mode & 0o022:
         raise ValueError("turn binding must be a regular, user-owned file")
     binding = json.loads(path.read_text(encoding="utf-8"))
-    return {field: identifier(binding, field) for field in ("project", "ticket", "claim")}
+    result = {field: identifier(binding, field) for field in ("project", "ticket", "claim")}
+    if activity:
+        result.update({field: identifier(binding, field) for field in ("origin", "signer", "generation")
+                       if field in binding})
+    return result

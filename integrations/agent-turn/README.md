@@ -112,6 +112,27 @@ For an explicitly selected standalone profile, set `TIXOLOGY_PROFILE=my-agent` b
 
 The launcher opens a [Nostr signing session](../../crates/cli/README.md#unattended-nostr-signing-sessions) before starting the host or verifies a session it inherits. Start the launcher while you can approve any OS credential-store prompt. If approval or key loading fails, the host never starts. The same session supports the host and its hooks. In a supervised loop it also signs claims and status checks across successive host processes. The launcher registers the host PID before it runs. OS credential collection is deferred during the signing session. Run `tix credentials gc` outside the session for immediate collection, including after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher resolves `tix` from its trusted `PATH` at startup. It pins that executable for the host and hooks. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
 
+### Record host runs
+
+A claim-bound Codex or Claude Code launch in Git queues a fresh run and its
+start in a private SQLite outbox under
+`${XDG_STATE_HOME:-$HOME/.local/state}/tixology/action-outbox`. The signer sends
+the public worktree ID to identify the checkout. The ID follows a moved
+linked worktree, and historical events persist when Git removes the checkout.
+The database holds up to 16 MiB per worktree and retains unsent evidence for
+up to seven days. At capacity it reclaims completed runs whose records have
+all been accepted and tracks missed launches under their original claim.
+
+The launcher sends evidence in the background and gives pending writes a
+bounded flush before the completion hook releases its claim. The signed
+timeline is available with `tix actions list TICKET_ID`. Run
+`python3 "$plugin/scripts/activity.py"` to inspect local delivery states,
+last observation times and coverage gaps. Pass the public worktree ID to read
+a removed checkout's retained outbox. A missing exit
+leaves the server timeline at its last observation. An exit first observed
+after the claim ends remains in the local outbox with its delivery status
+and original claim generation.
+
 ### Load current ontology at intake
 
 Deploy a service with the signed `GET /tasks/ID/intake` route before refreshing

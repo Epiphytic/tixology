@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 
+from activity import FLUSH_SECONDS, flush_bound
 from intake import require_startup
 from tix_command import (
     identity_selection, recovery_deadline, recovery_options, tix_binary, workspace_directory,
@@ -200,6 +201,8 @@ def send_pending(database, binary, retry, observations, deadline):
         delivery_env = delivery_environment(json.loads(selectors) if selectors else {})
         if retry and selectors:
             observations.append(("retry", delivery_env))
+        if state == "completed":
+            flush_bound(binary, delivery_env, deadline=min(deadline, time.monotonic() + FLUSH_SECONDS))
         # The delivery lock serializes CLI calls while SQLite stays free for
         # concurrent enqueue and status. The service deduplicates a retry if
         # this process crashes after remote commit and before marking accepted.
