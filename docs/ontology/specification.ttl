@@ -730,3 +730,10 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :workflowQueueWatches r:seeAlso :proposeWorkflowMergeReconciliation.
 :cli r:seeAlso :proposeWorkflowPackageConsent.
 :verification r:seeAlso :workflowOntologyHandoffsPlan, w2Plan:\#5-qualify-and-roll-out.
+
+# Proposed extensions. The contracts and qualification links above describe shipped behavior.
+:imports r:seeAlso :linkedRdfPublicationPlan.
+:rdfImports r:seeAlso :planRepeatableRdfUpload, :planAtomicRdfPublication.
+:reviewedProposals r:seeAlso :planAtomicRdfPublication.
+:context r:seeAlso :planDepthLimitedRdfRetrieval.
+:currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval.
