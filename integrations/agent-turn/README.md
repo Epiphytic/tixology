@@ -145,7 +145,10 @@ leaves Git usable.
 
 One observer samples each worktree HEAD and one observer samples shared heads,
 tags and notes per repository within the same local state directory. Shared
-ref events have repository scope. Worktree events can retain changes in the
+ref events have repository scope. Overlapping enrolled runs produce a
+coverage gap in place of shared ref names. When runs share a worktree, its
+HEAD observations also pause. A run starting or exiting during a sample
+invalidates the affected baseline. A worktree observer can retain changes in the
 symbolic branch target even when its object ID stays the same. Git object
 author and committer dates are separate from the time the observer saw the
 change. The collector excludes remote-tracking refs and names containing
@@ -159,6 +162,10 @@ second to look up timestamps after comparing
 refs. Outbox batches contain up to 128 events and use a conservative 48 KiB
 budget inside the service's 64 KiB envelope limit. The existing 16 MiB local
 outbox and seven-day retention apply.
+
+After SQLite write contention, the observer records the missed interval as a
+coverage gap when writes resume. If storage stays unavailable, it cannot
+persist evidence for that interval.
 
 External Git invocations can leave ref snapshots when a change persists until
 the next sample. Reads, changes reversed between samples and intermediate

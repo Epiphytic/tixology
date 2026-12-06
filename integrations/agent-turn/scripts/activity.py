@@ -524,7 +524,10 @@ class HostRun:
     def finish(self, status):
         self.stopped.set()
         if self.capture is not None:
-            self.capture.close(final=True)
+            try:
+                self.capture.close(final=True)
+            except OSError:
+                print("Tixology Git activity could not finish collection.", file=sys.stderr)
         if status is not None:
             try:
                 outcome = "success" if status == 0 else "interrupted" if status < 0 else "failure"

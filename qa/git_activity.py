@@ -122,21 +122,42 @@ class GitActivity(unittest.TestCase):
         self.assertIsNone(heads[-1].get("new_target"))
         self.assertEqual([e["new"] for e in refs if e["ref"] == "refs/heads/other"], [self.base, None])
 
-    def test_linked_observers_record_shared_ref_once_and_keep_detached_head_local(self):
+    def test_linked_observers_hide_shared_names_during_overlap_and_keep_heads_local(self):
         linked = self.root / "linked"
         self.git("worktree", "add", "--detach", "-q", str(linked))
         with self.capture() as (first, _, first_outbox, first_run), \
                 self.capture(linked) as (second, _, second_outbox, second_run):
-            self.git("commit", "--allow-empty", "-qm", "parallel-main")
+            self.git("checkout", "-qb", "private-to-first-run")
             self.git("commit", "--allow-empty", "-qm", "parallel-linked", cwd=linked)
             second.sample()
             first.sample()
             one = [e["payload"] for e in self.events(first_outbox, first_run, "git_ref_update")]
             two = [e["payload"] for e in self.events(second_outbox, second_run, "git_ref_update")]
-        self.assertEqual(sum(e["ref"] == "refs/heads/main" for e in one + two), 1)
+            gaps = self.events(first_outbox, first_run, "coverage_gap")
+        self.assertEqual([e["ref"] for e in one], ["HEAD"])
         self.assertEqual([e["ref"] for e in two], ["HEAD"])
-        self.assertIsNone(next(e for e in one if e["ref"] == "refs/heads/main").get("head"))
-        self.assertEqual(next(e for e in one if e["ref"] == "refs/heads/main")["scope"], "repository")
+        self.assertNotIn(b"private-to-first-run", second_outbox.path.read_bytes())
+        self.assertEqual([e["payload"]["reason"] for e in gaps], ["unattributed"])
+
+    def test_parent_cannot_claim_head_changes_during_a_transient_nested_run(self):
+        with self.capture() as (parent, _, outbox, run):
+            with self.capture():
+                self.git("commit", "--allow-empty", "-qm", "nested")
+            parent.sample()
+            self.assertEqual(self.events(outbox, run, "git_ref_update"), [])
+            self.assertEqual([e["payload"]["reason"] for e in
+                              self.events(outbox, run, "coverage_gap")], ["unattributed"])
+
+    def test_sampler_reports_a_lost_interval_after_outbox_write_contention(self):
+        with self.capture() as (capture, _, outbox, run):
+            with outbox.database() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self.git("branch", "ref-during-writer-contention")
+                capture.sample()
+            capture.sample()
+            self.assertEqual(self.events(outbox, run, "git_ref_update"), [])
+            self.assertEqual([e["payload"]["reason"] for e in
+                              self.events(outbox, run, "coverage_gap")], ["unavailable"])
 
     def test_other_checkout_and_late_processes_cannot_report_as_this_run(self):
         linked = self.root / "linked"

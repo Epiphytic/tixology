@@ -1,5 +1,6 @@
 """Observe enrolled Git commands and sampled Git refs without installing hooks."""
 
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import os
@@ -121,6 +122,66 @@ def try_lock(directory, key):
     return fd
 
 
+class RunPresence:
+    """Track live participants and invalidate samples spanning a start or exit."""
+
+    def __init__(self, directory, repository, worktree, run):
+        self.directory = directory / ("git-runs-" + repository)
+        self.directory.mkdir(mode=0o700, exist_ok=True)
+        self.worktree = worktree
+        self.key = f"run-{worktree}-{run}"
+        self.fd = None
+        with self.guard():
+            self.fd = try_lock(self.directory, self.key)
+            if self.fd is None:
+                raise ValueError("Git observer run already exists")
+            try:
+                self.advance()
+            except OSError:
+                os.close(self.fd)
+                raise
+
+    @contextmanager
+    def guard(self):
+        fd = os.open(self.directory / "registry", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+
+    def advance(self):
+        epoch = os.urandom(16)
+        for name in ("repository-epoch", "head-" + self.worktree):
+            (self.directory / name).write_bytes(epoch)
+
+    def snapshot(self):
+        with self.guard():
+            repository = (self.directory / "repository-epoch").read_bytes()
+            head = (self.directory / ("head-" + self.worktree)).read_bytes()
+            head_count = repo_count = 1
+            for path in self.directory.glob("git-run-*.lock"):
+                key = path.stem.removeprefix("git-")
+                if key == self.key:
+                    continue
+                fd = try_lock(self.directory, key)
+                if fd is None:
+                    repo_count += 1
+                    head_count += key.startswith(f"run-{self.worktree}-")
+                else:
+                    os.close(fd)
+                    path.unlink()
+        return (repository, repo_count), (head, head_count)
+
+    def close(self):
+        try:
+            with self.guard():
+                self.advance()
+                (self.directory / f"git-{self.key}.lock").unlink()
+        finally:
+            os.close(self.fd)
+
+
 class Capture:
     def __init__(self, cwd, env, outbox, run):
         self.cwd = Path(cwd)
@@ -146,6 +207,10 @@ class Capture:
         self.next_shared_poll = 0
         self.head_waited = self.repo_waited = False
         self.failed = False
+        self.presence = None
+        self.previous_presence = None
+        self.overlap = False
+        self.lost_since = None
         self.stopped = threading.Event()
         self.thread = threading.Thread(target=self.poll, daemon=True)
         self.shim = tempfile.TemporaryDirectory(prefix="git-", dir=self.directory)
@@ -162,6 +227,7 @@ class Capture:
             )
             path.chmod(0o700)
             self.running = try_lock(Path(self.shim.name), "running")
+            self.presence = RunPresence(self.directory, self.repository, outbox.worktree, run)
             self.sample()
             env.update({SHIM: self.shim.name, REAL_GIT: self.real,
                         "PATH": self.shim.name + os.pathsep + env.get("PATH", os.defpath)})
@@ -179,15 +245,25 @@ class Capture:
             self.thread.join()
         if final:
             self.sample()
-        for fd in (self.head_lock, self.repo_lock, self.running):
-            if fd is not None:
-                os.close(fd)
-        self.shim.cleanup()
+        try:
+            if self.presence is not None:
+                self.presence.close()
+        finally:
+            for fd in (self.head_lock, self.repo_lock, self.running):
+                if fd is not None:
+                    os.close(fd)
+            self.shim.cleanup()
 
     def sample(self):
         now = int(time.time())
         try:
-            events = self.observations(now)
+            present = self.presence.snapshot()
+            events = self.observations(now, present)
+            after = self.presence.snapshot()
+            if after != present:
+                self.head = self.refs = None
+                events = [gap("unattributed", now, 1)]
+            self.previous_presence = after
         except (OSError, ValueError, subprocess.SubprocessError):
             self.head = self.refs = None
             if self.failed:
@@ -196,14 +272,20 @@ class Capture:
             events = [gap("unavailable", now, 1)]
         else:
             self.failed = False
+        if self.lost_since is not None:
+            events.insert(0, gap("unavailable", now, 1, since=self.lost_since))
         try:
             self.outbox.record(self.run, events, now)
         except (OSError, sqlite3.Error):
             # The next usable observation cannot span the lost sample.
             self.head = self.refs = None
             self.failed = False
+            if self.lost_since is None:
+                self.lost_since = now
+        else:
+            self.lost_since = None
 
-    def observations(self, now):
+    def observations(self, now, present):
         metadata = self.checkout.stat()
         if self.checkout_identity != (metadata.st_dev, metadata.st_ino):
             raise ValueError("Git checkout was replaced")
@@ -219,8 +301,22 @@ class Capture:
                 events.append(gap("restarted", now, 1))
             self.repo_waited = self.repo_lock is None
 
+        current_repo, current_head = present
+        previous_repo, previous_head = self.previous_presence or present
+        repo_ambiguous = current_repo[1] > 1 or current_repo != previous_repo
+        head_ambiguous = current_head[1] > 1 or current_head != previous_head
+        overlap = (self.repo_lock is not None and repo_ambiguous
+                   or self.head_lock is not None and head_ambiguous)
+        if overlap and not self.overlap:
+            events.append(gap("unattributed", now, 1))
+        self.overlap = overlap
+        if repo_ambiguous:
+            self.refs = None
+        if head_ambiguous:
+            self.head = None
+
         changed = []
-        if self.head_lock is not None:
+        if self.head_lock is not None and current_head[1] == 1:
             try:
                 head = observe_head(self.real, self.cwd, self.env)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -237,7 +333,8 @@ class Capture:
                     changed.append(dict(ref="HEAD", scope="worktree", old=old, new=new, head=new,
                                         old_target=old_target, new_target=target))
                 self.head = head
-        if self.repo_lock is not None and time.monotonic() >= self.next_shared_poll:
+        if (self.repo_lock is not None and current_repo[1] == 1
+                and time.monotonic() >= self.next_shared_poll):
             status, raw = git_query(self.real, self.cwd, self.env, "for-each-ref",
                                     f"--count={MAX_REFS + 1}", "--format=%(objectname) %(refname)",
                                     *NAMESPACES)
@@ -300,8 +397,9 @@ class Capture:
         return {}
 
 
-def gap(reason, now, count):
-    return "coverage_gap", {"count": count, "reason": reason, "from": now, "to": now}
+def gap(reason, now, count, *, since=None):
+    return "coverage_gap", {"count": count, "reason": reason,
+                            "from": now if since is None else min(since, now), "to": now}
 
 
 def command_location(args):
