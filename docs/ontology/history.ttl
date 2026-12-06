@@ -1639,14 +1639,17 @@ ev: <pull/45/files>, ci:release.py, ci:test_release_inputs.py, ci:test_workflows
 
 :history :includes :deterministicRdfUploadA1Change.
 
-:deterministicRdfUploadA1Change a :Change;
-l: 'Encode a single Turtle document deterministically for import';
+:deterministicRdfUploadA1Change a pr:;
+l: 'feat(cli): encode Turtle imports deterministically';
+no: 46; :url <pull/46>; s: 'open';
 i: 'rdf-publication-a1';
 f: :linkedRdfPublicationPlan;
 on: :deterministicTurtleEncoding, rf:, :cli, rg:;
-n: 'Implements the first checkbox of section A. The shared Rust codec resolves one Turtle document in parser emission order. The CLI validates it locally and accepts an external base on the existing signed import route. The signed SQLite test imports with an external base, replays equivalent Turtle with reordered triples and a different blank label, observes a skip, and checks the exported terms. Seven codec tests and CLI regressions cover byte spelling, processing limits and input errors. This change also reconciles the merge of PR 45.';
-ev: linkedRdfPlan:, b:src\/rdf.rs, cs:main.rs, b:crates\/cli\/tests\/rdf_v1.rs,
-  b:crates\/cli\/tests\/http.rs, test:cli.rs, <pull/45>, st:, ht:, ot:.
+n: 'Implements the first checkbox of section A. The shared Rust codec encodes one Turtle document in parser emission order. The CLI validates it locally and accepts an external base on the existing signed import route. On disposable SQLite and local workerd, the signed replay regression imported with an external base, skipped an equivalent document with reordered triples and a different blank label, and verified the exported terms. On both hosts the CLI and direct signed route accepted 2,048 statements or 256 distinct blank nodes. At one above either limit, the CLI returned exit 2 and the direct route returned HTTP 413. The CLI suite passed 240 tests, including seven codec tests, with two ignored. Claude auto review led to the quota regression. The broader repository ontology round-trip test still received HTTP 413 for its bulk request, as reproduced at base 9ff4647. This change also reconciles the merge of PR 45.';
+ev: <pull/46>, <pull/46/files>, c:e7bcead32ab819e312ab69343099ca6d63cc76d2,
+  <blob/e7bcead32ab819e312ab69343099ca6d63cc76d2/qa/tests/cli.rs>,
+  linkedRdfPlan:, b:src\/rdf.rs, cs:main.rs, b:crates\/cli\/tests\/rdf_v1.rs,
+  b:crates\/cli\/tests\/http.rs, <pull/45>, st:, ht:, ot:.
 
 :scopeRdfTransportLabelsToDocument a d:;
 l: 'Scope transport labels to one document and hash the original bytes';
