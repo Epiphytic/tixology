@@ -1,9 +1,12 @@
 """Validate release runner routing, build baselines, and checkout trust."""
 
+from fnmatch import fnmatchcase
 from pathlib import Path
 import unittest
 
 import yaml
+
+from release import RELEASE_INPUTS
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 BEL = ["self-hosted", "Linux", "X64", "bel-ci"]
@@ -27,6 +30,15 @@ class ReleaseWorkflows(unittest.TestCase):
         checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.head.sha }}")
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
+
+    def test_compiled_inputs_trigger_the_dependency_check(self):
+        paths = workflow("release-checks.yml")["on"]["pull_request"]["paths"]
+        for source in RELEASE_INPUTS:
+            if source.startswith(":(exclude)"):
+                continue
+            candidate = source + "/new_module.rs" if source.endswith("src") else source
+            with self.subTest(path=candidate):
+                self.assertTrue(any(fnmatchcase(candidate, pattern) for pattern in paths))
 
     def test_release_selector_allows_its_checked_out_workspace_in_the_container(self):
         select = workflow("release.yml")["jobs"]["select"]

@@ -38,7 +38,8 @@ RELEASE_INPUTS = (
 
 
 def paths_changed(base, tip, paths):
-    result = subprocess.run(["git", "diff", "--quiet", "--no-ext-diff", "--no-renames",
+    root = git("rev-parse", "--show-toplevel")
+    result = subprocess.run(["git", "-C", root, "diff", "--quiet", "--no-ext-diff", "--no-renames",
                              base, tip, "--", *paths])
     if result.returncode in (0, 1):
         return result.returncode == 1
@@ -47,7 +48,7 @@ def paths_changed(base, tip, paths):
 
 def verify_dep_info(dep_file):
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
-    covered = set(git("ls-files", "-z", "--", *RELEASE_INPUTS).split("\0"))
+    covered = set(git("-C", str(root), "ls-files", "-z", "--", *RELEASE_INPUTS).split("\0"))
     inputs = shlex.split(dep_file.read_text().split(": ", 1)[1])
     local = {p.relative_to(root).as_posix() for name in inputs
              if (p := Path(name).resolve()).is_relative_to(root)}
@@ -56,7 +57,7 @@ def verify_dep_info(dep_file):
 
 
 def build_recipe(revision):
-    if not git("ls-tree", revision, "--", WORKFLOW):
+    if not git("ls-tree", "--full-tree", revision, "--", WORKFLOW):
         return None
     workflow = yaml.load(git("show", f"{revision}:{WORKFLOW}"), Loader=yaml.BaseLoader)
     job = workflow["jobs"]["build"]
