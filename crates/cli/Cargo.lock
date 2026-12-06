@@ -2659,7 +2659,10 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 name = "tixology"
 version = "0.1.0"
 dependencies = [
+ "oxrdf",
+ "oxttl",
  "serde",
+ "sha2 0.10.9",
 ]
 
 [[package]]

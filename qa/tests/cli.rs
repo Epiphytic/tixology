@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::{
     cell::Cell,
     io::Write,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -123,4 +123,145 @@ fn cli_can_claim_renew_and_finish_a_task() {
     );
     expected_exit.set(1);
     run(&["complete", "child"], None, Some(child_token));
+}
+
+fn rdf_cli(project: &str, args: &[&str], input: &[u8], exit: i32) -> Output {
+    let mut child =
+        Command::new(std::env::var("TIXOLOGY_TEST_CLI").expect("use python3 qa/run.py"))
+            .args(args)
+            .env(
+                "TIXOLOGY_ORIGIN",
+                std::env::var("TIXOLOGY_TEST_URL").unwrap(),
+            )
+            .env("TIXOLOGY_PROJECT", project)
+            .env("TIXOLOGY_SECRET_KEY", format!("{:064x}", 1))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(exit),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+#[test]
+fn cli_turtle_external_base_preserves_graph_equality_on_replay() {
+    let project = format!(
+        "cli-rdf-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let run = |args: &[&str], input: &[u8]| rdf_cli(&project, args, input, 0).stdout;
+    run(&["bootstrap"], b"");
+
+    let args = ["import", "turtle", "/spec/docs/", "source", "-"];
+    let mut with_base = args.to_vec();
+    with_base.extend(["--base", "https://example.test/docs/"]);
+    let first: Value =
+        serde_json::from_slice(&run(&with_base, br#"<s> <p> [ <p> "hello"@EN ] ."#)).unwrap();
+    assert_eq!(first["created"], 1);
+
+    let equivalent = br#"
+        @base <https://example.test/docs/> .
+        _:different <p> "hello"@en .
+        <s> <p> _:different .
+    "#;
+    let replay: Value = serde_json::from_slice(&run(&args, equivalent)).unwrap();
+    assert_eq!(replay["skipped"], 1);
+
+    let selection = json!({"mode":"import","destination":"/spec/docs/","source":"source"});
+    let export = run(&["export", "turtle", "-"], selection.to_string().as_bytes());
+    let parse = |input: &[u8]| {
+        oxrdfio::RdfParser::from_format(oxrdfio::RdfFormat::Turtle)
+            .for_slice(input)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let assertion = parse(&export);
+    assert_eq!(assertion.len(), 2);
+    let subject = assertion
+        .iter()
+        .find(|quad| quad.subject.is_named_node())
+        .unwrap();
+    let blank = assertion
+        .iter()
+        .find(|quad| quad.subject.is_blank_node())
+        .unwrap();
+    assert_eq!(subject.subject.to_string(), "<https://example.test/docs/s>");
+    assert_eq!(
+        subject.predicate.to_string(),
+        "<https://example.test/docs/p>"
+    );
+    assert_eq!(subject.object.to_string(), blank.subject.to_string());
+    assert_eq!(blank.object.to_string(), "\"hello\"@en");
+}
+
+#[test]
+fn cli_turtle_limits_match_legacy_import_route() {
+    let project = format!(
+        "cli-rdf-limits-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    rdf_cli(&project, &["bootstrap"], b"", 0);
+
+    for (name, statement, boundary, diagnostic) in [
+        (
+            "statements",
+            "<urn:s> <urn:p> <urn:o> .\n",
+            2_048,
+            "emitted statements",
+        ),
+        (
+            "blank-nodes",
+            "[] <urn:p> <urn:o> .\n",
+            256,
+            "distinct blank nodes",
+        ),
+    ] {
+        for count in [boundary, boundary + 1] {
+            let accepted = count == boundary;
+            let content = statement.repeat(count);
+            let output = rdf_cli(
+                &project,
+                &["import", "turtle", "/spec/docs/", name, "-"],
+                content.as_bytes(),
+                if accepted { 0 } else { 2 },
+            );
+            let body = json!({
+                "format": "turtle",
+                "destination": "/spec/docs/",
+                "source": format!("{name}-direct"),
+                "content": content,
+            });
+            let direct = rdf_cli(
+                &project,
+                &["request", "POST", "/imports", "--json", "-"],
+                body.to_string().as_bytes(),
+                if accepted { 0 } else { 1 },
+            );
+            if accepted {
+                for success in [output, direct] {
+                    let result: Value = serde_json::from_slice(&success.stdout).unwrap();
+                    assert_eq!(result["created"], 1);
+                }
+            } else {
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                assert!(stderr.contains(diagnostic), "{stderr}");
+                let stderr = String::from_utf8(direct.stderr).unwrap();
+                assert!(stderr.contains("413"), "{stderr}");
+            }
+        }
+    }
 }
