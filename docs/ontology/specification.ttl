@@ -174,11 +174,19 @@ t: q:tasks.rs, at:, q:watch.rs.
 :queue a k:;
 u: :tasks;
 l: 'Ordered ready queue and atomic claims';
-  r:seeAlso :acknowledgeClaimedTicketRevisions, :proposePoolReadGrants;
-c: 'GET /tasks/ready selects eligible tasks by canonical path with an optional after path cursor and a page limit of 100. The queue requires read and claim authority, a matching assignee when assigned, completed dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically. No work returns JSON null. POST /tasks/{id}/claim selects a specific task. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease.';
+  r:seeAlso :acknowledgeClaimedTicketRevisions, :proposePoolReadGrants, :phaseAcceptanceGates;
+c: 'GET /tasks/ready selects eligible tasks by canonical path with an optional after path cursor and a page limit of 100. New work requires recorded acceptance, satisfied inherited phase prerequisites, read and claim authority, a matching assignee when assigned, completed task dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically. No work returns JSON null. POST /tasks/{id}/claim selects a specific task. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease.';
 i: d:tasks.rs, m:0003_tasks.sql;
 t: ac:, wp:, q:tasks.rs,
   at:, q:cli.rs.
+
+:phaseAcceptanceGates a k:;
+u: :queue;
+l: 'Recorded task acceptance and inherited phase prerequisites';
+c: 'Existing open tasks gain a common acceptance timestamp at upgrade. Standalone work is accepted at creation using the host operation clock. Work created inside a phase requires explicit acceptance. Registering a phase also scopes implicitly accepted open tasks under its path when they have no live lease. Migrated acceptance and active leases are preserved. A task-root approver or a live, designated, path-scoped task approver can accept a task or explicitly accept up to 100 phase members in one request. Repeated acceptance preserves the original actor and time. New leases and claim-queue wakeups respect recorded acceptance and prerequisites inherited from enclosing phases. Cycle checks include task dependencies, phase prerequisites and nested phase containment. A phase prerequisite requires verified integration by default. An authorized per-edge exception permits an exact review-approved producer revision, with a recorded reason. A changed or suspended producer revision clears its exceptions, blocks affected new leases and records revalidation notices for affected live claims. Public progress requests cannot mark a phase integrated. The domain adapter requires the current review-approved revision, completed accepted phase work and an exact merge SHA. Its caller must authenticate the operation and verify the merge against the target branch. Host wiring for that verification remains pending.';
+i: d:phase_acceptance.rs,d:tasks.rs,d:watch.rs,d:forest.rs,d:imports\/beads.rs,m:0014_phase_acceptance.sql;
+t: q:phase_acceptance.rs,dt:phase_acceptance_upgrade.rs,dt:authority\/phase_acceptance.rs,qa:profile.py,wt:local.py;
+r:seeAlso :tasks,:authority,:migrations,:proposeAcceptedPhaseGates.
 
 :leaseRecovery a k:;
 u: :tasks;
