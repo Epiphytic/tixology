@@ -1203,13 +1203,28 @@ l: 'fix(rdf): restore complete repository graph round trips';
 no: 38; :url <pull/38>; s: 'open';
 f: :continuousOntologyReviewChange;
 on: auth:,:imports,rf:,:reviewedProposals,:cli,:signingSession,rg:,:continuousOntologyReview,v:;
-n: 'Pending integration. Adds bounded RDF envelopes to the CLI, signing broker, native host, Worker and shared project dispatcher. Adds repository graph import, export and replay coverage, a versioned proposal from canonical Turtle, and signed boundary checks and profiling. Reconciles the linked specification and history graphs, including this record and the merge of PR 32.';
-ev: <pull/38/files>,c:76dda500250716ab68615da0d19fb0f4ed7ef2d0,<blob/main/src/lib.rs>,<blob/main/crates/domain/src/lib.rs>,<blob/main/crates/native/src/main.rs>,<blob/main/crates/worker/src/lib.rs>,cs:main.rs,cs:session.rs,cs:session\/tests.rs,test:imports.rs,test:cli.rs,qa:profile.py,st:,ht:,ot:.
+n: 'Adds bounded RDF envelopes to the CLI, signing broker, native host, Worker and shared project dispatcher. Adds credential checks before expanded ingress, repository graph import, export and replay coverage, a versioned proposal from canonical Turtle, and signed boundary checks and profiling. Reconciles both repository graphs, including this record and the merge of PR 32.';
+ev: <pull/38/files>,c:76dda500250716ab68615da0d19fb0f4ed7ef2d0,c:26943be729726ae1d4042824c65bd6d722043408,c:79dc5f181f44e69905f44e20469f86b2071f8547,<blob/main/src/lib.rs>,<blob/main/crates/domain/src/lib.rs>,<blob/main/crates/native/src/main.rs>,<blob/main/crates/worker/src/lib.rs>,cs:main.rs,cs:session.rs,cs:session\/tests.rs,test:imports.rs,test:cli.rs,qa:profile.py,st:,ht:,ot:.
 
 :boundRdfRequestEnvelopes a d:;
 l: 'Allocate the larger signed body budget by RDF route and envelope type';
 in: :largerRdfRequestEnvelopes;
 on: auth:,:imports,rf:,:reviewedProposals,:cli,:signingSession,rg:;
 r:seeAlso :fitRepositoryGraphEnvelope;
-n: 'Allow up to 528 KiB of encoded JSON for project Turtle imports and ontology_edit proposals. The budget allows twice the 256 KiB expanded graph limit plus 16 KiB of envelope space. Apply a 64 KiB cap to other operations and enforce the existing decoded RDF limits independently. Relative evidence IRIs remain valid and keep the checked-in Turtle compact. Test replay of canonical exports and submission of a complete versioned replacement.';
-ev: <blob/main/src/lib.rs>,<blob/main/crates/domain/src/imports/rdf.rs>,<blob/main/crates/domain/src/proposals.rs>,<blob/main/docs/authority.md>,test:imports.rs,test:cli.rs.
+n: 'Allow up to 528 KiB of encoded JSON for project Turtle imports and ontology_edit proposals. The budget allows twice the 256 KiB expanded graph limit plus 16 KiB of envelope space. Keep the 64 KiB ingress cap on other routes and invalid project targets. Bound streaming reads before decoding. Above 64 KiB, require a JSON object and the matching discriminator before dispatch. Enforce graph processing and proposal review limits independently. Relative evidence IRIs keep the checked-in Turtle compact.';
+ev: c:26943be729726ae1d4042824c65bd6d722043408,<blob/main/src/lib.rs>,<blob/main/crates/domain/src/imports/rdf.rs>,<blob/main/crates/domain/src/proposals.rs>,<blob/main/docs/authority.md>,test:imports.rs,test:cli.rs.
+
+:authenticateBeforeExpandedRdfIngress a d:;
+l: 'Authenticate credentials before reading expanded RDF envelopes';
+in: :largerRdfRequestEnvelopes;
+on: auth:,:imports,:reviewedProposals,v:;
+r:seeAlso :boundRdfRequestEnvelopes;
+n: 'Authenticate headers or transport credentials on eligible routes before reading the bounded stream. Reject missing credentials and invalid target proofs with 401 before polling the application body. Workerd can drain the HTTP upload before exposing the response. Verify applicable body binding and recheck freshness before dispatch. Project authorization and replay checks remain transactional.';
+ev: c:79dc5f181f44e69905f44e20469f86b2071f8547,<pull/38/files>,<blob/main/crates/identity/src/lib.rs>,<blob/main/crates/identity/src/jwt.rs>,<blob/main/crates/identity/src/trust.rs>,<blob/main/crates/native/src/main.rs>,<blob/main/crates/worker/src/lib.rs>,test:imports.rs,test:jwt.rs.
+
+:verifyRepositoryRdfRoundTrips a d:;
+l: 'Verify canonical round trips and measure repository graph growth';
+in: :largerRdfRequestEnvelopes;
+on: rf:,:reviewedProposals,rg:,v:;
+n: 'PR 38 reports native SQLite and local workerd runs at 26943be. The shared tests compare repository Turtle graphs with their exports and replay the canonical form. The normal CLI also submits a versioned replacement. The 20-sample profile reports canonical replay envelopes of 160,279 bytes for 816 specification triples and 251,767 bytes for 1,768 history triples. SQLite p95 was 20.211 and 19.334 ms. Workerd p95 was 17.532 and 22.013 ms. Canonical exports were 159,124 bytes for specification and 249,088 bytes for history, leaving 13,056 bytes for history growth at that revision. At 79dc5f1 both hosts verified a 540,672-byte proposal and a 786,810-byte CLI review response through local signing sessions. The offline history budget test tracks 2,048 triples and 256 KiB expanded bytes. Phase 0 tracks a publication scaling decision before capacity is exhausted. Both hosts round-tripped the pinned 549-triple Geas fixture in compact and expanded form.';
+ev: <pull/38>,c:26943be729726ae1d4042824c65bd6d722043408,test:imports.rs,test:cli.rs,test:proposals.rs,test:repository_ontology.rs,qa:profile.py,ot:.
