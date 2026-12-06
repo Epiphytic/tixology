@@ -478,31 +478,36 @@ fn claim_context_profile() {
             200,
         );
         let initial = start.elapsed();
-        let mut context = lease["context"].clone();
-        let mut observed = 0;
-        let mut pages = 0;
-        let mut longest = initial;
-        loop {
-            observed += context["specifications"].as_array().unwrap().len();
-            pages += 1;
-            let Some(cursor) = context["next_cursor"].as_str() else {
-                break;
-            };
-            let start = Instant::now();
-            context = p.check(
-                1,
-                "GET",
-                &format!("/tasks/profile/context?cursor={cursor}"),
-                None,
-                200,
+        for view in ["context", "intake"] {
+            let started = Instant::now();
+            let mut page_started = started;
+            let mut context = p.check(1, "GET", &format!("/tasks/profile/{view}"), None, 200);
+            assert_eq!(context["revision"], lease["revision"]);
+            let mut observed = 0;
+            let mut pages = 0;
+            let mut longest = started.elapsed();
+            loop {
+                longest = longest.max(page_started.elapsed());
+                observed += context["specifications"].as_array().unwrap().len();
+                pages += 1;
+                let Some(cursor) = context["next_cursor"].as_str() else {
+                    break;
+                };
+                page_started = Instant::now();
+                context = p.check(
+                    1,
+                    "GET",
+                    &format!("/tasks/profile/{view}?cursor={cursor}"),
+                    None,
+                    200,
+                );
+            }
+            assert_eq!(observed, count);
+            eprintln!(
+                "{view} {count} views, {pages} pages: claim {initial:?}, max {longest:?}, total {:?}",
+                started.elapsed()
             );
-            longest = longest.max(start.elapsed());
         }
-        assert_eq!(observed, count);
-        eprintln!(
-            "context {count} views, {pages} pages: first {initial:?}, max {longest:?}, elapsed {:?}",
-            start.elapsed()
-        );
     }
 }
 
@@ -552,4 +557,92 @@ fn accepted_turn_replay_survives_reassignment_of_provisioned_child() {
         p.check(2, "POST", "/tasks/child/turn", Some(update), 200),
         accepted
     );
+}
+
+#[test]
+fn live_intake_reads_current_authorized_ontology_without_replacing_pinned_rules() {
+    let p = Project::new();
+    p.bootstrap();
+    create(&p, "assigned", "/task/assigned/");
+    create(&p, "old-rule", "/spec/rules/old-rule/");
+    let import = |source: &str, marker: &str| {
+        p.check(
+            1,
+            "POST",
+            "/imports",
+            Some(json!({
+                "format":"turtle", "destination":"/spec/repository/", "source":source,
+                "content":format!("<urn:test:policy> <urn:test:marker> \"{marker}\" .")
+            })),
+            200,
+        );
+    };
+    import("specification", "PINNED");
+    for (id, parent, branch, actions) in [
+        (
+            "task",
+            "root-task",
+            "/task/assigned/",
+            vec!["read", "claim"],
+        ),
+        ("spec", "root-spec", "/spec/repository/", vec!["read"]),
+        ("rules", "root-spec", "/spec/rules/", vec!["read"]),
+    ] {
+        p.check(1, "POST", "/grants", Some(json!({
+            "id":id, "parent_id":parent, "recipient":pubkey(2), "branch":branch, "actions":actions
+        })), 201);
+    }
+    let lease = p.check(
+        2,
+        "POST",
+        "/tasks/claim-next",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    import("new-source", "FRESH");
+    create(&p, "new-rule", "/spec/rules/new-rule/");
+    create(&p, "private", "/spec/project/private/");
+    let intake = p.check(2, "GET", "/tasks/assigned/intake", None, 200);
+    assert_eq!(intake["claim_id"], lease["claim_id"]);
+    assert_eq!(intake["ticket"], "assigned");
+    assert!(
+        intake["project_ontologies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|graph| {
+                graph["source"] == "new-source"
+                    && graph["turtle"].as_str().unwrap().contains("FRESH")
+            })
+    );
+    assert!(
+        intake["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rule| rule["id"] == "new-rule")
+    );
+    assert!(intake["specifications"].as_array().unwrap().is_empty());
+    let pinned = p.check(2, "GET", "/tasks/assigned/context", None, 200);
+    assert_eq!(pinned, lease["context"]);
+    p.check(1, "GET", "/tasks/assigned/intake", None, 404);
+
+    for n in 0..22 {
+        create(&p, &format!("rule-{n}"), &format!("/spec/rules/rule-{n}/"));
+    }
+    let first = p.check(2, "GET", "/tasks/assigned/intake", None, 200);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let remainder = format!("/tasks/assigned/intake?cursor={cursor}");
+    p.check(2, "GET", &remainder, None, 200);
+    create(&p, "newest", "/spec/rules/newest/");
+    p.check(2, "GET", &remainder, None, 409);
+    p.check(1, "POST", "/grants/spec/revoke", None, 200);
+    let scoped = p.check(2, "GET", "/tasks/assigned/intake", None, 200);
+    assert!(scoped["project_ontologies"].as_array().unwrap().is_empty());
+    assert!(!scoped.to_string().contains("FRESH"));
+    p.check(1, "POST", "/grants/rules/revoke", None, 200);
+    let pinned = p.check(2, "GET", "/tasks/assigned/context", None, 200);
+    assert!(pinned["rules"].as_array().unwrap().is_empty());
+    p.check(1, "POST", "/grants/task/revoke", None, 200);
+    p.check(2, "GET", "/tasks/assigned/intake", None, 404);
 }

@@ -13,6 +13,13 @@
         "command": "./scripts/turn-update.py comments",
         "timeout": 8
       }
+    ],
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/intake-hook.py",
+        "timeout": 8
+      }
     ]
   }
 }

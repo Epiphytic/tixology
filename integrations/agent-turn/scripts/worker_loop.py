@@ -8,13 +8,8 @@ import subprocess
 import sys
 import tempfile
 
-
-def read_result(command, env=None, timeout=30):
-    response = subprocess.run(
-        command, env=env, timeout=timeout, stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, text=True, check=True,
-    )
-    return json.loads(response.stdout)
+from intake import CONTEXT, read_context, read_result, session_receipt
+from turn_binding import read_binding
 
 
 def serve(binary, directory, max_tickets, preflight, launch):
@@ -52,13 +47,20 @@ def serve(binary, directory, max_tickets, preflight, launch):
             )
             if claim is None:
                 raise ValueError("claim-next --wait returned without claiming a ticket")
-            ticket = json.loads(binding.read_text(encoding="utf-8"))["ticket"]
-            if claim["task"]["id"] != ticket:
+            bound = read_binding(binding)
+            ticket = bound["ticket"]
+            if claim["task"]["id"] != ticket or claim["claim_id"] != bound["claim"]:
                 raise ValueError("claimed task does not match its turn binding")
-            context.write_text(json.dumps(claim), encoding="utf-8")
             turn_env = {**os.environ, "TIXOLOGY_TURN_BINDING": str(binding),
-                        "TIXOLOGY_CLAIM_CONTEXT": str(context), "TIXOLOGY_TURN_HOOK": str(hook)}
+                        CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(hook)}
             revision = claim.get("revision")
+            pinned = read_context(binary, bound, turn_env, view="context", revision=revision)
+            intake = read_context(binary, bound, turn_env, view="intake", revision=revision)
+            with context.open("x", encoding="utf-8") as stream:
+                json.dump({
+                    "task": claim["task"], "revision": revision, "resumed": claim.get("resumed"),
+                    "context": pinned, "intake": intake,
+                }, stream)
             if type(revision) is int and revision > 0:
                 turn_env["TIXOLOGY_TRACE_REVISION"] = str(revision)
             if launch(turn_env) != 0:
@@ -75,7 +77,7 @@ def serve(binary, directory, max_tickets, preflight, launch):
             elif not any(state.iterdir()):
                 state.rmdir()
             raise
-        for file in (context, binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
+        for file in (context, session_receipt(binding), binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
                      binding.with_suffix(".json.lock"), binding):
             file.unlink(missing_ok=True)
         if not any(state.iterdir()):

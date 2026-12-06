@@ -340,9 +340,9 @@ fn dispatch_with_context(
                 .get_work_revision(id, revision)
                 .map(|body| Reply { status: 200, body });
         }
-        ("GET", ["tasks", id, "context"]) => {
+        ("GET", ["tasks", id, view @ ("context" | "intake")]) => {
             return operation
-                .get_claim_context(id)
+                .get_claim_context(id, *view == "intake")
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["tasks", "ready"]) => {
