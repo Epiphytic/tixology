@@ -85,7 +85,7 @@ PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/a
 :history a :History;
 l: 'Tixology repository history';
 n: 'Initial commit and PRs. The ontology PR carried the scoped-import design. GitHub supplies merge dates.';
-:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange.
+:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange,:largerRdfRequestEnvelopes.
 
 :initial a :Commit;
 l: 'Initialize Rust library';
@@ -1173,7 +1173,8 @@ ev: depsReview:,<pull/31/files>.
 
 :continuousOntologyReviewChange a pr:;
 l: 'docs(plugin): guide continuous independent ontology review';
-no: 32; :url <pull/32>; s: 'open';
+no: 32; :url <pull/32>; s: 'merged';
+m: c:a160cc0914a3c64a08165acc71bb68d719036b20; at: '2026-12-06T03:25:14Z'^^dt:;
 f: :workflowHandoffPlan;
 i: 'workflow-handoffs-4', 'tixology-knf.4';
 on: :continuousOntologyReview,:proposeAcceptedPhaseGates,rg:,wf:;
@@ -1196,3 +1197,19 @@ i: 'workflow-handoffs-1';
 on: :proposeAcceptedPhaseGates,:continuousOntologyReview,rg:,:tasks;
 n: 'The receipt for the signed review of proposal e200a081c1b802326e0df66985c7b3c9571128f60d84cee50ede9b364c70fa6e records approved by reviewer public signer 68e939a39ccf for proposer public signer a090f9d017d3 and records /spec/repository/, source specification, at version 4. The exported graph matched the prior 703 triples plus the five approved assertions. Preserve those assertions in the repository specification for its next publication.';
 ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, handoffs:\#1-persist-acceptance-and-phase-gates, st:, <pull/32/files>.
+
+:largerRdfRequestEnvelopes a pr:;
+l: 'fix(rdf): restore complete repository graph round trips';
+no: 38; :url <pull/38>; s: 'open';
+f: :continuousOntologyReviewChange;
+on: auth:,:imports,rf:,:reviewedProposals,:cli,:signingSession,rg:,:continuousOntologyReview,v:;
+n: 'Pending integration. Adds bounded RDF envelopes to the CLI, signing broker, native host, Worker and shared project dispatcher. Adds repository graph import, export and replay coverage, a versioned proposal from canonical Turtle, and signed boundary checks and profiling. Reconciles the linked specification and history graphs, including this record and the merge of PR 32.';
+ev: <pull/38/files>,c:76dda500250716ab68615da0d19fb0f4ed7ef2d0,<blob/main/src/lib.rs>,<blob/main/crates/domain/src/lib.rs>,<blob/main/crates/native/src/main.rs>,<blob/main/crates/worker/src/lib.rs>,cs:main.rs,cs:session.rs,cs:session\/tests.rs,test:imports.rs,test:cli.rs,qa:profile.py,st:,ht:,ot:.
+
+:boundRdfRequestEnvelopes a d:;
+l: 'Allocate the larger signed body budget by RDF route and envelope type';
+in: :largerRdfRequestEnvelopes;
+on: auth:,:imports,rf:,:reviewedProposals,:cli,:signingSession,rg:;
+r:seeAlso :fitRepositoryGraphEnvelope;
+n: 'Allow up to 528 KiB of encoded JSON for project Turtle imports and ontology_edit proposals. The budget allows twice the 256 KiB expanded graph limit plus 16 KiB of envelope space. Apply a 64 KiB cap to other operations and enforce the existing decoded RDF limits independently. Relative evidence IRIs remain valid and keep the checked-in Turtle compact. Test replay of canonical exports and submission of a complete versioned replacement.';
+ev: <blob/main/src/lib.rs>,<blob/main/crates/domain/src/imports/rdf.rs>,<blob/main/crates/domain/src/proposals.rs>,<blob/main/docs/authority.md>,test:imports.rs,test:cli.rs.

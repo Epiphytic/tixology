@@ -699,18 +699,48 @@ fn signed_rdf_envelopes_have_bounded_http_ingress() {
     BufReader::new(stream).read_line(&mut status).unwrap();
     assert_eq!(status.split_whitespace().nth(1), Some("413"), "{status}");
 
-    let mut task_edit =
-        json!({"kind":"ticket_edit","target_id":"missing","expected_version":1,"title":"Changed"})
-            .to_string()
-            .into_bytes();
-    task_edit.resize(64 * 1024 + 1, b' ');
-    for route in ["/proposals", "/nodes"] {
-        let header = p.signed(1, "POST", route, &task_edit);
-        let (status, body) = p.send("POST", route, &task_edit, Some(&header));
-        assert_eq!(status, 413);
+    let proposal_route = "/proposals";
+    let mut proposal = br#"{"kind":"ontology_edit","edits":[]}"#.to_vec();
+    proposal.resize(limit + 1, b' ');
+    let header = p.signed(1, "POST", proposal_route, &proposal);
+    assert_eq!(
+        p.send("POST", proposal_route, &proposal, Some(&header)).0,
+        413
+    );
+
+    for (route, mut body) in [
+        ("/proposals", json!({"kind":"ticket_edit","target_id":"missing","expected_version":1,"title":"Changed"}).to_string().into_bytes()),
+        ("/imports", br#"["turtle",null]"#.to_vec()),
+        ("/proposals", br#"{"format":"turtle"}"#.to_vec()),
+        ("/imports", br#"{"kind":"ontology_edit"}"#.to_vec()),
+        ("/nodes", br#"{"format":"turtle"}"#.to_vec()),
+    ] {
+        body.resize(64 * 1024 + 1, b' ');
+        let header = p.signed(1, "POST", route, &body);
+        let (status, result) = p.send("POST", route, &body, Some(&header));
+        assert_eq!(status, 413, "{route}: {result}");
         assert_eq!(
-            serde_json::from_str::<Value>(&body).unwrap()["error"],
+            serde_json::from_str::<Value>(&result).unwrap()["error"],
             "request body too large"
         );
     }
+}
+
+#[test]
+fn invalid_project_targets_retain_the_default_http_body_limit() {
+    let p = Project::new();
+    let (origin, _) = p.0.split_once("/projects/").unwrap();
+    let invalid = Project(format!("{origin}/projects/bad%2Fid"));
+    let route = "/imports";
+    let mut body = envelope(
+        "turtle",
+        "/spec/repository/",
+        "boundary",
+        "<urn:s> <urn:p> <urn:o> .",
+    )
+    .to_string()
+    .into_bytes();
+    body.resize(64 * 1024 + 1, b' ');
+    let header = invalid.signed(1, "POST", route, &body);
+    assert_eq!(invalid.send("POST", route, &body, Some(&header)).0, 413);
 }

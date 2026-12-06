@@ -627,31 +627,38 @@ fn read_input_limited(file: &Path, limit: usize) -> Result<Vec<u8>> {
 }
 
 fn read_json(file: &Path) -> Result<Vec<u8>> {
-    read_request_json(file, &Method::GET, "")
+    let body = read_input(file)?;
+    validate_json(&body)?;
+    Ok(body)
 }
 
 fn read_request_json(file: &Path, method: &Method, route: &str) -> Result<Vec<u8>> {
     let body = read_input_limited(file, RdfRequest::body_limit(method.as_str(), route))?;
-    if !request_body_allowed(method.as_str(), route, &body) {
+    if body.len() <= MAX_BODY {
+        validate_json(&body)?;
+    } else if !request_body_allowed(method.as_str(), route, &body) {
         return Err("input exceeds 64 KiB".into());
     }
-    serde_json::from_slice::<serde::de::IgnoredAny>(&body).map_err(|error| {
+    Ok(body)
+}
+
+fn validate_json(body: &[u8]) -> Result<()> {
+    serde_json::from_slice::<serde::de::IgnoredAny>(body).map_err(|error| {
         format!(
             "invalid JSON input at line {}, column {}",
             error.line(),
             error.column()
         )
     })?;
-    Ok(body)
+    Ok(())
 }
 
 fn request_body_allowed(method: &str, route: &str, body: &[u8]) -> bool {
     body.len() <= MAX_BODY
-        || (body.len() <= MAX_RDF_BODY_BYTES
-            && RdfRequest::for_route(method, route).is_some_and(|request| {
-                serde_json::from_slice::<RdfEnvelope>(body)
-                    .is_ok_and(|envelope| envelope.matches(request))
-            }))
+        || RdfRequest::for_large_body(method, route, body).is_some_and(|request| {
+            serde_json::from_slice::<RdfEnvelope>(body)
+                .is_ok_and(|envelope| envelope.matches(request))
+        })
 }
 
 fn read_token(file: Option<&Path>) -> Result<Zeroizing<String>> {

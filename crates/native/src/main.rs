@@ -180,17 +180,15 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         .strip_prefix("/projects/")
         .and_then(|rest| rest.split_once('/'));
     let (project, route) = selection.unwrap_or_default();
+    let valid_project = validate_id(project).is_ok();
     let deployment =
         target.as_str() == "/v1/deployment" || target.as_str().starts_with("/v1/deployment/");
-    if deployment && !server.cold_mode {
-        return error(StatusCode::NOT_FOUND, "route not found");
-    }
     let relative_route = if deployment {
         target.as_str()["/v1/deployment".len()..].to_owned()
     } else {
         format!("/{route}")
     };
-    let limit = if selection.is_some() {
+    let limit = if valid_project {
         RdfRequest::body_limit(parts.method.as_str(), &relative_route)
     } else {
         MAX_BODY_BYTES
@@ -208,6 +206,9 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     };
     let now = unix_seconds();
     let url = format!("{}{target}", server.origin);
+    if deployment && !server.cold_mode {
+        return error(StatusCode::NOT_FOUND, "route not found");
+    }
     let proof = match parts
         .headers
         .get("dpop")
@@ -322,7 +323,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         if selection.is_none() {
             return error(StatusCode::NOT_FOUND, "route not found");
         }
-        if validate_id(project).is_err() {
+        if !valid_project {
             return error(StatusCode::BAD_REQUEST, "invalid project id");
         }
     }

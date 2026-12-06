@@ -145,16 +145,14 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         .strip_prefix("/projects/")
         .and_then(|rest| rest.split_once('/'));
     let (project, route) = selection.unwrap_or_default();
+    let valid_project = validate_id(project).is_ok();
     let deployment = target == "/v1/deployment" || target.starts_with("/v1/deployment/");
-    if deployment && root.is_none() {
-        return error_response("route not found", 404);
-    }
     let relative_route = if deployment {
         target["/v1/deployment".len()..].to_owned()
     } else {
         format!("/{route}")
     };
-    let limit = if selection.is_some() {
+    let limit = if valid_project {
         RdfRequest::body_limit(&method, &relative_route)
     } else {
         MAX_BODY_BYTES
@@ -173,6 +171,9 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         }
     }
     let now = unix_seconds();
+    if deployment && root.is_none() {
+        return error_response("route not found", 404);
+    }
     let proof = request.headers().get("dpop")?;
     let selected_profile = request.headers().get("tixology-auth-profile")?;
     if deployment && selected_profile.is_some() {
@@ -276,7 +277,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         if selection.is_none() {
             return Response::error("Not found", 404);
         }
-        if validate_id(project).is_err() {
+        if !valid_project {
             return Response::error("Invalid project ID", 400);
         }
     }

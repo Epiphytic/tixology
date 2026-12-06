@@ -27,6 +27,17 @@ impl RdfRequest {
         }
     }
 
+    pub fn for_large_body(method: &str, route: &str, body: &[u8]) -> Option<Self> {
+        Self::for_route(method, route).filter(|_| {
+            body.len() <= MAX_RDF_BODY_BYTES
+                && body
+                    .iter()
+                    .copied()
+                    .find(|byte| !byte.is_ascii_whitespace())
+                    == Some(b'{')
+        })
+    }
+
     pub fn body_limit(method: &str, route: &str) -> usize {
         Self::for_route(method, route).map_or(MAX_BODY_BYTES, |_| MAX_RDF_BODY_BYTES)
     }

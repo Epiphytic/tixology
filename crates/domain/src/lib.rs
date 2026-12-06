@@ -35,8 +35,8 @@ pub use watch::{
     authorize_watch, authorize_watch_event, drain_watch_events,
 };
 
+use tixology::RdfEnvelope;
 pub use tixology::{MAX_BODY_BYTES, RdfRequest};
-use tixology::{MAX_RDF_BODY_BYTES, RdfEnvelope};
 
 pub const MIGRATION_SEARCH: &str = include_str!("../../../migrations/0004_search.sql");
 pub const MIGRATION_HISTORY: &str = include_str!("../../../migrations/0004_history.sql");
@@ -213,8 +213,8 @@ fn dispatch_with_context(
     mechanism: Option<&'static str>,
 ) -> Result<Reply, Failure> {
     if req.body.len() > MAX_BODY_BYTES {
-        let rdf_envelope = req.body.len() <= MAX_RDF_BODY_BYTES
-            && RdfRequest::for_route(&req.method, &req.route).is_some_and(|request| {
+        let rdf_envelope = RdfRequest::for_large_body(&req.method, &req.route, &req.body)
+            .is_some_and(|request| {
                 serde_json::from_slice::<RdfEnvelope>(&req.body)
                     .is_ok_and(|envelope| envelope.matches(request))
             });
