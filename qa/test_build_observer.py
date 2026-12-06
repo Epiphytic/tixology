@@ -237,3 +237,43 @@ class BuildObserverTest(unittest.TestCase):
         self.assertTrue(snapshot["coverage"]["proposal_history"]["complete"])
         counts = snapshot["activity"]["proposal_counts"]["ticket_edit"]
         self.assertEqual((counts["submitted"], counts["stale"]), (0, 1))
+
+    def test_approved_leading_underscore_result_preserves_later_pages(self):
+        ledger = self.observer.new_ledger(100)
+        pages = iter([
+            {"proposals": [{"id": "first", "outcome": "approved",
+                            "change": {"kind": "follow_up"}, "proposed_at": 100000000,
+                            "reviewed_at": 101000000,
+                            "resulting_revisions": [{"id": "_lead", "version": 1}]}], "next": "first"},
+            {"proposals": [{"id": "second", "outcome": "approved",
+                            "change": {"kind": "follow_up"}, "proposed_at": 100000000,
+                            "reviewed_at": 101000000,
+                            "resulting_revisions": [{"id": "-follow", "version": 1}]}], "next": None},
+        ])
+        queue = self.observer.approval_queue(
+            lambda *args: next(pages), 102, 5, history=True,
+            on_item=lambda item: self.observer.record_proposal(ledger, item))
+        self.assertTrue(queue["complete"])
+        self.assertEqual(ledger["created"], ["_lead", "-follow"])
+
+    def test_malformed_result_reports_coverage_without_discarding_later_entries(self):
+        ledger = self.observer.new_ledger(100)
+        base = {"outcome": "approved", "change": {"kind": "follow_up"}, "proposed_at": 100000000,
+                "reviewed_at": 101000000}
+        pages = iter([
+            {"proposals": [dict(base, id="bad", resulting_revisions=[{"id": "/not safe", "version": 1}]),
+                           None, dict(base, id="good", resulting_revisions=[{"id": "safe", "version": 1}])],
+             "next": "good"},
+            {"proposals": [dict(base, id="later", resulting_revisions=[{"id": "later", "version": 1}])],
+             "next": None},
+        ])
+        queue = self.observer.approval_queue(
+            lambda *args: next(pages), 102, 5, history=True,
+            on_item=lambda item: self.observer.record_proposal(ledger, item))
+        self.assertFalse(queue["complete"])
+        self.assertEqual(queue["invalid_entries"], 2)
+        self.assertEqual(ledger["created"], ["safe", "later"])
+
+
+if __name__ == "__main__":
+    unittest.main()

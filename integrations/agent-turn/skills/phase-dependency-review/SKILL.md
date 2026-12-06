@@ -124,7 +124,8 @@ states separately from submissions and settled outcomes. It retains IDs,
 timestamps, public signer keys and resulting ticket or graph versions. A
 proposal that settles between polls contributes its submission and outcome.
 The pending observation count can be lower. Never treat the absence of a
-proposal in a partial page scan as a decision. A settled outcome may be visible
+proposal in a partial page scan as a decision. A malformed entry is counted
+separately and the observer continues to later items and pages. A settled outcome may be visible
 by exact ID even when the history scan failed. If a page exceeds the signing
 transport's response capacity, use scoped exact-ID reads and record the gap.
 Do not retry a mutation on the basis of a failed page.

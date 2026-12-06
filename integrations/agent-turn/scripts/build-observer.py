@@ -29,6 +29,7 @@ PARSE_ERRORS = (
     "the following required arguments were not provided:",
     "a value is required for ", "the argument ",
 )
+SERVER_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)")
 PR_QUERY = """
@@ -104,8 +105,8 @@ def choice(value, options):
     return value if isinstance(value, str) and value in options else "unknown"
 
 
-def identifier(value):
-    if not isinstance(value, str) or ID.fullmatch(value) is None:
+def identifier(value, pattern=ID):
+    if not isinstance(value, str) or pattern.fullmatch(value) is None:
         raise ProbeError("invalid_identifier")
     return value
 
@@ -126,6 +127,17 @@ def proposal_summary(proposal, now):
 def approval_queue(read, now, max_pages, *, on_item=None, history=False):
     items = {}
     cursors = set()
+    invalid_entries = 0
+
+    def result(error=None):
+        snapshot = {"complete": error is None and not invalid_entries,
+                    "proposals": list(items.values())}
+        if error is not None or invalid_entries:
+            snapshot["error"] = error or "invalid_item"
+        if invalid_entries:
+            snapshot["invalid_entries"] = invalid_entries
+        return snapshot
+
     history_route = "/history/proposals/outcomes"
     args = ["request", "GET", history_route] if history else ["approvals", "list"]
     for _ in range(max_pages):
@@ -134,12 +146,16 @@ def approval_queue(read, now, max_pages, *, on_item=None, history=False):
             if not isinstance(page.get("proposals"), list) or "next" not in page:
                 raise ProbeError("invalid_response")
             for entry in page["proposals"]:
-                item = proposal_summary(entry, now)
+                try:
+                    item = proposal_summary(entry, now)
+                    if on_item is not None:
+                        on_item(entry)
+                except ProbeError:
+                    invalid_entries += 1
+                    continue
                 items[item["id"]] = item
-                if on_item is not None:
-                    on_item(entry)
             if page["next"] is None:
-                return {"complete": True, "proposals": list(items.values())}
+                return result()
             cursor = identifier(page["next"])
             if cursor in cursors:
                 raise ProbeError("repeated_cursor")
@@ -147,8 +163,8 @@ def approval_queue(read, now, max_pages, *, on_item=None, history=False):
             args = (["request", "GET", history_route + "?after=" + cursor] if history
                     else ["approvals", "list", "--after", cursor])
         except ProbeError as error:
-            return {"complete": False, "error": str(error), "proposals": list(items.values())}
-    return {"complete": False, "error": "page_limit", "proposals": list(items.values())}
+            return result(str(error))
+    return result("page_limit")
 
 
 def debug_lines(path):
@@ -324,21 +340,25 @@ def record_proposal(ledger, raw):
     item["pending_observed"] = old.get("pending_observed", False) or item["outcome"] == "pending"
     del item["age_seconds"]
     revisions = []
-    for revision in raw.get("resulting_revisions") or []:
+    raw_revisions = raw.get("resulting_revisions")
+    if raw_revisions is not None and not isinstance(raw_revisions, list):
+        raise ProbeError("invalid_revision")
+    for revision in raw_revisions or []:
         if not isinstance(revision, dict) or type(revision.get("version")) is not int:
-            continue
+            raise ProbeError("invalid_revision")
         version = revision["version"]
         if item["kind"] == "ontology_edit":
             destination = revision.get("destination")
             if not isinstance(destination, str) or not re.fullmatch(r"/spec/(?:[A-Za-z0-9_.-]+/)+", destination):
-                continue
+                raise ProbeError("invalid_revision")
             revisions.append({"destination": destination, "source": identifier(revision.get("source")),
                               "version": version})
         else:
-            ticket = identifier(revision.get("id"))
+            ticket = identifier(revision.get("id"), SERVER_ID)
             revisions.append({"id": ticket, "version": version})
-            if item["kind"] == "follow_up" and item["outcome"] == "approved":
-                record_created(ledger, ticket)
+    if item["kind"] == "follow_up" and item["outcome"] == "approved":
+        for revision in revisions:
+            record_created(ledger, revision["id"])
     item["resulting_revisions"] = revisions
     ledger["proposals"][item["id"]] = item
 
