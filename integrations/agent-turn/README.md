@@ -40,6 +40,11 @@ session separately from the plugin's ticket worker loop.
 [Reviewer and coordinator procedure](skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase),
 [task loop](../../docs/task-loop.md#continuous-ontology-review).
 
+Run `scripts/build-observer.py` from a private state directory with the scoped
+signing session to sample worker, ticket, proposal and GitHub review status.
+Its optional phase ledger keeps deduplicated activity and coverage across
+restarts. [Observer setup](skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger).
+
 ## Configure a worktree
 
 In Codex, select `agent-turn:worktree-setup` from the installed plugin's skills. In Claude Code, use `/agent-turn:worktree-setup`. The skill guides the same CLI workflow described in the [CLI reference](../../crates/cli/README.md#git-worktrees). For an existing Codex installation from a local marketplace, update the trusted checkout, then refresh the installed copy with `codex plugin remove agent-turn@tixology` and `codex plugin add agent-turn@tixology`. Start a new session to load the updated plugin.
