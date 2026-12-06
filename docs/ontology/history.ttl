@@ -1623,8 +1623,8 @@ l: 'fix(release): build only for changes to CLI inputs';
 no: 45; :url <pull/45>; s: 'open';
 f: rr:, :orgRunnerFleet;
 on: rl:,cr:,rg:;
-n: 'Introduces a CLI build-input eligibility check for release version selection and documents the qualifying merge rule. Reconciles the recorded merge of PR 44.';
-ev: <pull/45>, <pull/45/files>, ci:release.py, ci:test_release_inputs.py,
+n: 'Introduces a CLI build-input eligibility check for release version selection and documents the qualifying merge rule. The PR check compares the locked tix build dependency file with the selector and rejects missing repository-tracked inputs. Reconciles the recorded merge of PR 44.';
+ev: <pull/45>, <pull/45/files>, rc:, ci:release.py, ci:test_release_inputs.py,
   ci:test_workflows.py, b:AGENTS.md\#trigger-a-cli-release, <pull/44>, st:, ht:, ot:.
 
 :gateCliBuildsOnMergeInputs a d:;
