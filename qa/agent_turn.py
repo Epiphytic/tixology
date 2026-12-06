@@ -44,6 +44,29 @@ class AgentTurn(unittest.TestCase):
             "    os.execvpe(command[0], command, {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
             "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
             "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
+            "if sys.argv[1:] == ['pubkey']:\n"
+            "    print('a' * 64)\n"
+            "    sys.exit(0)\n"
+            "if '/actions' in ' '.join(sys.argv) and 'POST' in sys.argv:\n"
+            "    assert os.environ['TIXOLOGY_SESSION_CAPABILITY'] == 'fake'\n"
+            "    lookup = sys.argv.index('POST')\n"
+            "    route, body = sys.argv[lookup + 1], json.load(sys.stdin)\n"
+            "    with open(os.environ['TEST_ACTIONS_LOG'], 'a') as log:\n"
+            "        print(json.dumps([route, body]), file=log)\n"
+            "    if route.endswith('/runs'):\n"
+            "        gate = os.environ.get('TEST_ACTIONS_WAIT_FOR_HOST')\n"
+            "        if gate:\n"
+            "            from pathlib import Path\n"
+            "            while not Path(gate).exists(): time.sleep(0.01)\n"
+            "        print(json.dumps({'binding': body}))\n"
+            "    else:\n"
+            "        event = body['events'][0]\n"
+            "        if event['type'] == 'run_end' and os.environ.get('TEST_ACTIONS_COMPLETE'):\n"
+            "            print('tix: HTTP 409 Conflict', file=sys.stderr)\n"
+            "            print(json.dumps({'code': 'action_stale_claim'}), file=sys.stderr)\n"
+            "            sys.exit(1)\n"
+            "        print(json.dumps({'receipts': [{'event_id': event['event_id'], 'cursor': 'f' * 32}]}))\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1] == 'read':\n"
             "    sys.exit(int(os.environ.get('TEST_SIGNED_READ_EXIT', '0')))\n"
             "if sys.argv[1:] == ['ready']:\n"
@@ -80,7 +103,10 @@ class AgentTurn(unittest.TestCase):
             "    path = Path(sys.argv[sys.argv.index('--turn-binding') + 1])\n"
             "    with calls.open('a') as log: print(path, file=log)\n"
             "    ticket = 'ticket-' + str(len(calls.read_text().splitlines()))\n"
-            "    path.write_text(json.dumps(dict(project='p', ticket=ticket, claim=ticket)))\n"
+            "    binding = dict(project='p', ticket=ticket, claim=ticket)\n"
+            "    if os.environ.get('TEST_ACTIONS_LOG'):\n"
+            "        binding.update(origin='https://example.invalid', signer='a' * 64, generation='b' * 64)\n"
+            "    path.write_text(json.dumps(binding))\n"
             "    print(json.dumps(dict(task=dict(id=ticket), claim_id=ticket, revision=1, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/revision/' in sys.argv[3]:\n"
@@ -121,6 +147,9 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps(dict(status='completed' if done else 'claimed')))\n"
             "    sys.exit(0)\n"
             "assert sys.argv[1:] == ['turn-update', '--stdin']\n"
+            "if os.environ.get('TEST_ACTIONS_COMPLETE'):\n"
+            "    with open(os.environ['TEST_ACTIONS_LOG'], 'a') as log:\n"
+            "        print(json.dumps(['complete', {}]), file=log)\n"
             "with Path(os.environ['TEST_BINARY_LOG']).open('a') as output:\n"
             "    if os.environ.get('TIXOLOGY_IDENTITY_FILE'):\n"
             "        profile = json.loads(Path(os.environ['TIXOLOGY_IDENTITY_FILE']).read_text())['profile']\n"
@@ -168,7 +197,7 @@ class AgentTurn(unittest.TestCase):
             return [json.loads(line) for line in self.binary_log.read_text().splitlines()]
         return []
 
-    def launch_trace_fixture(self, host, **overrides):
+    def launch_trace_fixture(self, host, *, cwd=None, **overrides):
         host_program = self.directory / host
         event = {
             "hook_event_name": "UserPromptSubmit",
@@ -180,7 +209,10 @@ class AgentTurn(unittest.TestCase):
         }
         host_program.write_text(
             f"#!{sys.executable}\n"
-            "import json, subprocess, sys\n"
+            "import json, os, subprocess, sys\n"
+            "from pathlib import Path\n"
+            "if os.environ.get('TEST_ACTIONS_WAIT_FOR_HOST'):\n"
+            "    Path(os.environ['TEST_ACTIONS_WAIT_FOR_HOST']).touch()\n"
             f"event = {event!r}\n"
             f"subprocess.run([sys.executable, {str(HOOK.with_name('intake-hook.py'))!r}], check=True, "
             "input=json.dumps(dict(hook_event_name='SessionStart', source='startup', "
@@ -199,11 +231,53 @@ class AgentTurn(unittest.TestCase):
         return subprocess.run(
             [sys.executable, HOOK.with_name("agent-launch.py"), "--",
              host_program, HOOK.with_name("trace-hook.py")],
-            env={**self.env, **overrides}, cwd=self.directory, capture_output=True, text=True,
+            env={**self.env, **overrides}, cwd=cwd or self.directory, capture_output=True, text=True,
         )
 
     def trace_rows(self):
         return [json.loads(line) for line in self.trace_log.read_text().splitlines()]
+
+    def launch_activity_fixture(self, **overrides):
+        repo = self.directory / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        binding = json.loads(self.binding.read_text())
+        binding.update(origin="https://example.invalid", signer="a" * 64, generation="b" * 64)
+        self.binding.write_text(json.dumps(binding))
+        actions = self.directory / "actions.jsonl"
+        self.activity_home = self.directory / "outside" / "state"
+        result = self.launch_trace_fixture("codex", cwd=repo, TEST_ACTIONS_LOG=str(actions),
+                                           XDG_STATE_HOME=str(self.activity_home), **overrides)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(str(self.directory), actions.read_text())
+        return [json.loads(line) for line in actions.read_text().splitlines()]
+
+    def test_claimed_launcher_delivers_run_start_and_observed_exit(self):
+        registration, start, end = self.launch_activity_fixture(
+            TEST_ACTIONS_WAIT_FOR_HOST=str(self.directory / "started")
+        )
+        self.assertEqual(registration[0], "/tasks/t/actions/runs")
+        self.assertEqual(registration[1]["generation"], "b" * 64)
+        self.assertEqual([start[1]["events"][0]["type"], end[1]["events"][0]["type"]],
+                         ["run_start", "run_end"])
+        self.assertEqual(end[1]["events"][0]["payload"], {"outcome": "success"})
+        self.assertEqual({record[1]["run_id"] for record in (registration, start, end)},
+                         {registration[1]["run_id"]})
+
+    def test_completion_flushes_before_release_without_inventing_process_exit(self):
+        registration, start, complete, end = self.launch_activity_fixture(
+            TEST_ACTIONS_WAIT_FOR_HOST=str(self.directory / "started"),
+            TEST_ACTIONS_COMPLETE="1", TIXOLOGY_TURN_STATE="completed",
+        )
+        self.assertEqual(registration[0], "/tasks/t/actions/runs")
+        self.assertEqual(start[1]["events"][0]["type"], "run_start")
+        self.assertEqual(complete[0], "complete")
+        self.assertEqual(end[1]["events"][0]["type"], "run_end")
+        database, = self.activity_home.glob("tixology/action-outbox/*.sqlite3")
+        with closing(sqlite3.connect(database)) as outbox:
+            self.assertEqual(outbox.execute(
+                "SELECT delivery, reason FROM queue WHERE kind = 'run_end'"
+            ).fetchone(), ("undelivered", "action_stale_claim"))
 
     def test_trace_captures_only_observed_prompt_and_records_unknown_context(self):
         for host in ("codex", "claude"):
@@ -528,14 +602,19 @@ class AgentTurn(unittest.TestCase):
         lifecycle = [json.loads(line) for line in self.lifecycle_log.read_text().splitlines()]
         self.assertEqual(lifecycle, [["attach", "--pid", host_pid.read_text()], ["gc"]])
 
-    def worker_loop(self, complete):
+    def worker_loop(self, complete, *, activity=False):
         launcher = HOOK.with_name("agent-launch.py")
         state_dir = Path(tempfile.mkdtemp(prefix="worker-", dir=self.directory))
-        fake_host = self.directory / "fake-host.py"
-        fake_host.write_text("""
+        fake_host = self.directory / ("claude" if activity else "fake-host.py")
+        fake_host.write_text(f"#!{sys.executable}\n" + """
 import json, os, subprocess, sys
 from pathlib import Path
-hook = sys.argv[1]
+hook, action = sys.argv[-2:]
+if os.environ.get("TIXOLOGY_INTAKE_HOST") == "claude":
+    event = dict(hook_event_name="SessionStart", source="startup",
+                 session_id="f21af5df-2222-4444-aaaa-202020202020")
+    subprocess.run([sys.executable, Path(hook).with_name("intake-hook.py")], check=True,
+                   input=json.dumps(event), text=True, capture_output=True)
 raw = Path(os.environ["TIXOLOGY_CLAIM_CONTEXT"]).read_text()
 assert all(marker not in raw for marker in ("FIXTURE_LEASE_SECRET", "STALE_GRAPH_ONLY", "PRIVATE_CATALOG"))
 context = json.loads(raw)
@@ -545,17 +624,42 @@ assert "rules" not in context["intake"]
 assert [g["turtle"] for g in context["intake"]["project_ontologies"]] == [
     f"{ticket} graph page 1", f"{ticket} graph page 2",
 ]
-if sys.argv[2] == "complete":
+if action == "complete":
     subprocess.run([sys.executable, hook, "prepare-completion", "Verified fixture."], check=True)
 subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
                input=json.dumps(dict(hook_event_name="Stop", turn_id=str(os.getpid()))))
 """)
+        command = [sys.executable, fake_host]
+        cwd = self.directory
+        if activity:
+            fake_host.chmod(0o700)
+            command = [fake_host]
+            cwd = self.directory / "repo"
+            cwd.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
         result = subprocess.run(
             [sys.executable, launcher, "--loop", state_dir, "--max-tickets", "2", "--",
-             sys.executable, fake_host, HOOK, "complete" if complete else "comment"],
-            env=self.env, cwd=self.directory, text=True, capture_output=True,
+             *command, HOOK, "complete" if complete else "comment"],
+            env=self.env, cwd=cwd, text=True, capture_output=True,
         )
         return result, state_dir
+
+    def test_worker_loop_preserves_distinct_run_bindings_across_handoff(self):
+        actions = self.directory / "actions.jsonl"
+        self.env.update(TEST_ACTIONS_LOG=str(actions), TEST_ACTIONS_COMPLETE="1",
+                        XDG_STATE_HOME=str(self.directory / "local-state"))
+        result, state = self.worker_loop(complete=True, activity=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        records = [json.loads(line) for line in actions.read_text().splitlines()]
+        self.assertEqual([route for route, _ in records], [
+            "/tasks/ticket-1/actions/runs", "/tasks/ticket-1/actions", "complete", "/tasks/ticket-1/actions",
+            "/tasks/ticket-2/actions/runs", "/tasks/ticket-2/actions", "complete", "/tasks/ticket-2/actions",
+        ])
+        first, second = records[0][1], records[4][1]
+        self.assertNotEqual(first["run_id"], second["run_id"])
+        self.assertEqual(first["worktree_id"], second["worktree_id"])
+        self.assertEqual(first["host"], "claude_code")
+        self.assertEqual(list(state.iterdir()), [])
 
     def test_worker_loop_opens_credentials_once_before_claim_and_all_hooks(self):
         self.env["TEST_REQUIRE_SESSION"] = "1"

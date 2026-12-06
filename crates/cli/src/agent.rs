@@ -535,18 +535,20 @@ pub(crate) fn dispatch(
                     .ok_or_else(|| failure("missing lease deadline"))?;
                 lifecycle::lease(origin, project, reference, token, &owner, expires)
                     .map_err(committed_lease_error)?;
-                write_reference(
-                    &path,
-                    &json!({"project":project,"ticket":ticket,"claim":reference}),
-                )
-                .map_err(committed_lease_error)?;
+                let mut binding = json!({"project":project,"ticket":ticket,"claim":reference});
+                if let Some(generation) = claim["generation"].as_str() {
+                    binding["generation"] = json!(generation);
+                    binding["origin"] = json!(origin);
+                    binding["signer"] = json!(owner);
+                }
+                write_reference(&path, &binding).map_err(committed_lease_error)?;
                 claim.as_object_mut().unwrap().remove("token");
             }
             c.finish_context(&mut claim)?;
             print_json(&claim)?;
         }
         Command::TurnUpdate { .. } => {
-            let mut input: Value =
+            let input: Value =
                 serde_json::from_slice(&read_json(Path::new("-")).map_err(input_error)?)
                     .map_err(input_error)?;
             if field(&input, "project")? != project {
@@ -558,16 +560,11 @@ pub(crate) fn dispatch(
             let completed = input["state"] == "completed";
             execution_trace::task_context(&id, Some(&reference), input["revision"].as_u64());
             let token = keystore::load_lease(origin, project, &reference)?;
-            let fields = input
-                .as_object_mut()
-                .ok_or_else(|| input_error("expected turn update object"))?;
-            fields.remove("project");
-            fields.remove("ticket");
-            fields.insert(
-                "token".into(),
-                Value::String(token.as_deref().cloned().unwrap_or_default()),
-            );
-            let result = c.query(Request::post(format!("/tasks/{id}/turn"), input))?;
+            let result = c.query(turn_update_request(
+                &id,
+                input,
+                token.as_deref().cloned().unwrap_or_default(),
+            )?)?;
             if completed {
                 execution_trace::completion(&result, true);
                 secrets_runtime::evict_active(origin, project, credentials);
@@ -588,6 +585,52 @@ pub(crate) fn dispatch(
         other => return Ok(Some(other)),
     }
     Ok(None)
+}
+
+fn turn_update_request(id: &str, mut input: Value, token: String) -> Output<Request> {
+    let fields = input
+        .as_object_mut()
+        .ok_or_else(|| input_error("expected turn update object"))?;
+    fields.remove("project");
+    fields.remove("ticket");
+    // Claim binding metadata is local to the CLI and agent launcher.
+    fields.remove("generation");
+    fields.remove("origin");
+    fields.remove("signer");
+    fields.insert("token".into(), Value::String(token));
+    Ok(Request::post(format!("/tasks/{id}/turn"), input))
+}
+
+#[cfg(test)]
+#[test]
+fn turn_update_with_claim_binding_sends_only_server_fields() {
+    let input = json!({
+        "project": "fixture",
+        "ticket": "first",
+        "claim": "claim-reference",
+        "generation": "f".repeat(64),
+        "origin": "https://fixture.example",
+        "signer": "a".repeat(64),
+        "turn_id": "gc/first",
+        "comment": "Done",
+        "state": "completed",
+        "revision": 2,
+    });
+    let request = turn_update_request("first", input, "lease-token".into()).unwrap();
+    assert_eq!(request.method, Method::POST);
+    assert_eq!(request.route, "/tasks/first/turn");
+    let body: Value = serde_json::from_slice(&request.body.unwrap()).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "token": "lease-token",
+            "claim": "claim-reference",
+            "turn_id": "gc/first",
+            "comment": "Done",
+            "state": "completed",
+            "revision": 2,
+        })
+    );
 }
 
 fn write_reference(path: &Path, value: &Value) -> Output<()> {
