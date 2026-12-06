@@ -7,7 +7,7 @@ unit:
 	python3 -m unittest discover -s qa -p test_workflow_witness.py
 	python3 qa/test_keychain_fixture.py
 	python3 qa/test_review_apply.py
-	@set -e; for crate in . crates/identity crates/domain crates/ontology crates/native crates/cli; do \
+	@set -e; for crate in . crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli; do \
 		cargo fmt --manifest-path $$crate/Cargo.toml -- --check; \
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \
 		cargo clippy --locked --manifest-path $$crate/Cargo.toml --all-targets -- -D warnings; \

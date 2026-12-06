@@ -136,6 +136,12 @@ struct Options {
 }
 
 #[derive(Subcommand)]
+enum WorkflowCommand {
+    /// Validate a Turtle package locally (- for standard input)
+    Validate { file: std::path::PathBuf },
+}
+
+#[derive(Subcommand)]
 enum Command {
     /// Start a temporary signing session for a local command
     #[command(subcommand)]
@@ -143,6 +149,9 @@ enum Command {
     /// Collect, inspect or delete checkout-scoped execution traces
     #[command(subcommand)]
     Trace(execution_trace::Control),
+    /// Inspect a declarative workflow package
+    #[command(subcommand)]
+    Workflow(WorkflowCommand),
     /// Track worker processes and collect retired credentials
     #[command(subcommand)]
     Credentials(lifecycle::Command),
@@ -199,6 +208,9 @@ enum Command {
         /// Offset-aware revision timestamp for the Turtle document
         #[arg(long)]
         updated_at: Option<String>,
+        /// Absolute IRI used to resolve relative IRIs in Turtle input
+        #[arg(long, value_name = "IRI")]
+        base: Option<String>,
     },
     /// Export the readable graph using a JSON selection file (- for stdin)
     Export {
@@ -436,6 +448,7 @@ impl Command {
             }
             Self::Secrets(cmd) => cmd.request()?,
             Self::Trace(_)
+            | Self::Workflow(_)
             | Self::Session(_)
             | Self::Ticket(_)
             | Self::Credentials(_)
@@ -486,6 +499,7 @@ impl Command {
                 policy,
                 sync,
                 updated_at,
+                base,
             } => {
                 validate_path(&destination)?;
                 if sync && format != "beads" {
@@ -494,7 +508,15 @@ impl Command {
                 if updated_at.is_some() && format != "turtle" {
                     return Err("--updated-at requires turtle input".into());
                 }
-                let content = String::from_utf8(read_input(&file)?)?;
+                if base.is_some() && format != "turtle" {
+                    return Err("--base requires turtle input".into());
+                }
+                let input = read_input(&file)?;
+                let content = if format == "turtle" {
+                    turtle_import_content(input, base.as_deref())?
+                } else {
+                    String::from_utf8(input)?
+                };
                 let mut envelope = json!({ "format":format, "destination":destination, "source":source, "content":content });
                 if sync {
                     envelope["sync"] = true.into();
@@ -507,7 +529,12 @@ impl Command {
                 }
                 let body = serde_json::to_vec(&envelope)?;
                 if body.len() > MAX_BODY {
-                    return Err("import envelope exceeds 64 KiB".into());
+                    return Err(if base.is_some() {
+                        "Turtle import envelope with resolved IRIs exceeds 64 KiB"
+                    } else {
+                        "import envelope exceeds 64 KiB"
+                    }
+                    .into());
                 }
                 Request::new(Method::POST, "/imports", Some(body))
             }
@@ -598,6 +625,36 @@ impl Command {
                 )
             }
         })
+    }
+}
+
+fn turtle_import_content(input: Vec<u8>, base: Option<&str>) -> Result<String> {
+    use tixology::rdf::{Limits, TurtleV1};
+
+    let text = String::from_utf8(input)?;
+    let parser = TurtleV1::new(
+        &text,
+        base,
+        Limits {
+            statements: 2_048,
+            blank_nodes: 256,
+            // Legacy hosts measure their own serialized bytes. With an external
+            // base, the encoded statements themselves must fit the HTTP envelope.
+            bytes: if base.is_some() { MAX_BODY } else { usize::MAX },
+        },
+    )?;
+    let mut expanded = String::new();
+    for statement in parser {
+        let statement = statement?;
+        if base.is_some() {
+            expanded.push_str(&statement);
+        }
+    }
+    // N-Triples is valid Turtle and carries resolved IRIs to older servers.
+    if base.is_some() {
+        Ok(expanded)
+    } else {
+        Ok(text)
     }
 }
 
@@ -911,11 +968,45 @@ fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
     }
 }
 
+fn validate_workflow(path: &Path) -> std::result::Result<(), CliError> {
+    use tixology_workflow::{MAX_SOURCE_BYTES, Package, ValidationError};
+
+    let reader: Box<dyn Read> = if path == Path::new("-") {
+        Box::new(io::stdin().lock())
+    } else {
+        Box::new(File::open(path).map_err(input_error)?)
+    };
+    let mut source = Vec::new();
+    reader
+        .take(MAX_SOURCE_BYTES as u64 + 1)
+        .read_to_end(&mut source)
+        .map_err(input_error)?;
+    if source.len() > MAX_SOURCE_BYTES {
+        return Err(input_error(ValidationError::Limit));
+    }
+    let source = std::str::from_utf8(&source).map_err(input_error)?;
+    let package = Package::parse_turtle(source).map_err(input_error)?;
+    writeln!(
+        io::stdout().lock(),
+        "{}",
+        json!({
+            "id": package.id(),
+            "version": package.version(),
+            "digest": hex::encode(package.digest()),
+            "initial": package.initial(),
+        })
+    )
+    .map_err(failure)
+}
+
 fn run(
     mut options: Options,
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
+        return validate_workflow(file);
+    }
     #[cfg(not(target_os = "macos"))]
     if let Command::Session(session::Control::Run {
         no_prompt: true, ..

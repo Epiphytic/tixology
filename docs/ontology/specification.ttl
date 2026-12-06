@@ -43,6 +43,7 @@ PREFIX mir: <urn:tixology:repo:proposeOutboundGitHubMirror>
 PREFIX pe: <urn:tixology:repo:profileRoadmapExecution>
 PREFIX recovery: <../cfa6827c98685e144e372edd26986772bc773e55/>
 PREFIX w2Plan: <../ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
+PREFIX w2a: <../795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
 
 :specification a :Specification;
 l: 'Tixology as-built specification';
@@ -295,7 +296,8 @@ c: 'A main-branch push triggers the workflow for that SHA. Release eligibility r
 i: gh:release.yml, gs:release.py, gs:publish.sh,
   <AGENTS.md#trigger-a-cli-release>, <../../rules/28706046>;
 t: rc:, gs:test_workflows.py,
-  gs:test_release.py, gs:test_release_inputs.py, gs:test_publish.py.
+  gs:test_release.py, gs:test_release_inputs.py, gs:test_publish.py;
+r:seeAlso :boundHostActivityChange.
 
 :cliInstaller a k:;
 u: :release;
@@ -307,7 +309,7 @@ t: qa:installer.sh, rc:.
 :cli a k:;
 u: :release;
 l: 'Agent CLI and transport behavior';
-c: 'The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync and RDF timestamp flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client, enrolls deployments and Git checkouts, or runs named Cloudflare setup. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, spiffe-principal, login, logout, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. The workflow also exposes next-task, subagent new and revoke, suggest, approvals, approve, reject, turn-update and credentials. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Claims can write a public turn binding backed by an OS-keystore lease token. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate. Session run preflights a native signer. Execution profiling is opt-in. The recovery journal can retain interruption events independently of profiling. --debug emits diagnostics on stderr. Supported operations recover from transient interruptions under operation-specific limits while preserving the stdout contract.';
+c: 'The import command signs a file or standard-input upload for a selected format, destination and source, with optional policy, sync, RDF timestamp and Turtle base flags. The CLI is available as tix and tixology. Both names expose the same commands and report the version selected at build time. Init configures a local client, enrolls deployments and Git checkouts, or runs named Cloudflare setup. With --site, ordinary commands use the configured working profile and origin. The authority commands report deployment status, issue epochs, create grants and revoke principals. The CLI saves a newly authorized working profile for the selected site and checks stored profiles against site-pinned public keys. The tixology CLI supports key generate, key import, pubkey, jwt-principal, spiffe-principal, login, logout, bootstrap, request, import, read, export, delegate, handoff, ready, status, claim-next, claim, heartbeat, complete, reassign and watch. The workflow also exposes next-task, subagent new and revoke, suggest, approvals, approve, reject, turn-update and credentials. It supports stdin for JSON or lease token input and accepts leases through a token file or TIXOLOGY_LEASE_TOKEN. Claims can write a public turn binding backed by an OS-keystore lease token. Lease duration defaults to 60 seconds in the CLI. Requests sign the exact route and body, use TLS off loopback and never follow redirects. HTTP requests to remote HTTPS hosts honor supported proxy configurations. Watches connect directly and send one JSON object per line. Success goes to stdout and errors to stderr. Exit 0 is success, 1 is HTTP or local request failure, 2 is invalid input or configuration, and 3 leaves the outcome or successful output indeterminate. Session run preflights a native signer. Execution profiling is opt-in. The recovery journal can retain interruption events independently of profiling. --debug emits diagnostics on stderr. Supported operations recover from transient interruptions under operation-specific limits while preserving the stdout contract.';
 i: cl:scope_config.rs, cl:scoped_init.rs, cl:agent.rs, cl:lifecycle.rs, <crates/cli/Cargo.toml>,
   cl:tix.rs, cl:setup.rs, cl:setup\/config.rs,
   cl:main.rs, cl:auth.rs;
@@ -407,11 +409,19 @@ t: at:, q:imports.rs.
 :rdfImports a k:;
 u: :imports;
 l: 'Source-owned RDF assertions and scoped Turtle export';
-c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Graph matching allows up to 65,536 search steps.";
-i: d:imports\/rdf.rs, d:export.rs,
+c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Graph matching allows up to 65,536 search steps. The CLI validates the document before submitting a signed Turtle import.";
+i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
-t: wt:local.py, q:imports.rs;
-  r:seeAlso :scopedKnowledgePlan.
+t: wt:local.py, q:imports.rs, q:cli.rs;
+r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding.
+
+:deterministicTurtleEncoding a k:;
+u: :rdfImports;
+l: 'Document-scoped Turtle encoding for CLI imports';
+c: 'The CLI validates each UTF-8 Turtle document before sending it. Relative IRIs require an absolute base supplied by the document or by --base. Base and prefix directives take effect in order. With --base the CLI sends resolved N-Triples in the signed Turtle import envelope. With a self-contained document and no flag it sends the original text. The envelope limit is 64 KiB. The v1 codec emits one UTF-8 N-Triples statement per parser emission, ending each with LF. It numbers blank nodes _:b0, _:b1 and so on at first encounter, including anonymous nodes and collection cells. Literal encoding uses fixed escapes, lowercase language tags and preserves numeric lexical forms. Duplicate statements count toward the statement and encoded-byte limits. The CLI allows up to 2,048 statements and 256 distinct blank nodes. The first parse or limit error terminates the stream. A separate helper computes SHA-256 over the original input bytes.';
+i: <src/rdf.rs>, cl:main.rs;
+t: ct:rdf_v1.rs, ct:http.rs, q:cli.rs;
+r:seeAlso :cli, <README.md>.
 
 :repositoryOntologies a k:;
 u: :specification;
@@ -437,7 +447,42 @@ c: 'A lead can create tix dependencies before starting assigned workers or provi
 i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
   cl:agent.rs, recoveryLockCounters:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md;
 t: qa:live_agent_workflow.py, ac:, pp:,
-  wp:.
+  wp:;
+r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :phasedCoordinatorGuidance.
+
+:phasedCoordinatorGuidance a k:;
+u: :agentWorkflows;
+l: 'Operating guidance for phased coordination';
+c: 'Assign one coordinator to each authorized phase and record prerequisites, role assignments, review destinations, the worker limit and handoff evidence on the phase tix. For each eligible implementation tix, start a fresh bound session with a scoped signer and linked worktree. Check dependencies, active claims and available slots before dispatch. By default share suggestion approval and independent code review across phases and share integration per target branch. Scope each signer to its assigned work. Route suggestions by proposal ID and code review by exact commit SHA. Verify the reviewed revision and merge authorization before integration, then record the resulting commit and remaining rollout gates. On resume, reconcile ready work, live claims, pending proposals and open PRs alongside the phase status watch. The coordinator manages worker slots, dispatch and role routing using the current CLI and plugin.';
+i: doc:task-loop.md\#phased-coordinator-approach, <README.md>;
+t: q:repository_ontology.rs;
+r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches.
+
+:workflowPackageValidation a k:;
+u: :agentWorkflows;
+l: 'Bounded validation and digest of named Turtle workflow packages';
+c: 'The validator accepts a closed Turtle vocabulary with one versioned workflow root and named states, roles, events and transitions. It checks declarations, cardinalities and references, requires every state to be reachable from the nonterminal initial state and able to reach a terminal state, and forbids transitions out of terminal states. Guards must be pairwise disjoint for rules sharing a state, role and event. All automatic rules from one source state must also have pairwise disjoint guards, including rules with different roles or events. The validator rejects cycles of automatic transitions. It caps source at 128 KiB, parsed triples at 2,048 and expanded triple lines at 256 KiB. Duplicate statements count against the triple and expanded-byte limits. The SHA-256 digest uses a versioned domain prefix and lexically sorted unique expanded triple lines. Changes to statement order, whitespace, prefix aliases or duplicate statements within the limits preserve the digest.';
+i: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/README.md;
+t: w2a:crates\/workflow\/tests\/workflow_package.rs;
+r:seeAlso :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
+
+:workflowPackageEvaluation a k:;
+u: :agentWorkflows;
+l: 'Deterministic evaluation of signed and automatic workflow events';
+c: 'The evaluator looks up rules for the caller-supplied state, role and event, checks the event kind, selects the unique transition whose registered Boolean guards match, then checks that all required registered evidence kinds are present. It distinguishes unavailable events, wrong event kind, failed guards and missing evidence. The caller authenticates event origin and supplies trusted roles, facts and evidence. The result names the transition and next state and can describe a registered adapter operation for signed events. Automatic events cannot declare operations. The predetermined-tree and suggestion-pool source packages enter through phase dependency acceptance and suggestion acceptance respectively and share the enrollment, artifact, ontology review, tix review, integration and closeout steps.';
+i: w2a:crates\/workflow\/src\/lib.rs,
+  w2a:crates\/workflow\/packages\/predetermined-tree.ttl,
+  w2a:crates\/workflow\/packages\/suggestion-pool.ttl;
+t: w2a:crates\/workflow\/tests\/workflow_package.rs;
+r:seeAlso :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
+
+:cliWorkflowValidation a k:;
+u: :cli;
+l: 'Validate a workflow package offline';
+c: 'Run tix workflow validate FILE with a local Turtle file or use a hyphen for standard input. The command reads bounded UTF-8 input without project credentials and returns JSON with id (the workflow IRI), version, initial (the initial state IRI) and digest (lowercase hexadecimal) on success. Invalid input produces a nonzero exit.';
+i: w2a:crates\/cli\/src\/main.rs, w2a:crates\/workflow\/README.md;
+t: w2a:crates\/cli\/tests\/workflow.rs;
+r:seeAlso :workflowPackageValidation.
 
 :taskActionEvidence a k:;
 u: :agentWorkflows;
@@ -531,23 +576,24 @@ r:seeAlso :cliWatchRecovery.
 u: :tasks;
 l: 'Claim-bound turn updates from agent host hooks';
 c: 'POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.';
+c: 'Before signing POST /tasks/{id}/turn, the CLI removes the local project, ticket, generation, origin and signer fields. It preserves the claim reference and turn update fields and inserts the lease token from the local keystore.';
   r:seeAlso :verification, :boundHostIntake, :boundHostActivity;
 i: <AGENTS.md>, h:README.md, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
   recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
   d:tasks.rs, cl:agent.rs;
-t: qa:worktree_identities.py, qa:plugin_discovery.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:.
+t: qa:worktree_identities.py, qa:plugin_discovery.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:, cl:agent.rs, qa:credential_gc.py, rc:.
 
 :boundHostActivity a k:;
 u: :hostTurnHooks;
 l: 'Record claim-bound Codex and Claude Code run activity';
-c: 'A bound launch in Git, including a supervised launch, queues registration and a start observation under a fresh run ID before spawning the host. Signed delivery starts after spawn, sends registration first and reuses the preflighted signing session. The launcher checks the selected signer against the private turn binding. Each run keeps its original origin, signer, project, tix, claim generation and opaque worktree ID across retries and handoff. Older turn bindings without activity fields retain their turn behavior.';
+c: 'A bound launch in Git, including a supervised launch, queues registration and a start observation under a fresh run ID before spawning the host. Signed delivery starts after spawn, sends registration first and reuses the preflighted signing session. The launcher checks the selected signer against the private turn binding. Claim bindings include generation, origin and signer when the server supplies a claim generation. Each run keeps its original origin, signer, project, tix, claim generation and opaque worktree ID across retries and handoff. Older turn bindings without activity fields retain their turn behavior.';
 c: 'A private marker in the Git metadata directory ties a random worktree ID to that directory. Enrollment and local resolution ignore inherited Git environment overrides, so attribution follows the selected checkout. Moving a linked worktree preserves its ID, and a copied checkout or recreated worktree gets a fresh ID. The service receives the opaque ID for the worktree. Checkout paths and filesystem identifiers stay local. Removing a worktree leaves separately stored evidence subject to its retention rules.';
-c: 'A user-owned SQLite outbox outside Git caps the database at 16 MiB per worktree and prunes observations after seven days when maintained. At the admission threshold it can reclaim closed runs whose queued records are all accepted. If space is still unavailable, missed launches remain visible locally as an aggregate under their original origin, signer, project, tix and claim generation. A later admitted run with the same binding can send the count and interval as a coverage gap. Pending writes replay with their original event IDs and bodies. Receipt checks distinguish accepted delivery, pending delivery and terminal rejection with a local reason. The read-only local activity command shows last observation times, outcomes, delivery states and overflow under the original claim generation. Background delivery scans other worktree outboxes at most once every 30 seconds per host run, within the remaining delivery budget and under the original delivery scope.';
+c: 'A user-owned SQLite outbox outside Git caps the database at 16 MiB per worktree and prunes observations after seven days when maintained. At the admission threshold it can reclaim closed runs whose queued records are all accepted. If space is still unavailable, missed launches remain visible locally as an aggregate under their original origin, signer, project, tix and claim generation. A later admitted run with the same binding can send the count and interval as a coverage gap. Pending writes replay in queue insertion order with their original event IDs and bodies. Receipt checks distinguish accepted delivery, pending delivery and terminal rejection with a local reason. The read-only local activity command shows last observation times, outcomes, delivery states and overflow under the original claim generation. Background delivery scans other worktree outboxes at most once every 30 seconds per host run, within the remaining delivery budget and under the original delivery scope.';
 c: 'The completion hook verifies the active signer and attempts to flush pending activity for the run before releasing the claim, within two seconds and the remaining turn delivery budget. Shutdown queues an end only when it observes process exit, allowing a bounded SQLite busy wait to preserve exit evidence through brief write lock contention, and gives delivery a bounded attempt. A missing exit leaves the last observation and an unknown outcome. After completion or reassignment, a newly submitted end fenced by the service stays undelivered in the local timeline under its original run. If registration was terminally rejected, a later observed end stays undelivered with the same rejection reason. An exact accepted retry can still recover its receipt under current read access. Accepted activity is readable through tix actions list.';
 i: cl:agent.rs, h:scripts\/turn_binding.py, h:scripts\/agent-launch.py, h:scripts\/activity.py,
   h:scripts\/turn-update.py, h:README.md\#record-host-runs;
-t: qa:agent_activity.py, qa:agent_turn.py;
-r:seeAlso :taskActionEvidence, :signingSession, :supervisedWorkerLoop, :boundHostActivityChange.
+t: qa:agent_activity.py, qa:agent_turn.py, cl:agent.rs;
+r:seeAlso :taskActionEvidence, :signingSession, :supervisedWorkerLoop, :boundHostActivityChange, :cliReleasePublication.
 
 :boundHostIntake a k:;
 u: :hostTurnHooks;
@@ -740,7 +786,7 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :handoff r:seeAlso :proposeWorkflowMergeReconciliation, w2Plan:\#2c-persist-role-handoffs-and-evidence.
 :queue r:seeAlso :proposeWorkflowMergeReconciliation.
 :workflowQueueWatches r:seeAlso :proposeWorkflowMergeReconciliation.
-:cli r:seeAlso :proposeWorkflowPackageConsent.
+:cli r:seeAlso :cliWorkflowValidation, :proposeWorkflowPackageConsent.
 :verification r:seeAlso :workflowOntologyHandoffsPlan, w2Plan:\#5-qualify-and-roll-out.
 
 # Proposed extensions. The contracts and qualification links above describe shipped behavior.

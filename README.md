@@ -8,7 +8,7 @@ The [CLI reference](crates/cli/README.md) explains how to store named Nostr iden
 
 An agent starting in an empty worktree needs to know what it can work on, which rules apply, and why earlier decisions were made. Tixology gives it that context alongside its next tix. As work progresses, agents record decisions, comments and completed tix in the same project graph. Scoped delegation lets a lead assign work under separate identities and trace who proposed, approved and completed each change.
 
-A **predetermined workflow** starts with a tix tree and known dependencies. A **dynamic worker pool** can start with one tix: workers suggest follow-ups, reviewers approve them, and waiting workers claim newly eligible work. Both use the same tix and authority model. See the [workflow examples](docs/task-loop.md#predetermined-workflow) and the [Codex, Claude Code and Antigravity plugin](integrations/agent-turn/README.md).
+A **predetermined workflow** starts with a tix tree and known dependencies. A **dynamic worker pool** can start with one tix: workers suggest follow-ups, reviewers approve them, and waiting workers claim newly eligible work. Both use the same tix and authority model. See the [workflow examples](docs/task-loop.md#predetermined-workflow) and the [Codex, Claude Code and Antigravity plugin](integrations/agent-turn/README.md). A [phased coordinator](docs/task-loop.md#phased-coordinator-approach) owns one phase and dispatches each eligible tix to a fresh agent session.
 
 ## Install and initialize the CLI
 
@@ -72,6 +72,7 @@ tixology import turtle /spec/repository/ specification docs/ontology/specificati
 tixology import beads /task/release/ tracker .beads/issues.jsonl
 tixology import beads /task/release/ tracker .beads/issues.jsonl --sync
 tixology import turtle /spec/repository/ specification new.ttl --policy trust_import
+tixology import turtle /spec/repository/ guide guide.ttl --base https://example.org/guide/
 echo '{"mode":"import","destination":"/spec/repository/","source":"specification"}' | tixology export turtle -
 ```
 
@@ -84,7 +85,7 @@ Beads accepts an issue, an array of issues, or one issue per line. Use `-` as th
 | `trust_tixology` | Keep the existing record. Create missing records. |
 | `last_updated` | Keep the later record. Reject differing content if a clock is missing or tied. This is the Beads `--sync` default. |
 
-An explicit `--policy` overrides the sync default. Beads supplies its own `updated_at`. For Turtle, supply the graph revision with `--updated-at 2026-12-03T12:00:00Z` to participate in clock comparisons. Each request signs a JSON envelope containing the destination, source name, format and UTF-8 source text. The 64 KiB request limit includes JSON escaping. Give each Turtle file its own source name to replace and export its assertions independently.
+An explicit `--policy` overrides the sync default. Beads supplies its own `updated_at`. For Turtle, supply the graph revision with `--updated-at 2026-12-03T12:00:00Z` to participate in clock comparisons. Each request signs a JSON envelope containing the destination, source name, format and UTF-8 content. Relative Turtle IRIs require an in-document base or an absolute `--base` IRI. With `--base`, the CLI sends resolved statements. The 64 KiB request limit includes JSON escaping and any expansion from resolving IRIs. Give each Turtle file its own source name to replace and export its assertions independently.
 
 Imported owner and path fields remain source data. Tixology derives native tix IDs and paths from the project, destination, source and issue ID. Only Beads `blocks` relationships affect scheduling. A `closed` issue requires `closed_at`. Other source statuses remain in the document and map to an open native tix. An active lease prevents content changes. Under `/history/`, append a new revision as a new Turtle source. An existing history source accepts identical replays and policy skips.
 
