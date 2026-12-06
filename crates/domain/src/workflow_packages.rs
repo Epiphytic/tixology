@@ -7,7 +7,7 @@ use crate::{
     Failure, Operation,
     authority::READ,
     forest::{not_found, tree},
-    workflow_events::has_workflow_adapter,
+    workflow_events::workflow_adapter,
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -85,11 +85,12 @@ impl Operation<'_> {
             let steps = package
                 .steps_at(state)
                 .map(|(role, event, transition)| {
-                    let unavailable = if has_workflow_adapter(digest, transition.id()) {
-                        self.phase_review_blocker(id, &node.path)?
-                    } else {
-                        Some("missing_adapter")
-                    };
+                    let unavailable =
+                        if let Some(adapter) = workflow_adapter(digest, transition.id()) {
+                            self.intake_blocker(id, &node.path, adapter)?
+                        } else {
+                            Some("missing_adapter")
+                        };
                     Ok(json!({
                         "transition": transition.id(),
                         "role": role,

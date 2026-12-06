@@ -571,3 +571,158 @@ fn phase_review_rejects_a_reviewer_who_conferred_the_builders_claim_grant() {
         403,
     );
 }
+
+const SUGGESTION_INTAKE: &str =
+    "https://tixology.dev/workflows/reviewed-build#accept-suggestion-transition";
+const SUGGESTION_INITIAL: &str = "https://tixology.dev/workflows/reviewed-build#suggestion-review";
+
+#[test]
+fn suggestion_intake_requires_the_original_approved_followup_and_reviewer() {
+    let p = setup();
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({
+            "id":"proposer","parent_id":"root-task","recipient":pubkey(4),
+            "branch":"/task/release/","actions":["read","suggest"]
+        }),
+        201,
+    );
+    install_phase_reviewer(&p, 2, "suggestion-reviewer");
+    install_phase_reviewer(&p, 3, "other-reviewer");
+    let propose = |id| {
+        post(
+            &p,
+            4,
+            "/proposals",
+            json!({
+                "kind":"follow_up","parent_id":"managed","expected_version":1,
+                "id":id,"title":id
+            }),
+            201,
+        )
+    };
+    let proposal = propose("approved");
+    let proposal_id = proposal["id"].as_str().unwrap();
+    let other = propose("unrelated");
+    let other_id = other["id"].as_str().unwrap();
+    for id in [proposal_id, other_id] {
+        let approved = post(&p, 2, &format!("/proposals/{id}/approve"), json!({}), 200);
+        assert_eq!(approved["outcome"], "approved");
+    }
+    post(
+        &p,
+        1,
+        "/tasks/approved/accept",
+        json!({"workflow_digest":POOL}),
+        200,
+    );
+    let route = "/tasks/approved/workflow/events";
+    let mut event = json!({
+        "idempotency_key":"suggestion-intake","workflow_digest":POOL,
+        "transition":SUGGESTION_INTAKE,"expected_state":SUGGESTION_INITIAL,
+        "expected_revision":1
+    });
+    post(&p, 2, route, event.clone(), 400);
+    event["proposal_id"] = json!(other_id);
+    post(&p, 2, route, event.clone(), 409);
+    event["proposal_id"] = json!(proposal_id);
+    post(&p, 3, route, event.clone(), 403);
+    let receipt = post(&p, 2, route, event.clone(), 200);
+    assert_eq!(receipt["actor"], pubkey(2));
+    assert_eq!(receipt["to_state"], PHASE_ENROLLMENT);
+    assert_eq!(post(&p, 2, route, event.clone(), 200), receipt);
+    event["proposal_id"] = json!(other_id);
+    post(&p, 2, route, event, 409);
+    assert_eq!(
+        p.check(2, "GET", "/tasks/approved/workflow", None, 200)["receipts"],
+        json!([receipt])
+    );
+
+    post(
+        &p,
+        1,
+        "/tasks/unrelated/accept",
+        json!({"workflow_digest":POOL}),
+        200,
+    );
+    p.check(
+        1,
+        "PUT",
+        "/nodes/unrelated",
+        Some(json!({"expected_version":1,"title":"Changed after approval"})),
+        200,
+    );
+    post(
+        &p,
+        2,
+        "/tasks/unrelated/workflow/events",
+        json!({
+            "idempotency_key":"stale-intake","workflow_digest":POOL,
+            "transition":SUGGESTION_INTAKE,"expected_state":SUGGESTION_INITIAL,
+            "expected_revision":2,"proposal_id":other_id
+        }),
+        409,
+    );
+}
+
+#[test]
+fn suggestion_intake_rejects_a_reviewer_who_conferred_the_proposers_suggest_grant() {
+    let p = setup();
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({
+            "id":"reviewer","parent_id":"root-task","recipient":pubkey(2),
+            "branch":"/task/release/","actions":["read","approve","suggest"],"delegable":true
+        }),
+        201,
+    );
+    post(&p, 1, "/phases/authority", json!({"grant":"reviewer"}), 201);
+    post(
+        &p,
+        2,
+        "/grants",
+        json!({
+            "id":"proposer","parent_id":"reviewer","recipient":pubkey(4),
+            "branch":"/task/release/managed/","actions":["read","suggest"]
+        }),
+        201,
+    );
+    let proposal = post(
+        &p,
+        4,
+        "/proposals",
+        json!({
+            "kind":"follow_up","parent_id":"managed","expected_version":1,
+            "id":"delegated","title":"Delegated suggestion"
+        }),
+        201,
+    );
+    let proposal_id = proposal["id"].as_str().unwrap();
+    post(
+        &p,
+        2,
+        &format!("/proposals/{proposal_id}/approve"),
+        json!({}),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/tasks/delegated/accept",
+        json!({"workflow_digest":POOL}),
+        200,
+    );
+    let event = json!({
+        "idempotency_key":"delegated-intake","workflow_digest":POOL,
+        "transition":SUGGESTION_INTAKE,"expected_state":SUGGESTION_INITIAL,
+        "expected_revision":1,"proposal_id":proposal_id
+    });
+    let route = "/tasks/delegated/workflow/events";
+    post(&p, 2, route, event.clone(), 403);
+    post(&p, 2, "/grants/proposer/revoke", json!({}), 200);
+    post(&p, 2, route, event, 403);
+}
