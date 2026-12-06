@@ -1620,7 +1620,8 @@ ev: linkedRdfPlan:.
 
 :cliBuildInputReleaseGate a pr:;
 l: 'fix(release): build only for changes to CLI inputs';
-no: 45; :url <pull/45>; s: 'open';
+no: 45; :url <pull/45>; s: 'merged';
+m: c:9ff4647294f1a08c55cd340540a9f7bf5b888781; at: '2026-12-06T06:55:59Z'^^dt:;
 f: rr:, :orgRunnerFleet;
 on: rl:,cr:,rg:;
 n: 'Introduces a CLI build-input eligibility check for release version selection and documents the qualifying merge rule. The PR check compares the locked tix build dependency file with the selector and rejects missing repository-tracked inputs. Reconciles the recorded merge of PR 44.';
@@ -1635,3 +1636,21 @@ on: rl:,cr:;
 n: 'Keep main merge provenance and the strongest Angular increment for an eligible PR. Compare the net PR change to the inputs for building the shipped CLI. A PR that changes only documentation, repository ontologies or release publication consumes no version. Count local build dependencies, embedded assets, compiler setup and binary build recipe changes. Keep file-level matches conservative within compiled sources.';
 ev: <pull/45/files>, ci:release.py, ci:test_release_inputs.py, ci:test_workflows.py,
   b:AGENTS.md\#trigger-a-cli-release.
+
+:history :includes :deterministicRdfUploadA1Change.
+
+:deterministicRdfUploadA1Change a :Change;
+l: 'Encode a single Turtle document deterministically for import';
+i: 'rdf-publication-a1';
+f: :linkedRdfPublicationPlan;
+on: :deterministicTurtleEncoding, rf:, :cli, rg:;
+n: 'Implements the first checkbox of section A. The shared Rust codec resolves one Turtle document in parser emission order. The CLI validates it locally and accepts an external base on the existing signed import route. The signed SQLite test imports with an external base, replays equivalent Turtle with reordered triples and a different blank label, observes a skip, and checks the exported terms. Seven codec tests and CLI regressions cover byte spelling, processing limits and input errors. This change also reconciles the merge of PR 45.';
+ev: linkedRdfPlan:, b:src\/rdf.rs, cs:main.rs, b:crates\/cli\/tests\/rdf_v1.rs,
+  b:crates\/cli\/tests\/http.rs, test:cli.rs, <pull/45>, st:, ht:, ot:.
+
+:scopeRdfTransportLabelsToDocument a d:;
+l: 'Scope transport labels to one document and hash the original bytes';
+in: :deterministicRdfUploadA1Change;
+on: :deterministicTurtleEncoding, rf:;
+n: 'Assign labels as blank nodes first appear in emitted triples. A storage consumer must qualify each label by source revision before comparing labels across documents. The raw SHA-256 helper hashes the original input bytes. Changing line endings changes that digest even when the emitted statements match. Import replay uses RDF graph equality.';
+ev: b:src\/rdf.rs, b:crates\/cli\/tests\/rdf_v1.rs, test:cli.rs, linkedRdfPlan:.
