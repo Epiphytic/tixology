@@ -404,16 +404,26 @@ l: 'Continuously review worker proposals for the main project ontology';
 c: 'A worker submits a complete replacement for the designated specification source using the observed graph version, preserving unrelated assertions and attaching evidence. A separately scoped, independent reviewer waits for and drains pending proposals, checks the semantic diff and evidence, and records a disposition with a distinct signer. After reconnect, refresh the authorized queue and check the audit before retrying an uncertain decision. Stale proposals require a fresh graph baseline and a new review. The coordinator monitors reviewer liveness and outstanding dispositions and reconciles live outcomes with the reviewed repository source before publication.';
 i: h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase, doc:task-loop.md\#continuous-ontology-review;
 t: q:repository_ontology.rs, pp:, qa:plugin_discovery.py;
-r:seeAlso :maintainIndependentOntologyReview.
+r:seeAlso :maintainIndependentOntologyReview, :observeScopedBuildActivity.
 
 :agentWorkflows a k:;
 u: :tasks;
 l: 'Predetermined assignments and dynamic worker pools';
-c: 'A lead can create ticket dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both use signer-scoped claims and dependency readiness. Repository agents track new work on dev and resume active claims. Manual sessions request 900-second leases and renew by heartbeat. Codex uses a bound session for turn updates. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker.';
+c: 'A lead can create ticket dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both use signer-scoped claims and dependency readiness. Repository agents track new work on dev and resume active claims. Manual sessions request 900-second leases and renew by heartbeat. Codex uses a bound session for turn updates. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker. Coordinators can use read-only snapshots and a local phase ledger to check worker progress and review coverage.';
 i: <AGENTS.md>, doc:task-loop.md, d:tasks.rs, d:provision.rs,
   cl:agent.rs;
 t: qa:live_agent_workflow.py, ac:, pp:,
   wp:.
+
+:observeScopedBuildActivity a k:;
+u: :continuousOntologyReview;
+l: 'Observe live build work and review handoffs';
+c: 'Planned in PR 37. A read-only scoped observer compares registered local process births, current ticket status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting ticket or graph revisions. It deduplicates evidenced ticket creations, claims, completions and informational comments while reporting scope and telemetry gaps.';
+i: <../4578887eb0d50664e73cd8f266ab6d8be1f360f1/integrations/agent-turn/scripts/build-observer.py>,
+  h:scripts\/build-observer.py, h:skills\/phase-dependency-review\/SKILL.md\#observe-active-builds-and-keep-a-phase-ledger;
+t: <../4578887eb0d50664e73cd8f266ab6d8be1f360f1/qa/test_build_observer.py>, qa:test_build_observer.py;
+r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals.
+
 
 :claimResume a k:;
 u: :queue;

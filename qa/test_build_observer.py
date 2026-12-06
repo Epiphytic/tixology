@@ -142,3 +142,47 @@ class BuildObserverTest(unittest.TestCase):
         self.assertEqual(ledger["creation_receipts"], {
             "new-ticket": {"recorded_at": 100, "evidence_id": "verified-create"},
         })
+
+    def test_tracks_prephase_pending_then_counts_only_in_phase_decision(self):
+        ledger = self.observer.new_ledger(100)
+        raw = {"id": "older", "proposed_at": 99_000_000, "outcome": "pending",
+               "change": {"kind": "ticket_edit"}}
+        self.observer.record_proposal(ledger, raw)
+        self.assertIn("older", ledger["proposals"])
+        self.observer.record_proposal(ledger, dict(raw, outcome="rejected", reviewed_at=101_000_000))
+        counts = self.observer.activity_counts(ledger)["proposal_counts"]["ticket_edit"]
+        self.assertEqual((counts["submitted"], counts["pending_observed"], counts["rejected"]),
+                         (0, 1, 1))
+
+    def test_completes_by_claim_when_revision_absent_and_deduplicates_exact_revision(self):
+        ledger = self.observer.new_ledger(100)
+        event = {"kind": "completion", "command": ["complete"], "ticket_id": "complete-ticket",
+                 "finished_ms": 101_000, "outcome": "accepted", "claim_generation": "a" * 64}
+        self.observer.record_task_event(ledger, event)
+        self.assertEqual(self.observer.activity_counts(ledger)["completions"], 1)
+        self.observer.record_task_event(ledger, dict(event, ticket_revision="1"))
+        self.assertEqual(self.observer.activity_counts(ledger)["completions"], 1)
+
+    def test_identifies_approval_for_older_pr_head(self):
+        from unittest.mock import patch
+        head, reviewed = "a" * 40, "b" * 40
+        reply = {"data": {"repository": {"pullRequest": {
+            "headRefOid": head, "state": "OPEN", "reviewDecision": "APPROVED",
+            "latestReviews": {"nodes": [{"state": "APPROVED", "commit": {"oid": reviewed}}],
+                              "pageInfo": {"hasNextPage": False}},
+        }}}}
+        with patch.object(self.observer, "json_command", return_value=reply):
+            observed = self.observer.observe_pr("https://github.com/Epiphytic/tixology/pull/37",
+                                                reviewed)
+        self.assertTrue(observed["head_changed"])
+        self.assertEqual(observed["approval_heads"], [reviewed])
+        self.assertFalse(observed["approval_for_current_head"])
+
+    def test_corrupt_roster_item_does_not_hide_real_queue(self):
+        def read(*args):
+            self.assertEqual(args, ("approvals", "list"))
+            return {"proposals": [], "next": None}
+
+        snapshot = self.observer.observe({"proposal_ids": ["bad id"]}, 101, read, 1)
+        self.assertTrue(snapshot["visible_approval_queue"]["complete"])
+        self.assertEqual(snapshot["roster_errors"], ["proposal_ids[1]"])

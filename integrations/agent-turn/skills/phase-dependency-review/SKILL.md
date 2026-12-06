@@ -108,8 +108,11 @@ a claimed ticket warrants checking the actual lease with the coordinator.
 A ticket can be reassigned independently of local process state. An open ticket
 after a confirmed claim warrants checking expiry or reassignment. A worktree
 head change or a new PR head warrants checking whether the current review
-covers the new revision. The PR probe reads status and review decision through
-`gh`. The observer does not act on either system.
+covers the new revision. The PR probe records the current head, PR-wide
+review decision and commit hashes from up to 100 latest reviews through `gh`.
+A PR-wide decision alone does not identify a review of the current head. The
+observer reports missing review head evidence and leaves decisions to the
+coordinator.
 
 Record proposal IDs immediately from successful signed submissions and add them
 to the roster. The pending queue excludes the caller's own proposals. For every
@@ -126,8 +129,8 @@ Do not retry a mutation on the basis of a failed page.
 
 Keep ticket creation, unique claims, completions and informational comments
 separate from proposal counts. The observer counts approved follow-up
-creations and accepted handoff trace events, and deduplicates claims by claim
-ID and completions by ticket revision. Signed comment pages for tracked
+creations and accepted handoff trace events, and deduplicates claims and completions by claim ID, with a ticket revision
+fallback for completions. Signed comment pages for tracked
 tickets are consumed by sequence. Direct creation or state changes without a
 matching trace or approval receipt can fall outside observer coverage. Add
 direct ticket creations to `verified_creations` only after the coordinator verifies
@@ -143,4 +146,8 @@ Protect raw debug logs because CLI parser diagnostics can include argument
 values. Share only the observer's aggregated output and sanitized evidence.
 Before calling the build settled, sample after the independent reviewer posts
 its decision and verify the exact proposal and resulting ticket or graph
-version.
+version. Preserve the original acceptance criteria when adding observed
+evidence. Record the reviewed commit and test result in a signed comment if
+a proposal would otherwise replace requirements. After an approval attempt,
+check the actual settled outcome and resulting revision, then read it back.
+Record an apply failure independently from a rejection or stale decision.

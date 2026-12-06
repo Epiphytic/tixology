@@ -20,8 +20,8 @@ PROPOSAL_OUTCOMES = {"pending", "approved", "rejected", "stale", "ineligible"}
 PR_STATES = {"OPEN", "CLOSED", "MERGED"}
 REVIEW_STATES = {"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"}
 DEBUG_COMMANDS = {
-    "approvals", "claim", "claim-next", "comment", "complete", "credentials",
-    "export", "heartbeat", "import", "read", "ready", "request", "session",
+    "approvals", "claim", "claim-next", "comment", "comments", "complete", "credentials",
+    "export", "handoff", "heartbeat", "import", "pubkey", "read", "ready", "request", "session",
     "status", "suggest", "turn-update", "watch",
 }
 PARSE_ERRORS = (
@@ -30,7 +30,20 @@ PARSE_ERRORS = (
     "a value is required for ", "the argument ",
 )
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
-PR = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*")
+PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)")
+PR_QUERY = """
+query($owner:String!,$repo:String!,$number:Int!) {
+  repository(owner:$owner,name:$repo) {
+    pullRequest(number:$number) {
+      state headRefOid reviewDecision
+      latestReviews(first:100) {
+        nodes { state commit { oid } }
+        pageInfo { hasNextPage }
+      }
+    }
+  }
+}
+"""
 HEAD = re.compile(r"[a-f0-9]{40}|[a-f0-9]{64}")
 
 
@@ -172,6 +185,45 @@ def debug_counts(path, ledger=None):
     return {"invalid_arguments": invalid, "failed_invocations": dict(failures)}
 
 
+def observe_pr(url, expected_head):
+    match = PR.fullmatch(url) if isinstance(url, str) else None
+    if match is None:
+        raise ProbeError("invalid_pr_url")
+    if expected_head is not None and (not isinstance(expected_head, str) or not HEAD.fullmatch(expected_head)):
+        raise ProbeError("invalid_expected_head")
+    owner, repo, number = match.groups()
+    payload = json_command(["gh", "api", "graphql", "-f", f"query={PR_QUERY}", "-f",
+                            f"owner={owner}", "-f", f"repo={repo}", "-F", f"number={number}"])
+    try:
+        pr = payload["data"]["repository"]["pullRequest"]
+        head = pr["headRefOid"]
+        latest = pr["latestReviews"]
+        complete = latest["pageInfo"]["hasNextPage"] is False
+        commits = set()
+        for review in latest["nodes"]:
+            if review["state"] != "APPROVED":
+                continue
+            commit = review.get("commit")
+            oid = commit.get("oid") if isinstance(commit, dict) else None
+            if isinstance(oid, str) and HEAD.fullmatch(oid):
+                commits.add(oid)
+            else:
+                complete = False
+        if not isinstance(head, str) or not HEAD.fullmatch(head):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise ProbeError("invalid_response") from None
+    decision = pr.get("reviewDecision")
+    return {
+        "url": url, "head": head, "state": choice(pr.get("state"), PR_STATES),
+        "head_changed": head != expected_head if expected_head is not None else None,
+        "review_decision": "none" if decision in (None, "") else choice(decision, REVIEW_STATES),
+        "approval_heads": sorted(commits),
+        "review_heads_complete": complete,
+        "approval_for_current_head": True if head in commits else False if complete else None,
+    }
+
+
 def observe_worker(worker, read, ledger=None):
     pid = worker["pid"]
     started = worker["started"]
@@ -208,19 +260,8 @@ def observe_worker(worker, read, ledger=None):
         except ProbeError as error:
             summary["worktree_error"] = str(error)
     if "pr" in worker:
-        url = worker["pr"]
         try:
-            if not isinstance(url, str) or not PR.fullmatch(url):
-                raise ProbeError("invalid_pr_url")
-            pr = json_command(["gh", "pr", "view", url, "--json", "state,headRefOid,reviewDecision"])
-            head = pr.get("headRefOid")
-            if not isinstance(head, str) or not HEAD.fullmatch(head):
-                raise ProbeError("invalid_response")
-            summary["pr"] = {
-                "url": url, "head": head, "state": choice(pr.get("state"), PR_STATES),
-                "review_decision": ("none" if pr.get("reviewDecision") == ""
-                                    else choice(pr.get("reviewDecision"), REVIEW_STATES)),
-            }
+            summary["pr"] = observe_pr(worker["pr"], worker.get("expected_head"))
         except ProbeError as error:
             summary["pr_error"] = str(error)
     if "debug" in worker:
@@ -260,7 +301,8 @@ def record_proposal(ledger, raw):
     since = ledger["since"] * 1_000_000
     if type(proposed) is not int:
         raise ProbeError("invalid_response")
-    if proposed < since and (type(reviewed) is not int or reviewed < since):
+    if (item["outcome"] != "pending" and proposed < since
+            and (type(reviewed) is not int or reviewed < since)):
         return
     old = ledger["proposals"].get(item["id"], {})
     # A page from a racing or older snapshot cannot undo a settled result.
@@ -307,10 +349,15 @@ def record_task_event(ledger, event):
         record_created(ledger, ticket)
     if kind == "claim" and isinstance(generation, str) and HEAD.fullmatch(generation):
         ledger["claims"][generation] = ticket
-    if (kind == "completion" and isinstance(revision, str) and revision.isascii()
-            and revision.isdecimal() and len(revision) <= 16
-            and event.get("command") in (["complete"], ["turn-update"])):
-        ledger["completions"][f"{ticket}/{revision}"] = ticket
+    if kind == "completion" and event.get("command") in (["complete"], ["turn-update"]):
+        if isinstance(generation, str) and HEAD.fullmatch(generation):
+            key = f"{ticket}/claim/{generation}"
+        elif (isinstance(revision, str) and revision.isascii()
+              and revision.isdecimal() and len(revision) <= 16):
+            key = f"{ticket}/revision/{revision}"
+        else:
+            return
+        ledger["completions"][key] = ticket
 
 
 def record_comments(ledger, ticket, read, max_pages):
@@ -364,13 +411,28 @@ def activity_counts(ledger):
             "informational_comments": sum(item["count"] for item in ledger["comments"].values())}
 
 
+def roster_ids(config, key, errors):
+    values = config.get(key, [])
+    if not isinstance(values, list):
+        errors.append(key)
+        return set()
+    result = set()
+    for index, value in enumerate(values, 1):
+        try:
+            result.add(identifier(value))
+        except ProbeError:
+            errors.append(f"{key}[{index}]")
+    return result
+
+
 def observe(config, now, read, max_pages, ledger=None):
     def track(item):
         if ledger is not None:
             record_proposal(ledger, item)
 
     proposals = []
-    known_ids = set(config.get("proposal_ids", []))
+    roster_errors = []
+    known_ids = roster_ids(config, "proposal_ids", roster_errors)
     if ledger is not None:
         known_ids.update(key for key, item in ledger["proposals"].items() if item["outcome"] == "pending")
     workers = []
@@ -398,7 +460,7 @@ def observe(config, now, read, max_pages, ledger=None):
         record_creation_receipts(ledger, config.get("verified_creations", []), now)
         history = approval_queue(read, now, max_pages, on_item=track, history=True)
         tickets = {worker["ticket"] for worker in workers if "ticket" in worker}
-        tickets.update(map(identifier, config.get("comment_tickets", [])))
+        tickets.update(roster_ids(config, "comment_tickets", roster_errors))
         comments = {ticket: record_comments(ledger, ticket, read, max_pages)
                     for ticket in sorted(tickets)}
         snapshot["activity"] = activity_counts(ledger)
@@ -409,6 +471,8 @@ def observe(config, now, read, max_pages, ledger=None):
                               "no global lifecycle audit"),
             "comments_by_ticket": comments,
         }
+    if roster_errors:
+        snapshot["roster_errors"] = roster_errors
     return snapshot
 
 
@@ -443,6 +507,9 @@ def main():
         return 0
     if args.roster is None or args.interval < 0 or not 1 <= args.max_pages <= 20:
         parser.error("provide a roster, a nonnegative interval and a page limit from 1 to 20")
+    cwd = Path.cwd()
+    if os.environ.get("GIT_DIR") or any((path / ".git").exists() for path in (cwd, *cwd.parents)):
+        parser.error("run from a private state directory outside Git")
     binary = tix_binary()
     ledger = None
     if args.ledger is not None:

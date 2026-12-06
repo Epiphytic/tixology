@@ -88,6 +88,8 @@ n: 'Initial commit and PRs. The ontology PR carried the scoped-import design. Gi
 :includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange,
   :managedCodexSignerPreflightChange,:managedCodexSignerPreflightPr.
 
+:history :includes :scopedBuildObservationChange.
+
 :initial a :Commit;
 l: 'Initialize Rust library';
 :url c:991333961a8c018db6d7759240fdc981f17af8b7;
@@ -1224,3 +1226,21 @@ n: 'Check the enrolled signer and a signed project read before claiming, then ch
 ev: <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/codex_preflight.py>,
   <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/worker_loop.py>,
   <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/qa/agent_turn.py>.
+
+:scopedBuildObservationChange a pr:;
+l: 'feat(plugin): observe scoped build and review activity';
+no: 37; :url <pull/37>; s: 'open';
+f: :continuousOntologyReviewChange;
+on: :observeScopedBuildActivity,:continuousOntologyReview,wf:,rg:;
+n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. Adds observer tests and reconciles both repository ontologies, including the merge record for PR 32.';
+ev: <pull/37>, <pull/37/files>, c:4578887eb0d50664e73cd8f266ab6d8be1f360f1, st:, ht:, ot:,
+<blob/4578887eb0d50664e73cd8f266ab6d8be1f360f1/qa/test_build_observer.py>.
+
+:useScopedBuildObservationLedger a d:;
+l: 'Observe scoped build activity with bounded read-only probes';
+in: :scopedBuildObservationChange;
+on: :observeScopedBuildActivity,:continuousOntologyReview,wf:;
+n: 'The independently approved live proposal e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31 advanced /spec/repository/, source specification, from version 5 to 6. Signed readback matched the complete 720-triple proposed graph. Compare process birth identities and local and remote head SHAs to support coordinator checks. Use existing signer-scoped reads, report incomplete scans, and confirm settled outcomes and resulting revisions by exact proposal ID. Persist deduplicated phase observations locally. Keep proposal bodies and raw CLI diagnostics out of reports, and require coordinator verification before including receipts for direct ticket creations.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/proposals/e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31>, <blob/4578887eb0d50664e73cd8f266ab6d8be1f360f1/integrations/agent-turn/scripts/build-observer.py>,
+<blob/4578887eb0d50664e73cd8f266ab6d8be1f360f1/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
+<blob/4578887eb0d50664e73cd8f266ab6d8be1f360f1/qa/test_build_observer.py>.
