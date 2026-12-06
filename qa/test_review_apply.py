@@ -2,10 +2,13 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts/review-apply.py"
@@ -93,6 +96,22 @@ class RecoveryTest(unittest.TestCase):
     def start(self):
         reviewed = self.recovery.inspect(PROPOSAL)
         return self.recovery.apply(PROPOSAL, reviewed["digest"])
+
+    def test_only_approval_disables_native_recovery_in_its_subprocess(self):
+        result = subprocess.CompletedProcess([], 0, stdout="{}", stderr="")
+        with patch.dict(os.environ, {"TIXOLOGY_RECOVERY_BUDGET_MS": "750", "TIX_TEST_MARKER": "kept"}):
+            with patch.object(self.module, "tix_binary", return_value="/fixture/tix"):
+                with patch.object(self.module.subprocess, "run", return_value=result) as run:
+                    self.module.command("approve", PROPOSAL)
+                    argv = run.call_args.args[0]
+                    env = run.call_args.kwargs["env"]
+                    self.assertEqual(argv, ["/fixture/tix", "approve", PROPOSAL])
+                    self.assertEqual(env["TIXOLOGY_RECOVERY_BUDGET_MS"], "0")
+                    self.assertEqual(env["TIX_TEST_MARKER"], "kept")
+                    self.assertEqual(os.environ["TIXOLOGY_RECOVERY_BUDGET_MS"], "750")
+
+                    self.module.command("approvals", "show", PROPOSAL)
+                    self.assertIsNone(run.call_args.kwargs.get("env"))
 
     def test_records_409_and_pending_separately_until_signed_completion(self):
         deferred = self.start()

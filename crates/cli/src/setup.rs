@@ -801,7 +801,9 @@ pub(crate) fn read_status(origin: &str) -> Result<Value> {
                 max.min(window.deadline().saturating_duration_since(Instant::now()))
             });
             if timeout.is_zero() {
-                return Err(crate::AttemptFailure::Transient(crate::retry::Transient::expired()));
+                return Err(crate::AttemptFailure::Transient(
+                    crate::retry::Transient::expired(),
+                ));
             }
             let mut response = crate::http_agent(&url, timeout)
                 .get(url.as_str())
@@ -814,23 +816,34 @@ pub(crate) fn read_status(origin: &str) -> Result<Value> {
             if !status.is_success() {
                 return Err(failure(format!("HTTP {status}")).into());
             }
-            let body = response.body_mut().with_config().limit(crate::MAX_BODY as u64)
-                .read_to_vec().map_err(|err| crate::http_transport_error(err, true))?;
+            let body = response
+                .body_mut()
+                .with_config()
+                .limit(crate::MAX_BODY as u64)
+                .read_to_vec()
+                .map_err(|err| crate::http_transport_error(err, true))?;
             Ok(serde_json::from_slice(&body).map_err(failure)?)
         };
         match attempt() {
             Ok(status) => {
-                if let Some(window) = outage { window.event(reason, "recovered"); }
+                if let Some(window) = outage {
+                    window.event(reason, "recovered");
+                }
                 return Ok(status);
             }
             Err(crate::AttemptFailure::Transient(error)) => {
                 reason = error.reason;
-                if !outage.get_or_insert_with(crate::retry::Recovery::start).pause(&error) {
+                if !outage
+                    .get_or_insert_with(crate::retry::Recovery::start)
+                    .pause(&error)
+                {
                     return Err(error.error);
                 }
             }
-            Err(crate::AttemptFailure::Terminal {error, ..}) => {
-                if let Some(window) = outage { window.event(reason, "unresolved"); }
+            Err(crate::AttemptFailure::Terminal { error, .. }) => {
+                if let Some(window) = outage {
+                    window.event(reason, "unresolved");
+                }
                 return Err(error);
             }
         }
@@ -881,7 +894,10 @@ mod tests {
 
     #[test]
     fn deployment_status_recovers_from_a_short_service_outage() {
-        use std::{io::{Read, Write}, net::TcpListener};
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let host = thread::spawn(move || {
@@ -889,7 +905,12 @@ mod tests {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut request = [0; 4096];
                 let _ = stream.read(&mut request).unwrap();
-                write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
             }
         });
         assert_eq!(read_status(&origin).unwrap(), json!({}));

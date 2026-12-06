@@ -1,3 +1,5 @@
+mod approval;
+
 use std::{
     io, thread,
     time::{Duration, Instant, SystemTime},
@@ -9,20 +11,15 @@ use url::Url;
 use zeroize::Zeroizing;
 
 use crate::{
-    CliError, Credentials, Request, execution_trace::recovery_event, failure, unknown_outcome,
-    validate_id,
+    CliError, Credentials, Request, execution_trace::recovery_event, failure, recovery_budget,
+    unknown_outcome, validate_id,
 };
-
-const WINDOW: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy)]
 enum Replay {
     ReadOnly,
     Idempotent,
-    // Claim-next resumes a caller's live lease. Stop replaying before a lease
-    // possibly granted by the first ambiguous attempt could expire.
-    WhileLeaseLives(Duration),
-    RejectedOnly,
+    PreSendOnly,
 }
 
 impl Replay {
@@ -32,7 +29,7 @@ impl Replay {
             return Self::ReadOnly;
         }
         if request.method != Method::POST {
-            return Self::RejectedOnly;
+            return Self::PreSendOnly;
         }
         let fields = path.strip_prefix('/').unwrap_or_default();
         match fields.split('/').collect::<Vec<_>>().as_slice() {
@@ -40,21 +37,9 @@ impl Replay {
             | ["history", "query"]
             | ["search"]
             | ["secrets", "check" | "status"] => Self::ReadOnly,
-            // These endpoints either compare a stored request digest, or
-            // renew the same token under the original owner's authority.
-            ["tasks", "handoff" | "provision"] | ["tasks", _, "turn" | "heartbeat"] => {
-                Self::Idempotent
-            }
-            ["tasks", "claim-next"] => {
-                let seconds = request
-                    .body
-                    .as_deref()
-                    .and_then(|body| serde_json::from_slice::<Value>(body).ok())
-                    .and_then(|body| body["lease_seconds"].as_u64())
-                    .unwrap_or(60);
-                Self::WhileLeaseLives(Duration::from_secs(seconds.min(3600)))
-            }
-            _ => Self::RejectedOnly,
+            // These endpoints compare a stored request digest for replay.
+            ["tasks", "handoff" | "provision"] | ["tasks", _, "turn"] => Self::Idempotent,
+            _ => Self::PreSendOnly,
         }
     }
 }
@@ -62,17 +47,17 @@ impl Replay {
 pub(crate) struct Transient {
     pub(crate) reason: &'static str,
     pub(crate) retry_after: Duration,
-    pub(crate) rejected: bool,
+    pub(crate) not_sent: bool,
     pub(crate) error: CliError,
 }
 
 impl Transient {
     pub(crate) fn status(status: StatusCode, headers: &HeaderMap) -> Option<Self> {
-        let (reason, rejected) = match status.as_u16() {
-            408 => ("timeout", true),
-            429 => ("http_429", true),
+        let reason = match status.as_u16() {
+            408 => "timeout",
+            429 => "http_429",
             501 | 505 => return None,
-            500..=599 => ("http_5xx", false),
+            500..=599 => "http_5xx",
             _ => return None,
         };
         let retry_after = headers
@@ -80,16 +65,12 @@ impl Transient {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| parse_retry_after(value, SystemTime::now()))
             .unwrap_or_default();
-        let message = format!("HTTP {status}");
         Some(Self {
             reason,
             retry_after,
-            rejected,
-            error: if status == StatusCode::REQUEST_TIMEOUT {
-                failure(message)
-            } else {
-                unknown_outcome(message)
-            },
+            // Infrastructure may emit 408 or 429 after forwarding the request.
+            not_sent: false,
+            error: unknown_outcome(format!("HTTP {status}")),
         })
     }
 
@@ -97,7 +78,7 @@ impl Transient {
         Self {
             reason: "timeout",
             retry_after: Duration::ZERO,
-            rejected: true,
+            not_sent: true,
             error: unknown_outcome("HTTP recovery window expired"),
         }
     }
@@ -106,10 +87,13 @@ impl Transient {
         use io::ErrorKind::*;
         use ureq::Error;
 
-        let (reason, rejected) = match &error {
+        let (reason, not_sent) = match &error {
             Error::Timeout(ureq::Timeout::Connect | ureq::Timeout::Resolve) => ("timeout", true),
             Error::Timeout(_) => ("timeout", false),
             Error::ConnectionFailed => ("connect", true),
+            Error::Protocol(_) | Error::LargeResponseHeader(_, _) => {
+                return Err(unknown_outcome(error));
+            }
             Error::BodyStalled if body => ("disconnect", false),
             Error::Io(error) => match error.kind() {
                 ConnectionRefused | HostUnreachable | NetworkUnreachable | NetworkDown => {
@@ -136,7 +120,7 @@ impl Transient {
         Ok(Self {
             reason,
             retry_after: Duration::ZERO,
-            rejected: !body && rejected,
+            not_sent: !body && not_sent,
             error: unknown_outcome(error),
         })
     }
@@ -166,17 +150,13 @@ impl Recovery {
         let started = Instant::now();
         Self {
             started,
-            deadline: started + WINDOW,
+            deadline: recovery_budget::deadline(started),
             consecutive: 0,
         }
     }
 
     pub(crate) fn deadline(&self) -> Instant {
         self.deadline
-    }
-
-    pub(crate) fn limit(&mut self, deadline: Instant) {
-        self.deadline = self.deadline.min(deadline);
     }
 
     pub(crate) fn event(&self, reason: &'static str, outcome: &'static str) {
@@ -191,14 +171,18 @@ impl Recovery {
         let offset = u64::from(u16::from_ne_bytes(entropy)) % (ceiling / 2);
         let backoff = Duration::from_millis(ceiling / 2 + offset);
         let remaining = self.deadline.saturating_duration_since(Instant::now());
-        let latest_delay = remaining.saturating_sub(Duration::from_millis(250));
-        if latest_delay.is_zero() || interruption.retry_after > latest_delay {
+        if remaining.is_zero() {
             self.event(interruption.reason, "unresolved");
             return false;
         }
-        let delay = interruption.retry_after.max(backoff.min(latest_delay));
+        let delay = interruption.retry_after.max(backoff).min(remaining);
+        if delay == remaining {
+            thread::sleep(delay);
+            self.event(interruption.reason, "unresolved");
+            return false;
+        }
         self.event(interruption.reason, "retry");
-        thread::sleep(delay);
+        thread::sleep(delay.min(self.deadline.saturating_duration_since(Instant::now())));
         if Instant::now() < self.deadline {
             true
         } else {
@@ -464,7 +448,21 @@ pub(super) fn recover_http<T>(
                 error,
                 retained_revision,
             }) => {
+                if retained_revision.is_some() {
+                    let recovery = recovering.get_or_insert_with(Recovery::start);
+                    if let Some(result) = approval::recover(
+                        request,
+                        url,
+                        credentials,
+                        recovery,
+                        exchange,
+                        approval::Cause::RetainedWork,
+                    ) {
+                        return consume_observation(result?, &mut consume);
+                    }
+                }
                 if let Some(revision) = retained_revision
+                    && first_ambiguity.is_some()
                     && matches!(request.method, Method::PUT | Method::PATCH)
                     && request.route.starts_with("/nodes/")
                 {
@@ -474,51 +472,47 @@ pub(super) fn recover_http<T>(
                         retained_update(request, url, credentials, revision, recovery, exchange)
                     {
                         recovery.event("retained_work", "recovered");
-                        let mut response =
-                            http::Response::new(ureq::Body::builder().data(value.to_string()));
-                        return consume(&mut response).map_err(|error| match error {
-                            AttemptFailure::Terminal { error, .. } => error,
-                            AttemptFailure::Transient(error) => error.error,
-                        });
+                        return consume_observation(value, &mut consume);
                     }
                     recovery.event("retained_work", "unresolved");
                 }
                 if let Some((recovery, reason)) = recovering.as_ref().zip(last_reason) {
                     recovery.event(reason, "unresolved");
+                } else {
+                    let outcome = if error.0 == 3 {
+                        "unresolved"
+                    } else {
+                        "permanent"
+                    };
+                    recovery_event("http", "protocol", started.elapsed(), outcome);
                 }
                 return Err(first_ambiguity.unwrap_or(error));
             }
             Err(AttemptFailure::Transient(error)) => {
                 let recovery = recovering.get_or_insert_with(Recovery::start);
                 last_reason = Some(error.reason);
-                if !error.rejected {
-                    match replay {
-                        Replay::WhileLeaseLives(lease) => {
-                            // Leave a second for clock granularity at lease creation.
-                            recovery.limit(started + lease.saturating_sub(Duration::from_secs(1)));
-                        }
-                        Replay::RejectedOnly => {
-                            if let Some(route) = observation_route(request) {
-                                if !recovery.pause(&error) {
-                                    return Err(error.error);
-                                }
-                                let _ = observe_http(
-                                    request,
-                                    url,
-                                    &route,
-                                    credentials,
-                                    recovery,
-                                    exchange,
-                                );
-                            }
-                            recovery.event(error.reason, "unresolved");
-                            return Err(error.error);
-                        }
-                        Replay::ReadOnly | Replay::Idempotent => {}
+                if !error.not_sent && matches!(replay, Replay::PreSendOnly) {
+                    if let Some(result) = approval::recover(
+                        request,
+                        url,
+                        credentials,
+                        recovery,
+                        exchange,
+                        approval::Cause::LostReply,
+                    ) {
+                        return consume_observation(result?, &mut consume);
                     }
+                    if let Some(route) = observation_route(request) {
+                        if !recovery.pause(&error) {
+                            return Err(first_ambiguity.unwrap_or(error.error));
+                        }
+                        let _ = observe_http(request, url, &route, credentials, recovery, exchange);
+                    }
+                    recovery.event(error.reason, "unresolved");
+                    return Err(first_ambiguity.unwrap_or(error.error));
                 }
                 let retry = recovery.pause(&error);
-                let saved_error = if !matches!(replay, Replay::ReadOnly) && !error.rejected {
+                let saved_error = if !matches!(replay, Replay::ReadOnly) && !error.not_sent {
                     first_ambiguity.get_or_insert(error.error);
                     None
                 } else {
@@ -532,6 +526,17 @@ pub(super) fn recover_http<T>(
             }
         }
     }
+}
+
+fn consume_observation<T>(
+    value: Value,
+    consume: &mut impl FnMut(&mut HttpResponse) -> Result<T, AttemptFailure>,
+) -> Result<T, CliError> {
+    let mut response = http::Response::new(ureq::Body::builder().data(value.to_string()));
+    consume(&mut response).map_err(|error| match error {
+        AttemptFailure::Terminal { error, .. } => error,
+        AttemptFailure::Transient(error) => error.error,
+    })
 }
 
 #[cfg(test)]

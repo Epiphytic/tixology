@@ -59,7 +59,10 @@ origin and project:
 
 ```sh
 tix trace recovery-report --run-id "$TIXOLOGY_RECOVERY_RUN_ID"
+tix trace recovery-report --local --run-id "$TIXOLOGY_RECOVERY_RUN_ID"
 ```
+
+The second report covers startup failures before the CLI selected a project.
 
 If workers could not inherit the run ID, run
 `tix trace recovery-report --since-ms "$phase_started_ms"` and account for

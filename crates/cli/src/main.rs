@@ -703,62 +703,63 @@ fn http_exchange(
     retrying: bool,
 ) -> std::result::Result<HttpResponse, AttemptFailure> {
     recovery_budget::with_attempt(deadline, |deadline| {
-    let tls = if let Credentials::X509(tls) = credentials {
-        Some(&tls.http)
-    } else {
-        None
-    };
-    let attempt = |nonce: Option<&str>| {
-        let clock = Clock::start();
-        let exchange = || {
-            let mut outgoing = http::Request::builder()
-                .method(request.method.clone())
-                .uri(url.as_str());
-            credentials.headers_with_nonce(
-                request,
-                url,
-                outgoing
-                    .headers_mut()
-                    .ok_or_else(|| input_error("invalid HTTP request"))?,
-                nonce,
-            )?;
-            let timeout = deadline.map_or(Duration::from_secs(30), |deadline| {
-                deadline.saturating_duration_since(std::time::Instant::now())
-            });
-            if timeout.is_zero() {
-                return Err(AttemptFailure::Transient(retry::Transient::expired()));
-            }
-            let agent = http_agent_tls(url, timeout, tls);
-            match request.body.as_ref() {
-                Some(body) => agent.run(
+        let tls = if let Credentials::X509(tls) = credentials {
+            Some(&tls.http)
+        } else {
+            None
+        };
+        let attempt = |nonce: Option<&str>| {
+            let clock = Clock::start();
+            let exchange = || {
+                let mut outgoing = http::Request::builder()
+                    .method(request.method.clone())
+                    .uri(url.as_str());
+                credentials.headers_with_nonce(
+                    request,
+                    url,
                     outgoing
-                        .header(CONTENT_TYPE, "application/json")
-                        .body(body.as_slice())
-                        .map_err(input_error)?,
-                ),
-                None => agent.run(outgoing.body(()).map_err(input_error)?),
-            }
-            .map_err(|error| http_transport_error(error, false))
+                        .headers_mut()
+                        .ok_or_else(|| input_error("invalid HTTP request"))?,
+                    nonce,
+                )?;
+                let timeout = deadline.map_or(Duration::from_secs(30), |deadline| {
+                    deadline.saturating_duration_since(std::time::Instant::now())
+                });
+                if timeout.is_zero() {
+                    return Err(AttemptFailure::Transient(retry::Transient::expired()));
+                }
+                let agent = http_agent_tls(url, timeout, tls);
+                match request.body.as_ref() {
+                    Some(body) => agent.run(
+                        outgoing
+                            .header(CONTENT_TYPE, "application/json")
+                            .body(body.as_slice())
+                            .map_err(input_error)?,
+                    ),
+                    None => agent.run(outgoing.body(()).map_err(input_error)?),
+                }
+                .map_err(|error| http_transport_error(error, false))
+            };
+            let result = exchange();
+            let (status, code) = match &result {
+                Ok(response) => {
+                    let status = response.status();
+                    let code = retry::Transient::status(status, response.headers())
+                        .map_or_else(|| u8::from(!status.is_success()), |error| error.error.0);
+                    (Some(status.as_u16()), code)
+                }
+                Err(AttemptFailure::Terminal { error, .. }) => (None, error.0),
+                Err(AttemptFailure::Transient(error)) => (None, error.error.0),
+            };
+            execution_trace::request(request, clock, status, code, retrying || nonce.is_some());
+            result
         };
-        let result = exchange();
-        let (status, code) = match &result {
-            Ok(response) => {
-                let status = response.status();
-                let code = retry::Transient::status(status, response.headers())
-                    .map_or_else(|| u8::from(!status.is_success()), |error| error.error.0);
-                (Some(status.as_u16()), code)
-            }
-            Err(AttemptFailure::Terminal { error, .. }) => (None, error.0),
-            Err(AttemptFailure::Transient(error)) => (None, error.error.0),
-        };
-        execution_trace::request(request, clock, status, code, retrying || nonce.is_some());
-        result
-    };
-    let mut response = attempt(None)?;
-    if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers()) {
-        response = attempt(Some(nonce))?;
-    }
-    Ok(response)
+        let mut response = attempt(None)?;
+        if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers())
+        {
+            response = attempt(Some(nonce))?;
+        }
+        Ok(response)
     })
 }
 
@@ -842,6 +843,11 @@ fn main() -> ExitCode {
     let mut matches = Options::command()
         .try_get_matches()
         .unwrap_or_else(|error| {
+            let code = u8::try_from(error.exit_code()).unwrap_or(2);
+            if code != 0 {
+                execution_trace::begin_recovery(vec!["parse".into()], false);
+                execution_trace::finish_recovery(clock, code, true);
+            }
             if trace_store::TraceStore::might_be_enabled() {
                 execution_trace::parse_exit(clock, &error);
             }
@@ -856,7 +862,12 @@ fn main() -> ExitCode {
         command.push(name.to_owned());
         level = child;
     }
-    let options = Options::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
+    let options = Options::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| {
+        execution_trace::begin_recovery(command.clone(), false);
+        execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
+        error.exit()
+    });
+    execution_trace::begin_recovery(command.clone(), options.debug);
     let is_trace_control = matches!(options.command, Command::Trace(_));
     #[cfg(target_os = "macos")]
     keystore::configure_interaction(allows_keychain_ui(
@@ -870,6 +881,7 @@ fn main() -> ExitCode {
         run(options, explicit_signer, explicit_site)
     };
     let code = result.as_ref().err().map_or(0, |(code, _)| *code);
+    execution_trace::finish_recovery(clock, code, false);
     if !is_trace_control {
         execution_trace::finish(clock, code);
     }
@@ -1099,6 +1111,7 @@ fn run(
         (Some(site), _) => Some(site.origin.clone()),
         (None, origin) => origin,
     };
+    execution_trace::bind_recovery(origin.as_deref(), options.project.as_deref());
     if let Command::Authority(command) = options.command {
         let origin = origin
             .ok_or_else(|| input_error("set TIXOLOGY_ORIGIN, use --origin or select --site"))?;
@@ -1143,6 +1156,7 @@ fn run(
                 && let Some(profile) = federation::Profile::load(name)? =>
         {
             origin.get_or_insert_with(|| profile.origin().to_owned());
+            execution_trace::bind_recovery(origin.as_deref(), options.project.as_deref());
             profile.credentials(name, origin.as_deref())
         }
         (_, profile) => Credentials::from_env(profile),
@@ -1195,7 +1209,6 @@ fn run(
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
-    execution_trace::begin_recovery(&origin, &project, options.debug);
     if let Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) = options.command {
         let site_profile = site.as_ref().map(|site| site.profile(false));
         return secrets_runtime::run(

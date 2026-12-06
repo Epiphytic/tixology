@@ -8,7 +8,11 @@ use std::{
 use trace_store::{TraceEvent, TraceKind, TraceStore};
 
 mod recovery;
-pub(crate) use recovery::{RecoveryAttempt, begin as begin_recovery};
+pub(crate) use recovery::{RecoveryAttempt, begin as begin_recovery, bind as bind_recovery};
+
+pub(crate) fn finish_recovery(clock: Clock, code: u8, parse_error: bool) {
+    recovery::finish(clock.instant.elapsed(), code, parse_error);
+}
 
 /// Record an HTTP or watch recovery attempt using fixed operation, reason, and outcome labels.
 #[allow(dead_code, reason = "called by HTTP and watch recovery paths")]
@@ -43,6 +47,9 @@ pub(crate) enum Control {
     Report,
     /// Report retained recovery events and unresolved or recurring issues as JSON
     RecoveryReport {
+        /// Read failures with no resolved project in the current checkout or directory
+        #[arg(long)]
+        local: bool,
         /// Only include events at or after this Unix timestamp in milliseconds
         #[arg(long)]
         since_ms: Option<u64>,
@@ -520,17 +527,25 @@ pub(crate) fn target(
 
 pub(crate) fn run_control(mut options: Options) -> std::result::Result<(), CliError> {
     if let Command::Trace(Control::RecoveryReport {
+        local,
         since_ms,
         ref run_id,
     }) = options.command
     {
-        let checkout = checkout()?;
-        let (origin, project) = target(&options, checkout.as_ref())?
-            .ok_or_else(|| input_error("recovery report requires a project and origin"))?;
+        let checkout = match checkout() {
+            Err(_) if local => None,
+            result => result?,
+        };
+        let target = if local {
+            None
+        } else {
+            target(&options, checkout.as_ref())?
+        };
         let value = recovery::report(
             checkout.as_ref(),
-            &origin,
-            &project,
+            target
+                .as_ref()
+                .map(|(origin, project)| (origin.as_str(), project.as_str())),
             since_ms,
             run_id.as_deref(),
         )?;
@@ -881,7 +896,7 @@ mod tests {
                 socket: std::sync::Arc::new(tls),
             }));
             let request = Request::new(Method::GET, "/watch", None);
-            assert!(matches!(connect_watch(request, url, &creds), Err((1, _))));
+            assert!(matches!(connect_watch(request, url, &creds), Err((3, _))));
             if let Some(server) = server {
                 server.join().unwrap();
             }
@@ -910,7 +925,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing X.509 request span for {mode} failure"));
             assert_eq!(event["request_route"], "/watch");
             assert_eq!(event["request_method"], "GET");
-            assert_eq!(event["outcome"], "failure");
+            assert_eq!(event["outcome"], "unknown_outcome");
             assert!(event["http_status"].is_null());
         }
     }

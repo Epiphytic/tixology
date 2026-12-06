@@ -19,7 +19,8 @@ fn recovery_event_journals_concurrent_invocations_without_profiling() {
             profile.disable().unwrap();
             return;
         }
-        recovery::begin(ORIGIN, PROJECT, mode == "debug");
+        recovery::begin(vec!["request".into()], mode == "debug");
+        recovery::bind(Some(ORIGIN), Some(PROJECT));
         recovery_event("http", "timeout", elapsed, "retry");
         recovery_event("http", "timeout", elapsed, "recovered");
         recovery_event("http", "timeout", elapsed, "retry");
@@ -126,6 +127,10 @@ fn recovery_event_journals_concurrent_invocations_without_profiling() {
         })
         .collect();
     assert_eq!(attempts, [(1, 1), (1, 2), (2, 1)]);
+    let mut malformed = store.report_snapshot().unwrap();
+    malformed.events[0].command = vec!["request".to_owned(), PRIVATE.to_owned()];
+    let safe = recovery::summarize(malformed, "checkout_project", None, None);
+    assert!(!safe.to_string().contains("fixture-secret"));
     let filtered = recovery::summarize(
         store.report_snapshot().unwrap(),
         "checkout_project",

@@ -46,10 +46,12 @@ def identifier(value, pattern):
 
 
 def command(*args):
+    # The supervisor owns the approval decision and retry budget.
+    env = {**os.environ, "TIXOLOGY_RECOVERY_BUDGET_MS": "0"} if args[:1] == ("approve",) else None
     try:
         result = subprocess.run(
             [tix_binary(), *args], stdin=subprocess.DEVNULL, capture_output=True,
-            text=True, timeout=5,
+            text=True, timeout=5, env=env,
         )
         if result.returncode:
             failure = HTTP_FAILURE.search(result.stderr)

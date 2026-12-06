@@ -34,6 +34,14 @@ impl Fixture {
     }
 
     fn command(&self, repo: &str, origin: &str, args: &[&str]) -> Command {
+        let mut command = self.local_command(repo);
+        command
+            .args(["--origin", origin, "--project", "fixture"])
+            .args(args);
+        command
+    }
+
+    fn local_command(&self, repo: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tix"));
         command
             .current_dir(self.0.join(repo))
@@ -42,9 +50,7 @@ impl Fixture {
             .env("HOME", &self.0)
             .env("XDG_CONFIG_HOME", &self.0)
             .env("XDG_STATE_HOME", self.0.join("state"))
-            .env("TIXOLOGY_SECRET_KEY", format!("{:064}", 1))
-            .args(["--origin", origin, "--project", "fixture"])
-            .args(args);
+            .env("TIXOLOGY_SECRET_KEY", format!("{:064}", 1));
         command
     }
 
@@ -439,4 +445,105 @@ fn recovery_report_is_available_without_profiling_or_credentials() {
     assert_eq!(report["events"], serde_json::json!([]));
     assert_eq!(report["issues"], serde_json::json!([]));
     assert_eq!(fs::read_dir(fixture.0.join("state")).unwrap().count(), 0);
+}
+
+#[test]
+fn recovery_journal_records_early_and_parse_failures_in_local_scope() {
+    let fixture = Fixture::new();
+    let run = "0123456789abcdef0123456789abcdef";
+    let command = |repo| {
+        let mut command = fixture.local_command(repo);
+        command.env("TIXOLOGY_RECOVERY_RUN_ID", run);
+        command
+    };
+    let quiet = command("repo").args(["pubkey"]).output().unwrap();
+    assert!(quiet.status.success());
+    assert!(quiet.stderr.is_empty());
+    assert_eq!(fs::read_dir(fixture.0.join("state")).unwrap().count(), 0);
+
+    assert!(
+        !command("repo")
+            .arg("ready")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let invalid = command("repo")
+        .args(["status", "--fixture-private-argument"])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    let report = json(
+        command("repo")
+            .args(["trace", "recovery-report", "--run-id", run])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(report["scope"]["kind"], "checkout_local");
+    let events = report["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["command"], serde_json::json!(["ready"]));
+    assert_eq!(events[0]["reason"], "action_required");
+    assert_eq!(events[0]["exit_status"], 2);
+    assert_eq!(events[1]["command"], serde_json::json!(["parse"]));
+    assert_eq!(events[1]["reason"], "invalid_arguments");
+    assert!(!report.to_string().contains("fixture-private-argument"));
+    let other = json(
+        command("other")
+            .args(["trace", "recovery-report", "--local"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(other["events"], serde_json::json!([]));
+}
+
+#[test]
+fn recovery_journal_records_permanent_credentials_failure_in_resolved_project() {
+    let fixture = Fixture::new();
+    let origin = "https://example.test";
+    let failed = fixture
+        .command("repo", origin, &["status", "fixture-private-ticket"])
+        .env("TIXOLOGY_SECRET_KEY", "fixture-private-key")
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    let report = json(fixture.cli("repo", origin, &["trace", "recovery-report"]));
+    assert!(!report.to_string().contains("fixture-private"));
+    let events = report["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["command"], serde_json::json!(["status"]));
+    assert_eq!(events[0]["operation"], "command");
+    assert_eq!(events[0]["outcome"], "permanent");
+    assert_eq!(events[0]["exit_status"], 2);
+    let local = json(fixture.cli("repo", origin, &["trace", "recovery-report", "--local"]));
+    assert_eq!(local["events"], serde_json::json!([]));
+    let other = json(fixture.cli("repo", "https://other.test", &["trace", "recovery-report"]));
+    assert_eq!(other["events"], serde_json::json!([]));
+}
+
+#[test]
+fn standalone_local_recovery_journals_are_directory_scoped() {
+    let fixture = Fixture::new();
+    for path in ["local-a", "local-b"] {
+        fs::create_dir(fixture.0.join(path)).unwrap();
+    }
+    let failed = fixture
+        .local_command("local-a")
+        .arg("ready")
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    let report = |directory| {
+        json(
+            fixture
+                .local_command(directory)
+                .args(["trace", "recovery-report", "--local"])
+                .output()
+                .unwrap(),
+        )
+    };
+    assert_eq!(report("local-a")["scope"]["kind"], "standalone_local");
+    assert_eq!(report("local-a")["events"].as_array().unwrap().len(), 1);
+    assert_eq!(report("local-b")["events"], serde_json::json!([]));
 }

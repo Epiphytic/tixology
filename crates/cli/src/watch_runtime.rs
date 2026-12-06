@@ -11,7 +11,6 @@ use tungstenite::{
     protocol::{WebSocketConfig, frame::coding::CloseCode},
 };
 
-pub(super) const BUDGET: Duration = Duration::from_secs(15);
 const ATTEMPT_LIMIT: Duration = Duration::from_secs(3);
 const STABLE_CONNECTION: Duration = Duration::from_secs(1);
 
@@ -40,11 +39,21 @@ impl Recovery {
     }
 
     pub(super) fn deadline(&self, started: Instant) -> Instant {
-        self.active_deadline().unwrap_or(started + BUDGET)
+        self.active_deadline().unwrap_or_else(|| {
+            if recovery_budget::duration().is_zero() {
+                started + ATTEMPT_LIMIT
+            } else {
+                recovery_budget::deadline(started)
+            }
+        })
     }
 
     pub(super) fn active_deadline(&self) -> Option<Instant> {
         self.outage.as_ref().map(|outage| outage.deadline)
+    }
+
+    pub(super) fn receive_deadline(&self, deadline: Option<Instant>) -> Option<Instant> {
+        recovery_budget::with_attempt(deadline, |limit| limit)
     }
 
     pub(super) fn probation(&self) -> Option<Instant> {
@@ -78,6 +87,17 @@ impl Recovery {
             );
             return Err(outage.error);
         }
+        if self
+            .receive_deadline(None)
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return self.terminal(
+                Instant::now(),
+                "timeout",
+                unknown_outcome("caller recovery deadline expired"),
+                "exhausted",
+            );
+        }
         Ok(())
     }
 
@@ -90,7 +110,7 @@ impl Recovery {
         if error.0 != 3 {
             return self.terminal(started, reason, error, "permanent");
         }
-        self.back_off(started, reason, error, Duration::ZERO, None)
+        self.back_off(started, reason, error, Duration::ZERO)
     }
 
     pub(super) fn handshake(&mut self, started: Instant, error: AttemptFailure) -> Output<()> {
@@ -99,7 +119,7 @@ impl Recovery {
                 self.terminal(started, "handshake", error, "permanent")
             }
             AttemptFailure::Transient(error) => {
-                self.back_off(started, error.reason, error.error, error.retry_after, None)
+                self.back_off(started, error.reason, error.error, error.retry_after)
             }
         }
     }
@@ -122,7 +142,6 @@ impl Recovery {
         reason: &'static str,
         error: CliError,
         retry_after: Duration,
-        replay_deadline: Option<Instant>,
     ) -> Output<()> {
         let delay = self
             .outage
@@ -130,9 +149,9 @@ impl Recovery {
             .map_or(Duration::from_millis(100), |outage| {
                 (outage.delay * 2).min(Duration::from_secs(2))
             });
-        let deadline = replay_deadline.map_or(self.deadline(started), |lease| {
-            lease.min(self.deadline(started))
-        });
+        let deadline = self
+            .active_deadline()
+            .unwrap_or_else(|| recovery_budget::deadline(started));
         let started = self
             .outage
             .as_ref()
@@ -151,16 +170,12 @@ impl Recovery {
         let jittered =
             Duration::from_millis(range + u64::from(u16::from_ne_bytes(entropy)) % range);
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if retry_after >= remaining {
-            let outage = self.outage.take().unwrap();
-            execution_trace::recovery_event(self.operation, reason, started.elapsed(), "exhausted");
-            return Err(outage.error);
+        let delay = jittered.max(retry_after).min(remaining);
+        if delay < remaining {
+            execution_trace::recovery_event(self.operation, reason, started.elapsed(), "retrying");
         }
-        execution_trace::recovery_event(self.operation, reason, started.elapsed(), "retrying");
         execution_trace::wait_backoff(
-            jittered
-                .max(retry_after)
-                .min(deadline.saturating_duration_since(Instant::now())),
+            delay.min(deadline.saturating_duration_since(Instant::now())),
         );
         self.ensure_time()
     }
@@ -319,7 +334,7 @@ fn handshake_error(error: SocketError) -> AttemptFailure {
         return AttemptFailure::Transient(retry::Transient {
             reason: "handshake",
             retry_after: Duration::ZERO,
-            rejected: true,
+            not_sent: true,
             error,
         });
     }
@@ -331,11 +346,15 @@ pub(super) fn connect_watch(
     url: Url,
     credentials: &Credentials,
 ) -> Output<WatchSocket> {
-    connect_watch_until(&request, &url, credentials, Instant::now() + BUDGET).map_err(|error| {
-        match error {
-            AttemptFailure::Terminal { error, .. } => error,
-            AttemptFailure::Transient(error) => error.error,
-        }
+    connect_watch_until(
+        &request,
+        &url,
+        credentials,
+        Recovery::new("watch").deadline(Instant::now()),
+    )
+    .map_err(|error| match error {
+        AttemptFailure::Terminal { error, .. } => error,
+        AttemptFailure::Transient(error) => error.error,
     })
 }
 
@@ -506,7 +525,7 @@ where
         let mut clock = Clock::start();
         let mut probation = recovery.probation();
         loop {
-            match read(probation, clock) {
+            match read(recovery.receive_deadline(probation), clock) {
                 Ok(WatchEvent::Text(text)) => {
                     let event: Value = serde_json::from_str(text.as_str()).map_err(failure)?;
                     recovery.ensure_time()?;
@@ -601,7 +620,7 @@ mod tests {
 
     #[test]
     fn persistent_disconnect_stops_at_the_original_deadline() {
-        let started = Instant::now() - BUDGET + Duration::from_millis(20);
+        let started = Instant::now() - recovery_budget::duration() + Duration::from_millis(20);
         let mut recovery = Recovery::new("watch");
         let result = recovery.retry(started, "disconnected", unknown_outcome("last disconnect"));
         assert!(
@@ -611,6 +630,6 @@ mod tests {
                 .to_string()
                 .contains("last disconnect")
         );
-        assert!(started.elapsed() >= BUDGET);
+        assert!(started.elapsed() >= recovery_budget::duration());
     }
 }

@@ -22,7 +22,11 @@ pub(crate) fn initialize() {
 }
 
 pub(crate) fn duration() -> Duration {
-    CALLER.get().copied().flatten().map_or(DEFAULT, |(_, limit)| limit)
+    CALLER
+        .get()
+        .copied()
+        .flatten()
+        .map_or(DEFAULT, |(_, limit)| limit)
 }
 
 pub(crate) fn deadline(started: Instant) -> Instant {
@@ -32,9 +36,11 @@ pub(crate) fn deadline(started: Instant) -> Instant {
 
 /// A zero recovery budget still permits the initial operation.
 fn inherited() -> Option<Instant> {
-    let parent = CALLER.get().copied().flatten().and_then(|(start, limit)| {
-        (!limit.is_zero()).then_some(start + limit)
-    });
+    let parent = CALLER
+        .get()
+        .copied()
+        .flatten()
+        .and_then(|(start, limit)| (!limit.is_zero()).then_some(start + limit));
     match (parent, ATTEMPT.get()) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),

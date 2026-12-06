@@ -183,7 +183,12 @@ impl Signer {
         let mut recovery = budget.attempt("signing_socket");
         let stream = recovery::connect(&self.socket, &mut recovery).map_err(|_| unavailable())?;
         recovery.recovered();
-        let deadline = budget.end().min(Instant::now() + Duration::from_secs(5));
+        let frame_limit = Instant::now() + Duration::from_secs(5);
+        let deadline = if crate::recovery_budget::duration().is_zero() {
+            frame_limit
+        } else {
+            budget.end().min(frame_limit)
+        };
         self.exchange_connected(action, &stream, deadline, &recovery)
     }
 

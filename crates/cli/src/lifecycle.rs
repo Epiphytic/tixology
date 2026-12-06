@@ -237,20 +237,37 @@ fn acquire_inventory_lock(lock: &fs::File, budget: Duration) -> Result<()> {
         match lock.try_lock() {
             Ok(()) => {
                 if contended {
-                    crate::execution_trace::recovery_event("inventory", "lock_busy", start.elapsed(), "recovered");
+                    crate::execution_trace::recovery_event(
+                        "inventory",
+                        "lock_busy",
+                        start.elapsed(),
+                        "recovered",
+                    );
                 }
                 return Ok(());
             }
             Err(TryLockError::WouldBlock) => {
                 contended = true;
-                crate::execution_trace::recovery_event("inventory", "lock_busy", start.elapsed(), "retrying");
+                crate::execution_trace::recovery_event(
+                    "inventory",
+                    "lock_busy",
+                    start.elapsed(),
+                    "retrying",
+                );
             }
             Err(TryLockError::Error(error)) => return Err(failure(error)),
         }
         std::thread::sleep(delay.min(budget.saturating_sub(start.elapsed())));
         if start.elapsed() >= budget {
-            crate::execution_trace::recovery_event("inventory", "lock_busy", start.elapsed(), "exhausted");
-            return Err(failure("credential inventory is still in use; retry after the other operation finishes"));
+            crate::execution_trace::recovery_event(
+                "inventory",
+                "lock_busy",
+                start.elapsed(),
+                "exhausted",
+            );
+            return Err(failure(
+                "credential inventory is still in use; retry after the other operation finishes",
+            ));
         }
         delay = (delay * 2).min(Duration::from_millis(250));
     }
@@ -286,7 +303,10 @@ fn inventory<T>(
         .mode(0o600)
         .open(path.with_extension("lock"))
         .map_err(failure)?;
-    acquire_inventory_lock(&lock, crate::recovery_budget::deadline(Instant::now()).saturating_duration_since(Instant::now()))?;
+    acquire_inventory_lock(
+        &lock,
+        crate::recovery_budget::deadline(Instant::now()).saturating_duration_since(Instant::now()),
+    )?;
     let (mut data, before) = match fs::read(&path) {
         Ok(bytes) => (serde_json::from_slice(&bytes).map_err(failure)?, bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Inventory::default(), Vec::new()),
@@ -669,7 +689,10 @@ mod worktree_tests {
         });
         let result = acquire_inventory_lock(&contender, Duration::from_millis(20));
         release.join().unwrap();
-        assert!(result.is_err(), "acquired the lock after the recovery deadline");
+        assert!(
+            result.is_err(),
+            "acquired the lock after the recovery deadline"
+        );
         acquire_inventory_lock(&contender, Duration::ZERO).unwrap();
     }
 

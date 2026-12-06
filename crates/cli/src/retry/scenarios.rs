@@ -4,6 +4,8 @@ use serde_json::json;
 
 use super::*;
 
+const WINDOW: Duration = Duration::from_secs(15);
+
 fn credentials() -> Credentials {
     Credentials::Nostr(Zeroizing::new(format!("{:064x}", 3)))
 }
@@ -94,27 +96,61 @@ fn read_command_recovers_from_throttling_and_a_truncated_body() {
 }
 
 #[test]
-fn rejected_claim_can_retry_and_ambiguous_claim_only_observes_status() {
+fn failed_mutation_http_statuses_never_guarantee_noncommit() {
     let credentials = credentials();
-    let request = crate::Command::Claim {
-        id: "doc".into(),
-        lease_seconds: 60,
-        force: false,
+    for status in [408, 429, 503] {
+        let request = crate::Command::Claim {
+            id: "doc".into(),
+            lease_seconds: 60,
+            force: false,
+        }
+        .request(&credentials)
+        .unwrap();
+        let result = run_script(
+            request,
+            &credentials,
+            vec![
+                ("POST", "/tasks/doc/claim", Ok(response(status, []))),
+                (
+                    "GET",
+                    "/tasks/doc/status",
+                    Ok(response(200, r#"{"status":"claimed"}"#)),
+                ),
+            ],
+        );
+        let error = result.unwrap_err();
+        assert_eq!(error.0, 3);
+        assert!(error.1.to_string().contains(&status.to_string()));
     }
-    .request(&credentials)
-    .unwrap();
+}
+
+#[test]
+fn a_definite_pre_send_failure_can_retry_a_write() {
+    let credentials = credentials();
+    let route = "/tasks/claim-next";
     let result = run_script(
-        request,
+        Request::lease(route, None, Some(60)).unwrap(),
         &credentials,
         vec![
-            ("POST", "/tasks/doc/claim", Ok(response(408, []))),
-            ("POST", "/tasks/doc/claim", Ok(response(503, []))),
             (
-                "GET",
-                "/tasks/doc/status",
-                Ok(response(200, r#"{"status":"claimed"}"#)),
+                "POST",
+                route,
+                Err(http_transport_error(ureq::Error::ConnectionFailed, false)),
             ),
+            ("POST", route, Ok(response(200, "null"))),
         ],
+    );
+    assert_eq!(result.unwrap(), b"null");
+}
+
+#[test]
+fn heartbeat_is_time_relative_and_not_replayed_after_ambiguity() {
+    let credentials = credentials();
+    let route = "/tasks/doc/heartbeat";
+    let result = run_script(
+        Request::lease(route, Some("lease"), Some(60)).unwrap(),
+        &credentials,
+        vec![("POST", route, Ok(response(503, [])))],
     );
     assert_eq!(result.unwrap_err().0, 3);
 }
@@ -131,19 +167,23 @@ fn replayable_handoff_preserves_ambiguity_if_later_denied() {
             ("POST", route, Ok(response(403, []))),
         ],
     );
-    assert_eq!(result.unwrap_err().0, 3);
+    let error = result.unwrap_err();
+    assert_eq!(error.0, 3);
+    assert!(error.1.to_string().contains("503"));
 }
 
 #[test]
-fn a_short_claim_next_lease_rules_out_replay_after_ambiguity() {
+fn claim_next_is_not_replayed_after_ambiguity_at_any_requested_lease() {
     let credentials = credentials();
     let route = "/tasks/claim-next";
-    let result = run_script(
-        Request::lease(route, None, Some(1)).unwrap(),
-        &credentials,
-        vec![("POST", route, Ok(response(503, [])))],
-    );
-    assert_eq!(result.unwrap_err().0, 3);
+    for lease in [1, 60, 900] {
+        let result = run_script(
+            Request::lease(route, None, Some(lease)).unwrap(),
+            &credentials,
+            vec![("POST", route, Ok(response(503, [])))],
+        );
+        assert_eq!(result.unwrap_err().0, 3);
+    }
 }
 
 #[test]
@@ -179,6 +219,30 @@ fn ordinary_conflict_and_permanent_transport_errors_end_the_command() {
 }
 
 #[test]
+fn first_retained_work_conflict_is_never_reconciled_as_a_prior_write() {
+    let request = Request::new(
+        Method::PUT,
+        "/nodes/doc",
+        Some(br#"{"expected_version":3,"title":"Edited","document":{"value":1}}"#.to_vec()),
+    );
+    let error = run_script(
+        request,
+        &credentials(),
+        vec![(
+            "PUT",
+            "/nodes/doc",
+            Ok(response(
+                409,
+                r#"{"error":"task has retained work; use an explicit ticket revision","revision":5}"#,
+            )),
+        )],
+    )
+    .unwrap_err();
+    assert_eq!(error.0, 1);
+    assert!(error.1.to_string().contains("retained work"));
+}
+
+#[test]
 fn retained_work_requires_the_same_author_live_version_and_content() {
     let credentials = credentials();
     let principal = credentials.public_key().unwrap();
@@ -204,63 +268,49 @@ fn retained_work_requires_the_same_author_live_version_and_content() {
                 .into_bytes(),
             ),
         );
-        let mut script = vec![
-            (
-                "PUT",
-                route,
-                Ok(response(
-                    409,
-                    r#"{"error":"task has retained work; use an explicit ticket revision","revision":5}"#,
-                )),
-            ),
-            (
-                "GET",
-                archive_route,
-                Ok(response(
-                    200,
-                    json!({
-                        "revision":5,"author":author,"task":node
-                    })
-                    .to_string(),
-                )),
-            ),
-        ];
+        let archive = json!({"revision":5,"author":author,"task":node});
+        let mut live = node.clone();
+        live["version"] = json!(live_version);
+        live["document"]["value"] = json!(live_value);
+        let mut reads = VecDeque::from(vec![(archive_route, archive)]);
         if author == principal {
-            let mut live = node.clone();
-            live["version"] = json!(live_version);
-            live["document"]["value"] = json!(live_value);
-            script.push(("GET", route, Ok(response(200, live.to_string()))));
+            reads.push_back((route, live));
         }
-        let result = run_script(request, &credentials, script);
-        if accepted {
-            assert_eq!(
-                serde_json::from_slice::<Value>(&result.unwrap()).unwrap(),
-                node
-            );
-        } else {
-            assert_eq!(result.unwrap_err().0, 1);
-        }
+        let url = request.url("http://127.0.0.1:1", "sample").unwrap();
+        let result = retained_update(
+            &request,
+            &url,
+            &credentials,
+            5,
+            &mut Recovery::start(),
+            &mut |request, _, _, _| {
+                let (route, reply) = reads.pop_front().expect("unexpected HTTP attempt");
+                assert_eq!(request.method, Method::GET);
+                assert_eq!(request.route, route);
+                Ok(response(200, reply.to_string()))
+            },
+        );
+        assert!(reads.is_empty());
+        assert_eq!(result, accepted.then_some(node.clone()));
     }
 }
 
 #[test]
-fn retry_after_beyond_the_window_leaves_the_original_error() {
-    let credentials = credentials();
-    let route = "/nodes/doc";
+fn retry_after_beyond_the_window_waits_without_issuing_a_request() {
+    let mut recovery = Recovery::start();
+    let start = Instant::now();
+    recovery.deadline = start + Duration::from_millis(120);
     let mut delayed = response(503, []);
     delayed
         .headers_mut()
         .insert(RETRY_AFTER, "30".parse().unwrap());
-    let start = Instant::now();
-    let result = run_script(
-        Request::new(Method::GET, route, None),
-        &credentials,
-        vec![("GET", route, Ok(delayed))],
+    let error = Transient::status(delayed.status(), delayed.headers()).unwrap();
+    assert!(!recovery.pause(&error));
+    assert!(
+        start.elapsed() >= Duration::from_millis(120),
+        "{:?}",
+        start.elapsed()
     );
-    let (code, error) = result.unwrap_err();
-    assert_eq!(code, 3);
-    assert!(error.to_string().contains("HTTP 503"));
-    assert!(start.elapsed() < Duration::from_secs(1));
 }
 
 #[test]

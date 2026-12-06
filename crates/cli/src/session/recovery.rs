@@ -20,9 +20,10 @@ pub(crate) struct Deadline {
 
 impl Deadline {
     pub(crate) fn new() -> Self {
+        let started = Instant::now();
         Self {
-            started: Instant::now(),
-            end: crate::retry::Recovery::start().deadline(),
+            started,
+            end: crate::recovery_budget::deadline(started),
         }
     }
 
@@ -55,10 +56,6 @@ impl Recovery {
     }
 
     pub(crate) fn remaining(&self) -> Option<Duration> {
-        // Disabling retries leaves the first connect/request available.
-        if self.last_reason.is_none() && crate::recovery_budget::duration().is_zero() {
-            return Some(Duration::from_secs(15));
-        }
         // Disabling retries leaves the first connect/request available.
         if self.last_reason.is_none() && crate::recovery_budget::duration().is_zero() {
             return Some(Duration::from_secs(15));

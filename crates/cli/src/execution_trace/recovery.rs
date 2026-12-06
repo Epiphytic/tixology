@@ -15,6 +15,13 @@ enum Operation {
     Http,
     #[value(alias = "websocket", alias = "watch_reconnect")]
     Watch,
+    SigningSocket,
+    WorkerSocket,
+    OidcDiscovery,
+    OidcJwks,
+    OidcTokenExchange,
+    Inventory,
+    Command,
     Other,
 }
 
@@ -45,6 +52,25 @@ enum Reason {
     Handshake,
     #[value(alias = "authorization", alias = "auth")]
     AuthorityEnded,
+    ConnectionRefused,
+    Deadline,
+    LockBusy,
+    ProviderConfig,
+    ProviderRejected,
+    Refresh,
+    RefreshPending,
+    RetainedWork,
+    SocketBusy,
+    SocketExchangeFailed,
+    SocketInvalid,
+    SocketMissing,
+    SocketPeerMismatch,
+    SocketPermissions,
+    InvalidArguments,
+    ActionRequired,
+    CommandFailed,
+    CommandOutcomeUnknown,
+    ChildFailed,
     Other,
 }
 
@@ -55,13 +81,11 @@ enum Outcome {
     Retry,
     #[value(alias = "success", alias = "reconnected")]
     Recovered,
-    #[value(
-        alias = "failure",
-        alias = "failed",
-        alias = "exhausted",
-        alias = "unknown_outcome"
-    )]
+    #[value(alias = "failure", alias = "failed", alias = "unknown_outcome")]
     Unresolved,
+    Exhausted,
+    Permanent,
+    Uncertain,
     #[default]
     Other,
 }
@@ -76,8 +100,8 @@ pub(crate) struct RecoveryAttempt {
 }
 
 struct Invocation {
-    origin: String,
-    project: String,
+    target: Option<(String, String)>,
+    command: Vec<String>,
     debug: bool,
     id: Option<String>,
     run_key: Option<String>,
@@ -89,17 +113,32 @@ thread_local! {
     static INVOCATION: RefCell<Option<Invocation>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn begin(origin: &str, project: &str, debug: bool) {
+pub(crate) fn begin(command: Vec<String>, debug: bool) {
     INVOCATION.with_borrow_mut(|slot| {
         *slot = Some(Invocation {
-            origin: origin.into(),
-            project: project.into(),
+            target: None,
+            command,
             debug,
             id: None,
             run_key: None,
             store: None,
             attempts: BTreeMap::new(),
         });
+    });
+}
+
+pub(crate) fn bind(origin: Option<&str>, project: Option<&str>) {
+    let Some((origin, project)) = origin.zip(project) else {
+        return;
+    };
+    INVOCATION.with_borrow_mut(|slot| {
+        if let Some(invocation) = slot {
+            let target = (origin.to_owned(), project.to_owned());
+            if invocation.target.as_ref() != Some(&target) {
+                invocation.target = Some(target);
+                invocation.store = None;
+            }
+        }
     });
 }
 
@@ -121,16 +160,53 @@ fn store(
     TraceStore::recovery(&format!("{checkout_id}\0{origin}\0{project}")).map_err(failure)
 }
 
-/// Record one attempt in the current operation's recovery episode. Call with
-/// "retry" when continuing and "recovered" or "unresolved" when settling it.
-/// Pass fixed labels. The journal stores only recognized categories.
+fn local_store(
+    checkout: Option<&scope_config::Checkout>,
+) -> std::result::Result<TraceStore, CliError> {
+    let scope = match checkout {
+        Some(checkout) => format!("checkout_local\0{}", checkout.trace_ids()?.0),
+        None => {
+            let directory = env::current_dir().map_err(failure)?;
+            let digest = Sha256::digest(directory.as_os_str().as_encoded_bytes());
+            format!("standalone_local\0{}", hex::encode(digest))
+        }
+    };
+    TraceStore::recovery(&scope).map_err(failure)
+}
+
+/// Record an attempt observation using fixed labels supplied by recovery callers.
 pub(super) fn recovery_event(operation: &str, reason: &str, elapsed: Duration, outcome: &str) {
+    record(
+        Operation::from_str(operation, false).unwrap_or(Operation::Other),
+        Reason::from_str(reason, false).unwrap_or(Reason::Other),
+        elapsed,
+        Outcome::from_str(outcome, false).unwrap_or(Outcome::Other),
+        None,
+    );
+}
+
+pub(crate) fn finish(elapsed: Duration, code: u8, parse_error: bool) {
+    let (reason, outcome) = match code {
+        0 => return,
+        _ if parse_error => (Reason::InvalidArguments, Outcome::Permanent),
+        1 => (Reason::CommandFailed, Outcome::Permanent),
+        2 => (Reason::ActionRequired, Outcome::Permanent),
+        3 => (Reason::CommandOutcomeUnknown, Outcome::Uncertain),
+        _ => (Reason::ChildFailed, Outcome::Permanent),
+    };
+    record(Operation::Command, reason, elapsed, outcome, Some(code));
+}
+
+fn record(
+    operation: Operation,
+    reason: Reason,
+    elapsed: Duration,
+    outcome: Outcome,
+    code: Option<u8>,
+) {
     let finished_ms = unix_millis();
     INVOCATION.with_borrow_mut(|slot| {
         let Some(invocation) = slot else { return };
-        let operation = Operation::from_str(operation, false).unwrap_or(Operation::Other);
-        let reason = Reason::from_str(reason, false).unwrap_or(Reason::Other);
-        let outcome = Outcome::from_str(outcome, false).unwrap_or(Outcome::Other);
         if invocation.id.is_none() {
             let mut nonce = [0; 16];
             if getrandom::fill(&mut nonce).is_err() {
@@ -142,16 +218,27 @@ pub(super) fn recovery_event(operation: &str, reason: &str, elapsed: Duration, o
                 .and_then(|id| hex_id::<32>(&id).ok())
                 .as_deref()
                 .map(run_key);
+        }
+        if invocation.store.is_none() {
             invocation.store = checkout()
                 .and_then(|checkout| {
-                    store(checkout.as_ref(), &invocation.origin, &invocation.project)
+                    if let Some((origin, project)) = &invocation.target
+                        && validate_id(project).is_ok()
+                        && canonical_origin(origin).is_ok()
+                    {
+                        return store(checkout.as_ref(), origin, project);
+                    }
+                    local_store(checkout.as_ref())
                 })
+                .or_else(|_| local_store(None))
                 .ok();
         }
         let (episode, attempt) = invocation.attempts.entry(operation).or_insert((1, 0));
         *attempt = attempt.saturating_add(1);
         let event = TraceEvent {
             kind: TraceKind::Recovery,
+            command: invocation.command.clone(),
+            exit_status: code,
             invocation_id: invocation.id.clone(),
             run_id: invocation.run_key.clone(),
             finished_ms: Some(finished_ms),
@@ -165,7 +252,14 @@ pub(super) fn recovery_event(operation: &str, reason: &str, elapsed: Duration, o
             }),
             ..TraceEvent::default()
         };
-        if matches!(outcome, Outcome::Recovered | Outcome::Unresolved) {
+        if matches!(
+            outcome,
+            Outcome::Recovered
+                | Outcome::Unresolved
+                | Outcome::Exhausted
+                | Outcome::Permanent
+                | Outcome::Uncertain
+        ) {
             *episode = episode.saturating_add(1);
             *attempt = 0;
         }
@@ -190,19 +284,19 @@ pub(super) fn recovery_event(operation: &str, reason: &str, elapsed: Duration, o
 
 pub(super) fn report(
     checkout: Option<&scope_config::Checkout>,
-    origin: &str,
-    project: &str,
+    target: Option<(&str, &str)>,
     since_ms: Option<u64>,
     run_id: Option<&str>,
 ) -> std::result::Result<Value, CliError> {
-    let snapshot = store(checkout, origin, project)?
-        .report_snapshot()
-        .map_err(failure)?;
-    let scope = if checkout.is_some() {
-        "checkout_project"
-    } else {
-        "standalone_project"
+    let (store, scope) = match (target, checkout) {
+        (Some((origin, project)), Some(checkout)) => {
+            (store(Some(checkout), origin, project)?, "checkout_project")
+        }
+        (Some((origin, project)), None) => (store(None, origin, project)?, "standalone_project"),
+        (None, Some(checkout)) => (local_store(Some(checkout))?, "checkout_local"),
+        (None, None) => (local_store(None)?, "standalone_local"),
     };
+    let snapshot = store.report_snapshot().map_err(failure)?;
     Ok(summarize(snapshot, scope, since_ms, run_id))
 }
 
@@ -218,6 +312,23 @@ struct Issue {
     unresolved: usize,
 }
 
+fn normalized_command<'a>(tree: &clap::Command, path: &'a [String]) -> &'a [String] {
+    if path.len() == 1 && path[0] == "parse" {
+        return path;
+    }
+    let mut command = tree;
+    for part in path {
+        let Some(next) = command.find_subcommand(part) else {
+            return &[];
+        };
+        if next.get_name() != part {
+            return &[];
+        }
+        command = next;
+    }
+    path
+}
+
 pub(super) fn summarize(
     snapshot: ReportSnapshot,
     scope: &str,
@@ -225,6 +336,7 @@ pub(super) fn summarize(
     run_id: Option<&str>,
 ) -> Value {
     let run_key = run_id.map(run_key);
+    let commands = Options::command();
     let mut events = Vec::new();
     let mut episodes = BTreeMap::<_, Episode>::new();
     for event in &snapshot.events {
@@ -255,6 +367,8 @@ pub(super) fn summarize(
         episode.outcome = attempt.outcome;
         events.push(json!({
             "invocation_id": id,
+            "command": normalized_command(&commands, &event.command),
+            "exit_status": event.exit_status,
             "operation": attempt.operation,
             "reason": attempt.reason,
             "episode": attempt.episode,
@@ -297,4 +411,63 @@ pub(super) fn summarize(
         "events": events,
         "issues": issues,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_caller_categories_are_allowlisted() {
+        for label in [
+            "http",
+            "watch",
+            "signing_socket",
+            "worker_socket",
+            "oidc_discovery",
+            "oidc_jwks",
+            "oidc_token_exchange",
+            "inventory",
+        ] {
+            assert!(Operation::from_str(label, false).is_ok(), "{label}");
+        }
+        for label in [
+            "http_429",
+            "http_5xx",
+            "timeout",
+            "connect",
+            "disconnect",
+            "retained_work",
+            "handshake",
+            "refresh",
+            "lock_busy",
+            "deadline",
+            "socket_busy",
+            "connection_refused",
+            "socket_missing",
+            "socket_invalid",
+            "socket_permissions",
+            "socket_peer_mismatch",
+            "socket_exchange_failed",
+            "provider_config",
+            "provider_rejected",
+            "refresh_pending",
+            "protocol",
+            "transport",
+            "authority_ended",
+        ] {
+            assert!(Reason::from_str(label, false).is_ok(), "{label}");
+        }
+        for label in [
+            "retry",
+            "retrying",
+            "recovered",
+            "exhausted",
+            "permanent",
+            "uncertain",
+            "unresolved",
+        ] {
+            assert!(Outcome::from_str(label, false).is_ok(), "{label}");
+        }
+    }
 }
