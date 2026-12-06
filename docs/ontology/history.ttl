@@ -1663,7 +1663,8 @@ ev: b:src\/rdf.rs, b:crates\/cli\/tests\/rdf_v1.rs, test:cli.rs, linkedRdfPlan:.
 
 :phasedCoordinatorDocumentation a pr:;
 l: 'docs: describe the phased coordinator approach';
-no: 47; :url <pull/47>; s: 'open';
+no: 47; :url <pull/47>; s: 'merged';
+m: c:8242776e7b663b719afe5e6ed00188758b31b1ea; at: '2026-12-06T07:40:40Z'^^dt:;
 on: wf:, :phasedCoordinatorGuidance, rg:;
 n: 'Adds the phased coordinator operating procedure to the task loop and links it from the README. Documents how to start, dispatch, review, integrate and resume a phase with the current CLI and plugin. The coordinator owns worker limits and role routing. The ontology update records the guidance and reconciles the merges of PRs 45 and 46.';
 ev: <pull/47/files>, c:e9e4c5e3b2e845178ccdb754d23768908a8fae2d,
@@ -1677,3 +1678,21 @@ in: :phasedCoordinatorDocumentation;
 on: wf:, :phasedCoordinatorGuidance;
 n: 'Give each phase one coordinator and each implementation tix a fresh session with scoped authority. Share suggestion approvers, independent code reviewers and per-branch integrators by default, with dedicated roles where queue load, scope or expertise warrants them. Preserve separate approval and code review decisions and record handoff evidence so another coordinator can resume. Trial the procedure with one operator-managed worker slot and measure intake, handoff and review costs.';
 ev: <blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/docs/task-loop.md#phased-coordinator-approach>.
+
+:history :includes :deterministicRdfUploadA2Change.
+
+:deterministicRdfUploadA2Change a :Change;
+l: 'Implement the RDF v1 ordered packing manifest';
+i: 'rdf-publication-a2';
+f: :deterministicRdfUploadA1Change, :linkedRdfPublicationPlan;
+on: :orderedRdfPackingV1, :deterministicTurtleEncoding, rg:;
+n: 'Implements section A packing and manifest in the shared Rust RDF codec. The golden vector fixes manifest bytes and the raw part digest. Regression tests cover repeated triples across the statement boundary, exact-fit and oversized statements, and manifest bounds. The release profiling test exercises representative statement counts and exact and over-limit inputs. Reconciles the recorded merge of PR 47.';
+ev: linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
+  <pull/47>, c:8242776e7b663b719afe5e6ed00188758b31b1ea, st:, ht:, ot:.
+
+:bindOrderedRdfPartDigests a d:;
+l: 'Bind ordered RDF part digests and keep whole-statement boundaries';
+in: :deterministicRdfUploadA2Change;
+on: :orderedRdfPackingV1, :deterministicTurtleEncoding;
+n: 'Add parts greedily in parser emission order within the v1 byte and statement bounds. The ordered manifest binds the supplied external base and each part length, statement count and SHA-256 digest independently of credentials and timestamps. Binary encoding keeps a maximum-length manifest under the existing raw request cap.';
+ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs.
