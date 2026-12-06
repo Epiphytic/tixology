@@ -81,7 +81,7 @@ PREFIX rr: <urn:tixology:repo:attestedCliReleases>
 PREFIX wf: <urn:tixology:repo:agentWorkflows>
 PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>
-PREFIX recovery: <blob/f03b0dc4a26a556756e21227d7a9ea935b1c050d/>
+PREFIX recovery: <blob/cfa6827c98685e144e372edd26986772bc773e55/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1289,7 +1289,7 @@ f: :scopedBuildObservationChange;
 i: 'observe-review-apply-conflict';
 on: :recoverReviewedTicketEdit, :reviewedProposals, rg:;
 n: 'PR 39 targets feat/build32-monitor. This change adds and documents a ticket-edit approval helper with an explicit review digest, restartable private receipts and bounded recovery for the retained-work conflict observed during PR 37. It adds policy fixtures to the unit target and a signed retained-work exercise for disposable native SQLite and local workerd. It also reconciles both repository ontologies and checks the still-open PR 36 and PR 37 records against GitHub and their bases.';
-ev: <pull/39>, <pull/39/files>, <pull/37>, c:f03b0dc4a26a556756e21227d7a9ea935b1c050d,
+ev: <pull/39>, <pull/39/files>, <pull/37>, c:cfa6827c98685e144e372edd26986772bc773e55,
   recovery:integrations\/agent-turn\/scripts\/review-apply.py,
   recovery:integrations\/agent-turn\/README.md\#recover-a-ticket-edit-approval,
   recovery:Makefile, recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py, st:, ht:, ot:.
@@ -1298,7 +1298,7 @@ ev: <pull/39>, <pull/39/files>, <pull/37>, c:f03b0dc4a26a556756e21227d7a9ea935b1
 l: 'Bind an explicit ticket-edit approval decision to a reviewed proposal and signer';
 in: :reviewedTicketEditRecoveryChange;
 on: :recoverReviewedTicketEdit, :reviewedProposals;
-n: 'The independent reviewer inspects the full signed proposal and supplies the digest of the reviewed version. Keep the decision, origin, project and reviewer public key with the exact proposal ID in the private receipt. Retain digests and attempt metadata without proposal bodies or raw diagnostics. Resume requires the same signing identity and a fresh authorized exact-ID proposal read. The recorded terminal reviewer comes from the server outcome and can differ from the signer resuming the receipt.';
+n: 'The independent reviewer inspects the full signed proposal and supplies the digest of the reviewed version. Keep the decision, origin, project and reviewer public key with the exact proposal ID in the private receipt. Retain digests and attempt metadata without proposal bodies or raw diagnostics. Resume requires the same signing identity and a fresh authorized exact-ID proposal read. The receipt records whether the service reviewer matches the recorded decision, and preserves verified readback across later ticket edits.';
 ev: recovery:integrations\/agent-turn\/scripts\/review-apply.py, b:crates\/domain\/src\/proposals.rs,
   recovery:qa\/test_review_apply.py.
 
@@ -1306,6 +1306,8 @@ ev: recovery:integrations\/agent-turn\/scripts\/review-apply.py, b:crates\/domai
 l: 'Retry one retained-work conflict after signed completion checks';
 in: :reviewedTicketEditRecoveryChange;
 on: :recoverReviewedTicketEdit, :reviewedProposals;
-n: 'Persist the attempt before sending it and record a matching retained-work 409 separately from the proposal outcome. Require the same pending proposal digest, current reviewer scope, completed ticket status and unchanged base version before one retry. Bound waiting and approval attempts across restarts. Reconcile ambiguous attempts by exact-ID read and verify approved edits independently against the reported revision and signed ticket contents.';
+n: 'Persist the attempt before sending it and record a matching retained-work 409 separately from the proposal outcome. Require the same pending proposal digest, current reviewer scope, completed ticket status and unchanged base version before one retry. Bound waiting and approval attempts across restarts. Reconcile ambiguous attempts by exact-ID read and verify approved edits independently against the reported revision and signed ticket contents. At the reviewed trial head a05b016, scoped proposal 7f4c84f returned one retained-work 409 and remained pending while the ticket was claimed. After signed completion of work revision 1, one retry recorded approval at ticket version 2. Independent reviewer and proposer readbacks matched the proposed description.';
 ev: recovery:integrations\/agent-turn\/scripts\/review-apply.py, <pull/37>,
-  recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py.
+  recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py, c:a05b0162b2a46a5d78db8f8de9f90a48007753f5,
+  <https://tix.dev.epiphytic.org/projects/tixology/proposals/7f4c84fd6b2882de99c91e171117031df952b3b9118464cea0237b7f898128aa>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/observe-review-apply-conflict/turns?after=94>.
