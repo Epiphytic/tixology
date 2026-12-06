@@ -8,7 +8,9 @@ A builder can leave a finished patch behind when its lease expires. Preserve the
 - [ ] Inherit phase gates for member tasks. Default each prerequisite to verified integration. Permit an authorized, audited override per edge at review approval for a pinned revision. Reject dependency cycles. On revision change, block new claims relying on the stale approval and notify affected active claimants.
 - [ ] Exercise explicit task dependencies and inherited gates together on SQLite and workerd. An earlier creation date must never substitute for acceptance.
 
-### 2a. Describe workflow options as versioned Tixology plugins
+### 2. Make handoffs durable
+
+#### 2a. Describe workflow options as versioned Tixology plugins
 
 W1 shipped in [#34](https://github.com/Epiphytic/tixology/pull/34). Deliver 2a through 2d in order before enabling generic claimers on a managed queue. These are proposed features. Today the host skills describe procedures in prose.
 
@@ -17,20 +19,20 @@ W1 shipped in [#34](https://github.com/Epiphytic/tixology/pull/34). Deliver 2a t
 - [ ] Bind each accepted ticket to an immutable validated workflow digest on the server. The scoped server response identifies the active state, allowed event, responsible role, required evidence and reason a guard failed. CLI and host adapters render this response. Verify permissions, phase gates, lease generation, ticket revision and independent review on every transition. Installing a local package cannot confer project authority or replace project policy. A client missing the matching adapter must explain which step it cannot run.
 - [ ] Test equivalent Turtle serializations, ambiguous guards, denied grants, malicious tool identifiers, parallel events and stale clients. Feed the same event log to SQLite and local workerd and require identical state and queue membership. Record package digest, transition identity and evidence references for replay. Keep secret values and private lease material out of both packages and traces.
 
-### 2b. Install, select and update workflow packages with user consent
+#### 2b. Install, select and update workflow packages with user consent
 
 - [ ] Include the official package catalog with the attested CLI release and install it under user-global configuration on first setup. Support offline operation. Keep shipped versions immutable, preserve user-authored Turtle packages in a separate namespace, and resolve project selections once into explicit version/digest pins inherited by worktrees. Reject identifier collisions and incompatible engine versions with actionable diagnostics. Define a declarative binding from a tool operation to a registered adapter with typed arguments; new executable adapters require separate installation and consent.
 - [ ] Offer automatic updates during interactive setup. Show publisher, package scope and what future upgrades may activate. Silence, declining, and unattended setup leave automatic activation off. Persist inspectable, revocable consent per source. With consent, CLI upgrades validate and atomically install compatible workflow updates for future selections. Changed publisher, new tool permissions, incompatible rules, or broader effects require fresh consent. Repositories cannot grant user consent. Preview differences, pin, update manually and roll back offline. A failed upgrade must leave the last valid version usable.
 - [ ] Scoped project administrators explicitly activate a validated digest for new tickets. Existing tickets retain the original rules, including across CLI upgrades, worker replacement and restart. An explicit, authorized migration must map the current stage and preserve completed reviews and evidence or require re-review. Retain packages while any ticket or replay references them.
 - [ ] Test fresh install, unattended upgrade, opt-in, decline, revocation, custom package preservation, permission expansion, interrupted writes and rollback using temporary config directories. Start two different CLI versions on the same ticket and prove both honor its server pin. Show custom workflow creation, validation, installation and selection end to end without editing the host skill.
 
-### 2c. Make handoffs durable
+#### 2c. Persist role handoffs and evidence
 
 - [ ] Model scoped, ready to build, building, ready for review, in review, ready to push, integrating and done. Atomically record each handoff, release the old lease, retain exact revision and artifact location, and publish an event. A standby agent on another host must be able to retrieve the patch. Reject stale generations and make replay idempotent.
 - [ ] Separate build, review and integration authority. Enforce independent review for required workflows and record reviewer, evidence and reviewed SHA. Changes requested go back to build with findings. A replacement patch needs fresh approval. A phase review can cover its child integration evidence.
 - [ ] Recover an expired lease into its own role queue. Recover an interrupted integration by verifying the remote PR and merge SHA before retrying. Honor branch protection and repository merge authorization. Test simultaneous claims, worker death before and after every handoff, a changed head and duplicate delivery.
 
-### 2d. Reconcile merges and work covered by another ticket
+#### 2d. Reconcile merges and work covered by another ticket
 
 - [ ] Use the same durable state for ready, watch and claim, including explicit claims. A successful builder handoff atomically stores a retrievable artifact, ticket revision and PR head and removes the ticket from the build queue. A lost response, terminated builder or expired reviewer lease must resume the responsible stage. Comments remain informational.
 - [ ] Record the expected repository, target branch and reviewed head at integration. After a GitHub merge, an authorized integration worker verifies the remote evidence and commits the merge SHA and final ticket state together. Handle manual authorized merges, supported GitHub merge methods, stacked PRs, a lost callback and a crash immediately after merge. Reconcile from a durable cursor on startup and periodically. Validate the actual reviewed change reached the intended target before releasing dependents. Conflicting or unverifiable evidence goes to the integration queue for investigation.
