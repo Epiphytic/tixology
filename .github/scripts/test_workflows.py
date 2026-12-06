@@ -1,9 +1,12 @@
 """Validate release runner routing, build baselines, and checkout trust."""
 
+from fnmatch import fnmatchcase
 from pathlib import Path
 import unittest
 
 import yaml
+
+from release import RELEASE_INPUTS
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 BEL = ["self-hosted", "Linux", "X64", "bel-ci"]
@@ -28,6 +31,21 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.head.sha }}")
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
 
+    def test_compiled_inputs_trigger_the_dependency_check(self):
+        paths = workflow("release-checks.yml")["on"]["pull_request"]["paths"]
+        for source in RELEASE_INPUTS:
+            if source.startswith(":(exclude)"):
+                continue
+            candidate = source + "/new_module.rs" if source.endswith("src") else source
+            with self.subTest(path=candidate):
+                parts = candidate.split("/")
+                self.assertTrue(any(
+                    candidate.startswith(pattern[:-2]) if pattern.endswith("/**") else
+                    len(parts) == len(pattern.split("/")) and all(
+                        fnmatchcase(part, glob) for part, glob in zip(parts, pattern.split("/"))
+                    ) for pattern in paths
+                ))
+
     def test_release_selector_allows_its_checked_out_workspace_in_the_container(self):
         select = workflow("release.yml")["jobs"]["select"]
         version = next(step for step in select["steps"] if step.get("id") == "version")
@@ -43,6 +61,9 @@ class ReleaseWorkflows(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(jobs[name]["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
         build = jobs["build"]
+        self.assertEqual(build["if"], "needs.select.outputs.tag != ''")
+        self.assertEqual(jobs["publish"]["needs"], ["select", "build"])
+        self.assertNotIn("if", jobs["publish"])
         self.assertEqual(build["runs-on"], {
             "group": "epiphytic-ci", "labels": "${{ matrix.labels }}",
         })

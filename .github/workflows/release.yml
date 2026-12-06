@@ -88,6 +88,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Build and smoke-test release binary
+        id: compile
         env:
           TARGET: ${{ matrix.target }}
           TAG: ${{ needs.select.outputs.tag }}
