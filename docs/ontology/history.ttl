@@ -1474,11 +1474,14 @@ ev: recoveryProtocol:crates\/cli\/src\/setup.rs, recoveryProtocol:crates\/cli\/s
 
 :history :includes :tixTerminologyChange.
 
-:tixTerminologyChange a :Change;
-l: 'Standardize the domain noun tix';
-on: sp:,tk:,:agentWorkflows,:cli,wa:,:gitScopedIdentities,hooks:,:beadsImports,rg:;
-n: 'Updates documentation, both agent-turn manifest descriptions and the repository ontologies to use tix for a Tixology work record in singular and plural prose. The change retains protocol and CLI identifiers, stable graph IRIs and existing documentation anchors. It also reconciles PR 35 with the merge on the starting main revision. Pull request association is pending.';
-ev: c:88c3c35f8ebb7683d8de187892e5a3e19726de42, <pull/35>, b:README.md, b:docs\/task-loop.md,
+:tixTerminologyChange a pr:;
+l: 'docs: standardize tix terminology';
+no: 42; :url <pull/42>; s: 'open';
+on: sp:,tk:,:agentWorkflows,:taskActionEvidence,:claimedTicketRevisions,:cli,wa:,:gitScopedIdentities,hooks:,
+  :beadsImports,:historyEntries,:search,:scopedSecretManagement,:federatedPools,:verification,rg:;
+n: 'Updates documentation, both agent-turn manifest descriptions and the repository ontologies to use tix for a Tixology work record in singular and plural prose. The change retains protocol and CLI identifiers, stable graph IRIs and existing documentation anchors. It also reconciles PR 35 with the merge on the starting main revision.';
+ev: <pull/42/files>, c:3b6406d2cadf086249fa956e4e2e6e511633c5c5,
+  c:88c3c35f8ebb7683d8de187892e5a3e19726de42, <pull/35>, b:README.md, b:docs\/task-loop.md,
   b:crates\/cli\/README.md, b:integrations\/agent-turn\/README.md,
   b:integrations\/agent-turn\/plugin.json, b:integrations\/agent-turn\/.claude-plugin\/plugin.json, st:, ht:, ot:.
 
