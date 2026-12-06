@@ -79,11 +79,13 @@ PREFIX er: <urn:tixology:repo:externalReferencePlan>
 PREFIX git: <urn:tixology:repo:gitScopedIdentityPr>
 PREFIX rr: <urn:tixology:repo:attestedCliReleases>
 PREFIX wf: <urn:tixology:repo:agentWorkflows>
+PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
+PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>
 
 :history a :History;
 l: 'Tixology repository history';
 n: 'Initial commit and PRs. The ontology PR carried the scoped-import design. GitHub supplies merge dates.';
-:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession.
+:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan.
 
 :initial a :Commit;
 l: 'Initialize Rust library';
@@ -1115,4 +1117,54 @@ n: 'Require opt-in and a macOS VM before opening or creating a fixture Keychain.
 ev: cs:keystore\/macos.rs,qa:macos_keychain.py,qa:test_keychain_fixture.py.
 
 :jwtLibraryUpgrade a pr:; no: 23; :url <pull/23>; s: 'merged'; m: c:60ca86f00be8a700ba1f014ad865a4a070111336; at: '2026-12-06T01:14:25Z'^^dt:; on: :cli; ev: <pull/23/files>.
-:agentActivityPlan a pr:; no: 30; :url <pull/30>; s: 'open'; l: 'Plan agent activity dashboard'; on: :executionTraces,hooks:; i: 'agent-activity-dashboard'; ev: <blob/main/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md>.
+:agentActivityPlan a pr:;
+l: 'docs: plan the agent activity dashboard and worktree evidence';
+no: 30; :url <pull/30>; s: 'merged';
+m: c:ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007;
+at: '2026-12-06T02:02:27Z'^^dt:;
+on: :executionTraces,hooks:;
+i: 'agent-activity-dashboard';
+ev: <pull/30/files>,<blob/main/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md>.
+
+:workflowHandoffPlan a pr:;
+l: 'docs: plan durable workflow handoffs and guide parallel dispatch';
+no: 31; :url <pull/31>; s: 'open';
+f: er:;
+on: wf:,tk:,:handoff,:queue,lr:,auth:,wa:,:workflowQueueWatches,hooks:,:supervisedWorkerLoop,:cli,v:,rg:;
+n: 'Plans acceptance and phase gates, durable role handoffs, bounded phase scheduling and observable worker dispatch. Adds dependency-review guidance for the existing CLI and reconciles both repository graphs.';
+ev: <pull/31/files>,handoffs:,depsReview:,st:,ht:,ot:.
+
+:proposeAcceptedPhaseGates a d:;
+l: 'Propose acceptance and inherited phase prerequisites';
+in: :workflowHandoffPlan;
+on: tk:,:queue,wf:,auth:;
+n: 'Audit acceptance separately from claiming. Require verified integration by default and permit a per-edge authorized exception for an exact reviewed revision. Reject cycles and invalidate a stale exception for future claims while notifying affected claimants.';
+ev: handoffs:\#1-persist-acceptance-and-phase-gates.
+
+:proposeDurableRoleHandoffs a d:;
+l: 'Propose recovery at each role handoff';
+in: :workflowHandoffPlan;
+on: :handoff,:queue,:leaseRecovery,wf:,auth:;
+n: 'Record the stage, exact revision and retrievable patch atomically with lease release and an event. Separate build, review and integration authority. Recover expired leases to their stage queue and verify the remote PR and merge SHA before retrying integration.';
+ev: handoffs:\#2-make-handoffs-durable.
+
+:proposeBoundedPhaseScheduling a d:;
+l: 'Propose acceptance ordering under a phase lease limit';
+in: :workflowHandoffPlan;
+on: :queue,wf:;
+n: 'Rank eligible work by started phase, acceptance time and stable path. Reserve the stage and applicable enclosing phase slots atomically for build, review and integration leases. Idle listeners use no capacity.';
+ev: handoffs:\#3-schedule-inside-bounded-phase-capacity.
+
+:proposeStageDispatch a d:;
+l: 'Propose scoped stage watches and standby workers';
+in: :workflowHandoffPlan;
+on: wf:,:queue,wa:,:workflowQueueWatches,hooks:,:supervisedWorkerLoop,v:;
+n: 'Use a shared eligibility query and a scoped snapshot with replay and resync. Preserve valid claims on restart, report failures, and qualify recovery and phase limits on native SQLite and local workerd.';
+ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-roll-out.
+
+:documentPhaseDependencyReview a d:;
+l: 'Document dependency review before parallel dispatch';
+in: :workflowHandoffPlan;
+on: wf:,:queue,:cli;
+n: 'Use current CLI reads and the authorized graph to identify independent work, directional prerequisite proposals and a justified worker count. Send scope and graph changes through the ordinary approval workflow.';
+ev: depsReview:,<pull/31/files>.

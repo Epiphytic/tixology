@@ -26,6 +26,8 @@ In Codex, use `/hooks` to review and trust the installed Stop command. Review ch
 
 The host mechanisms are documented by [OpenAI](https://developers.openai.com/docs/hooks), [Anthropic](https://code.claude.com/docs/en/hooks), and [Google](https://antigravity.google/docs/hooks).
 
+Use the [phase dependency review skill](skills/phase-dependency-review/SKILL.md) (Claude Code: `/agent-turn:phase-dependency-review`; Codex: select `agent-turn:phase-dependency-review`) before a large parallel dispatch or an increase in phase concurrency.
+
 ## Configure a worktree
 
 In Codex, select `agent-turn:worktree-setup` from the installed plugin's skills. In Claude Code, use `/agent-turn:worktree-setup`. The skill guides the same CLI workflow described in the [CLI reference](../../crates/cli/README.md#git-worktrees). For an existing Codex installation from a local marketplace, update the trusted checkout, then refresh the installed copy with `codex plugin remove agent-turn@tixology` and `codex plugin add agent-turn@tixology`. Start a new session to load the updated plugin.

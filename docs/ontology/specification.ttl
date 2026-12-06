@@ -554,3 +554,11 @@ t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py.
 :cli r:seeAlso pe:.
 :agentWorkflows r:seeAlso pe:.
 :hostTurnHooks r:seeAlso pe:.
+:tasks r:seeAlso :proposeAcceptedPhaseGates.
+:handoff r:seeAlso :proposeDurableRoleHandoffs.
+:leaseRecovery r:seeAlso :proposeDurableRoleHandoffs.
+:queue r:seeAlso :proposeAcceptedPhaseGates,:proposeBoundedPhaseScheduling,:proposeStageDispatch.
+:agentWorkflows r:seeAlso :workflowHandoffPlan,:documentPhaseDependencyReview.
+:workflowQueueWatches r:seeAlso :proposeStageDispatch.
+:supervisedWorkerLoop r:seeAlso :proposeStageDispatch.
+:verification r:seeAlso :workflowHandoffPlan.

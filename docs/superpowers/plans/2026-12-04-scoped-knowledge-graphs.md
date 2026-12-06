@@ -2,6 +2,8 @@
 
 **Proposed implementation plan.** Deliver one agent workflow on native SQLite and Cloudflare Workers: given a claimed ticket, find the decisions that apply, show their evidence, and surface recorded disagreements. A company can define decisions, teams and commitments. A research project can define claims, evidence and competing positions. Neither vocabulary requires a Tixology release.
 
+See the [workflow handoff plan](2026-12-05-workflow-handoffs.md) for phase authorization, review, integration and parallel scheduling.
+
 ## Whole-project roadmap
 
 Instrument this repository first. Run phases 0 through J with collection enabled, then use those runs for the final review. Follow the dependencies in this table. The core sequence delivers scoped retrieval at phase 2, schema-aware ticket context at phase 4, and collaborative editing at phase 5. After phase 1, the optional mirror can progress alongside the core work. Phase J brings both tracks together for deployments enabling the complete feature set.
