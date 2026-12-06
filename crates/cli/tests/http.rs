@@ -1248,3 +1248,86 @@ fn x509_profile_requires_tls_before_opening_workload_socket() {
     std::fs::remove_dir_all(dir).unwrap();
     assert_input_error(result, "X.509-SVID requires HTTPS");
 }
+
+#[test]
+fn turtle_import_resolves_external_base_before_sending_to_legacy_route() {
+    let body = serde_json::json!({
+        "format": "turtle",
+        "destination": "/spec/repository/",
+        "source": "sample",
+        "content": "_:b0 <https://example.org/base/p> _:b1 .\n_:b1 <https://example.org/new/p> \"café\"@en-us .\n",
+    });
+    let output = exchange(
+        &[
+            "import",
+            "turtle",
+            "/spec/repository/",
+            "sample",
+            "-",
+            "--base",
+            "https://example.org/base/",
+        ],
+        b"_:z <p> _:a .\n@base <../new/> .\n_:a <p> \"caf\\u00E9\"@EN-US .\n",
+        "POST /projects/sample/imports HTTP/1.1",
+        &serde_json::to_vec(&body).unwrap(),
+        OK,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn turtle_import_reports_relative_iri_without_a_base_before_sending() {
+    let mut child = cli()
+        .env("TIXOLOGY_ORIGIN", "http://127.0.0.1:1")
+        .env("TIXOLOGY_PROJECT", "sample")
+        .args(["import", "turtle", "/spec/repository/", "sample", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"<s> <p> <o> .\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let diagnostic = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success());
+    assert!(diagnostic.contains("invalid Turtle"), "{diagnostic}");
+    assert!(diagnostic.contains("line 1"), "{diagnostic}");
+}
+
+#[test]
+fn turtle_import_rejects_non_utf8_comments_with_external_base() {
+    let mut child = cli()
+        .env("TIXOLOGY_ORIGIN", "http://127.0.0.1:1")
+        .env("TIXOLOGY_PROJECT", "sample")
+        .args([
+            "import",
+            "turtle",
+            "/spec/repository/",
+            "sample",
+            "-",
+            "--base",
+            "https://example.org/base/",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"# invalid UTF-8: \xff\n<s> <p> <o> .\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_input_error(output, "utf-8");
+}

@@ -1637,17 +1637,39 @@ n: 'Keep main merge provenance and the strongest Angular increment for an eligib
 ev: <pull/45/files>, ci:release.py, ci:test_release_inputs.py, ci:test_workflows.py,
   b:AGENTS.md\#trigger-a-cli-release.
 
+:history :includes :deterministicRdfUploadA1Change.
+
+:deterministicRdfUploadA1Change a pr:;
+l: 'feat(cli): encode Turtle imports deterministically';
+no: 46; :url <pull/46>; s: 'merged';
+m: c:ff34a02fc7045988fa05d1423b31555578bdd8f0; at: '2026-12-06T07:38:07Z'^^dt:;
+i: 'rdf-publication-a1';
+f: :linkedRdfPublicationPlan;
+on: :deterministicTurtleEncoding, rf:, :cli, rg:;
+n: 'Implements the first checkbox of section A. The shared Rust codec encodes one Turtle document in parser emission order. The CLI validates it locally and accepts an external base on the existing signed import route. On disposable SQLite and local workerd, the signed replay regression imported with an external base, skipped an equivalent document with reordered triples and a different blank label, and verified the exported terms. On both hosts the CLI and direct signed route accepted 2,048 statements or 256 distinct blank nodes. At one above either limit, the CLI returned exit 2 and the direct route returned HTTP 413. The CLI suite passed 240 tests, including seven codec tests, with two ignored. Claude auto review led to the quota regression. The broader repository ontology round-trip test still received HTTP 413 for its bulk request, as reproduced at base 9ff4647. This change also reconciles the merge of PR 45.';
+ev: <pull/46>, <pull/46/files>, c:e7bcead32ab819e312ab69343099ca6d63cc76d2,
+  <blob/e7bcead32ab819e312ab69343099ca6d63cc76d2/qa/tests/cli.rs>,
+  linkedRdfPlan:, b:src\/rdf.rs, cs:main.rs, b:crates\/cli\/tests\/rdf_v1.rs,
+  b:crates\/cli\/tests\/http.rs, <pull/45>, st:, ht:, ot:.
+
+:scopeRdfTransportLabelsToDocument a d:;
+l: 'Scope transport labels to one document and hash the original bytes';
+in: :deterministicRdfUploadA1Change;
+on: :deterministicTurtleEncoding, rf:;
+n: 'Assign labels as blank nodes first appear in emitted triples. A storage consumer must qualify each label by source revision before comparing labels across documents. The raw SHA-256 helper hashes the original input bytes. Changing line endings changes that digest even when the emitted statements match. Import replay uses RDF graph equality.';
+ev: b:src\/rdf.rs, b:crates\/cli\/tests\/rdf_v1.rs, test:cli.rs, linkedRdfPlan:.
+
 :history :includes :phasedCoordinatorDocumentation.
 
 :phasedCoordinatorDocumentation a pr:;
 l: 'docs: describe the phased coordinator approach';
 no: 47; :url <pull/47>; s: 'open';
 on: wf:, :phasedCoordinatorGuidance, rg:;
-n: 'Adds the phased coordinator operating procedure to the task loop and links it from the README. Documents how to start, dispatch, review, integrate and resume a phase with the current CLI and plugin. The coordinator owns worker limits and role routing. The ontology update records the guidance and reconciles the merge of PR 45.';
+n: 'Adds the phased coordinator operating procedure to the task loop and links it from the README. Documents how to start, dispatch, review, integrate and resume a phase with the current CLI and plugin. The coordinator owns worker limits and role routing. The ontology update records the guidance and reconciles the merges of PRs 45 and 46.';
 ev: <pull/47/files>, c:e9e4c5e3b2e845178ccdb754d23768908a8fae2d,
   <blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/README.md>,
   <blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/docs/task-loop.md#phased-coordinator-approach>,
-  <pull/45>, st:, ht:, ot:.
+  <pull/45>, <pull/46>, st:, ht:, ot:.
 
 :documentPhasedCoordinatorRolePlacement a d:;
 l: 'Place coordination per phase and implementation per claimed tix';
