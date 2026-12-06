@@ -1199,7 +1199,7 @@ l: 'Propose recovery at each role handoff';
 in: :workflowHandoffPlan;
 on: :handoff,:queue,:leaseRecovery,wf:,auth:;
 n: 'Record the stage, exact revision and retrievable patch atomically with lease release and an event. Separate build, review and integration authority. Recover expired leases to their stage queue and verify the remote PR and merge SHA before retrying integration.';
-ev: handoffs:\#2-make-handoffs-durable.
+ev: handoffs:\#2-make-handoffs-durable, <blob/5c241eba168248dd6679e7e21ee5224855b858e1/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>.
 
 :proposeBoundedPhaseScheduling a d:;
 l: 'Propose acceptance ordering under a phase lease limit';
@@ -1478,27 +1478,28 @@ ev: recoveryProtocol:crates\/cli\/src\/setup.rs, recoveryProtocol:crates\/cli\/s
 l: 'docs(workflow): plan ontology-driven handoffs and verified closeout';
 no: 41; :url <pull/41>; s: 'open';
 f: :workflowHandoffPlan;
+i: 'tixology-knf.2.1', 'tixology-knf.2.2', 'tixology-knf.2.3', 'tixology-knf.2.4';
 on: wf:,:handoff,:queue,auth:,:cli,v:,rg:;
-n: 'Expands proposed workflow slice W2 into validated workflow packages, user-consented distribution, durable role handoffs and verified reconciliation. The plan schedules cross-host replay and host-adapter qualification before generic claimers enter managed queues. This change delivers planning documentation.';
-ev: <pull/41/files>, c:a4cb1e7f7c4c03ec71d596d878e72d2dce4c1d14, <blob/a4cb1e7f7c4c03ec71d596d878e72d2dce4c1d14/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>, st:, ht:, ot:.
+n: 'Expands proposed workflow slice W2 into validated workflow packages, user-consented distribution, durable role handoffs and verified reconciliation. Four ordered Beads tasks track the slices. The plan schedules cross-host replay and host-adapter qualification before generic claimers enter managed queues. This change delivers planning documentation.';
+ev: <pull/41/files>, c:5c241eba168248dd6679e7e21ee5224855b858e1, <blob/5c241eba168248dd6679e7e21ee5224855b858e1/.beads/issues.jsonl>, <blob/5c241eba168248dd6679e7e21ee5224855b858e1/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>, st:, ht:, ot:.
 
 :proposeValidatedWorkflowPackages a d:;
 l: 'Propose immutable workflow digests and server-authorized transitions';
 in: :workflowOntologyHandoffsPlan;
 on: wf:,:handoff,:queue,auth:;
 n: 'Describe finite states, roles, events, guards, evidence and registered operations in validated Turtle. Bind accepted tickets to a workflow digest and require the server to verify scope, gates, lease generation, revision and independent review for each transition. Qualify equivalent Turtle and event replay on SQLite and local workerd.';
-ev: <blob/a4cb1e7f7c4c03ec71d596d878e72d2dce4c1d14/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2a-describe-workflow-options-as-versioned-tixology-plugins>.
+ev: <blob/5c241eba168248dd6679e7e21ee5224855b858e1/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2a-describe-workflow-options-as-versioned-tixology-plugins>.
 
 :proposeWorkflowPackageConsent a d:;
 l: 'Propose explicit consent for workflow package updates';
 in: :workflowOntologyHandoffsPlan;
 on: wf:,auth:,:cli;
 n: 'Distribute an attested catalog for offline use. Automatic activation requires revocable user consent, and broader permissions, effects, publisher changes or incompatible rules require fresh consent. Separate user installation from scoped project activation. Existing tickets retain their digests unless an authorized migration preserves evidence or requires re-review.';
-ev: <blob/a4cb1e7f7c4c03ec71d596d878e72d2dce4c1d14/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2b-install-select-and-update-workflow-packages-with-user-consent>.
+ev: <blob/5c241eba168248dd6679e7e21ee5224855b858e1/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2b-install-select-and-update-workflow-packages-with-user-consent>.
 
 :proposeWorkflowMergeReconciliation a d:;
 l: 'Propose verified integration and covered-ticket closeout';
 in: :workflowOntologyHandoffsPlan;
 on: wf:,:handoff,:queue,auth:,v:;
-n: 'Use durable stages for ready, watch and claim. Record the artifact and reviewed head with the handoff. Verify that the approved change reached the intended target before closing the ticket and releasing dependents. Reconcile from a durable cursor and settle fully covered tickets once using an authorized revision-bound decision. Qualify recovery using the W1, A1 and CLI recovery regressions and compare allowed actions across supported host adapters.';
-ev: <blob/a4cb1e7f7c4c03ec71d596d878e72d2dce4c1d14/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>, <blob/a4cb1e7f7c4c03ec71d596d878e72d2dce4c1d14/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2d-reconcile-merges-and-work-covered-by-another-ticket>, <pull/34>, <pull/35>, <pull/40>.
+n: 'Use the official reviewed-build package stages for ready, watch and claim. Record the artifact and reviewed head with the handoff. Verify that the approved change reached the intended target before closing the ticket and releasing dependents. Reconcile from a durable cursor and settle fully covered tickets once using an authorized revision-bound decision. Qualify recovery using the W1 and stacked A1 handoffs and settlement of transparent-cli-approval-recovery by cli-transient-recovery and compare allowed actions across supported host adapters.';
+ev: <blob/5c241eba168248dd6679e7e21ee5224855b858e1/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>, <blob/5c241eba168248dd6679e7e21ee5224855b858e1/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2d-reconcile-merges-and-work-covered-by-another-ticket>, <pull/34>, <pull/35>, <pull/40>.

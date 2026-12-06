@@ -702,7 +702,7 @@ r:seeAlso :executionTraces, :agentWorkflows.
 
 # Proposed W2 behavior is recorded separately from the shipped workflow capabilities.
 :agentWorkflows r:seeAlso :workflowOntologyHandoffsPlan, :proposeValidatedWorkflowPackages, :proposeWorkflowPackageConsent.
-:handoff r:seeAlso :proposeWorkflowMergeReconciliation.
+:handoff r:seeAlso :proposeWorkflowMergeReconciliation, <../5c241eba168248dd6679e7e21ee5224855b858e1/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>.
 :queue r:seeAlso :proposeWorkflowMergeReconciliation.
 :cli r:seeAlso :proposeWorkflowPackageConsent.
 :verification r:seeAlso :workflowOntologyHandoffsPlan.
