@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     CLOCK_WINDOW, CredentialMechanism, Error, FederatedEvidence, MAX_HEADER_BYTES, Verified,
-    framed_hash, valid_nonce, verify,
+    framed_hash, valid_nonce,
 };
 
 const MAX_CONFIG_BYTES: usize = 64 * 1024;
@@ -249,6 +249,22 @@ pub fn verify_http(
     now: i64,
     read_only: bool,
 ) -> Result<Verified, Error> {
+    authenticate_http(header, proof, config, project, url, method, now, read_only)?
+        .finish(body, now)
+}
+
+/// Authenticate an HTTP credential and defer verification of its body binding.
+#[allow(clippy::too_many_arguments)]
+pub fn authenticate_http(
+    header: &str,
+    proof: Option<&str>,
+    config: Option<&JwtConfig>,
+    project: &str,
+    url: &str,
+    method: &str,
+    now: i64,
+    read_only: bool,
+) -> Result<crate::PendingVerification, Error> {
     if header.len() > MAX_HEADER_BYTES {
         return Err(Error::Header);
     }
@@ -257,7 +273,7 @@ pub fn verify_http(
         if proof.is_some() {
             return Err(Error::Header);
         }
-        return verify(header, url, method, body, now);
+        return crate::authenticate_nostr(header, url, method, now);
     }
     let token = token.trim_start_matches(' ');
     let config = config.ok_or(Error::Jwt)?;
@@ -272,7 +288,6 @@ pub fn verify_http(
         project,
         url,
         method,
-        body,
         now,
         read_only,
         None,
@@ -300,11 +315,10 @@ pub(crate) fn verify_access(
     project: &str,
     url: &str,
     method: &str,
-    body: &[u8],
     now: i64,
     read_only: bool,
     group_claims: Option<&[String]>,
-) -> Result<Verified, Error> {
+) -> Result<crate::PendingVerification, Error> {
     let compact = Compact::parse(token).ok_or(Error::Jwt)?;
     let key = keys.get(&access_key_id(token)?).ok_or(Error::Jwt)?;
     compact.verify(key).ok_or(Error::Jwt)?;
@@ -327,7 +341,7 @@ pub(crate) fn verify_access(
 
     let principal = jwt_principal(&claims.iss, &claims.sub, project);
     let mut valid_until = claims.exp - 1;
-    let (mechanism, event_id) = match (claims.cnf, proof) {
+    let (mechanism, event_id, body_binding) = match (claims.cnf, proof) {
         (None, None) if scheme.eq_ignore_ascii_case("Bearer") && read_only => (
             if group_claims.is_some() {
                 CredentialMechanism::OidcBearer
@@ -335,15 +349,11 @@ pub(crate) fn verify_access(
                 CredentialMechanism::JwtBearer
             },
             framed_hash("jwt", b"tixology/jwt-bearer/v1", &[&principal, token]),
+            crate::BodyBinding::Independent,
         ),
         (Some(confirmation), Some(proof)) if scheme.eq_ignore_ascii_case("DPoP") => {
-            let request = ProofRequest {
-                url,
-                method,
-                body,
-                token,
-            };
-            let (jti, deadline) = request.verify(proof, &confirmation.jkt, now)?;
+            let request = ProofRequest { url, method, token };
+            let (jti, deadline, digest) = request.verify(proof, &confirmation.jkt, now)?;
             valid_until = valid_until.min(deadline);
             (
                 if group_claims.is_some() {
@@ -356,22 +366,26 @@ pub(crate) fn verify_access(
                     b"tixology/jwt-dpop/v1",
                     &[&claims.iss, &principal, &jti],
                 ),
+                crate::BodyBinding::Digest(digest, Error::Dpop),
             )
         }
         _ => return Err(Error::Dpop),
     };
-    Ok(Verified {
-        principal,
-        event_id,
-        valid_until,
-        evidence: group_claims.map(|names| FederatedEvidence::Oidc {
-            issuer: issuer.to_owned(),
-            audience: audience.to_owned(),
-            claims: signed_groups(compact.payload, names),
-        }),
-        mechanism,
-        credential_expires_at: Some(claims.exp),
-        jwt_expires_at: Some(claims.exp),
+    Ok(crate::PendingVerification {
+        verified: Verified {
+            principal,
+            event_id,
+            valid_until,
+            evidence: group_claims.map(|names| FederatedEvidence::Oidc {
+                issuer: issuer.to_owned(),
+                audience: audience.to_owned(),
+                claims: signed_groups(compact.payload, names),
+            }),
+            mechanism,
+            credential_expires_at: Some(claims.exp),
+            jwt_expires_at: Some(claims.exp),
+        },
+        body_binding,
     })
 }
 
@@ -431,12 +445,11 @@ fn signed_groups(payload: &str, names: &[String]) -> BTreeMap<String, Vec<String
 struct ProofRequest<'a> {
     url: &'a str,
     method: &'a str,
-    body: &'a [u8],
     token: &'a str,
 }
 
 impl ProofRequest<'_> {
-    fn claims<'a>(&'a self, iat: i64, jti: &'a str) -> ProofClaims<'a> {
+    fn claims<'a>(&'a self, iat: i64, jti: &'a str, body_sha256: String) -> ProofClaims<'a> {
         ProofClaims {
             htm: self.method.into(),
             htu: self
@@ -448,12 +461,17 @@ impl ProofRequest<'_> {
             jti: jti.into(),
             ath: BASE64URL.encode(Sha256::digest(self.token)),
             target: self.url.into(),
-            body_sha256: hex::encode(Sha256::digest(self.body)),
+            body_sha256,
             nonce: None,
         }
     }
 
-    fn verify(&self, proof: &str, thumbprint: &str, now: i64) -> Result<(String, i64), Error> {
+    fn verify(
+        &self,
+        proof: &str,
+        thumbprint: &str,
+        now: i64,
+    ) -> Result<(String, i64, [u8; 32]), Error> {
         let compact = Compact::parse(proof).ok_or(Error::Dpop)?;
         let header: ProofHeader = decode(compact.header).ok_or(Error::Dpop)?;
         if header.typ != "dpop+jwt" || header.alg != "ES256" {
@@ -475,12 +493,12 @@ impl ProofRequest<'_> {
         if claims.iat.abs_diff(now) > CLOCK_WINDOW as u64 || !valid_nonce(&claims.jti) {
             return Err(Error::Dpop);
         }
-        let expected = self.claims(claims.iat, &claims.jti);
+        let digest = crate::event_hex::<32>(&claims.body_sha256).map_err(|_| Error::Dpop)?;
+        let expected = self.claims(claims.iat, &claims.jti, claims.body_sha256.clone());
         if claims.htm != expected.htm
             || claims.htu != expected.htu
             || claims.ath != expected.ath
             || claims.target != expected.target
-            || claims.body_sha256 != expected.body_sha256
             || claims
                 .nonce
                 .as_deref()
@@ -488,7 +506,7 @@ impl ProofRequest<'_> {
         {
             return Err(Error::Dpop);
         }
-        Ok((claims.jti.into_owned(), deadline))
+        Ok((claims.jti.into_owned(), deadline, digest))
     }
 }
 
@@ -535,13 +553,8 @@ pub fn sign_dpop_with_nonce(
     {
         return Err(Error::Dpop);
     }
-    let request = ProofRequest {
-        url,
-        method,
-        body,
-        token,
-    };
-    let mut claims = request.claims(now, jti);
+    let request = ProofRequest { url, method, token };
+    let mut claims = request.claims(now, jti, hex::encode(Sha256::digest(body)));
     claims.nonce = nonce.map(Into::into);
     sign_proof(secret_hex, now, jti, nonce, &claims)
 }

@@ -14,7 +14,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    body::to_bytes,
+    body::{Body, Bytes, to_bytes},
     extract::{Request, State},
     http::{StatusCode, Uri},
     response::IntoResponse,
@@ -23,7 +23,7 @@ use tixology::validate_id;
 use tixology_domain::{
     MAX_BODY_BYTES, PoolEvidence, RdfRequest, SecretTransport, is_nostr_principal, is_read_only,
 };
-use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig};
+use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, PendingVerification};
 
 use store::Store;
 
@@ -137,6 +137,23 @@ struct Server {
     relay: relay::Hub,
 }
 
+async fn read_request_body(body: Body, limit: usize) -> Result<Bytes, axum::response::Response> {
+    match to_bytes(body, limit).await {
+        Ok(body) => Ok(body),
+        Err(err)
+            if err
+                .source()
+                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>()) =>
+        {
+            Err(error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request body too large",
+            ))
+        }
+        Err(_) => Err(error(StatusCode::BAD_REQUEST, "invalid request body")),
+    }
+}
+
 async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
     let (parts, body) = request.into_parts();
     let unauthorized = (
@@ -193,18 +210,17 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     } else {
         MAX_BODY_BYTES
     };
-    let body = match to_bytes(body, limit).await {
-        Ok(body) => body,
-        Err(err)
-            if err
-                .source()
-                .is_some_and(|source| source.is::<http_body_util::LengthLimitError>()) =>
-        {
-            return error(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
+    // Keep ordinary ingress behavior. Expanded RDF reads first authenticate
+    // the request headers, then verify the exact body before dispatch.
+    let (mut body, expanded_body) = if limit == MAX_BODY_BYTES {
+        match read_request_body(body, limit).await {
+            Ok(body) => (body, None),
+            Err(response) => return response,
         }
-        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid request body"),
+    } else {
+        (Bytes::new(), Some(body))
     };
-    let now = unix_seconds();
+    let mut now = unix_seconds();
     let url = format!("{}{target}", server.origin);
     if deployment && !server.cold_mode {
         return error(StatusCode::NOT_FOUND, "route not found");
@@ -251,6 +267,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
             let read_only = is_read_only(method, &relative_route);
             let verified = if let Some(peer) = peer {
                 peer.authenticate(project, &parts.headers, now, read_only)
+                    .map(PendingVerification::from_transport)
                     .ok_or(tixology_identity::Error::Header)
             } else {
                 let Some(header) = header else {
@@ -266,19 +283,18 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
                     let Ok(keys) = federation.keys(name, profile, header).await else {
                         return unauthorized.into_response();
                     };
-                    profile.verify_http(
+                    profile.authenticate_http(
                         keys.as_ref(),
                         header,
                         proof,
                         project,
                         &url,
                         method,
-                        &body,
                         unix_seconds(),
                         read_only,
                     )
                 } else {
-                    tixology_identity::verify_http(
+                    tixology_identity::authenticate_http(
                         header,
                         proof,
                         if deployment {
@@ -289,13 +305,22 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
                         project,
                         &url,
                         method,
-                        &body,
                         now,
                         read_only,
                     )
                 }
             };
-            let Ok(verified) = verified else {
+            let Ok(pending) = verified else {
+                return unauthorized.into_response();
+            };
+            if let Some(stream) = expanded_body {
+                body = match read_request_body(stream, limit).await {
+                    Ok(body) => body,
+                    Err(response) => return response,
+                };
+                now = unix_seconds();
+            }
+            let Ok(verified) = pending.finish(&body, now) else {
                 return unauthorized.into_response();
             };
             (

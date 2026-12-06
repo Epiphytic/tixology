@@ -744,3 +744,17 @@ fn invalid_project_targets_retain_the_default_http_body_limit() {
     let header = invalid.signed(1, "POST", route, &body);
     assert_eq!(invalid.send("POST", route, &body, Some(&header)).0, 413);
 }
+
+#[test]
+fn invalid_rdf_authentication_precedes_expanded_body_validation() {
+    let project = Project::new();
+    project.bootstrap();
+    let body = vec![b' '; 528 * 1024 + 1];
+    let wrong_target = project.signed(1, "POST", "/nodes", &body);
+    for (route, auth) in [("/imports", None), ("/proposals", Some(wrong_target.as_str()))] {
+        // Workerd can drain the incoming HTTP request before exposing its
+        // response. An oversized body still yields 401 instead of a body-limit
+        // error, showing application authentication runs before the reader.
+        assert_eq!(project.send("POST", route, &body, auth).0, 401, "{route}");
+    }
+}

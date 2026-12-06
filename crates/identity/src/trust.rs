@@ -406,6 +406,25 @@ impl TrustProfile {
         now: i64,
         read_only: bool,
     ) -> Result<Verified, Error> {
+        self.authenticate_http(
+            snapshot, header, proof, project, url, method, now, read_only,
+        )?
+        .finish(body, now)
+    }
+
+    /// Authenticate the configured profile before reading its request body.
+    #[allow(clippy::too_many_arguments)]
+    pub fn authenticate_http(
+        &self,
+        snapshot: Option<&TrustKeys>,
+        header: &str,
+        proof: Option<&str>,
+        project: &str,
+        url: &str,
+        method: &str,
+        now: i64,
+        read_only: bool,
+    ) -> Result<crate::PendingVerification, Error> {
         let keys = self
             .pinned
             .as_ref()
@@ -430,7 +449,6 @@ impl TrustProfile {
                 project,
                 url,
                 method,
-                body,
                 now,
                 read_only,
                 Some(group_claims),
@@ -440,6 +458,7 @@ impl TrustProfile {
                     return Err(Error::Svid);
                 }
                 self.verify_svid(token, trust_domain, keys, project, now)
+                    .map(crate::PendingVerification::from_transport)
             }
         }
     }

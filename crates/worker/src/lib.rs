@@ -13,7 +13,7 @@ use tixology_domain::{
     dispatch_authenticated_project, drain_watch_events, is_nostr_principal, is_read_only,
     next_deadline, parse_root_recipient, reap_expired,
 };
-use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
+use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, authenticate_http};
 use wasm_bindgen::prelude::*;
 use worker::*;
 
@@ -95,6 +95,26 @@ fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
         .map_err(|_| ())
 }
 
+async fn read_request_body(
+    request: &mut Request,
+    limit: usize,
+) -> std::result::Result<Vec<u8>, (u16, &'static str)> {
+    let mut body = Vec::new();
+    if request.inner().body().is_some() {
+        let mut stream = request
+            .stream()
+            .map_err(|_| (400, "invalid request body"))?;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| (400, "invalid request body"))?;
+            if chunk.len() > limit - body.len() {
+                return Err((413, "request body too large"));
+            }
+            body.extend(chunk);
+        }
+    }
+    Ok(body)
+}
+
 #[event(fetch)]
 async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response> {
     let config = |key| {
@@ -157,20 +177,17 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
     } else {
         MAX_BODY_BYTES
     };
-    let mut body = Vec::new();
-    if request.inner().body().is_some() {
-        let mut stream = request.stream()?;
-        while let Some(chunk) = stream.next().await {
-            let Ok(chunk) = chunk else {
-                return error_response("invalid request body", 400);
-            };
-            if chunk.len() > limit - body.len() {
-                return error_response("request body too large", 413);
-            }
-            body.extend(chunk);
+    // Keep ordinary ingress behavior. Expanded RDF reads first authenticate
+    // the request headers, then verify the exact body before dispatch.
+    let mut body = if limit == MAX_BODY_BYTES {
+        match read_request_body(&mut request, limit).await {
+            Ok(body) => body,
+            Err((status, message)) => return error_response(message, status),
         }
-    }
-    let now = unix_seconds();
+    } else {
+        Vec::new()
+    };
+    let mut now = unix_seconds();
     if deployment && root.is_none() {
         return error_response("route not found", 404);
     }
@@ -209,27 +226,25 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             let Ok(keys) = federation::keys(&env, &name, &profile, &header).await else {
                 return error_response("unauthorized", 401);
             };
-            profile.verify_http(
+            profile.authenticate_http(
                 keys.as_ref(),
                 &header,
                 proof.as_deref(),
                 project,
                 &url,
                 &method,
-                &body,
                 unix_seconds(),
                 read_only,
             )
         } else {
             let verify = |jwt: Option<&JwtConfig>| {
-                verify_http(
+                authenticate_http(
                     &header,
                     proof.as_deref(),
                     jwt,
                     project,
                     &url,
                     &method,
-                    &body,
                     now,
                     read_only,
                 )
@@ -249,7 +264,17 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
                 }
             }
         };
-        let Ok(verified) = verified else {
+        let Ok(pending) = verified else {
+            return error_response("unauthorized", 401);
+        };
+        if limit > MAX_BODY_BYTES {
+            body = match read_request_body(&mut request, limit).await {
+                Ok(body) => body,
+                Err((status, message)) => return error_response(message, status),
+            };
+            now = unix_seconds();
+        }
+        let Ok(verified) = pending.finish(&body, now) else {
             return error_response("unauthorized", 401);
         };
         (
