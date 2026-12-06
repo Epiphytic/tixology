@@ -93,6 +93,7 @@ PREFIX recoveryLockVerification: <blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/
 PREFIX freshIntake: <blob/b89aae704a39aa777e230c591d28181c53b3649d/>
 PREFIX linkedRdfPlan: <blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>
 PREFIX claimIntakePage: <blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/>
+PREFIX w2a: <blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1625,7 +1626,7 @@ m: c:9ff4647294f1a08c55cd340540a9f7bf5b888781; at: '2026-12-06T06:55:59Z'^^dt:;
 f: rr:, :orgRunnerFleet;
 on: rl:,cr:,rg:;
 n: 'Introduces a CLI build-input eligibility check for release version selection and documents the qualifying merge rule. The PR check compares the locked tix build dependency file with the selector and rejects missing repository-tracked inputs. Reconciles the recorded merge of PR 44.';
-ev: <pull/45>, <pull/45/files>, rc:, ci:release.py, ci:test_release_inputs.py,
+ev: <pull/45>, <pull/45/files>, c:9ff4647294f1a08c55cd340540a9f7bf5b888781, rc:, ci:release.py, ci:test_release_inputs.py,
   ci:test_workflows.py, b:AGENTS.md\#trigger-a-cli-release, <pull/44>, st:, ht:, ot:.
 
 :gateCliBuildsOnMergeInputs a d:;
@@ -1667,7 +1668,7 @@ no: 47; :url <pull/47>; s: 'merged';
 m: c:8242776e7b663b719afe5e6ed00188758b31b1ea; at: '2026-12-06T07:40:40Z'^^dt:;
 on: wf:, :phasedCoordinatorGuidance, rg:;
 n: 'Adds the phased coordinator operating procedure to the task loop and links it from the README. Documents how to start, dispatch, review, integrate and resume a phase with the current CLI and plugin. The coordinator owns worker limits and role routing. The ontology update records the guidance and reconciles the merges of PRs 45 and 46.';
-ev: <pull/47/files>, c:e9e4c5e3b2e845178ccdb754d23768908a8fae2d,
+ev: <pull/47>, <pull/47/files>, c:e9e4c5e3b2e845178ccdb754d23768908a8fae2d,
   <blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/README.md>,
   <blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/docs/task-loop.md#phased-coordinator-approach>,
   <pull/45>, <pull/46>, st:, ht:, ot:.
@@ -1679,16 +1680,104 @@ on: wf:, :phasedCoordinatorGuidance;
 n: 'Give each phase one coordinator and each implementation tix a fresh session with scoped authority. Share suggestion approvers, independent code reviewers and per-branch integrators by default, with dedicated roles where queue load, scope or expertise warrants them. Preserve separate approval and code review decisions and record handoff evidence so another coordinator can resume. Trial the procedure with one operator-managed worker slot and measure intake, handoff and review costs.';
 ev: <blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/docs/task-loop.md#phased-coordinator-approach>.
 
+:history :includes :workflowPackageValidatorChange.
+
+:workflowPackageValidatorChange a pr:;
+l: 'feat(cli): validate deterministic Turtle workflow packages';
+no: 48; :url <pull/48>; s: 'merged';
+m: c:064ca0c8f30bf85150ee4f02cb2385172ed2bc99; at: '2026-12-06T07:46:42Z'^^dt:;
+f: :workflowOntologyHandoffsPlan, :cliBuildInputReleaseGate;
+i: 'tixology-knf.2.1';
+on: wf:, :workflowPackageValidation, :workflowPackageEvaluation, :cli, :cliWorkflowValidation, cr:, rg:;
+n: 'Adds bounded named Turtle validation, deterministic signed and automatic event evaluation, two source packages and an offline CLI validator. The release selector includes the workflow manifest and Rust sources as CLI build inputs. PR verification records nine workflow tests, including disjointness across competing automatic events from one state and evaluation of both packages through terminal closeout. It also records two CLI validator integration tests, 21 release-script tests, a locked CLI dependency check and repository ontology QA. Server digest pinning, grant and revision enforcement, adapter dispatch and cross-host replay remain planned. This record covers the reconciliation of both ontology graphs.';
+r:seeAlso :proposeValidatedWorkflowPackages;
+ev: <pull/48>, <pull/48/files>, c:064ca0c8f30bf85150ee4f02cb2385172ed2bc99,
+  c:9ff4647294f1a08c55cd340540a9f7bf5b888781,
+  c:795bd69b22998ed6c46f8d6401b4e5ca071cc2c8,
+  w2a:crates\/workflow\/README.md, w2a:crates\/workflow\/src\/lib.rs,
+  w2a:crates\/workflow\/packages\/predetermined-tree.ttl,
+  w2a:crates\/workflow\/packages\/suggestion-pool.ttl,
+  w2a:crates\/workflow\/tests\/workflow_package.rs,
+  w2a:crates\/cli\/src\/main.rs, w2a:crates\/cli\/tests\/workflow.rs,
+  w2a:\.github\/scripts\/release.py, w2a:\.github\/scripts\/test_release_inputs.py,
+  w2a:\.github\/workflows\/release-checks.yml, w2a:qa\/tests\/repository_ontology.rs, st:, ht:.
+
+:boundWorkflowPackageDigests a d:;
+l: 'Digest a bounded graph of named workflow resources';
+in: :workflowPackageValidatorChange;
+on: :workflowPackageValidation, :cliWorkflowValidation;
+n: 'Use a closed named-resource schema and a domain-separated SHA-256 digest of sorted unique expanded triples. Count parsed statements and expanded bytes before deduplication so redundant input consumes the configured budget while equivalent valid graphs share a digest.';
+ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_package.rs,
+  w2a:crates\/cli\/tests\/workflow.rs.
+
+:evaluateWorkflowEventsWithCallerContext a d:;
+l: 'Select one workflow transition from trusted caller context';
+in: :workflowPackageValidatorChange;
+on: :workflowPackageValidation, :workflowPackageEvaluation;
+n: 'Require mutually exclusive guard conjunctions per state, role and event. Across all automatic rules from one source state, require mutually exclusive guards even when events or roles differ. Check event kind before guard selection and require the selected rule to have all its registered evidence. Reject automatic cycles and restrict registered operation declarations to signed events. The evaluator returns transition data for the caller. Authentication, authorization and dispatch require host integration.';
+r:seeAlso :proposeValidatedWorkflowPackages;
+ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_package.rs,
+  w2Plan:\#2a-describe-workflow-options-as-versioned-tixology-plugins.
+
+:history :includes :boundHostActivityChange.
+
+:boundHostActivityChange a pr:;
+l: 'feat(actions): record claim-bound agent host runs';
+no: 49; :url <pull/49>; s: 'merged';
+m: c:eda2748d2bd9072169c89a0e1c6d35c0a5f80452; at: '2026-12-06T07:54:09Z'^^dt:;
+f: :agentActivityPlan, :taskActionEvidencePr;
+on: :boundHostActivity, hooks:, :supervisedWorkerLoop, :taskActionEvidence, :signingSession, :cli, cr:, rg:;
+n: 'Opened as a draft against main on 2026-12-06 at 07:12:53 UTC. Extends turn bindings and records host starts and observed exits through the A1 action API. Twelve local activity tests passed, covering concurrent worktree enrollment, moves and path reuse, inherited Git environment overrides, copy and symlink handling, crash and restart, offline retry under the original generation, exit recording through brief SQLite write contention, reclaiming accepted closed runs under pressure, locally visible overflow under its original binding, terminal registration rejection of later exits, and retention. Launcher fixtures cover bound Codex launch, signed-session delivery before completion and distinct supervised Claude Code runs across handoff. The CLI suite passed. The Release checks job on the initial implementation ran disposable Linux Secret Service QA and received HTTP 400 when turn-update sent the local generation field. The follow-up filters the local binding fields and adds a regression that checks the exact turn request body before signing. Changes to the compiled CLI source fall within the release workflow’s build-input gate. The pull-request release checks build the locked CLI and check its dependency file against the selector. Pending activity replays in queue insertion order. A read-only local command exposes delivery states, last observation times and original-generation coverage gaps. The completion flush verifies the active signer before it processes a bound run. The signed activity smoke measured 0.277 seconds on native SQLite and 22.933 seconds on local workerd, including startup. Each host recovered one accepted duplicate and fenced one newly submitted exit after reassignment. This change also records the confirmed merge of PR 45 and links delivered A1 to PR 35 while retaining the approved plan assertions. The ontology integration preserves the merged entries from main and records the merge of PR 48.';
+ev: <pull/49>, <pull/49/files>, c:9f84ab7e4fadff34e5badb19657da3b6fca51dbf,
+  c:9ff4647294f1a08c55cd340540a9f7bf5b888781, <pull/45>, <pull/35>,
+  <blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#2-connect-hosts-claims-and-worktrees>,
+  cs:agent.rs, b:integrations\/agent-turn\/scripts\/activity.py, b:integrations\/agent-turn\/README.md\#record-host-runs,
+  c:2f262be1f28c983a8fae9a8c3c661b7bd462202d, c:9ed1dcbf485fc70812f1b7378ba5b1fde53dc40b,
+  <blob/9ed1dcbf485fc70812f1b7378ba5b1fde53dc40b/crates/cli/src/agent.rs#L606-L632>,
+  <actions/runs/47621738021/job/145994125169>, rc:, ci:release.py, qa:secret-service.sh, qa:credential_gc.py,
+  <pull/48>, qa:agent_activity.py, qa:agent_turn.py, st:, ht:, ot:.
+
+:freezeActivityRunAtLaunch a d:;
+l: 'Queue registration locally before launching and preserve its claim binding';
+in: :boundHostActivityChange;
+on: :boundHostActivity, hooks:, :supervisedWorkerLoop, :signingSession;
+n: 'Bind each new run to the launch claim and selected signer. Start delivery after spawn and send registration before the run events. Reuse the existing signing session and isolate retries by origin, signer and project. Throttle background scans of other worktree outboxes to one per 30 seconds per host run and use the remaining delivery budget. A supervised handoff creates a distinct run even when it reuses the worktree.';
+ev: cs:agent.rs, b:integrations\/agent-turn\/scripts\/turn_binding.py,
+  b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/activity.py, qa:agent_turn.py.
+
+:keepActivityWorktreeMetadataLocal a d:;
+l: 'Keep checkout metadata local and bound the worktree outbox';
+in: :boundHostActivityChange;
+on: :boundHostActivity;
+n: 'Identify the worktree by an opaque random marker in private Git metadata, ignoring inherited Git environment overrides that could redirect attribution. Preserve the ID across a linked worktree move and allocate a fresh ID for copies and path reuse. Keep delivery state outside Git, cap each database and prune observations during maintenance. Reclaim closed runs whose queued records are all accepted when space is needed. Keep an aggregate of missed launches visible locally under its original origin, signer, project, tix and claim generation, and carry it forward only within that binding.';
+ev: b:integrations\/agent-turn\/scripts\/activity.py, qa:agent_activity.py.
+
+:fenceObservedActivityExit a d:;
+l: 'Flush pending activity before completion and retain fenced exits locally';
+in: :boundHostActivityChange;
+on: :boundHostActivity, hooks:, :taskActionEvidence;
+n: 'Give pending activity a bounded delivery attempt before voluntary completion. Record an end when the launcher observes process exit, with a bounded SQLite busy wait to preserve evidence through brief write lock contention. An accepted start can recover its original receipt after takeover, while a first submission of an end under the stale generation is retained locally with its rejection reason. If registration was terminally rejected, keep a later observed end undelivered with the same reason. A missing exit leaves the outcome unknown.';
+ev: b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-turn\/scripts\/activity.py,
+  qa:agent_activity.py, qa:agent_turn.py.
+
+:keepClaimBindingFieldsLocal a d:;
+l: 'Filter local claim binding fields before signing a turn update';
+in: :boundHostActivityChange;
+on: :boundHostActivity, hooks:, :cli;
+n: 'Keep generation, origin and signer in the local claim binding for host activity attribution. Strip those fields and the local project and ticket selectors before signing POST /tasks/{id}/turn. Preserve the claim reference, turn ID, comment, state and revision, and insert the lease token loaded by the CLI.';
+ev: c:9ed1dcbf485fc70812f1b7378ba5b1fde53dc40b, cs:agent.rs.
+
 :history :includes :deterministicRdfUploadA2Change.
 
-:deterministicRdfUploadA2Change a :Change;
-l: 'Implement the RDF v1 ordered packing manifest';
+:deterministicRdfUploadA2Change a pr:;
+l: 'feat(rdf): pack deterministic v1 publication manifests';
+no: 51; :url <pull/51>; s: 'open';
 i: 'rdf-publication-a2';
 f: :deterministicRdfUploadA1Change, :linkedRdfPublicationPlan;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding, rg:;
-n: 'Implements section A packing and manifest in the shared Rust RDF codec. The golden vector fixes manifest bytes and the raw part digest. Regression tests cover repeated triples across the statement boundary, exact-fit and oversized statements, and manifest bounds. The release profiling test exercises representative statement counts and exact and over-limit inputs. Reconciles the recorded merge of PR 47.';
-ev: linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
-  <pull/47>, c:8242776e7b663b719afe5e6ed00188758b31b1ea, st:, ht:, ot:.
+n: 'Implements section A packing and manifest in the shared Rust RDF codec. Golden vectors fix manifest bytes and the digests for single-part and multipart inputs. A compile-time check keeps the maximum raw part and manifest sizes under 64 KiB. Regression tests cover repeated triples across the statement boundary, exact-fit and oversized statements, and manifest bounds. The release profiling test exercised the checked-in graphs before PR association (1,072 specification statements and 2,547 history statements), representative generated statement counts, and exact and over-limit inputs. Reconciles the recorded merge of PR 49.';
+ev: <pull/51>, <pull/51/files>, linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
+  <pull/49>, c:eda2748d2bd9072169c89a0e1c6d35c0a5f80452, st:, ht:, ot:.
 
 :bindOrderedRdfPartDigests a d:;
 l: 'Bind ordered RDF part digests and keep whole-statement boundaries';

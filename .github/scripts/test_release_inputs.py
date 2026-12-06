@@ -46,6 +46,9 @@ class ReleaseInputs(unittest.TestCase):
             "qa/tests/imports.rs", "crates/cli/README.md", "crates/cli/tests/cli.rs",
             "Cargo.lock", "crates/identity/src/main.rs", "crates/cli/src/retry/scenarios.rs",
             ".github/scripts/publish.sh", "setup.sh", "integrations/plugin.json",
+            "crates/workflow/Cargo.lock", "crates/workflow/README.md",
+            "crates/workflow/packages/predetermined-tree.ttl",
+            "crates/workflow/tests/workflow_package.rs",
         )})
         prs = [(docs, docs, 1)]
         self.assertIsNone(self.version(prs))
@@ -77,6 +80,7 @@ class ReleaseInputs(unittest.TestCase):
         for name in ("crates/cli/src/tix.rs", "crates/cli/Cargo.lock", "Cargo.toml",
                      "src/lib.rs", "crates/identity/src/jwt.rs", "crates/identity/Cargo.toml",
                      "crates/cli/Cargo.toml", "crates/cli/build.rs", ".cargo/config.toml",
+                     "crates/workflow/Cargo.toml", "crates/workflow/src/lib.rs",
                      "rust-toolchain.toml", "migrations/0001_initial.sql"):
             for content in ("code", None):
                 with self.subTest(path=name, content=content):

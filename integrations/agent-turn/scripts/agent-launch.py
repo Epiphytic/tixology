@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from activity import begin_host
 from codex_preflight import signing_preflight
 from intake import (
     CONTEXT, HOSTS, launch_environment, prepare_command, read_context, read_result,
@@ -40,7 +41,11 @@ def attached_host(binary, command):
     os.execvpe(command[0], command, env)
 
 
-def launch(binary, runner, command, env=None):
+def launch(binary, runner, command, env=None, *, activity_host=None):
+    activity = None
+    if env is not None and activity_host is not None:
+        binding = read_binding(Path(env["TIXOLOGY_TURN_BINDING"]), activity=True)
+        activity = begin_host(binary, activity_host, binding, env)
     child = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), runner, *command], env=env,
     )
@@ -51,9 +56,14 @@ def launch(binary, runner, command, env=None):
 
     handlers = {signum: signal.signal(signum, forward)
                 for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)}
+    status = None
     try:
+        if activity is not None:
+            activity.thread.start()
         status = child.wait()
     finally:
+        if activity is not None:
+            activity.finish(status)
         for signum, handler in handlers.items():
             signal.signal(signum, handler)
         try:
@@ -116,7 +126,7 @@ def main(arguments):
             signing_preflight(binary, host, env)
             if host_name in HOSTS:
                 env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, env=env)
-            return launch(binary, "--attached-host", prepare_command(host, env), env)
+            return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host)
 
         return serve(binary, options.loop, options.max_tickets,
                      lambda: signing_preflight(binary, host), launch_ticket)
@@ -142,7 +152,7 @@ def main(arguments):
                 "task": task, "revision": revision, "context": pinned, "intake": intake,
             })
             env.update({CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(Path(__file__).with_name("turn-update.py"))})
-            return launch(binary, "--attached-host", prepare_command(host, env), env)
+            return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host)
     return launch(binary, "--attached-host", host)
 
 

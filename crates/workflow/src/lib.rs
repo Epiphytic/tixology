@@ -1,0 +1,575 @@
+//! Closed, bounded workflow packages. Evaluation consumes facts supplied by the caller.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
+
+use oxrdf::{
+    NamedOrBlankNode, Term,
+    vocab::{rdf, xsd},
+};
+use oxttl::TurtleParser;
+use sha2::{Digest, Sha256};
+
+const VOCAB: &str = "https://tixology.dev/workflow/v1#";
+pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
+const MAX_TRIPLES: usize = 2048;
+const MAX_GRAPH_BYTES: usize = 256 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ValidationError {
+    Turtle,
+    Limit,
+    Schema,
+    Ambiguous,
+    Reachability,
+    AutomaticCycle,
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Turtle => "invalid workflow Turtle",
+            Self::Limit => "workflow package exceeds a size limit",
+            Self::Schema => "workflow package violates the closed schema",
+            Self::Ambiguous => "workflow has overlapping transition guards",
+            Self::Reachability => {
+                "every state must be reachable and have a path to a terminal state"
+            }
+            Self::AutomaticCycle => "workflow has an automatic transition cycle",
+        })
+    }
+}
+
+impl std::error::Error for ValidationError {}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Facts {
+    pub phase_ready: bool,
+    pub current_revision: bool,
+    pub independent_reviewer: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Evidence {
+    Artifact,
+    PhaseReview,
+    OntologyReview,
+    WorktreeEnrollment,
+    TixReview,
+    Integration,
+}
+
+impl Evidence {
+    fn parse(iri: &str) -> Result<Self, ValidationError> {
+        match iri.strip_prefix(VOCAB) {
+            Some("artifact") => Ok(Self::Artifact),
+            Some("phaseReview") => Ok(Self::PhaseReview),
+            Some("ontologyReview") => Ok(Self::OntologyReview),
+            Some("worktreeEnrollment") => Ok(Self::WorktreeEnrollment),
+            Some("tixReview") => Ok(Self::TixReview),
+            Some("integration") => Ok(Self::Integration),
+            _ => Err(ValidationError::Schema),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdapterOperation {
+    SubmitArtifact,
+    ReviewPhaseDependencies,
+    ReviewOntology,
+    EnrollWorktree,
+    ReviewTix,
+    Integrate,
+    Closeout,
+}
+
+impl AdapterOperation {
+    fn parse(iri: &str) -> Result<Self, ValidationError> {
+        match iri.strip_prefix(VOCAB) {
+            Some("submitArtifact") => Ok(Self::SubmitArtifact),
+            Some("reviewPhaseDependencies") => Ok(Self::ReviewPhaseDependencies),
+            Some("reviewOntology") => Ok(Self::ReviewOntology),
+            Some("enrollWorktree") => Ok(Self::EnrollWorktree),
+            Some("reviewTix") => Ok(Self::ReviewTix),
+            Some("integrate") => Ok(Self::Integrate),
+            Some("closeout") => Ok(Self::Closeout),
+            _ => Err(ValidationError::Schema),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Denied {
+    Unavailable,
+    EventKind,
+    Guard,
+    Evidence,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EventKind {
+    Signed,
+    Automatic,
+}
+
+const PHASE_READY: u8 = 1;
+const CURRENT_REVISION: u8 = 2;
+const INDEPENDENT_REVIEWER: u8 = 4;
+
+fn guard(iri: &str) -> Result<u8, ValidationError> {
+    match iri.strip_prefix(VOCAB) {
+        Some("phaseReady") => Ok(PHASE_READY),
+        Some("currentRevision") => Ok(CURRENT_REVISION),
+        Some("independentReviewer") => Ok(INDEPENDENT_REVIEWER),
+        _ => Err(ValidationError::Schema),
+    }
+}
+
+fn guards_overlap(first_true: u8, first_false: u8, second_true: u8, second_false: u8) -> bool {
+    (first_true & second_false) | (first_false & second_true) == 0
+}
+
+#[derive(Debug)]
+pub struct Transition {
+    id: String,
+    next: String,
+    event_kind: EventKind,
+    evidence: BTreeSet<Evidence>,
+    operation: Option<AdapterOperation>,
+    require_true: u8,
+    require_false: u8,
+}
+
+impl Transition {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn next_state(&self) -> &str {
+        &self.next
+    }
+
+    pub fn event_kind(&self) -> EventKind {
+        self.event_kind
+    }
+
+    pub fn evidence(&self) -> &BTreeSet<Evidence> {
+        &self.evidence
+    }
+
+    pub fn operation(&self) -> Option<AdapterOperation> {
+        self.operation
+    }
+}
+
+type Transitions = BTreeMap<(String, String, String), Vec<Transition>>;
+
+#[derive(Debug)]
+pub struct Package {
+    id: String,
+    version: String,
+    initial: String,
+    terminal: BTreeSet<String>,
+    transitions: Transitions,
+    digest: [u8; 32],
+}
+
+impl Package {
+    pub fn parse_turtle(source: &str) -> Result<Self, ValidationError> {
+        let (mut nodes, digest) = parse_turtle(source)?;
+        let roots: Vec<_> = nodes
+            .iter()
+            .filter(|(_, node)| node.kind == Kind::Workflow)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let [id] = roots.as_slice() else {
+            return Err(ValidationError::Schema);
+        };
+        let mut root = nodes.remove(id).ok_or(ValidationError::Schema)?;
+        let version = root.version()?;
+        let initial = root.one("initial")?;
+        let terminal: BTreeSet<_> = root.iris("terminal")?.into_iter().collect();
+        if terminal.is_empty() || terminal.contains(&initial) || !root.properties.is_empty() {
+            return Err(ValidationError::Schema);
+        }
+        let states = declarations(&nodes, Kind::State)?;
+        let roles = declarations(&nodes, Kind::Role)?;
+        let signed = declarations(&nodes, Kind::SignedEvent)?;
+        let automatic = declarations(&nodes, Kind::AutomaticEvent)?;
+        if !states.contains(&initial) || !terminal.is_subset(&states) {
+            return Err(ValidationError::Schema);
+        }
+
+        let mut transitions = Transitions::new();
+        let mut automatic_guards = BTreeMap::<String, Vec<(u8, u8)>>::new();
+        for (transition_id, mut node) in nodes
+            .into_iter()
+            .filter(|(_, node)| node.kind == Kind::Transition)
+        {
+            let from = node.one("from")?;
+            let role = node.one("role")?;
+            let event = node.one("event")?;
+            let next = node.one("to")?;
+            let event_kind = if signed.contains(&event) {
+                EventKind::Signed
+            } else if automatic.contains(&event) {
+                EventKind::Automatic
+            } else {
+                return Err(ValidationError::Schema);
+            };
+            let evidence = node
+                .iris("requireEvidence")?
+                .iter()
+                .map(|iri| Evidence::parse(iri))
+                .collect::<Result<_, _>>()?;
+            let operation = match node.iris("operation")?.as_slice() {
+                [] => None,
+                [iri] => Some(AdapterOperation::parse(iri)?),
+                _ => return Err(ValidationError::Schema),
+            };
+            let require_true = node.guards("requireTrue")?;
+            let require_false = node.guards("requireFalse")?;
+            if !states.contains(&from)
+                || terminal.contains(&from)
+                || !states.contains(&next)
+                || !roles.contains(&role)
+                || !node.properties.is_empty()
+                || require_true & require_false != 0
+                || (event_kind == EventKind::Automatic && operation.is_some())
+            {
+                return Err(ValidationError::Schema);
+            }
+
+            if event_kind == EventKind::Automatic {
+                let guards = automatic_guards.entry(from.clone()).or_default();
+                if guards.iter().any(|&(other_true, other_false)| {
+                    guards_overlap(require_true, require_false, other_true, other_false)
+                }) {
+                    return Err(ValidationError::Ambiguous);
+                }
+                guards.push((require_true, require_false));
+            }
+            let rules = transitions.entry((from, role, event)).or_default();
+            if rules.iter().any(|rule| {
+                guards_overlap(
+                    require_true,
+                    require_false,
+                    rule.require_true,
+                    rule.require_false,
+                )
+            }) {
+                return Err(ValidationError::Ambiguous);
+            }
+            rules.push(Transition {
+                id: transition_id,
+                next,
+                event_kind,
+                evidence,
+                operation,
+                require_true,
+                require_false,
+            });
+        }
+        validate_paths(&states, &initial, &terminal, &transitions)?;
+        Ok(Self {
+            id: id.clone(),
+            version,
+            initial,
+            terminal,
+            transitions,
+            digest,
+        })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    pub fn digest(&self) -> &[u8; 32] {
+        &self.digest
+    }
+
+    pub fn initial(&self) -> &str {
+        &self.initial
+    }
+
+    pub fn is_terminal(&self, state: &str) -> bool {
+        self.terminal.contains(state)
+    }
+
+    pub fn evaluate(
+        &self,
+        state: &str,
+        role: &str,
+        event: &str,
+        event_kind: EventKind,
+        facts: Facts,
+        evidence: &BTreeSet<Evidence>,
+    ) -> Result<&Transition, Denied> {
+        let rules = self
+            .transitions
+            .get(&(state.to_owned(), role.to_owned(), event.to_owned()))
+            .ok_or(Denied::Unavailable)?;
+        if rules[0].event_kind != event_kind {
+            return Err(Denied::EventKind);
+        }
+        let facts = (u8::from(facts.phase_ready) * PHASE_READY)
+            | (u8::from(facts.current_revision) * CURRENT_REVISION)
+            | (u8::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
+        let rule = rules
+            .iter()
+            .find(|rule| {
+                facts & rule.require_true == rule.require_true && facts & rule.require_false == 0
+            })
+            .ok_or(Denied::Guard)?;
+        if !rule.evidence.is_subset(evidence) {
+            return Err(Denied::Evidence);
+        }
+        Ok(rule)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Kind {
+    Workflow,
+    State,
+    Role,
+    SignedEvent,
+    AutomaticEvent,
+    Transition,
+}
+
+impl Kind {
+    fn parse(term: &Term) -> Result<Self, ValidationError> {
+        match named(term)?.strip_prefix(VOCAB) {
+            Some("Workflow") => Ok(Self::Workflow),
+            Some("State") => Ok(Self::State),
+            Some("Role") => Ok(Self::Role),
+            Some("SignedEvent") => Ok(Self::SignedEvent),
+            Some("AutomaticEvent") => Ok(Self::AutomaticEvent),
+            Some("Transition") => Ok(Self::Transition),
+            _ => Err(ValidationError::Schema),
+        }
+    }
+}
+
+type Properties = BTreeMap<String, Vec<Term>>;
+
+struct Node {
+    kind: Kind,
+    properties: Properties,
+}
+
+impl Node {
+    fn version(&mut self) -> Result<String, ValidationError> {
+        let values = self.properties.remove("version").unwrap_or_default();
+        let [Term::Literal(literal)] = values.as_slice() else {
+            return Err(ValidationError::Schema);
+        };
+        let value = literal.value();
+        if literal.datatype() != xsd::STRING || !valid_version(value) {
+            return Err(ValidationError::Schema);
+        }
+        Ok(value.to_owned())
+    }
+
+    fn one(&mut self, property: &str) -> Result<String, ValidationError> {
+        let mut values = self.iris(property)?;
+        if values.len() != 1 {
+            return Err(ValidationError::Schema);
+        }
+        values.pop().ok_or(ValidationError::Schema)
+    }
+
+    fn iris(&mut self, property: &str) -> Result<Vec<String>, ValidationError> {
+        self.properties
+            .remove(property)
+            .unwrap_or_default()
+            .iter()
+            .map(|term| named(term).map(str::to_owned))
+            .collect()
+    }
+
+    fn guards(&mut self, property: &str) -> Result<u8, ValidationError> {
+        self.iris(property)?
+            .iter()
+            .try_fold(0, |mask, iri| Ok(mask | guard(iri)?))
+    }
+}
+
+fn valid_version(value: &str) -> bool {
+    value.len() <= 64
+        && value.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".+-".contains(&byte))
+}
+
+fn named(term: &Term) -> Result<&str, ValidationError> {
+    match term {
+        Term::NamedNode(name) => Ok(name.as_str()),
+        _ => Err(ValidationError::Schema),
+    }
+}
+
+fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), ValidationError> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return Err(ValidationError::Limit);
+    }
+    let mut statements = BTreeMap::new();
+    let mut expanded_bytes = 0;
+    for (index, triple) in TurtleParser::new().for_slice(source.as_bytes()).enumerate() {
+        if index == MAX_TRIPLES {
+            return Err(ValidationError::Limit);
+        }
+        let triple = triple.map_err(|_| ValidationError::Turtle)?;
+        let NamedOrBlankNode::NamedNode(subject) = &triple.subject else {
+            return Err(ValidationError::Schema);
+        };
+        let object = match &triple.object {
+            Term::NamedNode(iri) => format!("<{}>", iri.as_str()),
+            Term::Literal(value)
+                if value.datatype() == xsd::STRING && valid_version(value.value()) =>
+            {
+                format!("\"{}\"", value.value())
+            }
+            _ => return Err(ValidationError::Schema),
+        };
+        let line = format!(
+            "<{}> <{}> {object} .\n",
+            subject.as_str(),
+            triple.predicate.as_str()
+        );
+        expanded_bytes += line.len();
+        if expanded_bytes > MAX_GRAPH_BYTES {
+            return Err(ValidationError::Limit);
+        }
+        statements.insert(line, triple);
+    }
+    let mut digest = Sha256::new();
+    digest.update(b"tixology-workflow-turtle-v1\0");
+    let mut subjects = BTreeMap::<String, Properties>::new();
+    for (line, triple) in statements {
+        digest.update(line.as_bytes());
+        let NamedOrBlankNode::NamedNode(subject) = triple.subject else {
+            return Err(ValidationError::Schema);
+        };
+        let property = if triple.predicate == rdf::TYPE {
+            "type"
+        } else {
+            triple
+                .predicate
+                .as_str()
+                .strip_prefix(VOCAB)
+                .ok_or(ValidationError::Schema)?
+        };
+        if triple.predicate != rdf::TYPE && property == "type" {
+            return Err(ValidationError::Schema);
+        }
+        subjects
+            .entry(subject.into_string())
+            .or_default()
+            .entry(property.to_owned())
+            .or_default()
+            .push(triple.object);
+    }
+    let mut nodes = BTreeMap::new();
+    for (id, mut properties) in subjects {
+        let types = properties.remove("type").unwrap_or_default();
+        let [kind] = types.as_slice() else {
+            return Err(ValidationError::Schema);
+        };
+        nodes.insert(
+            id,
+            Node {
+                kind: Kind::parse(kind)?,
+                properties,
+            },
+        );
+    }
+    Ok((nodes, digest.finalize().into()))
+}
+
+fn declarations(
+    nodes: &BTreeMap<String, Node>,
+    kind: Kind,
+) -> Result<BTreeSet<String>, ValidationError> {
+    nodes
+        .iter()
+        .filter(|(_, node)| node.kind == kind)
+        .map(|(id, node)| {
+            if !node.properties.is_empty() {
+                return Err(ValidationError::Schema);
+            }
+            Ok(id.clone())
+        })
+        .collect()
+}
+
+fn reachable<'a>(
+    start: impl IntoIterator<Item = &'a str>,
+    edges: &BTreeMap<&'a str, Vec<&'a str>>,
+) -> BTreeSet<&'a str> {
+    let mut queue: Vec<_> = start.into_iter().collect();
+    let mut seen = BTreeSet::new();
+    while let Some(state) = queue.pop() {
+        if seen.insert(state) {
+            queue.extend(edges.get(state).into_iter().flatten().copied());
+        }
+    }
+    seen
+}
+
+fn validate_paths(
+    states: &BTreeSet<String>,
+    initial: &str,
+    terminal: &BTreeSet<String>,
+    transitions: &Transitions,
+) -> Result<(), ValidationError> {
+    let mut forward = BTreeMap::<&str, Vec<&str>>::new();
+    let mut backward = BTreeMap::<&str, Vec<&str>>::new();
+    let mut automatic = BTreeMap::<&str, Vec<&str>>::new();
+    let mut incoming: BTreeMap<_, usize> = states.iter().map(|state| (state.as_str(), 0)).collect();
+    for ((from, _, _), rules) in transitions {
+        for rule in rules {
+            forward.entry(from).or_default().push(&rule.next);
+            backward.entry(&rule.next).or_default().push(from);
+            if rule.event_kind == EventKind::Automatic {
+                automatic.entry(from).or_default().push(&rule.next);
+                *incoming
+                    .get_mut(rule.next.as_str())
+                    .ok_or(ValidationError::Schema)? += 1;
+            }
+        }
+    }
+    if reachable([initial], &forward).len() != states.len()
+        || reachable(terminal.iter().map(String::as_str), &backward).len() != states.len()
+    {
+        return Err(ValidationError::Reachability);
+    }
+    let mut queue: Vec<_> = incoming
+        .iter()
+        .filter_map(|(&state, &count)| (count == 0).then_some(state))
+        .collect();
+    let mut visited = 0;
+    while let Some(state) = queue.pop() {
+        visited += 1;
+        for &next in automatic.get(state).into_iter().flatten() {
+            let remaining = incoming.get_mut(next).ok_or(ValidationError::Schema)?;
+            *remaining -= 1;
+            if *remaining == 0 {
+                queue.push(next);
+            }
+        }
+    }
+    if visited != states.len() {
+        return Err(ValidationError::AutomaticCycle);
+    }
+    Ok(())
+}
