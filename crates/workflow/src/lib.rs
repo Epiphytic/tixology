@@ -61,6 +61,17 @@ pub enum Evidence {
 }
 
 impl Evidence {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Artifact => "artifact",
+            Self::PhaseReview => "phaseReview",
+            Self::OntologyReview => "ontologyReview",
+            Self::WorktreeEnrollment => "worktreeEnrollment",
+            Self::TixReview => "tixReview",
+            Self::Integration => "integration",
+        }
+    }
+
     fn parse(iri: &str) -> Result<Self, ValidationError> {
         match iri.strip_prefix(VOCAB) {
             Some("artifact") => Ok(Self::Artifact),
@@ -86,6 +97,18 @@ pub enum AdapterOperation {
 }
 
 impl AdapterOperation {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SubmitArtifact => "submitArtifact",
+            Self::ReviewPhaseDependencies => "reviewPhaseDependencies",
+            Self::ReviewOntology => "reviewOntology",
+            Self::EnrollWorktree => "enrollWorktree",
+            Self::ReviewTix => "reviewTix",
+            Self::Integrate => "integrate",
+            Self::Closeout => "closeout",
+        }
+    }
+
     fn parse(iri: &str) -> Result<Self, ValidationError> {
         match iri.strip_prefix(VOCAB) {
             Some("submitArtifact") => Ok(Self::SubmitArtifact),
@@ -301,6 +324,20 @@ impl Package {
 
     pub fn is_terminal(&self, state: &str) -> bool {
         self.terminal.contains(state)
+    }
+
+    pub fn steps_at<'a>(
+        &'a self,
+        state: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a str, &'a Transition)> {
+        self.transitions
+            .iter()
+            .filter(move |((from, _, _), _)| from == state)
+            .flat_map(|((_, role, event), rules)| {
+                rules
+                    .iter()
+                    .map(|rule| (role.as_str(), event.as_str(), rule))
+            })
     }
 
     pub fn evaluate(

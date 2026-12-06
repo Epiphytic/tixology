@@ -1,0 +1,190 @@
+use std::{fmt::Write, sync::OnceLock};
+
+use serde_json::{Value, json};
+use tixology_workflow::{AdapterOperation, Package};
+
+use crate::{
+    Failure, Operation,
+    authority::READ,
+    forest::{not_found, tree},
+    workflow_events::workflow_adapter,
+};
+
+// The legacy builder queue cannot select managed tasks. Workflow dispatch
+// will authorize their distinct builder state using the pinned package.
+macro_rules! legacy_workflow_gate {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM task_workflow_pins pin WHERE pin.task_id = n.id)"
+    };
+}
+pub(super) use legacy_workflow_gate;
+
+const SOURCES: [&str; 2] = [
+    include_str!("../../workflow/packages/predetermined-tree.ttl"),
+    include_str!("../../workflow/packages/suggestion-pool.ttl"),
+];
+
+struct BuiltinPackage {
+    digest: String,
+    source: &'static str,
+    package: Package,
+}
+
+fn digest_hex(package: &Package) -> String {
+    let mut digest = String::with_capacity(64);
+    for byte in package.digest() {
+        let _ = write!(digest, "{byte:02x}");
+    }
+    digest
+}
+
+fn builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
+    static BUILTINS: OnceLock<Result<Vec<BuiltinPackage>, tixology_workflow::ValidationError>> =
+        OnceLock::new();
+    let packages = BUILTINS
+        .get_or_init(|| {
+            SOURCES
+                .into_iter()
+                .map(|source| {
+                    let package = Package::parse_turtle(source)?;
+                    let digest = digest_hex(&package);
+                    Ok(BuiltinPackage {
+                        digest,
+                        source,
+                        package,
+                    })
+                })
+                .collect()
+        })
+        .as_ref()
+        .map_err(|_| Failure::internal())?;
+    packages
+        .iter()
+        .find(|entry| entry.digest == digest)
+        .ok_or_else(|| Failure::bad_request("unknown workflow package digest"))
+}
+
+fn conflict(message: &str) -> Failure {
+    Failure::new(409, message)
+}
+
+impl Operation<'_> {
+    pub(super) fn read_workflow(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        let pin = self.workflow_pin(id)?;
+        let mut result = json!({"id": id, "workflow": pin});
+        if let Some(pin) = pin {
+            let digest = pin["digest"].as_str().ok_or_else(Failure::internal)?;
+            let state = pin["state"].as_str().ok_or_else(Failure::internal)?;
+            let package = self.pinned_workflow_package(digest)?;
+            result["work_revision"] =
+                json!(self.effective_work_revision(id)?.unwrap_or(node.version));
+            let steps = package
+                .steps_at(state)
+                .map(|(role, event, transition)| {
+                    let unavailable =
+                        if let Some(adapter) = workflow_adapter(digest, transition.id()) {
+                            self.intake_blocker(id, &node.path, adapter)?
+                        } else {
+                            Some("missing_adapter")
+                        };
+                    Ok(json!({
+                        "transition": transition.id(),
+                        "role": role,
+                        "event": event,
+                        "operation": transition.operation().map(AdapterOperation::name),
+                        "required_evidence": transition.evidence().iter()
+                            .map(|item| item.name()).collect::<Vec<_>>(),
+                        "unavailable": unavailable,
+                    }))
+                })
+                .collect::<Result<Vec<_>, Failure>>()?;
+            result["steps"] = json!(steps);
+            result["receipts"] = json!(self.workflow_receipts(id)?);
+        }
+        Ok(result)
+    }
+
+    pub(super) fn pinned_workflow_package(&self, digest: &str) -> Result<Package, Failure> {
+        let source = self
+            .query(
+                "SELECT turtle FROM workflow_packages WHERE digest = ?1",
+                &[json!(digest)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let package =
+            Package::parse_turtle(source["turtle"].as_str().ok_or_else(Failure::internal)?)
+                .map_err(|_| Failure::internal())?;
+        if digest_hex(&package) != digest {
+            return Err(Failure::internal());
+        }
+        Ok(package)
+    }
+
+    pub(super) fn workflow_pin(&self, id: &str) -> Result<Option<Value>, Failure> {
+        Ok(self
+            .query(
+                "SELECT package.workflow_id AS id, package.version, pin.digest, pin.state
+                 FROM task_workflow_pins pin
+                 JOIN workflow_packages package ON package.digest = pin.digest
+                 WHERE pin.task_id = ?1",
+                &[json!(id)],
+            )?
+            .pop())
+    }
+
+    pub(super) fn pin_new_workflow(&self, id: &str, digest: &str) -> Result<(), Failure> {
+        if let Some(current) = self.workflow_pin(id)? {
+            return if current["digest"] == digest {
+                Ok(())
+            } else {
+                Err(conflict("task already has a different pinned workflow"))
+            };
+        }
+        let acceptance = self
+            .query(
+                "SELECT accepted_at, EXISTS (
+                    SELECT 1 FROM task_claim_acquisitions WHERE task_id = ?1
+                 ) AS prior_claim FROM nodes WHERE id = ?1 AND task_open = 1",
+                &[json!(id)],
+            )?
+            .pop()
+            .ok_or_else(|| conflict("task cannot be accepted"))?;
+        if !acceptance["accepted_at"].is_null() {
+            return Err(conflict("accepted task cannot be assigned a workflow"));
+        }
+        if acceptance["prior_claim"]
+            .as_u64()
+            .ok_or_else(Failure::internal)?
+            != 0
+        {
+            return Err(conflict(
+                "previously claimed task cannot be assigned a workflow",
+            ));
+        }
+        let entry = builtin(digest)?;
+        self.query(
+            "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+             VALUES (?1, ?2, ?3, ?4) ON CONFLICT(digest) DO NOTHING",
+            &[
+                json!(entry.digest),
+                json!(entry.package.id()),
+                json!(entry.package.version()),
+                json!(entry.source),
+            ],
+        )?;
+        self.query(
+            "INSERT INTO task_workflow_pins (task_id, digest, state) VALUES (?1, ?2, ?3)",
+            &[
+                json!(id),
+                json!(entry.digest),
+                json!(entry.package.initial()),
+            ],
+        )?;
+        Ok(())
+    }
+}

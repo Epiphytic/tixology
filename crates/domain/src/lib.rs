@@ -32,6 +32,8 @@ mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
+mod workflow_events;
+mod workflow_packages;
 
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{
@@ -91,6 +93,8 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_POOLS,
     MIGRATION_PHASE_ACCEPTANCE,
     MIGRATION_ACTIONS,
+    include_str!("../../../migrations/0016_workflow_packages.sql"),
+    include_str!("../../../migrations/0017_workflow_transition_receipts.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -324,7 +328,12 @@ fn dispatch_with_context(
                 .register_action_run(id)
                 .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["tasks", _, "actions", "purge"]) => false,
+        ("POST", ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events"]) => false,
+        ("GET", ["tasks", id, "workflow"]) => {
+            return operation
+                .read_workflow(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "status"]) => {
             return operation
                 .get_task_status(id)
@@ -415,6 +424,7 @@ fn dispatch_with_context(
             operation.override_phase_prerequisite(id, producer)
         }
         ["tasks", id, "accept"] => operation.accept_workflow_task(id),
+        ["tasks", id, "workflow", "events"] => operation.apply_workflow_event(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),

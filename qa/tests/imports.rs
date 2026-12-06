@@ -636,3 +636,96 @@ fn a_source_closure_can_sync_after_native_completion() {
     source.as_object_mut().unwrap().remove("closed_at");
     post(source, Some("trust_import"), 409);
 }
+
+#[test]
+fn workflow_pin_blocks_completion_from_a_source_import() {
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/task/managed-import/";
+    p.check(
+        1,
+        "POST",
+        "/phases",
+        Some(json!({"id":"managed","path":destination})),
+        201,
+    );
+    let mut source = issue("task", "Managed", "2026-01-01T00:00:00Z");
+    let accept = |source: &Value, status| {
+        let mut body = envelope("beads", destination, "board", &source.to_string());
+        body["policy"] = json!("trust_import");
+        p.check(1, "POST", "/imports", Some(body), status)
+    };
+    accept(&source, 200);
+    let id = imported_id(&p, destination, "board", "task");
+    let workflow_digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+    p.check(
+        1,
+        "POST",
+        &format!("/tasks/{id}/accept"),
+        Some(json!({ "workflow_digest":workflow_digest })),
+        200,
+    );
+    source["status"] = "closed".into();
+    source["updated_at"] = "2026-01-02T00:00:00Z".into();
+    source["closed_at"] = "2026-01-02T00:00:00Z".into();
+    accept(&source, 409);
+    let current = p.check(1, "GET", &format!("/tasks/{id}/status"), None, 200);
+    assert_eq!(current["status"], "open");
+}
+
+#[test]
+fn signed_workflow_review_preserves_the_reviewed_import_revision() {
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/task/managed-import/";
+    p.check(
+        1,
+        "POST",
+        "/phases",
+        Some(json!({"id":"managed","path":destination})),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({"id":"phase-reviewer","parent_id":"root-task",
+        "recipient":common::pubkey(2),"branch":destination,"actions":["read","approve"]})),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/phases/authority",
+        Some(json!({"grant":"phase-reviewer"})),
+        201,
+    );
+    let mut source = issue("task", "Reviewed title", "2026-01-01T00:00:00Z");
+    let import = |record: &Value, status| {
+        let mut body = envelope("beads", destination, "board", &record.to_string());
+        body["policy"] = json!("trust_import");
+        p.check(1, "POST", "/imports", Some(body), status)
+    };
+    import(&source, 200);
+    let id = imported_id(&p, destination, "board", "task");
+    let digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+    p.check(
+        1,
+        "POST",
+        &format!("/tasks/{id}/accept"),
+        Some(json!({"workflow_digest":digest})),
+        200,
+    );
+    p.check(2,"POST",&format!("/tasks/{id}/workflow/events"),Some(json!({
+        "idempotency_key":"review",
+        "workflow_digest":digest,
+        "transition":"https://tixology.dev/workflows/reviewed-build#accept-phase-transition",
+        "expected_state":"https://tixology.dev/workflows/reviewed-build#phase-dependency-review",
+        "expected_revision":1
+    })),200);
+    source["title"] = "Changed after review".into();
+    source["updated_at"] = "2026-01-02T00:00:00Z".into();
+    import(&source, 409);
+    let node = p.check(1, "GET", &format!("/nodes/{id}"), None, 200);
+    assert_eq!(node["title"], "Reviewed title");
+}

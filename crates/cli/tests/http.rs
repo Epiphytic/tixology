@@ -1250,6 +1250,19 @@ fn x509_profile_requires_tls_before_opening_workload_socket() {
 }
 
 #[test]
+fn workflow_status_requests_scoped_server_readback() {
+    let output = exchange(
+        &["workflow", "status", "managed"],
+        b"",
+        "GET /projects/sample/tasks/managed/workflow HTTP/1.1",
+        b"",
+        OK,
+    );
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"{\"ok\":true}\n");
+}
+
+#[test]
 fn turtle_import_resolves_external_base_before_sending_to_legacy_route() {
     let body = serde_json::json!({
         "format": "turtle",

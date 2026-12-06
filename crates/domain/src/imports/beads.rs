@@ -504,6 +504,15 @@ impl Operation<'_> {
     fn write_beads_task(&self, input: &Import, candidate: &Candidate) -> Result<(), Failure> {
         let issue = &candidate.issue;
         let completion = issue.completed_at.map(completion_seconds);
+        if completion.is_some()
+            && !candidate.has_native_completion()
+            && self.workflow_pin(&candidate.id)?.is_some()
+        {
+            return Err(conflict(
+                &issue.id,
+                "pinned workflow controls task completion",
+            ));
+        }
         let rows = self.query(
             "INSERT INTO nodes (id, path, title, document, task_open) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, document = excluded.document,

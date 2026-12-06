@@ -4,7 +4,7 @@ use tixology::Node;
 
 use crate::{
     Db, Failure, Operation, Request,
-    authority::{APPROVE, READ},
+    authority::{APPROVE, Grant, READ},
     forest::{not_found, tree, validated},
     tasks::claim_id,
     validate_id,
@@ -214,32 +214,49 @@ impl Operation<'_> {
         serde_json::from_value(row).map_err(|_| Failure::internal())
     }
 
-    fn has_workflow_root(&self) -> Result<bool, Failure> {
-        Ok(self.effective_grants()?.iter().any(|grant| {
-            grant.branch == "/task/"
-                && grant.parent_id.is_none()
-                && grant.deployment_depth.unwrap_or(grant.depth) == 1
-                && grant.actions & APPROVE != 0
-        }))
+    fn workflow_root(&self) -> Result<Option<Grant>, Failure> {
+        Ok(self
+            .effective_grants()?
+            .into_iter()
+            .filter(|grant| {
+                grant.branch == "/task/"
+                    && grant.parent_id.is_none()
+                    && grant.deployment_depth.unwrap_or(grant.depth) == 1
+                    && grant.actions & APPROVE != 0
+            })
+            .min_by(|left, right| left.id.cmp(&right.id)))
     }
 
-    fn require_workflow_approval(&self, path: &str) -> Result<(), Failure> {
-        if self.has_workflow_root()? {
-            return Ok(());
+    fn has_workflow_root(&self) -> Result<bool, Failure> {
+        Ok(self.workflow_root()?.is_some())
+    }
+
+    pub(super) fn workflow_approval_grants(&self, path: &str) -> Result<Vec<Grant>, Failure> {
+        if let Some(root) = self.workflow_root()? {
+            return Ok(vec![root]);
         }
         let candidates = self.query(
             "SELECT g.id FROM workflow_phase_authority a JOIN grants g ON g.id = a.grant_id
              WHERE g.recipient = ?1 AND g.tree = 'task' AND (g.actions & ?2) != 0
-               AND substr(?3, 1, length(g.branch)) = g.branch",
+               AND substr(?3, 1, length(g.branch)) = g.branch
+             ORDER BY g.id",
             &[json!(self.req.principal), json!(APPROVE), json!(path)],
         )?;
+        let mut grants = Vec::new();
         for candidate in candidates {
             let id = candidate["id"].as_str().ok_or_else(Failure::internal)?;
-            if self.live_grant(id)?.is_some() {
-                return Ok(());
+            if let Some(grant) = self.live_grant(id)? {
+                grants.push(grant);
             }
         }
-        Err(self.denied_node_mutation(path)?)
+        Ok(grants)
+    }
+
+    fn require_workflow_approval(&self, path: &str) -> Result<(), Failure> {
+        if self.workflow_approval_grants(path)?.is_empty() {
+            return Err(self.denied_node_mutation(path)?);
+        }
+        Ok(())
     }
 
     pub(super) fn designate_phase_authority(&self) -> Result<Value, Failure> {
@@ -305,6 +322,21 @@ impl Operation<'_> {
             ));
         }
         self.require_workflow_approval(&path)?;
+        let upper = format!("{}0", path.strip_suffix('/').ok_or_else(Failure::internal)?);
+        if !self
+            .query(
+                "SELECT 1 AS reviewed FROM nodes n
+             WHERE n.path >= ?1 AND n.path < ?2 AND n.task_open = 1
+               AND EXISTS (SELECT 1 FROM workflow_transition_receipts r WHERE r.task_id = n.id)
+             LIMIT 1",
+                &[json!(path), json!(upper)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict(
+                "phase cannot change a reviewed task's containing phases",
+            ));
+        }
         let row = self
             .query(
                 "INSERT INTO workflow_phases (id, path) VALUES (?1, ?2)
@@ -313,7 +345,6 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(|| conflict("phase ID or path already exists"))?;
-        let upper = format!("{}0", path.strip_suffix('/').ok_or_else(Failure::internal)?);
         self.query(
             "INSERT INTO workflow_phase_members (phase_id, task_id)
              SELECT ?1, id FROM nodes WHERE path >= ?2 AND path < ?3",
@@ -367,14 +398,23 @@ impl Operation<'_> {
     pub(super) fn accept_workflow_task(&self, id: &str) -> Result<Value, Failure> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct AcceptTask {}
-        let AcceptTask {} = self.parse()?;
+        struct AcceptTask {
+            workflow_digest: Option<String>,
+        }
+        let AcceptTask { workflow_digest } = self.parse()?;
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" {
             return Err(not_found());
         }
         self.require_workflow_approval(&node.path)?;
-        self.accept_task_node(id)
+        if let Some(digest) = workflow_digest {
+            self.pin_new_workflow(id, &digest)?;
+        }
+        let mut accepted = self.accept_task_node(id)?;
+        if let Some(pin) = self.workflow_pin(id)? {
+            accepted["workflow"] = pin;
+        }
+        Ok(accepted)
     }
 
     pub(super) fn accept_workflow_phase(&self, id: &str) -> Result<Value, Failure> {
@@ -432,6 +472,20 @@ impl Operation<'_> {
         let consumer_phase = self.workflow_phase(consumer)?;
         self.require_workflow_approval(&consumer_phase.path)?;
         let producer_phase = self.require_readable_phase(&producer)?;
+        if !self
+            .query(
+                "SELECT 1 AS reviewed FROM workflow_phase_members m
+             JOIN nodes n ON n.id = m.task_id
+             JOIN workflow_transition_receipts r ON r.task_id = n.id
+             WHERE m.phase_id = ?1 AND n.task_open = 1 LIMIT 1",
+                &[json!(consumer)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict(
+                "phase prerequisites cannot change after member review",
+            ));
+        }
         if consumer_phase.path.starts_with(&producer_phase.path)
             || producer_phase.path.starts_with(&consumer_phase.path)
         {

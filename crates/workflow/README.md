@@ -86,3 +86,42 @@ The shared engine tests walk each package through intake, enrollment, artifact
 submission, independent ontology and tix reviews, integration, and terminal
 closeout. Existing task-loop tooling remains the entry point for an agent
 working on a live tix. [Current task loop](../../docs/task-loop.md).
+
+## Phase intake in the runtime draft
+
+The preproduction server can pin a built-in digest at first acceptance and
+record an independent phase dependency review for the predetermined-tree
+package. A project coordinator uses the existing workflow approval authority
+to accept a newly scoped task. Supply `workflow_digest` on the signed
+`POST /tasks/ID/accept` request. A separate authorized reviewer can inspect
+the pinned state, current work revision, and each step's availability:
+
+```sh
+tix workflow status ID
+```
+
+For the supported phase review step, submit the following fields to
+`tix request POST /tasks/ID/workflow/events --json FILE`. Use the digest,
+state, transition, and revision from the task's current response.
+
+```json
+{
+  "idempotency_key": "approve-phase-dependencies",
+  "workflow_digest": "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c",
+  "transition": "https://tixology.dev/workflows/reviewed-build#accept-phase-transition",
+  "expected_state": "https://tixology.dev/workflows/reviewed-build#phase-dependency-review",
+  "expected_revision": 1
+}
+```
+
+The server checks the signer's live workflow approval grant and independence
+from the acceptor and assigned builder. Assign the builder before pinning. It checks the work revision and live
+prerequisites, then saves the resulting state and receipt in one transaction.
+An equivalent retry with the same operation key returns the receipt while its
+signer retains review scope. Readers of the task can inspect receipt metadata. The evidence digest and
+full grant and prerequisite snapshots stay in server storage. The review
+snapshot allows up to 256 task and phase prerequisite entries combined.
+
+The phase decision advances the package to enrollment. The draft reports
+`missing_adapter` for enrollment and keeps managed work out of the legacy
+builder queue. Run this unfinished workflow on a disposable server.
