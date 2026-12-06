@@ -3,5 +3,11 @@ name = "tixology"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+rdf = ["dep:oxrdf", "dep:oxttl", "dep:sha2"]
+
 [dependencies]
+oxrdf = { version = "=0.3.5", optional = true }
+oxttl = { version = "=0.2.5", optional = true }
+sha2 = { version = "0.10", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
