@@ -132,6 +132,17 @@ fn open_config(path: &Path) -> Result<Config, CliError> {
         .map_err(|(code, error)| (code, format!("{}: {error}", path.display()).into()))
 }
 
+pub(crate) fn trace_target() -> Result<(Option<String>, Option<String>), CliError> {
+    let Some(path) = client_path() else {
+        return Ok((None, None));
+    };
+    let config = open_config(&path)?;
+    Ok((
+        config.get("ORIGIN").map(str::to_owned),
+        config.get("PROJECT").map(str::to_owned),
+    ))
+}
+
 pub(crate) fn apply_defaults(options: &mut Options) -> Result<(), CliError> {
     let load_target = !matches!(options.command, Command::Pubkey)
         && (options.origin.is_none() || options.project.is_none());

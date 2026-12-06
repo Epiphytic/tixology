@@ -9,18 +9,29 @@ import subprocess
 import sys
 
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
+from trace_context import configure, dropped
+from turn_binding import read_binding
 from worker_loop import serve
 
 
 def attached_host(binary, command):
+    try:
+        path = os.environ.get("TIXOLOGY_TURN_BINDING")
+        binding = read_binding(Path(path)) if path else None
+    except (OSError, ValueError, AttributeError):
+        dropped()
+        binding = None
+    env = configure(command, binding)
+
     # exec preserves this PID. Register it before the host can run any hooks.
     registered = subprocess.run(
         [binary, "credentials", "attach", "--pid", str(os.getpid())],
-        cwd=workspace_directory(), check=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        cwd=workspace_directory(), env=env, check=False,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
     )
     if registered.returncode:
         return registered.returncode
-    os.execvp(command[0], command)
+    os.execvpe(command[0], command, env)
 
 
 def launch(binary, runner, command, env=None):
@@ -54,8 +65,16 @@ def launch(binary, runner, command, env=None):
 def main(arguments):
     pin_workspace(identity_selection())
     binary = tix_binary()
+    internal = arguments[:1] in (["--in-session"], ["--attached-host"], ["--supervised-loop"])
+    socket = os.environ.get("TIXOLOGY_SESSION_SOCKET")
+    capability = os.environ.get("TIXOLOGY_SESSION_CAPABILITY")
+    if (internal or socket is not None or capability is not None) and not (socket and capability):
+        raise ValueError("a complete Tixology signing session is required")
     if arguments and arguments[0] == "--attached-host":
         return attached_host(binary, arguments[1:])
+    in_session = bool(arguments and arguments[0] == "--in-session")
+    if in_session:
+        arguments = arguments[1:]
     supervised = bool(arguments and arguments[0] == "--supervised-loop")
     if supervised:
         arguments = arguments[1:]
@@ -69,6 +88,15 @@ def main(arguments):
         parser.error("provide a host command after --")
     if options.max_tickets is not None and (not options.loop or options.max_tickets < 1):
         parser.error("--max-tickets requires --loop and a positive count")
+    if not supervised and not in_session:
+        if options.loop:
+            os.environ.pop("TIXOLOGY_TURN_BINDING", None)
+        if socket:
+            subprocess.run([binary, "session", "check"], cwd=workspace_directory(), check=True,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        else:
+            os.execv(binary, [binary, "session", "run", "--", sys.executable,
+                              str(Path(__file__).resolve()), "--in-session", *arguments])
     if supervised:
         return serve(binary, options.loop, options.max_tickets,
                      lambda env: launch(binary, "--attached-host", host, env))

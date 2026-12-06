@@ -129,6 +129,17 @@ impl Checkout {
         location("repository", self.common_dir(), None)
     }
 
+    pub(crate) fn trace_ids(&self) -> Result<(String, String)> {
+        Ok((
+            scope_id("repository", self.common_dir(), None)?,
+            scope_id(
+                "worktree",
+                self.worktree_git_dir(),
+                Some(self.worktree_root()),
+            )?,
+        ))
+    }
+
     fn enrolled_repository(&self) -> Result<Option<Binding>> {
         let repository = Binding::read(&self.repository_binding()?)?;
         if let Some(repository) = &repository
@@ -140,6 +151,13 @@ impl Checkout {
             ));
         }
         Ok(repository)
+    }
+
+    pub(crate) fn trace_binding(&self) -> Result<Option<Binding>> {
+        if let Some(binding) = Binding::read(&self.worktree_binding()?)? {
+            return Ok(Some(binding));
+        }
+        self.enrolled_repository()
     }
 
     pub(crate) fn worktree_binding(&self) -> Result<PathBuf> {
@@ -174,6 +192,10 @@ pub(crate) fn worktree_location(metadata_dir: &Path, root: &Path) -> Result<Path
 fn location(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<PathBuf> {
     let directory =
         scope_dir().ok_or_else(|| input_error("set HOME or an absolute XDG_CONFIG_HOME"))?;
+    Ok(directory.join(format!("{}.json", scope_id(scope, metadata_dir, root)?)))
+}
+
+fn scope_id(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<String> {
     let mut digest = Sha256::new();
     digest.update(scope);
     digest.update(b"\0");
@@ -198,8 +220,7 @@ fn location(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<Pat
         digest.update(b"\0");
         digest.update(root.as_os_str().as_encoded_bytes());
     }
-    let name = format!("{}.json", hex::encode(digest.finalize()));
-    Ok(directory.join(name))
+    Ok(hex::encode(digest.finalize()))
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -288,8 +309,11 @@ impl Binding {
         Ok(())
     }
 
-    fn credentials(&self) -> Result<Credentials> {
-        let credentials = Credentials::from_env(Some(&self.profile))?;
+    fn credentials(&self, preloaded: Option<Credentials>) -> Result<Credentials> {
+        let credentials = match preloaded {
+            Some(credentials) => credentials,
+            None => Credentials::from_env(Some(&self.profile))?,
+        };
         if credentials.public_key().map_err(input_error)? != self.public_key {
             return Err(input_error(
                 "Git scope signer does not match its pinned public key",
@@ -303,6 +327,7 @@ pub(crate) fn apply_defaults(
     options: &mut Options,
     explicit_signer: bool,
     explicit_site: bool,
+    preloaded: &mut Option<Credentials>,
 ) -> Result<(bool, Option<Credentials>)> {
     let complete_target = match &options.site {
         Some(_) => explicit_site,
@@ -352,7 +377,7 @@ pub(crate) fn apply_defaults(
         return Err(inherited_signer_error());
     } else if let Some(profile) = &options.profile {
         if !unconfigured_linked && *profile == binding.profile {
-            binding.credentials()?
+            binding.credentials(preloaded.take())?
         } else {
             // A launcher may supply a separately provisioned worker. A worktree
             // signer belongs to its own checkout even when the project matches.
@@ -366,7 +391,10 @@ pub(crate) fn apply_defaults(
             if origin != binding.origin || project != binding.project {
                 return Err(inherited_signer_error());
             }
-            let credentials = Credentials::from_env(Some(profile))?;
+            let credentials = match preloaded.take() {
+                Some(credentials) => credentials,
+                None => Credentials::from_env(Some(profile))?,
+            };
             if credentials.public_key().map_err(input_error)? != public_key {
                 return Err(input_error(
                     "managed worker does not match its pinned public key",
@@ -380,7 +408,7 @@ pub(crate) fn apply_defaults(
                 "unconfigured linked worktree; run tix init --worktree or select a scoped identity",
             ));
         }
-        let credentials = binding.credentials()?;
+        let credentials = binding.credentials(preloaded.take())?;
         options.profile = Some(binding.profile);
         credentials
     };

@@ -38,7 +38,7 @@ def serve(binary, directory, max_tickets, launch):
     hook = Path(__file__).with_name("turn-update.py")
     launched = 0
     for key in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_TURN_BINDING",
-                "TIXOLOGY_CLAIM_CONTEXT", "TIXOLOGY_TURN_HOOK"):
+                "TIXOLOGY_CLAIM_CONTEXT", "TIXOLOGY_TURN_HOOK", "TIXOLOGY_TRACE_REVISION"):
         os.environ.pop(key, None)
     while max_tickets is None or launched < max_tickets:
         state = Path(tempfile.mkdtemp(prefix="claim-", dir=directory))
@@ -57,6 +57,9 @@ def serve(binary, directory, max_tickets, launch):
             context.write_text(json.dumps(claim), encoding="utf-8")
             turn_env = {**os.environ, "TIXOLOGY_TURN_BINDING": str(binding),
                         "TIXOLOGY_CLAIM_CONTEXT": str(context), "TIXOLOGY_TURN_HOOK": str(hook)}
+            revision = claim.get("revision")
+            if type(revision) is int and revision > 0:
+                turn_env["TIXOLOGY_TRACE_REVISION"] = str(revision)
             if launch(turn_env) != 0:
                 raise ValueError("agent host failed")
             updates = read_result([sys.executable, hook, "status"], env=turn_env)
@@ -67,11 +70,12 @@ def serve(binary, directory, max_tickets, launch):
                 raise ValueError("the service did not confirm completion")
         except BaseException:
             if binding.exists():
-                print(f"Worker stopped. Resume with binding {binding}", file=sys.stderr)
+                print(f"Worker stopped. Retained binding {binding}. Restart the loop with the same signer to resume its live claim.", file=sys.stderr)
             elif not any(state.iterdir()):
                 state.rmdir()
             raise
-        for file in (context, binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.lock"), binding):
+        for file in (context, binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
+                     binding.with_suffix(".json.lock"), binding):
             file.unlink(missing_ok=True)
         if not any(state.iterdir()):
             state.rmdir()

@@ -1074,6 +1074,10 @@ fn wait_resumes_an_idempotent_claim_check_after_transient_server_failure() {
                 Err(e) => panic!("{e}"),
             }
         };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         let mut reader = BufReader::new(&mut stream);
         let mut line = String::new();
         let mut length = 0;

@@ -20,19 +20,20 @@ FEDERATED_CONFIG = fixture_json("federated-auth.json")
 
 
 @contextmanager
-def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG, *, executable=None):
+def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG, *, executable=None, environment=None):
     manifest = ROOT / "crates/native/Cargo.toml"
     profile_args = ["--release"] if release else []
     profile_dir = "release" if release else "debug"
     if executable is None:
         subprocess.run(["cargo", "build", "--locked", *profile_args, "--manifest-path", manifest], check=True)
         executable = manifest.parent / "target" / profile_dir / "tixology-native"
+    server_env = os.environ if environment is None else environment
     server = subprocess.Popen(
         [executable, "--port", "0", "--db-dir", state],
         stdout=subprocess.PIPE, text=True,
         env={
             # Port zero selects a new origin. An enclosing fixture may export its own.
-            **{name: value for name, value in os.environ.items() if name != "TIXOLOGY_ORIGIN"},
+            **{name: value for name, value in server_env.items() if name != "TIXOLOGY_ORIGIN"},
             **({"TIXOLOGY_COLD_ROOT": cold_root} if cold_root else {}),
             "TIXOLOGY_JWT_CONFIG": JWT_CONFIG,
             "TIXOLOGY_FEDERATED_AUTH_CONFIG": federated_config,
@@ -72,8 +73,12 @@ if __name__ == "__main__":
     for host in (native, worker):
         with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state, host(state) as url:
             print(f"Checking {host.__name__} at {url}", flush=True)
-            exercise_approval_terminal(cli, url)
+            # Tix subprocesses run inside this checkout, which may be enrolled
+            # against a real service. Isolate the per-user binding registry.
+            client_env = {**os.environ, "XDG_CONFIG_HOME": str(Path(state) / "client-config"),
+                          "XDG_STATE_HOME": str(Path(state) / "client-state")}
+            exercise_approval_terminal(cli, url, client_env)
             subprocess.run(
                 ["cargo", "test", "--locked", "--manifest-path", ROOT / "qa/Cargo.toml"],
-                env={**os.environ, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
+                env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
             )

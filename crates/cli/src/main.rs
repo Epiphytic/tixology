@@ -1,6 +1,7 @@
 mod agent;
 mod auth;
 mod claim_commands;
+mod execution_trace;
 mod federation;
 mod init;
 mod keystore;
@@ -8,7 +9,10 @@ mod lifecycle;
 mod oidc;
 mod scope_config;
 mod secrets_runtime;
+mod session;
 mod setup;
+mod trace_report;
+mod trace_store;
 mod workload_tls;
 
 use std::{
@@ -43,6 +47,8 @@ use url::{Host, Url};
 use zeroize::Zeroizing;
 
 use auth::Credentials;
+use execution_trace::Clock;
+use trace_store::TraceKind;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type CliError = (u8, Box<dyn Error>);
@@ -123,12 +129,21 @@ struct Options {
     /// Explicitly selected non-secret signer pointer
     #[arg(long, global = true, env = "TIXOLOGY_IDENTITY_FILE")]
     identity_file: Option<std::path::PathBuf>,
+    /// Print structured execution diagnostics to standard error
+    #[arg(long, global = true)]
+    debug: bool,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start a temporary signing session for a local command
+    #[command(subcommand)]
+    Session(session::Control),
+    /// Collect, inspect or delete checkout-scoped execution traces
+    #[command(subcommand)]
+    Trace(execution_trace::Control),
     /// Track worker processes and collect retired credentials
     #[command(subcommand)]
     Credentials(lifecycle::Command),
@@ -417,7 +432,9 @@ impl Command {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
             Self::Secrets(cmd) => cmd.request()?,
-            Self::Ticket(_)
+            Self::Trace(_)
+            | Self::Session(_)
+            | Self::Ticket(_)
             | Self::Credentials(_)
             | Self::Subagent(_)
             | Self::Approvals { .. }
@@ -434,7 +451,7 @@ impl Command {
                 unreachable!("local command does not use HTTP")
             }
             Self::Bootstrap { recipient } => {
-                if !matches!(credentials, Credentials::Nostr(_)) {
+                if !credentials.is_nostr() {
                     return Err("bootstrap requires the Nostr operator key".into());
                 }
                 let recipient = match recipient {
@@ -667,27 +684,65 @@ fn connect_watch(
         .max_message_size(Some(MAX_BODY))
         .max_frame_size(Some(MAX_BODY));
     let (socket, _) = if let Credentials::X509(tls) = credentials {
-        let stream = TcpStream::connect((
+        let clock = Clock::start();
+        let address = (
             url.host_str()
                 .ok_or_else(|| input_error("missing watch host"))?,
             url.port_or_known_default()
                 .ok_or_else(|| input_error("missing watch port"))?,
-        ))
-        .map_err(failure)?;
-        tungstenite::client_tls_with_config(
+        );
+        let stream = TcpStream::connect(address).map_err(failure);
+        let stream = match stream {
+            Ok(stream) => stream,
+            Err(error) => {
+                execution_trace::request(&request, clock, None, error.0, false);
+                return Err(error);
+            }
+        };
+        let result = tungstenite::client_tls_with_config(
             outgoing,
             stream,
             Some(config),
             Some(tungstenite::Connector::Rustls(tls.socket.clone())),
-        )
-        .map_err(|_| failure("X.509 watch handshake failed"))?
+        );
+        let status = match &result {
+            Ok((_, response)) => Some(response.status().as_u16()),
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
+                Some(response.status().as_u16())
+            }
+            Err(_) => None,
+        };
+        execution_trace::request(&request, clock, status, u8::from(result.is_err()), false);
+        result.map_err(|_| failure("X.509 watch handshake failed"))?
     } else {
-        let result = connect_with_config(outgoing, Some(config), 0);
+        let attempt = |outgoing, retry| {
+            let clock = Clock::start();
+            let result = connect_with_config(outgoing, Some(config), 0);
+            let (status, code) = match &result {
+                Ok((_, response)) => (Some(response.status().as_u16()), 0),
+                Err(tungstenite::Error::Http(response)) => {
+                    let status = response.status();
+                    (
+                        Some(status.as_u16()),
+                        if status.is_server_error() || status.as_u16() == 429 {
+                            3
+                        } else {
+                            1
+                        },
+                    )
+                }
+                Err(tungstenite::Error::Io(_)) => (None, 3),
+                Err(_) => (None, 1),
+            };
+            execution_trace::request(&request, clock, status, code, retry);
+            result
+        };
+        let result = attempt(outgoing, false);
         let result = if let Err(tungstenite::Error::Http(response)) = &result
             && let Some(nonce) =
                 resource_challenge(credentials, response.status(), response.headers())
         {
-            connect_with_config(handshake(Some(nonce))?, Some(config), 0)
+            attempt(handshake(Some(nonce))?, true)
         } else {
             result
         };
@@ -714,14 +769,23 @@ fn watch(
 ) -> std::result::Result<(), CliError> {
     let mut socket = connect_watch(request, url, credentials)?;
     let mut output = io::stdout().lock();
+    let mut clock = Clock::start();
     loop {
-        match socket.read().map_err(failure)? {
+        let message = socket.read();
+        execution_trace::wait_message(clock, &message);
+        match message.map_err(failure)? {
             Message::Text(text) => {
                 let event: Value = serde_json::from_str(text.as_str()).map_err(failure)?;
                 writeln!(output, "{event}").map_err(failure)?;
                 output.flush().map_err(failure)?;
+                clock = Clock::start();
             }
-            Message::Ping(_) => socket.flush().map_err(failure)?,
+            Message::Ping(_) => {
+                if let Err(error) = socket.flush() {
+                    execution_trace::socket_wait_outcome(clock, "disconnected");
+                    return Err(failure(error));
+                }
+            }
             Message::Close(frame) => {
                 let _ = socket.flush();
                 if let Some(frame) = frame
@@ -834,6 +898,33 @@ fn response(
         }
         .map_err(unknown_outcome)
     };
+    let attempt = |nonce: Option<&str>| {
+        let clock = Clock::start();
+        let result = attempt(nonce);
+        execution_trace::request(
+            &request,
+            clock,
+            result
+                .as_ref()
+                .ok()
+                .map(|response| response.status().as_u16()),
+            result.as_ref().map_or_else(
+                |(code, _)| *code,
+                |response| {
+                    let status = response.status();
+                    if status.is_success() {
+                        0
+                    } else if status.is_server_error() || status.as_u16() == 429 {
+                        3
+                    } else {
+                        1
+                    }
+                },
+            ),
+            nonce.is_some(),
+        );
+        result
+    };
     let mut response = attempt(None)?;
     if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers()) {
         response = attempt(Some(nonce))?;
@@ -865,10 +956,16 @@ fn send(
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
     let stream_export = request.route.starts_with("/exports/");
+    let outcome = execution_trace::task_response_kind(&request);
     let mut response = response(request, url, credentials)?;
     let mut output = io::stdout().lock();
     if !stream_export {
         let body = Zeroizing::new(response.body_mut().read_to_vec().map_err(unknown_outcome)?);
+        if let Some(kind) = outcome
+            && let Ok(value) = serde_json::from_slice::<Value>(&body)
+        {
+            execution_trace::task_response(kind, &value);
+        }
         output.write_all(&body).map_err(unknown_outcome)?;
         if !body.is_empty() && !body.ends_with(b"\n") {
             output.write_all(b"\n").map_err(unknown_outcome)?;
@@ -894,17 +991,59 @@ fn send(
 }
 
 fn main() -> ExitCode {
-    let mut matches = Options::command().get_matches();
+    let clock = Clock::start();
+    let mut matches = Options::command()
+        .try_get_matches()
+        .unwrap_or_else(|error| {
+            if trace_store::TraceStore::might_be_enabled() {
+                execution_trace::parse_exit(clock, &error);
+            }
+            error.exit()
+        });
     let given = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
     let explicit_signer = given("profile") || given("identity_file");
     let explicit_site = given("site");
+    let mut command = Vec::new();
+    let mut level = &matches;
+    while let Some((name, child)) = level.subcommand() {
+        command.push(name.to_owned());
+        level = child;
+    }
     let options = Options::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
-    match run(options, explicit_signer, explicit_site) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err((code, error)) => {
-            eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
-            ExitCode::from(code)
-        }
+    let is_trace_control = matches!(options.command, Command::Trace(_));
+    #[cfg(target_os = "macos")]
+    keystore::configure_interaction(allows_keychain_ui(
+        &options.command,
+        io::stdin().is_terminal() && io::stderr().is_terminal(),
+    ));
+    let result = if is_trace_control {
+        execution_trace::run_control(options)
+    } else {
+        execution_trace::begin(clock, &options, command);
+        run(options, explicit_signer, explicit_site)
+    };
+    let code = result.as_ref().err().map_or(0, |(code, _)| *code);
+    if !is_trace_control {
+        execution_trace::finish(clock, code);
+    }
+    if let Err((_, error)) = result {
+        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+    }
+    ExitCode::from(code)
+}
+
+#[cfg(target_os = "macos")]
+fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
+    match command {
+        Command::Session(session::Control::Run { no_prompt, .. }) => !no_prompt,
+        Command::Key(_)
+        | Command::Init(_)
+        | Command::Setup(_)
+        | Command::Authority(_)
+        | Command::Login
+        | Command::Logout
+        | Command::Subagent(agent::SubagentCommand::New(_)) => terminal,
+        _ => false,
     }
 }
 
@@ -913,13 +1052,47 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    #[cfg(not(target_os = "macos"))]
+    if let Command::Session(session::Control::Run {
+        no_prompt: true, ..
+    }) = options.command
+    {
+        return Err(input_error(
+            "session run --no-prompt is supported on macOS only",
+        ));
+    }
+    if matches!(options.command, Command::Session(session::Control::Check)) {
+        session::require_active()?;
+    }
+    let starting_session = matches!(
+        options.command,
+        Command::Session(session::Control::Run { .. })
+    );
+    if session::active()
+        && matches!(
+            options.command,
+            Command::Session(session::Control::Run { .. })
+                | Command::Key(_)
+                | Command::Init(_)
+                | Command::Setup(_)
+                | Command::Authority(_)
+                | Command::Login
+                | Command::Logout
+                | Command::Subagent(agent::SubagentCommand::New(_))
+                | Command::Secrets(claim_commands::SecretsCommand::Runtime(_))
+        )
+    {
+        return Err(input_error(
+            "this command cannot run inside a signing session",
+        ));
+    }
     if matches!(
         options.command,
         Command::Credentials(lifecycle::Command::Gc)
     ) {
         println!(
             "{}",
-            serde_json::json!({"removed":lifecycle::collect(true)?})
+            serde_json::json!({"removed": if session::active() { 0 } else { lifecycle::collect(true)? }})
         );
         return Ok(());
     }
@@ -929,7 +1102,19 @@ fn run(
     ) {
         return scope_config::print_workspace(&options);
     }
-    if let Some(path) = options.identity_file.as_deref() {
+    if starting_session && init::has_env_credentials() {
+        return Err(input_error(
+            "signing session requires a native Nostr profile",
+        ));
+    }
+    let supplied_profile = options.profile.clone();
+    let mut pointer_credentials = None;
+    let pointer = if let Some(path) = options.identity_file.as_deref() {
+        if starting_session && path == Path::new("-") {
+            return Err(input_error(
+                "signing session requires an identity file path",
+            ));
+        }
         let pointer = agent::read_pointer(path)?;
         if options
             .profile
@@ -940,9 +1125,14 @@ fn run(
                 "profile conflicts with the selected identity file",
             ));
         }
-        agent::verify_pointer(&pointer)?;
-        options.profile = Some(pointer.profile);
-    }
+        if !starting_session {
+            pointer_credentials = Some(agent::pointer_credentials(&pointer)?);
+        }
+        options.profile = Some(pointer.profile.clone());
+        Some(pointer)
+    } else {
+        None
+    };
     let use_client_defaults = !matches!(
         options.command,
         Command::Authority(_)
@@ -952,11 +1142,29 @@ fn run(
             | Command::SpiffePrincipal { .. }
             | Command::JwtPrincipal { .. }
     );
-    let (scoped, scoped_credentials) = if use_client_defaults {
-        scope_config::apply_defaults(&mut options, explicit_signer, explicit_site)?
+    let inherited_explicit_selection = options.profile.is_some() && session::explicit_selection();
+    let checkout_clock = Clock::start();
+    let resolved = if use_client_defaults {
+        scope_config::apply_defaults(
+            &mut options,
+            explicit_signer || inherited_explicit_selection,
+            explicit_site || inherited_explicit_selection,
+            &mut pointer_credentials,
+        )
     } else {
-        (false, None)
+        Ok((false, None))
     };
+    execution_trace::emit(TraceKind::Checkout, checkout_clock, |event| {
+        event.outcome = Some(
+            match &resolved {
+                Ok((true, _)) => "scoped",
+                Ok((false, _)) => "defaults",
+                Err(_) => "failure",
+            }
+            .into(),
+        );
+    });
+    let (scoped, scoped_credentials) = resolved?;
     if let Command::Credentials(lifecycle::Command::Attach { pid }) = options.command {
         lifecycle::attach(options.profile.as_deref(), pid)?;
         return Ok(());
@@ -967,7 +1175,10 @@ fn run(
     ) {
         lifecycle::attach(options.profile.as_deref(), std::process::id())?;
     }
-    if let Err((_, cause)) = lifecycle::collect(false) {
+    if !starting_session
+        && !session::active()
+        && let Err((_, cause)) = lifecycle::collect(false)
+    {
         eprintln!("Credential cleanup pending: {cause}. Retry with tix credentials gc.");
     }
     if let Command::Init(args) = &options.command {
@@ -1064,18 +1275,71 @@ fn run(
         validate_id(project).map_err(input_error)?;
         return config.login(name, project, origin.as_deref());
     }
-    let credentials = match (&site, options.profile.as_deref()) {
-        _ if let Some(credentials) = scoped_credentials => credentials,
-        (Some(site), None) => site.credentials(false)?,
+    let session_target = if matches!(options.command, Command::Session(_)) {
+        Some(session::Target::new(
+            origin.as_deref(),
+            options.project.as_deref(),
+        )?)
+    } else {
+        None
+    };
+    let identity_clock = Clock::start();
+    let selected = (|| match (&site, options.profile.as_deref()) {
+        _ if let Some(credentials) = scoped_credentials.or(pointer_credentials) => Ok(credentials),
+        (Some(site), None) => site.credentials(false),
+        (_, profile) if session::active() || pointer.is_some() => Credentials::from_env(profile),
+        (_, Some(name)) if starting_session && federation::Profile::load(name)?.is_some() => Err(
+            input_error("signing session requires a native Nostr profile"),
+        ),
         (_, Some(name))
             if options.identity_file.is_none()
                 && let Some(profile) = federation::Profile::load(name)? =>
         {
             origin.get_or_insert_with(|| profile.origin().to_owned());
-            profile.credentials(name, origin.as_deref())?
+            profile.credentials(name, origin.as_deref())
         }
-        (_, profile) => Credentials::from_env(profile)?,
-    };
+        (_, profile) => Credentials::from_env(profile),
+    })();
+    execution_trace::identity(identity_clock, &selected, options.project.as_deref());
+    let credentials = selected?;
+    if let Some(target) = session_target {
+        match &options.command {
+            Command::Session(session::Control::Check) => {
+                return session::check(&target, &credentials);
+            }
+            Command::Session(session::Control::Run { command, .. }) => {
+                if let Some(pointer) = pointer
+                    && credentials.public_key().map_err(input_error)? != pointer.public_key
+                {
+                    return Err(input_error(
+                        "selected identity does not match the pinned public key",
+                    ));
+                }
+                let site_profile = site.as_ref().map(|site| site.profile(false));
+                let profile = options
+                    .profile
+                    .as_deref()
+                    .or(site_profile.as_deref())
+                    .unwrap_or(keystore::DEFAULT_PROFILE);
+                return session::run(
+                    command,
+                    session::Launch {
+                        profile,
+                        supplied_profile: supplied_profile.as_deref(),
+                        explicit_selection: explicit_signer,
+                        identity_file: options.identity_file.as_deref(),
+                        site: options.site.as_deref(),
+                        target,
+                    },
+                    &credentials,
+                );
+            }
+            _ => {
+                unreachable!("validated signing session target requires a signing session command")
+            }
+        }
+    }
+
     if matches!(options.command, Command::Pubkey) {
         let key = credentials.public_key().map_err(input_error)?;
         return writeln!(io::stdout().lock(), "{key}").map_err(failure);
@@ -1267,6 +1531,29 @@ mod agent_command_tests {
                 Options::try_parse_from(std::iter::once("tix").chain(command.clone())).is_ok(),
                 "{command:?}"
             );
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod keychain_interaction_tests {
+    use super::*;
+
+    #[test]
+    fn background_signing_and_explicit_no_prompt_never_enable_keychain_ui() {
+        for (arguments, terminal, allowed) in [
+            (&["tix", "pubkey"][..], true, false),
+            (&["tix", "key", "generate"][..], false, false),
+            (&["tix", "key", "generate"][..], true, true),
+            (&["tix", "session", "run", "--", "true"][..], false, true),
+            (
+                &["tix", "session", "run", "--no-prompt", "--", "true"][..],
+                true,
+                false,
+            ),
+        ] {
+            let options = Options::try_parse_from(arguments).unwrap();
+            assert_eq!(allows_keychain_ui(&options.command, terminal), allowed);
         }
     }
 }

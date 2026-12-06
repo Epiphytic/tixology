@@ -158,19 +158,23 @@ With 2,048 live deployment grants and 100,000 historical key revocations, the be
 
 `python3 qa/agent_turn.py` runs deterministic adapter tests. With the host CLIs signed in, use [the plugin verification commands](../integrations/agent-turn/README.md#verification) to exercise real agent sessions. Model-provider latency varies. The tests verify server-side signer identity and ticket state directly.
 
-For macOS credential tests, build the CLI and native service, then run:
+Native Keychain fixtures require an isolated macOS VM. Use a disposable guest account without iCloud Keychain or access to host credentials. The fixture requires `TIX_QA_MACOS_VM=1` and a guest that reports `kern.hv_vmm_present=1`. The live agent, credential collection, OIDC, secret delivery, worktree identity, and trace cost fixtures share this requirement when using macOS Keychain.
+
+For credential tests in the isolated VM, build the CLI and native service and run the following.
 
 ```sh
-python3 qa/credential_gc.py crates/cli/target/debug/tix crates/native/target/debug/tixology-native
+TIX_QA_MACOS_VM=1 python3 qa/credential_gc.py crates/cli/target/debug/tix crates/native/target/debug/tixology-native
 ```
 
-On Linux, `bash qa/secret-service.sh crates/cli/target/debug/tix crates/native/target/debug/tixology-native` starts its own D-Bus session and keyring. Install gnome-keyring, D-Bus, libsecret-tools, procps and Python 3. The fixture checks managed and unmanaged profiles, active and crashed worker processes, lease renewal and expiration, and subsequent-run collection.
+On Linux, `bash qa/secret-service.sh crates/cli/target/debug/tix crates/native/target/debug/tixology-native` starts its own D-Bus session and keyring. Install gnome-keyring, D-Bus, libsecret-tools, procps and Python 3. The fixture checks managed and unmanaged profiles, active and crashed worker processes, lease renewal and expiration, and subsequent-run collection. The Linux fixture also disconnects the child from
+Secret Service after session startup, recovers a live claim in a new session,
+and verifies heartbeat and completion.
 
 On Apple Silicon, a 100-sample local run of `python3 qa/profile.py --tasks --samples 100` measured signed HTTP claim-next at 1.79 ms median and 1.97 ms p95 on the native release build, and 3.79 ms median and 5.37 ms p95 on local workerd. Each sample claimed, renewed and completed one ticket from a 101-ticket queue. The first sample was discarded. These measurements cover the configured local service and exclude model time and CLI startup.
 
 ### Claimed context and scoped secret delivery
 
-On macOS, build the debug CLI and run `python3 qa/secret_session.py native worker`. It creates a disposable Keychain and a separate manager and worker. The consumer verifies a random credential by digest. The fixture checks that ticket takeover prevents further consumption and scans the local fixture for plaintext copies outside the provider.
+In the isolated macOS VM, build the debug CLI and run `TIX_QA_MACOS_VM=1 python3 qa/secret_session.py native worker`. It creates a disposable Keychain and a separate manager and worker. The consumer verifies a random credential by digest. The fixture checks that ticket takeover prevents further consumption and scans the local fixture for plaintext copies outside the provider.
 
 With `TIXOLOGY_TEST_URL` pointing to a disposable host, run the following profiles.
 
@@ -185,7 +189,7 @@ The macOS Keychain canary also times 20 cached consumer invocations. One local r
 
 ### Repository and worktree identities
 
-On macOS, run `python3 qa/worktree_identities.py crates/cli/target/debug/tix native worker`.
+In the isolated macOS VM, run `TIX_QA_MACOS_VM=1 python3 qa/worktree_identities.py crates/cli/target/debug/tix native worker`.
 The fixture uses a disposable Keychain, one primary checkout, and three linked worktrees.
 It checks task, phase, and full grants, interrupted enrollment, revocation, cleanup,
 and hook delivery after the host changes directory. The private Linux Secret Service
@@ -194,3 +198,69 @@ check also runs the native fixture.
 On Apple Silicon, ten consecutive `tix pubkey` processes from a nested worktree
 directory took 0.153 s during the SQLite run and 0.154 s during the workerd run.
 This measures CLI startup, local Git scope discovery, and Keychain access.
+
+## Archive a live execution trace
+
+The CLI trace ring retains up to 4,096 records, 64 MiB, or 14 days. For a
+multi-phase run, start the local archive collector before Phase 0 and supervise it
+until Phase V finishes. It reads only the enrolled checkout, origin, and project
+selected by the CLI. Linked worktrees share their checkout's trace scope. Use a
+fresh archive directory for each study.
+
+Run from the enrolled checkout using a CLI build that supports
+`trace archive-batch`. Set the origin and project to the live workflow's values.
+Use a directory outside Git whose parent already exists.
+
+```sh
+archive="${XDG_STATE_HOME:-$HOME/.local/state}/tixology/phase-p/evidence"
+tix trace enable
+python3 qa/trace_archive.py --archive "$archive" collect \
+  --tix "$(command -v tix)" --origin "$TIXOLOGY_ORIGIN" --project "$TIXOLOGY_PROJECT"
+```
+
+The foreground collector polls every 5 seconds by default. The initial poll
+copies already-retained records from the ring. The collector then resumes from
+its last committed event ID, in batches of at most 64. SQLite commits records
+and cursor together, and replay deduplicates by event ID. Restart the same
+command following any interruption. Source lock contention is retried up to five
+times. A nonzero exit means the collector needs attention. If the ring overwrites the last cursor before collection resumes,
+the report marks the missing window. A busy source, disabled capture, trace
+loss, and host coverage can limit what evidence exists. Only observed evidence
+contributes to counts and timing.
+
+At the end of the workflow, stop the collector with Ctrl-C or SIGTERM. Run the
+same collect command with `--once` for a final drain. Then report:
+
+```sh
+python3 qa/trace_archive.py --archive "$archive" report
+```
+
+The report prints event counts and observed task timelines keyed by scoped
+hashes of ticket and claim generation. Missing timestamps and unobserved,
+queue, and active time appear as JSON nulls. Compare `last_caught_up_ms` to the
+end of the study and check both source gaps and host gap events before using
+the results. The report omits private prompt text and the raw event metadata.
+
+The collector creates the archive directory with mode 0700 and the SQLite
+database with mode 0600. The database contains private prompt text already
+retained by the ring. Keep it local and out of backups and version control.
+A database is capped at 512 MiB, plus the bounded SQLite rollback journal
+needed for the current transaction. If a commit fails, the checkpoint and batch
+remain uncommitted, and the collector exits nonzero. The default lifetime is
+45 days from creation. Set `--retain-days` at creation to choose 1–90 days,
+covering Phase V. A running collector purges the database at expiry. If stopped,
+the next archive command enforces expiry. To delete it earlier, stop collection
+and run:
+
+```sh
+python3 qa/trace_archive.py --archive "$archive" purge
+```
+
+Archive purge and CLI ring purge are separate operations. Each deletes its own
+local store.
+
+Run the overflow, interruption, and isolation checks against the compiled CLI:
+
+```sh
+TIX_ARCHIVE_TEST_CLI=/absolute/path/to/tix python3 qa/test_trace_archive.py
+```

@@ -1,6 +1,16 @@
-use std::path::Path;
+use std::{
+    env,
+    path::Path,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use security_framework::{base::Error, os::macos::keychain::SecKeychain};
+use security_framework::{
+    base::Error,
+    os::macos::keychain::{KeychainUserInteractionLock, SecKeychain},
+};
 
 use super::Secret;
 
@@ -15,10 +25,38 @@ fn native_error(error: Error) -> &'static str {
     }
 }
 
+fn qa_noninteractive() -> bool {
+    env::var_os("TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE").is_some()
+}
+
+static ALLOW_INTERACTION: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn configure_interaction(allowed: bool) {
+    ALLOW_INTERACTION.store(allowed, Ordering::Relaxed);
+}
+
+fn enforce_interaction_policy() -> Result<(), &'static str> {
+    if !qa_noninteractive() && ALLOW_INTERACTION.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    // Security.framework's switch is process-local. Keep it set until process exit.
+    static INTERACTION_LOCK: OnceLock<Result<KeychainUserInteractionLock, Error>> = OnceLock::new();
+    INTERACTION_LOCK
+        .get_or_init(SecKeychain::disable_user_interaction)
+        .as_ref()
+        .map(|_| ())
+        .map_err(|_| "could not disable macOS Keychain interaction")
+}
+
 fn selected_keychain(path: Option<&Path>) -> Result<SecKeychain, &'static str> {
+    if crate::session::active() {
+        return Err("native Keychain access is disabled in a signing session");
+    }
+    enforce_interaction_policy()?;
     match path {
         Some(path) if path.is_absolute() => SecKeychain::open(path).map_err(native_error),
         Some(_) => Err("TIXOLOGY_KEYCHAIN requires an absolute path"),
+        None if qa_noninteractive() => Err("noninteractive fixture requires an explicit keychain"),
         None => SecKeychain::default().map_err(native_error),
     }
 }
@@ -58,25 +96,21 @@ fn create_in(keychain: &SecKeychain, name: &str, secret: &Secret) -> Result<(), 
 }
 
 pub(super) fn load_at(path: &Path, name: &str) -> Result<Option<Secret>, &'static str> {
-    load_from(&SecKeychain::open(path).map_err(native_error)?, name)
+    load_from(&selected_keychain(Some(path))?, name)
 }
 
 pub(super) fn create_at(path: &Path, name: &str, secret: &Secret) -> Result<(), &'static str> {
-    create_in(
-        &SecKeychain::open(path).map_err(native_error)?,
-        name,
-        secret,
-    )
+    create_in(&selected_keychain(Some(path))?, name, secret)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use security_framework::os::macos::keychain::CreateOptions;
-    use std::{fs, process::Command};
+    use std::{fs, os::unix::fs::DirBuilderExt, process::Command};
 
     #[test]
-    #[ignore = "requires a macOS session that can create disposable keychain files"]
+    #[ignore = "requires an isolated macOS VM with TIX_QA_MACOS_VM=1"]
     fn dedicated_keychains_keep_same_named_profiles_isolated() {
         struct DisposableKeychains {
             directory: std::path::PathBuf,
@@ -85,18 +119,25 @@ mod tests {
 
         impl Drop for DisposableKeychains {
             fn drop(&mut self) {
-                for path in &self.paths {
-                    if path.exists() {
-                        let _ = Command::new("/usr/bin/security")
-                            .arg("delete-keychain")
-                            .arg(path)
-                            .output();
-                    }
-                }
                 let _ = fs::remove_dir_all(&self.directory);
             }
         }
 
+        let guidance = concat!(
+            "Native Keychain QA requires an isolated macOS VM with TIX_QA_MACOS_VM=1. ",
+            "For Linux coverage, use the disposable Linux keyring via qa/secret-service.sh."
+        );
+        assert!(
+            std::env::var("TIX_QA_MACOS_VM").as_deref() == Ok("1"),
+            "{guidance}"
+        );
+        let guest = Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.hv_vmm_present"])
+            .output()
+            .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii() == b"1");
+        assert!(guest, "{guidance}");
+
+        let _noninteractive = SecKeychain::disable_user_interaction().unwrap();
         let default_before = Command::new("/usr/bin/security")
             .arg("default-keychain")
             .output()
@@ -107,9 +148,13 @@ mod tests {
             .unwrap();
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).unwrap();
-        let directory =
-            std::env::temp_dir().join(format!("tixology-keychains-{}", hex::encode(nonce)));
-        fs::create_dir(&directory).unwrap();
+        let parent = std::env::temp_dir().canonicalize().unwrap();
+        assert!(!parent.to_string_lossy().contains("/login.keychain"));
+        let directory = parent.join(format!("tixology-keychains-{}", hex::encode(nonce)));
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
         let temporary = DisposableKeychains {
             paths: [
                 directory.join("first.keychain-db"),

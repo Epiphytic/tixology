@@ -8,11 +8,11 @@ import subprocess
 import time
 
 
-def exercise(cli, origin):
+def exercise(cli, origin, client_env):
     project = "terminal-" + secrets.token_hex(8)
 
     def environment(signer):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("TIXOLOGY_")}
+        env = {k: v for k, v in client_env.items() if not k.startswith("TIXOLOGY_")}
         return {**env, "TIXOLOGY_SECRET_KEY": f"{signer:064x}", "TIXOLOGY_ORIGIN": origin,
                 "TIXOLOGY_PROJECT": project}
 

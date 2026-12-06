@@ -141,7 +141,7 @@ Deploy the first federated Worker and subsequent changes to federated or legacy 
 
 ## Reproduce the checks
 
-Run `make check` for the common HTTP contract on SQLite and workerd. Run `python3 qa/profile.py --federated-only` for the host measurements. The workload, percentiles, memory use and build sizes are recorded in the [performance report](federated-auth-performance.md). For the live client tests build the CLI and native crates, then run the following. The OIDC fixture uses Python's cryptography package, OpenSSL and a disposable keychain. On Linux run it under an unlocked disposable Secret Service session. The SPIFFE fixture needs a Workload API issuing the selected identity and its public trust-domain bundle, available from `spire-server bundle show -format spiffe`.
+Run `make check` for the common HTTP contract on SQLite and workerd. Run `python3 qa/profile.py --federated-only` for the host measurements. The workload, percentiles, memory use and build sizes are recorded in the [performance report](federated-auth-performance.md). For the live client tests build the CLI and native crates, then run the following. The OIDC fixture uses Python's cryptography package and OpenSSL. On Linux run it under an unlocked disposable Secret Service session. To exercise Keychain, run inside an isolated macOS VM with `TIX_QA_MACOS_VM=1`. The fixture checks for a VM before creating its disposable Keychain. The SPIFFE fixture needs a Workload API issuing the selected identity and its public trust-domain bundle, available from `spire-server bundle show -format spiffe`.
 
 ```sh
 python3 qa/oidc_session.py crates/cli/target/debug/tix crates/native/target/debug/tixology-native
