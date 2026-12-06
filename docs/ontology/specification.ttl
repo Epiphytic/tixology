@@ -407,6 +407,19 @@ i: <AGENTS.md>, doc:task-loop.md, d:tasks.rs, d:provision.rs,
 t: qa:live_agent_workflow.py, ac:, pp:,
   wp:.
 
+:taskActionEvidence a k:;
+u: :agentWorkflows;
+l: 'Claim-bound recording and replay of task action evidence';
+c: 'Signed run registration binds the reporter and current task claim generation. An atomic append accepts 1 to 128 allowlisted versioned events and fences new events with the current claim and its live grant. An exact accepted retry returns its original receipt under current authentication and task read access, even after reassignment. A conflicting retry fails. The read API and CLI page by server insertion order, up to 100 actions at a time, with independent opaque cursors for task-wide and run-filtered views. A supplied cursor that is expired, unknown or outside the selected scope requires resync. The operator can purge with task write access. Evidence is bounded by a 64 KiB request ceiling, 25 MiB per task, 256 MiB per project and a 90-day retention window. Native timers and Worker alarms reclaim expired rows without relying on request traffic.';
+i: d:actions.rs,d:actions\/input.rs,n:store.rs,w:lib.rs,cl:action_commands.rs,m:0015_task_actions.sql;
+t: dt:actions.rs,q:actions.rs,n:store.rs,wt:local.py;
+r:seeAlso :agentActivityDashboardActionApiPlan.
+
+<urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:agentActivityDashboardActionApiPlan>.
+<urn:tixology:repo:agentActivityDashboardActionApiPlan> <http://www.w3.org/2000/01/rdf-schema#label> "A1 action evidence plan (agent-activity-dashboard-action-api)";
+<http://www.w3.org/2000/01/rdf-schema#comment> "PR #30, decisions 1 and 2: planned signed run registration, generation-bound atomic action appends and read-scoped replay and paging. Planned limits are 64 KiB, 128 events, 100 per page, 25 MiB per task and 256 MiB per project, with 90-day expiry, purge and cursor resync. This describes planned behavior; qualification on SQLite and workerd is pending.";
+<http://www.w3.org/2000/01/rdf-schema#seeAlso> <https://github.com/Epiphytic/tixology/blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#1-record-actions-against-a-claim>, <https://github.com/Epiphytic/tixology/pull/30>.
+
 :claimResume a k:;
 u: :queue;
 l: 'Resume the current principal and preserve lease identity';
