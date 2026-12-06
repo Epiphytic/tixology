@@ -7,6 +7,7 @@ use crate::{
     Failure, Operation,
     authority::READ,
     forest::{not_found, tree},
+    workflow_events::has_workflow_adapter,
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -78,37 +79,49 @@ impl Operation<'_> {
         if let Some(pin) = pin {
             let digest = pin["digest"].as_str().ok_or_else(Failure::internal)?;
             let state = pin["state"].as_str().ok_or_else(Failure::internal)?;
-            let source = self
-                .query(
-                    "SELECT turtle FROM workflow_packages WHERE digest = ?1",
-                    &[json!(digest)],
-                )?
-                .pop()
-                .ok_or_else(Failure::internal)?;
-            let package =
-                Package::parse_turtle(source["turtle"].as_str().ok_or_else(Failure::internal)?)
-                    .map_err(|_| Failure::internal())?;
-            if digest_hex(&package) != digest {
-                return Err(Failure::internal());
-            }
-            result["steps"] = json!(
-                package
-                    .steps_at(state)
-                    .map(|(role, event, transition)| {
-                        json!({
-                            "transition": transition.id(),
-                            "role": role,
-                            "event": event,
-                            "operation": transition.operation().map(AdapterOperation::name),
-                            "required_evidence": transition.evidence().iter()
-                                .map(|item| item.name()).collect::<Vec<_>>(),
-                            "unavailable": "missing_adapter",
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            );
+            let package = self.pinned_workflow_package(digest)?;
+            result["work_revision"] =
+                json!(self.effective_work_revision(id)?.unwrap_or(node.version));
+            let steps = package
+                .steps_at(state)
+                .map(|(role, event, transition)| {
+                    let unavailable = if has_workflow_adapter(digest, transition.id()) {
+                        self.phase_review_blocker(id, &node.path)?
+                    } else {
+                        Some("missing_adapter")
+                    };
+                    Ok(json!({
+                        "transition": transition.id(),
+                        "role": role,
+                        "event": event,
+                        "operation": transition.operation().map(AdapterOperation::name),
+                        "required_evidence": transition.evidence().iter()
+                            .map(|item| item.name()).collect::<Vec<_>>(),
+                        "unavailable": unavailable,
+                    }))
+                })
+                .collect::<Result<Vec<_>, Failure>>()?;
+            result["steps"] = json!(steps);
+            result["receipts"] = json!(self.workflow_receipts(id)?);
         }
         Ok(result)
+    }
+
+    pub(super) fn pinned_workflow_package(&self, digest: &str) -> Result<Package, Failure> {
+        let source = self
+            .query(
+                "SELECT turtle FROM workflow_packages WHERE digest = ?1",
+                &[json!(digest)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let package =
+            Package::parse_turtle(source["turtle"].as_str().ok_or_else(Failure::internal)?)
+                .map_err(|_| Failure::internal())?;
+        if digest_hex(&package) != digest {
+            return Err(Failure::internal());
+        }
+        Ok(package)
     }
 
     pub(super) fn workflow_pin(&self, id: &str) -> Result<Option<Value>, Failure> {

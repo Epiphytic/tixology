@@ -75,3 +75,49 @@ fn workflow_storage_upgrade_preserves_legacy_leases_and_immutable_package_identi
     );
     assert!(conn.execute("DELETE FROM task_workflow_pins", []).is_err());
 }
+
+#[test]
+fn transition_storage_upgrade_preserves_existing_pins_and_makes_receipts_immutable() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    for sql in &tixology_domain::MIGRATIONS[..16] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO nodes (id,path,title,task_open,accepted_at)
+         VALUES ('task','/task/task/','Task',1,1);
+         INSERT INTO workflow_packages (digest,workflow_id,version,turtle)
+         VALUES ('digest','urn:w','1','fixture');
+         INSERT INTO task_workflow_pins (task_id,digest,state)
+         VALUES ('task','digest','urn:initial');",
+    )
+    .unwrap();
+    for sql in &tixology_domain::MIGRATIONS[16..] {
+        conn.execute_batch(sql).unwrap();
+    }
+    assert_eq!(
+        conn.query_row("SELECT state FROM task_workflow_pins", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "urn:initial",
+    );
+    conn.execute_batch(
+        "INSERT INTO workflow_transition_receipts
+         (task_id,transition,digest,from_state,to_state,actor,event_id,idempotency_key,request_digest,
+          work_revision,acceptance_actor,authority_grant,authority_lineage,evidence,evidence_digest,recorded_at)
+         VALUES ('task','urn:transition','digest','urn:initial','urn:next','reviewer','event','key','request',
+                 1,'acceptor','grant','[]','{}','evidence',2);",
+    )
+    .unwrap();
+    assert!(
+        conn.execute(
+            "UPDATE workflow_transition_receipts SET actor = 'different'",
+            []
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute("DELETE FROM workflow_transition_receipts", [])
+            .is_err()
+    );
+}

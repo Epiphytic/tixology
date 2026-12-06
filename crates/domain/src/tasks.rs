@@ -742,6 +742,12 @@ impl Operation<'_> {
         }
         let state = self.task_state(id)?;
         self.require_reassignment(&node, &state)?;
+        if self.workflow_pin(id)?.is_some() {
+            return Err(Failure::new(
+                409,
+                "pinned workflow controls task reassignment",
+            ));
+        }
         if self.key_revoked(&input.assignee)? {
             return Err(Failure::forbidden());
         }
