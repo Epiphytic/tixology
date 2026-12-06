@@ -423,6 +423,15 @@ i: <src/rdf.rs>, cl:main.rs;
 t: ct:rdf_v1.rs, ct:http.rs, q:cli.rs;
 r:seeAlso :cli, <README.md>.
 
+:deterministicTurtleEncoding r:seeAlso :orderedRdfPackingV1.
+
+:orderedRdfPackingV1 a k:;
+u: :deterministicTurtleEncoding;
+l: 'Greedy RDF publication packing and ordered manifest v1';
+c: 'Pack the emitted UTF-8 N-Triples greedily into parts of at most 256 statements and 48 KiB each. Keep statements intact and preserve document-wide blank labels, emission order and duplicates. The binary manifest starts with ASCII TIXRDF11, including one ASCII digit each for format and profile. It records the exact length and UTF-8 bytes of the external base, with zero length for an absent base, followed by the part count. In order, each entry records its byte length, statement count and 32 raw SHA-256 digest bytes over the part body. Integers use unsigned big-endian 32-bit encoding. Caps of 4,096 base bytes and 1,280 parts yield a maximum 55,312-byte raw manifest under the 64 KiB request cap. Part bodies have ceilings of 60 MiB and 327,680 statements, and the whole document can use at most 256 distinct blank nodes. The manifest carries content metadata only. The decoder checks the header, lengths, counts and the external base. Part verification is separate.';
+i: <src/rdf/packing.rs>;
+t: ct:rdf_packing.rs.
+
 :repositoryOntologies a k:;
 u: :specification;
 l: 'Repository specification and history ontologies';

@@ -1723,7 +1723,8 @@ ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_pac
 
 :boundHostActivityChange a pr:;
 l: 'feat(actions): record claim-bound agent host runs';
-no: 49; :url <pull/49>; s: 'open';
+no: 49; :url <pull/49>; s: 'merged';
+m: c:eda2748d2bd9072169c89a0e1c6d35c0a5f80452; at: '2026-12-06T07:54:09Z'^^dt:;
 f: :agentActivityPlan, :taskActionEvidencePr;
 on: :boundHostActivity, hooks:, :supervisedWorkerLoop, :taskActionEvidence, :signingSession, :cli, cr:, rg:;
 n: 'Opened as a draft against main on 2026-12-06 at 07:12:53 UTC. Extends turn bindings and records host starts and observed exits through the A1 action API. Twelve local activity tests passed, covering concurrent worktree enrollment, moves and path reuse, inherited Git environment overrides, copy and symlink handling, crash and restart, offline retry under the original generation, exit recording through brief SQLite write contention, reclaiming accepted closed runs under pressure, locally visible overflow under its original binding, terminal registration rejection of later exits, and retention. Launcher fixtures cover bound Codex launch, signed-session delivery before completion and distinct supervised Claude Code runs across handoff. The CLI suite passed. The Release checks job on the initial implementation ran disposable Linux Secret Service QA and received HTTP 400 when turn-update sent the local generation field. The follow-up filters the local binding fields and adds a regression that checks the exact turn request body before signing. Changes to the compiled CLI source fall within the release workflow’s build-input gate. The pull-request release checks build the locked CLI and check its dependency file against the selector. Pending activity replays in queue insertion order. A read-only local command exposes delivery states, last observation times and original-generation coverage gaps. The completion flush verifies the active signer before it processes a bound run. The signed activity smoke measured 0.277 seconds on native SQLite and 22.933 seconds on local workerd, including startup. Each host recovered one accepted duplicate and fenced one newly submitted exit after reassignment. This change also records the confirmed merge of PR 45 and links delivered A1 to PR 35 while retaining the approved plan assertions. The ontology integration preserves the merged entries from main and records the merge of PR 48.';
@@ -1765,3 +1766,22 @@ in: :boundHostActivityChange;
 on: :boundHostActivity, hooks:, :cli;
 n: 'Keep generation, origin and signer in the local claim binding for host activity attribution. Strip those fields and the local project and ticket selectors before signing POST /tasks/{id}/turn. Preserve the claim reference, turn ID, comment, state and revision, and insert the lease token loaded by the CLI.';
 ev: c:9ed1dcbf485fc70812f1b7378ba5b1fde53dc40b, cs:agent.rs.
+
+:history :includes :deterministicRdfUploadA2Change.
+
+:deterministicRdfUploadA2Change a pr:;
+l: 'feat(rdf): pack deterministic v1 publication manifests';
+no: 51; :url <pull/51>; s: 'open';
+i: 'rdf-publication-a2';
+f: :deterministicRdfUploadA1Change, :linkedRdfPublicationPlan;
+on: :orderedRdfPackingV1, :deterministicTurtleEncoding, rg:;
+n: 'Implements section A packing and manifest in the shared Rust RDF codec. Golden vectors fix manifest bytes and the digests for single-part and multipart inputs. A compile-time check keeps the maximum raw part and manifest sizes under 64 KiB. Regression tests cover repeated triples across the statement boundary, exact-fit and oversized statements, and manifest bounds. The release profiling test exercised the checked-in graphs before PR association (1,072 specification statements and 2,547 history statements), representative generated statement counts, and exact and over-limit inputs. Reconciles the recorded merge of PR 49.';
+ev: <pull/51>, <pull/51/files>, linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
+  <pull/49>, c:eda2748d2bd9072169c89a0e1c6d35c0a5f80452, st:, ht:, ot:.
+
+:bindOrderedRdfPartDigests a d:;
+l: 'Bind ordered RDF part digests and keep whole-statement boundaries';
+in: :deterministicRdfUploadA2Change;
+on: :orderedRdfPackingV1, :deterministicTurtleEncoding;
+n: 'Add parts greedily in parser emission order within the v1 byte and statement bounds. The ordered manifest binds the supplied external base and each part length, statement count and SHA-256 digest independently of credentials and timestamps. Binary encoding keeps a maximum-length manifest under the existing raw request cap.';
+ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs.

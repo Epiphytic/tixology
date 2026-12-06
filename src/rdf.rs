@@ -15,6 +15,8 @@ use oxrdf::{BlankNode, LiteralRef, NamedNodeRef, NamedOrBlankNode, Term, Triple,
 use oxttl::{TurtleParser, TurtleSyntaxError, turtle::SliceTurtleParser};
 use sha2::{Digest, Sha256};
 
+pub mod packing;
+
 /// Work limits for the complete document, including duplicate statements.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
