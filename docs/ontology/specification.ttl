@@ -35,6 +35,7 @@ PREFIX pp: <qa/tests/proposals.rs>
 PREFIX ref: <urn:tixology:repo:proposeExternalRecordReferences>
 PREFIX mir: <urn:tixology:repo:proposeOutboundGitHubMirror>
 PREFIX pe: <urn:tixology:repo:profileRoadmapExecution>
+PREFIX recovery: <../f03b0dc4a26a556756e21227d7a9ea935b1c050d/>
 
 :specification a :Specification;
 l: 'Tixology as-built specification';
@@ -459,7 +460,17 @@ c: 'Authenticated callers may suggest a ticket title or description edit, a dire
 i: d:proposals.rs, d:authority.rs,
   d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs;
 t: qa:live_agent_workflow.py, qa:approval_tui.py, pp:,
-  wp:.
+  wp:;
+r:seeAlso :recoverReviewedTicketEdit.
+
+:recoverReviewedTicketEdit a k:;
+u: :reviewedProposals;
+l: 'Recover a reviewed ticket edit blocked by retained work';
+c: 'In an explicit signing session, an independent reviewer reads the full proposal with tix approvals show and decides whether to approve the exact ticket edit. The helper exposes the proposal ID, digest, target, base version and outcome. Applying requires the reviewed digest for the pending proposal and checks the target version before sending approval. An atomically updated private receipt binds the decision and attempt count to the origin, project, reviewer public key and proposal ID. It records the retained-work HTTP 409 and work revision separately from the pending proposal outcome. On resume, the same signer reads the exact proposal under current review authority, then checks that a pending proposal still matches the reviewed digest and that its ticket is completed at the unchanged base version before the one permitted retry. The service rechecks authority and mutation constraints on approval. Optional polling has a wait budget of up to 30 seconds with backoff capped at eight seconds and a five-second timeout per CLI call. A changed proposal or base version requires review. A second retained-work conflict exhausts the decision. An interrupted or ambiguous attempt is reconciled by signed reads without replay. A terminal receipt records the observed outcome and any reported reviewer and review time. For an approval, the helper separately reports whether signed readback confirmed the expected next revision and proposed fields.';
+i: recovery:integrations\/agent-turn\/scripts\/review-apply.py,
+  recovery:integrations\/agent-turn\/README.md\#recover-a-ticket-edit-approval, d:proposals.rs;
+t: recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py;
+r:seeAlso :reviewedTicketEditRecoveryChange, :observeScopedBuildActivity.
 
 :workflowQueueWatches a k:;
 u: :watches;
