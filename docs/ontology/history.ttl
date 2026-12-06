@@ -86,6 +86,8 @@ PREFIX cliRecovery: <blob/feat/cli-error-recovery/>
 PREFIX recoveryHead: <blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/>
 PREFIX recoveryProtocol: <blob/84236a35536c3ee943d458305982bd8e68dd647c/>
 PREFIX recoveryFollowup: <blob/f7e78271b152c1609e6caae6f171d7de28810254/>
+PREFIX recoveryLockCounters: <blob/6f0fae652e577eb0c797571f31a221f933110a95/>
+PREFIX recoveryLockVerification: <blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1373,11 +1375,11 @@ ev: cliRecovery:crates\/cli\/src\/session.rs, cliRecovery:crates\/cli\/src\/sess
 l: 'Share the callback deadline across child attempts';
 in: :cliTransientRecoveryChange;
 on: hooks:,:supervisedWorkerLoop,:observeScopedBuildActivity,:cliApprovalRecovery,v:;
-n: 'Pass the remaining deadline to child CLI calls with slack for the child to settle and suppress transient comment diagnostics in the host callback. Give build observer and review read probes a child budget bounded by their process timeout, with one initial probe at zero. A nonblocking outbox flock waits within the callback deadline and tries once at zero. Preserve the frozen outbox row on contention exhaustion. The private recovery-status output exposes only aggregate contended, recovered and exhausted lock counts. The mock cases cover bounded probes, short lock contention and zero-budget exhaustion.';
+n: 'Pass the remaining deadline to child CLI calls with slack for the child to settle and suppress transient comment diagnostics in the host callback. Give build observer and review read probes a child budget bounded by their process timeout, with one initial probe at zero. A nonblocking outbox flock waits within the callback deadline and tries once at zero. Preserve the frozen outbox row on contention exhaustion. The private recovery-status output exposes only aggregate contended, recovered and exhausted lock counts. These counts are lower bounds because a busy SQLite database can prevent recording a counter event without altering the pending delivery. The mock cases cover bounded probes, short lock contention, zero-budget exhaustion and simultaneous outbox and SQLite write locks.';
 ev: recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
-  recoveryFollowup:integrations\/agent-turn\/scripts\/turn-update.py,
+  recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py,
   cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
-  recoveryFollowup:crates\/cli\/src\/recovery_budget.rs, recoveryFollowup:qa\/agent_turn.py,
+  recoveryFollowup:crates\/cli\/src\/recovery_budget.rs, recoveryLockVerification:qa\/agent_turn.py,
   recoveryFollowup:integrations\/agent-turn\/scripts\/build-observer.py,
   recoveryFollowup:qa\/test_build_observer.py, recoveryFollowup:qa\/test_review_apply.py.
 
@@ -1385,8 +1387,8 @@ ev: recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
 l: 'Review retained recovery observations after dispatch';
 in: :cliTransientRecoveryChange;
 on: :recoveryReports,:agentWorkflows,v:;
-n: 'Capture fixed categories in a bounded private journal independently of opt-in profiling. Keep a local scope for failures before target resolution. Resolve a federated profile origin from local configuration without fetching credentials. Record preflight failures using canonical command names and fixed reason labels without raw arguments, ticket IDs or credentials. Finalize an HTTP recovery once, preserving the initiating approval cause. Count each operation and reason once per episode and report repeated recoveries only across distinct episodes. Report known coverage loss. Record the dispatch start and examine relevant scopes even after success. The phase skill propagates a run ID to isolate phase activity and uses the timestamp when workers lack the run ID. Check authoritative evidence before deciding whether an uncertain write can be safely repeated. Check private outbox lock counts for bound workers.';
-ev: cliRecovery:AGENTS.md, recoveryFollowup:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md,
+n: 'Capture fixed categories in a bounded private journal independently of opt-in profiling. Keep a local scope for failures before target resolution. Resolve a federated profile origin from local configuration without fetching credentials. Record preflight failures using canonical command names and fixed reason labels without raw arguments, ticket IDs or credentials. Finalize an HTTP recovery once, preserving the initiating approval cause. Count each operation and reason once per episode and report repeated recoveries only across distinct episodes. Report known coverage loss. Record the dispatch start and examine relevant scopes even after success. The phase skill propagates a run ID to isolate phase activity and uses the timestamp when workers lack the run ID. Check authoritative evidence before deciding whether an uncertain write can be safely repeated. Check private outbox lock counts for bound workers and treat them as lower bounds when SQLite is busy.';
+ev: cliRecovery:AGENTS.md, recoveryLockCounters:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md,
   cliRecovery:crates\/cli\/README.md\#review-transient-recovery-after-a-run,
   recoveryHead:crates\/cli\/src\/execution_trace.rs, cliRecovery:crates\/cli\/src\/trace_store.rs,
   recoveryHead:crates\/cli\/src\/execution_trace\/recovery.rs,
