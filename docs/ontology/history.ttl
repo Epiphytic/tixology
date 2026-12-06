@@ -93,7 +93,7 @@ PREFIX recoveryLockVerification: <blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/
 PREFIX freshIntake: <blob/b89aae704a39aa777e230c591d28181c53b3649d/>
 PREFIX linkedRdfPlan: <blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>
 PREFIX claimIntakePage: <blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/>
-PREFIX w2a: <blob/feat/workflow-packages-w2a/>
+PREFIX w2a: <blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1640,22 +1640,23 @@ ev: <pull/45/files>, ci:release.py, ci:test_release_inputs.py, ci:test_workflows
 
 :history :includes :workflowPackageValidatorChange.
 
-:workflowPackageValidatorChange a :Change;
-l: 'Implement W2a workflow package validation and offline evaluation';
+:workflowPackageValidatorChange a pr:;
+l: 'feat(cli): validate deterministic Turtle workflow packages';
+no: 48; :url <pull/48>; s: 'open';
 f: :workflowOntologyHandoffsPlan, :cliBuildInputReleaseGate;
 i: 'tixology-knf.2.1';
 on: wf:, :workflowPackageValidation, :workflowPackageEvaluation, :cli, :cliWorkflowValidation, cr:, rg:;
-n: 'Pending pull request on feat/workflow-packages-w2a, based on 9ff4647. Adds the bounded named Turtle validator, deterministic signed and automatic event evaluation, the predetermined-tree and suggestion-pool source packages, and an offline CLI validator. The release selector includes the workflow crate manifest and Rust sources as CLI build inputs. The implementation checks recorded nine workflow crate tests, two CLI integration tests and five release-input Python tests passing. The workflow tests cover digest equivalence, validation failures, guard and evidence denials, the signed and automatic event boundary and local evaluation of both source packages through terminal closeout. Server digest pinning, grant and revision enforcement, adapter dispatch and runtime event replay on SQLite and local workerd remain planned.';
+n: 'Adds bounded named Turtle validation, deterministic signed and automatic event evaluation, two source packages and an offline CLI validator. The release selector includes the workflow manifest and Rust sources as CLI build inputs. PR verification records nine workflow tests, including disjointness across competing automatic events from one state and evaluation of both packages through terminal closeout. It also records two CLI validator integration tests, 21 release-script tests, a locked CLI dependency check and repository ontology QA. Server digest pinning, grant and revision enforcement, adapter dispatch and cross-host replay remain planned. This record covers the reconciliation of both ontology graphs.';
 r:seeAlso :proposeValidatedWorkflowPackages;
-ev: c:9ff4647294f1a08c55cd340540a9f7bf5b888781,
+ev: <pull/48>, <pull/48/files>, c:9ff4647294f1a08c55cd340540a9f7bf5b888781,
+  c:795bd69b22998ed6c46f8d6401b4e5ca071cc2c8,
   w2a:crates\/workflow\/README.md, w2a:crates\/workflow\/src\/lib.rs,
   w2a:crates\/workflow\/packages\/predetermined-tree.ttl,
   w2a:crates\/workflow\/packages\/suggestion-pool.ttl,
   w2a:crates\/workflow\/tests\/workflow_package.rs,
   w2a:crates\/cli\/src\/main.rs, w2a:crates\/cli\/tests\/workflow.rs,
-  <blob/feat/workflow-packages-w2a/.github/scripts/release.py>,
-  <blob/feat/workflow-packages-w2a/.github/scripts/test_release_inputs.py>,
-  <blob/feat/workflow-packages-w2a/.github/workflows/release-checks.yml>, st:, ht:, ot:.
+  w2a:\.github\/scripts\/release.py, w2a:\.github\/scripts\/test_release_inputs.py,
+  w2a:\.github\/workflows\/release-checks.yml, w2a:qa\/tests\/repository_ontology.rs, st:, ht:.
 
 :boundWorkflowPackageDigests a d:;
 l: 'Digest a bounded graph of named workflow resources';
@@ -1668,8 +1669,8 @@ ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_pac
 :evaluateWorkflowEventsWithCallerContext a d:;
 l: 'Select one workflow transition from trusted caller context';
 in: :workflowPackageValidatorChange;
-on: :workflowPackageEvaluation;
-n: 'Require mutually exclusive guard conjunctions per state, role and event and across automatic rules from the same state. Check event kind before guard selection and require the selected rule to have all its registered evidence. Reject automatic cycles and restrict registered operation declarations to signed events. The evaluator returns transition data for the caller. Authentication, authorization and dispatch require host integration.';
+on: :workflowPackageValidation, :workflowPackageEvaluation;
+n: 'Require mutually exclusive guard conjunctions per state, role and event. Across all automatic rules from one source state, require mutually exclusive guards even when events or roles differ. Check event kind before guard selection and require the selected rule to have all its registered evidence. Reject automatic cycles and restrict registered operation declarations to signed events. The evaluator returns transition data for the caller. Authentication, authorization and dispatch require host integration.';
 r:seeAlso :proposeValidatedWorkflowPackages;
 ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_package.rs,
   w2Plan:\#2a-describe-workflow-options-as-versioned-tixology-plugins.

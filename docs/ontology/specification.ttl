@@ -43,7 +43,7 @@ PREFIX mir: <urn:tixology:repo:proposeOutboundGitHubMirror>
 PREFIX pe: <urn:tixology:repo:profileRoadmapExecution>
 PREFIX recovery: <../cfa6827c98685e144e372edd26986772bc773e55/>
 PREFIX w2Plan: <../ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
-PREFIX w2a: <https://github.com/Epiphytic/tixology/blob/feat/workflow-packages-w2a/>
+PREFIX w2a: <../795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
 
 :specification a :Specification;
 l: 'Tixology as-built specification';
@@ -444,7 +444,7 @@ r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation.
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
 l: 'Bounded validation and digest of named Turtle workflow packages';
-c: 'The validator accepts a closed Turtle vocabulary with one versioned workflow root and named states, roles, events and transitions. It checks declarations, cardinalities and references, requires every state to be reachable from the nonterminal initial state and able to reach a terminal state, and forbids transitions out of terminal states. It rejects overlapping guards for the same state, role and event, overlapping automatic guards from the same state and cycles of automatic transitions. It caps source at 128 KiB, parsed triples at 2,048 and expanded triple lines at 256 KiB. Duplicate statements count against the triple and expanded-byte limits. The SHA-256 digest uses a versioned domain prefix and lexically sorted unique expanded triple lines. Changes to statement order, whitespace, prefix aliases or duplicate statements within the limits preserve the digest.';
+c: 'The validator accepts a closed Turtle vocabulary with one versioned workflow root and named states, roles, events and transitions. It checks declarations, cardinalities and references, requires every state to be reachable from the nonterminal initial state and able to reach a terminal state, and forbids transitions out of terminal states. Guards must be pairwise disjoint for rules sharing a state, role and event. All automatic rules from one source state must also have pairwise disjoint guards, including rules with different roles or events. The validator rejects cycles of automatic transitions. It caps source at 128 KiB, parsed triples at 2,048 and expanded triple lines at 256 KiB. Duplicate statements count against the triple and expanded-byte limits. The SHA-256 digest uses a versioned domain prefix and lexically sorted unique expanded triple lines. Changes to statement order, whitespace, prefix aliases or duplicate statements within the limits preserve the digest.';
 i: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/README.md;
 t: w2a:crates\/workflow\/tests\/workflow_package.rs;
 r:seeAlso :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
@@ -452,12 +452,12 @@ r:seeAlso :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workfl
 :workflowPackageEvaluation a k:;
 u: :agentWorkflows;
 l: 'Deterministic evaluation of signed and automatic workflow events';
-c: 'For one caller-supplied state, role, event and event kind, the evaluator selects the unique transition whose registered Boolean guards match, then checks the required registered evidence kinds. It distinguishes unavailable events, wrong event kind, failed guards and missing evidence. The caller authenticates event origin and supplies trusted roles, facts and evidence. The result names the transition and next state and can describe a registered adapter operation for signed events. Automatic events cannot declare operations. The predetermined-tree and suggestion-pool source packages enter through phase dependency acceptance and suggestion acceptance respectively and share the enrollment, artifact, ontology review, tix review, integration and closeout steps.';
+c: 'The evaluator looks up rules for the caller-supplied state, role and event, checks the event kind, selects the unique transition whose registered Boolean guards match, then checks that all required registered evidence kinds are present. It distinguishes unavailable events, wrong event kind, failed guards and missing evidence. The caller authenticates event origin and supplies trusted roles, facts and evidence. The result names the transition and next state and can describe a registered adapter operation for signed events. Automatic events cannot declare operations. The predetermined-tree and suggestion-pool source packages enter through phase dependency acceptance and suggestion acceptance respectively and share the enrollment, artifact, ontology review, tix review, integration and closeout steps.';
 i: w2a:crates\/workflow\/src\/lib.rs,
   w2a:crates\/workflow\/packages\/predetermined-tree.ttl,
   w2a:crates\/workflow\/packages\/suggestion-pool.ttl;
 t: w2a:crates\/workflow\/tests\/workflow_package.rs;
-r:seeAlso :workflowPackageValidation, :proposeValidatedWorkflowPackages.
+r:seeAlso :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
 :cliWorkflowValidation a k:;
 u: :cli;
