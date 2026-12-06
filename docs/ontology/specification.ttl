@@ -42,6 +42,7 @@ PREFIX ref: <urn:tixology:repo:proposeExternalRecordReferences>
 PREFIX mir: <urn:tixology:repo:proposeOutboundGitHubMirror>
 PREFIX pe: <urn:tixology:repo:profileRoadmapExecution>
 PREFIX recovery: <../cfa6827c98685e144e372edd26986772bc773e55/>
+PREFIX w2Plan: <../ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 
 :specification a :Specification;
 l: 'Tixology as-built specification';
@@ -194,7 +195,7 @@ l: 'Recorded tix acceptance and inherited phase prerequisites';
 c: 'Existing open tix gain a common acceptance timestamp at upgrade. Standalone work is accepted at creation using the host operation clock. Work created inside a phase requires explicit acceptance. Registering a phase also scopes implicitly accepted open tix under its path when they have no live lease. Migrated acceptance and active leases are preserved. An approver at the root of the task tree or a live, designated, path-scoped tix approver can accept a tix or explicitly accept up to 100 phase members in one request. Repeated acceptance preserves the original actor and time. New leases and claim-queue wakeups respect recorded acceptance and prerequisites inherited from enclosing phases. Cycle checks include tix dependencies, phase prerequisites and nested phase containment. A phase prerequisite requires verified integration by default. An authorized per-edge exception permits an exact review-approved producer revision, with a recorded reason. A changed or suspended producer revision clears its exceptions, blocks affected new leases and records revalidation notices for affected live claims. Public progress requests cannot mark a phase integrated. The domain adapter requires the current review-approved revision, completed accepted phase work and an exact merge SHA. Its caller must authenticate the operation and verify the merge against the target branch. Host wiring for that verification remains pending.';
 i: d:phase_acceptance.rs,d:tasks.rs,d:watch.rs,d:forest.rs,d:imports\/beads.rs,m:0014_phase_acceptance.sql;
 t: q:phase_acceptance.rs,dt:phase_acceptance_upgrade.rs,dt:authority\/phase_acceptance.rs,qa:profile.py,wt:local.py;
-r:seeAlso :tasks,:authority,:migrations,:proposeAcceptedPhaseGates.
+r:seeAlso :tasks,:authority,:migrations,:proposeAcceptedPhaseGates,:phaseAcceptanceGatesPr,:proposeWorkflowMergeReconciliation.
 
 :leaseRecovery a k:;
 u: :tasks;
@@ -696,7 +697,16 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :proposeAcceptedPhaseGates a :Capability ;
     r:label "Propose phase acceptance and prerequisite gates" ;
     :partOf :tasks ;
-    r:comment "Planned under workflow-handoffs-1. An authorized actor accepts scoped work before a worker may claim it. Tix inherit phase prerequisites. Verified integration satisfies a prerequisite by default, while an authorized edge override can use review approval for a pinned revision. A newer revision invalidates the override for new claims and affected active claimants receive a notice." ;
-    r:seeAlso <https://github.com/Epiphytic/tixology/blob/345c141bb8945f35504bfd7faffca33a8fbab0dc/docs/superpowers/plans/2026-12-05-workflow-handoffs.md> ;
+    r:comment "The W1 proposal led to recorded acceptance and inherited prerequisites in PR 34. An authorized actor accepts scoped work before a worker may claim it. Verified integration satisfies a prerequisite by default. An authorized edge override can use review approval for a pinned revision. A newer revision invalidates the override for new claims and affected active claimants receive a notice. Host verification and reconciliation of merges remain planned under W2." ;
+    r:seeAlso :phaseAcceptanceGates, :phaseAcceptanceGatesPr, <https://github.com/Epiphytic/tixology/blob/345c141bb8945f35504bfd7faffca33a8fbab0dc/docs/superpowers/plans/2026-12-05-workflow-handoffs.md> ;
     i: doc:superpowers\/plans\/2026-12-05-workflow-handoffs.md\#1-persist-acceptance-and-phase-gates ;
     t: q:repository_ontology.rs .
+
+# W2 proposal and planned qualification.
+:agentWorkflows r:seeAlso :workflowOntologyHandoffsPlan, :proposeValidatedWorkflowPackages, :proposeWorkflowPackageConsent, w2Plan:.
+:authority r:seeAlso :proposeValidatedWorkflowPackages, :proposeWorkflowPackageConsent.
+:handoff r:seeAlso :proposeWorkflowMergeReconciliation, w2Plan:\#2c-persist-role-handoffs-and-evidence.
+:queue r:seeAlso :proposeWorkflowMergeReconciliation.
+:workflowQueueWatches r:seeAlso :proposeWorkflowMergeReconciliation.
+:cli r:seeAlso :proposeWorkflowPackageConsent.
+:verification r:seeAlso :workflowOntologyHandoffsPlan, w2Plan:\#5-qualify-and-roll-out.

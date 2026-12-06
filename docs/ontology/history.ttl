@@ -80,6 +80,8 @@ PREFIX git: <urn:tixology:repo:gitScopedIdentityPr>
 PREFIX rr: <urn:tixology:repo:attestedCliReleases>
 PREFIX wf: <urn:tixology:repo:agentWorkflows>
 PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
+PREFIX w2Plan: <blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
+PREFIX w2Tracking: <blob/94e7bb68abaee7a8d0fc05464617fd5c40700925/.beads/issues.jsonl>
 PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>
 PREFIX recovery: <blob/cfa6827c98685e144e372edd26986772bc773e55/>
 PREFIX cliRecovery: <blob/feat/cli-error-recovery/>
@@ -1192,6 +1194,7 @@ l: 'Propose acceptance and inherited phase prerequisites';
 in: :workflowHandoffPlan;
 on: tk:,:queue,wf:,auth:;
 n: 'Audit acceptance separately from claiming. Require verified integration by default and permit a per-edge authorized exception for an exact reviewed revision. Reject cycles and invalidate a stale exception for future claims while notifying affected claimants.';
+r:seeAlso :enforceVerifiedPhaseRelease;
 ev: handoffs:\#1-persist-acceptance-and-phase-gates.
 
 :proposeDurableRoleHandoffs a d:;
@@ -1199,7 +1202,8 @@ l: 'Propose recovery at each role handoff';
 in: :workflowHandoffPlan;
 on: :handoff,:queue,:leaseRecovery,wf:,auth:;
 n: 'Record the stage, exact revision and retrievable patch atomically with lease release and an event. Separate build, review and integration authority. Recover expired leases to their stage queue and verify the remote PR and merge SHA before retrying integration.';
-ev: handoffs:\#2-make-handoffs-durable.
+r:seeAlso :proposeWorkflowMergeReconciliation;
+ev: handoffs:\#2-make-handoffs-durable, w2Plan:\#2c-persist-role-handoffs-and-evidence.
 
 :proposeBoundedPhaseScheduling a d:;
 l: 'Propose acceptance ordering under a phase lease limit';
@@ -1472,11 +1476,48 @@ n: 'Allow deployment verification to retry a temporary 404 or DNS or TLS provisi
 ev: recoveryProtocol:crates\/cli\/src\/setup.rs, recoveryProtocol:crates\/cli\/src\/agent.rs,
   recoveryProtocol:crates\/cli\/tests\/recovery.rs.
 
+:history :includes :workflowOntologyHandoffsPlan.
+
+:workflowOntologyHandoffsPlan a pr:;
+l: 'docs(workflow): plan ontology-driven handoffs and verified closeout';
+no: 41; :url <pull/41>; s: 'open';
+f: :workflowHandoffPlan, :phaseAcceptanceGatesPr;
+i: 'tixology-knf.2.1', 'tixology-knf.2.2', 'tixology-knf.2.3', 'tixology-knf.2.4';
+on: wf:,:phaseAcceptanceGates,:handoff,:leaseRecovery,:queue,:workflowQueueWatches,auth:,:cli,v:,rg:;
+n: 'Expands proposed workflow slice W2 into validated workflow packages, user-consented distribution, durable role handoffs and verified reconciliation. The checked-in Beads record documents that W1 was verified on main at the PR 34 merge and the live W1 tix was completed. Its recorded closeout precedes W2 package validation, consent, handoffs and reconciliation in that order. Bounded scheduling, stage dispatch and rollout follow in sequence. Cross-host replay and host-adapter qualification are planned before generic claimers enter managed queues. PR 41 delivers the plan and tracking updates.';
+ev: <pull/41/files>, <pull/34>, c:c82e604d497a379e36d9d49d2b2709cb5f161cea,
+  c:ca75ad526b61284d32a2a9cba82d231255f6ffe3, w2Tracking:, w2Plan:, st:, ht:, ot:.
+
+:proposeValidatedWorkflowPackages a d:;
+l: 'Propose immutable workflow digests and server-authorized transitions';
+in: :workflowOntologyHandoffsPlan;
+on: wf:,:handoff,:queue,auth:;
+n: 'Describe finite states, roles, events, guards, evidence and registered operations in validated Turtle. Bind accepted tix to a workflow digest and require the server to verify scope, phase gates, lease generation, revision and independent review for each transition. Require deterministic and bounded evaluation. Qualify equivalent Turtle and event replay on SQLite and local workerd.';
+ev: w2Plan:\#2a-describe-workflow-options-as-versioned-tixology-plugins.
+
+:proposeWorkflowPackageConsent a d:;
+l: 'Propose explicit consent for workflow package updates';
+in: :workflowOntologyHandoffsPlan;
+on: wf:,auth:,:cli;
+n: 'Distribute an attested catalog for offline use. Automatic activation requires revocable user consent, and broader permissions, effects, publisher changes or incompatible rules require fresh consent. Separate user installation from scoped project activation. Existing tix retain their digests unless an authorized migration preserves evidence or requires re-review.';
+ev: w2Plan:\#2b-install-select-and-update-workflow-packages-with-user-consent.
+
+:proposeWorkflowMergeReconciliation a d:;
+l: 'Propose verified integration and closeout of covered tix';
+in: :workflowOntologyHandoffsPlan;
+on: wf:,:phaseAcceptanceGates,:handoff,:queue,:workflowQueueWatches,auth:,v:;
+n: 'Use the official reviewed-build package stages for ready, watch and claim. Record the artifact and reviewed head with the handoff. Verify that the approved change reached the intended target before closing the tix and releasing dependents. Reconcile from a durable cursor. Use a scoped, audited covered by relation to settle fully covered tix once after verified completion of the covering revision. The plan uses the W1 and stacked A1 handoffs and the proposed settlement of transparent-cli-approval-recovery by cli-transient-recovery as regression cases. It calls for comparison of allowed actions across supported host adapters.';
+r:seeAlso :proposeDurableRoleHandoffs, :enforceVerifiedPhaseRelease;
+ev: w2Plan:\#2c-persist-role-handoffs-and-evidence, w2Plan:\#2d-reconcile-merges-and-work-covered-by-another-ticket,
+  w2Plan:\#5-qualify-and-roll-out, <pull/34>, <pull/35>, <pull/40>.
+
 :history :includes :tixTerminologyChange.
 
 :tixTerminologyChange a pr:;
 l: 'docs: standardize tix terminology';
-no: 42; :url <pull/42>; s: 'open';
+no: 42; :url <pull/42>; s: 'merged';
+m: c:59d7d68d921b2fba41af7ccdee0c50212043849f;
+at: '2026-12-06T05:30:37Z'^^dt:;
 on: sp:,tk:,:agentWorkflows,:taskActionEvidence,:claimedTicketRevisions,:cli,wa:,:gitScopedIdentities,hooks:,
   :beadsImports,:historyEntries,:search,:scopedSecretManagement,:federatedPools,:verification,rg:;
 n: 'Updates documentation, both agent-turn manifest descriptions and the repository ontologies to use tix for a Tixology work record in singular and plural prose. The change retains protocol and CLI identifiers, stable graph IRIs and existing documentation anchors. It reconciles PR 35 with the merge on the starting main revision and reflects the merges of PRs 36 and 37 in the affected specification comments.';
