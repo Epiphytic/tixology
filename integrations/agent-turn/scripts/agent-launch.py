@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 
+from codex_preflight import signing_preflight
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
 from trace_context import configure, dropped
 from turn_binding import read_binding
@@ -95,11 +96,18 @@ def main(arguments):
             subprocess.run([binary, "session", "check"], cwd=workspace_directory(), check=True,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         else:
-            os.execv(binary, [binary, "session", "run", "--", sys.executable,
+            session = [binary, "session", "run"]
+            if options.loop and sys.platform == "darwin" and Path(host[0]).name == "codex":
+                session.append("--no-prompt")
+            os.execv(binary, [*session, "--", sys.executable,
                               str(Path(__file__).resolve()), "--in-session", *arguments])
     if supervised:
+        def launch_ticket(env):
+            signing_preflight(binary, host, env)
+            return launch(binary, "--attached-host", host, env)
+
         return serve(binary, options.loop, options.max_tickets,
-                     lambda env: launch(binary, "--attached-host", host, env))
+                     lambda: signing_preflight(binary, host), launch_ticket)
     if options.loop:
         return launch(binary, "--supervised-loop", arguments)
     return launch(binary, "--attached-host", host)

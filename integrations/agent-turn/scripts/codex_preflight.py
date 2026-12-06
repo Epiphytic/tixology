@@ -1,0 +1,140 @@
+"""Verify worker signing through Codex's configured command executor."""
+
+import json
+from pathlib import Path
+import subprocess
+import threading
+
+from turn_binding import read_binding
+
+
+class SigningPreflightBlocked(ValueError):
+    def __init__(self, reason):
+        super().__init__(
+            f"Signing preflight blocked ({reason}). Check the scoped signer in the "
+            "worker shell and restart with the same enrolled identity."
+        )
+
+
+def probe_command(host):
+    # Only copy options whose meaning in the app server matches local Codex exec.
+    config = []
+    sandbox = None
+    exec_seen = False
+    prompt = None
+    args = iter(host[1:])
+    for arg in args:
+        if arg in ("exec", "e") and not exec_seen:
+            exec_seen = True
+            continue
+        if arg in ("resume", "fork", "review"):
+            raise SigningPreflightBlocked("a fresh local Codex exec is required")
+        if arg in ("--", "-") or not arg.startswith("-"):
+            # An explicit separator lets a prompt start with a hyphen.
+            prompt = next(args, None) if arg == "--" else arg
+            if next(args, None) is not None:
+                raise SigningPreflightBlocked("ambiguous Codex arguments")
+            break
+
+        option, equals, value = arg.partition("=")
+        if option in ("-c", "--config", "--enable", "--disable"):
+            value = value if equals else next(args, None)
+            if not value or value.startswith("-"):
+                raise SigningPreflightBlocked("invalid Codex config argument")
+            config.extend((option, value))
+        elif option in ("-s", "--sandbox"):
+            value = value if equals else next(args, None)
+            if sandbox is not None or value not in ("workspace-write", "read-only"):
+                raise SigningPreflightBlocked("a single bounded Codex sandbox is required")
+            sandbox = value
+        elif option in ("-a", "--ask-for-approval", "-m", "--model", "--color"):
+            if not equals and (not (value := next(args, None)) or value.startswith("-")):
+                raise SigningPreflightBlocked("invalid Codex option")
+        elif arg == "--strict-config":
+            config.append(arg)
+        elif arg not in (
+            "--ephemeral", "--json", "--skip-git-repo-check", "--ignore-rules",
+        ):
+            raise SigningPreflightBlocked("unsupported Codex options")
+    if not exec_seen:
+        raise SigningPreflightBlocked("a fresh local Codex exec is required")
+    if not prompt or prompt == "-":
+        raise SigningPreflightBlocked("a managed Codex loop requires an inline prompt")
+    if sandbox:
+        config.extend(("-c", f"sandbox_mode={json.dumps(sandbox)}"))
+    return [host[0], "app-server", "--listen", "stdio://", *config]
+
+
+def exchange(process, method, params=None, request_id=None):
+    message = {"method": method}
+    if params is not None:
+        message["params"] = params
+    if request_id is not None:
+        message["id"] = request_id
+    process.stdin.write(json.dumps(message) + "\n")
+    process.stdin.flush()
+    if request_id is None:
+        return None
+    for line in process.stdout:
+        response = json.loads(line)
+        if (isinstance(response, dict) and response.get("id") == request_id
+                and "method" not in response):
+            result = response.get("result")
+            if isinstance(result, dict):
+                return result
+            break
+    raise SigningPreflightBlocked("Codex command executor did not respond")
+
+
+def signing_preflight(binary, host, env=None):
+    if Path(host[0]).name != "codex":
+        return
+    command = probe_command(host)
+    checks = [
+        ([binary, "session", "check"], "scoped signer unavailable in Codex"),
+        ([binary, "ready"], "signed project read failed in Codex"),
+    ]
+    if env is not None:
+        binding = env["TIXOLOGY_TURN_BINDING"]
+        ticket = read_binding(Path(binding))["ticket"]
+        checks = [
+            ([
+                "/bin/sh", "-c",
+                'test "$TIXOLOGY_TURN_BINDING" = "$1" && exec "$2" session check',
+                "tix-signing-preflight", binding, binary,
+            ], "bound lease unavailable in Codex"),
+            ([binary, "read", ticket], "signed ticket read failed in Codex"),
+        ]
+    try:
+        with subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, encoding="utf-8", env=env,
+        ) as process:
+            timed_out = threading.Event()
+
+            def expire():
+                timed_out.set()
+                process.kill()
+
+            timer = threading.Timer(15, expire)
+            timer.start()
+            try:
+                exchange(process, "initialize", {
+                    "clientInfo": {"name": "tixology-signing-preflight", "version": "1"},
+                }, 0)
+                exchange(process, "initialized")
+                for request_id, (args, failure) in enumerate(checks, start=1):
+                    result = exchange(process, "command/exec", {
+                        "command": args, "timeoutMs": 5000,
+                        "outputBytesCap": 1024,
+                    }, request_id)
+                    if type(result.get("exitCode")) is not int or result["exitCode"] != 0:
+                        raise SigningPreflightBlocked(failure)
+            finally:
+                timer.cancel()
+                process.kill()
+                timer.join()
+                if timed_out.is_set():
+                    raise SigningPreflightBlocked("Codex probe timed out")
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise SigningPreflightBlocked("Codex command executor is unavailable") from None

@@ -72,3 +72,107 @@ handoff, using the classified labels and counts. This review is available
 when opt-in trace collection is disabled.
 
 Tixology tracks standby role dispatch and queue supervision under `workflow-handoffs-4` (Beads `tixology-knf.4`). This procedure uses the existing proposal commands with a separately supervised reviewer session. See the [workflow handoff plan](https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#4-dispatch-workers-and-supervise-queues).
+
+## Observe active builds and keep a phase ledger
+
+Start the observer from a private state directory outside Git. Select the approved
+signer's profile, project and origin explicitly in the signing session environment.
+Read-only sampling outside Git preserves the workers' bounded checkout trace
+stores. Use the observer with the scoped reviewer and, where needed, a worker
+who can see their own known proposal IDs. A successful empty approval list can
+also mean the signer lacks review rights. The observer reports the signer so the
+coordinator can check coverage.
+
+Keep a local roster with worker names, tickets and their actual supervisor PIDs.
+Record each PID's birth identity while the process is running.
+
+```sh
+observer=/absolute/path/to/agent-turn/scripts/build-observer.py
+python3 "$observer" --process-start "$worker_pid"
+python3 "$observer" roster.json --ledger phase-activity.json --since "$phase_start"
+python3 "$observer" roster.json --ledger phase-activity.json --interval 30
+```
+
+The phase start is Unix seconds. Use one writer and one ledger per phase and
+project. The ledger survives restarts and the observer rereads the roster every
+sample. A roster can contain the following fields.
+
+```json
+{
+  "workers": [{
+    "name": "build-worker",
+    "pid": 12345,
+    "started": "501 Sun Dec 6 03:30:00 2026",
+    "ticket": "build-ticket",
+    "had_claim": true,
+    "worktree": "/absolute/path/to/worktree",
+    "expected_head": "0123456789abcdef0123456789abcdef01234567",
+    "pr": "https://github.com/owner/repo/pull/42",
+    "debug": "/absolute/path/to/debug.jsonl"
+  }],
+  "proposal_ids": ["known-proposal-id"],
+  "comment_tickets": ["phase-ticket"],
+  "verified_creations": [{
+    "id": "build-ticket",
+    "recorded_at": 1796527514,
+    "evidence_id": "coordinator-create-record"
+  }]
+}
+```
+
+Copy the actual `--process-start` output into `started`. The observer requires
+only `name`, `pid` and `started` in each worker entry. Use a standby loop's PID
+to monitor the loop and the current host's PID to monitor the turn. Set
+`had_claim` after observing that claim. A missing or replaced process next to
+a claimed ticket warrants checking the actual lease with the coordinator.
+A ticket can be reassigned independently of local process state. An open ticket
+after a confirmed claim warrants checking expiry or reassignment. A worktree
+head change or a new PR head warrants checking whether the current review
+covers the new revision. The PR probe records the current head, PR-wide
+review decision, and approval commit hashes from up to 100 latest approval or
+change-request reviews through `gh`. Later informational reviews leave approval
+evidence visible.
+A PR-wide decision alone does not identify a review of the current head. The
+observer reports missing review head evidence and leaves decisions to the
+coordinator.
+
+Record proposal IDs immediately from successful signed submissions and add them
+to the roster. The pending queue excludes the caller's own proposals. For every
+sample the observer pages the visible queue from the head and looks up known
+IDs that did not appear in that queue. The ledger records observed pending
+states separately from submissions and settled outcomes. It retains IDs,
+timestamps, public signer keys and resulting ticket or graph versions. A
+proposal that settles between polls contributes its submission and outcome.
+The pending observation count can be lower. Never treat the absence of a
+proposal in a partial page scan as a decision. A malformed entry is counted
+separately and the observer continues to later items and pages. A settled outcome may be visible
+by exact ID even when the history scan failed. If a page exceeds the signing
+transport's response capacity, use scoped exact-ID reads and record the gap.
+Do not retry a mutation on the basis of a failed page.
+
+Keep ticket creation, unique claims, completions and informational comments
+separate from proposal counts. The observer counts approved follow-up
+creations and accepted handoff trace events, and deduplicates claims and completions by claim ID, with a ticket revision
+fallback for completions. Signed comment pages for tracked
+tickets are consumed by sequence. Direct creation or state changes without a
+matching trace or approval receipt can fall outside observer coverage. Add
+direct ticket creations to `verified_creations` only after the coordinator verifies
+the creation, using its timestamp and stable evidence identifier. Report
+remaining coverage gaps. Resumes, polls and hook notes do not increment lifecycle counts.
+
+The observer uses a five-second deadline per CLI, PR or local probe and reads
+five pages per queue by default. History is sorted by proposal submission time.
+An older proposal settled after the phase started can fall beyond the page
+limit, so keep exact IDs for any proposals carried into the phase. A change
+during pagination can appear on the next pass. It reads the newest 256 KiB of each configured debug log and ignores
+partial lines at the window boundary. Start with a baseline, keep the interval
+shorter than the log window under load, and check `coverage` on every report.
+Protect raw debug logs because CLI parser diagnostics can include argument
+values. Share only the observer's aggregated output and sanitized evidence.
+Before calling the build settled, sample after the independent reviewer posts
+its decision and verify the exact proposal and resulting ticket or graph
+version. Preserve the original acceptance criteria when adding observed
+evidence. Record the reviewed commit and test result in a signed comment if
+a proposal would otherwise replace requirements. After an approval attempt,
+check the actual settled outcome and resulting revision, then read it back.
+Record an apply failure independently from a rejection or stale decision.

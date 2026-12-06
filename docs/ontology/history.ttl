@@ -81,11 +81,15 @@ PREFIX rr: <urn:tixology:repo:attestedCliReleases>
 PREFIX wf: <urn:tixology:repo:agentWorkflows>
 PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>
+PREFIX recovery: <blob/cfa6827c98685e144e372edd26986772bc773e55/>
 
 :history a :History;
 l: 'Tixology repository history';
 n: 'Initial commit and PRs. The ontology PR carried the scoped-import design. GitHub supplies merge dates.';
-:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange.
+:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange,
+  :managedCodexSignerPreflightChange,:managedCodexSignerPreflightPr.
+
+:history :includes :scopedBuildObservationChange, :reviewedTicketEditRecoveryChange.
 
 :initial a :Commit;
 l: 'Initialize Rust library';
@@ -1173,7 +1177,9 @@ ev: depsReview:,<pull/31/files>.
 
 :continuousOntologyReviewChange a pr:;
 l: 'docs(plugin): guide continuous independent ontology review';
-no: 32; :url <pull/32>; s: 'open';
+no: 32; :url <pull/32>; s: 'merged';
+m: c:a160cc0914a3c64a08165acc71bb68d719036b20;
+at: '2026-12-06T03:25:14Z'^^dt:;
 f: :workflowHandoffPlan;
 i: 'workflow-handoffs-4', 'tixology-knf.4';
 on: :continuousOntologyReview,:proposeAcceptedPhaseGates,rg:,wf:;
@@ -1196,3 +1202,112 @@ i: 'workflow-handoffs-1';
 on: :proposeAcceptedPhaseGates,:continuousOntologyReview,rg:,:tasks;
 n: 'The receipt for the signed review of proposal e200a081c1b802326e0df66985c7b3c9571128f60d84cee50ede9b364c70fa6e records approved by reviewer public signer 68e939a39ccf for proposer public signer a090f9d017d3 and records /spec/repository/, source specification, at version 4. The exported graph matched the prior 703 triples plus the five approved assertions. Preserve those assertions in the repository specification for its next publication.';
 ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, handoffs:\#1-persist-acceptance-and-phase-gates, st:, <pull/32/files>.
+
+:managedCodexSignerPreflightChange a :Change;
+l: 'Develop scoped signer preflight for managed Codex workers';
+f: :unattendedAgentSession, :continuousOntologyReviewChange;
+in: :managedCodexSignerPreflightPr;
+i: 'plugin-sandbox-signing-preflight', 'verify-preflight-review', 'tixology-knf.4.1';
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession, :gitScopedIdentities, rg:;
+n: 'Under development on feat/build32-preflight from a160cc0. The initial implementation adds the Codex executor probe, launcher and loop checks, worktree and worker guidance, and plugin manifest updates. The follow-up to c3bf171 adds a signed read of the claimed ticket before turn launch, requires an inline prompt, ignores executor requests whose IDs collide with probe calls and updates the worker guidance. Adapter regressions cover these changes, an executor timeout before claim and the macOS managed Codex no-prompt flag. A separate Codex 0.172.0 macOS contract fixture uses disposable sockets to check that an enabled network proxy permits the exact signer socket and denies an unrelated socket. It also checks command timeout and output bounds. The original direct-network profile did not enforce the socket allowlist. The follow-up enables the proxy, disables SOCKS, and uses a TLS tunnel to an explicitly allowed project host. Both repository ontologies record the follow-up.';
+ev: c:98b0b3116a5fda613d59ae7cd1e38843032f327a, c:c3bf1716d560133b775e9545aea00c50ba8b74aa,
+  c:887ec210bf715a3f9f8996eea24616f23c3ae4f9, c:3f2f1ee777a7786b122e87d5b3830dbf4686fefe,
+  <pull/36>, st:, ht:, ot:.
+
+:managedCodexSignerPreflightPr a pr:;
+l: 'feat(plugin): check scoped signing before Codex worker claims';
+no: 36; :url <pull/36>; s: 'open';
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession, :gitScopedIdentities, rg:;
+n: 'The PR verification notes record regression failures on the base, 41 passing adapter tests, and the pinned macOS Codex 0.172.0 contract. The 3f2f1ee qualification denies a decoy socket and an unrelated HTTPS host, and verifies a signed read in the actual Codex worker shell through the configured proxy. SQLite qualifies signed proposal and Stop attribution from fresh worker sessions and same-signer lease resumption after the binding is filtered.';
+ev: <pull/36>, <pull/36/files>, c:98b0b3116a5fda613d59ae7cd1e38843032f327a, qa:agent_turn.py.
+
+:checkSigningAcrossCodexWorkerBoundary a d:;
+l: 'Require signing checks in the managed worker command executor';
+in: :managedCodexSignerPreflightChange;
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession;
+n: 'Check the enrolled signer and a signed project read before claiming, then check the inherited binding and lease before launching the turn. Fail closed when the probe cannot mirror supported local exec options or run under the worker configuration. Preserve the task-scoped signer and retained binding when recovering from a post-claim failure.';
+ev: <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/codex_preflight.py>,
+  <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/worker_loop.py>,
+  <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/qa/agent_turn.py>.
+
+:scopedBuildObservationChange a pr:;
+l: 'feat(plugin): observe scoped build and review activity';
+no: 37; :url <pull/37>; s: 'open';
+f: :continuousOntologyReviewChange, :managedCodexSignerPreflightPr;
+on: :observeScopedBuildActivity,:continuousOntologyReview,wf:,rg:;
+n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. The initial review follow-up validates saved ledger structure and phase start, clarifies which reviews contribute approval commit evidence and documents the proposal history page limit. That observer revision passed 15 tests. The follow-up to 9b8174e fixes server ticket IDs in resulting revisions and reports malformed scan entries while preserving valid observations on later entries and pages. The follow-up adds three regression tests and documents the direct QA command. Reconciles both repository ontologies.';
+ev: <pull/37>, <pull/37/files>, c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, c:26398ece9d7c272e6cc9b54f9d12bbebee830d1f, c:2fd6b5652d2663ef146664c036a4b45108b0c0b2, st:, ht:, ot:,
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>,
+  c:cba387d1610950495cc5f84454555ee9aa8c74d2.
+
+:useScopedBuildObservationLedger a d:;
+l: 'Observe scoped build activity with bounded read-only probes';
+in: :scopedBuildObservationChange;
+on: :observeScopedBuildActivity,:continuousOntologyReview,wf:;
+n: 'The independently approved live proposal e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31 advanced /spec/repository/, source specification, from version 5 to 6. Signed readback matched the complete 720-triple proposed graph. Compare process birth identities and local and remote head SHAs to support coordinator checks. Use existing signer-scoped reads, report incomplete scans, and confirm settled outcomes and resulting revisions by exact proposal ID. Persist deduplicated phase observations locally. Keep proposal bodies and raw CLI diagnostics out of reports, and require coordinator verification before including receipts for direct ticket creations. The exact observer code revision was verified with 15 direct observer tests and repository ontology conformance.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/proposals/e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31>, <blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/scripts/build-observer.py>,
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>.
+
+:checkSignedTicketReadBeforeCodexTurn a d:;
+l: 'Require a signed read of the bound ticket before starting a Codex turn';
+in: :managedCodexSignerPreflightChange;
+:supersedes :checkSigningAcrossCodexWorkerBoundary;
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession;
+n: 'Keep the signed queue read before claiming. Check the expected binding and live lease after claiming, then use the ticket reference from that binding for a signed read in the configured Codex executor. Treat read failure as a bound preflight failure so the launcher stops with the binding retained. Require an inline prompt for a fresh local exec and distinguish executor requests from replies when they use the same ID.';
+ev: <pull/36/files>,
+  <blob/887ec210bf715a3f9f8996eea24616f23c3ae4f9/integrations/agent-turn/scripts/codex_preflight.py>,
+  <blob/887ec210bf715a3f9f8996eea24616f23c3ae4f9/qa/agent_turn.py>,
+  <blob/3f2f1ee777a7786b122e87d5b3830dbf4686fefe/qa/codex_preflight_contract.py>, st:, ht:.
+
+:pinObserverEvidenceAfterStacking a d:;
+l: 'Pin observer evidence to the reachable tested revision';
+in: :scopedBuildObservationChange;
+i: 'repair-observer-evidence';
+on: :observeScopedBuildActivity,:continuousOntologyReview,rg:;
+n: 'Stacking PR 37 changed the reachable implementation history. Pin the evidence to 36ac3a9, which remained an ancestor when the qualified signing preflight was integrated. Independent review ran all 15 observer tests and repository ontology conformance. Disposable native and workerd trials each paged 21 submitted proposals and verified a real approval, one created follow-up and restart-safe claim and comment counts. The separate independently approved live repair advanced /spec/repository/, source specification, from version 7 to 8. Its signed export matched all 722 candidate triples, with two evidence replacements and 720 preserved triples.';
+ev: c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, c:2fd6b5652d2663ef146664c036a4b45108b0c0b2,
+  <https://tix.dev.epiphytic.org/projects/tixology/proposals/52e1631e23417456d3b5704a5cdf80efa8bd013fa84ee4414439d763e4d35063>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/repair-observer-evidence/turns?after=88>.
+
+:retainValidProposalObservations a d:;
+l: 'Retain valid observations when a proposal scan encounters malformed entries';
+in: :scopedBuildObservationChange;
+on: :observeScopedBuildActivity,:continuousOntologyReview,rg:;
+n: 'Use the server node ID grammar for ticket IDs in resulting revisions, verified creation receipts and lifecycle traces and validate all revisions before recording an outcome or its approved follow-up creations. Count entries that fail scan validation in invalid_entries and mark coverage incomplete. Continue processing valid entries on the same and subsequent pages within the scan limit. Keep scoped exact-ID reads available to verify missing dispositions. The regressions exercise leading underscore and hyphen IDs across pages and verify that malformed entries are counted while valid creations on both pages are retained. Disposable native and local workerd runs each observed 21 approved follow-ups across two pages, including _lead and -follow.';
+ev: c:9b8174e012821296219405a7731062adec124265, c:cba387d1610950495cc5f84454555ee9aa8c74d2,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/src/lib.rs>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/qa/README.md>.
+
+:reviewedTicketEditRecoveryChange a pr:;
+l: 'fix(plugin): recover reviewed ticket edits after retained work';
+no: 39; :url <pull/39>; s: 'open';
+f: :scopedBuildObservationChange;
+i: 'observe-review-apply-conflict';
+on: :recoverReviewedTicketEdit, :reviewedProposals, rg:;
+n: 'PR 39 targets feat/build32-monitor. This change adds and documents a ticket-edit approval helper with an explicit review digest, restartable private receipts and bounded recovery for the retained-work conflict observed during PR 37. It adds policy fixtures to the unit target and a signed retained-work exercise for disposable native SQLite and local workerd. It also reconciles both repository ontologies and checks the still-open PR 36 and PR 37 records against GitHub and their bases.';
+ev: <pull/39>, <pull/39/files>, <pull/37>, c:cfa6827c98685e144e372edd26986772bc773e55,
+  recovery:integrations\/agent-turn\/scripts\/review-apply.py,
+  recovery:integrations\/agent-turn\/README.md\#recover-a-ticket-edit-approval,
+  recovery:Makefile, recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py, st:, ht:, ot:.
+
+:bindTicketEditDecisionToReview a d:;
+l: 'Bind an explicit ticket-edit approval decision to a reviewed proposal and signer';
+in: :reviewedTicketEditRecoveryChange;
+on: :recoverReviewedTicketEdit, :reviewedProposals;
+n: 'The independent reviewer inspects the full signed proposal and supplies the digest of the reviewed version. Keep the decision, origin, project and reviewer public key with the exact proposal ID in the private receipt. Retain digests and attempt metadata without proposal bodies or raw diagnostics. Resume requires the same signing identity and a fresh authorized exact-ID proposal read. The receipt records whether the service reviewer matches the recorded decision, and preserves verified readback across later ticket edits.';
+ev: recovery:integrations\/agent-turn\/scripts\/review-apply.py, b:crates\/domain\/src\/proposals.rs,
+  recovery:qa\/test_review_apply.py.
+
+:boundRetainedWorkApprovalRetry a d:;
+l: 'Retry one retained-work conflict after signed completion checks';
+in: :reviewedTicketEditRecoveryChange;
+on: :recoverReviewedTicketEdit, :reviewedProposals;
+n: 'Persist the attempt before sending it and record a matching retained-work 409 separately from the proposal outcome. Require the same pending proposal digest, current reviewer scope, completed ticket status and unchanged base version before one retry. Bound waiting and approval attempts across restarts. Reconcile ambiguous attempts by exact-ID read and verify approved edits independently against the reported revision and signed ticket contents. At the reviewed trial head a05b016, scoped proposal 7f4c84f returned one retained-work 409 and remained pending while the ticket was claimed. After signed completion of work revision 1, one retry recorded approval at ticket version 2. Independent reviewer and proposer readbacks matched the proposed description.';
+ev: recovery:integrations\/agent-turn\/scripts\/review-apply.py, <pull/37>,
+  recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py, c:a05b0162b2a46a5d78db8f8de9f90a48007753f5,
+  <https://tix.dev.epiphytic.org/projects/tixology/proposals/7f4c84fd6b2882de99c91e171117031df952b3b9118464cea0237b7f898128aa>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/observe-review-apply-conflict/turns?after=94>.

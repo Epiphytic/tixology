@@ -3,12 +3,14 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parents[1] / "integrations/agent-turn"
 HOOK = PLUGIN / "scripts/turn-update.py"
@@ -32,12 +34,18 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps([sys.argv[1:3], os.environ.get('TIXOLOGY_RECOVERY_BUDGET_MS')]), file=output)\n"
             "if sys.argv[1:] == ['session', 'check']:\n"
             "    sys.exit(0 if os.environ.get('TEST_SESSION_ACTIVE') == '1' else 1)\n"
-            "if sys.argv[1:4] == ['session', 'run', '--']:\n"
+            "if sys.argv[1:3] == ['session', 'run']:\n"
+            "    command = sys.argv[sys.argv.index('--') + 1:]\n"
             "    if os.environ.get('TEST_SESSION_FAILURE'): sys.exit(42)\n"
             "    with open(os.environ['TEST_SESSION_LOG'], 'a') as output: print('start', file=output)\n"
-            "    os.execvpe(sys.argv[4], sys.argv[4:], {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
+            "    os.execvpe(command[0], command, {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
             "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
             "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
+            "if sys.argv[1] == 'read':\n"
+            "    sys.exit(int(os.environ.get('TEST_SIGNED_READ_EXIT', '0')))\n"
+            "if sys.argv[1:] == ['ready']:\n"
+            "    print('[]')\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['credentials', 'workspace']:\n"
             "    if not os.environ.get('TEST_WORKSPACE'): sys.exit(2)\n"
             "    wrong_workspace = os.getcwd() == os.environ.get('TEST_OTHER_WORKSPACE')\n"
@@ -527,6 +535,153 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
             "project": "p", "origin": "http://127.0.0.1:8787",
             "profile": "scoped-profile", "public_key": "a" * 64, **changes,
         })
+
+    def codex_worker_fixture(
+        self, options, probe_exit=None, bound_probe_exit=None, malformed=False,
+        collide=False, hang=False, prompt="Fixture prompt",
+    ):
+        codex = self.directory / "codex"
+        log = self.directory / "codex-probe.json"
+        codex.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, subprocess, sys, time\n"
+            "if sys.argv[1] == 'app-server':\n"
+            "    assert os.environ['TIXOLOGY_SESSION_CAPABILITY'] == 'fake'\n"
+            f"    if {hang!r}: time.sleep(30)\n"
+            f"    if {malformed!r}: print('[]', flush=True)\n"
+            "    for line in sys.stdin:\n"
+            "        request = json.loads(line)\n"
+            f"        if {collide!r} and request.get('id') == 1:\n"
+            "            print(json.dumps({'id': 1, 'method': 'unrelated/request'}), flush=True)\n"
+            "        if request['method'] == 'command/exec':\n"
+            f"            with pathlib.Path({str(log)!r}).open('a') as log: print(json.dumps([sys.argv[2:], request['params']['command']]), file=log)\n"
+            f"            exit_code, bound_exit = {probe_exit!r}, {bound_probe_exit!r}\n"
+            "            if os.environ.get('TIXOLOGY_TURN_BINDING') and bound_exit is not None:\n"
+            "                exit_code = bound_exit\n"
+            "            if exit_code is None:\n"
+            "                exit_code = subprocess.run(request['params']['command']).returncode\n"
+            "            result = {'exitCode': exit_code}\n"
+            "        else: result = {}\n"
+            "        if 'id' in request: print(json.dumps({'id': request['id'], 'result': result}), flush=True)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(99)\n"
+        )
+        codex.chmod(0o700)
+        state = Path(tempfile.mkdtemp(prefix="state-", dir=self.directory))
+        result = subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--loop", str(state),
+             "--max-tickets", "1", "--", str(codex), "exec", *options,
+             *([prompt] if prompt is not None else [])],
+            env=self.env, cwd=self.directory, text=True, capture_output=True, timeout=22,
+        )
+        return result, state, log
+
+    def test_codex_signing_probe_denial_never_claims_or_starts_host(self):
+        result, state, log = self.codex_worker_fixture(
+            ["-c", 'default_permissions="worker"'], probe_exit=2,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Signing preflight blocked", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
+        [(_, command)] = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(command, [str(self.directory / "tix"), "session", "check"])
+
+    def test_codex_signing_probe_propagates_explicit_host_profile_and_config(self):
+        result, state, log = self.codex_worker_fixture(
+            ["-c", 'default_permissions="worker"', "-c", "permissions.worker.network.enabled=true"],
+        )
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(list(state.iterdir())), 1)
+        checks = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(checks), 4)
+        self.assertEqual(checks[3][1][-2:], ['read', 'ticket-1'])
+        self.assertEqual(checks[1][1][-1], "ready")
+        for args, _ in checks:
+            self.assertIn('default_permissions="worker"', args)
+            self.assertIn("permissions.worker.network.enabled=true", args)
+            self.assertNotIn("Fixture prompt", args)
+            self.assertNotIn("--allow-unix-socket", args)
+
+    def test_codex_signing_probe_propagates_legacy_sandbox(self):
+        result, state, log = self.codex_worker_fixture(["--sandbox", "workspace-write"])
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(list(state.iterdir())), 1)
+        [args, _] = json.loads(log.read_text().splitlines()[0])
+        self.assertIn('sandbox_mode="workspace-write"', args)
+
+    def test_codex_signing_probe_retains_claim_if_bound_check_fails(self):
+        result, state, log = self.codex_worker_fixture(["--sandbox", "workspace-write"], bound_probe_exit=2)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Signing preflight blocked", result.stderr)
+        self.assertIn("Retained binding", result.stderr)
+        self.assertNotIn("agent host failed", result.stderr)
+        [binding] = list(state.glob("*/binding.json"))
+        self.assertEqual(json.loads(binding.read_text())["ticket"], "ticket-1")
+        self.assertEqual(len(log.read_text().splitlines()), 3)
+
+    def test_codex_signing_probe_blocks_ambiguous_host_options(self):
+        result, state, log = self.codex_worker_fixture(["--profile", "secondary"])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Signing preflight blocked", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
+        self.assertFalse(log.exists())
+
+    def test_codex_signing_probe_ignores_nonobject_output(self):
+        result, _, log = self.codex_worker_fixture([], malformed=True)
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(log.read_text().splitlines()), 4)
+
+    def test_codex_signing_probe_ignores_server_request_with_colliding_id(self):
+        result, _, log = self.codex_worker_fixture([], collide=True)
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(log.read_text().splitlines()), 4)
+
+    def test_codex_signing_probe_times_out_before_claim(self):
+        result, state, log = self.codex_worker_fixture([], hang=True)
+        self.assertIn("Codex probe timed out", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
+        self.assertFalse(log.exists())
+
+    def test_codex_signing_probe_rechecks_signed_read_after_claim(self):
+        self.env["TEST_SIGNED_READ_EXIT"] = "2"
+        result, state, _ = self.codex_worker_fixture([])
+        self.assertIn("signed ticket read failed in Codex", result.stderr)
+        self.assertIn("Retained binding", result.stderr)
+        self.assertEqual(len(list(state.glob("*/binding.json"))), 1)
+
+    def test_codex_managed_prompt_and_sandbox_options(self):
+        cases = (
+            (["-"], None, "inline prompt"),
+            ([], None, "inline prompt"),
+            (["--", "-prompt"], None, "agent host failed"),
+            (["resume", "--last"], None, "fresh local Codex exec"),
+            (["--sandbox", "read-only", "--sandbox", "read-only"], "Fixture prompt", "single bounded"),
+            (["-s", "danger-full-access"], "Fixture prompt", "single bounded"),
+            (["--sandbox=read-only"], "Fixture prompt", "agent host failed"),
+        )
+        for options, prompt, expected in cases:
+            with self.subTest(options=options, prompt=prompt):
+                result, _, _ = self.codex_worker_fixture(options, prompt=prompt)
+                self.assertIn(expected, result.stderr)
+
+    def test_session_no_prompt_only_for_managed_macos_codex(self):
+        with mock.patch.object(sys, "path", [str(HOOK.parent), *sys.path]):
+            main = runpy.run_path(str(HOOK.with_name("agent-launch.py")))["main"]
+        for platform, host, loop, expected in (
+            ("darwin", "codex", True, True),
+            ("linux", "codex", True, False),
+            ("darwin", "claude", True, False),
+            ("darwin", "codex", False, False),
+        ):
+            with self.subTest(platform=platform, host=host, loop=loop):
+                options = ["--loop", str(self.directory)] if loop else []
+                with (mock.patch.object(sys, "platform", platform),
+                      mock.patch.dict(os.environ, self.env, clear=True),
+                      mock.patch.object(os, "execv", side_effect=SystemExit) as execv):
+                    with self.assertRaises(SystemExit):
+                        main([*options, "--", host, "exec", "Fixture prompt"])
+                session = execv.call_args.args[1]
+                self.assertEqual(session[3:session.index("--")], ["--no-prompt"] if expected else [])
 
     def test_bound_worktree_launches_and_delivers_without_signer_environment(self):
         self.env.pop("TIXOLOGY_PROFILE")

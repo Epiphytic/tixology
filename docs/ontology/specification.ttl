@@ -35,6 +35,7 @@ PREFIX pp: <qa/tests/proposals.rs>
 PREFIX ref: <urn:tixology:repo:proposeExternalRecordReferences>
 PREFIX mir: <urn:tixology:repo:proposeOutboundGitHubMirror>
 PREFIX pe: <urn:tixology:repo:profileRoadmapExecution>
+PREFIX recovery: <../cfa6827c98685e144e372edd26986772bc773e55/>
 
 :specification a :Specification;
 l: 'Tixology as-built specification';
@@ -401,19 +402,31 @@ t: q:repository_ontology.rs, q:imports.rs.
 :continuousOntologyReview a k:;
 u: :repositoryOntologies;
 l: 'Continuously review worker proposals for the main project ontology';
-c: 'A worker submits a complete replacement for the designated specification source using the observed graph version, preserving unrelated assertions and attaching evidence. A separately scoped, independent reviewer waits for and drains pending proposals, checks the semantic diff and evidence, and records a disposition with a distinct signer. After reconnect, refresh the authorized queue and check the audit before retrying an uncertain decision. Stale proposals require a fresh graph baseline and a new review. The coordinator monitors reviewer liveness and outstanding dispositions and reconciles live outcomes with the reviewed repository source before publication.';
-i: h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase, doc:task-loop.md\#continuous-ontology-review;
-t: q:repository_ontology.rs, pp:, qa:plugin_discovery.py;
-r:seeAlso :maintainIndependentOntologyReview.
+c: 'A worker submits a complete replacement for the designated specification source using the observed graph version, preserving unrelated assertions and attaching evidence. A separately scoped, independent reviewer waits for and drains pending proposals, checks the semantic diff and evidence, and records a disposition with a distinct signer. After reconnect, refresh the authorized queue and check the audit before retrying an uncertain decision. Stale proposals require a fresh graph baseline and a new review. The coordinator monitors reviewer liveness and outstanding dispositions and reconciles live outcomes with the reviewed repository source before publication. PR 37 adds read-only evidence of proposal outcomes and approval coverage for the current pull request head. When an outcome is missing from a partial scan, use a scoped exact-ID read to verify its disposition.';
+i: h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase, doc:task-loop.md\#continuous-ontology-review,
+  <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
+t: q:repository_ontology.rs, pp:, qa:plugin_discovery.py,
+  <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>;
+r:seeAlso :maintainIndependentOntologyReview, :observeScopedBuildActivity.
 
 :agentWorkflows a k:;
 u: :tasks;
 l: 'Predetermined assignments and dynamic worker pools';
-c: 'A lead can create ticket dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both use signer-scoped claims and dependency readiness. Repository agents track new work on dev and resume active claims. Manual sessions request 900-second leases and renew by heartbeat. Codex uses a bound session for turn updates. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker.';
+c: 'A lead can create ticket dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both use signer-scoped claims and dependency readiness. Repository agents track new work on dev and resume active claims. Manual sessions request 900-second leases and renew by heartbeat. Codex uses a bound session for turn updates. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker. Coordinators can use read-only snapshots and a local phase ledger to check worker progress and review coverage.';
 i: <AGENTS.md>, doc:task-loop.md, d:tasks.rs, d:provision.rs,
   cl:agent.rs;
 t: qa:live_agent_workflow.py, ac:, pp:,
   wp:.
+
+:observeScopedBuildActivity a k:;
+u: :continuousOntologyReview;
+l: 'Observe live build work and review handoffs';
+c: 'Under review in PR 37. A read-only scoped observer compares registered local process births, current ticket status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting ticket or graph revisions. It deduplicates evidenced ticket creations, claims, completions and informational comments while reporting scope and telemetry gaps. Ticket IDs in resulting revisions, creation receipts and lifecycle traces follow the server grammar of 1 to 128 ASCII letters, digits, hyphens or underscores, including leading hyphens and underscores. Validate the revisions of a recorded outcome before adding its ledger entry or counting its created tickets. When an entry fails validation during a proposal scan, skip it, report the invalid entry count and incomplete coverage, and continue through later entries and pages within the configured limit.';
+i: <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
+  <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
+t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, qa:test_build_observer.py;
+r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes.
+
 
 :claimResume a k:;
 u: :queue;
@@ -447,7 +460,17 @@ c: 'Authenticated callers may suggest a ticket title or description edit, a dire
 i: d:proposals.rs, d:authority.rs,
   d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs;
 t: qa:live_agent_workflow.py, qa:approval_tui.py, pp:,
-  wp:.
+  wp:;
+r:seeAlso :recoverReviewedTicketEdit.
+
+:recoverReviewedTicketEdit a k:;
+u: :reviewedProposals;
+l: 'Recover a reviewed ticket edit blocked by retained work';
+c: 'In an explicit signing session, an independent reviewer reads the full proposal with tix approvals show and decides whether to approve the exact ticket edit. The helper exposes the proposal ID, digest, target, base version and outcome. Applying requires the reviewed digest for the pending proposal and checks the target version before sending approval. An atomically updated private receipt binds the decision and attempt count to the origin, project, reviewer public key and proposal ID. It records the retained-work HTTP 409 and work revision separately from the pending proposal outcome. On resume, the same signer reads the exact proposal under current review authority, then checks that a pending proposal still matches the reviewed digest and that its ticket is completed at the unchanged base version before the one permitted retry. The service rechecks authority and mutation constraints on approval. Optional polling has a wait budget of up to 30 seconds with backoff capped at eight seconds and a five-second timeout per CLI call. A changed proposal or base version requires review. A second retained-work conflict exhausts the decision. An interrupted or ambiguous attempt is reconciled by signed reads without replay. A terminal receipt records the observed outcome, service reviewer, review time and whether that reviewer matches the recorded decision. For an approval, the helper checks the expected next revision and proposed fields and preserves verified readback across later ticket edits.';
+i: recovery:integrations\/agent-turn\/scripts\/review-apply.py,
+  recovery:integrations\/agent-turn\/README.md\#recover-a-ticket-edit-approval, d:proposals.rs;
+t: recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py;
+r:seeAlso :reviewedTicketEditRecoveryChange, :observeScopedBuildActivity.
 
 :workflowQueueWatches a k:;
 u: :watches;
@@ -485,11 +508,23 @@ t: ct:session.rs, cl:session\/tests.rs, qa:agent_turn.py, qa:live_agent_workflow
 :supervisedWorkerLoop a k:;
 u: :agentWorkflows;
 l: 'Start a fresh headless session after acknowledged completion';
-c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Hosts receive private claim context and a public binding. Completion preparation applies to that binding. A successful exit, acknowledged outbox completion and completed service status gate removal of ticket state and launch of a fresh process. Incomplete bindings remain resumable. An optional count bounds the loop.';
+c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed ticket read checks before turn launch. Hosts receive private claim context and a public binding. Completion preparation applies to that binding. A successful exit, acknowledged outbox completion and completed service status gate removal of ticket state and launch of a fresh process. Incomplete bindings remain resumable. An optional count bounds the loop.';
+r:seeAlso :managedCodexSignerPreflight;
 i: h:scripts\/worker_loop.py,
   h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
   h:README.md\#run-a-headless-worker;
 t: qa:agent_turn.py, qa:live_agent_turn.py.
+
+:managedCodexSignerPreflight a k:;
+u: :supervisedWorkerLoop;
+l: 'Check scoped signing inside the managed Codex command executor';
+c: 'Under development. A managed worker requires a fresh local Codex exec with an inline prompt. A missing prompt, a standard-input prompt or an unsupported or ambiguous option stops the launch. The probe forwards supported Codex configuration overrides and accepts at most one explicit sandbox option, either workspace-write or read-only. The supervisor runs tix session check and a signed tix ready through Codex app-server before each claim attempt. Before starting a claimed turn, the probe verifies the expected binding path, checks the bound signer and lease with tix session check and performs a signed tix read of the ticket named in the binding. An executor request carrying the same ID as an outstanding probe call is ignored while awaiting the reply. A failed pre-claim probe stops before claiming. A failed bound probe stops before launching the turn and retains the private binding for same-signer resumption or coordinated reassignment. A managed macOS Codex loop opening its own signing session requests no-prompt mode. Operators can check signing and a signed read in the actual worker shell.';
+r:seeAlso :signingSession, :gitScopedIdentities, :managedCodexSignerPreflightChange,
+  :checkSignedTicketReadBeforeCodexTurn;
+i: h:scripts\/codex_preflight.py, h:scripts\/agent-launch.py, h:scripts\/worker_loop.py,
+  h:scripts\/turn_binding.py,
+  h:README.md\#run-a-headless-worker, h:skills\/worktree-setup\/SKILL.md\#check-signing-in-the-worker-shell;
+t: qa:agent_turn.py, qa:codex_preflight_contract.py.
 
 :claimedTicketRevisions a k:;
 u: :tasks;
