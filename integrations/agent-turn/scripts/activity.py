@@ -282,6 +282,16 @@ class Outbox:
             """, (run,)).fetchall()
 
     def flush(self, origin, signer, project, send, *, run=None, deadline=None):
+        if run is None:
+            # Scan only pending rows in insertion order. Joining from the run
+            # index first would sort the growing backlog again for each receipt.
+            sources = "queue INDEXED BY queue_pending CROSS JOIN runs"
+            run_filter = ""
+            bindings = (origin, signer, project)
+        else:
+            sources = "queue JOIN runs"
+            run_filter = "AND queue.run = ?"
+            bindings = (origin, signer, project, run)
         lock_path = self.path.with_suffix(".lock")
         private_file(lock_path)
         with lock_path.open("rb") as lock:
@@ -296,13 +306,13 @@ class Outbox:
                 else:
                     break
             with self.database() as database:
-                while row := database.execute("""
+                while row := database.execute(f"""
                     SELECT sequence, kind, body, runs.task, runs.id
-                    FROM queue JOIN runs ON runs.id = queue.run
-                    WHERE delivery = 'pending' AND origin = ? AND signer = ? AND project = ?
-                        AND (? IS NULL OR runs.id = ?)
+                    FROM {sources}
+                    WHERE runs.id = queue.run AND delivery = 'pending'
+                        AND origin = ? AND signer = ? AND project = ? {run_filter}
                     ORDER BY sequence LIMIT 1
-                """, (origin, signer, project, run, run)).fetchone():
+                """, bindings).fetchone():
                     sequence, kind, body, task, run_id = row
                     route = f"/tasks/{task}/actions"
                     if kind == "registration":
