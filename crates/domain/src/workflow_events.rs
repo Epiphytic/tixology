@@ -178,10 +178,9 @@ impl Operation<'_> {
         let (grant, lineage) = self
             .independent_intake_grant(&intake, &node.path, grants, excluded, proposal.is_some())?
             .ok_or_else(Failure::forbidden)?;
-        let gates = self.workflow_phase_evidence(id)?;
         let evidence = match proposal {
-            Some(proposal) => json!({"kind":"tixReview", "proposal":proposal, "gates":gates}),
-            None => gates,
+            Some(proposal) => json!({"kind":"tixReview", "proposal":proposal}),
+            None => self.workflow_phase_evidence(id)?,
         };
         let evidence_domain: &[u8] = match adapter {
             IntakeAdapter::Phase => b"tixology-workflow-phase-evidence-v1\0",
@@ -338,11 +337,11 @@ impl Operation<'_> {
         {
             return Ok(Some("revision_pending"));
         }
+        if matches!(adapter, IntakeAdapter::Suggestion) {
+            return Ok(Some("proposal_evidence_required"));
+        }
         match self.workflow_phase_evidence(id) {
-            Ok(_) => Ok(match adapter {
-                IntakeAdapter::Phase => None,
-                IntakeAdapter::Suggestion => Some("proposal_evidence_required"),
-            }),
+            Ok(_) => Ok(None),
             Err(failure) if failure.status == 409 => Ok(Some("prerequisite_blocked")),
             Err(failure) if failure.status == 413 => Ok(Some("evidence_too_large")),
             Err(failure) => Err(failure),
@@ -409,7 +408,7 @@ impl Operation<'_> {
             })
             .ok_or_else(|| Failure::new(409, "workflow transition is unavailable in this state"))?;
         let facts = Facts {
-            phase_ready: true,
+            phase_ready: matches!(adapter, IntakeAdapter::Phase),
             current_revision: true,
             independent_reviewer: true,
         };

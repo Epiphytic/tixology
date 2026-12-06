@@ -618,6 +618,18 @@ fn suggestion_intake_requires_the_original_approved_followup_and_reviewer() {
         json!({"workflow_digest":POOL}),
         200,
     );
+    post(
+        &p,
+        1,
+        "/edges",
+        json!({"kind":"depends_on","from_id":"approved","to_id":"legacy"}),
+        201,
+    );
+    let current = p.check(2, "GET", "/tasks/approved/workflow", None, 200);
+    assert_eq!(
+        current["steps"][0]["unavailable"],
+        "proposal_evidence_required"
+    );
     let route = "/tasks/approved/workflow/events";
     let mut event = json!({
         "idempotency_key":"suggestion-intake","workflow_digest":POOL,
@@ -725,4 +737,66 @@ fn suggestion_intake_rejects_a_reviewer_who_conferred_the_proposers_suggest_gran
     post(&p, 2, route, event.clone(), 403);
     post(&p, 2, "/grants/proposer/revoke", json!({}), 200);
     post(&p, 2, route, event, 403);
+}
+
+#[test]
+fn suggestion_intake_rejects_a_review_lineage_that_includes_the_proposer() {
+    let p = setup();
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({
+            "id":"proposer","parent_id":"root-task","recipient":pubkey(4),
+            "branch":"/task/release/","actions":["read","approve","suggest"],"delegable":true
+        }),
+        201,
+    );
+    post(
+        &p,
+        4,
+        "/grants",
+        json!({
+            "id":"reviewer","parent_id":"proposer","recipient":pubkey(2),
+            "branch":"/task/release/managed/","actions":["read","approve"]
+        }),
+        201,
+    );
+    post(&p, 1, "/phases/authority", json!({"grant":"reviewer"}), 201);
+    let proposal = post(
+        &p,
+        4,
+        "/proposals",
+        json!({
+            "kind":"follow_up","parent_id":"managed","expected_version":1,
+            "id":"related","title":"Related reviewers"
+        }),
+        201,
+    );
+    let proposal_id = proposal["id"].as_str().unwrap();
+    post(
+        &p,
+        2,
+        &format!("/proposals/{proposal_id}/approve"),
+        json!({}),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/tasks/related/accept",
+        json!({"workflow_digest":POOL}),
+        200,
+    );
+    post(
+        &p,
+        2,
+        "/tasks/related/workflow/events",
+        json!({
+            "idempotency_key":"related-intake","workflow_digest":POOL,
+            "transition":SUGGESTION_INTAKE,"expected_state":SUGGESTION_INITIAL,
+            "expected_revision":1,"proposal_id":proposal_id
+        }),
+        403,
+    );
 }
