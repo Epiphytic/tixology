@@ -33,7 +33,8 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/intake-hook.py\"",
-            "timeout": 8
+            "timeout": 8,
+            "additionalContextLimit": 0
           }
         ]
       }

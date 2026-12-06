@@ -22,7 +22,7 @@ claude --plugin-dir "$plugin"
 agy plugin install "$plugin"
 ```
 
-In Codex, use `/hooks` to review and trust the installed Stop command. Review changes when Codex asks you to trust a new hook definition. Claude Code detects the plugin's Stop hook when you pass `--plugin-dir`. Antigravity installs the named `tixology-turn` hook from the plugin's root hook configuration.
+In Codex, use `/hooks` to review and trust the installed SessionStart and Stop commands. Review changes when Codex asks you to trust a new hook definition. Claude Code detects the plugin hooks when you pass `--plugin-dir`. Antigravity installs the named `tixology-turn` hook from the plugin’s root hook configuration.
 
 The host mechanisms are documented by [OpenAI](https://developers.openai.com/docs/hooks), [Anthropic](https://code.claude.com/docs/en/hooks), and [Google](https://antigravity.google/docs/hooks).
 
@@ -112,6 +112,25 @@ For an explicitly selected standalone profile, set `TIXOLOGY_PROFILE=my-agent` b
 
 The launcher opens a [Nostr signing session](../../crates/cli/README.md#unattended-nostr-signing-sessions) before starting the host or verifies a session it inherits. Start the launcher while you can approve any OS credential-store prompt. If approval or key loading fails, the host never starts. The same session supports the host and its hooks. In a supervised loop it also signs claims and status checks across successive host processes. The launcher registers the host PID before it runs. OS credential collection is deferred during the signing session. Run `tix credentials gc` outside the session for immediate collection, including after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher resolves `tix` from its trusted `PATH` at startup. It pins that executable for the host and hooks. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
 
+### Load current ontology at intake
+
+Deploy a service with the signed `GET /tasks/ID/intake` route before refreshing
+and using this plugin against that service. Older services return an error and
+leave the claim available for recovery.
+
+On a bound launch in Codex, Claude Code or Antigravity, the launcher reads
+every page of the current authorized ontology using the same signer as the
+claim. The host starts after the signed reads succeed and match its project,
+tix, live claim and effective revision. The host receives the effective
+assignment, all pages of authorized ontology, their source versions and the
+rules for the effective revision in its startup context. Codex and Antigravity
+use their startup hooks. Claude Code receives the data via its appended
+prompt file. The private data at `TIXOLOGY_CLAIM_CONTEXT` excludes lease tokens,
+secret catalogs and historical copies of the project ontology. The launcher
+rejects a payload above 192 KiB before starting the host. If the graph or scope changes
+during paging, restart the launcher with the same live binding to reload
+context from the service.
+
 ## Opt in to local execution traces
 
 Use the instrumented CLI and enable collection from the repository whose runs
@@ -195,7 +214,7 @@ TIXOLOGY_TURN_STATE=completed TIXOLOGY_TURN_COMMENT='Verified the requested work
   python3 "$plugin/scripts/agent-launch.py" -- claude --plugin-dir "$plugin" -p 'Summarize the verified work.'
 ```
 
-Confirm accepted delivery and `completed` in `tix status TICKET_ID` before starting a new tix. A new host process without a resume flag starts a fresh context. To continue the existing conversation, use the host's normal resume command with the original binding while the claim remains live.
+Confirm accepted delivery and `completed` in `tix status TICKET_ID` before starting a new tix. A host launch without a resume flag opens a fresh conversation. To continue the existing conversation, use an exact session ID that the startup hook recorded for the original binding while its claim remains live. Use `codex resume SESSION_ID`, `claude --resume SESSION_ID` or `agy --conversation SESSION_ID` after the launcher’s `--` separator. The launcher checks the recorded host, project, tix and claim and then refreshes the context. Open a fresh conversation if the host has no recorded session for that binding or if the refreshed ontology or pinned rules differ from the snapshot previously delivered to that conversation.
 
 ## Run a headless worker
 
@@ -210,8 +229,8 @@ python3 "$plugin/scripts/agent-launch.py" --loop "$HOME/.local/state/tixology/wo
   'Read $TIXOLOGY_CLAIM_CONTEXT and check the status of the tix. Complete the work and verify the result. When it is done, call python3 "$TIXOLOGY_TURN_HOOK" prepare-completion "Summarize the verified result here." Then finish the turn.'
 ```
 
-The supervisor waits using `claim-next --wait` and provides the claim context
-as a private file. The agent explicitly prepares completion for its current
+The supervisor waits using `claim-next --wait` and provides the context for
+each tix using the same signed intake reads as a manual launch. The agent explicitly prepares completion for its current
 binding after verifying the work. The Stop hook records the prepared result.
 The supervisor checks the local outbox and authoritative tix status before
 claiming a successor and starting a fresh host process. It retains an

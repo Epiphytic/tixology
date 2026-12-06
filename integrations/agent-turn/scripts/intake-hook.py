@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 
-from intake import CONTEXT, HOST, RESUME, record_session, session_id
+from intake import CONTEXT, DIGEST, HOST, RESUME, record_session, session_id, start_content
 from turn_binding import read_binding
 
 
@@ -28,16 +28,14 @@ def startup(event, env):
             return {}
     elif agy or event.get("source") == "startup":
         path = Path(env["TIXOLOGY_TURN_BINDING"])
-        record_session(path, host, read_binding(path), session)
+        record_session(path, host, read_binding(path), session, env[DIGEST])
     else:
         return {}
-    message = (
-        f"Read the private tix context file at {context!r} before working. "
-        "Use the intake field for current authorized ontology and "
-        "context.rules for pinned execution rules. Verify the tix status before acting."
-    )
+    if host == "claude":
+        return {}
+    message = start_content(Path(context))
     if agy:
-        return {"injectSteps": [{"userMessage": message}]}
+        return {"injectSteps": [{"ephemeralMessage": message}]}
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": message}}
 
 

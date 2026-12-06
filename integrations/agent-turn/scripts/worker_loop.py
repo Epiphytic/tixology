@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from intake import CONTEXT, read_context, read_result, session_receipt
+from intake import CONTEXT, read_context, read_result, save_payload, session_receipt
 from turn_binding import read_binding
 
 
@@ -56,11 +56,10 @@ def serve(binary, directory, max_tickets, preflight, launch):
             revision = claim.get("revision")
             pinned = read_context(binary, bound, turn_env, view="context", revision=revision)
             intake = read_context(binary, bound, turn_env, view="intake", revision=revision)
-            with context.open("x", encoding="utf-8") as stream:
-                json.dump({
-                    "task": claim["task"], "revision": revision, "resumed": claim.get("resumed"),
-                    "context": pinned, "intake": intake,
-                }, stream)
+            save_payload(context, {
+                "task": claim["task"], "revision": revision, "resumed": claim.get("resumed"),
+                "context": pinned, "intake": intake,
+            })
             if type(revision) is int and revision > 0:
                 turn_env["TIXOLOGY_TRACE_REVISION"] = str(revision)
             if launch(turn_env) != 0:
@@ -77,7 +76,7 @@ def serve(binary, directory, max_tickets, preflight, launch):
             elif not any(state.iterdir()):
                 state.rmdir()
             raise
-        for file in (context, session_receipt(binding), binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
+        for file in (context, context.with_suffix(".prompt"), session_receipt(binding), binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
                      binding.with_suffix(".json.lock"), binding):
             file.unlink(missing_ok=True)
         if not any(state.iterdir()):

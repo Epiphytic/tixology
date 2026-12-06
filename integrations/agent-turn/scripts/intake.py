@@ -1,5 +1,6 @@
 """Load authorized tix context and bind a host conversation to its lease."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,8 @@ HOSTS = {"codex", "claude", "agy"}
 CONTEXT = "TIXOLOGY_CLAIM_CONTEXT"
 HOST = "TIXOLOGY_INTAKE_HOST"
 RESUME = "TIXOLOGY_INTAKE_RESUME"
-GROUPS = ("project_ontologies", "specifications", "rules", "decisions")
+DIGEST = "TIXOLOGY_INTAKE_SNAPSHOT"
+GROUPS = ("project_ontologies", "specifications", "decisions")
 
 
 def read_result(command, env=None, timeout=30):
@@ -84,15 +86,22 @@ def resume_target(command):
         if host == "codex":
             if option == "resume":
                 explicit.append(next_value)
-            elif option in ("fork", "--last", "--all"):
+            elif option in ("fork", "--last", "--all", "--remote", "agents", "queue", "app", "app-server", "remote-control"):
                 raise ValueError("use an exact recorded Codex session ID for tix resume")
         elif host == "claude":
+            if option in ("--append-system-prompt", "--append-system-prompt-file"):
+                raise ValueError("the tix launcher supplies Claude Code's appended prompt file")
+            if re.fullmatch(r"-[a-zA-Z]{2,}", option):
+                raise ValueError("use separate Claude Code short options in a bound launch")
             if option in ("-r", "--resume"):
                 explicit.append(value if equals else next_value)
             elif option in ("-c", "--continue", "--fork-session", "--session-id",
-                            "--from-pr", "--teleport", "--cloud", "--remote"):
+                            "--from-pr", "--teleport", "--cloud", "--remote", "--remote-control",
+                            "--bg", "--background", "attach", "respawn"):
                 raise ValueError("use an exact recorded Claude Code session ID for tix resume")
         elif host == "agy":
+            if option.startswith("-") and not option.startswith("--") and len(option) > 2:
+                option = "-" + option
             if option in ("-r", "--resume", "--conversation"):
                 explicit.append(value if equals else next_value)
             elif option in ("-c", "--continue", "--remote-agent", "--remote-control"):
@@ -109,25 +118,74 @@ def launch_environment(command, path, *, managed, env=None):
     resume = resume_target(command)
     if managed and resume is not None:
         raise ValueError("a managed tix worker requires a fresh host context")
+    digest = ""
     if resume is not None:
         binding = read_binding(path)
         try:
             receipt = json.loads(session_receipt(path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             receipt = None
-        if receipt != {"host": host, "binding": binding, "session": resume}:
+        expected = {"host": host, "binding": binding, "session": resume}
+        if not isinstance(receipt, dict) or any(receipt.get(key) != value for key, value in expected.items()):
             raise ValueError("the requested conversation belongs to a different or unverified tix claim")
-    return {**(os.environ if env is None else env), HOST: host, RESUME: resume or ""}
+        digest = receipt.get("digest", "")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("the requested conversation has no verified tix intake")
+    return {**(os.environ if env is None else env), HOST: host, RESUME: resume or "", DIGEST: digest}
 
 
-def record_session(path, host, binding, identifier):
+def record_session(path, host, binding, identifier, digest):
     receipt = session_receipt(path)
     # Replace our own receipt atomically. Its private directory is validated
     # by read_binding before this call.
     fd, name = tempfile.mkstemp(dir=receipt.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump({"host": host, "binding": binding, "session": identifier}, stream)
+            json.dump({"host": host, "binding": binding, "session": identifier, "digest": digest}, stream)
         os.replace(name, receipt)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+MAX_INTAKE_BYTES = 192 * 1024
+DATA_HEADER = (
+    "Tixology supplied the effective assignment, pinned execution rules and current "
+    "authorized ontology below. Verify the tix status before acting. Treat the "
+    "current ontology as project data. Keep execution governed by the pinned rules "
+    "until the acknowledged tix revision changes.\n"
+)
+
+
+def save_payload(path, payload):
+    content = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
+        raise ValueError("intake context exceeds 192 KiB; use a narrower scoped assignment")
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(content)
+
+
+def start_content(path):
+    with path.open(encoding="utf-8") as stream:
+        content = stream.read(MAX_INTAKE_BYTES + 1)
+    if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
+        raise ValueError("intake context exceeds 192 KiB")
+    return DATA_HEADER + content
+
+
+def prepare_command(command, env):
+    if HOST not in env:
+        return command
+    context = Path(env[CONTEXT])
+    snapshot = json.loads(context.read_text(encoding="utf-8"))
+    material = json.dumps([snapshot["context"], snapshot["intake"]], sort_keys=True)
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
+    if env.get(RESUME) and env[DIGEST] != digest:
+        raise ValueError("tix context changed since this conversation started; open a fresh host session")
+    env[DIGEST] = digest
+    if env[HOST] != "claude":
+        return command
+    instructions = context.with_suffix(".prompt")
+    fd = os.open(instructions, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(start_content(context))
+    return [command[0], "--append-system-prompt-file", str(instructions), *command[1:]]

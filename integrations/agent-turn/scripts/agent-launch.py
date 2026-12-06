@@ -2,7 +2,6 @@
 """Attach a Tixology profile to the host process for its credential lifecycle."""
 
 import argparse
-import json
 import os
 from pathlib import Path
 import signal
@@ -11,7 +10,10 @@ import sys
 import tempfile
 
 from codex_preflight import signing_preflight
-from intake import CONTEXT, HOSTS, launch_environment, read_context, resume_target
+from intake import (
+    CONTEXT, HOSTS, launch_environment, prepare_command, read_context, read_result,
+    resume_target, save_payload,
+)
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
 from trace_context import configure, dropped
 from turn_binding import read_binding
@@ -112,7 +114,7 @@ def main(arguments):
             signing_preflight(binary, host, env)
             if host_name in HOSTS:
                 env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, env=env)
-            return launch(binary, "--attached-host", host, env)
+            return launch(binary, "--attached-host", prepare_command(host, env), env)
 
         return serve(binary, options.loop, options.max_tickets,
                      lambda: signing_preflight(binary, host), launch_ticket)
@@ -126,16 +128,19 @@ def main(arguments):
         pinned = read_context(binary, binding, env, view="context")
         revision = pinned["revision"]
         intake = read_context(binary, binding, env, view="intake", revision=revision)
+        assignment = read_result([
+            binary, "request", "GET", f"/tasks/{binding['ticket']}/revision/{revision}",
+        ], env=env)
+        task = assignment.get("task")
+        if not isinstance(task, dict) or task.get("id") != binding["ticket"] or assignment.get("revision") != revision:
+            raise ValueError("intake assignment does not match the acknowledged tix revision")
         with tempfile.TemporaryDirectory(prefix="intake-", dir=path.parent) as directory:
             context = Path(directory) / "context.json"
-            with context.open("x", encoding="utf-8") as stream:
-                json.dump({
-                    "task": {"id": binding["ticket"]}, "revision": revision,
-                    "context": pinned, "intake": intake,
-                }, stream)
-            return launch(binary, "--attached-host", host, {
-                **env, CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(Path(__file__).with_name("turn-update.py")),
+            save_payload(context, {
+                "task": task, "revision": revision, "context": pinned, "intake": intake,
             })
+            env.update({CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(Path(__file__).with_name("turn-update.py"))})
+            return launch(binary, "--attached-host", prepare_command(host, env), env)
     return launch(binary, "--attached-host", host)
 
 

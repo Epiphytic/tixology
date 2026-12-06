@@ -83,6 +83,10 @@ class AgentTurn(unittest.TestCase):
             "    path.write_text(json.dumps(dict(project='p', ticket=ticket, claim=ticket)))\n"
             "    print(json.dumps(dict(task=dict(id=ticket), claim_id=ticket, revision=1, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
             "    sys.exit(0)\n"
+            "if sys.argv[1:3] == ['request', 'GET'] and '/revision/' in sys.argv[3]:\n"
+            "    ticket = sys.argv[3].split('/')[2]\n"
+            "    print(json.dumps(dict(revision=1, task=dict(id=ticket, title='Effective assignment'))))\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/context' in sys.argv[3]:\n"
             "    print(json.dumps(dict(project='p', revision=1, rules=['PINNED'], project_ontologies=['STALE_GRAPH_ONLY'], secrets=['PRIVATE_CATALOG'], next_cursor=None)))\n"
             "    sys.exit(0)\n"
@@ -96,8 +100,10 @@ class AgentTurn(unittest.TestCase):
             "        page, cursor = (2, None) if route.endswith('1.' + '0' * 64) else (1, '1.' + '0' * 64)\n"
             "    reference = json.loads(Path(os.environ['TIXOLOGY_TURN_BINDING']).read_text())['claim']\n"
             "    claim = 'other' if os.environ.get('TEST_INTAKE_WRONG_CLAIM') else reference\n"
+            "    graph = 'v' * (200 * 1024) if os.environ.get('TEST_INTAKE_OVERSIZED') else f'{ticket} graph page {page}'\n"
+            "    if route.endswith('0' * 64) and os.environ.get('TEST_INTAKE_CHANGED'): graph = 'replaced'\n"
             "    print(json.dumps(dict(project='p', ticket=ticket, claim_id=claim, revision=1,\n"
-            "        project_ontologies=[{'turtle': f'{ticket} graph page {page}'}],\n"
+            "        project_ontologies=[{'turtle': graph}],\n"
             "        specifications=[], rules=['LIVE'], decisions=[], next_cursor=cursor)))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1] == 'comments':\n"
@@ -531,7 +537,7 @@ assert all(marker not in raw for marker in ("FIXTURE_LEASE_SECRET", "STALE_GRAPH
 context = json.loads(raw)
 ticket = context["task"]["id"]
 assert context["context"]["rules"] == ["PINNED"]
-assert context["intake"]["rules"] == ["LIVE", "LIVE"]
+assert "rules" not in context["intake"]
 assert [g["turtle"] for g in context["intake"]["project_ontologies"]] == [
     f"{ticket} graph page 1", f"{ticket} graph page 2",
 ]
@@ -614,7 +620,7 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
         self.assertEqual(json.loads(retained[0].read_text())["ticket"], "ticket-1")
 
     def test_worker_loop_does_not_start_host_without_verified_intake(self):
-        for fault in ("TEST_INTAKE_FAILED", "TEST_INTAKE_REPEAT", "TEST_INTAKE_WRONG_CLAIM"):
+        for fault in ("TEST_INTAKE_FAILED", "TEST_INTAKE_REPEAT", "TEST_INTAKE_WRONG_CLAIM", "TEST_INTAKE_OVERSIZED"):
             with self.subTest(fault=fault):
                 self.env[fault] = "1"
                 result, state = self.worker_loop(complete=True)
@@ -638,7 +644,7 @@ import json, os, subprocess, sys
 from pathlib import Path
 host = Path(sys.argv[0]).name
 session = "ab00abcd-1234-1234-1234-123412341234"
-resumed = len(sys.argv) > 1
+resumed = "resume" in sys.argv or "--resume" in sys.argv
 if host == "agy":
     event = dict(hookEventName="SessionStart", conversationId=session)
 else:
@@ -652,11 +658,13 @@ assert state["intake"]["project_ontologies"][1]["turtle"].endswith("graph page 2
 response = subprocess.check_output([sys.executable, {str(HOOK.with_name("intake-hook.py"))!r}],
                                    text=True, input=json.dumps(event))
 if host == "agy":
-    context = json.loads(response)["injectSteps"][0]["userMessage"]
+    context = json.loads(response)["injectSteps"][0]["ephemeralMessage"]
+elif host == "claude":
+    context = Path(sys.argv[sys.argv.index("--append-system-prompt-file") + 1]).read_text()
 else:
     context = json.loads(response)["hookSpecificOutput"]["additionalContext"]
-assert os.environ["TIXOLOGY_CLAIM_CONTEXT"] in context
-assert "pinned" in context
+assert all(marker in context for marker in ("graph page 2", "Effective assignment", "pinned"))
+assert all(marker not in context for marker in ("FIXTURE_LEASE_SECRET", "STALE_GRAPH_ONLY", "PRIVATE_CATALOG"))
 print("host started")
 """)
                 fixture.chmod(0o700)
@@ -672,11 +680,25 @@ print("host started")
                 same = start(*args)
                 self.assertEqual(same.returncode, 0, same.stderr)
                 self.assertIn("host started", same.stdout)
+                self.env["TEST_INTAKE_CHANGED"] = "1"
+                changed = start(*args)
+                self.env.pop("TEST_INTAKE_CHANGED")
+                self.assertNotEqual(changed.returncode, 0)
+                self.assertIn("context changed", changed.stderr)
+                self.assertNotIn("host started", changed.stdout)
                 self.binding.write_text(json.dumps({"project": "p", "ticket": "different", "claim": "second"}))
                 different = start(*args)
                 self.assertNotEqual(different.returncode, 0)
                 self.assertNotIn("host started", different.stdout)
                 self.assertIn("belongs", different.stderr)
+                if host == "agy":
+                    alias = start("-conversation", session)
+                    self.assertNotEqual(alias.returncode, 0)
+                    self.assertIn("belongs", alias.stderr)
+                if host == "claude":
+                    combined = start("-pr", session)
+                    self.assertNotEqual(combined.returncode, 0)
+                    self.assertIn("separate", combined.stderr)
 
     def test_rejection_is_reported_and_never_retried(self):
         attempt = self.invoke(TEST_EXIT_STATUS="1")
