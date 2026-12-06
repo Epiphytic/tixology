@@ -1821,8 +1821,10 @@ ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs
 
 :history :includes :taskPriorityChange.
 
-:taskPriorityChange a :Change;
-l: 'Add numeric tix priority and order eligible work by priority';
+:taskPriorityChange a pr:;
+l: 'feat(tasks): prioritize eligible tix';
+no: 55; :url <pull/55>; s: 'open';
+ev: <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff;
 on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
 n: 'Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. This change updates both repository ontologies and records the confirmed merges of PRs 51 and 52.';
 ev: c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/51>, <pull/52>,
