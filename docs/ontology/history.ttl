@@ -88,6 +88,7 @@ PREFIX recoveryProtocol: <blob/84236a35536c3ee943d458305982bd8e68dd647c/>
 PREFIX recoveryFollowup: <blob/f7e78271b152c1609e6caae6f171d7de28810254/>
 PREFIX recoveryLockCounters: <blob/6f0fae652e577eb0c797571f31a221f933110a95/>
 PREFIX recoveryLockVerification: <blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/>
+PREFIX freshIntake: <blob/cc8ae7a5548976050fd66685071166b9dba1b147/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1476,11 +1477,14 @@ ev: recoveryProtocol:crates\/cli\/src\/setup.rs, recoveryProtocol:crates\/cli\/s
 
 :tixTerminologyChange a pr:;
 l: 'docs: standardize tix terminology';
-no: 42; :url <pull/42>; s: 'open';
+no: 42; :url <pull/42>; s: 'merged';
+m: c:59d7d68d921b2fba41af7ccdee0c50212043849f;
+at: '2026-12-06T05:30:37Z'^^dt:;
 on: sp:,tk:,:agentWorkflows,:taskActionEvidence,:claimedTicketRevisions,:cli,wa:,:gitScopedIdentities,hooks:,
   :beadsImports,:historyEntries,:search,:scopedSecretManagement,:federatedPools,:verification,rg:;
 n: 'Updates documentation, both agent-turn manifest descriptions and the repository ontologies to use tix for a Tixology work record in singular and plural prose. The change retains protocol and CLI identifiers, stable graph IRIs and existing documentation anchors. It reconciles PR 35 with the merge on the starting main revision and reflects the merges of PRs 36 and 37 in the affected specification comments.';
-ev: <pull/42/files>, c:3b6406d2cadf086249fa956e4e2e6e511633c5c5,
+ev: <pull/42>, <pull/42/files>, c:59d7d68d921b2fba41af7ccdee0c50212043849f,
+  c:3b6406d2cadf086249fa956e4e2e6e511633c5c5,
   c:88c3c35f8ebb7683d8de187892e5a3e19726de42, <pull/35>, <pull/36>, <pull/37>, b:README.md, b:docs\/task-loop.md,
   b:crates\/cli\/README.md, b:integrations\/agent-turn\/README.md,
   b:integrations\/agent-turn\/plugin.json, b:integrations\/agent-turn\/.claude-plugin\/plugin.json, st:, ht:, ot:.
@@ -1492,3 +1496,35 @@ on: sp:,tk:,:cli,hooks:,rg:;
 n: 'Use tix in human-facing prose for the Tixology record. Keep wire names such as /tasks, task_id and the task tree, CLI names such as next-task, and source-system terminology. Provide explicit anchors for renamed headings with existing fragment identifiers.';
 ev: b:README.md, b:docs\/task-loop.md\#agent-task-loop, b:crates\/cli\/README.md\#watch-task-status,
   b:docs\/watches.md\#watching-task-status, b:integrations\/agent-turn\/README.md\#recover-a-ticket-edit-approval, st:.
+
+:history :includes :freshTixIntakeChange.
+
+:freshTixIntakeChange a :Change;
+l: 'Refresh authorized ontology at tix intake';
+f: :tixTerminologyChange;
+on: cc:, :currentOntologyIntake, hooks:, :boundHostIntake, :supervisedWorkerLoop, rg:;
+n: 'Developed on feat/fresh-tix-intake from 59d7d68. The change adds a signed current intake route, assembles model-visible context on bound startup, gates explicit manual resume on a startup receipt, and reconciles both repository ontology graphs. The feature pull request is pending. Feature verification reported 10 passing agent_context tests on native SQLite and 10 on local workerd. The signed tests exercise live ontology updates, pinned rules, revocation and stale cursors. The qa/agent_turn.py fixtures exercise host payload delivery, same-claim resume, changed snapshot and cross-claim rejection, and refusal to launch after failed intake. Reported real Codex, Claude Code and Antigravity host probes cover model-visible startup delivery.';
+ev: c:59d7d68d921b2fba41af7ccdee0c50212043849f, c:fb7d363014d925859bc8af6432bba00c3fefd210,
+  c:cc8ae7a5548976050fd66685071166b9dba1b147, freshIntake:qa\/tests\/agent_context.rs,
+  freshIntake:qa\/agent_turn.py, st:, ht:, ot:.
+
+:readCurrentOntologyWithPinnedExecutionRules a d:;
+l: 'Read current ontology while retaining acknowledged execution rules';
+in: :freshTixIntakeChange;
+on: cc:, :currentOntologyIntake, :boundHostIntake, :claimedTicketRevisions;
+n: 'Use the claim signer to page current authorized knowledge at startup and to retrieve rules for the effective revision. Read the effective assignment by revision for manual launches and use the matching claim assignment in the supervisor. Bind the live view to the claim and effective revision and require a fresh traversal when the cursor becomes stale. Compare the readable-branch digest within and across the two context views and stop startup if it changes. Assemble current project ontology and source versions, specifications and relevant decisions with the effective assignment and readable pinned rules. Cap the serialized payload at 192 KiB and exclude the lease token, secret catalog and historical graph snapshots.';
+ev: freshIntake:crates\/domain\/src\/lib.rs, freshIntake:crates\/domain\/src\/context.rs, freshIntake:qa\/tests\/agent_context.rs,
+  freshIntake:integrations\/agent-turn\/scripts\/agent-launch.py, freshIntake:integrations\/agent-turn\/scripts\/intake.py,
+  freshIntake:integrations\/agent-turn\/scripts\/worker_loop.py, freshIntake:qa\/agent_turn.py,
+  b:crates\/domain\/src\/context.rs, b:integrations\/agent-turn\/scripts\/intake.py, qa:agent_turn.py.
+
+:deliverBoundIntakeAtHostStartup a d:;
+l: 'Deliver the assembled context through each host startup interface';
+in: :freshTixIntakeChange;
+on: hooks:, :boundHostIntake, :supervisedWorkerLoop;
+n: 'Deliver the full payload through Codex SessionStart additional context, an Antigravity SessionStart ephemeral message, or a private Claude Code appended system prompt file. The startup hook records the host session or conversation ID with the private binding and a digest of the pinned rules and current intake. Require an exact matching receipt and a matching refreshed digest for a manual same-lease resume. Start a fresh host session when that snapshot changes and for each supervised tix. Require the per-launch startup marker for Stop delivery and acceptance of a successful host exit. The adapter fixture exercises a host that exits without running the intake hook.';
+ev: freshIntake:integrations\/agent-turn\/hooks.json, freshIntake:integrations\/agent-turn\/hooks\/hooks.json,
+  freshIntake:integrations\/agent-turn\/scripts\/intake-hook.py, freshIntake:integrations\/agent-turn\/scripts\/intake.py,
+  freshIntake:integrations\/agent-turn\/scripts\/agent-launch.py, freshIntake:qa\/agent_turn.py,
+  b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/intake-hook.py,
+  b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.

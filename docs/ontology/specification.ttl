@@ -480,6 +480,14 @@ i: d:context.rs, d:imports\/rdf.rs,
   m:0010_agent_claims.sql, cl:agent.rs;
 t: ac:.
 
+:currentOntologyIntake a k:;
+u: :claimContext;
+l: 'Read current authorized ontology for a live claim';
+c: 'The signed GET /tasks/{id}/intake route requires the current lease owner with read and claim access. It pages current authorized project ontology bindings and versions, specifications, rules and relevant decisions, and returns the project, tix, claim ID and effective work revision. The existing context route supplies revision-pinned execution rules subject to current read access. Both views return a digest of the readable branches so a reader can verify that all pages use the same read scope. Intake continuation binds the live claim, current grant scope, graph state and effective revision. A stale cursor returns 409 and the reader starts a fresh traversal. A caller without the qualifying claim receives 404.';
+i: d:lib.rs, d:context.rs;
+t: ac:;
+r:seeAlso :claimContext, :claimedTicketRevisions, :boundHostIntake.
+
 :subagentProvisioning a k:;
 u: :handoff;
 l: 'Retry-safe provisioning and issuer-scoped revocation';
@@ -520,11 +528,21 @@ r:seeAlso :cliWatchRecovery.
 u: :tasks;
 l: 'Claim-bound turn updates from agent host hooks';
 c: 'POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.';
-  r:seeAlso :verification;
+  r:seeAlso :verification, :boundHostIntake;
 i: <AGENTS.md>, h:README.md, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
   recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
   d:tasks.rs, cl:agent.rs;
 t: qa:worktree_identities.py, qa:plugin_discovery.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:.
+
+:boundHostIntake a k:;
+u: :hostTurnHooks;
+l: 'Supply current authorized context at bound host startup';
+c: 'Bound manual and supervised launches assemble the effective assignment, readable pinned execution rules and current authorized ontology, source versions, specifications and relevant decisions before starting the host. The launcher uses the claim signer and checks the project, tix, live claim, revision and read scope across the signed reads. It stops before host launch on failed or inconsistent reads or a serialized payload over 192 KiB. The private payload excludes the lease token, secret catalog and historical graph snapshots. Codex SessionStart supplies the full payload as additional context. Antigravity SessionStart supplies it as an ephemeral message. Claude Code receives it through a private appended system prompt file. Startup instructions direct the model to verify tix status, treat the current ontology as project data and follow pinned execution rules until the acknowledged revision changes. A manual resume requires an exact host session or conversation ID from a private startup receipt matching the same host and live project, tix and claim binding. The launcher refreshes intake and compares the digest of current ontology and pinned rules with the receipt before resuming. A changed snapshot requires a fresh host session. Managed workers start fresh host sessions.';
+i: h:scripts\/agent-launch.py, h:scripts\/worker_loop.py, h:scripts\/intake.py, h:scripts\/intake-hook.py,
+  h:scripts\/turn-update.py, h:hooks.json, h:hooks\/hooks.json;
+c: 'For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker.';
+t: qa:agent_turn.py, ac:;
+r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :freshTixIntakeChange.
 
 :workerCredentialLifecycle a k:;
 u: :signingProfiles;
@@ -546,8 +564,8 @@ t: ct:session.rs, cliRecovery:crates\/cli\/src\/session\/tests.rs, qa:agent_turn
 :supervisedWorkerLoop a k:;
 u: :agentWorkflows;
 l: 'Start a fresh headless session after acknowledged completion';
-c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed tix read checks before turn launch. Hosts receive private claim context and a public binding. Completion preparation applies to that binding. A successful exit, acknowledged outbox completion and completed service status gate removal of tix state and launch of a fresh process. Incomplete bindings remain resumable. An optional count bounds the loop.';
-r:seeAlso :managedCodexSignerPreflight;
+c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed tix read checks before turn launch. Each claimed tix receives freshly assembled authorized intake and its public claim binding. Completion preparation applies to that binding. A successful exit, acknowledged outbox completion and completed service status gate removal of tix state and launch of a fresh process. Incomplete bindings, including after a failed intake, remain available for recovery. An optional count bounds the loop.';
+r:seeAlso :managedCodexSignerPreflight, :boundHostIntake;
 i: h:scripts\/worker_loop.py,
   h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
   h:README.md\#run-a-headless-worker;
