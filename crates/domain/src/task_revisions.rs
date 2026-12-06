@@ -179,6 +179,10 @@ impl Operation<'_> {
             &[json!(node.id)],
         )?;
         let mut content = node.response()?;
+        content
+            .as_object_mut()
+            .ok_or_else(Failure::internal)?
+            .remove("priority");
         content["assignee"] = assignee;
         content["edges"] = json!(edges);
         Ok(content)

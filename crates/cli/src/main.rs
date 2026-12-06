@@ -227,7 +227,7 @@ enum Command {
         /// JSON file or standard input (-)
         file: std::path::PathBuf,
     },
-    /// List available tasks
+    /// List available tasks in priority order
     Ready {
         /// Resume after this task path
         #[arg(long)]

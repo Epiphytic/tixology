@@ -75,6 +75,9 @@ pub const MIGRATION_PHASE_ACCEPTANCE: &str =
 pub const ACTION_SCHEMA_VERSION: u32 = 15;
 pub const MIGRATION_ACTIONS: &str = include_str!("../../../migrations/0015_task_actions.sql");
 
+pub const MIGRATION_TASK_PRIORITY: &str =
+    include_str!("../../../migrations/0016_task_priority.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
@@ -91,6 +94,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_POOLS,
     MIGRATION_PHASE_ACCEPTANCE,
     MIGRATION_ACTIONS,
+    MIGRATION_TASK_PRIORITY,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
