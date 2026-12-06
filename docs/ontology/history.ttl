@@ -1587,7 +1587,8 @@ ev: freshIntake:integrations\/agent-turn\/hooks.json, freshIntake:integrations\/
 
 :linkedRdfPublicationPlan a pr:;
 l: 'docs: plan resumable RDF publication and linked retrieval';
-no: 44; :url <pull/44>; s: 'open';
+no: 44; :url <pull/44>; s: 'merged';
+m: c:9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9; at: '2026-12-06T06:28:32Z'^^dt:;
 f: :scopedKnowledgePlan, er:, :freshTixIntakeChange;
 i: 'verify-rdf-ingress-and-growth';
 on: :imports,rf:,cx:,:currentOntologyIntake,:reviewedProposals,:cli,v:,rg:;
@@ -1614,3 +1615,23 @@ in: :linkedRdfPublicationPlan;
 on: cx:,cc:,:currentOntologyIntake,rf:;
 n: 'Treat a project root as an entry point into linked entities. Filter traversal by relation and current read authority, bound depth and pagination, and preserve the graph revision across pages. Keep external targets as references. Bound adjacency and qualify equivalent public page boundaries in graphs differing only in hidden edges, cycles and concurrent publication on SQLite and local workerd.';
 ev: linkedRdfPlan:.
+
+:history :includes :cliBuildInputReleaseGate.
+
+:cliBuildInputReleaseGate a pr:;
+l: 'fix(release): build only for changes to CLI inputs';
+no: 45; :url <pull/45>; s: 'open';
+f: rr:, :orgRunnerFleet;
+on: rl:,cr:,rg:;
+n: 'Introduces a CLI build-input eligibility check for release version selection and documents the qualifying merge rule. Reconciles the recorded merge of PR 44.';
+ev: <pull/45>, <pull/45/files>, ci:release.py, ci:test_release_inputs.py,
+  ci:test_workflows.py, b:AGENTS.md\#trigger-a-cli-release, <pull/44>, st:, ht:, ot:.
+
+:gateCliBuildsOnMergeInputs a d:;
+l: 'Count only merged PRs changing a shipped CLI build input';
+in: :cliBuildInputReleaseGate;
+:supersedes :mainMergeReleaseProvenance;
+on: rl:,cr:;
+n: 'Keep main merge provenance and the strongest Angular increment for an eligible PR. Compare the net PR change to the inputs for building the shipped CLI. A PR that changes only documentation, repository ontologies or release publication consumes no version. Count local build dependencies, embedded assets, compiler setup and binary build recipe changes. Keep file-level matches conservative within compiled sources.';
+ev: <pull/45/files>, ci:release.py, ci:test_release_inputs.py, ci:test_workflows.py,
+  b:AGENTS.md\#trigger-a-cli-release.
