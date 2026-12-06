@@ -699,3 +699,10 @@ r:seeAlso :executionTraces, :agentWorkflows.
     r:seeAlso <https://github.com/Epiphytic/tixology/blob/345c141bb8945f35504bfd7faffca33a8fbab0dc/docs/superpowers/plans/2026-12-05-workflow-handoffs.md> ;
     i: doc:superpowers\/plans\/2026-12-05-workflow-handoffs.md\#1-persist-acceptance-and-phase-gates ;
     t: q:repository_ontology.rs .
+
+# Proposed W2 behavior is recorded separately from the shipped workflow capabilities.
+:agentWorkflows r:seeAlso :workflowOntologyHandoffsPlan, :proposeValidatedWorkflowPackages, :proposeWorkflowPackageConsent.
+:handoff r:seeAlso :proposeWorkflowMergeReconciliation.
+:queue r:seeAlso :proposeWorkflowMergeReconciliation.
+:cli r:seeAlso :proposeWorkflowPackageConsent.
+:verification r:seeAlso :workflowOntologyHandoffsPlan.
