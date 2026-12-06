@@ -210,6 +210,9 @@ enum Command {
         /// Offset-aware revision timestamp for the Turtle document
         #[arg(long)]
         updated_at: Option<String>,
+        /// Absolute IRI used to resolve relative IRIs in Turtle input
+        #[arg(long, value_name = "IRI")]
+        base: Option<String>,
     },
     /// Export the readable graph using a JSON selection file (- for stdin)
     Export {
@@ -502,6 +505,7 @@ impl Command {
                 policy,
                 sync,
                 updated_at,
+                base,
             } => {
                 validate_path(&destination)?;
                 if sync && format != "beads" {
@@ -510,7 +514,15 @@ impl Command {
                 if updated_at.is_some() && format != "turtle" {
                     return Err("--updated-at requires turtle input".into());
                 }
-                let content = String::from_utf8(read_input(&file)?)?;
+                if base.is_some() && format != "turtle" {
+                    return Err("--base requires turtle input".into());
+                }
+                let input = read_input(&file)?;
+                let content = if format == "turtle" {
+                    turtle_import_content(input, base.as_deref())?
+                } else {
+                    String::from_utf8(input)?
+                };
                 let mut envelope = json!({ "format":format, "destination":destination, "source":source, "content":content });
                 if sync {
                     envelope["sync"] = true.into();
@@ -523,7 +535,12 @@ impl Command {
                 }
                 let body = serde_json::to_vec(&envelope)?;
                 if body.len() > MAX_BODY {
-                    return Err("import envelope exceeds 64 KiB".into());
+                    return Err(if base.is_some() {
+                        "Turtle import envelope with resolved IRIs exceeds 64 KiB"
+                    } else {
+                        "import envelope exceeds 64 KiB"
+                    }
+                    .into());
                 }
                 Request::new(Method::POST, "/imports", Some(body))
             }
@@ -614,6 +631,36 @@ impl Command {
                 )
             }
         })
+    }
+}
+
+fn turtle_import_content(input: Vec<u8>, base: Option<&str>) -> Result<String> {
+    use tixology::rdf::{Limits, TurtleV1};
+
+    let text = String::from_utf8(input)?;
+    let parser = TurtleV1::new(
+        &text,
+        base,
+        Limits {
+            statements: 2_048,
+            blank_nodes: 256,
+            // Legacy hosts measure their own serialized bytes. With an external
+            // base, the encoded statements themselves must fit the HTTP envelope.
+            bytes: if base.is_some() { MAX_BODY } else { usize::MAX },
+        },
+    )?;
+    let mut expanded = String::new();
+    for statement in parser {
+        let statement = statement?;
+        if base.is_some() {
+            expanded.push_str(&statement);
+        }
+    }
+    // N-Triples is valid Turtle and carries resolved IRIs to older servers.
+    if base.is_some() {
+        Ok(expanded)
+    } else {
+        Ok(text)
     }
 }
 

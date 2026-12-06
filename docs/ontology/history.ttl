@@ -1640,11 +1640,54 @@ n: 'Keep main merge provenance and the strongest Angular increment for an eligib
 ev: <pull/45/files>, ci:release.py, ci:test_release_inputs.py, ci:test_workflows.py,
   b:AGENTS.md\#trigger-a-cli-release.
 
+:history :includes :deterministicRdfUploadA1Change.
+
+:deterministicRdfUploadA1Change a pr:;
+l: 'feat(cli): encode Turtle imports deterministically';
+no: 46; :url <pull/46>; s: 'merged';
+m: c:ff34a02fc7045988fa05d1423b31555578bdd8f0; at: '2026-12-06T07:38:07Z'^^dt:;
+i: 'rdf-publication-a1';
+f: :linkedRdfPublicationPlan;
+on: :deterministicTurtleEncoding, rf:, :cli, rg:;
+n: 'Implements the first checkbox of section A. The shared Rust codec encodes one Turtle document in parser emission order. The CLI validates it locally and accepts an external base on the existing signed import route. On disposable SQLite and local workerd, the signed replay regression imported with an external base, skipped an equivalent document with reordered triples and a different blank label, and verified the exported terms. On both hosts the CLI and direct signed route accepted 2,048 statements or 256 distinct blank nodes. At one above either limit, the CLI returned exit 2 and the direct route returned HTTP 413. The CLI suite passed 240 tests, including seven codec tests, with two ignored. Claude auto review led to the quota regression. The broader repository ontology round-trip test still received HTTP 413 for its bulk request, as reproduced at base 9ff4647. This change also reconciles the merge of PR 45.';
+ev: <pull/46>, <pull/46/files>, c:e7bcead32ab819e312ab69343099ca6d63cc76d2,
+  <blob/e7bcead32ab819e312ab69343099ca6d63cc76d2/qa/tests/cli.rs>,
+  linkedRdfPlan:, b:src\/rdf.rs, cs:main.rs, b:crates\/cli\/tests\/rdf_v1.rs,
+  b:crates\/cli\/tests\/http.rs, <pull/45>, st:, ht:, ot:.
+
+:scopeRdfTransportLabelsToDocument a d:;
+l: 'Scope transport labels to one document and hash the original bytes';
+in: :deterministicRdfUploadA1Change;
+on: :deterministicTurtleEncoding, rf:;
+n: 'Assign labels as blank nodes first appear in emitted triples. A storage consumer must qualify each label by source revision before comparing labels across documents. The raw SHA-256 helper hashes the original input bytes. Changing line endings changes that digest even when the emitted statements match. Import replay uses RDF graph equality.';
+ev: b:src\/rdf.rs, b:crates\/cli\/tests\/rdf_v1.rs, test:cli.rs, linkedRdfPlan:.
+
+:history :includes :phasedCoordinatorDocumentation.
+
+:phasedCoordinatorDocumentation a pr:;
+l: 'docs: describe the phased coordinator approach';
+no: 47; :url <pull/47>; s: 'merged';
+m: c:8242776e7b663b719afe5e6ed00188758b31b1ea; at: '2026-12-06T07:40:40Z'^^dt:;
+on: wf:, :phasedCoordinatorGuidance, rg:;
+n: 'Adds the phased coordinator operating procedure to the task loop and links it from the README. Documents how to start, dispatch, review, integrate and resume a phase with the current CLI and plugin. The coordinator owns worker limits and role routing. The ontology update records the guidance and reconciles the merges of PRs 45 and 46.';
+ev: <pull/47>, <pull/47/files>, c:e9e4c5e3b2e845178ccdb754d23768908a8fae2d,
+  <blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/README.md>,
+  <blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/docs/task-loop.md#phased-coordinator-approach>,
+  <pull/45>, <pull/46>, st:, ht:, ot:.
+
+:documentPhasedCoordinatorRolePlacement a d:;
+l: 'Place coordination per phase and implementation per claimed tix';
+in: :phasedCoordinatorDocumentation;
+on: wf:, :phasedCoordinatorGuidance;
+n: 'Give each phase one coordinator and each implementation tix a fresh session with scoped authority. Share suggestion approvers, independent code reviewers and per-branch integrators by default, with dedicated roles where queue load, scope or expertise warrants them. Preserve separate approval and code review decisions and record handoff evidence so another coordinator can resume. Trial the procedure with one operator-managed worker slot and measure intake, handoff and review costs.';
+ev: <blob/e9e4c5e3b2e845178ccdb754d23768908a8fae2d/docs/task-loop.md#phased-coordinator-approach>.
+
 :history :includes :workflowPackageValidatorChange.
 
 :workflowPackageValidatorChange a pr:;
 l: 'feat(cli): validate deterministic Turtle workflow packages';
-no: 48; :url <pull/48>; s: 'open';
+no: 48; :url <pull/48>; s: 'merged';
+m: c:064ca0c8f30bf85150ee4f02cb2385172ed2bc99; at: '2026-12-06T07:46:42Z'^^dt:;
 f: :workflowOntologyHandoffsPlan, :cliBuildInputReleaseGate;
 i: 'tixology-knf.2.1';
 on: wf:, :workflowPackageValidation, :workflowPackageEvaluation, :cli, :cliWorkflowValidation, cr:, rg:;
@@ -1686,11 +1729,11 @@ f: :workflowPackageValidatorChange;
 i: 'tixology-knf.2.1';
 on: wf:, :phaseAcceptanceGates, :workflowRuntimePinning, :workflowLegacyFencing,
   :cliWorkflowStatus, :queue, lr:, :workflowQueueWatches, :beadsImports, mg:, rg:;
-n: 'Open draft PR 50 is the preproduction W2a runtime prototype. It is stacked on feat/workflow-packages-w2a at 95620cb, the open validator PR 48 head. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. This entry covers the updates to both repository ontology graphs. W2a remains open. Trusted transition adapters, runtime role and evidence enforcement, and runtime event receipts remain open.';
+n: 'Open draft PR 50 is the preproduction W2a runtime prototype. It originally targeted the validator branch at 95620cb. After validator PR 48 merged, the runtime branch incorporated main at 064ca0c in preparation for retargeting. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. This entry covers the updates to both repository ontology graphs. W2a remains open. Trusted transition adapters, runtime role and evidence enforcement, and runtime event receipts remain open.';
 v: 'Draft verification reported on native SQLite and local workerd: seven workflow_runtime cases, eight phase_acceptance cases and the workflow_pin_blocks_completion_from_a_source_import case on each host. The signed CLI workflow_status_requests_scoped_server_readback test also passed. At b40f4a7, the SQLite phase_acceptance_upgrade suite passed both tests. Its v15-to-v16 case verifies that the migration preserves an existing lease and creates no pins. It also checks that the database rejects package updates and deletes, pin digest updates, and pin deletes. The full local workerd suite passed with schema version 16 and empty workflow storage after upgrade from v2, including migration rollback checks. The signed workflow and phase cases passed again on both hosts after hardening.';
 ev: <pull/50>, <pull/50/files>, c:ade887feaff38c0a1dc0c60ff4b9932e3b860b2e,
   c:b40f4a7e8d4d34505e86d2116e78378c4527a80c,
-  <pull/48>, c:95620cb1a4fec92c7418128a880b70203f6d85ac,
+  <pull/48>, c:95620cb1a4fec92c7418128a880b70203f6d85ac, c:064ca0c8f30bf85150ee4f02cb2385172ed2bc99,
   w2Runtime:crates\/domain\/src\/workflow_packages.rs, w2Runtime:crates\/domain\/src\/phase_acceptance.rs,
   w2RuntimeHardening:migrations\/0016_workflow_packages.sql, w2Runtime:qa\/tests\/workflow_runtime.rs,
   w2RuntimeHardening:crates\/domain\/src\/tasks.rs, w2RuntimeHardening:crates\/domain\/tests\/phase_acceptance_upgrade.rs,
