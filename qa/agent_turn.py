@@ -1,14 +1,19 @@
 """Adapter regression tests with a controlled tix process at the delivery boundary."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import fcntl
 import json
 import os
+import runpy
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 PLUGIN = Path(__file__).resolve().parents[1] / "integrations/agent-turn"
 HOOK = PLUGIN / "scripts/turn-update.py"
@@ -28,14 +33,22 @@ class AgentTurn(unittest.TestCase):
         binary.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys, time\n"
+            "with open(os.environ['TEST_BUDGET_LOG'], 'a') as output:\n"
+            "    print(json.dumps([sys.argv[1:3], os.environ.get('TIXOLOGY_RECOVERY_BUDGET_MS')]), file=output)\n"
             "if sys.argv[1:] == ['session', 'check']:\n"
             "    sys.exit(0 if os.environ.get('TEST_SESSION_ACTIVE') == '1' else 1)\n"
-            "if sys.argv[1:4] == ['session', 'run', '--']:\n"
+            "if sys.argv[1:3] == ['session', 'run']:\n"
+            "    command = sys.argv[sys.argv.index('--') + 1:]\n"
             "    if os.environ.get('TEST_SESSION_FAILURE'): sys.exit(42)\n"
             "    with open(os.environ['TEST_SESSION_LOG'], 'a') as output: print('start', file=output)\n"
-            "    os.execvpe(sys.argv[4], sys.argv[4:], {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
+            "    os.execvpe(command[0], command, {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
             "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
             "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
+            "if sys.argv[1] == 'read':\n"
+            "    sys.exit(int(os.environ.get('TEST_SIGNED_READ_EXIT', '0')))\n"
+            "if sys.argv[1:] == ['ready']:\n"
+            "    print('[]')\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['credentials', 'workspace']:\n"
             "    if not os.environ.get('TEST_WORKSPACE'): sys.exit(2)\n"
             "    wrong_workspace = os.getcwd() == os.environ.get('TEST_OTHER_WORKSPACE')\n"
@@ -44,6 +57,7 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps(workspace))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1] == 'credentials':\n"
+            "    if sys.argv[2] == 'gc': time.sleep(float(os.environ.get('TEST_GC_DELAY', '0')))\n"
             "    with open(os.environ['TEST_LIFECYCLE_LOG'], 'a') as output:\n"
             "        print(json.dumps(sys.argv[2:]), file=output)\n"
             "    sys.exit(0)\n"
@@ -70,6 +84,9 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps(dict(task=dict(id=ticket))))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1] == 'comments':\n"
+            "    if os.environ.get('TEST_COMMENTS_FAILURE'):\n"
+            "        print('fixture sensitive provider error', file=sys.stderr)\n"
+            "        sys.exit(int(os.environ['TEST_COMMENTS_FAILURE']))\n"
             "    after = int(sys.argv[sys.argv.index('--after') + 1])\n"
             "    rows = [] if after >= 5 else [dict(sequence=5,kind='comment',comment='UNTRUSTED')]\n"
             "    print(json.dumps(dict(updates=rows,cursor=5,next_cursor=None)))\n"
@@ -98,6 +115,7 @@ class AgentTurn(unittest.TestCase):
             "TIXOLOGY_TURN_BINARY": str(binary),
             "TEST_BINARY_LOG": str(self.binary_log),
             "TEST_TRACE_LOG": str(self.trace_log),
+            "TEST_BUDGET_LOG": str(self.directory / "budgets.jsonl"),
             "TEST_SESSION_LOG": str(self.directory / "session.log"),
             "TEST_LIFECYCLE_LOG": str(self.lifecycle_log),
         }
@@ -105,7 +123,7 @@ class AgentTurn(unittest.TestCase):
             if option.startswith("TIXOLOGY_TRACE_"):
                 self.env.pop(option)
         for option in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_SESSION_SOCKET",
-                       "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_KEYCHAIN"):
+                       "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_KEYCHAIN", "TIXOLOGY_RECOVERY_BUDGET_MS"):
             self.env.pop(option, None)
         self.codex = {
             "hook_event_name": "Stop",
@@ -292,6 +310,156 @@ class AgentTurn(unittest.TestCase):
         self.assertEqual(len(deliveries), 2)
         self.assertNotEqual(deliveries[0][1]["turn_id"], deliveries[1][1]["turn_id"])
 
+    def child_budgets(self, command):
+        path = Path(self.env["TEST_BUDGET_LOG"])
+        if not path.exists():
+            return []
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        return [budget for args, budget in rows if args[0] == command]
+
+    def test_short_delivery_lock_contention_recovers_with_private_counts(self):
+        lock_path = self.binding.with_suffix(self.binding.suffix + ".lock")
+        outbox = self.binding.with_suffix(self.binding.suffix + ".sqlite3")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with lock_path.open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                delivery = pool.submit(self.invoke, TIXOLOGY_RECOVERY_BUDGET_MS="3000")
+                deadline = time.monotonic() + 2.5
+                while time.monotonic() < deadline and not delivery.done():
+                    if outbox.exists():
+                        with closing(sqlite3.connect(outbox)) as db:
+                            found = db.execute(
+                                "SELECT name FROM sqlite_master WHERE name='delivery_lock_recovery'"
+                            ).fetchone()
+                            if found and db.execute(
+                                "SELECT count FROM delivery_lock_recovery WHERE event='contended'"
+                            ).fetchone():
+                                break
+                    time.sleep(0.01)
+                else:
+                    self.fail("hook did not record contention before delivery")
+                self.assertEqual(self.deliveries(), [])
+            result = delivery.result(timeout=4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.deliveries()), 1)
+        self.assertEqual(
+            json.loads(self.invoke(mode="recovery-status").stdout),
+            {"delivery_lock": {"contended": 1, "recovered": 1, "exhausted": 0}},
+        )
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout), [
+            {"turn_id": "codex:codex-turn-1", "state": None, "delivery": "accepted"}
+        ])
+
+    def test_zero_budget_delivery_lock_contention_keeps_payload_pending(self):
+        lock_path = self.binding.with_suffix(self.binding.suffix + ".lock")
+        with lock_path.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending", result.stderr)
+        self.assertEqual(self.deliveries(), [])
+        self.assertEqual(
+            json.loads(self.invoke(mode="recovery-status").stdout),
+            {"delivery_lock": {"contended": 1, "recovered": 0, "exhausted": 1}},
+        )
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout), [
+            {"turn_id": "codex:codex-turn-1", "state": None, "delivery": "pending"}
+        ])
+
+    def test_busy_counter_database_does_not_reject_pending_delivery(self):
+        lock_path = self.binding.with_suffix(self.binding.suffix + ".lock")
+        outbox = self.binding.with_suffix(self.binding.suffix + ".sqlite3")
+        with mock.patch.object(sys, "path", [str(HOOK.parent), *sys.path]):
+            acquire = runpy.run_path(str(HOOK))["acquire_delivery_lock"]
+        with lock_path.open("a") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn("pending", self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="0").stderr)
+            with (closing(sqlite3.connect(outbox, timeout=0.25)) as database,
+                  closing(sqlite3.connect(outbox)) as writer):
+                writer.execute("BEGIN IMMEDIATE")
+                with lock_path.open("a") as contender:
+                    self.assertFalse(acquire(database, contender, time.monotonic()))
+                self.assertEqual(database.execute("PRAGMA busy_timeout").fetchone(), (250,))
+                self.assertEqual(database.execute("SELECT delivery FROM updates").fetchall(), [("pending",)])
+
+    def test_invalid_and_overflowing_budget_still_enqueue_stop(self):
+        for turn, budget in [("malformed", "not-a-budget"), ("overflow", "18446744073709551616")]:
+            attempt = self.invoke({**self.codex, "turn_id": turn},
+                                  TIXOLOGY_RECOVERY_BUDGET_MS=budget, TEST_EXIT_STATUS="3")
+            self.assertIn("remains pending", attempt.stderr)
+        self.assertEqual([row["delivery"] for row in json.loads(self.invoke(mode="status").stdout)],
+                         ["pending", "pending"])
+        self.assertEqual(len(self.child_budgets("turn-update")), 2)
+        self.assertTrue(all(0 < int(budget) <= 15000 for budget in self.child_budgets("turn-update")))
+
+    def test_turn_recovery_shares_one_budget_across_outbox_rows(self):
+        for turn in ("first", "second"):
+            attempt = self.invoke({**self.codex, "turn_id": turn}, TIXOLOGY_RECOVERY_BUDGET_MS="0")
+            self.assertIn("pending", attempt.stderr)
+        self.assertEqual(self.deliveries(), [])
+        result = self.invoke(mode="retry", TIXOLOGY_RECOVERY_BUDGET_MS="2000", TEST_DELAY=".05")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, second = map(int, self.child_budgets("turn-update"))
+        self.assertLess(second, first)
+        self.assertLess(first, 2000)
+        self.assertEqual([payload["turn_id"] for _, payload in self.deliveries()],
+                         ["codex:first", "codex:second"])
+
+    def test_exhausted_recovery_still_queues_workspace_bound_stop(self):
+        self.env.pop("TIXOLOGY_PROFILE")
+        self.env["TEST_WORKSPACE"] = self.workspace()
+        result = self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending", result.stderr)
+        self.assertEqual(self.deliveries(), [])
+        self.assertEqual(self.child_budgets("credentials"), [None])
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout)[0]["delivery"], "pending")
+
+    def test_exhausted_comments_budget_is_silent_in_workspace_mode(self):
+        self.env.pop("TIXOLOGY_PROFILE")
+        self.env["TEST_WORKSPACE"] = self.workspace()
+        result = self.invoke(mode="comments", TIXOLOGY_RECOVERY_BUDGET_MS="0")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout), {})
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.child_budgets("comments"), [])
+
+    def test_turn_recovery_expiration_leaves_pending_with_only_one_child_attempt(self):
+        result = self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="1000", TEST_DELAY="2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr.count("pending"), 1)
+        self.assertEqual(len(self.deliveries()), 1)
+        self.assertLess(int(self.child_budgets("turn-update")[0]), 1000)
+        pending = json.loads(self.invoke(mode="status").stdout)
+        self.assertEqual(pending[0]["delivery"], "pending")
+        self.assertEqual(self.invoke(mode="retry").returncode, 0)
+        self.assertEqual(self.deliveries()[0], self.deliveries()[1])
+
+    def test_comment_hook_shortens_cli_budget_without_injecting_transient_errors(self):
+        first = self.invoke(mode="comments", TEST_COMMENTS_FAILURE="3")
+        self.assertEqual(first.returncode, 0)
+        self.assertEqual(json.loads(first.stdout), {})
+        self.assertEqual(first.stderr, "")
+        self.assertLess(int(self.child_budgets("comments")[0]), 4000)
+        next_check = self.invoke(mode="comments")
+        self.assertIn("1 new informational comment", next_check.stdout)
+
+    def test_timed_out_cleanup_keeps_confirmed_completion_accepted(self):
+        result = self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="500", TEST_GC_DELAY="1",
+                             TIXOLOGY_TURN_STATE="completed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Credential cleanup is pending.", result.stderr)
+        self.assertLess(int(self.child_budgets("credentials")[0]),
+                        int(self.child_budgets("turn-update")[0]))
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout)[0]["delivery"], "accepted")
+
+    def test_action_required_comments_error_is_immediate_and_sanitized(self):
+        result = self.invoke(mode="comments", TEST_COMMENTS_FAILURE="2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not check ticket comments", result.stderr)
+        self.assertNotIn("fixture sensitive provider error", result.stderr)
+        self.assertEqual(len(self.child_budgets("comments")), 1)
+
     def test_network_retry_replays_frozen_payload_and_explicit_state_is_one_use(self):
         attempt = self.invoke(TEST_EXIT_STATUS="3", TIXOLOGY_TURN_STATE="completed", TIXOLOGY_TURN_COMMENT="verified")
         self.assertNotEqual(attempt.returncode, 0)
@@ -314,7 +482,8 @@ class AgentTurn(unittest.TestCase):
                     break
                 time.sleep(0.02)
             self.assertEqual(len(self.deliveries()), 1)
-            second = self.invoke({**self.codex, "turn_id": "codex-turn-2"})
+            second = self.invoke({**self.codex, "turn_id": "codex-turn-2"},
+                                 TIXOLOGY_RECOVERY_BUDGET_MS="0")
             self.assertIn("pending", second.stderr)
             self.assertEqual(first.result().returncode, 0)
         self.assertEqual([payload["turn_id"] for _, payload in self.deliveries()],
@@ -445,6 +614,153 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
             "project": "p", "origin": "http://127.0.0.1:8787",
             "profile": "scoped-profile", "public_key": "a" * 64, **changes,
         })
+
+    def codex_worker_fixture(
+        self, options, probe_exit=None, bound_probe_exit=None, malformed=False,
+        collide=False, hang=False, prompt="Fixture prompt",
+    ):
+        codex = self.directory / "codex"
+        log = self.directory / "codex-probe.json"
+        codex.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, subprocess, sys, time\n"
+            "if sys.argv[1] == 'app-server':\n"
+            "    assert os.environ['TIXOLOGY_SESSION_CAPABILITY'] == 'fake'\n"
+            f"    if {hang!r}: time.sleep(30)\n"
+            f"    if {malformed!r}: print('[]', flush=True)\n"
+            "    for line in sys.stdin:\n"
+            "        request = json.loads(line)\n"
+            f"        if {collide!r} and request.get('id') == 1:\n"
+            "            print(json.dumps({'id': 1, 'method': 'unrelated/request'}), flush=True)\n"
+            "        if request['method'] == 'command/exec':\n"
+            f"            with pathlib.Path({str(log)!r}).open('a') as log: print(json.dumps([sys.argv[2:], request['params']['command']]), file=log)\n"
+            f"            exit_code, bound_exit = {probe_exit!r}, {bound_probe_exit!r}\n"
+            "            if os.environ.get('TIXOLOGY_TURN_BINDING') and bound_exit is not None:\n"
+            "                exit_code = bound_exit\n"
+            "            if exit_code is None:\n"
+            "                exit_code = subprocess.run(request['params']['command']).returncode\n"
+            "            result = {'exitCode': exit_code}\n"
+            "        else: result = {}\n"
+            "        if 'id' in request: print(json.dumps({'id': request['id'], 'result': result}), flush=True)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(99)\n"
+        )
+        codex.chmod(0o700)
+        state = Path(tempfile.mkdtemp(prefix="state-", dir=self.directory))
+        result = subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--loop", str(state),
+             "--max-tickets", "1", "--", str(codex), "exec", *options,
+             *([prompt] if prompt is not None else [])],
+            env=self.env, cwd=self.directory, text=True, capture_output=True, timeout=22,
+        )
+        return result, state, log
+
+    def test_codex_signing_probe_denial_never_claims_or_starts_host(self):
+        result, state, log = self.codex_worker_fixture(
+            ["-c", 'default_permissions="worker"'], probe_exit=2,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Signing preflight blocked", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
+        [(_, command)] = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(command, [str(self.directory / "tix"), "session", "check"])
+
+    def test_codex_signing_probe_propagates_explicit_host_profile_and_config(self):
+        result, state, log = self.codex_worker_fixture(
+            ["-c", 'default_permissions="worker"', "-c", "permissions.worker.network.enabled=true"],
+        )
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(list(state.iterdir())), 1)
+        checks = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(checks), 4)
+        self.assertEqual(checks[3][1][-2:], ['read', 'ticket-1'])
+        self.assertEqual(checks[1][1][-1], "ready")
+        for args, _ in checks:
+            self.assertIn('default_permissions="worker"', args)
+            self.assertIn("permissions.worker.network.enabled=true", args)
+            self.assertNotIn("Fixture prompt", args)
+            self.assertNotIn("--allow-unix-socket", args)
+
+    def test_codex_signing_probe_propagates_legacy_sandbox(self):
+        result, state, log = self.codex_worker_fixture(["--sandbox", "workspace-write"])
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(list(state.iterdir())), 1)
+        [args, _] = json.loads(log.read_text().splitlines()[0])
+        self.assertIn('sandbox_mode="workspace-write"', args)
+
+    def test_codex_signing_probe_retains_claim_if_bound_check_fails(self):
+        result, state, log = self.codex_worker_fixture(["--sandbox", "workspace-write"], bound_probe_exit=2)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Signing preflight blocked", result.stderr)
+        self.assertIn("Retained binding", result.stderr)
+        self.assertNotIn("agent host failed", result.stderr)
+        [binding] = list(state.glob("*/binding.json"))
+        self.assertEqual(json.loads(binding.read_text())["ticket"], "ticket-1")
+        self.assertEqual(len(log.read_text().splitlines()), 3)
+
+    def test_codex_signing_probe_blocks_ambiguous_host_options(self):
+        result, state, log = self.codex_worker_fixture(["--profile", "secondary"])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Signing preflight blocked", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
+        self.assertFalse(log.exists())
+
+    def test_codex_signing_probe_ignores_nonobject_output(self):
+        result, _, log = self.codex_worker_fixture([], malformed=True)
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(log.read_text().splitlines()), 4)
+
+    def test_codex_signing_probe_ignores_server_request_with_colliding_id(self):
+        result, _, log = self.codex_worker_fixture([], collide=True)
+        self.assertIn("agent host failed", result.stderr)
+        self.assertEqual(len(log.read_text().splitlines()), 4)
+
+    def test_codex_signing_probe_times_out_before_claim(self):
+        result, state, log = self.codex_worker_fixture([], hang=True)
+        self.assertIn("Codex probe timed out", result.stderr)
+        self.assertEqual(list(state.iterdir()), [])
+        self.assertFalse(log.exists())
+
+    def test_codex_signing_probe_rechecks_signed_read_after_claim(self):
+        self.env["TEST_SIGNED_READ_EXIT"] = "2"
+        result, state, _ = self.codex_worker_fixture([])
+        self.assertIn("signed ticket read failed in Codex", result.stderr)
+        self.assertIn("Retained binding", result.stderr)
+        self.assertEqual(len(list(state.glob("*/binding.json"))), 1)
+
+    def test_codex_managed_prompt_and_sandbox_options(self):
+        cases = (
+            (["-"], None, "inline prompt"),
+            ([], None, "inline prompt"),
+            (["--", "-prompt"], None, "agent host failed"),
+            (["resume", "--last"], None, "fresh local Codex exec"),
+            (["--sandbox", "read-only", "--sandbox", "read-only"], "Fixture prompt", "single bounded"),
+            (["-s", "danger-full-access"], "Fixture prompt", "single bounded"),
+            (["--sandbox=read-only"], "Fixture prompt", "agent host failed"),
+        )
+        for options, prompt, expected in cases:
+            with self.subTest(options=options, prompt=prompt):
+                result, _, _ = self.codex_worker_fixture(options, prompt=prompt)
+                self.assertIn(expected, result.stderr)
+
+    def test_session_no_prompt_only_for_managed_macos_codex(self):
+        with mock.patch.object(sys, "path", [str(HOOK.parent), *sys.path]):
+            main = runpy.run_path(str(HOOK.with_name("agent-launch.py")))["main"]
+        for platform, host, loop, expected in (
+            ("darwin", "codex", True, True),
+            ("linux", "codex", True, False),
+            ("darwin", "claude", True, False),
+            ("darwin", "codex", False, False),
+        ):
+            with self.subTest(platform=platform, host=host, loop=loop):
+                options = ["--loop", str(self.directory)] if loop else []
+                with (mock.patch.object(sys, "platform", platform),
+                      mock.patch.dict(os.environ, self.env, clear=True),
+                      mock.patch.object(os, "execv", side_effect=SystemExit) as execv):
+                    with self.assertRaises(SystemExit):
+                        main([*options, "--", host, "exec", "Fixture prompt"])
+                session = execv.call_args.args[1]
+                self.assertEqual(session[3:session.index("--")], ["--no-prompt"] if expected else [])
 
     def test_bound_worktree_launches_and_delivers_without_signer_environment(self):
         self.env.pop("TIXOLOGY_PROFILE")

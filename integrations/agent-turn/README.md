@@ -28,6 +28,55 @@ The host mechanisms are documented by [OpenAI](https://developers.openai.com/doc
 
 Use the [phase dependency review skill](skills/phase-dependency-review/SKILL.md) (Claude Code: `/agent-turn:phase-dependency-review`; Codex: select `agent-turn:phase-dependency-review`) before a large parallel dispatch or an increase in phase concurrency.
 
+## Supervise ontology review
+
+Keep a separate scoped reviewer session running while workers propose versioned
+ontology changes with `tix suggest`. The reviewer drains the pending pages,
+checks the complete graph diff and evidence, and waits again with
+`tix approvals list --wait`. The coordinator monitors that session and links
+live review outcomes to the repository's reviewed source and PR. The plugin
+provides the skill instructions. The coordinator starts and supervises the
+session separately from the plugin's ticket worker loop.
+[Reviewer and coordinator procedure](skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase),
+[task loop](../../docs/task-loop.md#continuous-ontology-review).
+
+Run `scripts/build-observer.py` from a private state directory with the scoped
+signing session to sample worker, ticket, proposal and GitHub review status.
+Its optional phase ledger keeps deduplicated activity and coverage across
+restarts. [Observer setup](skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger).
+
+## Recover a ticket-edit approval
+
+Run `scripts/review-apply.py` inside the separate scoped reviewer's signing
+session. Use an absolute private state directory outside Git. Read the exact
+proposal with `tix approvals show ID` and review its target, base version,
+previous fields and proposed changes. `inspect` reports a digest of that
+proposal ID, proposer, submission time, change and baseline. After independent
+approval, record the exact digest and attempt to apply it.
+
+```sh
+python3 /absolute/plugin/scripts/review-apply.py --state-dir /private/review inspect "$proposal_id"
+python3 /absolute/plugin/scripts/review-apply.py --state-dir /private/review apply "$proposal_id" --reviewed-digest "$digest"
+python3 /absolute/plugin/scripts/review-apply.py --state-dir /private/review resume "$proposal_id" --wait-seconds 30
+```
+
+The receipt records the decision and base version separately from each
+retained-work HTTP 409, the pending outcome and the final signed readback.
+Recovery allows one additional apply attempt, within the same reviewer,
+project and origin, after signed task completion at the reviewed node version.
+An expired lease can leave retained work on an open ticket. The optional wait
+uses intervals of one, two, four and up to eight seconds. Each signed probe has
+a five-second timeout. Later invocations can resume the saved receipt.
+
+A changed target version or replacement proposal needs fresh review. After an
+uncertain mutation, resume checks the exact proposal outcome without sending a
+second write. A settled approval records the service's reviewer and resulting
+version and checks the requested fields at that version. The receipt preserves
+a verified readback if the ticket changes later. Preserve the
+receipt when handing off an unresolved apply, and keep the proposer and
+reviewer grants available through the decision. The build observer remains
+read-only and can track these same proposal IDs.
+
 ## Configure a worktree
 
 In Codex, select `agent-turn:worktree-setup` from the installed plugin's skills. In Claude Code, use `/agent-turn:worktree-setup`. The skill guides the same CLI workflow described in the [CLI reference](../../crates/cli/README.md#git-worktrees). For an existing Codex installation from a local marketplace, update the trusted checkout, then refresh the installed copy with `codex plugin remove agent-turn@tixology` and `codex plugin add agent-turn@tixology`. Start a new session to load the updated plugin.
@@ -169,6 +218,30 @@ delivery it removes its own per-ticket state files. The signer stays attached
 to the supervisor across host sessions. Use `--max-tickets N` before `--` to
 stop after a finite number of accepted completions.
 
+When a managed worker invokes `codex exec` directly, the launcher checks the scoped
+signer and runs a signed read in Codex's configured command executor before
+each claim. After the claim, it checks the inherited binding and lease and
+reads the assigned ticket through that executor before starting the turn.
+Use an inline prompt and run from the enrolled worktree. Supported options
+include `-c`, `--enable`, `--disable`, `--strict-config`, `--ephemeral`,
+`--json`, and the read-only and workspace-write sandbox selections. The
+launcher stops on options it cannot mirror, including a separate configuration
+profile, a working-directory override, and a prompt read from stdin. On macOS,
+the launcher requests `session run --no-prompt` when it opens a signing session
+for a managed Codex worker.
+
+If the launcher reports `Signing preflight blocked`, check the signer and a
+signed read from inside the actual worker shell before starting work again.
+When a host policy blocks the socket, use an authorized worker profile
+with an enforced Unix socket allowlist. For Codex CLI 0.172.0 on macOS, the
+`network_proxy` feature enforces the exact ephemeral signer socket entry.
+Use the HTTP proxy with SOCKS disabled and an allowlist for the authorized
+project host. Full proxy mode supports Tixology's signed writes through a TLS
+tunnel. Confirm the profile denies an unrelated socket and host. Preserve the
+task-scoped identity. If a binding was retained, resume that live
+claim in an eligible host with the same signer or arrange reassignment with
+the coordinator. [Codex permission profiles](https://learn.chatgpt.com/docs/permissions).
+
 A fresh process with a fresh conversation gives the successor an empty prior
 conversation. The Stop hook protocols provide responses to allow or continue
 a turn. For interactive context management, Claude Code offers `/compact`
@@ -195,7 +268,7 @@ The `tix turn-update --stdin` exit status is 0 for acknowledgement, 1 for an app
 
 ## Verification
 
-Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. The live test uses the installed host binaries and disposable native service and keystore.
+Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. To smoke-test the phase review skill, install the current checkout in an isolated Codex home and use a fresh session to rehearse a scoped ontology proposal, reviewer reconnect and stale replacement in a disposable project. Use the [task loop](../../docs/task-loop.md#continuous-ontology-review) to verify the independent signers and recorded outcomes. The live test uses the installed host binaries and disposable native service and keystore.
 
 ```sh
 TIX_QA_MACOS_VM=1 python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native
@@ -210,3 +283,8 @@ TIX_QA_MACOS_VM=1 python3 qa/live_agent_workflow.py /absolute/path/to/tix /absol
 ```
 
 A fresh Codex session uses a suggest-only profile and runs `tix suggest`. A fresh Claude Code session uses an approve-only profile and lists and approves the proposal. The test requires a successful Codex command exit, verifies both signers in the service audit, confirms the pending proposal cannot be claimed, and checks that a separate worker can claim the approved follow-up.
+
+
+### Review recovery after a build
+
+The coordinator passes the same `TIXOLOGY_RECOVERY_RUN_ID` to all workers. It reviews both project and checkout-local journals after execution, even after a successful phase. The [phase dependency review skill](skills/phase-dependency-review/SKILL.md#review-recovery-after-execution) includes the commands. With the worker’s turn binding selected, `scripts/turn-update.py recovery-status` reports outbox lock counts. The existing `status` command shows each row’s delivery state.

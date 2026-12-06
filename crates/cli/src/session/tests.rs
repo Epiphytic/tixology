@@ -354,3 +354,47 @@ fn isolated_broker() {
     assert_eq!(result.unwrap_err().0, 17);
     server.join().unwrap();
 }
+
+#[test]
+fn signing_acquisition_recovers_a_refused_connection() {
+    let mut attempts = 0;
+    let mut recovery = recovery::Deadline::new().attempt("signing_socket");
+    let result = recovery::acquire(&mut recovery, || {
+        attempts += 1;
+        if attempts == 1 {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
+        Ok("connected")
+    })
+    .unwrap();
+    assert_eq!(result, "connected");
+    assert_eq!(attempts, 2);
+}
+
+#[test]
+fn a_lost_lease_deletion_reply_leaves_the_outcome_uncertain() {
+    let (client, broker) = UnixStream::pair().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let broker = thread::spawn(move || {
+        let request: Inbound = read_frame(&broker, deadline).unwrap();
+        assert!(matches!(request.action, Action::DeleteLease(_)));
+    });
+    let signer = Signer {
+        socket: "/unused/sock".into(),
+        capability: Zeroizing::new("ab".repeat(32)),
+        profile: None,
+        public_key: String::new(),
+    };
+    let recovery = recovery::Deadline::new().attempt("signing_socket");
+    let error = signer
+        .exchange_connected(
+            &Action::DeleteLease("fixture".into()),
+            &client,
+            deadline,
+            &recovery,
+        )
+        .unwrap_err();
+    broker.join().unwrap();
+    assert_eq!(error.0, 3);
+    assert!(!error.1.to_string().contains(signer.capability.as_str()));
+}

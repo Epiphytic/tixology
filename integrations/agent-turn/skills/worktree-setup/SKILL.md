@@ -24,3 +24,18 @@ Run `tix credentials workspace` to check for an existing binding before worktree
 Check that `tix init --help` supports these options and use Git to confirm the current worktree before making changes. Scoped enrollment needs the repository's configured origin, project, and sufficient signing authority. If these are missing or enrollment fails, report the failure and preserve the requested scope when resolving it. Keep signing credentials private. Confirm enrollment in the target worktree with `tix credentials workspace` and `tix pubkey`. Report the project and public principal.
 
 Run ordinary Tixology commands in the enrolled worktree so the CLI can select the bound identity. Keep operator profiles and signing credentials out of the worker session.
+
+## Check signing in the worker shell
+
+The operator's launcher check and the worker's shell have different permissions.
+As the first shell operation after entering a new Codex or Claude Code worker,
+run `tix session check && tix read TICKET_ID`, using the assigned ticket ID.
+For a worker without an assigned ticket, use `tix ready` in place of the read.
+The session check verifies the inherited signer and any bound live lease.
+The read verifies that the worker shell can send a signed request.
+
+If either command fails, stop work and report the command and exit status to
+the coordinator. Preserve the existing private claim binding for the same
+enrolled identity. The coordinator can resume the live claim with that signer
+in a host that can sign, or arrange reassignment through the task service.
+Keep the signer, approvals, and sandbox permissions scoped to the task.

@@ -2,6 +2,10 @@
 
 Run `python3 qa/run.py` from the repository root. It starts the native service and Wrangler on loopback with separate temporary project stores and runs the same Rust assertions against each. The fixture covers creation, retrieval, project isolation, path conflicts, validation, and absence of a partial write after a conflict. Both runtimes stop when the fixture exits.
 
+Build the CLI with `cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix`, then run `python3 qa/approval_recovery.py crates/cli/target/debug/tix`. The fixture uses independent signers against both local hosts and verifies the original conflict, unchanged pending proposal, single post-completion retry, and resulting ticket revision.
+
+Run `python3 qa/test_build_observer.py` for the plugin observer checks, including proposal paging, identifier handling, private summaries and persistent phase counts.
+
 To exercise an already-running disposable server, set `TIXOLOGY_TEST_URL` to its origin and run `cargo test --manifest-path qa/Cargo.toml --locked`. Each invocation writes new test projects.
 
 The root schema tests require a sqlite3 executable with FTS5. Install the Rust wasm32-unknown-unknown target and worker-build 0.9.0, and provide Node.js with npx and Python 3. Run all phase 1 checks from the repository root:

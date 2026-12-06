@@ -7,6 +7,24 @@ use std::{
 };
 use trace_store::{TraceEvent, TraceKind, TraceStore};
 
+mod recovery;
+pub(crate) use recovery::{RecoveryAttempt, begin as begin_recovery, bind as bind_recovery};
+
+pub(crate) fn finish_recovery(clock: Clock, code: u8, parse_error: bool) {
+    recovery::finish(clock.instant.elapsed(), code, parse_error);
+}
+
+/// Record an HTTP or watch recovery attempt using fixed operation, reason, and outcome labels.
+#[allow(dead_code, reason = "called by HTTP and watch recovery paths")]
+pub(crate) fn recovery_event(
+    operation: &str,
+    reason: &str,
+    elapsed: std::time::Duration,
+    outcome: &str,
+) {
+    recovery::recovery_event(operation, reason, elapsed, outcome);
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Control {
     /// Enable collection for this project and Git checkout, including linked worktrees
@@ -27,6 +45,18 @@ pub(crate) enum Control {
     },
     /// Summarize invocation counts and task timing from structured evidence
     Report,
+    /// Report retained recovery events and unresolved or recurring issues as JSON
+    RecoveryReport {
+        /// Read failures with no resolved project in the current checkout or directory
+        #[arg(long)]
+        local: bool,
+        /// Only include events at or after this Unix timestamp in milliseconds
+        #[arg(long)]
+        since_ms: Option<u64>,
+        /// Restrict the report to this TIXOLOGY_RECOVERY_RUN_ID
+        #[arg(long, value_parser = hex_id::<32>)]
+        run_id: Option<String>,
+    },
     /// Delete this checkout's retained trace evidence for the selected project
     Purge,
     /// Record typed agent host evidence with optional prompt input
@@ -194,6 +224,7 @@ pub(crate) fn control(
             report["coverage"]["known_evicted_events"] = json!(snapshot.evicted);
             report
         }
+        Control::RecoveryReport { .. } => unreachable!("handled before selecting trace store"),
         Control::Purge => {
             store.purge().map_err(failure)?;
             store.inspect().map_err(failure)?
@@ -398,7 +429,7 @@ pub(crate) fn begin(clock: Clock, options: &Options, command: Vec<String>) {
             return None;
         }
         let checkout = checkout().ok()??;
-        let (origin, project) = target(options, &checkout).ok()??;
+        let (origin, project) = target(options, Some(&checkout)).ok()??;
         checkout_store(&checkout, &origin, &project).ok()
     })();
     let (scope, dropped) = match scope {
@@ -437,7 +468,7 @@ pub(crate) fn begin(clock: Clock, options: &Options, command: Vec<String>) {
 
 pub(crate) fn target(
     options: &Options,
-    checkout: &scope_config::Checkout,
+    checkout: Option<&scope_config::Checkout>,
 ) -> std::result::Result<Option<(String, String)>, CliError> {
     let site = options
         .site
@@ -473,7 +504,8 @@ pub(crate) fn target(
             options.project.clone().unwrap_or(managed_project),
         )));
     }
-    if let Some(binding) = checkout.trace_binding()?
+    if let Some(checkout) = checkout
+        && let Some(binding) = checkout.trace_binding()?
         && options.site.is_none()
     {
         if origin.is_some_and(|origin| {
@@ -488,15 +520,49 @@ pub(crate) fn target(
         return Ok(Some((binding.origin, binding.project)));
     }
     let defaults = init::trace_target()?;
-    let origin = origin.map(str::to_owned).or(defaults.0);
+    let mut origin = origin.map(str::to_owned).or(defaults.0);
     let project = options.project.clone().or(defaults.1);
+    if origin.is_none()
+        && project.is_some()
+        && options.identity_file.is_none()
+        && !session::active()
+        && let Some(name) = profile
+        && let Some(federated) = federation::Profile::load(name)?
+    {
+        origin = Some(federated.origin().to_owned());
+    }
     Ok(origin.zip(project))
 }
 
 pub(crate) fn run_control(mut options: Options) -> std::result::Result<(), CliError> {
+    if let Command::Trace(Control::RecoveryReport {
+        local,
+        since_ms,
+        ref run_id,
+    }) = options.command
+    {
+        let checkout = match checkout() {
+            Err(_) if local => None,
+            result => result?,
+        };
+        let target = if local {
+            None
+        } else {
+            target(&options, checkout.as_ref())?
+        };
+        let value = recovery::report(
+            checkout.as_ref(),
+            target
+                .as_ref()
+                .map(|(origin, project)| (origin.as_str(), project.as_str())),
+            since_ms,
+            run_id.as_deref(),
+        )?;
+        return writeln!(io::stdout().lock(), "{value}").map_err(failure);
+    }
     let checkout =
         checkout()?.ok_or_else(|| input_error("trace control requires a Git checkout"))?;
-    let (origin, project) = target(&options, &checkout)?
+    let (origin, project) = target(&options, Some(&checkout))?
         .ok_or_else(|| input_error("trace control requires a project and origin"))?;
     if options.profile.is_none() && options.identity_file.is_none() && !init::has_env_credentials()
     {
@@ -809,8 +875,18 @@ mod tests {
             .unwrap();
             let server = if mode == "handshake" {
                 Some(std::thread::spawn(move || {
-                    // Closing after accepting TCP forces a TLS handshake failure.
-                    let (_stream, _) = listener.accept().unwrap();
+                    // Let the client configure TCP and send its first TLS record,
+                    // then end the handshake without a server TLS response.
+                    let (mut stream, _) = listener.accept().unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut header = [0; 5];
+                    stream.read_exact(&mut header).unwrap();
+                    assert_eq!(header[0], 22);
+                    let length = usize::from(u16::from_be_bytes([header[3], header[4]]));
+                    stream.read_exact(&mut vec![0; length]).unwrap();
+                    stream.shutdown(std::net::Shutdown::Write).unwrap();
                 }))
             } else {
                 // Refuse the TCP connection before TLS starts.
@@ -839,7 +915,7 @@ mod tests {
                 socket: std::sync::Arc::new(tls),
             }));
             let request = Request::new(Method::GET, "/watch", None);
-            assert!(matches!(connect_watch(request, url, &creds), Err((1, _))));
+            assert!(matches!(connect_watch(request, url, &creds), Err((3, _))));
             if let Some(server) = server {
                 server.join().unwrap();
             }
@@ -868,8 +944,11 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing X.509 request span for {mode} failure"));
             assert_eq!(event["request_route"], "/watch");
             assert_eq!(event["request_method"], "GET");
-            assert_eq!(event["outcome"], "failure");
+            assert_eq!(event["outcome"], "unknown_outcome");
             assert!(event["http_status"].is_null());
         }
     }
 }
+
+#[cfg(test)]
+mod recovery_tests;

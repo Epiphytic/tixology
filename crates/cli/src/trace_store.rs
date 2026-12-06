@@ -31,6 +31,7 @@ const MAX_EVENT_BYTES: u64 = 8 * 1024;
 const MAX_PROMPT_BYTES: u64 = 128 * 1024;
 const LOSS_FILE: &str = ".loss";
 const LOCK_WAIT: Duration = Duration::from_millis(250);
+const RECOVERY_LOCK_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]
 struct Limits {
@@ -43,6 +44,12 @@ const LIMITS: Limits = Limits {
     count: 4096,
     bytes: 64 * 1024 * 1024,
     age_ms: 14 * 24 * 60 * 60 * 1000,
+};
+
+const RECOVERY_LIMITS: Limits = Limits {
+    count: 512,
+    bytes: 512 * 1024,
+    age_ms: 7 * 24 * 60 * 60 * 1000,
 };
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -63,6 +70,7 @@ pub enum TraceKind {
     Completion,
     PluginDelivery,
     Gap,
+    Recovery,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -117,12 +125,15 @@ pub struct TraceEvent {
     pub coverage: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_digest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<super::execution_trace::RecoveryAttempt>,
 }
 
 pub struct TraceStore {
     directory: PathBuf,
     generation: OnceLock<Vec<u8>>,
     limits: Limits,
+    recovery: bool,
 }
 
 pub struct ReportSnapshot {
@@ -147,6 +158,23 @@ impl TraceStore {
                 .join(hex::encode(Sha256::digest(project))),
             generation: OnceLock::new(),
             limits: LIMITS,
+            recovery: false,
+        }
+    }
+
+    pub fn recovery(scope: &str) -> io::Result<Self> {
+        let state = state_home().ok_or_else(|| io::Error::other("missing absolute state home"))?;
+        Ok(Self::recovery_at(&state, scope))
+    }
+
+    pub(crate) fn recovery_at(state: &Path, scope: &str) -> Self {
+        Self {
+            directory: state
+                .join("tixology/recovery")
+                .join(hex::encode(Sha256::digest(scope))),
+            generation: OnceLock::new(),
+            limits: RECOVERY_LIMITS,
+            recovery: true,
         }
     }
 
@@ -173,11 +201,11 @@ impl TraceStore {
     }
 
     fn capture_lock(&self) -> io::Result<Option<LockedDir>> {
-        let result = self.locked(false);
+        let result = self.locked(self.recovery);
         if result
             .as_ref()
             .is_err_and(|err| err.kind() == io::ErrorKind::TimedOut)
-            && self.enrollment_exists()
+            && (self.recovery || self.enrollment_exists())
             && let Ok(dir) = open_trace_directory(&self.directory, false)
         {
             // The independent loss counter can record contention even
@@ -270,7 +298,7 @@ impl TraceStore {
         let Some(dir) = self.capture_lock()? else {
             return Ok(false);
         };
-        if !self.capture_enabled(&dir)? {
+        if !self.recovery && !self.capture_enabled(&dir)? {
             self.expire_if_due(&dir, now)?;
             return Ok(false);
         }
@@ -311,9 +339,13 @@ impl TraceStore {
         }
         // Readers only recognize records with a published event file. If a
         // process exits before that rename, prune removes its orphan prompt.
-        if let Err(err) = dir.publish(STAGED_EVENT, &format!("{stem}.json"), &event, false) {
+        if let Err(err) = dir.publish(STAGED_EVENT, &format!("{stem}.json"), &event, self.recovery)
+        {
             let _ = dir.remove(&prompt_name);
             return Err(err);
+        }
+        if self.recovery {
+            dir.directory.sync_all()?;
         }
         Ok(())
     }
@@ -637,7 +669,12 @@ impl TraceStore {
     }
 
     fn locked(&self, create: bool) -> io::Result<Option<LockedDir>> {
-        match LockedDir::open(&self.directory, create) {
+        let wait = if self.recovery {
+            RECOVERY_LOCK_WAIT
+        } else {
+            LOCK_WAIT
+        };
+        match LockedDir::open(&self.directory, create, wait) {
             Ok(dir) => Ok(Some(dir)),
             Err(err) if !create && err.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
@@ -955,15 +992,23 @@ struct LockedDir {
 }
 
 impl LockedDir {
-    fn open(path: &Path, create: bool) -> io::Result<Self> {
+    fn open(path: &Path, create: bool, wait: Duration) -> io::Result<Self> {
         let directory = open_trace_directory(path, create)?;
-        let lock = open_relative(
-            &directory,
-            c".lock",
-            libc::O_RDWR | libc::O_CREAT | libc::O_NONBLOCK,
-        )?;
+        let name = c".lock";
+        let flags = libc::O_RDWR | libc::O_NONBLOCK;
+        let lock = match open_relative(&directory, name, flags) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                match open_relative(&directory, name, flags | libc::O_CREAT | libc::O_EXCL) {
+                    Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                        open_relative(&directory, name, flags)
+                    }
+                    result => result,
+                }
+            }
+            result => result,
+        }?;
         validate_file(&lock.metadata()?)?;
-        lock_file(&lock, LOCK_WAIT)?;
+        lock_file(&lock, wait)?;
         Ok(Self {
             directory,
             _lock: lock,
@@ -1329,22 +1374,31 @@ mod tests {
         let store = Arc::new(fixture.store("project"));
         store.enable().unwrap();
         assert!(store.enabled().unwrap());
+        let deadline = Instant::now() + Duration::from_secs(10);
         thread::scope(|scope| {
             for _ in 0..8 {
                 let store = Arc::clone(&store);
                 scope.spawn(move || {
                     for _ in 0..32 {
-                        assert!(
-                            store
-                                .append(TraceEvent::default(), Some("fixture"))
-                                .unwrap()
-                        );
+                        loop {
+                            match store.append(TraceEvent::default(), Some("fixture")) {
+                                Ok(saved) => {
+                                    assert!(saved);
+                                    break;
+                                }
+                                // This timeout occurs before the append acquires its lock.
+                                Err(error)
+                                    if error.kind() == io::ErrorKind::TimedOut
+                                        && Instant::now() < deadline => {}
+                                Err(error) => panic!("trace append did not complete: {error}"),
+                            }
+                        }
                     }
                 });
             }
         });
-        assert_eq!(store.inspect().unwrap()["records"], 256);
         let admin = fixture.store("project");
+        assert_eq!(admin.inspect().unwrap()["records"], 256);
         admin.purge().unwrap();
         assert!(admin.enabled().unwrap());
         assert_eq!(admin.inspect().unwrap()["records"], 0);
@@ -1352,6 +1406,7 @@ mod tests {
         admin.disable().unwrap();
         admin.enable().unwrap();
         assert!(!store.append(TraceEvent::default(), None).unwrap());
+        assert_eq!(admin.inspect().unwrap()["records"], 0);
     }
 
     #[test]

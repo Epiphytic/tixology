@@ -81,11 +81,21 @@ PREFIX rr: <urn:tixology:repo:attestedCliReleases>
 PREFIX wf: <urn:tixology:repo:agentWorkflows>
 PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>
+PREFIX recovery: <blob/cfa6827c98685e144e372edd26986772bc773e55/>
+PREFIX cliRecovery: <blob/feat/cli-error-recovery/>
+PREFIX recoveryHead: <blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/>
+PREFIX recoveryProtocol: <blob/84236a35536c3ee943d458305982bd8e68dd647c/>
+PREFIX recoveryFollowup: <blob/f7e78271b152c1609e6caae6f171d7de28810254/>
+PREFIX recoveryLockCounters: <blob/6f0fae652e577eb0c797571f31a221f933110a95/>
+PREFIX recoveryLockVerification: <blob/2ea245f6a9a485a0d491d8828f1f09ccdb12ae8f/>
 
 :history a :History;
 l: 'Tixology repository history';
 n: 'Initial commit and PRs. The ontology PR carried the scoped-import design. GitHub supplies merge dates.';
-:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan.
+:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange,
+  :managedCodexSignerPreflightChange,:managedCodexSignerPreflightPr.
+
+:history :includes :scopedBuildObservationChange, :reviewedTicketEditRecoveryChange, :cliTransientRecoveryChange.
 
 :initial a :Commit;
 l: 'Initialize Rust library';
@@ -1117,6 +1127,26 @@ n: 'Require opt-in and a macOS VM before opening or creating a fixture Keychain.
 ev: cs:keystore\/macos.rs,qa:macos_keychain.py,qa:test_keychain_fixture.py.
 
 :jwtLibraryUpgrade a pr:; no: 23; :url <pull/23>; s: 'merged'; m: c:60ca86f00be8a700ba1f014ad865a4a070111336; at: '2026-12-06T01:14:25Z'^^dt:; on: :cli; ev: <pull/23/files>.
+:history :includes :hostDeliveryContractPr.
+
+:hostDeliveryContractPr a pr:;
+l: 'test(profiling): qualify host prompt delivery evidence';
+no: 33; :url <pull/33>; s: 'merged';
+m: c:af2adca13c1c1488c0d458a404017c1ae3b6ff2d;
+at: '2026-12-06T04:42:36Z'^^dt:;
+f: ep:;
+i: 'phase-p-host-delivery-contract', 'phase-p-host', 'tixology-profile-first';
+on: :hostDeliveryQualification,:agentTraceInputs,v:,rg:;
+n: 'Adds a synthetic in-memory host input projection, seven tests and a reproducible benchmark. Independent Claude review ran the tests and measured five runs of 10,000 events at 78–80 ms and 5,900,000 encoded bytes per run. The live assembled-delivery gate remains open.';
+ev: <pull/33/files>, c:c83fa977b88cc670806aeef863d98728ddceb6e6, qa:host_delivery_contract.py, qa:test_host_delivery_contract.py, qa:host-delivery-contract.md, st:, ht:, ot:.
+
+:qualifySyntheticHostDelivery a d:;
+l: 'Qualify projection of synthetic host inputs before testing live delivery';
+in: :hostDeliveryContractPr;
+on: :hostDeliveryQualification,:agentTraceInputs,v:;
+n: 'Require explicit child identity and handoff evidence beyond a shared prompt ID. Preserve request attempt identity and ordered approved blocks. Redact other blocks before serialization and surface unsupported sources as coverage gaps. Live child correlation and retention behavior need authentic evidence from the host.';
+ev: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md, knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
+
 :agentActivityPlan a pr:;
 l: 'docs: plan the agent activity dashboard and worktree evidence';
 no: 30; :url <pull/30>; s: 'merged';
@@ -1187,7 +1217,9 @@ ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-
 
 :phaseAcceptanceGatesPr a pr:;
 l: 'feat(workflow): persist phase acceptance and inherited gates';
-no: 34; :url <pull/34>; s: 'open';
+no: 34; :url <pull/34>; s: 'merged';
+m: c:c82e604d497a379e36d9d49d2b2709cb5f161cea;
+at: '2026-12-06T04:42:41Z'^^dt:;
 f: :workflowHandoffPlan;
 i: 'workflow-handoffs-1', 'tixology-knf.1';
 on: :phaseAcceptanceGates,tk:,:queue,auth:,mg:,wa:,v:,rg:;
@@ -1207,3 +1239,233 @@ in: :workflowHandoffPlan;
 on: wf:,:queue,:cli;
 n: 'Use current CLI reads and the authorized graph to identify independent work, directional prerequisite proposals and a justified worker count. Send scope and graph changes through the ordinary approval workflow.';
 ev: depsReview:,<pull/31/files>.
+
+:continuousOntologyReviewChange a pr:;
+l: 'docs(plugin): guide continuous independent ontology review';
+no: 32; :url <pull/32>; s: 'merged';
+m: c:a160cc0914a3c64a08165acc71bb68d719036b20;
+at: '2026-12-06T03:25:14Z'^^dt:;
+f: :workflowHandoffPlan;
+i: 'workflow-handoffs-4', 'tixology-knf.4';
+on: :continuousOntologyReview,:proposeAcceptedPhaseGates,rg:,wf:;
+n: 'Extends the phase dependency review skill and task-loop guidance with versioned worker proposals, independent reviewer wait and recovery, and coordinator supervision. Updates the phase dispatch ticket and plugin manifests and reconciles both repository graphs.';
+ev: <pull/32/files>, c:97ef1faa4870bf13a250ed778b5d41a2cee95d01, c:7efb907e9d87b6b88b7ac2d80bbc2d5db8c2c14b,
+<blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase>,
+<blob/main/docs/task-loop.md#continuous-ontology-review>, <blob/main/.beads/issues.jsonl>, st:, ht:, ot:.
+
+:maintainIndependentOntologyReview a d:;
+l: 'Give ongoing main-ontology review to an independent role';
+in: :continuousOntologyReviewChange;
+on: :continuousOntologyReview,:proposeAcceptedPhaseGates,rg:,wf:;
+n: 'Use existing scoped proposal and approval commands in a separately supervised reviewer session. The reviewer checks full versioned replacements with a distinct signer, and the coordinator tracks decisions and divergence from the reviewed repository source.';
+ev: <blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase>, <pull/32/files>.
+
+:preserveApprovedPhaseGates a d:;
+l: 'Preserve the independently approved live phase gates in the repository specification';
+in: :continuousOntologyReviewChange;
+i: 'workflow-handoffs-1';
+on: :proposeAcceptedPhaseGates,:continuousOntologyReview,rg:,:tasks;
+n: 'The receipt for the signed review of proposal e200a081c1b802326e0df66985c7b3c9571128f60d84cee50ede9b364c70fa6e records approved by reviewer public signer 68e939a39ccf for proposer public signer a090f9d017d3 and records /spec/repository/, source specification, at version 4. The exported graph matched the prior 703 triples plus the five approved assertions. Preserve those assertions in the repository specification for its next publication.';
+ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, handoffs:\#1-persist-acceptance-and-phase-gates, st:, <pull/32/files>.
+
+:managedCodexSignerPreflightChange a :Change;
+l: 'Develop scoped signer preflight for managed Codex workers';
+f: :unattendedAgentSession, :continuousOntologyReviewChange;
+in: :managedCodexSignerPreflightPr;
+i: 'plugin-sandbox-signing-preflight', 'verify-preflight-review', 'tixology-knf.4.1';
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession, :gitScopedIdentities, rg:;
+n: 'Under development on feat/build32-preflight from a160cc0. The initial implementation adds the Codex executor probe, launcher and loop checks, worktree and worker guidance, and plugin manifest updates. The follow-up to c3bf171 adds a signed read of the claimed ticket before turn launch, requires an inline prompt, ignores executor requests whose IDs collide with probe calls and updates the worker guidance. Adapter regressions cover these changes, an executor timeout before claim and the macOS managed Codex no-prompt flag. A separate Codex 0.172.0 macOS contract fixture uses disposable sockets to check that an enabled network proxy permits the exact signer socket and denies an unrelated socket. It also checks command timeout and output bounds. The original direct-network profile did not enforce the socket allowlist. The follow-up enables the proxy, disables SOCKS, and uses a TLS tunnel to an explicitly allowed project host. Both repository ontologies record the follow-up.';
+ev: c:98b0b3116a5fda613d59ae7cd1e38843032f327a, c:c3bf1716d560133b775e9545aea00c50ba8b74aa,
+  c:887ec210bf715a3f9f8996eea24616f23c3ae4f9, c:3f2f1ee777a7786b122e87d5b3830dbf4686fefe,
+  <pull/36>, st:, ht:, ot:.
+
+:managedCodexSignerPreflightPr a pr:;
+l: 'feat(plugin): check scoped signing before Codex worker claims';
+no: 36; :url <pull/36>; s: 'merged';
+m: c:d8711af66aea84c9e4dbf71eb985ccfbce229000;
+at: '2026-12-06T04:41:48Z'^^dt:;
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession, :gitScopedIdentities, rg:;
+n: 'The PR verification notes record regression failures on the base, 41 passing adapter tests, and the pinned macOS Codex 0.172.0 contract. The 3f2f1ee qualification denies a decoy socket and an unrelated HTTPS host, and verifies a signed read in the actual Codex worker shell through the configured proxy. SQLite qualifies signed proposal and Stop attribution from fresh worker sessions and same-signer lease resumption after the binding is filtered.';
+ev: <pull/36>, <pull/36/files>, c:98b0b3116a5fda613d59ae7cd1e38843032f327a, qa:agent_turn.py.
+
+:checkSigningAcrossCodexWorkerBoundary a d:;
+l: 'Require signing checks in the managed worker command executor';
+in: :managedCodexSignerPreflightChange;
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession;
+n: 'Check the enrolled signer and a signed project read before claiming, then check the inherited binding and lease before launching the turn. Fail closed when the probe cannot mirror supported local exec options or run under the worker configuration. Preserve the task-scoped signer and retained binding when recovering from a post-claim failure.';
+ev: <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/codex_preflight.py>,
+  <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/worker_loop.py>,
+  <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/qa/agent_turn.py>.
+
+:scopedBuildObservationChange a pr:;
+l: 'feat(plugin): observe scoped build and review activity';
+no: 37; :url <pull/37>; s: 'merged';
+m: c:2e9e0b627ef0c708639e852fb2acd1468a70b406;
+at: '2026-12-06T04:42:00Z'^^dt:;
+f: :continuousOntologyReviewChange, :managedCodexSignerPreflightPr;
+on: :observeScopedBuildActivity,:continuousOntologyReview,wf:,rg:;
+n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. The initial review follow-up validates saved ledger structure and phase start, clarifies which reviews contribute approval commit evidence and documents the proposal history page limit. That observer revision passed 15 tests. The follow-up to 9b8174e fixes server ticket IDs in resulting revisions and reports malformed scan entries while preserving valid observations on later entries and pages. The follow-up adds three regression tests and documents the direct QA command. Reconciles both repository ontologies.';
+ev: <pull/37>, <pull/37/files>, c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, c:26398ece9d7c272e6cc9b54f9d12bbebee830d1f, c:2fd6b5652d2663ef146664c036a4b45108b0c0b2, st:, ht:, ot:,
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>,
+  c:cba387d1610950495cc5f84454555ee9aa8c74d2.
+
+:useScopedBuildObservationLedger a d:;
+l: 'Observe scoped build activity with bounded read-only probes';
+in: :scopedBuildObservationChange;
+on: :observeScopedBuildActivity,:continuousOntologyReview,wf:;
+n: 'The independently approved live proposal e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31 advanced /spec/repository/, source specification, from version 5 to 6. Signed readback matched the complete 720-triple proposed graph. Compare process birth identities and local and remote head SHAs to support coordinator checks. Use existing signer-scoped reads, report incomplete scans, and confirm settled outcomes and resulting revisions by exact proposal ID. Persist deduplicated phase observations locally. Keep proposal bodies and raw CLI diagnostics out of reports, and require coordinator verification before including receipts for direct ticket creations. The exact observer code revision was verified with 15 direct observer tests and repository ontology conformance.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/proposals/e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31>, <blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/scripts/build-observer.py>,
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>.
+
+:checkSignedTicketReadBeforeCodexTurn a d:;
+l: 'Require a signed read of the bound ticket before starting a Codex turn';
+in: :managedCodexSignerPreflightChange;
+:supersedes :checkSigningAcrossCodexWorkerBoundary;
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession;
+n: 'Keep the signed queue read before claiming. Check the expected binding and live lease after claiming, then use the ticket reference from that binding for a signed read in the configured Codex executor. Treat read failure as a bound preflight failure so the launcher stops with the binding retained. Require an inline prompt for a fresh local exec and distinguish executor requests from replies when they use the same ID.';
+ev: <pull/36/files>,
+  <blob/887ec210bf715a3f9f8996eea24616f23c3ae4f9/integrations/agent-turn/scripts/codex_preflight.py>,
+  <blob/887ec210bf715a3f9f8996eea24616f23c3ae4f9/qa/agent_turn.py>,
+  <blob/3f2f1ee777a7786b122e87d5b3830dbf4686fefe/qa/codex_preflight_contract.py>, st:, ht:.
+
+:pinObserverEvidenceAfterStacking a d:;
+l: 'Pin observer evidence to the reachable tested revision';
+in: :scopedBuildObservationChange;
+i: 'repair-observer-evidence';
+on: :observeScopedBuildActivity,:continuousOntologyReview,rg:;
+n: 'Stacking PR 37 changed the reachable implementation history. Pin the evidence to 36ac3a9, which remained an ancestor when the qualified signing preflight was integrated. Independent review ran all 15 observer tests and repository ontology conformance. Disposable native and workerd trials each paged 21 submitted proposals and verified a real approval, one created follow-up and restart-safe claim and comment counts. The separate independently approved live repair advanced /spec/repository/, source specification, from version 7 to 8. Its signed export matched all 722 candidate triples, with two evidence replacements and 720 preserved triples.';
+ev: c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, c:2fd6b5652d2663ef146664c036a4b45108b0c0b2,
+  <https://tix.dev.epiphytic.org/projects/tixology/proposals/52e1631e23417456d3b5704a5cdf80efa8bd013fa84ee4414439d763e4d35063>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/repair-observer-evidence/turns?after=88>.
+
+:retainValidProposalObservations a d:;
+l: 'Retain valid observations when a proposal scan encounters malformed entries';
+in: :scopedBuildObservationChange;
+on: :observeScopedBuildActivity,:continuousOntologyReview,rg:;
+n: 'Use the server node ID grammar for ticket IDs in resulting revisions, verified creation receipts and lifecycle traces and validate all revisions before recording an outcome or its approved follow-up creations. Count entries that fail scan validation in invalid_entries and mark coverage incomplete. Continue processing valid entries on the same and subsequent pages within the scan limit. Keep scoped exact-ID reads available to verify missing dispositions. The regressions exercise leading underscore and hyphen IDs across pages and verify that malformed entries are counted while valid creations on both pages are retained. Disposable native and local workerd runs each observed 21 approved follow-ups across two pages, including _lead and -follow.';
+ev: c:9b8174e012821296219405a7731062adec124265, c:cba387d1610950495cc5f84454555ee9aa8c74d2,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/src/lib.rs>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/qa/README.md>.
+
+:reviewedTicketEditRecoveryChange a pr:;
+l: 'fix(plugin): recover reviewed ticket edits after retained work';
+no: 39; :url <pull/39>; s: 'merged';
+m: c:d9f44c976e299540f6bda68ce30ceb4de5ef3d5c;
+at: '2026-12-06T04:42:07Z'^^dt:;
+f: :scopedBuildObservationChange;
+i: 'observe-review-apply-conflict';
+on: :recoverReviewedTicketEdit, :reviewedProposals, rg:;
+n: 'PR 39 targets feat/build32-monitor. This change adds and documents a ticket-edit approval helper with an explicit review digest, restartable private receipts and bounded recovery for the retained-work conflict observed during PR 37. It adds policy fixtures to the unit target and a signed retained-work exercise for disposable native SQLite and local workerd. It also reconciles both repository ontologies and checks the still-open PR 36 and PR 37 records against GitHub and their bases.';
+ev: <pull/39>, <pull/39/files>, <pull/37>, c:cfa6827c98685e144e372edd26986772bc773e55,
+  recovery:integrations\/agent-turn\/scripts\/review-apply.py,
+  recovery:integrations\/agent-turn\/README.md\#recover-a-ticket-edit-approval,
+  recovery:Makefile, recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py, st:, ht:, ot:.
+
+:bindTicketEditDecisionToReview a d:;
+l: 'Bind an explicit ticket-edit approval decision to a reviewed proposal and signer';
+in: :reviewedTicketEditRecoveryChange;
+on: :recoverReviewedTicketEdit, :reviewedProposals;
+n: 'The independent reviewer inspects the full signed proposal and supplies the digest of the reviewed version. Keep the decision, origin, project and reviewer public key with the exact proposal ID in the private receipt. Retain digests and attempt metadata without proposal bodies or raw diagnostics. Resume requires the same signing identity and a fresh authorized exact-ID proposal read. The receipt records whether the service reviewer matches the recorded decision, and preserves verified readback across later ticket edits.';
+ev: recovery:integrations\/agent-turn\/scripts\/review-apply.py, b:crates\/domain\/src\/proposals.rs,
+  recovery:qa\/test_review_apply.py.
+
+:boundRetainedWorkApprovalRetry a d:;
+l: 'Retry one retained-work conflict after signed completion checks';
+in: :reviewedTicketEditRecoveryChange;
+on: :recoverReviewedTicketEdit, :reviewedProposals;
+n: 'Persist the attempt before sending it and record a matching retained-work 409 separately from the proposal outcome. Require the same pending proposal digest, current reviewer scope, completed ticket status and unchanged base version before one retry. Bound waiting and approval attempts across restarts. Reconcile ambiguous attempts by exact-ID read and verify approved edits independently against the reported revision and signed ticket contents. At the reviewed trial head a05b016, scoped proposal 7f4c84f returned one retained-work 409 and remained pending while the ticket was claimed. After signed completion of work revision 1, one retry recorded approval at ticket version 2. Independent reviewer and proposer readbacks matched the proposed description.';
+ev: recovery:integrations\/agent-turn\/scripts\/review-apply.py, <pull/37>,
+  recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py, c:a05b0162b2a46a5d78db8f8de9f90a48007753f5,
+  <https://tix.dev.epiphytic.org/projects/tixology/proposals/7f4c84fd6b2882de99c91e171117031df952b3b9118464cea0237b7f898128aa>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/observe-review-apply-conflict/turns?after=94>.
+
+:cliTransientRecoveryChange a pr:;
+l: 'feat(cli): recover transient errors and review them after execution';
+no: 40; :url <pull/40>; s: 'merged';
+m: c:9fb40f77b8d6fd3547ee559a1c186f4e17fbdeac;
+at: '2026-12-06T04:42:13Z'^^dt:;
+i: 'cli-transient-recovery';
+f: :reviewedTicketEditRecoveryChange;
+on: :cli,:cliHttpRecovery,:claimResume,:claimedTicketRevisions,:cliApprovalRecovery,:reviewedProposals,
+  :recoverReviewedTicketEdit,:cliWatchRecovery,:watchRecovery,:workflowQueueWatches,:cliFederatedProfiles,
+  :signingSession,:secretDelivery,wc:,hooks:,:agentWorkflows,:observeScopedBuildActivity,:siteSetup,:recoveryReports,v:,rg:;
+n: 'PR 40 uses feat/cli-error-recovery and targets feat/build32-review-recovery at the reviewed stack base 7228f69. Adds bounded interruption handling, isolated recovery reporting and supervisor guidance, integrates native approval reconciliation with the existing review helper, and reconciles both repository ontologies. GitHub and the stacked bases confirm that PRs 36, 37 and 39 are open. PR 32 remains recorded at its confirmed merge. The initial recovery implementation is at 7884d86 and the integrated deadline and native approval changes are at 7080cb3. The follow-ups preserve protocol progress and confirmed task outcomes at 84236a3, finalize receipt and journal behavior at 1a73ff9, and bound federated reads and hook delivery contention at f7e7827.';
+ev: <pull/40>, <pull/40/files>, c:7228f69642e09366bb828d96d509abffc9f4c6f3,
+  c:7080cb37a2bdece6f0db80701bf64c5d6c23805b, c:84236a35536c3ee943d458305982bd8e68dd647c,
+  c:1a73ff956d8e559f88a7b623b2eb21e2427bc5cc, c:f7e78271b152c1609e6caae6f171d7de28810254,
+  cliRecovery:docs\/ontology\/specification.ttl, cliRecovery:docs\/ontology\/history.ttl, ot:.
+
+:boundCliHttpRecovery a d:;
+l: 'Classify interruption and replay by operation';
+in: :cliTransientRecoveryChange;
+on: :cliHttpRecovery,:claimResume,:claimedTicketRevisions;
+n: 'Back off within a shared deadline. A transient HTTP status can follow request dispatch. Retry generic mutations, claim-next and heartbeat only on known pre-send failures. Same-principal server resumption remains available for a subsequent claim-next while the lease is live. Permit replay after possible dispatch for reads and digest-protected writes. Treat a generic receipt observation as a diagnostic read. Matching current state cannot establish the outcome of an ambiguous write, which keeps exit 3. A first retained-work HTTP 409 on a direct ticket PUT returns an error. Remove the unreachable archive reconciliation path, since the generic PUT replay policy ends the ambiguous write before a later retained-work response could reach that path. Stage exports privately before copying once to stdout.';
+ev: cliRecovery:crates\/cli\/src\/main.rs, recoveryHead:crates\/cli\/src\/retry.rs,
+  cliRecovery:crates\/cli\/src\/recovery_budget.rs, recoveryHead:crates\/cli\/src\/retry\/scenarios.rs,
+  recoveryHead:crates\/cli\/tests\/recovery.rs, cliRecovery:crates\/cli\/tests\/recovery_budget.rs.
+
+:verifyNativeApprovalBeforeRetry a d:;
+l: 'Confirm approval intent and authority before one retained-work retry';
+in: :cliTransientRecoveryChange;
+on: :cliApprovalRecovery,:reviewedProposals,:recoverReviewedTicketEdit,:cliHttpRecovery;
+n: 'After a retained-work 409, use authorized exact-proposal, task status and node reads to establish the unchanged pending intent, completed work and unchanged base version before one native retry. Confirm the same reviewer and, on approval of a ticket edit, the exact successor in the signed outcome. Resolve a lost approval reply by signed readback alone. The PR 39 helper sets TIXOLOGY_RECOVERY_BUDGET_MS to zero for the approval child so the helper keeps control of its durable attempt count. Native tests cover retained work, lost reply, target version change, changed intent, timeout, exhausted budget, and preservation of the initiating cause with one terminal event per HTTP episode. The signed disposable SQLite and local workerd fixture observed a first retained-work 409 with the proposal still pending at the unchanged base, exactly one approval retry after lease release, and verified receipt and task readback at version 2. The integrated run at 1a73ff9 measured 153.0 ms on SQLite and 145.8 ms on local workerd from the start of the completion request through verified readback. The zero-budget control received only the original 409.';
+ev: <pull/40/files>, recoveryHead:crates\/cli\/src\/retry.rs,
+  recoveryHead:crates\/cli\/src\/retry\/approval.rs, recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs,
+  recoveryHead:qa\/approval_recovery.py, recoveryHead:qa\/README.md,
+  recoveryFollowup:integrations\/agent-turn\/scripts\/review-apply.py, recoveryFollowup:qa\/test_review_apply.py.
+
+:boundCliWatchOutages a d:;
+l: 'Keep reconnect recovery bounded while allowing healthy waits';
+in: :cliTransientRecoveryChange;
+on: :cliWatchRecovery,:watchRecovery,:workflowQueueWatches,:claimResume;
+n: 'Reconnect eligible interruptions, including a going-away close, under the original outage deadline until the subscription stabilizes or a queue check resolves the wait. Refresh the queue before and after upgrade, on wake and every 30 seconds while idle. An empty refresh preserves the socket outage deadline. An unanswered claim check returns uncertainty. Preserve authorization errors and use authoritative state to account for notifications missed during a disconnect.';
+ev: cliRecovery:crates\/cli\/src\/main.rs, cliRecovery:crates\/cli\/src\/agent.rs,
+  cliRecovery:crates\/cli\/src\/watch_runtime.rs, cliRecovery:crates\/cli\/tests\/http.rs.
+
+:boundCliLocalRecovery a d:;
+l: 'Bound broker acquisition and provider read retries';
+in: :cliTransientRecoveryChange;
+on: :signingSession,:secretDelivery,:cliFederatedProfiles,wc:;
+n: 'Retry transient Unix connection acquisition after private endpoint checks. An interrupted broker exchange ends without replaying an action. Bound credential profile and inventory lock contention with one immediate attempt at zero. Retry transient JWT-SVID and X.509-SVID Workload API acquisition failures. Validate the fetched material before issuing any application request. Stop on configuration, authority or invalid credential responses. Retry transient OIDC discovery and key reads. A verified pre-send failure may retry a grant under the budget. One explicit DPoP nonce rejection permits protocol continuation even at zero. Persist a refresh-in-progress flag before grant submission to fence a later invocation after ambiguity, interruption, or failure to accept and save replacement credentials.';
+ev: cliRecovery:crates\/cli\/src\/session.rs, cliRecovery:crates\/cli\/src\/session\/tests.rs,
+  cliRecovery:crates\/cli\/src\/secrets_runtime\/worker.rs, recoveryProtocol:crates\/cli\/src\/oidc.rs,
+  cliRecovery:crates\/cli\/src\/session\/recovery.rs, cliRecovery:crates\/cli\/tests\/http.rs,
+  recoveryFollowup:crates\/cli\/src\/federation.rs, recoveryFollowup:crates\/cli\/src\/workload_tls.rs,
+  recoveryFollowup:crates\/cli\/src\/lifecycle.rs, recoveryFollowup:crates\/cli\/src\/recovery_budget.rs,
+  recoveryFollowup:crates\/cli\/src\/federation_tests.rs.
+
+:shareHookRecoveryBudget a d:;
+l: 'Share the callback deadline across child attempts';
+in: :cliTransientRecoveryChange;
+on: hooks:,:supervisedWorkerLoop,:observeScopedBuildActivity,:cliApprovalRecovery,v:;
+n: 'Pass the remaining deadline to child CLI calls with slack for the child to settle and suppress transient comment diagnostics in the host callback. Give build observer and review read probes a child budget bounded by their process timeout, with one initial probe at zero. A nonblocking outbox flock waits within the callback deadline and tries once at zero. Preserve the frozen outbox row on contention exhaustion. The private recovery-status output exposes only aggregate contended, recovered and exhausted lock counts. These counts are lower bounds because a busy SQLite database can prevent recording a counter event without altering the pending delivery. The mock cases cover bounded probes, short lock contention, zero-budget exhaustion and simultaneous outbox and SQLite write locks.';
+ev: recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+  recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py,
+  cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
+  recoveryFollowup:crates\/cli\/src\/recovery_budget.rs, recoveryLockVerification:qa\/agent_turn.py,
+  recoveryFollowup:integrations\/agent-turn\/scripts\/build-observer.py,
+  recoveryFollowup:qa\/test_build_observer.py, recoveryFollowup:qa\/test_review_apply.py.
+
+:reviewRetainedCliRecovery a d:;
+l: 'Review retained recovery observations after dispatch';
+in: :cliTransientRecoveryChange;
+on: :recoveryReports,:agentWorkflows,v:;
+n: 'Capture fixed categories in a bounded private journal independently of opt-in profiling. Keep a local scope for failures before target resolution. Resolve a federated profile origin from local configuration without fetching credentials. Record preflight failures using canonical command names and fixed reason labels without raw arguments, ticket IDs or credentials. Finalize an HTTP recovery once, preserving the initiating approval cause. Count each operation and reason once per episode and report repeated recoveries only across distinct episodes. Report known coverage loss. Record the dispatch start and examine relevant scopes even after success. The phase skill propagates a run ID to isolate phase activity and uses the timestamp when workers lack the run ID. Check authoritative evidence before deciding whether an uncertain write can be safely repeated. Check private outbox lock counts for bound workers and treat them as lower bounds when SQLite is busy.';
+ev: cliRecovery:AGENTS.md, recoveryLockCounters:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md,
+  cliRecovery:crates\/cli\/README.md\#review-transient-recovery-after-a-run,
+  recoveryHead:crates\/cli\/src\/execution_trace.rs, cliRecovery:crates\/cli\/src\/trace_store.rs,
+  recoveryHead:crates\/cli\/src\/execution_trace\/recovery.rs,
+  recoveryHead:crates\/cli\/src\/execution_trace\/recovery_tests.rs, recoveryHead:crates\/cli\/tests\/trace.rs,
+  recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs.
+
+:preserveCliProtocolAndCommitProgress a d:;
+l: 'Allow provisioning recovery and report confirmed server acceptance';
+in: :cliTransientRecoveryChange;
+on: :cli,:siteSetup,:claimResume,wc:,hooks:;
+n: 'Allow deployment verification to retry a temporary 404 or DNS or TLS provisioning failure after fresh deployment. Ordinary authority status retains terminal 404 behavior. If local binding persistence or lease bookkeeping fails after a confirmed task operation, return exit 3 with the server acceptance and direct the caller to inspect the ticket and binding before repeating the operation.';
+ev: recoveryProtocol:crates\/cli\/src\/setup.rs, recoveryProtocol:crates\/cli\/src\/agent.rs,
+  recoveryProtocol:crates\/cli\/tests\/recovery.rs.

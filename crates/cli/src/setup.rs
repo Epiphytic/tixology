@@ -709,8 +709,8 @@ fn deploy(root: &Path, site: &Site) -> Result<()> {
 fn wait_for_deployment(origin: &str, cold: &str) -> Result<Value> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        match read_status(origin) {
-            Ok(status) if status["cold_root"].as_str() == Some(cold) => return Ok(status),
+        match authority_status(origin, true)? {
+            status if status["cold_root"].as_str() == Some(cold) => return Ok(status),
             _ if Instant::now() < deadline => thread::sleep(Duration::from_secs(2)),
             _ => {
                 return Err(failure(
@@ -790,22 +790,99 @@ fn authorize_initial(status: &Value, cold: &str, issue: impl FnOnce() -> Result<
 }
 
 pub(crate) fn read_status(origin: &str) -> Result<Value> {
+    authority_status(origin, false)
+}
+
+fn pending_deployment() -> crate::AttemptFailure {
+    crate::AttemptFailure::Transient(crate::retry::Transient {
+        reason: "deployment_pending",
+        retry_after: Duration::ZERO,
+        not_sent: false,
+        error: failure(
+            "deployed HTTPS route is not ready; rerun setup after routing and certificate provisioning finish",
+        ),
+    })
+}
+
+fn authority_status(origin: &str, provisioning: bool) -> Result<Value> {
     let (origin, _) = canonical_origin(origin).map_err(input_error)?;
     let url = Url::parse(&format!("{origin}{AUTHORITY}")).map_err(input_error)?;
-    let mut response = crate::http_agent(&url, Duration::from_secs(5))
-        .get(url.as_str())
-        .call()
-        .map_err(failure)?;
-    if !response.status().is_success() {
-        return Err(failure(format!("HTTP {}", response.status())));
+    let mut outage: Option<crate::retry::Recovery> = None;
+    let mut reason = "transport";
+    loop {
+        let attempt = || -> std::result::Result<Value, crate::AttemptFailure> {
+            let max = Duration::from_secs(5);
+            let timeout = crate::recovery_budget::with_attempt(
+                outage.as_ref().map(|window| window.deadline()),
+                |limit| {
+                    limit.map_or(max, |end| {
+                        max.min(end.saturating_duration_since(Instant::now()))
+                    })
+                },
+            );
+            if timeout.is_zero() {
+                return Err(crate::AttemptFailure::Transient(
+                    crate::retry::Transient::expired(),
+                ));
+            }
+            let mut response = crate::http_agent(&url, timeout)
+                .get(url.as_str())
+                .call()
+                .map_err(|err| {
+                    if provisioning
+                        && matches!(
+                            err,
+                            ureq::Error::HostNotFound
+                                | ureq::Error::Tls(_)
+                                | ureq::Error::Rustls(_)
+                        )
+                    {
+                        return pending_deployment();
+                    }
+                    crate::http_transport_error(err, false)
+                })?;
+            let status = response.status();
+            if provisioning && status == ureq::http::StatusCode::NOT_FOUND {
+                return Err(pending_deployment());
+            }
+            if let Some(error) = crate::retry::Transient::status(status, response.headers()) {
+                return Err(crate::AttemptFailure::Transient(error));
+            }
+            if !status.is_success() {
+                return Err(failure(format!("HTTP {status}")).into());
+            }
+            let body = response
+                .body_mut()
+                .with_config()
+                .limit(crate::MAX_BODY as u64)
+                .read_to_vec()
+                .map_err(|err| crate::http_transport_error(err, true))?;
+            Ok(serde_json::from_slice(&body).map_err(failure)?)
+        };
+        match attempt() {
+            Ok(status) => {
+                if let Some(window) = outage {
+                    window.event(reason, "recovered");
+                }
+                return Ok(status);
+            }
+            Err(crate::AttemptFailure::Transient(error)) => {
+                reason = error.reason;
+                if !outage
+                    .get_or_insert_with(crate::retry::Recovery::start)
+                    .pause(&error)
+                {
+                    return Err(error.error);
+                }
+            }
+            Err(crate::AttemptFailure::Terminal { error, .. }) => {
+                if let Some(window) = outage {
+                    window.event(reason, "unresolved");
+                }
+                return Err(error);
+            }
+        }
     }
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(crate::MAX_BODY as u64)
-        .read_to_vec()
-        .map_err(failure)?;
-    serde_json::from_slice(&body).map_err(failure)
 }
 
 pub(crate) fn epoch_request(id: &str, recipient: &str, expires_at: Option<i64>) -> Request {
@@ -849,6 +926,61 @@ pub(crate) fn send_authority(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deployment_status_recovers_from_a_short_service_outage() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let host = thread::spawn(move || {
+            for (status, body) in [("503 Service Unavailable", ""), ("200 OK", "{}")] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0; 4096];
+                let _ = stream.read(&mut request).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        assert_eq!(read_status(&origin).unwrap(), json!({}));
+        host.join().unwrap();
+    }
+
+    #[test]
+    fn freshly_deployed_route_can_be_temporarily_absent() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for (code, body) in [
+                ("404 Not Found", ""),
+                ("200 OK", r#"{"cold_root":"expected"}"#),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0; 4096];
+                assert!(stream.read(&mut buf).unwrap() > 0);
+                write!(
+                    stream,
+                    "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        assert_eq!(
+            wait_for_deployment(&origin, "expected").unwrap()["cold_root"],
+            "expected"
+        );
+    }
 
     #[test]
     fn named_site_profiles_cannot_alias_other_names() {
