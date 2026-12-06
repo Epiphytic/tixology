@@ -85,7 +85,8 @@ PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/a
 :history a :History;
 l: 'Tixology repository history';
 n: 'Initial commit and PRs. The ontology PR carried the scoped-import design. GitHub supplies merge dates.';
-:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange.
+:includes :initial,:pr1,:pr2,:pr3,:pr4,:pr5,:pr6,:pr7,:pr8,:pr9,:pr10,ii:,cd:,epochs:,rr:,:orgRunnerFleet,wdg:,wi:,rd:,ri:,fp:,:scopedKnowledgePlan,fa:,dr:,:liveDevProject,git:,er:,ep:,:unattendedAgentSession,:agentActivityPlan,:workflowHandoffPlan,:continuousOntologyReviewChange,
+  :managedCodexSignerPreflightChange,:managedCodexSignerPreflightPr.
 
 :initial a :Commit;
 l: 'Initialize Rust library';
@@ -1173,7 +1174,9 @@ ev: depsReview:,<pull/31/files>.
 
 :continuousOntologyReviewChange a pr:;
 l: 'docs(plugin): guide continuous independent ontology review';
-no: 32; :url <pull/32>; s: 'open';
+no: 32; :url <pull/32>; s: 'merged';
+m: c:a160cc0914a3c64a08165acc71bb68d719036b20;
+at: '2026-12-06T03:25:14Z'^^dt:;
 f: :workflowHandoffPlan;
 i: 'workflow-handoffs-4', 'tixology-knf.4';
 on: :continuousOntologyReview,:proposeAcceptedPhaseGates,rg:,wf:;
@@ -1196,3 +1199,28 @@ i: 'workflow-handoffs-1';
 on: :proposeAcceptedPhaseGates,:continuousOntologyReview,rg:,:tasks;
 n: 'The receipt for the signed review of proposal e200a081c1b802326e0df66985c7b3c9571128f60d84cee50ede9b364c70fa6e records approved by reviewer public signer 68e939a39ccf for proposer public signer a090f9d017d3 and records /spec/repository/, source specification, at version 4. The exported graph matched the prior 703 triples plus the five approved assertions. Preserve those assertions in the repository specification for its next publication.';
 ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, handoffs:\#1-persist-acceptance-and-phase-gates, st:, <pull/32/files>.
+
+:managedCodexSignerPreflightChange a :Change;
+l: 'Develop scoped signer preflight for managed Codex workers';
+f: :unattendedAgentSession, :continuousOntologyReviewChange;
+in: :managedCodexSignerPreflightPr;
+i: 'plugin-sandbox-signing-preflight', 'tixology-knf.4.1';
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession, :gitScopedIdentities, rg:;
+n: 'Under development on feat/build32-preflight from a160cc0. The implementation revision adds the Codex executor probe, launcher and loop checks, worktree and worker guidance, and plugin manifest updates. Reconciles both repository ontologies. Adapter regressions check claim and launch ordering, option forwarding, unsupported options, malformed replies, and retention of a bound claim. Physical macOS qualification verifies signing from a fresh Codex worker shell and same-signer lease resumption under a bounded permission profile.';
+ev: c:98b0b3116a5fda613d59ae7cd1e38843032f327a, qa:agent_turn.py, <pull/36>, st:, ht:, ot:.
+
+:managedCodexSignerPreflightPr a pr:;
+l: 'feat(plugin): check scoped signing before Codex worker claims';
+no: 36; :url <pull/36>; s: 'open';
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession, :gitScopedIdentities, rg:;
+n: 'The PR verification notes record regression failures on the base, 36 passing adapter tests, and a denied macOS workspace-write probe that stopped before claiming. An exact ephemeral socket rule restored scoped work in Codex. SQLite verified the signed proposal and Stop attribution from fresh worker sessions and same-signer lease resumption after the binding was filtered. The scoped worker also verified a signed read against the Workers deployment.';
+ev: <pull/36>, <pull/36/files>, c:98b0b3116a5fda613d59ae7cd1e38843032f327a, qa:agent_turn.py.
+
+:checkSigningAcrossCodexWorkerBoundary a d:;
+l: 'Require signing checks in the managed worker command executor';
+in: :managedCodexSignerPreflightChange;
+on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession;
+n: 'Check the enrolled signer and a signed project read before claiming, then check the inherited binding and lease before launching the turn. Fail closed when the probe cannot mirror supported local exec options or run under the worker configuration. Preserve the task-scoped signer and retained binding when recovering from a post-claim failure.';
+ev: <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/codex_preflight.py>,
+  <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scripts/worker_loop.py>,
+  <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/qa/agent_turn.py>.
