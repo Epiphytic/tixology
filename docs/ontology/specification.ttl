@@ -445,7 +445,16 @@ c: 'A lead can create tix dependencies before starting assigned workers or provi
 i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
   cl:agent.rs, recoveryLockCounters:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md;
 t: qa:live_agent_workflow.py, ac:, pp:,
-  wp:.
+  wp:;
+r:seeAlso :phasedCoordinatorGuidance.
+
+:phasedCoordinatorGuidance a k:;
+u: :agentWorkflows;
+l: 'Operating guidance for phased coordination';
+c: 'Assign one coordinator to each authorized phase and record prerequisites, role assignments, review destinations, the worker limit and handoff evidence on the phase tix. For each eligible implementation tix, start a fresh bound session with a scoped signer and linked worktree. Check dependencies, active claims and available slots before dispatch. By default share suggestion approval and independent code review across phases and share integration per target branch. Scope each signer to its assigned work. Route suggestions by proposal ID and code review by exact commit SHA. Verify the reviewed revision and merge authorization before integration, then record the resulting commit and remaining rollout gates. On resume, reconcile ready work, live claims, pending proposals and open PRs alongside the phase status watch. The coordinator manages worker slots, dispatch and role routing using the current CLI and plugin.';
+i: doc:task-loop.md\#phased-coordinator-approach, <README.md>;
+t: q:repository_ontology.rs;
+r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches.
 
 :taskActionEvidence a k:;
 u: :agentWorkflows;
