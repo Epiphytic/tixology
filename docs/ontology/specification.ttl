@@ -445,7 +445,7 @@ l: 'Claim-bound recording and replay of tix action evidence';
 c: 'Signed run registration binds the reporter and current tix claim generation. An atomic append accepts 1 to 128 allowlisted versioned events and fences new events with the current claim and its live grant. An exact accepted retry returns its original receipt under current authentication and tix read access, even after reassignment. A conflicting retry fails. The read API and CLI page by server insertion order, up to 100 actions at a time, with independent opaque cursors for views scoped to the whole tix or filtered by run. A supplied cursor that is expired, unknown or outside the selected scope requires resync. The operator can purge with tix write access. Evidence is bounded by a 64 KiB request ceiling, 25 MiB per tix, 256 MiB per project and a 90-day retention window. Native timers and Worker alarms reclaim expired rows without relying on request traffic.';
 i: d:actions.rs,d:actions\/input.rs,n:store.rs,w:lib.rs,cl:action_commands.rs,m:0015_task_actions.sql;
 t: dt:actions.rs,q:actions.rs,n:store.rs,wt:local.py;
-r:seeAlso :agentActivityDashboardActionApiPlan.
+r:seeAlso :agentActivityDashboardActionApiPlan, :boundHostActivity, <https://github.com/Epiphytic/tixology/pull/35>.
 
 <urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:agentActivityDashboardActionApiPlan>.
 <urn:tixology:repo:agentActivityDashboardActionApiPlan> <http://www.w3.org/2000/01/rdf-schema#label> "A1 action evidence plan (agent-activity-dashboard-action-api)";
@@ -531,11 +531,23 @@ r:seeAlso :cliWatchRecovery.
 u: :tasks;
 l: 'Claim-bound turn updates from agent host hooks';
 c: 'POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.';
-  r:seeAlso :verification, :boundHostIntake;
+  r:seeAlso :verification, :boundHostIntake, :boundHostActivity;
 i: <AGENTS.md>, h:README.md, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
   recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
   d:tasks.rs, cl:agent.rs;
 t: qa:worktree_identities.py, qa:plugin_discovery.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:.
+
+:boundHostActivity a k:;
+u: :hostTurnHooks;
+l: 'Record claim-bound Codex and Claude Code run activity';
+c: 'A bound launch in Git, including a supervised launch, queues registration and a start observation under a fresh run ID before spawning the host. Signed delivery starts after spawn, sends registration first and reuses the preflighted signing session. The launcher checks the selected signer against the private turn binding. Each run keeps its original origin, signer, project, tix, claim generation and opaque worktree ID across retries and handoff. Older turn bindings without activity fields retain their turn behavior.';
+c: 'A private marker in the Git metadata directory ties a random worktree ID to that directory. Git can resolve the ID locally. Moving a linked worktree preserves its ID, and a copied checkout or recreated worktree gets a fresh ID. The service receives the opaque ID for the worktree. Checkout paths and filesystem identifiers stay local. Removing a worktree leaves separately stored evidence subject to its retention rules.';
+c: 'A user-owned SQLite outbox outside Git caps the database at 16 MiB per worktree and prunes observations after seven days when maintained. At the admission threshold it aggregates skipped launches by origin, signer, project, tix and generation. A later admitted run with the same binding can send the overflow count and interval as a coverage gap. Pending writes replay with their original event IDs and bodies. Receipt checks distinguish accepted delivery, pending delivery and terminal rejection with a local reason.';
+c: 'The completion hook attempts to flush pending activity for the run before releasing the claim, within two seconds and the remaining turn delivery budget. Shutdown queues an end only when it observes process exit and gives delivery a bounded attempt. A missing exit leaves the last observation and an unknown outcome. After completion or reassignment, a newly submitted end fenced by the service stays undelivered in the local timeline under its original run. An exact accepted retry can still recover its receipt under current read access. Accepted activity is readable through tix actions list.';
+i: cl:agent.rs, h:scripts\/turn_binding.py, h:scripts\/agent-launch.py, h:scripts\/activity.py,
+  h:scripts\/turn-update.py, h:README.md\#record-host-runs;
+t: qa:agent_activity.py, qa:agent_turn.py;
+r:seeAlso :taskActionEvidence, :signingSession, :supervisedWorkerLoop, :boundHostActivityChange.
 
 :boundHostIntake a k:;
 u: :hostTurnHooks;
@@ -568,7 +580,7 @@ t: ct:session.rs, cliRecovery:crates\/cli\/src\/session\/tests.rs, qa:agent_turn
 u: :agentWorkflows;
 l: 'Start a fresh headless session after acknowledged completion';
 c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed tix read checks before turn launch. Each claimed tix receives freshly assembled authorized intake and its public claim binding. Completion preparation applies to that binding. A successful exit, acknowledged outbox completion and completed service status gate removal of tix state and launch of a fresh process. Incomplete bindings, including after a failed intake, remain available for recovery. An optional count bounds the loop.';
-r:seeAlso :managedCodexSignerPreflight, :boundHostIntake;
+r:seeAlso :managedCodexSignerPreflight, :boundHostIntake, :boundHostActivity;
 i: h:scripts\/worker_loop.py,
   h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
   h:README.md\#run-a-headless-worker;

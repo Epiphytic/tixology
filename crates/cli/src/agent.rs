@@ -535,11 +535,13 @@ pub(crate) fn dispatch(
                     .ok_or_else(|| failure("missing lease deadline"))?;
                 lifecycle::lease(origin, project, reference, token, &owner, expires)
                     .map_err(committed_lease_error)?;
-                write_reference(
-                    &path,
-                    &json!({"project":project,"ticket":ticket,"claim":reference}),
-                )
-                .map_err(committed_lease_error)?;
+                let mut binding = json!({"project":project,"ticket":ticket,"claim":reference});
+                if let Some(generation) = claim["generation"].as_str() {
+                    binding["generation"] = json!(generation);
+                    binding["origin"] = json!(origin);
+                    binding["signer"] = json!(owner);
+                }
+                write_reference(&path, &binding).map_err(committed_lease_error)?;
                 claim.as_object_mut().unwrap().remove("token");
             }
             c.finish_context(&mut claim)?;

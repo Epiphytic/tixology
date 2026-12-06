@@ -1620,7 +1620,9 @@ ev: linkedRdfPlan:.
 
 :cliBuildInputReleaseGate a pr:;
 l: 'fix(release): build only for changes to CLI inputs';
-no: 45; :url <pull/45>; s: 'open';
+no: 45; :url <pull/45>; s: 'merged';
+m: c:9ff4647294f1a08c55cd340540a9f7bf5b888781;
+at: '2026-12-06T06:55:59Z'^^dt:;
 f: rr:, :orgRunnerFleet;
 on: rl:,cr:,rg:;
 n: 'Introduces a CLI build-input eligibility check for release version selection and documents the qualifying merge rule. The PR check compares the locked tix build dependency file with the selector and rejects missing repository-tracked inputs. Reconciles the recorded merge of PR 44.';
@@ -1635,3 +1637,38 @@ on: rl:,cr:;
 n: 'Keep main merge provenance and the strongest Angular increment for an eligible PR. Compare the net PR change to the inputs for building the shipped CLI. A PR that changes only documentation, repository ontologies or release publication consumes no version. Count local build dependencies, embedded assets, compiler setup and binary build recipe changes. Keep file-level matches conservative within compiled sources.';
 ev: <pull/45/files>, ci:release.py, ci:test_release_inputs.py, ci:test_workflows.py,
   b:AGENTS.md\#trigger-a-cli-release.
+
+:history :includes :boundHostActivityChange.
+
+:boundHostActivityChange a :Change;
+l: 'Connect claim-bound host activity to worktrees and signed delivery';
+f: :agentActivityPlan, :taskActionEvidencePr;
+on: :boundHostActivity, hooks:, :supervisedWorkerLoop, :taskActionEvidence, :signingSession, rg:;
+n: 'The pending A2 change extends turn bindings and records host starts and observed exits through the A1 action API. Seven local activity checks cover worktree identity, copy and symlink handling, crash and restart, offline retry, overflow and retention. Launcher fixtures cover bound Codex launch, signed-session delivery before completion and distinct supervised Claude Code runs across handoff. The signed activity smoke measured 0.277 seconds on native SQLite and 22.933 seconds on local workerd, including startup. Each host recovered one accepted duplicate and fenced one newly submitted exit after reassignment. This change also records the confirmed merge of PR 45 and links delivered A1 to PR 35 while retaining the approved plan assertions.';
+ev: c:9ff4647294f1a08c55cd340540a9f7bf5b888781, <pull/45>, <pull/35>,
+  <blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#2-connect-hosts-claims-and-worktrees>,
+  cs:agent.rs, b:integrations\/agent-turn\/scripts\/activity.py, b:integrations\/agent-turn\/README.md\#record-host-runs,
+  qa:agent_activity.py, qa:agent_turn.py, st:, ht:, ot:.
+
+:freezeActivityRunAtLaunch a d:;
+l: 'Queue registration locally before launching and preserve its claim binding';
+in: :boundHostActivityChange;
+on: :boundHostActivity, hooks:, :supervisedWorkerLoop, :signingSession;
+n: 'Bind each new run to the launch claim and selected signer. Start delivery after spawn and send registration before the run events. Reuse the existing signing session and isolate retries by origin, signer and project. A supervised handoff creates a distinct run even when it reuses the worktree.';
+ev: cs:agent.rs, b:integrations\/agent-turn\/scripts\/turn_binding.py,
+  b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/activity.py, qa:agent_turn.py.
+
+:keepActivityWorktreeMetadataLocal a d:;
+l: 'Keep checkout metadata local and bound the worktree outbox';
+in: :boundHostActivityChange;
+on: :boundHostActivity;
+n: 'Identify the worktree by an opaque random marker in private Git metadata. Preserve the ID across a linked worktree move and allocate a fresh ID for copies and path reuse. Keep delivery state outside Git, cap each database and prune observations during maintenance. Carry an overflow aggregate forward only within its original claim generation and delivery scope.';
+ev: b:integrations\/agent-turn\/scripts\/activity.py, qa:agent_activity.py.
+
+:fenceObservedActivityExit a d:;
+l: 'Flush pending activity before completion and retain fenced exits locally';
+in: :boundHostActivityChange;
+on: :boundHostActivity, hooks:, :taskActionEvidence;
+n: 'Give pending activity a bounded delivery attempt before voluntary completion. Record an end when the launcher observes process exit. An accepted start can recover its original receipt after takeover, while a first submission of an end under the stale generation is retained locally with its rejection reason. A missing exit leaves the outcome unknown.';
+ev: b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-turn\/scripts\/activity.py,
+  qa:agent_activity.py, qa:agent_turn.py.
