@@ -1232,16 +1232,15 @@ l: 'feat(plugin): observe scoped build and review activity';
 no: 37; :url <pull/37>; s: 'open';
 f: :continuousOntologyReviewChange;
 on: :observeScopedBuildActivity,:continuousOntologyReview,wf:,rg:;
-n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. Adds observer tests and reconciles both repository ontologies, including the merge record for PR 32.';
-ev: <pull/37>, <pull/37/files>, c:4578887eb0d50664e73cd8f266ab6d8be1f360f1, st:, ht:, ot:,
-<blob/4578887eb0d50664e73cd8f266ab6d8be1f360f1/qa/test_build_observer.py>.
+n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. Adds observer tests and reconciles both repository ontologies.';
+ev: <pull/37>, <pull/37/files>, c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, st:, ht:, ot:,
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>.
 
 :useScopedBuildObservationLedger a d:;
 l: 'Observe scoped build activity with bounded read-only probes';
 in: :scopedBuildObservationChange;
 on: :observeScopedBuildActivity,:continuousOntologyReview,wf:;
-n: 'The independently approved live proposal e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31 advanced /spec/repository/, source specification, from version 5 to 6. Signed readback matched the complete 720-triple proposed graph. Compare process birth identities and local and remote head SHAs to support coordinator checks. Use existing signer-scoped reads, report incomplete scans, and confirm settled outcomes and resulting revisions by exact proposal ID. Persist deduplicated phase observations locally. Keep proposal bodies and raw CLI diagnostics out of reports, and require coordinator verification before including receipts for direct ticket creations.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/proposals/e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31>, <blob/4578887eb0d50664e73cd8f266ab6d8be1f360f1/integrations/agent-turn/scripts/build-observer.py>,
-<blob/4578887eb0d50664e73cd8f266ab6d8be1f360f1/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
-<blob/6e7b26a71df739585f48bcb1401c639a10ad3443/integrations/agent-turn/scripts/build-observer.py>,
-<blob/6e7b26a71df739585f48bcb1401c639a10ad3443/qa/test_build_observer.py>.
+n: 'The independently approved live proposal e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31 advanced /spec/repository/, source specification, from version 5 to 6. Signed readback matched the complete 720-triple proposed graph. Compare process birth identities and local and remote head SHAs to support coordinator checks. Use existing signer-scoped reads, report incomplete scans, and confirm settled outcomes and resulting revisions by exact proposal ID. Persist deduplicated phase observations locally. Keep proposal bodies and raw CLI diagnostics out of reports, and require coordinator verification before including receipts for direct ticket creations. The exact observer code revision was verified with 15 direct observer tests and repository ontology conformance.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/proposals/e8875a01f2b69505aae9fd37171f9f01c27a3eff5eb908b9773b727e880b5e31>, <blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/scripts/build-observer.py>,
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>.

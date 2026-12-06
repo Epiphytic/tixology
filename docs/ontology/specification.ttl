@@ -419,9 +419,9 @@ t: qa:live_agent_workflow.py, ac:, pp:,
 u: :continuousOntologyReview;
 l: 'Observe live build work and review handoffs';
 c: 'Planned in PR 37. A read-only scoped observer compares registered local process births, current ticket status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting ticket or graph revisions. It deduplicates evidenced ticket creations, claims, completions and informational comments while reporting scope and telemetry gaps.';
-i: <../4578887eb0d50664e73cd8f266ab6d8be1f360f1/integrations/agent-turn/scripts/build-observer.py>,
+i: <../36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/scripts/build-observer.py>,
   h:scripts\/build-observer.py, h:skills\/phase-dependency-review\/SKILL.md\#observe-active-builds-and-keep-a-phase-ledger;
-t: <../4578887eb0d50664e73cd8f266ab6d8be1f360f1/qa/test_build_observer.py>, qa:test_build_observer.py;
+t: <../36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>, qa:test_build_observer.py;
 r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals.
 
 
