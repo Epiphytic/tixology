@@ -969,7 +969,7 @@ mod tests {
             "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth)
              VALUES ('claim', 'operator', 'caller', 'task', '/task/', 4, 1, 1),
                     ('read', 'operator', 'caller', 'task', '/task/scope/', 1, 1, 1);
-             INSERT INTO nodes (id, path, title) VALUES ('target', '/task/scope/m-target/', 'Target');",
+             INSERT INTO nodes (id, path, title, accepted_at) VALUES ('target', '/task/scope/m-target/', 'Target', 1);",
         ).unwrap();
         MeasuredDb {
             conn,
@@ -1004,7 +1004,7 @@ mod tests {
         {
             let mut insert = tx
                 .prepare(
-                    "INSERT INTO nodes (id, path, title, task_open) VALUES (?1, ?2, 'Fixture', ?3)",
+                    "INSERT INTO nodes (id, path, title, task_open, accepted_at) VALUES (?1, ?2, 'Fixture', ?3, 1)",
                 )
                 .unwrap();
             let mut mark_completed = tx
@@ -1027,7 +1027,7 @@ mod tests {
     fn claim_next_resumes_oldest_authorized_lease_without_extending_it() {
         let db = queue_fixture();
         db.conn.execute_batch(
-            "INSERT INTO nodes (id,path,title) VALUES ('next','/task/scope/a-next/','Next');
+            "INSERT INTO nodes (id,path,title,accepted_at) VALUES ('next','/task/scope/a-next/','Next',1);
              INSERT INTO task_leases (task_id,owner,token,expires_at) VALUES ('target','caller','same-token',30);",
         ).unwrap();
         let req = Request {

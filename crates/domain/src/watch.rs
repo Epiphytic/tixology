@@ -231,7 +231,16 @@ pub fn authorize_federated_watch_event(
         if task_readable(db, principal, &event.path, now, evidence)?
             && permitted_for(db, now, principal, "task", &event.path, CLAIM)?
         {
-            return Ok(true);
+            let eligible = db
+                .query(
+                    concat!(
+                        "SELECT id FROM nodes n WHERE n.id = ?1 AND ",
+                        accepted_phase_gate!()
+                    ),
+                    &[json!(event.id)],
+                )
+                .map_err(|_| Failure::internal())?;
+            return Ok(!eligible.is_empty());
         }
         return authorize_federated_watch(db, principal, filter, now, evidence).map(|()| false);
     }

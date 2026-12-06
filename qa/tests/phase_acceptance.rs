@@ -360,7 +360,6 @@ fn scoped_task_watch_wakes_only_after_phase_release() {
         json!({"phase":"producer"}),
         201,
     );
-    task(&p, "consumer-task", "/task/consumer/task/");
     task(&p, "marker", "/task/marker/");
     post(
         &p,
@@ -371,6 +370,7 @@ fn scoped_task_watch_wakes_only_after_phase_release() {
         201,
     );
     let mut watch = socket::Watch::connect(&p, 2, "/watch?queue=tasks");
+    task(&p, "consumer-task", "/task/consumer/task/");
     post(&p, 1, "/tasks/consumer-task/accept", json!({}), 200);
     assert!(!ready(&p, "consumer-task"));
     post(
@@ -427,4 +427,63 @@ fn an_empty_nested_phase_inherits_ancestral_cycle_constraints() {
             status,
         );
     }
+}
+
+#[test]
+fn a_parent_phase_waits_on_its_empty_inner_phases_for_cycle_checks() {
+    let p = Project::new();
+    p.bootstrap();
+    for (id, path) in [
+        ("outer", "/task/outer/"),
+        ("inner", "/task/outer/inner/"),
+        ("peer", "/task/peer/"),
+    ] {
+        phase(&p, id, path);
+    }
+    post(
+        &p,
+        1,
+        "/phases/peer/prerequisites",
+        json!({"phase":"outer"}),
+        201,
+    );
+    post(
+        &p,
+        1,
+        "/phases/inner/prerequisites",
+        json!({"phase":"peer"}),
+        409,
+    );
+}
+
+#[test]
+fn phase_registration_scopes_implicit_unleased_work_and_keeps_active_claims() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "active", "/task/new-phase/active/");
+    task(&p, "unleased", "/task/new-phase/unleased/");
+    assert!(ready(&p, "unleased"));
+    let active = post(
+        &p,
+        1,
+        "/tasks/active/claim",
+        json!({"lease_seconds":60}),
+        200,
+    );
+    phase(&p, "new-phase", "/task/new-phase/");
+    assert!(
+        !ready(&p, "unleased"),
+        "standalone creation does not authorize acceptance into a phase"
+    );
+    post(
+        &p,
+        1,
+        "/tasks/unleased/claim",
+        json!({"lease_seconds":60}),
+        409,
+    );
+    let resumed = post(&p, 1, "/tasks/claim-next", json!({"lease_seconds":60}), 200);
+    assert_eq!(resumed["claim_id"], active["claim_id"]);
+    post(&p, 1, "/tasks/unleased/accept", json!({}), 200);
+    assert!(ready(&p, "unleased"));
 }

@@ -1,7 +1,10 @@
--- Acceptance clocks are Unix microseconds. NULL accepted_by denotes
--- migration or the implicit acceptance of standalone legacy work.
+-- Acceptance clocks are Unix microseconds. NULL accepted_by denotes the
+-- migration. Track standalone acceptance so later phase registration can
+-- scope work that was eligible only outside a phase.
 ALTER TABLE nodes ADD COLUMN accepted_at INTEGER;
 ALTER TABLE nodes ADD COLUMN accepted_by TEXT;
+ALTER TABLE nodes ADD COLUMN accepted_implicitly INTEGER NOT NULL DEFAULT 0
+    CHECK (accepted_implicitly IN (0, 1));
 
 -- SQLite evaluates the clock once for this statement. Closed tasks and other
 -- trees do not receive an acceptance record.
@@ -61,17 +64,10 @@ WHERE producer.stage IS NOT 'verified_integration'
   AND (producer.stage IS NOT 'review_approved' OR edge.override_revision IS NULL
        OR edge.override_revision IS NOT producer.revision);
 
--- All creation paths, including handoffs and imports, must scope work
--- created inside an existing phase. Standalone task creation keeps its
--- original behavior and records acceptance at creation.
+-- Handoffs, imports and ordinary node creation all inherit existing phases.
 CREATE TRIGGER workflow_scope_new_task AFTER INSERT ON nodes
 WHEN substr(new.path, 1, 6) = '/task/'
 BEGIN
     INSERT INTO workflow_phase_members (phase_id, task_id)
     SELECT id, new.id FROM workflow_phases WHERE substr(new.path, 1, length(path)) = path;
-
-    UPDATE nodes SET accepted_at = CAST(unixepoch('subsec') * 1000000 AS INTEGER) WHERE id = new.id
-    AND new.task_open = 1 AND NOT EXISTS (
-        SELECT 1 FROM workflow_phase_members WHERE task_id = new.id
-    );
 END;
