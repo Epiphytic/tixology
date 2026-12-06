@@ -41,7 +41,7 @@ tix --origin https://tix.example.org --profile operator-epoch init --global
 tix --project my-project init --repo
 ```
 
-Once the project contains the task `review`, enroll the worktree.
+Once the project contains the tix `review`, enroll the worktree.
 
 ```sh
 git worktree add -b review-work ../review-work
@@ -54,9 +54,9 @@ tix pubkey
 Repository initialization bootstraps the project and saves settings locally
 for the Git clone. Worktree enrollment binds a dedicated signer to one
 linked worktree. Use `--task ID` for nondelegable read, write, claim and suggest
-permissions on an existing task and its descendants, with project
+permissions on an existing tix and its descendants, with project
 specification and history reads. Use `--phase ID` when the work also requires
-approval and onward delegation within a task branch. Choose `--full`
+approval and onward delegation within a tix branch. Choose `--full`
 explicitly for project maintainer authority. Run enrollment before handing
 the worktree to an agent. The agent can run normal `tix` commands in the
 worktree with the bound signer. A process running under the same OS account
@@ -77,7 +77,7 @@ key of the explicit checkout binding. Use `tix pubkey` to check that the
 local signer is available. The
 [agent-turn plugin](../../integrations/agent-turn/README.md#configure-a-worktree)
 exposes the same setup through a skill and uses the bound identity to
-deliver turn updates after the agent claims a ticket.
+deliver turn updates after the agent claims a tix.
 
 ## Nostr signing identities
 
@@ -150,7 +150,7 @@ tixology complete review --token-file lease-token.txt
 tixology reassign review "$ASSIGNEE_PUBKEY"
 ```
 
-`delegate` takes the JSON for `POST /grants`. `handoff` submits one atomic request with the idempotency key, parent ID, child task (`id`, `path`, `title`), assignee principal, and grants. Reuse the unchanged handoff JSON when retrying the same operation. `request` takes a route within the project, including any percent-encoded query parameters. A filename of `-` reads JSON or a plain-text token from standard input. Request bodies are limited to 64 KiB.
+`delegate` takes the JSON for `POST /grants`. `handoff` submits one atomic request with the idempotency key, parent ID, child tix (`id`, `path`, `title`), assignee principal, and grants. Reuse the unchanged handoff JSON when retrying the same operation. `request` takes a route within the project, including any percent-encoded query parameters. A filename of `-` reads JSON or a plain-text token from standard input. Request bodies are limited to 64 KiB.
 
 Claim and heartbeat requests accept leases of 1 to 3,600 seconds and default to 60 seconds. Supply the token returned by the claim to subsequent heartbeat and completion calls. You can also set `TIXOLOGY_LEASE_TOKEN` instead of using a token file. Treat claim output, token files, and the token environment variable as credentials.
 
@@ -165,9 +165,9 @@ With NIP-98, the CLI signs the HTTP method, full URL, and exact request body. It
 
 The CLI recovers transient interruptions quietly for up to 15 seconds. Reads can be repeated. For a mutation, recovery depends on whether the request was sent, whether the endpoint guarantees idempotency, and whether a signed read can confirm the outcome. Authorization, invalid input and conflicting independent edits surface immediately. A supervisor that owns a shorter deadline can pass the remaining milliseconds in `TIXOLOGY_RECOVERY_BUDGET_MS`. Zero permits the initial operation and disables retries.
 
-An approval blocked by a claimed ticket can wait for the claim to finish. Before retrying it checks the proposal, reviewer and unchanged target version. If recovery requires an operator decision, the CLI reports it.
+An approval blocked by a claimed tix can wait for the claim to finish. Before retrying it checks the proposal, reviewer and unchanged target version. If recovery requires an operator decision, the CLI reports it.
 
-After exit `3`, a mutation may already have committed. Retry an atomic handoff with the same idempotency key and unchanged JSON. A claim whose response was lost may hold a lease until it expires. Wait for that lease to expire and check task availability before retrying the claim. For other mutations, verify the resulting state before repeating them.
+After exit `3`, a mutation may already have committed. Retry an atomic handoff with the same idempotency key and unchanged JSON. A claim whose response was lost may hold a lease until it expires. Wait for that lease to expire and check tix availability before retrying the claim. For other mutations, verify the resulting state before repeating them.
 
 ## Unattended Nostr signing sessions
 
@@ -233,7 +233,9 @@ Use the resulting `jwt:…` principal as a recipient or assignee in delegation,
 handoff, and reassignment. A project’s Nostr operator can pass it as the
 recipient to `tixology bootstrap`.
 
-## Watch task status
+<a name="watch-task-status"></a>
+
+## Watch tix status
 
 ```sh
 tixology watch --task review
@@ -243,7 +245,7 @@ tixology status review
 
 A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. It accepts exactly one scope, `--task` or `--branch`. Use `--status open`, `claimed`, or `completed` to filter events. A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin without using HTTP proxy settings. HTTPS origins use certificate-verified WebSockets.
 
-Watches start with future changes and do not replay missed events. TCP keepalive probes an idle connection after 30 seconds without sending WebSocket messages. Transient disconnects, including close code 1001, start bounded reconnection. A healthy idle watch can wait longer than 15 seconds. After an interruption, use `tixology status ID` to refresh a task snapshot. The claim and approval queue waiters automatically recheck the queue after subscribing.
+Watches start with future changes and do not replay missed events. TCP keepalive probes an idle connection after 30 seconds without sending WebSocket messages. Transient disconnects, including close code 1001, start bounded reconnection. A healthy idle watch can wait longer than 15 seconds. After an interruption, use `tixology status ID` to refresh a tix snapshot. The claim and approval queue waiters automatically recheck the queue after subscribing.
 
 ## Review transient recovery after a run
 
@@ -341,7 +343,7 @@ The [agent workflow guide](../../docs/task-loop.md#predetermined-workflow) cover
 | `approve ID`, `reject ID` | `POST /proposals/ID/approve`, `POST /proposals/ID/reject` |
 | `turn-update --stdin` | `POST /tasks/ID/turn` |
 
-A proposal may edit a ticket's title or description, create a direct child, or replace scoped RDF bindings using Turtle. Provide an expected version for every target. An RDF edit uses `{"kind":"ontology_edit","edits":[{"destination":"/spec/project/","source":"rules","expected_version":0,"content":"<urn:a> <urn:b> <urn:c> ."}]}`; version zero proposes a new binding. Review the result's outcome (`approved`, `rejected`, `stale` or `ineligible`). The proposal audit retains both signer identities.
+A proposal may edit a tix's title or description, create a direct child, or replace scoped RDF bindings using Turtle. Provide an expected version for every target. An RDF edit uses `{"kind":"ontology_edit","edits":[{"destination":"/spec/project/","source":"rules","expected_version":0,"content":"<urn:a> <urn:b> <urn:c> ."}]}`; version zero proposes a new binding. Review the result's outcome (`approved`, `rejected`, `stale` or `ineligible`). The proposal audit retains both signer identities.
 
 Managed subagent profiles remember the issuing origin and project. From a fresh directory, `tix --profile NAME claim-next` uses those defaults. `tix approvals list --after ID` fetches the next queue page. A proposal ID from the last response's `next` field is a valid cursor. Use `tix request GET /history/proposals/outcomes` for settled outcomes.
 

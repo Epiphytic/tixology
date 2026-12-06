@@ -2,7 +2,7 @@
 
 **Status** Implemented for review in [PR #22](https://github.com/Epiphytic/tixology/pull/22). See the [operator guide](../../federated-auth.md) and [measured results](../../federated-auth-performance.md). Native supports X.509 writes. Cloudflare X.509 remains disabled pending real-edge qualification. Beads epic `tixology-78t`. Baseline [PR #19](https://github.com/Epiphytic/tixology/pull/19).
 
-**Goal** Let a person sign in through an OpenID Provider and let a workload authenticate with a SPIFFE Verifiable Identity Document (SVID). An operator grants their project principal access to a ticket subtree through the existing grant chain. Successful sign-in alone grants zero permissions.
+**Goal** Let a person sign in through an OpenID Provider and let a workload authenticate with a SPIFFE Verifiable Identity Document (SVID). An operator grants their project principal access to a tix subtree through the existing grant chain. Successful sign-in alone grants zero permissions.
 
 ## What an operator and worker would do
 
@@ -14,15 +14,15 @@
 
 ## Recommended pattern for pools and individual agents
 
-Give each independently accountable worker a stable identity for the lifetime of its assignment. With SPIRE, configure workload registration and attestation so only the intended worker matches its identity. Two processes with distinct keys or certificates for the same SPIFFE ID share one principal. With OIDC, use the verified API access token's issuer and subject. If a pool shares one service account subject, give workers separate subjects or use distinct SPIFFE workload identities before assigning individual tickets. Rotation preserves the principal; avoid recycling a retired worker ID for a different agent. [SPIRE workload registration](https://spiffe.io/docs/latest/deploying/registering/)
+Give each independently accountable worker a stable identity for the lifetime of its assignment. With SPIRE, configure workload registration and attestation so only the intended worker matches its identity. Two processes with distinct keys or certificates for the same SPIFFE ID share one principal. With OIDC, use the verified API access token's issuer and subject. If a pool shares one service account subject, give workers separate subjects or use distinct SPIFFE workload identities before assigning individual tix. Rotation preserves the principal; avoid recycling a retired worker ID for a different agent. [SPIRE workload registration](https://spiffe.io/docs/latest/deploying/registering/)
 
 For example, a project owner sets up a pool called `workers` in project `alpha`. Give the two workers identities such as `spiffe://example.org/agents/w17` and `spiffe://example.org/agents/w18`. Bind those two exact IDs to pool membership.
 
 | Grant recipient | Scope and privileges | Result |
 | --- | --- | --- |
-| Pool `workers` | Project `alpha`, read only, delegation disabled | Members can read the project specification and tickets. |
-| Agent `w17` | Ticket `T42`, read, claim and write, delegation disabled | Only this agent of the two can claim and update T42. |
-| Agent `w18` | Ticket `T43`, read, claim and write, delegation disabled | This agent can read T42 via the pool and work on T43. |
+| Pool `workers` | Project `alpha`, read only, delegation disabled | Members can read the project specification and tix. |
+| Agent `w17` | Tix `T42`, read, claim and write, delegation disabled | Only this agent of the two can claim and update T42. |
+| Agent `w18` | Tix `T43`, read, claim and write, delegation disabled | This agent can read T42 via the pool and work on T43. |
 
 Pool names are local to a project. A pool is a grant recipient for baseline access; all claims, leases, approval actions and audit events use the individual principal. For v1, limit pool grants to nondelegable read. Use direct grants for suggest, claim, write, approve or the delegable flag. Authorize each action through a complete, live grant chain within its own scope. Combining unrelated partial chains must never manufacture delegation authority. A caller with a bearer credential still has the existing read-only ceiling.
 
@@ -30,7 +30,7 @@ An authorized project administrator explicitly binds the pool to verified member
 
 For audit, record the acting principal and the grant and membership binding used. Recheck local pool grants and bindings at authorization and watch delivery. An issuer-side group removal can take until the last issued token expires; document the maximum accepted token lifetime. A local binding removal or pool-grant revocation cuts off that path immediately. Independent direct grants keep their own scopes and lifetimes. Deployment-wide key revocation remains authoritative across projects. For immediate offboarding of one worker, provide a project-local principal disable that overrides both direct and pool access, releases affected leases and invalidates dependent grants under the existing cascading-revocation contract. Never undo a disable simply because the issuer presents a new credential.
 
-Phase 1 domain fixture using authenticated test principals: two agents in one pool read the same specification, claim distinct tickets and cannot edit each other's claim. Rotate a credential mid-lease and verify the same agent resumes. Remove the pool grant and verify both lose project-wide reads while a separately granted ticket permission survives. Disable one agent and verify direct, inherited and dependent access ends while its sibling continues. Repeat through real HTTP authentication in phase 3 with two OIDC subjects sharing an issuer-controlled group and in phase 5 with two distinct SPIFFE IDs. Test shared-subject collapse, wrong issuer, malformed claim, stale membership, live watch removal and cross-project isolation on both hosts. Phase 6 measures pool lookup in the warm path.
+Phase 1 domain fixture using authenticated test principals: two agents in one pool read the same specification, claim distinct tix and cannot edit each other's claim. Rotate a credential mid-lease and verify the same agent resumes. Remove the pool grant and verify both lose project-wide reads while a separately granted tix permission survives. Disable one agent and verify direct, inherited and dependent access ends while its sibling continues. Repeat through real HTTP authentication in phase 3 with two OIDC subjects sharing an issuer-controlled group and in phase 5 with two distinct SPIFFE IDs. Test shared-subject collapse, wrong issuer, malformed claim, stale membership, live watch removal and cross-project isolation on both hosts. Phase 6 measures pool lookup in the warm path.
 
 ## Design boundaries
 

@@ -1,6 +1,6 @@
 # Tixology agent turn plugin
 
-The plugin includes the `agent-turn:worktree-setup` skill for Codex and Claude Code. It also records a ticket comment when Codex, Claude Code, or Google Antigravity finishes a turn. A regular turn leaves the ticket's state unchanged. The hook sends the host turn identifier and a short comment using `tix turn-update --stdin`. The signed ticket update contains only the turn identifier and comment. The local opt-in trace can also record submitted user text. Antigravity reads local transcript metadata to distinguish separate user turns that contain the same prompt text.
+The plugin includes the `agent-turn:worktree-setup` skill for Codex and Claude Code. It also records a tix comment when Codex, Claude Code, or Google Antigravity finishes a turn. A regular turn leaves the tix's state unchanged. The hook sends the host turn identifier and a short comment using `tix turn-update --stdin`. The signed tix update contains only the turn identifier and comment. The local opt-in trace can also record submitted user text. Antigravity reads local transcript metadata to distinguish separate user turns that contain the same prompt text.
 
 The hook needs a recent Tixology CLI with `claim-next --turn-binding`, `turn-update`, `credentials`, and `session run`, plus Python 3 on a POSIX host. Use an authenticated Tixology keychain profile and a signed-in agent host. Keep the plugin checkout and launch settings under your control.
 
@@ -36,16 +36,18 @@ checks the complete graph diff and evidence, and waits again with
 `tix approvals list --wait`. The coordinator monitors that session and links
 live review outcomes to the repository's reviewed source and PR. The plugin
 provides the skill instructions. The coordinator starts and supervises the
-session separately from the plugin's ticket worker loop.
+session separately from the plugin's tix worker loop.
 [Reviewer and coordinator procedure](skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase),
-[task loop](../../docs/task-loop.md#continuous-ontology-review).
+[tix loop](../../docs/task-loop.md#continuous-ontology-review).
 
 Run `scripts/build-observer.py` from a private state directory with the scoped
-signing session to sample worker, ticket, proposal and GitHub review status.
+signing session to sample worker, tix, proposal and GitHub review status.
 Its optional phase ledger keeps deduplicated activity and coverage across
 restarts. [Observer setup](skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger).
 
-## Recover a ticket-edit approval
+<a name="recover-a-ticket-edit-approval"></a>
+
+## Recover an approval for a tix edit
 
 Run `scripts/review-apply.py` inside the separate scoped reviewer's signing
 session. Use an absolute private state directory outside Git. Read the exact
@@ -63,8 +65,8 @@ python3 /absolute/plugin/scripts/review-apply.py --state-dir /private/review res
 The receipt records the decision and base version separately from each
 retained-work HTTP 409, the pending outcome and the final signed readback.
 Recovery allows one additional apply attempt, within the same reviewer,
-project and origin, after signed task completion at the reviewed node version.
-An expired lease can leave retained work on an open ticket. The optional wait
+project and origin, after signed tix completion at the reviewed node version.
+An expired lease can leave retained work on an open tix. The optional wait
 uses intervals of one, two, four and up to eight seconds. Each signed probe has
 a five-second timeout. Later invocations can resume the saved receipt.
 
@@ -72,7 +74,7 @@ A changed target version or replacement proposal needs fresh review. After an
 uncertain mutation, resume checks the exact proposal outcome without sending a
 second write. A settled approval records the service's reviewer and resulting
 version and checks the requested fields at that version. The receipt preserves
-a verified readback if the ticket changes later. Preserve the
+a verified readback if the tix changes later. Preserve the
 receipt when handing off an unresolved apply, and keep the proposer and
 reviewer grants available through the decision. The build observer remains
 read-only and can track these same proposal IDs.
@@ -85,7 +87,7 @@ Plugin installation never enrolls a worktree. An operator can bind a worktree wi
 
 ## Claim and launch
 
-Choose a fresh filename in a private persistent directory outside the checkout for the claim binding. From an enrolled checkout, use its bound identity with both `TIXOLOGY_PROFILE` and `TIXOLOGY_IDENTITY_FILE` unset. The launcher pins the enrolled workspace for the session, and hooks use `tix credentials workspace` to check its identity. A standalone worker profile can be used outside an enrolled repository. Inside an enrolled repository, a worker profile inherited from the environment must match the binding or be a managed identity for the same target. The claim binds the hook to one project, ticket, and lease incarnation. The file holds a non-secret claim reference. Keep it with its outbox until all updates have been delivered or inspected. Use a new binding filename for a new lease incarnation.
+Choose a fresh filename in a private persistent directory outside the checkout for the claim binding. From an enrolled checkout, use its bound identity with both `TIXOLOGY_PROFILE` and `TIXOLOGY_IDENTITY_FILE` unset. The launcher pins the enrolled workspace for the session, and hooks use `tix credentials workspace` to check its identity. A standalone worker profile can be used outside an enrolled repository. Inside an enrolled repository, a worker profile inherited from the environment must match the binding or be a managed identity for the same target. The claim binds the hook to one project, tix, and lease incarnation. The file holds a non-secret claim reference. Keep it with its outbox until all updates have been delivered or inspected. Use a new binding filename for a new lease incarnation.
 
 ```sh
 umask 077
@@ -95,7 +97,7 @@ export TIXOLOGY_TURN_BINDING="$turn_dir/binding.json"
 tix claim-next --lease-seconds 900 --turn-binding "$TIXOLOGY_TURN_BINDING"
 ```
 
-Check the returned ticket and its current status before beginning work. A no-work response has no binding to launch.
+Check the returned tix and its current status before beginning work. A no-work response has no binding to launch.
 
 In the agent workspace, run the matching command with the exported profile and binding.
 
@@ -117,7 +119,7 @@ you intend to study. The setting applies to that Git checkout and its linked
 worktrees for the selected Tixology project. A worker can launch with the
 enrolled worktree identity or the explicit `TIXOLOGY_IDENTITY_FILE` pointer.
 Use a live claim binding and launch the host executable as shown above so
-the launcher can join its run to the ticket. Set `TIXOLOGY_TRACE_PHASE` to a
+the launcher can join its run to the tix. Set `TIXOLOGY_TRACE_PHASE` to a
 phase identifier if the run is part of a tracked phase.
 
 ```sh
@@ -138,7 +140,7 @@ by `inspect`. `disable` stops new collection and preserves existing data.
 `purge` deletes retained collector evidence for the selected checkout and
 project. Exported files are under your control and are retained separately.
 A launcher or hook collector error reports a dropped observation and leaves
-ordinary ticket delivery usable. The report includes known dropped and evicted
+ordinary tix delivery usable. The report includes known dropped and evicted
 event counts. These are lower bounds when an unavailable disk or collector
 cannot persist a loss. A null counter means its value was unavailable. The
 CLI checks for expired records on subsequent use, including after disable.
@@ -164,16 +166,16 @@ tool output, the assistant’s final response, or any transcript. Prompt events
 carry partial coverage and a gap event identifies unavailable context.
 Antigravity and other host executables are unqualified for prompt capture.
 
-The launcher forwards the public claim reference, ticket and run identifiers
+The launcher forwards the public claim reference, tix and run identifiers
 to CLI subprocesses. Hook events carry the host-reported session and turn.
 A command whose host does not supply turn metadata can be joined at the run
-level. For a single-ticket launch with a revision-specific prompt, set the optional
+level. For a launch for one tix with a revision-specific prompt, set the optional
 `TIXOLOGY_TRACE_REVISION` to the actual revision provided in that prompt. The worker loop uses the revision in each claim.
 A Stop update kept in the outbox retains that run and turn on delivery retry.
 
 Run linked-worktree qualification inside an isolated macOS VM with authenticated
 Codex and Claude Code and disposable SQLite and Keychain state. It checks the exact submitted
-text before and after a real ticket revision, an independently injected rule,
+text before and after a real tix revision, an independently injected rule,
 recorded coverage gaps, private and aggregate exports, and signed completion.
 
 ```sh
@@ -186,14 +188,14 @@ See the [Codex hook protocol](https://developers.openai.com/docs/hooks) and
 
 ## Explicit completion and a fresh session
 
-After verifying the work, a trusted launcher can set `TIXOLOGY_TURN_STATE=completed` for a dedicated one-prompt review run on the current binding. The opt-in applies to the first distinct Stop update in that run and is consumed once per binding. Keep this variable unset for ordinary sessions. Use `TIXOLOGY_TURN_COMMENT` to set a comment you intend to share with ticket readers.
+After verifying the work, a trusted launcher can set `TIXOLOGY_TURN_STATE=completed` for a dedicated one-prompt review run on the current binding. The opt-in applies to the first distinct Stop update in that run and is consumed once per binding. Keep this variable unset for ordinary sessions. Use `TIXOLOGY_TURN_COMMENT` to set a comment you intend to share with tix readers.
 
 ```sh
 TIXOLOGY_TURN_STATE=completed TIXOLOGY_TURN_COMMENT='Verified the requested work.' \
   python3 "$plugin/scripts/agent-launch.py" -- claude --plugin-dir "$plugin" -p 'Summarize the verified work.'
 ```
 
-Confirm accepted delivery and `completed` in `tix status TICKET_ID` before starting a new ticket. A new host process without a resume flag starts a fresh context. To continue the existing conversation, use the host's normal resume command with the original binding while the claim remains live.
+Confirm accepted delivery and `completed` in `tix status TICKET_ID` before starting a new tix. A new host process without a resume flag starts a fresh context. To continue the existing conversation, use the host's normal resume command with the original binding while the claim remains live.
 
 ## Run a headless worker
 
@@ -205,23 +207,23 @@ resume or continuation flag.
 mkdir -p -m 700 "$HOME/.local/state/tixology/worker"
 python3 "$plugin/scripts/agent-launch.py" --loop "$HOME/.local/state/tixology/worker" -- \
   claude --plugin-dir "$plugin" -p \
-  'Read $TIXOLOGY_CLAIM_CONTEXT and check the ticket status. Perform the task and verify the result. When it is done, call python3 "$TIXOLOGY_TURN_HOOK" prepare-completion "Summarize the verified result here." Then finish the turn.'
+  'Read $TIXOLOGY_CLAIM_CONTEXT and check the status of the tix. Complete the work and verify the result. When it is done, call python3 "$TIXOLOGY_TURN_HOOK" prepare-completion "Summarize the verified result here." Then finish the turn.'
 ```
 
 The supervisor waits using `claim-next --wait` and provides the claim context
 as a private file. The agent explicitly prepares completion for its current
 binding after verifying the work. The Stop hook records the prepared result.
-The supervisor checks the local outbox and authoritative task status before
+The supervisor checks the local outbox and authoritative tix status before
 claiming a successor and starting a fresh host process. It retains an
 incomplete claim's binding and context path for resumption. After successful
-delivery it removes its own per-ticket state files. The signer stays attached
+delivery it removes its own state files for that tix. The signer stays attached
 to the supervisor across host sessions. Use `--max-tickets N` before `--` to
 stop after a finite number of accepted completions.
 
 When a managed worker invokes `codex exec` directly, the launcher checks the scoped
 signer and runs a signed read in Codex's configured command executor before
 each claim. After the claim, it checks the inherited binding and lease and
-reads the assigned ticket through that executor before starting the turn.
+reads the assigned tix through that executor before starting the turn.
 Use an inline prompt and run from the enrolled worktree. Supported options
 include `-c`, `--enable`, `--disable`, `--strict-config`, `--ephemeral`,
 `--json`, and the read-only and workspace-write sandbox selections. The
@@ -238,7 +240,7 @@ with an enforced Unix socket allowlist. For Codex CLI 0.172.0 on macOS, the
 Use the HTTP proxy with SOCKS disabled and an allowlist for the authorized
 project host. Full proxy mode supports Tixology's signed writes through a TLS
 tunnel. Confirm the profile denies an unrelated socket and host. Preserve the
-task-scoped identity. If a binding was retained, resume that live
+tix-scoped identity. If a binding was retained, resume that live
 claim in an eligible host with the same signer or arrange reassignment with
 the coordinator. [Codex permission profiles](https://learn.chatgpt.com/docs/permissions).
 
@@ -262,13 +264,13 @@ python3 "$plugin/scripts/turn-update.py" status
 python3 "$plugin/scripts/turn-update.py" retry
 ```
 
-Use the original worktree or explicit identity and the same claim binding as the failed run. The outbox keeps the original comment and state for retries. Later Stop hooks also attempt pending updates. The service deduplicates repeated delivery. A transport failure, rate limit, or unavailable service leaves an update pending. Invalid input or an application rejection stays visible as `rejected` in `status`. A stale or reassigned lease will reject a new update even if the same ticket is claimed again later.
+Use the original worktree or explicit identity and the same claim binding as the failed run. The outbox keeps the original comment and state for retries. Later Stop hooks also attempt pending updates. The service deduplicates repeated delivery. A transport failure, rate limit, or unavailable service leaves an update pending. Invalid input or an application rejection stays visible as `rejected` in `status`. A stale or reassigned lease will reject a new update even if the same tix is claimed again later.
 
 The `tix turn-update --stdin` exit status is 0 for acknowledgement, 1 for an application error, 2 for invalid input, and 3 for a retryable failure. The hook records acknowledged updates as `accepted`. Check `status` when the host reports a hook error.
 
 ## Verification
 
-Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. To smoke-test the phase review skill, install the current checkout in an isolated Codex home and use a fresh session to rehearse a scoped ontology proposal, reviewer reconnect and stale replacement in a disposable project. Use the [task loop](../../docs/task-loop.md#continuous-ontology-review) to verify the independent signers and recorded outcomes. The live test uses the installed host binaries and disposable native service and keystore.
+Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. To smoke-test the phase review skill, install the current checkout in an isolated Codex home and use a fresh session to rehearse a scoped ontology proposal, reviewer reconnect and stale replacement in a disposable project. Use the [tix loop](../../docs/task-loop.md#continuous-ontology-review) to verify the independent signers and recorded outcomes. The live test uses the installed host binaries and disposable native service and keystore.
 
 ```sh
 TIX_QA_MACOS_VM=1 python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native

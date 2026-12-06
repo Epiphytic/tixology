@@ -1,14 +1,14 @@
 # Tixology
 
-Tixology is a Rust task and specification graph for agents. It stores each project in a local SQLite database or a SQLite-backed Durable Object on Cloudflare. The [delivery plan](docs/plan.md) tracks the implemented milestones.
+Tixology is a Rust work and specification graph for agents. It stores each project in a local SQLite database or a SQLite-backed Durable Object on Cloudflare. Work records are called tix in both the singular and plural. The [delivery plan](docs/plan.md) tracks the implemented milestones.
 
-The [CLI reference](crates/cli/README.md) explains how to store named Nostr identities in the OS keystore and lists agent commands, and the [task loop](docs/task-loop.md) walks through a parent-to-child handoff. The [native server guide](crates/native/README.md) covers local startup. The [authority guide](docs/authority.md) covers deployment-wide cold roots, working epochs, branch delegation, and key revocation.
+The [CLI reference](crates/cli/README.md) explains how to store named Nostr identities in the OS keystore and lists agent commands, and the [tix loop](docs/task-loop.md) walks through a parent-to-child handoff. The [native server guide](crates/native/README.md) covers local startup. The [authority guide](docs/authority.md) covers deployment-wide cold roots, working epochs, branch delegation, and key revocation.
 
 ## Why Tixology exists
 
-An agent starting in an empty worktree needs to know what it can work on, which rules apply, and why earlier decisions were made. Tixology gives it that context alongside its next ticket. As work progresses, agents record decisions, comments and completed tasks in the same project graph. Scoped delegation lets a lead assign work under separate identities and trace who proposed, approved and completed each change.
+An agent starting in an empty worktree needs to know what it can work on, which rules apply, and why earlier decisions were made. Tixology gives it that context alongside its next tix. As work progresses, agents record decisions, comments and completed tix in the same project graph. Scoped delegation lets a lead assign work under separate identities and trace who proposed, approved and completed each change.
 
-A **predetermined workflow** starts with a task tree and known dependencies. A **dynamic worker pool** can start with one ticket: workers suggest follow-ups, reviewers approve them, and waiting workers claim newly eligible work. Both use the same ticket and authority model. See the [workflow examples](docs/task-loop.md#predetermined-workflow) and the [Codex, Claude Code and Antigravity plugin](integrations/agent-turn/README.md).
+A **predetermined workflow** starts with a tix tree and known dependencies. A **dynamic worker pool** can start with one tix: workers suggest follow-ups, reviewers approve them, and waiting workers claim newly eligible work. Both use the same tix and authority model. See the [workflow examples](docs/task-loop.md#predetermined-workflow) and the [Codex, Claude Code and Antigravity plugin](integrations/agent-turn/README.md).
 
 ## Install and initialize the CLI
 
@@ -22,7 +22,7 @@ tix init
 
 Release binaries target GNU/Linux (Ubuntu 22.04, glibc 2.35) and macOS on x86-64 and ARM64. Installing from a checkout also provides both commands with `cargo install --locked --path crates/cli`. Deploy dev and prod locally from an operator checkout. For a first Cloudflare deployment, [sign in with the Cloudflare CLI and discover the account and zones](deploy/cloudflare/credentials.md), then use `tix init deploy dev` or `tix init deploy prod`. See the [CLI reference](crates/cli/README.md) for local configuration and the [operations guide](docs/operations.md) for deployment.
 
-For repository defaults and dedicated task or phase identities, see [Git worktree setup](crates/cli/README.md#git-worktrees). The [agent-turn plugin](integrations/agent-turn/README.md#configure-a-worktree) includes the worktree setup skill for Codex and Claude Code.
+For repository defaults and dedicated tix or phase identities, see [Git worktree setup](crates/cli/README.md#git-worktrees). The [agent-turn plugin](integrations/agent-turn/README.md#configure-a-worktree) includes the worktree setup skill for Codex and Claude Code.
 
 ## Context exports
 
@@ -36,9 +36,9 @@ Use `{"mode":"forest"}` for all readable nodes or `{"mode":"subtree","id":"parse
 
 The [project memory guide](docs/history.md) covers scoped search, history limits, and recording decisions against a commit.
 
-The [watch protocol](docs/watches.md) describes task and branch subscriptions, status filters, and reconnecting clients.
+The [watch protocol](docs/watches.md) describes tix and branch subscriptions, status filters, and reconnecting clients.
 
-The [operations guide](docs/operations.md) covers native startup, snapshots, restore, and deploying separate Cloudflare Workers from a private `.env` with Terraform. The [JWT guide](docs/jwt.md) covers issuer configuration and proof-bound writes. For browser login, SPIFFE workloads, or pool-wide reads with per-agent ticket grants, see the [federated authentication guide](docs/federated-auth.md).
+The [operations guide](docs/operations.md) covers native startup, snapshots, restore, and deploying separate Cloudflare Workers from a private `.env` with Terraform. The [JWT guide](docs/jwt.md) covers issuer configuration and proof-bound writes. For browser login, SPIFFE workloads, or pool-wide reads with per-agent tix grants, see the [federated authentication guide](docs/federated-auth.md).
 
 ## Verification
 
@@ -86,6 +86,6 @@ Beads accepts an issue, an array of issues, or one issue per line. Use `-` as th
 
 An explicit `--policy` overrides the sync default. Beads supplies its own `updated_at`. For Turtle, supply the graph revision with `--updated-at 2026-12-03T12:00:00Z` to participate in clock comparisons. Each request signs a JSON envelope containing the destination, source name, format and UTF-8 source text. The 64 KiB request limit includes JSON escaping. Give each Turtle file its own source name to replace and export its assertions independently.
 
-Imported owner and path fields remain source data. Tixology derives native task IDs and paths from the project, destination, source and issue ID. Only Beads `blocks` relationships affect scheduling. A `closed` issue requires `closed_at`. Other source statuses remain in the document and map to an open native task. An active lease prevents content changes. Under `/history/`, append a new revision as a new Turtle source. An existing history source accepts identical replays and policy skips.
+Imported owner and path fields remain source data. Tixology derives native tix IDs and paths from the project, destination, source and issue ID. Only Beads `blocks` relationships affect scheduling. A `closed` issue requires `closed_at`. Other source statuses remain in the document and map to an open native tix. An active lease prevents content changes. Under `/history/`, append a new revision as a new Turtle source. An existing history source accepts identical replays and policy skips.
 
-When Tixology has already completed an imported task, a later closed Beads record can update its fields and preserve its own `closed_at` in the source document. The native completion time remains the time recorded by Tixology. An import that would reopen that native completion returns a conflict.
+When Tixology has already completed an imported tix, a later closed Beads record can update its fields and preserve its own `closed_at` in the source document. The native completion time remains the time recorded by Tixology. An import that would reopen that native completion returns a conflict.
