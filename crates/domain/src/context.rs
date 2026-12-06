@@ -257,6 +257,7 @@ impl Operation<'_> {
         }
         let mut response = json!({
             "project":self.project,
+            "scope_digest":format!("{:x}", Sha256::digest(json!(branches).to_string())),
             "permissions":permissions,
             "can_delegate":can_delegate,
             "can_grant":can_grant,

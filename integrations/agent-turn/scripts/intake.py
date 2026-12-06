@@ -27,7 +27,7 @@ def read_result(command, env=None, timeout=30):
     return json.loads(response.stdout)
 
 
-def read_context(binary, binding, env, *, view, revision=None):
+def read_context(binary, binding, env, *, view, revision=None, scope=None):
     ticket = binding["ticket"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ticket):
         raise ValueError("invalid ticket ID in intake binding")
@@ -49,8 +49,13 @@ def read_context(binary, binding, env, *, view, revision=None):
             revision = page.get("revision")
         if type(revision) is not int or revision <= 0 or page.get("revision") != revision:
             raise ValueError(f"{view} response does not match the bound revision")
+        scope = page.get("scope_digest") if scope is None else scope
+        if not isinstance(scope, str) or not re.fullmatch(r"[0-9a-f]{64}", scope) or page.get("scope_digest") != scope:
+            raise ValueError(f"read scope changed during {view}; restart intake")
         if snapshot is None:
             snapshot = {"revision": revision, **{group: [] for group in groups}}
+            if view == "context":
+                snapshot["scope_digest"] = scope
         for group in groups:
             items = page.get(group)
             if not isinstance(items, list):
@@ -189,3 +194,11 @@ def prepare_command(command, env):
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(start_content(context))
     return [command[0], "--append-system-prompt-file", str(instructions), *command[1:]]
+
+def startup_marker(context):
+    return Path(context).with_suffix(".started")
+
+
+def require_startup(env):
+    if env.get(HOST) in HOSTS and not startup_marker(env[CONTEXT]).is_file():
+        raise ValueError("intake startup hook did not run; check the installed host plugin and hook trust")

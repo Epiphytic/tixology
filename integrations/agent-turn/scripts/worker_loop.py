@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from intake import CONTEXT, read_context, read_result, save_payload, session_receipt
+from intake import CONTEXT, HOST, RESUME, DIGEST, read_context, read_result, save_payload, session_receipt, startup_marker
 from turn_binding import read_binding
 
 
@@ -33,7 +33,7 @@ def serve(binary, directory, max_tickets, preflight, launch):
     hook = Path(__file__).with_name("turn-update.py")
     launched = 0
     for key in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_TURN_BINDING",
-                "TIXOLOGY_CLAIM_CONTEXT", "TIXOLOGY_TURN_HOOK", "TIXOLOGY_TRACE_REVISION"):
+                CONTEXT, HOST, RESUME, DIGEST, "TIXOLOGY_TURN_HOOK", "TIXOLOGY_TRACE_REVISION"):
         os.environ.pop(key, None)
     while max_tickets is None or launched < max_tickets:
         preflight()
@@ -55,7 +55,7 @@ def serve(binary, directory, max_tickets, preflight, launch):
                         CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(hook)}
             revision = claim.get("revision")
             pinned = read_context(binary, bound, turn_env, view="context", revision=revision)
-            intake = read_context(binary, bound, turn_env, view="intake", revision=revision)
+            intake = read_context(binary, bound, turn_env, view="intake", revision=revision, scope=pinned.pop("scope_digest"))
             save_payload(context, {
                 "task": claim["task"], "revision": revision, "resumed": claim.get("resumed"),
                 "context": pinned, "intake": intake,
@@ -76,7 +76,7 @@ def serve(binary, directory, max_tickets, preflight, launch):
             elif not any(state.iterdir()):
                 state.rmdir()
             raise
-        for file in (context, context.with_suffix(".prompt"), session_receipt(binding), binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
+        for file in (context, context.with_suffix(".prompt"), startup_marker(context), session_receipt(binding), binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
                      binding.with_suffix(".json.lock"), binding):
             file.unlink(missing_ok=True)
         if not any(state.iterdir()):

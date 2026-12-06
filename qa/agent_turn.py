@@ -88,7 +88,7 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps(dict(revision=1, task=dict(id=ticket, title='Effective assignment'))))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/context' in sys.argv[3]:\n"
-            "    print(json.dumps(dict(project='p', revision=1, rules=['PINNED'], project_ontologies=['STALE_GRAPH_ONLY'], secrets=['PRIVATE_CATALOG'], next_cursor=None)))\n"
+            "    print(json.dumps(dict(project='p', revision=1, scope_digest='0' * 64, rules=['PINNED'], project_ontologies=['STALE_GRAPH_ONLY'], secrets=['PRIVATE_CATALOG'], next_cursor=None)))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/intake' in sys.argv[3]:\n"
             "    _, _, ticket, route = sys.argv[3].split('/')\n"
@@ -102,7 +102,8 @@ class AgentTurn(unittest.TestCase):
             "    claim = 'other' if os.environ.get('TEST_INTAKE_WRONG_CLAIM') else reference\n"
             "    graph = 'v' * (200 * 1024) if os.environ.get('TEST_INTAKE_OVERSIZED') else f'{ticket} graph page {page}'\n"
             "    if route.endswith('0' * 64) and os.environ.get('TEST_INTAKE_CHANGED'): graph = 'replaced'\n"
-            "    print(json.dumps(dict(project='p', ticket=ticket, claim_id=claim, revision=1,\n"
+            "    scope = ('1' if os.environ.get('TEST_INTAKE_SCOPE_CHANGED') else '0') * 64\n"
+            "    print(json.dumps(dict(project='p', ticket=ticket, claim_id=claim, revision=1, scope_digest=scope,\n"
             "        project_ontologies=[{'turtle': graph}],\n"
             "        specifications=[], rules=['LIVE'], decisions=[], next_cursor=cursor)))\n"
             "    sys.exit(0)\n"
@@ -181,11 +182,14 @@ class AgentTurn(unittest.TestCase):
             f"#!{sys.executable}\n"
             "import json, subprocess, sys\n"
             f"event = {event!r}\n"
-            "prompt_hook = subprocess.run([sys.executable, sys.argv[1]], check=True, "
+            f"subprocess.run([sys.executable, {str(HOOK.with_name('intake-hook.py'))!r}], check=True, "
+            "input=json.dumps(dict(hook_event_name='SessionStart', source='startup', "
+            "session_id='f21af5df-2222-4444-aaaa-202020202020')), text=True, capture_output=True)\n"
+            "prompt_hook = subprocess.run([sys.executable, sys.argv[-1]], check=True, "
             "input=json.dumps(event), text=True, capture_output=True)\n"
             "assert json.loads(prompt_hook.stdout) == {}\n"
             "if 'TEST_DUPLICATE_PROMPT' in __import__('os').environ:\n"
-            "    subprocess.run([sys.executable, sys.argv[1]], check=True, text=True, "
+            "    subprocess.run([sys.executable, sys.argv[-1]], check=True, text=True, "
             "input=json.dumps(dict(event, prompt='FIXTURE_SECRET_HOST_NOTIFICATION')))\n"
             "event.update(hook_event_name='Stop', last_assistant_message='FIXTURE_SECRET_REPLY')\n"
             f"subprocess.run([sys.executable, {str(HOOK)!r}, 'stop'], check=True, "
@@ -620,7 +624,7 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
         self.assertEqual(json.loads(retained[0].read_text())["ticket"], "ticket-1")
 
     def test_worker_loop_does_not_start_host_without_verified_intake(self):
-        for fault in ("TEST_INTAKE_FAILED", "TEST_INTAKE_REPEAT", "TEST_INTAKE_WRONG_CLAIM", "TEST_INTAKE_OVERSIZED"):
+        for fault in ("TEST_INTAKE_FAILED", "TEST_INTAKE_REPEAT", "TEST_INTAKE_WRONG_CLAIM", "TEST_INTAKE_OVERSIZED", "TEST_INTAKE_SCOPE_CHANGED"):
             with self.subTest(fault=fault):
                 self.env[fault] = "1"
                 result, state = self.worker_loop(complete=True)
@@ -699,6 +703,17 @@ print("host started")
                     combined = start("-pr", session)
                     self.assertNotEqual(combined.returncode, 0)
                     self.assertIn("separate", combined.stderr)
+
+    def test_launcher_fails_when_intake_startup_hook_does_not_run(self):
+        host = self.directory / "codex"
+        host.write_text("#!/bin/sh\nexit 0\n")
+        host.chmod(0o700)
+        result = subprocess.run(
+            [sys.executable, HOOK.with_name("agent-launch.py"), "--", host],
+            env=self.env, cwd=self.directory, text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("intake startup hook did not run", result.stderr)
 
     def test_rejection_is_reported_and_never_retried(self):
         attempt = self.invoke(TEST_EXIT_STATUS="1")

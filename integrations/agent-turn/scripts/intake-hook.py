@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 
-from intake import CONTEXT, DIGEST, HOST, RESUME, record_session, session_id, start_content
+from intake import CONTEXT, DIGEST, HOST, RESUME, record_session, session_id, start_content, startup_marker
 from turn_binding import read_binding
 
 
@@ -31,9 +31,10 @@ def startup(event, env):
         record_session(path, host, read_binding(path), session, env[DIGEST])
     else:
         return {}
-    if host == "claude":
+    message = None if host == "claude" else start_content(Path(context))
+    startup_marker(context).touch(mode=0o600, exist_ok=True)
+    if message is None:
         return {}
-    message = start_content(Path(context))
     if agy:
         return {"injectSteps": [{"ephemeralMessage": message}]}
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": message}}

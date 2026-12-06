@@ -12,7 +12,7 @@ import tempfile
 from codex_preflight import signing_preflight
 from intake import (
     CONTEXT, HOSTS, launch_environment, prepare_command, read_context, read_result,
-    resume_target, save_payload,
+    require_startup, resume_target, save_payload,
 )
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
 from trace_context import configure, dropped
@@ -65,6 +65,8 @@ def launch(binary, runner, command, env=None):
                 print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
         except (OSError, subprocess.TimeoutExpired):
             print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
+    if status == 0 and env is not None:
+        require_startup(env)
     return status if status >= 0 else 128 - status
 
 
@@ -127,7 +129,7 @@ def main(arguments):
         env = launch_environment(host, path, managed=False)
         pinned = read_context(binary, binding, env, view="context")
         revision = pinned["revision"]
-        intake = read_context(binary, binding, env, view="intake", revision=revision)
+        intake = read_context(binary, binding, env, view="intake", revision=revision, scope=pinned.pop("scope_digest"))
         assignment = read_result([
             binary, "request", "GET", f"/tasks/{binding['ticket']}/revision/{revision}",
         ], env=env)

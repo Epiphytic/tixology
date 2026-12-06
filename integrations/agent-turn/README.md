@@ -127,7 +127,9 @@ rules for the effective revision in its startup context. Codex and Antigravity
 use their startup hooks. Claude Code receives the data via its appended
 prompt file. The private data at `TIXOLOGY_CLAIM_CONTEXT` excludes lease tokens,
 secret catalogs and historical copies of the project ontology. The launcher
-rejects a payload above 192 KiB before starting the host. If the graph or scope changes
+rejects a payload above 192 KiB before starting the host. If the startup hook
+is unavailable, the launcher reports the failure and the Stop hook leaves the
+tix untouched. If the graph or scope changes
 during paging, restart the launcher with the same live binding to reload
 context from the service.
 
@@ -296,6 +298,14 @@ TIX_QA_MACOS_VM=1 python3 qa/live_agent_turn.py /absolute/path/to/tixology /abso
 ```
 
 Run the live test in an isolated macOS VM with signed-in Codex, Claude Code, and Antigravity. The test refuses to prepare a Keychain on physical Macs. Select a subset with one `--host` flag per host. It stages Codex in a disposable configuration, uses a per-launch Claude plugin, and installs and removes a temporary Antigravity plugin. Use it when Antigravity's `agent-turn` plugin is absent. Add `--worker-loop` to exercise two fresh Claude Code sessions under one supervised scoped identity.
+
+To measure intake traversal, point `TIXOLOGY_TEST_URL` at a disposable service
+and run `cargo test --locked --manifest-path qa/Cargo.toml --test agent_context
+claim_context_profile -- --ignored --nocapture` on native SQLite and local
+workerd. On macOS 26.6 arm64 with debug service builds, the signed fixture
+read 128 specification nodes in seven pages in 126 ms on native and 95 ms on
+workerd. At the 2,048-node traversal limit, 103 pages took 4.52 s and 2.53 s,
+respectively. This API fixture times signed traversal and excludes host startup.
 
 Run the live delegation test in the same VM with signed-in Codex and Claude Code.
 
