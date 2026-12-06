@@ -4,9 +4,9 @@ A builder can leave a finished patch behind when its lease expires. Preserve the
 
 ### 1. Persist acceptance and phase gates
 
-- [ ] Extend shared task storage and domain operations with scoped and accepted work, an audited acceptance time, phase membership and phase prerequisites. Preserve existing eligible tickets on upgrade. Make repeated acceptance idempotent. Define authorized phase acceptance separately from a worker claim.
-- [ ] Inherit phase gates for member tasks. Default each prerequisite to verified integration. Permit an authorized, audited override per edge at review approval for a pinned revision. Reject dependency cycles. On revision change, block new claims relying on the stale approval and notify affected active claimants.
-- [ ] Exercise explicit task dependencies and inherited gates together on SQLite and workerd. An earlier creation date must never substitute for acceptance.
+- [ ] Extend shared tix storage and domain operations with scoped and accepted work, an audited acceptance time, phase membership and phase prerequisites. Preserve existing eligible tix on upgrade. Make repeated acceptance idempotent. Define authorized phase acceptance separately from a worker claim.
+- [ ] Inherit phase gates for member tix. Default each prerequisite to verified integration. Permit an authorized, audited override per edge at review approval for a pinned revision. Reject dependency cycles. On revision change, block new claims relying on the stale approval and notify affected active claimants.
+- [ ] Exercise explicit tix dependencies and inherited gates together on SQLite and workerd. An earlier creation date must never substitute for acceptance.
 
 ### 2. Make handoffs durable
 
@@ -21,8 +21,8 @@ A builder can leave a finished patch behind when its lease expires. Preserve the
 
 ### 4. Dispatch workers and supervise queues
 
-- [ ] Extend CLI watches and claim-next with stage and task/phase selection. Atomically claim against the same eligibility query used for listing. Provide snapshot plus cursor-based replay, scoped filtering, reconnect/deduplication and an explicit resync when a cursor is too old.
-- [ ] Have the plugin launch independent standby Claude phase reviewers, integration workers and build workers. Match credentials to the role. Preserve current claims on restart. Report expired claims, failed artifact delivery, queues with aging tickets, and stale approvals to the coordinator. Record a repair action against the ticket.
+- [ ] Extend CLI watches and claim-next with stage, tix, and phase selection. Atomically claim against the same eligibility query used for listing. Provide snapshot plus cursor-based replay, scoped filtering, reconnect/deduplication and an explicit resync when a cursor is too old.
+- [ ] Have the plugin launch independent standby Claude phase reviewers, integration workers and build workers. Match credentials to the role. Preserve current claims on restart. Report expired claims, failed artifact delivery, queues with aging tix, and stale approvals to the coordinator. Record a repair action against the tix.
 - [ ] Apply the phase-dependency-review skill before high fan-out. Its proposals require the ordinary acceptance process. Test that an independent pair stays parallel, a consumer waits for integration by default, and a revision-bound override releases only its intended consumer.
 
 ### 5. Qualify and roll out
@@ -32,7 +32,7 @@ A builder can leave a finished patch behind when its lease expires. Preserve the
 
 ### Review acceptance cases
 
-- [ ] Existing eligible work gets a common upgrade acceptance timestamp. Newly added tasks in an accepted phase remain scoped until an authorized actor accepts them, individually or as an explicit batch.
+- [ ] Existing eligible work gets a common upgrade acceptance timestamp. Newly added tix in an accepted phase remain scoped until an authorized actor accepts them, individually or as an explicit batch.
 - [ ] Require a retrievable, digest-verified artifact before committing a handoff. At merge, compare-and-swap on the approved PR head. A changed head needs fresh review. Require a reviewer principal independent of the builder and its delegated children. Phase evidence cannot waive a required child review.
 - [ ] Producer abandonment or failed integration suspends an approval-based release. When a previously accepted input changes, mark affected downstream approvals stale and require revalidation before integration.
 - [ ] Exercise sustained build arrivals while review, integration and older unstarted work are waiting. Give downstream stages capacity as slots open, provide a bounded aging policy and alert on repeated expiry with configurable retry limits. Count idle listeners separately. Publish the bounds and test them with a fake clock.

@@ -9,7 +9,7 @@ Send a signed `POST /search` request to the project with a JSON body.
 Search matches spec titles, the string field `document.summary`, and string
 entries in `document.aliases`. Supply aliases when writing the node. Edits take
 effect in the same transaction as the node update. Set `include_history` to
-`true` to include readable history, including superseded entries. Tasks are
+`true` to include readable history, including superseded entries. Tix are
 excluded. All results require a live read grant for their branch.
 
 Queries are case- and accent-insensitive. Each whitespace-separated word is

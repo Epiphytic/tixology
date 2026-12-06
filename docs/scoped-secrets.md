@@ -1,10 +1,10 @@
 # Scoped secret delivery
 
-A manager uses its own Nostr identity to serve named credentials from a private recipe graph. Tixology verifies the worker's live ticket claim, manager checkout, expiry and recipient policy. The worker sees a catalog with purposes and availability. A relay carries signed, recipient-encrypted bundles between authenticated clients.
+A manager uses its own Nostr identity to serve named credentials from a private recipe graph. Tixology verifies the worker's live tix claim, manager checkout, expiry and recipient policy. The worker sees a catalog with purposes and availability. A relay carries signed, recipient-encrypted bundles between authenticated clients.
 
 ## Designate a provider
 
-Grant the designator delegable `secrets-manage` authority over the task branch. Use the lowercase hex public keys returned by `tix pubkey` for the API policy. Save this JSON in `designation.json`, substituting the actual manager and worker keys.
+Grant the designator delegable `secrets-manage` authority over the tix branch. Use the lowercase hex public keys returned by `tix pubkey` for the API policy. Save this JSON in `designation.json`, substituting the actual manager and worker keys.
 
 ```json
 {
@@ -24,7 +24,7 @@ printf '%s\n' '{"scope_kind":"project","scope_path":"","reference":"registry-rea
   tix --profile registry-manager secrets checkout -
 ```
 
-Retain the returned `checkout_generation` for `renew` and `release`. A second manager can take over after release or expiry. For a task subtree use `scope_kind: "task"` and its root ticket ID as `scope_path`. For deployment-wide references use `tix authority secrets designate` and `tix authority secrets checkout` with `scope_kind: "root"` and an empty path. Each project relay serves its own connected workers. In standalone operator mode a root designation is local to that project.
+Retain the returned `checkout_generation` for `renew` and `release`. A second manager can take over after release or expiry. For a tix subtree use `scope_kind: "task"` and its root tix ID as `scope_path`. For deployment-wide references use `tix authority secrets designate` and `tix authority secrets checkout` with `scope_kind: "root"` and an empty path. Each project relay serves its own connected workers. In standalone operator mode a root designation is local to that project.
 
 The closest designated scope wins separately for each reference. If no authorized manager at that scope is checked out, the entry is unavailable. Use `block` or `unblock` to control inheritance and `withdraw` to remove a designation. Keep the checkout live while serving requests.
 
@@ -46,7 +46,7 @@ Use exactly one of `r:command`, `r:file` (an absolute path to provider JSON) or 
 tix --profile registry-manager secrets serve --recipes /private/registry.ttl
 ```
 
-Ticket edits, comments and ontology imports have no ability to install executable recipes. Select the trusted recipe graph on the manager host.
+Tix edits, comments and ontology imports have no ability to install executable recipes. Select the trusted recipe graph on the manager host.
 
 ## Use a credential
 

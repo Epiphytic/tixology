@@ -5,24 +5,24 @@ description: Use when reviewing phase dependencies, increasing concurrency, coor
 
 Run this review when a coordinator requests high parallelism, before increasing a phase worker limit, or when a handoff changes an assumption other workers rely on.
 
-1. Read the current phase plan, acceptance decisions, active claims and the queue in the coordinator's authorized scope. Use `tix ready` for ready candidates, `tix read ID` for context and `tix status ID` for known queued or active tickets. The ready list omits blocked and leased work. Inspect the readable graph for those dependencies. Mark incomplete visibility.
-2. For each proposed pair of concurrent tasks, identify what each consumes and produces. Check shared migrations, schemas, API contracts, generated artifacts, test infrastructure, deployment order and integration ownership. Cite a ticket, file or decision for each suspected dependency. Shared paths alone do not prove an ordering requirement.
+1. Read the current phase plan, acceptance decisions, active claims and the queue in the coordinator's authorized scope. Use `tix ready` for ready candidates, `tix read ID` for context and `tix status ID` for known queued or active tix. The ready list omits blocked and leased work. Inspect the readable graph for those dependencies. Mark incomplete visibility.
+2. For each proposed pair of concurrent tix, identify what each consumes and produces. Check shared migrations, schemas, API contracts, generated artifacts, test infrastructure, deployment order and integration ownership. Cite a tix, file or decision for each suspected dependency. Shared paths alone do not prove an ordering requirement.
 3. Distinguish hard prerequisites from coordination risks. Prefer integration of the producer as the release milestone. Use review approval only where an authorized decision explicitly permits consuming that exact reviewed revision. Invalidate that assumption if the revision changes.
-4. Return the independent tickets, each proposed dependency with direction and release milestone, any unresolved question and a justified worker count. Include current claims when counting slots. A concurrency cap alone cannot express ordering.
+4. Return the independent tix, each proposed dependency with direction and release milestone, any unresolved question and a justified worker count. Include current claims when counting slots. A concurrency cap alone cannot express ordering.
 5. Submit proposed graph or scope changes through the project's authorized workflow. Leave scoped work awaiting acceptance. Re-read state before dispatch. If a proposed hard edge would form a cycle, surface the conflict to the coordinator before dispatching the affected work.
 
 For the current CLI, export the readable graph with `printf '%s' '{"mode":"forest","history_limit":0}' | tix export jsonld -`. Check integration against the merge commit on the target branch. Record unverifiable milestones as unknown. When a producer revision changes after review or a proposed edge is rejected, repeat the affected portion of the review.
 
-While a hard prerequisite is awaiting acceptance, coordinate a pause of generic claimers for the affected queue. Dispatch confirmed independent tickets by ID with `tix claim ID`. This is a coordinator convention until the server enforces phase gates. Send supported ticket and specification proposals with `tix suggest` for independent approval. Record unsupported changes with the authorized coordinator.
+While a hard prerequisite is awaiting acceptance, coordinate a pause of generic claimers for the affected queue. Dispatch confirmed independent tix by ID with `tix claim ID`. This is a coordinator convention until the server enforces phase gates. Send supported tix and specification proposals with `tix suggest` for independent approval. Record unsupported changes with the authorized coordinator.
 
 ## Review ontology proposals throughout a phase
 
-Start a separate reviewer before dispatch. Give each worker `read` and `suggest` on the affected specification scope. Give the reviewer a different signer with `read` and `approve` there and read access to task and evidence context. Choose a reviewer independent of the worker and the worker's delegates, with no authorship of the proposed change. Use the designated scoped reviewer even if a coordinator's write grant also permits approval. Use the narrowest scope and keep the reviewer's signer separate from workers' claim identities. If a worktree enrollment only grants spec read access, have an authorized delegator provision the additional rights explicitly.
+Start a separate reviewer before dispatch. Give each worker `read` and `suggest` on the affected specification scope. Give the reviewer a different signer with `read` and `approve` there and read access to tix and evidence context. Choose a reviewer independent of the worker and the worker's delegates, with no authorship of the proposed change. Use the designated scoped reviewer even if a coordinator's write grant also permits approval. Use the narrowest scope and keep the reviewer's signer separate from workers' claim identities. If a worktree enrollment only grants spec read access, have an authorized delegator provision the additional rights explicitly.
 
 ### Worker
 
 1. When a contract, prerequisite, or design decision changes, read the **complete** live source graph and its version together. Use the project's designated specification binding. In this repository that is destination `/spec/repository/`, source `specification`. A signed `POST /exports/turtle` with `mode: import`, destination and source returns Turtle and the `Tixology-Graph-Version` response header on native SQLite and Workers. The CLI's `tix export turtle -` prints the Turtle body only. The `context.project_ontologies` entry in a claim response can supply a paired `turtle` and `version`. For a live claim, its holder can also read `tix request GET /tasks/TICKET_ID/context` and follow `next_cursor` as needed. Claim context may be pinned to an older revision. Refresh live state before using it and let the server check the version on submission. Exports can omit triples that reference unreadable local terms. If completeness or the version cannot be established, ask the scoped coordinator for a verified baseline.
-2. Prepare the full replacement Turtle, preserving unrelated assertions and stable IRIs. Include affected capabilities and predecessors, observable behavior, and evidence anchored to the ticket, plan, exact commit or PR head, test command and result as applicable. Mark decisions under design or awaiting integration as planned. Use shipped status only with verification and integration evidence. Record the intended semantic diff and the evidence where the reviewer can find it, such as on the phase ticket.
+2. Prepare the full replacement Turtle, preserving unrelated assertions and stable IRIs. Include affected capabilities and predecessors, observable behavior, and evidence anchored to the tix, plan, exact commit or PR head, test command and result as applicable. Mark decisions under design or awaiting integration as planned. Use shipped status only with verification and integration evidence. Record the intended semantic diff and the evidence where the reviewer can find it, such as on the phase tix.
 3. With the scoped worker signer selected, set `graph_version` to the observed version and use the complete proposed graph in `candidate.ttl`. This example targets the repository specification.
 
    ```sh
@@ -36,19 +36,19 @@ Start a separate reviewer before dispatch. Give each worker `read` and `suggest`
    ```
 
    The signed JSON body must fit in 65,536 bytes, including escaping. Each RDF edit also allows up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. These bounds apply on both hosts. A proposal supports up to 16 distinct specification bindings and also caps the combined review baseline at 256 KiB and the scope set at 128 KiB. Candidate compaction only reduces the submitted body. The repository specification can already exceed the body limit as checked-in Turtle, before adding a change. Its exported Turtle may be larger still. If needed, compact it with an RDF-aware serializer and check graph isomorphism with the original candidate before submission. If a limit blocks the proposal, record it and continue with independent PR review. The authorized publisher must confirm that the reviewed full graph fits the publication limits before syncing it. A partial graph would remove existing assertions. Use version zero only for a new binding.
-4. Record the proposal ID and evidence with the ticket and continue independent work. If submission has an uncertain outcome, ask the reviewer to check the queue for the intended change before resending. If the proposal conflicts or settles as stale, obtain the new complete graph and version, reapply the intended change, verify the new diff, and submit a fresh proposal for review. Check `tix approvals show PROPOSAL_ID` for the actual outcome. Address a rejection using the reason recorded on the phase ticket. For an ineligible proposal, ask the coordinator to resolve the current grant or mutation constraint before resubmitting.
+4. Record the proposal ID and evidence with the tix and continue independent work. If submission has an uncertain outcome, ask the reviewer to check the queue for the intended change before resending. If the proposal conflicts or settles as stale, obtain the new complete graph and version, reapply the intended change, verify the new diff, and submit a fresh proposal for review. Check `tix approvals show PROPOSAL_ID` for the actual outcome. Address a rejection using the reason recorded on the phase tix. For an ineligible proposal, ask the coordinator to resolve the current grant or mutation constraint before resubmitting.
 
 ### Independent reviewer
 
 - Run `tix approvals list --wait` under the reviewer identity. It returns one page and exits. Inspect each item in scope with `tix approvals show PROPOSAL_ID` and use `tix approvals list --after CURSOR` with the returned `next` value until the queue pass is complete. Start each new pass from the head. Resume waiting once the queue drains. If an item is deferred for evidence, record and escalate it, then use periodic non-waiting lists until it is resolved. A pending item makes `--wait` return immediately. Continue paging so deferred items cannot hide later proposals.
 - Recheck current project and grants on restart. The client's WebSocket notifications only wake the query. After reconnect or restart, list the authorized queue afresh and check settled outcomes before retrying an uncertain decision. Run waits under a supervisor-imposed deadline because the client can retry transport errors indefinitely. After a deadline, check the queue without `--wait` before starting another watch. Escalate repeated failed checks and use bounded retry after an error. Stop and report a watch closed with code 4003 as ended authority. Native SQLite allows 64 simultaneous watchers per project. Use a scoped supervised poll of `tix approvals list` if the host cannot sustain the WebSocket.
-- Compare the proposal's stored `before` and replacement graphs semantically, including any assertions filtered from your own export. Reject removals outside the intended diff. Verify the stated diff, base version, scope, evidence and planned or shipped status against current task and repository state. Approve only after an independent review with `tix approve PROPOSAL_ID`. Use `tix reject PROPOSAL_ID` for a proposal that fails review and record the reason on the phase ticket for the worker. Inspect the actual outcome, including `stale` and `ineligible`, with `tix approvals show PROPOSAL_ID` or the scoped audit at `GET /history/proposals/outcomes`. A replacement proposal needs its own review. Queue arrival alone never authorizes approval.
+- Compare the proposal's stored `before` and replacement graphs semantically, including any assertions filtered from your own export. Reject removals outside the intended diff. Verify the stated diff, base version, scope, evidence and planned or shipped status against current tix and repository state. Approve only after an independent review with `tix approve PROPOSAL_ID`. Use `tix reject PROPOSAL_ID` for a proposal that fails review and record the reason on the phase tix for the worker. Inspect the actual outcome, including `stale` and `ineligible`, with `tix approvals show PROPOSAL_ID` or the scoped audit at `GET /history/proposals/outcomes`. A replacement proposal needs its own review. Queue arrival alone never authorizes approval.
 - Reconcile repository changes with the current PR head and the reviewed specification and history files. A new head requires checking the affected evidence again. If an approved live assertion now cites outdated evidence or overstates what landed, have a worker propose a versioned correction for independent review and hold any dependent release decision for revalidation. After an authorized merge, verify the exact merge commit, reconcile the live graph with that reviewed source and capture the export comparison. For this repository the Turtle files govern publication, and an authorized publisher appends reviewed history snapshots to a new `history-<short-merge-sha>` source, subject to the import and RDF limits. Use a semantic RDF comparison because serialization can differ. If live and Git differ, record the divergence and bring it to the authorized publisher with the reviewed revision and explicit replacement policy. An approved live proposal does not merge a PR.
 
 ### Coordinator
 
 - Before launching a phase, record its start time in Unix milliseconds and generate a fresh run ID with `python3 -c 'import secrets; print(secrets.token_hex(16))'`. Export it as `TIXOLOGY_RECOVERY_RUN_ID` for the coordinator and pass it through to workers that run `tix`. Keep the same ID when resuming the phase.
-- Give agents clear phase boundaries, file ownership and integration milestones. Check active claims and competing edits before dispatch and after boundary changes. Resolve conflicting files or source bindings before dispatching overlapping work. Record dependency pauses, blocked proposals, expired claims and repair actions on the phase ticket.
+- Give agents clear phase boundaries, file ownership and integration milestones. Check active claims and competing edits before dispatch and after boundary changes. Resolve conflicting files or source bindings before dispatching overlapping work. Record dependency pauses, blocked proposals, expired claims and repair actions on the phase tix.
 - Monitor reviewer liveness and queue age during the phase. Register a managed reviewer's long-lived host with `tix credentials attach --pid REVIEWER_PID` under its scoped identity when started outside a launcher that registers it. Relaunch a disconnected reviewer with its approved scoped identity or provision another independent signer. If an unattended host cannot access the scoped signing socket, use an authorized session that preserves the reviewer's signer and role. Escalate if that is unavailable. Do not substitute a proposer or broad operator identity for review.
 - Before closing the phase, verify pending decisions or explicitly hand them off, reconcile completed claims and repository evidence, stop standby sessions and clean up temporary worktrees and private artifacts after delivery. Let leases expire or use authorized reassignment where appropriate. Keep proposer grants live through pending decisions. Revoke temporary grants after completion or an explicit handoff, and close their signing sessions. Run credential collection outside the session where applicable.
 
@@ -69,7 +69,7 @@ If workers could not inherit the run ID, run
 overlapping activity in the checkout and project. Review `issues` for
 unresolved episodes and groups where `repeated_recovered` is true. Use
 `events` to check invocation IDs, attempts, outcomes, and time spent.
-Check the final task or queue state for unresolved mutations before retrying.
+Check the final tix or queue state for unresolved mutations before retrying.
 Record recurring or unresolved issues and known coverage gaps in the phase
 handoff, using the classified labels and counts. This review is available
 when opt-in trace collection is disabled.
@@ -86,7 +86,7 @@ who can see their own known proposal IDs. A successful empty approval list can
 also mean the signer lacks review rights. The observer reports the signer so the
 coordinator can check coverage.
 
-Keep a local roster with worker names, tickets and their actual supervisor PIDs.
+Keep a local roster with worker names, tix and their actual supervisor PIDs.
 Record each PID's birth identity while the process is running.
 
 ```sh
@@ -127,8 +127,8 @@ Copy the actual `--process-start` output into `started`. The observer requires
 only `name`, `pid` and `started` in each worker entry. Use a standby loop's PID
 to monitor the loop and the current host's PID to monitor the turn. Set
 `had_claim` after observing that claim. A missing or replaced process next to
-a claimed ticket warrants checking the actual lease with the coordinator.
-A ticket can be reassigned independently of local process state. An open ticket
+a claimed tix warrants checking the actual lease with the coordinator.
+A tix can be reassigned independently of local process state. An open tix
 after a confirmed claim warrants checking expiry or reassignment. A worktree
 head change or a new PR head warrants checking whether the current review
 covers the new revision. The PR probe records the current head, PR-wide
@@ -144,7 +144,7 @@ to the roster. The pending queue excludes the caller's own proposals. For every
 sample the observer pages the visible queue from the head and looks up known
 IDs that did not appear in that queue. The ledger records observed pending
 states separately from submissions and settled outcomes. It retains IDs,
-timestamps, public signer keys and resulting ticket or graph versions. A
+timestamps, public signer keys and resulting tix or graph versions. A
 proposal that settles between polls contributes its submission and outcome.
 The pending observation count can be lower. Never treat the absence of a
 proposal in a partial page scan as a decision. A malformed entry is counted
@@ -153,13 +153,13 @@ by exact ID even when the history scan failed. If a page exceeds the signing
 transport's response capacity, use scoped exact-ID reads and record the gap.
 Do not retry a mutation on the basis of a failed page.
 
-Keep ticket creation, unique claims, completions and informational comments
+Keep tix creation, unique claims, completions and informational comments
 separate from proposal counts. The observer counts approved follow-up
-creations and accepted handoff trace events, and deduplicates claims and completions by claim ID, with a ticket revision
+creations and accepted handoff trace events, and deduplicates claims and completions by claim ID, with a tix revision
 fallback for completions. Signed comment pages for tracked
-tickets are consumed by sequence. Direct creation or state changes without a
+tix are consumed by sequence. Direct creation or state changes without a
 matching trace or approval receipt can fall outside observer coverage. Add
-direct ticket creations to `verified_creations` only after the coordinator verifies
+direct tix creations to `verified_creations` only after the coordinator verifies
 the creation, using its timestamp and stable evidence identifier. Report
 remaining coverage gaps. Resumes, polls and hook notes do not increment lifecycle counts.
 
@@ -173,7 +173,7 @@ shorter than the log window under load, and check `coverage` on every report.
 Protect raw debug logs because CLI parser diagnostics can include argument
 values. Share only the observer's aggregated output and sanitized evidence.
 Before calling the build settled, sample after the independent reviewer posts
-its decision and verify the exact proposal and resulting ticket or graph
+its decision and verify the exact proposal and resulting tix or graph
 version. Preserve the original acceptance criteria when adding observed
 evidence. Record the reviewed commit and test result in a signed comment if
 a proposal would otherwise replace requirements. After an approval attempt,

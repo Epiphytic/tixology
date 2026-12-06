@@ -1,6 +1,6 @@
 ---
 name: worktree-setup
-description: Set up Tixology for a Git repository or enroll a linked Git worktree for a named task or phase when asked to configure Tixology worktree access.
+description: Set up Tixology for a Git repository or enroll a linked Git worktree for a named tix or phase when asked to configure Tixology worktree access.
 ---
 
 Use the installed `tix` CLI. Installing this plugin or loading this skill does not enroll the workspace. For an ordinary coding request in an unbound workspace, leave Tixology alone.
@@ -19,7 +19,7 @@ Run `tix credentials workspace` to check for an existing binding before worktree
   tix init --worktree --full
   ```
 
-  Select exactly one scope. Use `--full` only if the operator explicitly authorizes project maintainer access for this worktree. If there is no authorized task, phase, or full-access choice, ask the operator for one before enrolling.
+  Select exactly one scope. Use `--full` only if the operator explicitly authorizes project maintainer access for this worktree. If there is no authorized tix, phase, or full-access choice, ask the operator for one before enrolling.
 
 Check that `tix init --help` supports these options and use Git to confirm the current worktree before making changes. Scoped enrollment needs the repository's configured origin, project, and sufficient signing authority. If these are missing or enrollment fails, report the failure and preserve the requested scope when resolving it. Keep signing credentials private. Confirm enrollment in the target worktree with `tix credentials workspace` and `tix pubkey`. Report the project and public principal.
 
@@ -29,13 +29,13 @@ Run ordinary Tixology commands in the enrolled worktree so the CLI can select th
 
 The operator's launcher check and the worker's shell have different permissions.
 As the first shell operation after entering a new Codex or Claude Code worker,
-run `tix session check && tix read TICKET_ID`, using the assigned ticket ID.
-For a worker without an assigned ticket, use `tix ready` in place of the read.
+run `tix session check && tix read TICKET_ID`, using the assigned tix ID.
+For a worker without an assigned tix, use `tix ready` in place of the read.
 The session check verifies the inherited signer and any bound live lease.
 The read verifies that the worker shell can send a signed request.
 
 If either command fails, stop work and report the command and exit status to
 the coordinator. Preserve the existing private claim binding for the same
 enrolled identity. The coordinator can resume the live claim with that signer
-in a host that can sign, or arrange reassignment through the task service.
-Keep the signer, approvals, and sandbox permissions scoped to the task.
+in a host that can sign, or arrange reassignment through the tix service.
+Keep the signer, approvals, and sandbox permissions scoped to the tix.
