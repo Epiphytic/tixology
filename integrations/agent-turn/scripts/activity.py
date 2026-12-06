@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing, contextmanager
 import fcntl
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,8 @@ WORKTREE = "TIXOLOGY_ACTIVITY_WORKTREE"
 RETENTION = 7 * 86_400
 MAX_DB_BYTES = 16 * 1024 * 1024
 FLUSH_SECONDS = 2
+EVENT_BATCH_BYTES = 48 * 1024
+EVENT_BATCH_COUNT = 128
 HEX_ID = re.compile(r"[0-9a-f]{32}")
 PUBLIC_ID = re.compile(r"[0-9a-f]{64}")
 SERVICE_CODE = re.compile(r"action_[a-z_]{1,50}")
@@ -36,7 +39,8 @@ def git(worktree, *args):
     # Enrollment follows the launcher's selected working directory.
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     return subprocess.check_output(
-        ["git", "-C", worktree, *args], env=env, stderr=subprocess.DEVNULL, timeout=2,
+        [env.get("TIXOLOGY_ACTIVITY_REAL_GIT", "git"), "-C", worktree, *args],
+        env=env, stderr=subprocess.DEVNULL, timeout=2,
     )
 
 
@@ -131,14 +135,16 @@ def uuid7(timestamp):
 
 
 class Outbox:
-    def __init__(self, directory, worktree):
+    def __init__(self, directory, worktree, *, existing=False):
         if not HEX_ID.fullmatch(worktree):
             raise ValueError("invalid worktree activity ID")
         directory = Path(directory)
-        private_directory(directory)
+        private_directory(directory, create=not existing)
         self.worktree = worktree
         self.path = directory / (worktree + ".sqlite3")
-        private_file(self.path)
+        private_file(self.path, create=not existing)
+        if existing:
+            return
         with self.database(timeout=FLUSH_SECONDS) as database:
             database.executescript("""
                 CREATE TABLE IF NOT EXISTS runs (
@@ -168,7 +174,8 @@ class Outbox:
 
     @contextmanager
     def database(self, *, timeout=0.1):
-        with closing(sqlite3.connect(self.path, timeout=timeout)) as database:
+        with closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw",
+                                     uri=True, timeout=timeout)) as database:
             database.execute("PRAGMA foreign_keys = ON")
             database.execute("PRAGMA synchronous = FULL")
             page_size = database.execute("PRAGMA page_size").fetchone()[0]
@@ -248,15 +255,52 @@ class Outbox:
         """, (origin, signer, project, task, generation, count, now, now))
 
     def event(self, database, run, kind, payload, now):
-        body = dict(run_id=run, events=[
-            dict(event_id=secrets.token_hex(16), observed_at=now, type=kind, version=1, payload=payload),
-        ])
+        self.event_batch(database, run, kind, [(kind, payload)], now)
+
+    def event_batch(self, database, run, kind, observations, now):
+        events = []
+        # Leave room for the batch envelope and delimiters under the server cap.
+        size = 1024
+        for _, payload in observations:
+            event = dict(event_id=secrets.token_hex(16), observed_at=now,
+                         type=kind, version=1, payload=payload)
+            weight = len(json.dumps(event)) + 2
+            if events and (size + weight > EVENT_BATCH_BYTES or len(events) == EVENT_BATCH_COUNT):
+                self.enqueue(database, run, kind, events, now)
+                events = []
+                size = 1024
+            events.append(event)
+            size += weight
+        if events:
+            self.enqueue(database, run, kind, events, now)
+
+    def enqueue(self, database, run, kind, events, now):
+        body = dict(run_id=run, events=events)
         database.execute("""
             INSERT INTO queue (run, kind, body, observed_at, delivery, reason)
             SELECT id, ?, ?, ?, CASE WHEN registration_error IS NULL THEN 'pending' ELSE 'undelivered' END,
                    registration_error
             FROM runs WHERE id = ?
         """, (kind, json.dumps(body), now, run))
+
+    def record(self, run, events, now):
+        if not events:
+            return
+        with self.database() as database:
+            database.execute("BEGIN IMMEDIATE")
+            binding = database.execute("""
+                SELECT origin, signer, project, task, json_extract(queue.body, '$.generation')
+                FROM runs JOIN queue ON queue.run = runs.id
+                WHERE runs.id = ? AND runs.outcome IS NULL AND queue.kind = 'registration'
+            """, (run,)).fetchone()
+            if not binding:
+                return
+            if not self.make_room(database):
+                self.gap(database, *binding, now, len(events))
+                return
+            for kind, observations in groupby(events, key=lambda event: event[0]):
+                self.event_batch(database, run, kind, observations, now)
+            database.execute("UPDATE runs SET last_seen = max(last_seen, ?) WHERE id = ?", (now, run))
 
     def end(self, run, outcome, *, now=None):
         now = int(time.time() if now is None else now)
@@ -351,9 +395,11 @@ def receipt_matches(receipt, payload):
     if "events" not in payload:
         binding = receipt["binding"]
         return all(binding.get(key) == value for key, value in payload.items())
-    returned, = receipt["receipts"]
-    return (returned["event_id"] == payload["events"][0]["event_id"]
-            and bool(HEX_ID.fullmatch(returned["cursor"])))
+    returned, submitted = receipt["receipts"], payload["events"]
+    return len(returned) == len(submitted) and all(
+        reply["event_id"] == event["event_id"] and HEX_ID.fullmatch(reply["cursor"])
+        for reply, event in zip(returned, submitted)
+    )
 
 
 def send_action(binary, origin, project, env, deadline, route, payload):
@@ -435,8 +481,14 @@ class HostRun:
         self.target = target
         self.env = env
         self.run = run
+        self.capture = None
         self.stopped = threading.Event()
         self.thread = threading.Thread(target=self.deliver, daemon=True)
+
+    def start(self):
+        if self.capture is not None:
+            self.capture.thread.start()
+        self.thread.start()
 
     def deliver(self):
         next_history_scan = 0
@@ -471,6 +523,8 @@ class HostRun:
 
     def finish(self, status):
         self.stopped.set()
+        if self.capture is not None:
+            self.capture.close(final=True)
         if status is not None:
             try:
                 outcome = "success" if status == 0 else "interrupted" if status < 0 else "failure"
@@ -490,6 +544,8 @@ def begin_host(binary, command, binding, env):
     """Prepare local evidence before spawn. The caller starts delivery after spawn."""
     parent = env.pop(RUN, None)
     old_worktree = env.pop(WORKTREE, None)
+    from git_activity_capture import Capture, gap, restore
+    restore(env)
     host = {"codex": "codex", "claude": "claude_code"}.get(Path(command[0]).name)
     if host is None or not binding or not running_session(env):
         return None
@@ -529,7 +585,16 @@ def begin_host(binary, command, binding, env):
             print("Tixology activity reached its local storage limit.", file=sys.stderr)
             return None
         env.update({RUN: run, WORKTREE: outbox.worktree})
-        return HostRun(outbox, binary, (origin, signer, project), env, run)
+        host_run = HostRun(outbox, binary, (origin, signer, project), env.copy(), run)
+        try:
+            host_run.capture = Capture(workspace, env, outbox, run)
+        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
+            now = int(time.time())
+            try:
+                outbox.record(run, [gap("unavailable", now, 1)], now)
+            except (OSError, sqlite3.Error):
+                print("Tixology Git activity is unavailable.", file=sys.stderr)
+        return host_run
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
         print("Tixology activity could not record this host launch.", file=sys.stderr)
         return None
