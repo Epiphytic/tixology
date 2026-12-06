@@ -83,6 +83,9 @@ PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers
 PREFIX depsReview: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>
 PREFIX recovery: <blob/cfa6827c98685e144e372edd26986772bc773e55/>
 PREFIX cliRecovery: <blob/feat/cli-error-recovery/>
+PREFIX recoveryHead: <blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/>
+PREFIX recoveryProtocol: <blob/84236a35536c3ee943d458305982bd8e68dd647c/>
+PREFIX recoveryFollowup: <blob/f7e78271b152c1609e6caae6f171d7de28810254/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1320,31 +1323,31 @@ i: 'cli-transient-recovery';
 f: :reviewedTicketEditRecoveryChange;
 on: :cli,:cliHttpRecovery,:claimResume,:claimedTicketRevisions,:cliApprovalRecovery,:reviewedProposals,
   :recoverReviewedTicketEdit,:cliWatchRecovery,:watchRecovery,:workflowQueueWatches,:cliFederatedProfiles,
-  :signingSession,:secretDelivery,wc:,hooks:,:agentWorkflows,:recoveryReports,v:,rg:;
-n: 'PR 40 uses feat/cli-error-recovery and targets feat/build32-review-recovery at the reviewed stack base 7228f69. Adds bounded interruption handling, isolated recovery reporting and supervisor guidance, integrates native approval reconciliation with the existing review helper, and reconciles both repository ontologies. GitHub and the stacked bases confirm that PRs 36, 37 and 39 are open. PR 32 remains recorded at its confirmed merge. The initial recovery implementation is at 7884d86 and the integrated deadline, receipt and verification changes are at 7080cb3.';
+  :signingSession,:secretDelivery,wc:,hooks:,:agentWorkflows,:observeScopedBuildActivity,:siteSetup,:recoveryReports,v:,rg:;
+n: 'PR 40 uses feat/cli-error-recovery and targets feat/build32-review-recovery at the reviewed stack base 7228f69. Adds bounded interruption handling, isolated recovery reporting and supervisor guidance, integrates native approval reconciliation with the existing review helper, and reconciles both repository ontologies. GitHub and the stacked bases confirm that PRs 36, 37 and 39 are open. PR 32 remains recorded at its confirmed merge. The initial recovery implementation is at 7884d86 and the integrated deadline and native approval changes are at 7080cb3. The follow-ups preserve protocol progress and confirmed task outcomes at 84236a3, finalize receipt and journal behavior at 1a73ff9, and bound federated reads and hook delivery contention at f7e7827.';
 ev: <pull/40>, <pull/40/files>, c:7228f69642e09366bb828d96d509abffc9f4c6f3,
-  c:7080cb37a2bdece6f0db80701bf64c5d6c23805b,
+  c:7080cb37a2bdece6f0db80701bf64c5d6c23805b, c:84236a35536c3ee943d458305982bd8e68dd647c,
+  c:1a73ff956d8e559f88a7b623b2eb21e2427bc5cc, c:f7e78271b152c1609e6caae6f171d7de28810254,
   cliRecovery:docs\/ontology\/specification.ttl, cliRecovery:docs\/ontology\/history.ttl, ot:.
 
 :boundCliHttpRecovery a d:;
 l: 'Classify interruption and replay by operation';
 in: :cliTransientRecoveryChange;
 on: :cliHttpRecovery,:claimResume,:claimedTicketRevisions;
-n: 'Back off within a shared deadline. A transient HTTP status can follow request dispatch. Retry generic mutations, claim-next and heartbeat only on known pre-send failures. Same-principal server resumption remains available for a subsequent claim-next while the lease is live. Permit replay after possible dispatch for reads and digest-protected writes. Preserve uncertainty for unconfirmed generic mutations. A first retained-work conflict on a direct ticket edit stays terminal. Any reconciliation of an earlier ambiguous edit requires the matching archival author, exact successor revision, and matching current task path and content. Stage exports privately before copying once to stdout.';
-ev: cliRecovery:crates\/cli\/src\/main.rs, cliRecovery:crates\/cli\/src\/retry.rs,
-  cliRecovery:crates\/cli\/src\/recovery_budget.rs, cliRecovery:crates\/cli\/src\/retry\/scenarios.rs,
-  cliRecovery:crates\/cli\/tests\/recovery.rs, cliRecovery:crates\/cli\/tests\/recovery_budget.rs.
+n: 'Back off within a shared deadline. A transient HTTP status can follow request dispatch. Retry generic mutations, claim-next and heartbeat only on known pre-send failures. Same-principal server resumption remains available for a subsequent claim-next while the lease is live. Permit replay after possible dispatch for reads and digest-protected writes. Treat a generic receipt observation as a diagnostic read. Matching current state cannot establish the outcome of an ambiguous write, which keeps exit 3. A first retained-work HTTP 409 on a direct ticket PUT returns an error. Remove the unreachable archive reconciliation path, since the generic PUT replay policy ends the ambiguous write before a later retained-work response could reach that path. Stage exports privately before copying once to stdout.';
+ev: cliRecovery:crates\/cli\/src\/main.rs, recoveryHead:crates\/cli\/src\/retry.rs,
+  cliRecovery:crates\/cli\/src\/recovery_budget.rs, recoveryHead:crates\/cli\/src\/retry\/scenarios.rs,
+  recoveryHead:crates\/cli\/tests\/recovery.rs, cliRecovery:crates\/cli\/tests\/recovery_budget.rs.
 
 :verifyNativeApprovalBeforeRetry a d:;
 l: 'Confirm approval intent and authority before one retained-work retry';
 in: :cliTransientRecoveryChange;
 on: :cliApprovalRecovery,:reviewedProposals,:recoverReviewedTicketEdit,:cliHttpRecovery;
-n: 'After a retained-work 409, use authorized exact-proposal, task status and node reads to establish the unchanged pending intent, completed work and unchanged base version before one native retry. Confirm the same reviewer and, on approval of a ticket edit, the exact successor in the signed outcome. Resolve a lost approval reply by signed readback alone. The PR 39 helper sets TIXOLOGY_RECOVERY_BUDGET_MS to zero for the approval child so the helper keeps control of its durable attempt count. Six native approval unit cases cover retained work, lost reply, target version change, changed intent, timeout and exhausted budget. The signed disposable SQLite and local workerd fixture observed a first retained-work 409 with the proposal still pending at the unchanged base, exactly one approval retry after lease release, and verified receipt and task readback at version 2. The fixture measured 150.2 ms on SQLite and 129.7 ms on workerd from the start of the completion request through verified readback.';
-ev: <pull/40/files>, cliRecovery:crates\/cli\/src\/retry.rs,
-  <blob/7080cb37a2bdece6f0db80701bf64c5d6c23805b/crates/cli/src/retry/approval.rs>,
-  <blob/7080cb37a2bdece6f0db80701bf64c5d6c23805b/crates/cli/src/retry/approval/tests.rs>,
-  <blob/7080cb37a2bdece6f0db80701bf64c5d6c23805b/qa/approval_recovery.py>,
-  cliRecovery:integrations\/agent-turn\/scripts\/review-apply.py, cliRecovery:qa\/test_review_apply.py.
+n: 'After a retained-work 409, use authorized exact-proposal, task status and node reads to establish the unchanged pending intent, completed work and unchanged base version before one native retry. Confirm the same reviewer and, on approval of a ticket edit, the exact successor in the signed outcome. Resolve a lost approval reply by signed readback alone. The PR 39 helper sets TIXOLOGY_RECOVERY_BUDGET_MS to zero for the approval child so the helper keeps control of its durable attempt count. Native tests cover retained work, lost reply, target version change, changed intent, timeout, exhausted budget, and preservation of the initiating cause with one terminal event per HTTP episode. The signed disposable SQLite and local workerd fixture observed a first retained-work 409 with the proposal still pending at the unchanged base, exactly one approval retry after lease release, and verified receipt and task readback at version 2. The integrated run at 1a73ff9 measured 153.0 ms on SQLite and 145.8 ms on local workerd from the start of the completion request through verified readback. The zero-budget control received only the original 409.';
+ev: <pull/40/files>, recoveryHead:crates\/cli\/src\/retry.rs,
+  recoveryHead:crates\/cli\/src\/retry\/approval.rs, recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs,
+  recoveryHead:qa\/approval_recovery.py, recoveryHead:qa\/README.md,
+  recoveryFollowup:integrations\/agent-turn\/scripts\/review-apply.py, recoveryFollowup:qa\/test_review_apply.py.
 
 :boundCliWatchOutages a d:;
 l: 'Keep reconnect recovery bounded while allowing healthy waits';
@@ -1358,29 +1361,42 @@ ev: cliRecovery:crates\/cli\/src\/main.rs, cliRecovery:crates\/cli\/src\/agent.r
 l: 'Bound broker acquisition and provider read retries';
 in: :cliTransientRecoveryChange;
 on: :signingSession,:secretDelivery,:cliFederatedProfiles,wc:;
-n: 'Retry transient Unix connection acquisition after private endpoint checks. An interrupted broker exchange ends without replaying an action. Bound inventory lock contention. Retry transient OIDC discovery and key reads. Resend a grant only after a verified pre-send failure or explicit protocol nonce rejection. Persist a refresh-in-progress flag before grant submission to fence a later invocation after ambiguity, interruption, or failure to accept and save replacement credentials.';
+n: 'Retry transient Unix connection acquisition after private endpoint checks. An interrupted broker exchange ends without replaying an action. Bound credential profile and inventory lock contention with one immediate attempt at zero. Retry transient JWT-SVID and X.509-SVID Workload API acquisition failures. Validate the fetched material before issuing any application request. Stop on configuration, authority or invalid credential responses. Retry transient OIDC discovery and key reads. A verified pre-send failure may retry a grant under the budget. One explicit DPoP nonce rejection permits protocol continuation even at zero. Persist a refresh-in-progress flag before grant submission to fence a later invocation after ambiguity, interruption, or failure to accept and save replacement credentials.';
 ev: cliRecovery:crates\/cli\/src\/session.rs, cliRecovery:crates\/cli\/src\/session\/tests.rs,
-  cliRecovery:crates\/cli\/src\/secrets_runtime\/worker.rs, cliRecovery:crates\/cli\/src\/oidc.rs,
-  cliRecovery:crates\/cli\/src\/lifecycle.rs, cliRecovery:crates\/cli\/src\/session\/recovery.rs,
-  cliRecovery:crates\/cli\/tests\/http.rs.
+  cliRecovery:crates\/cli\/src\/secrets_runtime\/worker.rs, recoveryProtocol:crates\/cli\/src\/oidc.rs,
+  cliRecovery:crates\/cli\/src\/session\/recovery.rs, cliRecovery:crates\/cli\/tests\/http.rs,
+  recoveryFollowup:crates\/cli\/src\/federation.rs, recoveryFollowup:crates\/cli\/src\/workload_tls.rs,
+  recoveryFollowup:crates\/cli\/src\/lifecycle.rs, recoveryFollowup:crates\/cli\/src\/recovery_budget.rs,
+  recoveryFollowup:crates\/cli\/src\/federation_tests.rs.
 
 :shareHookRecoveryBudget a d:;
 l: 'Share the callback deadline across child attempts';
 in: :cliTransientRecoveryChange;
-on: hooks:,:supervisedWorkerLoop,v:;
-n: 'Pass the remaining deadline to child CLI calls with slack for the child to settle. Keep the frozen outbox payload pending after exhaustion and suppress transient comment diagnostics in the host callback. The child applies the inherited deadline to recovery. The mock hook cases exercise child budgets and outbox state.';
-ev: cliRecovery:integrations\/agent-turn\/scripts\/tix_command.py,
-  cliRecovery:integrations\/agent-turn\/scripts\/turn-update.py,
+on: hooks:,:supervisedWorkerLoop,:observeScopedBuildActivity,:cliApprovalRecovery,v:;
+n: 'Pass the remaining deadline to child CLI calls with slack for the child to settle and suppress transient comment diagnostics in the host callback. Give build observer and review read probes a child budget bounded by their process timeout, with one initial probe at zero. A nonblocking outbox flock waits within the callback deadline and tries once at zero. Preserve the frozen outbox row on contention exhaustion. The private recovery-status output exposes only aggregate contended, recovered and exhausted lock counts. The mock cases cover bounded probes, short lock contention and zero-budget exhaustion.';
+ev: recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+  recoveryFollowup:integrations\/agent-turn\/scripts\/turn-update.py,
   cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
-  cliRecovery:crates\/cli\/src\/recovery_budget.rs, cliRecovery:qa\/agent_turn.py.
+  recoveryFollowup:crates\/cli\/src\/recovery_budget.rs, recoveryFollowup:qa\/agent_turn.py,
+  recoveryFollowup:integrations\/agent-turn\/scripts\/build-observer.py,
+  recoveryFollowup:qa\/test_build_observer.py, recoveryFollowup:qa\/test_review_apply.py.
 
 :reviewRetainedCliRecovery a d:;
 l: 'Review retained recovery observations after dispatch';
 in: :cliTransientRecoveryChange;
 on: :recoveryReports,:agentWorkflows,v:;
-n: 'Capture fixed categories in a bounded private journal independently of opt-in profiling. Keep a local scope for failures before target resolution. Summarize recovered and unresolved episodes, repeated recoveries and known coverage loss. Record the dispatch start and examine relevant scopes even after success. The phase skill propagates a run ID to isolate phase activity and uses the timestamp when workers lack the run ID. Resolve uncertain writes against server evidence before retrying.';
-ev: cliRecovery:AGENTS.md, cliRecovery:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md,
+n: 'Capture fixed categories in a bounded private journal independently of opt-in profiling. Keep a local scope for failures before target resolution. Resolve a federated profile origin from local configuration without fetching credentials. Record preflight failures using canonical command names and fixed reason labels without raw arguments, ticket IDs or credentials. Finalize an HTTP recovery once, preserving the initiating approval cause. Count each operation and reason once per episode and report repeated recoveries only across distinct episodes. Report known coverage loss. Record the dispatch start and examine relevant scopes even after success. The phase skill propagates a run ID to isolate phase activity and uses the timestamp when workers lack the run ID. Check authoritative evidence before deciding whether an uncertain write can be safely repeated. Check private outbox lock counts for bound workers.';
+ev: cliRecovery:AGENTS.md, recoveryFollowup:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md,
   cliRecovery:crates\/cli\/README.md\#review-transient-recovery-after-a-run,
-  cliRecovery:crates\/cli\/src\/execution_trace.rs, cliRecovery:crates\/cli\/src\/trace_store.rs,
-  cliRecovery:crates\/cli\/src\/execution_trace\/recovery.rs,
-  cliRecovery:crates\/cli\/src\/execution_trace\/recovery_tests.rs, cliRecovery:crates\/cli\/tests\/trace.rs.
+  recoveryHead:crates\/cli\/src\/execution_trace.rs, cliRecovery:crates\/cli\/src\/trace_store.rs,
+  recoveryHead:crates\/cli\/src\/execution_trace\/recovery.rs,
+  recoveryHead:crates\/cli\/src\/execution_trace\/recovery_tests.rs, recoveryHead:crates\/cli\/tests\/trace.rs,
+  recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs.
+
+:preserveCliProtocolAndCommitProgress a d:;
+l: 'Allow provisioning recovery and report confirmed server acceptance';
+in: :cliTransientRecoveryChange;
+on: :cli,:siteSetup,:claimResume,wc:,hooks:;
+n: 'Allow deployment verification to retry a temporary 404 or DNS or TLS provisioning failure after fresh deployment. Ordinary authority status retains terminal 404 behavior. If local binding persistence or lease bookkeeping fails after a confirmed task operation, return exit 3 with the server acceptance and direct the caller to inspect the ticket and binding before repeating the operation.';
+ev: recoveryProtocol:crates\/cli\/src\/setup.rs, recoveryProtocol:crates\/cli\/src\/agent.rs,
+  recoveryProtocol:crates\/cli\/tests\/recovery.rs.

@@ -1,6 +1,7 @@
 """Adapter regression tests with a controlled tix process at the delivery boundary."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import fcntl
 import json
 import os
@@ -326,7 +327,7 @@ class AgentTurn(unittest.TestCase):
                 deadline = time.monotonic() + 2.5
                 while time.monotonic() < deadline and not delivery.done():
                     if outbox.exists():
-                        with sqlite3.connect(outbox) as db:
+                        with closing(sqlite3.connect(outbox)) as db:
                             found = db.execute(
                                 "SELECT name FROM sqlite_master WHERE name='delivery_lock_recovery'"
                             ).fetchone()
@@ -373,7 +374,8 @@ class AgentTurn(unittest.TestCase):
         with lock_path.open("a") as holder:
             fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertIn("pending", self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="0").stderr)
-            with sqlite3.connect(outbox, timeout=0.25) as database, sqlite3.connect(outbox) as writer:
+            with (closing(sqlite3.connect(outbox, timeout=0.25)) as database,
+                  closing(sqlite3.connect(outbox)) as writer):
                 writer.execute("BEGIN IMMEDIATE")
                 with lock_path.open("a") as contender:
                     self.assertFalse(acquire(database, contender, time.monotonic()))

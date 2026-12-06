@@ -17,6 +17,9 @@ PREFIX wt: <crates/worker/tests/>
 PREFIX cl: <crates/cli/src/>
 PREFIX ct: <crates/cli/tests/>
 PREFIX cliRecovery: <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/>
+PREFIX recoveryHead: <https://github.com/Epiphytic/tixology/blob/1a73ff956d8e559f88a7b623b2eb21e2427bc5cc/>
+PREFIX recoveryProtocol: <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/>
+PREFIX recoveryFollowup: <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/>
 PREFIX id: <crates/identity/src/>
 PREFIX it: <crates/identity/tests/>
 PREFIX m: <migrations/>
@@ -318,9 +321,13 @@ t: qa:setup-keyring.sh, ct:keystore.rs, <crates/cli/README.md#release-footprint>
 :cliFederatedProfiles a k:;
 u: :signingProfiles;
 l: 'Interactive OIDC and SPIFFE workload profiles';
-c: 'An explicit OIDC profile uses a browser, a one-shot loopback callback, PKCE S256, state and nonce. The CLI validates the ID token for the login client, checks at_hash when present and derives its project principal from the separately validated API access token. It stores session credentials in the OS keystore, refreshes tokens and supports logout. DPoP token and resource requests use separate proof forms. A qualifying resource nonce challenge retries once with a fresh proof, including watch upgrades. A JWT-SVID profile fetches a token for the pinned identity and audience from the local Workload API. An X.509-SVID profile presents the selected certificate on HTTPS and secure WebSockets. OIDC discovery and key reads can retry transient failures. A grant exchange retries a verified pre-send connection failure or one explicit DPoP nonce rejection. An ambiguous authorization-code or refresh-token exchange returns an uncertain outcome and directs the caller to log in again. Before submitting a refresh, the CLI persists a flag under the serialized profile lock. A flagged profile cannot submit another refresh until the flag is cleared after storing a replacement session, after a definite exchange failure, or by login or logout.';
-i: cliRecovery:crates\/cli\/src\/oidc.rs, cl:federation.rs, cl:workload_tls.rs, cl:auth.rs, cl:main.rs, cl:keystore.rs;
-t: cliRecovery:crates\/cli\/src\/oidc.rs, cliRecovery:crates\/cli\/tests\/http.rs, it:jwt.rs, qa:oidc_session.py.
+c: 'An explicit OIDC profile uses a browser, a one-shot loopback callback, PKCE S256, state and nonce. The CLI validates the ID token for the login client, checks at_hash when present and derives its project principal from the separately validated API access token. It stores session credentials in the OS keystore, refreshes tokens and supports logout. DPoP token and resource requests use separate proof forms. A qualifying resource nonce challenge retries once with a fresh proof, including watch upgrades. A JWT-SVID profile fetches a token for the pinned identity and audience from the local Workload API. An X.509-SVID profile presents the selected certificate on HTTPS and secure WebSockets. OIDC discovery and key reads can retry transient failures. A grant exchange retries a verified pre-send connection failure within the recovery budget. One explicit DPoP nonce challenge permits a fresh proof even when the recovery budget is zero. An ambiguous authorization-code or refresh-token exchange returns an uncertain outcome and directs the caller to log in again. Before submitting a refresh, the CLI persists a flag under the serialized profile lock. A flagged profile cannot submit another refresh until the flag is cleared after storing a replacement session, after a definite exchange failure, or by login or logout. Credential profile and inventory locks wait under the caller budget and try once at zero. JWT-SVID and X.509-SVID acquisition retry transient Workload API connection, unavailable and deadline failures under the recovery window. Configuration, authority and invalid credential responses stop acquisition. The CLI checks the returned identity and applicable audience before use. Workload API recovery applies only to fetching credentials.';
+i: recoveryProtocol:crates\/cli\/src\/oidc.rs, recoveryFollowup:crates\/cli\/src\/federation.rs,
+  recoveryFollowup:crates\/cli\/src\/workload_tls.rs, recoveryFollowup:crates\/cli\/src\/recovery_budget.rs,
+  cl:auth.rs, cl:main.rs, cl:keystore.rs;
+t: recoveryProtocol:crates\/cli\/src\/oidc.rs, cliRecovery:crates\/cli\/tests\/http.rs,
+  recoveryFollowup:crates\/cli\/src\/federation_tests.rs, it:jwt.rs, qa:oidc_session.py;
+r:seeAlso :workerCredentialLifecycle, :recoveryReports.
 
 :operations a k:;
 u: :release;
@@ -341,10 +348,10 @@ t: cf:tests\/sites.tftest.hcl, cf:tests\/test_deploy.py,
 :siteSetup a k:;
 u: :cloudflareSites;
 l: 'Named-site setup and initial epoch provisioning';
-c: 'Init deploy selects a site and checkout, defaulting to dev. Setup prompts without echoing tokens and reuses settings and distinct OS-keystore profiles. Authenticated cf discovers the account and most-specific active zones and issues account tokens. Onboarding saves settings privately, verifies the provisioning token scoped to Workers Scripts Write and configured zone routes, and probes the bucket-scoped R2 credential before delivery. Failed delivery triggers revocation. After operator approval of a saved plan, setup verifies the HTTPS cold root and issues the first epoch. Later issuance uses an authority command. Operator-key upgrades require explicit Terraform apply before issuance.';
-i: cl:init.rs, cl:setup.rs, cl:setup\/config.rs,
+c: 'Init deploy selects a site and checkout, defaulting to dev. Setup prompts without echoing tokens and reuses settings and distinct OS-keystore profiles. Authenticated cf discovers the account and most-specific active zones and issues account tokens. Onboarding saves settings privately, verifies the provisioning token scoped to Workers Scripts Write and configured zone routes, and probes the bucket-scoped R2 credential before delivery. Failed delivery triggers revocation. After operator approval of a saved plan, setup verifies the HTTPS cold root and issues the first epoch. During fresh deployment verification, a 404 or a DNS or TLS provisioning failure can be retried within the recovery window. Ordinary authority status treats 404 as terminal. Later issuance uses an authority command. Operator-key upgrades require explicit Terraform apply before issuance.';
+i: cl:init.rs, recoveryProtocol:crates\/cli\/src\/setup.rs, cl:setup\/config.rs,
   cf:deploy.sh, cf:credentials.py, cf:discovery.py, doc:operations.md;
-t: ct:init.rs, ct:http.rs,
+t: recoveryProtocol:crates\/cli\/src\/setup.rs, ct:init.rs, ct:http.rs,
   cf:tests\/test_deploy.py, cf:tests\/test_credentials.py, cf:tests\/test_discover.py, qa:setup-keyring.sh.
 
 :verification a k:;
@@ -414,19 +421,21 @@ r:seeAlso :maintainIndependentOntologyReview, :observeScopedBuildActivity.
 :agentWorkflows a k:;
 u: :tasks;
 l: 'Predetermined assignments and dynamic worker pools';
-c: 'A lead can create ticket dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both use signer-scoped claims and dependency readiness. Repository agents track new work on dev and resume active claims. Manual sessions request 900-second leases and renew by heartbeat. Codex uses a bound session for turn updates. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker. Coordinators can use read-only snapshots and a local phase ledger to check worker progress and review coverage. At dispatch the supervising agent assigns a shared recovery run ID and records the start time in epoch milliseconds. After execution, including successful runs, the supervisor reviews the run-filtered report for each participating checkout and project and checks the local journal for failures before target selection. A start-time filter covers workers that did not receive the run ID. The supervisor checks server receipts before retrying uncertain writes and records recurring or unresolved issues on the supervising ticket, with the outcome and coverage gaps in the handoff.';
+c: 'A lead can create ticket dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both use signer-scoped claims and dependency readiness. Repository agents track new work on dev and resume active claims. Manual sessions request 900-second leases and renew by heartbeat. Codex uses a bound session for turn updates. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker. Coordinators can use read-only snapshots and a local phase ledger to check worker progress and review coverage. At dispatch the supervising agent assigns a shared recovery run ID and records the start time in epoch milliseconds. After execution, including successful runs, the supervisor reviews the run-filtered report for each participating checkout and project and checks the local journal for failures before target selection. A start-time filter covers workers that did not receive the run ID. For bound workers, the supervisor also reviews the private outbox lock counts. The supervisor checks authoritative evidence before deciding whether a write can be safely repeated and records recurring or unresolved issues on the supervising ticket, with the outcome and coverage gaps in the handoff.';
 i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
-  cl:agent.rs, cliRecovery:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md;
+  cl:agent.rs, recoveryFollowup:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md;
 t: qa:live_agent_workflow.py, ac:, pp:,
   wp:.
 
 :observeScopedBuildActivity a k:;
 u: :continuousOntologyReview;
 l: 'Observe live build work and review handoffs';
-c: 'Under review in PR 37. A read-only scoped observer compares registered local process births, current ticket status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting ticket or graph revisions. It deduplicates evidenced ticket creations, claims, completions and informational comments while reporting scope and telemetry gaps. Ticket IDs in resulting revisions, creation receipts and lifecycle traces follow the server grammar of 1 to 128 ASCII letters, digits, hyphens or underscores, including leading hyphens and underscores. Validate the revisions of a recorded outcome before adding its ledger entry or counting its created tickets. When an entry fails validation during a proposal scan, skip it, report the invalid entry count and incomplete coverage, and continue through later entries and pages within the configured limit.';
-i: <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
+c: 'Under review in PR 37. A read-only scoped observer compares registered local process births, current ticket status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting ticket or graph revisions. It deduplicates evidenced ticket creations, claims, completions and informational comments while reporting scope and telemetry gaps. Ticket IDs in resulting revisions, creation receipts and lifecycle traces follow the server grammar of 1 to 128 ASCII letters, digits, hyphens or underscores, including leading hyphens and underscores. Validate the revisions of a recorded outcome before adding its ledger entry or counting its created tickets. When an entry fails validation during a proposal scan, skip it, report the invalid entry count and incomplete coverage, and continue through later entries and pages within the configured limit. Tix probes share their wall-clock timeout with the native recovery budget and allow one initial read at zero.';
+i: recoveryFollowup:integrations\/agent-turn\/scripts\/build-observer.py,
+  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+  <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
-t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, qa:test_build_observer.py;
+t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, recoveryFollowup:qa\/test_build_observer.py;
 r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes.
 
 
@@ -434,9 +443,9 @@ r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes.
 u: :queue;
 l: 'Resume the current principal and preserve lease identity';
   r:seeAlso :acknowledgeClaimedTicketRevisions, :cliHttpRecovery, :workflowQueueWatches;
-c: 'The signed claim-next mutation returns the oldest live ready claim still readable and claimable by the caller, breaking ties by ticket ID. Resumption preserves token, claim identity and deadline and adds a status verification instruction. A new claim receives its own token and generation. Reacquisition preserves the effective revision, pinned context and pending proposal. Processes authenticated as the same project principal share the claim. Managed CLI lease bindings keep that principal across federated credential refresh. The CLI alias next-task uses the same behavior and assembles the context pages for caller output. Automatic request retries require a known pre-send failure. A lost claim response can leave a live claim and returns an uncertain outcome without automatic replay.';
-i: d:tasks.rs, m:0010_agent_claims.sql, cl:agent.rs;
-t: ac:, wp:, qa:oidc_session.py, cliRecovery:crates\/cli\/src\/agent.rs, cliRecovery:crates\/cli\/tests\/recovery.rs.
+c: 'The signed claim-next mutation returns the oldest live ready claim still readable and claimable by the caller, breaking ties by ticket ID. Resumption preserves token, claim identity and deadline and adds a status verification instruction. A new claim receives its own token and generation. Reacquisition preserves the effective revision, pinned context and pending proposal. Processes authenticated as the same project principal share the claim. Managed CLI lease bindings keep that principal across federated credential refresh. The CLI alias next-task uses the same behavior and assembles the context pages for caller output. Automatic request retries require a known pre-send failure. A lost claim response can leave a live claim and returns an uncertain outcome without automatic replay. After the server accepts a claim, failure to persist its local binding or lease bookkeeping returns exit 3 and directs the caller to check the ticket and binding.';
+i: d:tasks.rs, m:0010_agent_claims.sql, recoveryProtocol:crates\/cli\/src\/agent.rs;
+t: ac:, wp:, qa:oidc_session.py, recoveryProtocol:crates\/cli\/tests\/recovery.rs.
 
 :claimContext a k:;
 u: :context;
@@ -470,8 +479,8 @@ u: :reviewedProposals;
 l: 'Recover a reviewed ticket edit blocked by retained work';
 c: 'In an explicit signing session, an independent reviewer reads the full proposal with tix approvals show and decides whether to approve the exact ticket edit. The helper exposes the proposal ID, digest, target, base version and outcome. Applying requires the reviewed digest for the pending proposal and checks the target version before sending approval. An atomically updated private receipt binds the decision and attempt count to the origin, project, reviewer public key and proposal ID. It records the retained-work HTTP 409 and work revision separately from the pending proposal outcome. On resume, the same signer reads the exact proposal under current review authority, then checks that a pending proposal still matches the reviewed digest and that its ticket is completed at the unchanged base version before the one permitted retry. The service rechecks authority and mutation constraints on approval. Optional polling has a wait budget of up to 30 seconds with backoff capped at eight seconds and a five-second timeout per CLI call. A changed proposal or base version requires review. A second retained-work conflict exhausts the decision. An interrupted or ambiguous attempt is reconciled by signed reads without replay. A terminal receipt records the observed outcome, service reviewer, review time and whether that reviewer matches the recorded decision. For an approval, the helper checks the expected next revision and proposed fields and preserves verified readback across later ticket edits. The helper sets a zero native recovery budget for its approval child so its private receipt governs every approval attempt.';
 i: recovery:integrations\/agent-turn\/scripts\/review-apply.py,
-  recovery:integrations\/agent-turn\/README.md\#recover-a-ticket-edit-approval, d:proposals.rs, cliRecovery:integrations\/agent-turn\/scripts\/review-apply.py;
-t: recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py, cliRecovery:qa\/test_review_apply.py;
+  recovery:integrations\/agent-turn\/README.md\#recover-a-ticket-edit-approval, d:proposals.rs, recoveryFollowup:integrations\/agent-turn\/scripts\/review-apply.py;
+t: recovery:qa\/test_review_apply.py, recovery:qa\/review_apply_local.py, recoveryFollowup:qa\/test_review_apply.py;
 r:seeAlso :reviewedTicketEditRecoveryChange, :observeScopedBuildActivity, :cliApprovalRecovery.
 
 :workflowQueueWatches a k:;
@@ -486,21 +495,22 @@ r:seeAlso :cliWatchRecovery.
 :hostTurnHooks a k:;
 u: :tasks;
 l: 'Claim-bound turn updates from agent host hooks';
-c: 'POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, ticket, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Exhaustion keeps the frozen payload pending for explicit retry. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.';
+c: 'POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, ticket, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.';
   r:seeAlso :verification;
-i: <AGENTS.md>, h:README.md, cliRecovery:integrations\/agent-turn\/scripts\/tix_command.py,
-  cliRecovery:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
+i: <AGENTS.md>, h:README.md, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+  recoveryFollowup:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
   d:tasks.rs, cl:agent.rs;
-t: qa:worktree_identities.py, qa:plugin_discovery.py, cliRecovery:qa\/agent_turn.py, qa:live_agent_turn.py, ac:.
+t: qa:worktree_identities.py, qa:plugin_discovery.py, recoveryFollowup:qa\/agent_turn.py, qa:live_agent_turn.py, ac:.
 
 :workerCredentialLifecycle a k:;
 u: :signingProfiles;
 l: 'Bind, renew and collect disposable worker credentials';
   r:seeAlso :delegateScopedSecretManagement, :fenceSecretDeliveryAndCustody;
-c: 'Bindings and inventory carry public references. Keys and ordinary lease tokens use Keychain or Secret Service. Session leases stay in memory. Completion retires the active token. A bound heartbeat refreshes the stored deadline. Launch registers process identity. Signing sessions defer OS collection. Manual and periodic sweeps retire expired tokens. Collection protects live worktrees and offline volumes, detects moves and deletions, removes retired keys with their enrollments and retries failures independently. New managed workers have 24 hours to attach. Live attached processes or bound leases protect managed keys. Manual profiles, cold roots and epoch keys are outside managed inventory. Server revocation is separate. Isolate OS accounts or keychains to restrict cross-worker access. Local credential inventory lock contention has a bounded wait and reports an error when the holder outlasts it.';
-i: cliRecovery:crates\/cli\/src\/lifecycle.rs, cl:keystore.rs,
-  h:scripts\/agent-launch.py, rc:;
-t: qa:credential_gc.py, ct:keystore.rs, qa:worktree_identities.py, qa:live_agent_turn.py, cliRecovery:crates\/cli\/src\/lifecycle.rs.
+c: 'Bindings and inventory carry public references. Keys and ordinary lease tokens use Keychain or Secret Service. Session leases stay in memory. Completion retires the active token. A bound heartbeat refreshes the stored deadline. Launch registers process identity. Signing sessions defer OS collection. Manual and periodic sweeps retire expired tokens. Collection protects live worktrees and offline volumes, detects moves and deletions, removes retired keys with their enrollments and retries failures independently. New managed workers have 24 hours to attach. Live attached processes or bound leases protect managed keys. Manual profiles, cold roots and epoch keys are outside managed inventory. Server revocation is separate. Isolate OS accounts or keychains to restrict cross-worker access. Local credential inventory lock contention has a bounded wait and reports an error when the holder outlasts it. If local lease bookkeeping fails after the service accepts a claim, heartbeat or completion, the CLI returns exit 3 with the confirmed server acceptance and tells the caller to inspect the ticket and binding before retrying.';
+i: recoveryFollowup:crates\/cli\/src\/lifecycle.rs, recoveryFollowup:crates\/cli\/src\/recovery_budget.rs,
+  recoveryProtocol:crates\/cli\/src\/agent.rs, cl:keystore.rs, h:scripts\/agent-launch.py, rc:;
+t: qa:credential_gc.py, ct:keystore.rs, qa:worktree_identities.py, qa:live_agent_turn.py,
+  recoveryFollowup:crates\/cli\/src\/lifecycle.rs, recoveryProtocol:crates\/cli\/tests\/recovery.rs.
 
 :signingSession a k:;
 u: :signingProfiles;
@@ -590,20 +600,22 @@ t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py.
 :cliHttpRecovery a k:;
 u: :cli;
 l: 'Bounded HTTP interruption recovery';
-c: 'The CLI backs off with jitter and honors delta-seconds or HTTP-date Retry-After when another attempt fits the default 15-second recovery window. A caller can shorten the deadline with TIXOLOGY_RECOVERY_BUDGET_MS. Zero permits the initial operation and disables recovery. Reads can recover from a truncated body. The CLI stages streamed exports in a private temporary file and copies the completed response to stdout once. Read-only POSTs, digest-checked handoff and provisioning, and identical claim-bound turn updates can retry after possible dispatch. Claim-next, heartbeat and generic writes can retry only after a known pre-send failure. A transient HTTP status, including 408 or 429, does not establish that a mutation was never dispatched. A later rejection preserves prior write ambiguity. For selected ambiguous mutations the CLI can refresh authorized state while returning an uncertain outcome. A first retained-work conflict on a direct ticket edit is terminal. Reconciliation of an earlier ambiguous edit would require a complete edit without attribution or lease fields, matching archived author and exact successor, and current task path and contents that match the archive. A native approval can follow its own bounded recovery path.';
-i: cliRecovery:crates\/cli\/src\/main.rs, cliRecovery:crates\/cli\/src\/retry.rs,
-  cliRecovery:crates\/cli\/src\/recovery_budget.rs;
-t: cliRecovery:crates\/cli\/tests\/recovery.rs, cliRecovery:crates\/cli\/src\/retry\/scenarios.rs, cliRecovery:crates\/cli\/tests\/recovery_budget.rs;
+c: 'The CLI backs off with jitter and honors delta-seconds or HTTP-date Retry-After when another attempt fits the default 15-second recovery window. A caller can shorten the deadline with TIXOLOGY_RECOVERY_BUDGET_MS. Zero permits the initial operation and disables transient replay. An explicit OIDC DPoP nonce challenge still permits one protocol continuation. Reads can recover from a truncated body. The CLI stages streamed exports in a private temporary file and copies the completed response to stdout once. Read-only POSTs, digest-checked handoff and provisioning, and identical claim-bound turn updates can retry after possible dispatch. Claim-next, heartbeat and generic writes can retry only after a known pre-send failure. A transient HTTP status, including 408 or 429, does not establish that a mutation was never dispatched. A later rejection preserves prior write ambiguity. For selected ambiguous writes, authorized generic receipt observation can check current state but cannot prove that the write committed. The CLI preserves exit 3 and does not replay the write. A first retained-work HTTP 409 on a direct ticket PUT returns an error. Archived ticket revisions do not reconcile ambiguous CLI writes. A native approval can follow its own bounded recovery path.';
+i: cliRecovery:crates\/cli\/src\/main.rs, recoveryHead:crates\/cli\/src\/retry.rs,
+  recoveryFollowup:crates\/cli\/src\/recovery_budget.rs;
+t: recoveryHead:crates\/cli\/tests\/recovery.rs, recoveryHead:crates\/cli\/src\/retry\/scenarios.rs,
+  cliRecovery:crates\/cli\/tests\/recovery_budget.rs;
 r:seeAlso :claimResume, :claimedTicketRevisions, :cliApprovalRecovery, :recoveryReports.
 
 :cliApprovalRecovery a k:;
 u: :reviewedProposals;
 l: 'Reconcile a native CLI approval and retry a retained-work rejection once';
-c: 'For a bodyless approval POST within the recovery budget, the CLI uses the same principal to read the exact proposal under current review authority and excludes self-review. After a retained-work HTTP 409, a pending ticket edit is eligible for one retry. Signed reads must show the same proposal intent, completed ticket status and the unchanged target base version. The service rechecks review authority and mutation constraints on the retry. Recovery returns an approved, stale or ineligible disposition confirmed by signed proposal readback for the same reviewer. An approved ticket edit must name the target and exact successor revision in the receipt. A lost reply permits receipt reconciliation only. An unconfirmed recovery returns exit 3 and direct the reviewer to inspect the proposal and target before another approval. The PR 39 helper disables native recovery in its approval child to preserve the attempt count in its own receipt.';
-i: cliRecovery:crates\/cli\/src\/retry\/approval.rs, cliRecovery:crates\/cli\/src\/retry.rs,
-  cliRecovery:crates\/cli\/src\/agent.rs, cliRecovery:integrations\/agent-turn\/scripts\/review-apply.py;
-t: cliRecovery:crates\/cli\/src\/retry\/approval\/tests.rs, cliRecovery:qa\/approval_recovery.py,
-  cliRecovery:qa\/test_review_apply.py;
+c: 'For a bodyless approval POST within the recovery budget, the CLI uses the same principal to read the exact proposal under current review authority and excludes self-review. After a retained-work HTTP 409, a pending ticket edit is eligible for one retry. Signed reads must show the same proposal intent, completed ticket status and the unchanged target base version. The service rechecks review authority and mutation constraints on the retry. Recovery returns an approved, stale or ineligible disposition confirmed by signed proposal readback for the same reviewer. An approved ticket edit must name the target and exact successor revision in the receipt. A lost reply permits receipt reconciliation only. An unconfirmed recovery returns exit 3 and directs the reviewer to inspect the proposal and target before another approval. The PR 39 helper disables native recovery in its approval child to preserve the attempt count in its own receipt. Its read probes inherit the bounded caller budget and still allow one initial read at zero.';
+i: recoveryHead:crates\/cli\/src\/retry\/approval.rs, recoveryHead:crates\/cli\/src\/retry.rs,
+  cliRecovery:crates\/cli\/src\/agent.rs, recoveryFollowup:integrations\/agent-turn\/scripts\/review-apply.py,
+  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py;
+t: recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs, recoveryHead:qa\/approval_recovery.py,
+  recoveryFollowup:qa\/test_review_apply.py;
 r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange.
 
 :cliWatchRecovery a k:;
@@ -617,10 +629,12 @@ r:seeAlso :watches, :watchRecovery, :workflowQueueWatches, :recoveryReports.
 :recoveryReports a k:;
 u: :verification;
 l: 'Private CLI recovery reports';
-c: 'tix trace recovery-report emits versioned local JSON without contacting the service or loading a signer. A project journal is scoped to the resolved origin, project and Git common directory. Linked worktrees share that journal. Outside Git the project journal uses origin and project. Pre-resolution errors use a local checkout or current-directory journal, selected with --local or when no target resolves. Recording is enabled independently of opt-in profiling. --since-ms and --run-id filter by epoch milliseconds and the tagged run. The private journal keeps at most 512 records, 512 KiB of event data and seven days, pruned on append and report. It retains categorized observations with timing, pseudonymous invocation and attempt correlation, and a terminal event for a failed command. Quiet success without recovery events leaves no journal entry. The report groups recovered and unresolved episodes and shows repeated recoveries and known record loss. Debug diagnostics go to stderr. Retained observations cannot establish the absence of an interruption.';
-i: cliRecovery:crates\/cli\/src\/execution_trace.rs, cliRecovery:crates\/cli\/src\/trace_store.rs, cliRecovery:crates\/cli\/src\/execution_trace\/recovery.rs, cliRecovery:AGENTS.md,
-  cliRecovery:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md, cliRecovery:crates\/cli\/README.md\#review-transient-recovery-after-a-run;
-t: cliRecovery:crates\/cli\/tests\/trace.rs, cliRecovery:crates\/cli\/src\/execution_trace\/recovery_tests.rs;
+c: 'tix trace recovery-report emits versioned local JSON without contacting the service or loading a signer. A project journal is scoped to the resolved origin, project and Git common directory. Linked worktrees share that journal. Outside Git the project journal uses origin and project. Pre-resolution errors use a local checkout or current-directory journal, selected with --local or when no target resolves. An explicit federated profile can supply the origin from local configuration before credential acquisition. Parse and credential preflight failures retain canonical command names and fixed reason labels with elapsed time and exit status. Raw arguments, ticket IDs, credentials and provider diagnostics are excluded from recovery records. Recording is enabled independently of opt-in profiling. --since-ms and --run-id filter by epoch milliseconds and the tagged run. The private journal keeps at most 512 records, 512 KiB of event data and seven days, pruned on append and report. It retains categorized observations with timing, pseudonymous invocation and attempt correlation, and a terminal event for a failed command. Quiet success without recovery events leaves no journal entry. The report groups observations by invocation, operation and episode and uses the latest retained outcome. Each observed operation and reason counts once per episode, including when several attempts carry that reason. A repeated recovery requires distinct recovered episodes. Native approval keeps the initiating cause through finalization and records one terminal outcome for the HTTP episode. The report exposes known dropped and evicted events. Debug diagnostics go to stderr. Retained observations cannot establish the absence of an interruption.';
+i: recoveryHead:crates\/cli\/src\/execution_trace.rs, cliRecovery:crates\/cli\/src\/trace_store.rs,
+  recoveryHead:crates\/cli\/src\/execution_trace\/recovery.rs, recoveryHead:crates\/cli\/src\/retry.rs, cliRecovery:AGENTS.md,
+  recoveryFollowup:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md, cliRecovery:crates\/cli\/README.md\#review-transient-recovery-after-a-run;
+t: recoveryHead:crates\/cli\/tests\/trace.rs, recoveryHead:crates\/cli\/src\/execution_trace\/recovery_tests.rs,
+  recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs;
 r:seeAlso :executionTraces, :agentWorkflows.
 
 # Links to proposals in the history graph.
