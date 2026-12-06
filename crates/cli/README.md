@@ -233,8 +233,6 @@ Use the resulting `jwt:…` principal as a recipient or assignee in delegation,
 handoff, and reassignment. A project’s Nostr operator can pass it as the
 recipient to `tixology bootstrap`.
 
-<a name="watch-task-status"></a>
-
 ## Preflight a Turtle publication
 
 ```sh
@@ -259,6 +257,8 @@ The signed import route still uses its existing 64 KiB JSON envelope and
 2,048-statement limit. A preflight result can be reproduced from the source
 after an exit. Server-side staging and upload lookup by manifest require
 multipart publication support.
+
+<a name="watch-task-status"></a>
 
 ## Watch tix status
 
