@@ -12,7 +12,7 @@ A builder can leave a finished patch behind when its lease expires. Preserve the
 
 #### 2a. Describe workflow options as versioned Tixology plugins
 
-Tracking ticket `tixology-knf.2.1`.
+Live tix `workflow-handoffs-2a` · Beads `tixology-knf.2.1`.
 
 W1 shipped in [#34](https://github.com/Epiphytic/tixology/pull/34). Deliver 2a through 2d in order before enabling generic claimers on a managed queue. These are proposed features. Today the host skills describe procedures in prose.
 
@@ -23,7 +23,7 @@ W1 shipped in [#34](https://github.com/Epiphytic/tixology/pull/34). Deliver 2a t
 
 #### 2b. Install, select and update workflow packages with user consent
 
-Tracking ticket `tixology-knf.2.2`.
+Live tix `workflow-handoffs-2b` · Beads `tixology-knf.2.2`.
 
 - [ ] Include the official package catalog with the attested CLI release and install it under user-global configuration on first setup. Support offline operation. Keep shipped versions immutable, preserve user-authored Turtle packages in a separate namespace, and resolve project selections once into explicit version/digest pins inherited by worktrees. Reject identifier collisions and incompatible engine versions with actionable diagnostics. Define a declarative binding from a tool operation to a registered adapter with typed arguments; new executable adapters require separate installation and consent.
 - [ ] Offer automatic updates during interactive setup. Show publisher, package scope and what future upgrades may activate. Silence, declining, and unattended setup leave automatic activation off. Persist inspectable, revocable consent per source. With consent, CLI upgrades validate and atomically install compatible workflow updates for future selections. Changed publisher, new tool permissions, incompatible rules, or broader effects require fresh consent. Repositories cannot grant user consent. Preview differences, pin, update manually and roll back offline. A failed upgrade must leave the last valid version usable.
@@ -32,7 +32,7 @@ Tracking ticket `tixology-knf.2.2`.
 
 #### 2c. Persist role handoffs and evidence
 
-Tracking ticket `tixology-knf.2.3`.
+Live tix `workflow-handoffs-2c` · Beads `tixology-knf.2.3`.
 
 - [ ] In the official reviewed-build package, model scoped, ready to build, building, ready for review, in review, ready to push, integrating and done. Atomically record each handoff, release the old lease, retain exact revision and artifact location, and publish an event. A standby agent on another host must be able to retrieve the patch. Reject stale generations and make replay idempotent.
 - [ ] Separate build, review and integration authority. Enforce independent review for required workflows and record reviewer, evidence and reviewed SHA. Changes requested go back to build with findings. A replacement patch needs fresh approval. A phase review can cover its child integration evidence.
@@ -40,7 +40,7 @@ Tracking ticket `tixology-knf.2.3`.
 
 #### 2d. Reconcile merges and work covered by another ticket
 
-Tracking ticket `tixology-knf.2.4`.
+Live tix `workflow-handoffs-2d` · Beads `tixology-knf.2.4`.
 
 - [ ] Use the same durable state for ready, watch and claim, including explicit claims. A successful builder handoff atomically stores a retrievable artifact, ticket revision and PR head and removes the ticket from the build queue. A lost response, terminated builder or expired reviewer lease must resume the responsible stage. Comments remain informational.
 - [ ] Record the expected repository, target branch and reviewed head at integration. After a GitHub merge, an authorized integration worker verifies the remote evidence and commits the merge SHA and final ticket state together. Handle manual authorized merges, supported GitHub merge methods, stacked PRs, a lost callback and a crash immediately after merge. Reconcile from a durable cursor on startup and periodically. Validate the actual reviewed change reached the intended target before releasing dependents. Conflicting or unverifiable evidence goes to the integration queue for investigation.
