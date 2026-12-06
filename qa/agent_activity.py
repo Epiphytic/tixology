@@ -1,6 +1,8 @@
 """Acceptance tests for the host-side action outbox and Git enrollment."""
 
 import argparse
+from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -9,13 +11,15 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
-from activity import Outbox, enroll, resolve, send_action
+import activity
+from activity import Outbox, enroll, flush_bound, resolve, send_action
 
 
 class HostActivity(unittest.TestCase):
@@ -32,7 +36,7 @@ class HostActivity(unittest.TestCase):
         self.second = self.root / "second"
         self.git(self.repo, "worktree", "add", "--detach", "-q", self.first)
         self.git(self.repo, "worktree", "add", "--detach", "-q", self.second)
-        self.state = self.root / "state"
+        self.state = self.root / "state" / "tixology" / "action-outbox"
         self.signer = "a" * 64
         self.origin = "https://example.invalid"
         self.generation = "b" * 64
@@ -45,17 +49,32 @@ class HostActivity(unittest.TestCase):
                             "codex", now=time)
 
     def test_parallel_worktrees_move_and_path_reuse(self):
-        first = enroll(self.first)
-        second = enroll(self.second)
+        def begin(path):
+            outbox = Outbox(self.state, enroll(path))
+            return outbox, self.start(outbox)
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            (first_outbox, first_run), (second_outbox, second_run) = workers.map(begin, (self.first, self.second))
+        first, second = first_outbox.worktree, second_outbox.worktree
         self.assertNotEqual(first, second)
+        self.assertIsNone(first_outbox.timeline(second_run))
+        self.assertIsNone(second_outbox.timeline(first_run))
         moved = self.root / "moved"
         self.git(self.repo, "worktree", "move", self.first, moved)
         self.assertEqual(enroll(moved), first)
         self.assertEqual(resolve(self.repo, first), moved)
         self.git(self.repo, "worktree", "remove", moved)
         self.assertIsNone(resolve(self.repo, first))
+        historical = self.read_local_status(first)["runs"]
+        self.assertEqual([row["run_id"] for row in historical], [first_run])
         self.git(self.repo, "worktree", "add", "--detach", "-q", moved)
         self.assertNotEqual(enroll(moved), first)
+
+    def test_ambient_git_directory_cannot_redirect_a_worktree_binding(self):
+        expected = enroll(self.first)
+        other_git = self.git(self.second, "rev-parse", "--absolute-git-dir")
+        with patch.dict(os.environ, GIT_DIR=other_git, GIT_WORK_TREE=str(self.second)):
+            self.assertEqual(enroll(self.first), expected)
 
     def test_copied_checkout_gets_its_own_worktree_id(self):
         original = enroll(self.repo)
@@ -93,6 +112,9 @@ class HostActivity(unittest.TestCase):
         resumed = self.start(outbox, time=1001)
         outbox.end(resumed, "success", now=1002)
         self.assertEqual(outbox.timeline(crashed), {"last_seen": 1000, "outcome": "unknown"})
+        reported = {row["run_id"]: row for row in self.read_local_status()["runs"]}
+        self.assertEqual(reported[crashed]["outcome"], "unknown")
+        self.assertEqual(reported[crashed]["last_seen"], 1000)
         self.assertEqual(outbox.timeline(resumed), {"last_seen": 1002, "outcome": "success"})
         self.assertEqual(self.state.stat().st_mode & 0o777, 0o700)
         self.assertEqual(outbox.path.stat().st_mode & 0o777, 0o600)
@@ -135,6 +157,50 @@ class HostActivity(unittest.TestCase):
         self.assertEqual(sent[0][1]["generation"], self.generation)
         self.assertEqual(outbox.timeline(run), {"last_seen": 1001, "outcome": "success"})
 
+    def test_completion_flush_cannot_use_a_different_signing_session(self):
+        outbox = Outbox(self.state, enroll(self.first))
+        run = self.start(outbox)
+        binary = self.root / "tix"
+        binary.write_text(f"#!{sys.executable}\nprint('d' * 64)\n")
+        binary.chmod(0o700)
+        env = {"TIXOLOGY_ACTIVITY_RUN": run,
+               "TIXOLOGY_ACTIVITY_WORKTREE": outbox.worktree,
+               "TIXOLOGY_SESSION_SOCKET": "fixture", "TIXOLOGY_SESSION_CAPABILITY": "fixture"}
+        with patch("activity.state_directory", return_value=self.state):
+            with patch("activity.send_action", return_value=("undelivered", "action_reporter_mismatch")) as send:
+                flush_bound(binary, env, deadline=time.monotonic() + 1)
+        self.assertEqual(send.call_count, 0)
+        self.assertEqual(outbox.deliveries(run)[0], ("registration", "pending", None))
+
+    def test_exit_survives_a_brief_sqlite_write_lock(self):
+        outbox = Outbox(self.state, enroll(self.first))
+        run = self.start(outbox)
+        locked = threading.Event()
+
+        def hold_lock():
+            with closing(sqlite3.connect(outbox.path)) as connection, connection:
+                connection.execute("BEGIN IMMEDIATE")
+                locked.set()
+                time.sleep(1)
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            holder = worker.submit(hold_lock)
+            self.assertTrue(locked.wait(3))
+            outbox.end(run, "success", now=1001)
+            holder.result()
+        self.assertEqual(outbox.timeline(run), {"last_seen": 1001, "outcome": "success"})
+
+    def test_accepted_history_releases_space_for_new_runs(self):
+        outbox = Outbox(self.state, enroll(self.first))
+        with patch("activity.MAX_DB_BYTES", 192 * 1024):
+            for _ in range(300):
+                run = self.start(outbox)
+                self.assertIsNotNone(run)
+                outbox.end(run, "success", now=1001)
+                self.assertTrue(outbox.flush(self.origin, self.signer, "p",
+                                             lambda *_: ("accepted", None), run=run))
+            self.assertLessEqual(outbox.path.stat().st_size, 192 * 1024)
+
     def test_rejected_registration_fences_events_observed_later(self):
         outbox = Outbox(self.state, enroll(self.first))
         run = self.start(outbox)
@@ -148,6 +214,13 @@ class HostActivity(unittest.TestCase):
         self.assertTrue(outbox.flush(self.origin, self.signer, "p", reject))
         self.assertEqual(outbox.deliveries(run)[-1], ("run_end", "undelivered", "action_stale_claim"))
 
+    def read_local_status(self, *arguments):
+        return json.loads(subprocess.check_output(
+            [sys.executable, activity.__file__, *arguments], cwd=self.repo if arguments else self.first,
+            env={**os.environ, "XDG_STATE_HOME": str(self.root / "state")},
+            text=True, timeout=5,
+        ))
+
     def test_capacity_coalesces_overflow_without_rebinding(self):
         outbox = Outbox(self.state, enroll(self.first))
         with patch("activity.MAX_DB_BYTES", 192 * 1024):
@@ -159,6 +232,10 @@ class HostActivity(unittest.TestCase):
             self.assertIsNone(self.start(outbox, time=1100))
             self.assertIsNone(self.start(outbox, time=1200))
             self.assertLessEqual(outbox.path.stat().st_size, 192 * 1024)
+            self.assertEqual(self.read_local_status(outbox.worktree)["coverage_gaps"], [{
+                "project": "p", "task": "ticket", "generation": self.generation,
+                "count": 3, "from": 1000, "to": 1200,
+            }])
             now = 1000 + 7 * 86_400 + 1
             next_claim = self.start(outbox, generation="f" * 64, time=now)
             original_claim = self.start(outbox, time=now)
@@ -234,8 +311,40 @@ def live(binary, root, origin):
     assert restarted.timeline(run_id)["outcome"] == "success"
 
 
+def profile(workload):
+    target = ("https://example.invalid", "b" * 64, "profile")
+    with tempfile.TemporaryDirectory(prefix="tix-activity-profile-") as directory:
+        outbox = Outbox(Path(directory) / "state", "a" * 32)
+        started = time.perf_counter()
+        admitted = 0
+        for _ in range(workload):
+            run_id = outbox.begin(*target, "ticket", "c" * 64, "codex")
+            if run_id:
+                outbox.end(run_id, "success")
+                admitted += 1
+        queued = time.perf_counter()
+        attempted = 0
+
+        def send(_route, _body):
+            nonlocal attempted
+            attempted += 1
+            return "accepted", None
+
+        assert outbox.flush(*target, send)
+        print(f"{workload} runs attempted; {admitted} admitted; {attempted} records; "
+              f"{outbox.path.stat().st_size} SQLite bytes; queue {queued - started:.3f}s; "
+              f"drain {time.perf_counter() - queued:.3f}s (in-process receipts)")
+
+
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--live"]:
+    if sys.argv[1:2] == ["--profile"]:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--profile", required=True, type=int, metavar="RUNS")
+        args = parser.parse_args()
+        if args.profile < 1:
+            parser.error("--profile requires a positive workload")
+        profile(args.profile)
+    elif sys.argv[1:2] == ["--live"]:
         import run
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--live", required=True, type=Path, metavar="CLI")

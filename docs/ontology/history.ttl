@@ -1640,12 +1640,14 @@ ev: <pull/45/files>, ci:release.py, ci:test_release_inputs.py, ci:test_workflows
 
 :history :includes :boundHostActivityChange.
 
-:boundHostActivityChange a :Change;
-l: 'Connect claim-bound host activity to worktrees and signed delivery';
+:boundHostActivityChange a pr:;
+l: 'feat(actions): record claim-bound agent host runs';
+no: 49; :url <pull/49>; s: 'open';
 f: :agentActivityPlan, :taskActionEvidencePr;
 on: :boundHostActivity, hooks:, :supervisedWorkerLoop, :taskActionEvidence, :signingSession, rg:;
-n: 'The pending A2 change extends turn bindings and records host starts and observed exits through the A1 action API. Seven local activity checks cover worktree identity, copy and symlink handling, crash and restart, offline retry, overflow and retention. Launcher fixtures cover bound Codex launch, signed-session delivery before completion and distinct supervised Claude Code runs across handoff. The signed activity smoke measured 0.277 seconds on native SQLite and 22.933 seconds on local workerd, including startup. Each host recovered one accepted duplicate and fenced one newly submitted exit after reassignment. This change also records the confirmed merge of PR 45 and links delivered A1 to PR 35 while retaining the approved plan assertions.';
-ev: c:9ff4647294f1a08c55cd340540a9f7bf5b888781, <pull/45>, <pull/35>,
+n: 'Opened as a draft against main on 2026-12-06 at 07:12:53 UTC. Extends turn bindings and records host starts and observed exits through the A1 action API. Twelve local activity tests passed, covering concurrent worktree enrollment, moves and path reuse, inherited Git environment overrides, copy and symlink handling, crash and restart, offline retry under the original generation, exit recording through brief SQLite write contention, reclaiming accepted closed runs under pressure, locally visible overflow under its original binding, terminal registration rejection of later exits, and retention. Launcher fixtures cover bound Codex launch, signed-session delivery before completion and distinct supervised Claude Code runs across handoff. The CLI suite passed. A read-only local command exposes delivery states, last observation times and original-generation coverage gaps. The completion flush verifies the active signer before it processes a bound run. The signed activity smoke measured 0.277 seconds on native SQLite and 22.933 seconds on local workerd, including startup. Each host recovered one accepted duplicate and fenced one newly submitted exit after reassignment. This change also records the confirmed merge of PR 45 and links delivered A1 to PR 35 while retaining the approved plan assertions.';
+ev: <pull/49>, <pull/49/files>, c:9f84ab7e4fadff34e5badb19657da3b6fca51dbf,
+  c:9ff4647294f1a08c55cd340540a9f7bf5b888781, <pull/45>, <pull/35>,
   <blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#2-connect-hosts-claims-and-worktrees>,
   cs:agent.rs, b:integrations\/agent-turn\/scripts\/activity.py, b:integrations\/agent-turn\/README.md\#record-host-runs,
   qa:agent_activity.py, qa:agent_turn.py, st:, ht:, ot:.
@@ -1654,7 +1656,7 @@ ev: c:9ff4647294f1a08c55cd340540a9f7bf5b888781, <pull/45>, <pull/35>,
 l: 'Queue registration locally before launching and preserve its claim binding';
 in: :boundHostActivityChange;
 on: :boundHostActivity, hooks:, :supervisedWorkerLoop, :signingSession;
-n: 'Bind each new run to the launch claim and selected signer. Start delivery after spawn and send registration before the run events. Reuse the existing signing session and isolate retries by origin, signer and project. A supervised handoff creates a distinct run even when it reuses the worktree.';
+n: 'Bind each new run to the launch claim and selected signer. Start delivery after spawn and send registration before the run events. Reuse the existing signing session and isolate retries by origin, signer and project. Throttle background scans of other worktree outboxes to one per 30 seconds per host run and use the remaining delivery budget. A supervised handoff creates a distinct run even when it reuses the worktree.';
 ev: cs:agent.rs, b:integrations\/agent-turn\/scripts\/turn_binding.py,
   b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/activity.py, qa:agent_turn.py.
 
@@ -1662,13 +1664,13 @@ ev: cs:agent.rs, b:integrations\/agent-turn\/scripts\/turn_binding.py,
 l: 'Keep checkout metadata local and bound the worktree outbox';
 in: :boundHostActivityChange;
 on: :boundHostActivity;
-n: 'Identify the worktree by an opaque random marker in private Git metadata. Preserve the ID across a linked worktree move and allocate a fresh ID for copies and path reuse. Keep delivery state outside Git, cap each database and prune observations during maintenance. Carry an overflow aggregate forward only within its original claim generation and delivery scope.';
+n: 'Identify the worktree by an opaque random marker in private Git metadata, ignoring inherited Git environment overrides that could redirect attribution. Preserve the ID across a linked worktree move and allocate a fresh ID for copies and path reuse. Keep delivery state outside Git, cap each database and prune observations during maintenance. Reclaim closed runs whose queued records are all accepted when space is needed. Keep an aggregate of missed launches visible locally under its original origin, signer, project, tix and claim generation, and carry it forward only within that binding.';
 ev: b:integrations\/agent-turn\/scripts\/activity.py, qa:agent_activity.py.
 
 :fenceObservedActivityExit a d:;
 l: 'Flush pending activity before completion and retain fenced exits locally';
 in: :boundHostActivityChange;
 on: :boundHostActivity, hooks:, :taskActionEvidence;
-n: 'Give pending activity a bounded delivery attempt before voluntary completion. Record an end when the launcher observes process exit. An accepted start can recover its original receipt after takeover, while a first submission of an end under the stale generation is retained locally with its rejection reason. A missing exit leaves the outcome unknown.';
+n: 'Give pending activity a bounded delivery attempt before voluntary completion. Record an end when the launcher observes process exit, with a bounded SQLite busy wait to preserve evidence through brief write lock contention. An accepted start can recover its original receipt after takeover, while a first submission of an end under the stale generation is retained locally with its rejection reason. If registration was terminally rejected, keep a later observed end undelivered with the same reason. A missing exit leaves the outcome unknown.';
 ev: b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-turn\/scripts\/activity.py,
   qa:agent_activity.py, qa:agent_turn.py.
