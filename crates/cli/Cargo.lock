@@ -2693,6 +2693,7 @@ dependencies = [
  "tempfile",
  "tixology",
  "tixology-identity",
+ "tixology-workflow",
  "tokio",
  "tungstenite",
  "ureq",
@@ -2716,6 +2717,15 @@ dependencies = [
  "sha2 0.10.9",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "tixology-workflow"
+version = "0.1.0"
+dependencies = [
+ "oxrdf",
+ "oxttl",
+ "sha2 0.10.9",
 ]
 
 [[package]]
