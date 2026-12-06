@@ -602,7 +602,28 @@ fn live_intake_reads_current_authorized_ontology_without_replacing_pinned_rules(
     import("new-source", "FRESH");
     create(&p, "new-rule", "/spec/rules/new-rule/");
     create(&p, "private", "/spec/project/private/");
-    let intake = p.check(2, "GET", "/tasks/assigned/intake", None, 200);
+    assert_eq!(lease["intake_route"], "/tasks/assigned/intake");
+    assert!(!lease["intake"].to_string().contains("FRESH"));
+    let resumed = p.check(
+        2,
+        "POST",
+        "/tasks/claim-next",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    assert_eq!(resumed["resumed"], true);
+    assert_eq!(resumed["claim_id"], lease["claim_id"]);
+    assert_eq!(resumed["revision"], lease["revision"]);
+    assert_eq!(resumed["context"], lease["context"]);
+    assert!(resumed["intake"].to_string().contains("FRESH"));
+    let intake = p.check(
+        2,
+        "GET",
+        resumed["intake_route"].as_str().unwrap(),
+        None,
+        200,
+    );
+    assert_eq!(resumed["intake"], intake);
     assert_eq!(intake["claim_id"], lease["claim_id"]);
     assert_eq!(intake["ticket"], "assigned");
     assert!(
@@ -645,4 +666,28 @@ fn live_intake_reads_current_authorized_ontology_without_replacing_pinned_rules(
     assert!(pinned["rules"].as_array().unwrap().is_empty());
     p.check(1, "POST", "/grants/task/revoke", None, 200);
     p.check(2, "GET", "/tasks/assigned/intake", None, 404);
+
+    let next_claim = || {
+        p.check(
+            1,
+            "POST",
+            "/tasks/claim-next",
+            Some(json!({"lease_seconds":60})),
+            200,
+        )
+    };
+    let reissued = next_claim();
+    assert_eq!(reissued["resumed"], false);
+    assert_ne!(reissued["claim_id"], lease["claim_id"]);
+    assert_eq!(reissued["revision"], lease["revision"]);
+    assert!(reissued["intake"].to_string().contains("FRESH"));
+    for n in 0..15 {
+        import(&format!("extra-{n}"), "EXTRA");
+    }
+    let blocked = next_claim();
+    assert_eq!(blocked["claim_id"], reissued["claim_id"]);
+    let route = blocked["intake_route"].as_str().unwrap();
+    let bounded = p.check(1, "GET", route, None, 422);
+    assert_eq!(blocked["intake"], bounded);
+    assert_eq!(blocked["context"], reissued["context"]);
 }

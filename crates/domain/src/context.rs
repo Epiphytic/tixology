@@ -99,13 +99,22 @@ impl Operation<'_> {
         )?.pop().ok_or_else(not_found)?;
         let token = lease["token"].as_str().ok_or_else(Failure::internal)?;
         if intake {
-            let mut context = self.claim_context_page(id, token, cursor, None)?;
-            context["ticket"] = json!(id);
-            context["claim_id"] = json!(crate::tasks::claim_id(token));
-            Ok(context)
+            self.claim_intake(id, token, cursor)
         } else {
             self.claim_context(id, token, cursor)
         }
+    }
+
+    pub(super) fn claim_intake(
+        &self,
+        id: &str,
+        token: &str,
+        cursor: Option<&str>,
+    ) -> Result<Value, Failure> {
+        let mut context = self.claim_context_page(id, token, cursor, None)?;
+        context["ticket"] = json!(id);
+        context["claim_id"] = json!(crate::tasks::claim_id(token));
+        Ok(context)
     }
 
     pub(super) fn claim_context(

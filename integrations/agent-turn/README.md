@@ -97,7 +97,7 @@ export TIXOLOGY_TURN_BINDING="$turn_dir/binding.json"
 tix claim-next --lease-seconds 900 --turn-binding "$TIXOLOGY_TURN_BINDING"
 ```
 
-Check the returned tix and its current status before beginning work. A no-work response has no binding to launch.
+Check the returned tix and its current status before beginning work. A no-work response has no binding to launch. The direct CLI response puts the first current ontology page in `intake` and its base route in `intake_route`. Follow `intake.next_cursor` with a signed `tix request GET` on the route until it is null. Treat `context.rules` as the pinned rules for the effective revision. If the current view exceeds the traversal bounds, `intake.error` identifies the failure and the existing lease and pinned context remain available.
 
 In the agent workspace, run the matching command with the exported profile and binding.
 
