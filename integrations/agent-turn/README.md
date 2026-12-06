@@ -133,6 +133,56 @@ leaves the server timeline at its last observation. An exit first observed
 after the claim ends remains in the local outbox with its delivery status
 and original claim generation.
 
+### Record Git activity
+
+Bound Codex and Claude Code launches prepend a private Git shim to the host's
+`PATH`. The shim runs the selected Git executable with its original arguments,
+streams and hook configuration. It records the operation, outcome, elapsed
+milliseconds and, when the checkout can be verified, the observed ref and HEAD
+after the command exits. The outbox omits command arguments, commit messages,
+author identities, remote URLs and absolute paths. An unavailable collector
+leaves Git usable.
+
+One observer samples each worktree HEAD and one observer samples shared heads,
+tags and notes per repository within the same local state directory. Shared
+ref events have repository scope. Overlapping enrolled runs produce a
+coverage gap in place of shared ref names. When runs share a worktree, its
+HEAD observations also pause. A run starting or exiting during a sample
+invalidates the affected baseline. A worktree observer can retain changes in the
+symbolic branch target even when its object ID stays the same. Git object
+author and committer dates are separate from the time the observer saw the
+change. The collector excludes remote-tracking refs and names containing
+`@`. It signs through the existing action outbox.
+
+The observer waits 500 ms between samples and checks up to 4,096 shared refs.
+It records up to 128 changes per sample and reports a coverage gap at either
+limit. Above the shared-ref limit it retries shared enumeration every five
+seconds while continuing to sample worktree HEAD. A sample has up to one
+second to look up timestamps after comparing
+refs. Outbox batches contain up to 128 events and use a conservative 48 KiB
+budget inside the service's 64 KiB envelope limit. The existing 16 MiB local
+outbox and seven-day retention apply.
+
+When an unreachable checkout returns or the run ends, the observer records
+the interval since it first lost access. After SQLite write contention, it
+records the missed interval when writes resume. If storage stays unavailable,
+it cannot persist evidence for that interval.
+
+External Git invocations can leave ref snapshots when a change persists until
+the next sample. Reads, changes reversed between samples and intermediate
+states inside one sampling interval can be invisible. Absolute executable
+paths, Git libraries and shells that replace `PATH` bypass command capture.
+The command's resulting ref and HEAD come from a post-exit observation.
+The snapshot scope describes where Git state was observed. Its actor and
+causal command are unknown.
+
+Run `python3 qa/git_activity.py` for real Git fixtures and
+`python3 qa/git_activity.py --profile` to measure 100 plain and 100 enrolled
+status commands, sample sizes from one ref through the configured limit and
+overflow, and observer CPU at the overflow limit. The signed action HTTP
+suite in `python3 qa/run.py` submits real collector envelopes to native
+SQLite and local workerd and verifies exact replay receipts.
+
 ### Load current ontology at intake
 
 Deploy a service with the signed `GET /tasks/ID/intake` route before refreshing
