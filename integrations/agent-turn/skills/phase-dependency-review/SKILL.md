@@ -109,8 +109,9 @@ A ticket can be reassigned independently of local process state. An open ticket
 after a confirmed claim warrants checking expiry or reassignment. A worktree
 head change or a new PR head warrants checking whether the current review
 covers the new revision. The PR probe records the current head, PR-wide
-review decision and commit hashes from up to 100 latest approval or change-request reviews
-through `gh`. Later informational reviews leave approval evidence visible.
+review decision, and approval commit hashes from up to 100 latest approval or
+change-request reviews through `gh`. Later informational reviews leave approval
+evidence visible.
 A PR-wide decision alone does not identify a review of the current head. The
 observer reports missing review head evidence and leaves decisions to the
 coordinator.
@@ -139,8 +140,10 @@ the creation, using its timestamp and stable evidence identifier. Report
 remaining coverage gaps. Resumes, polls and hook notes do not increment lifecycle counts.
 
 The observer uses a five-second deadline per CLI, PR or local probe and reads
-five pages per queue by default. A change during pagination can appear on the
-next pass. It reads the newest 256 KiB of each configured debug log and ignores
+five pages per queue by default. History is sorted by proposal submission time.
+An older proposal settled after the phase started can fall beyond the page
+limit, so keep exact IDs for any proposals carried into the phase. A change
+during pagination can appear on the next pass. It reads the newest 256 KiB of each configured debug log and ignores
 partial lines at the window boundary. Start with a baseline, keep the interval
 shorter than the log window under load, and check `coverage` on every report.
 Protect raw debug logs because CLI parser diagnostics can include argument

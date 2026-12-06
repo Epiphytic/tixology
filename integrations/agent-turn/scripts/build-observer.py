@@ -484,6 +484,25 @@ def observe(config, now, read, max_pages, ledger=None):
     return snapshot
 
 
+def load_ledger(path, since):
+    try:
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return new_ledger(since if since is not None else int(time.time()))
+    except (OSError, ValueError, RecursionError):
+        raise ProbeError("unreadable_activity_ledger") from None
+    if not isinstance(ledger, dict) or any(
+        type(ledger.get(field)) is not type(initial)
+        for field, initial in new_ledger(0).items()
+    ):
+        raise ProbeError("invalid_activity_ledger")
+    if "creation_receipts" in ledger and not isinstance(ledger["creation_receipts"], dict):
+        raise ProbeError("invalid_activity_ledger")
+    if since is not None and since != ledger["since"]:
+        raise ProbeError("different_activity_ledger_start")
+    return ledger
+
+
 def save_ledger(path, ledger):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
@@ -522,15 +541,9 @@ def main():
     ledger = None
     if args.ledger is not None:
         try:
-            ledger = json.loads(args.ledger.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            ledger = new_ledger(args.since if args.since is not None else int(time.time()))
-        except (OSError, ValueError):
-            parser.error("could not read the activity ledger")
-        if not isinstance(ledger, dict) or "since" not in ledger:
-            parser.error("invalid activity ledger")
-        if args.since is not None and args.since != ledger["since"]:
-            parser.error("the existing activity ledger uses a different phase start")
+            ledger = load_ledger(args.ledger, args.since)
+        except ProbeError as error:
+            parser.error(str(error).replace("_", " "))
 
     def read(*command_args):
         return json_command([binary, *command_args])

@@ -198,3 +198,42 @@ class BuildObserverTest(unittest.TestCase):
         self.assertEqual(snapshot["roster_errors"], ["verified_creations[1]"])
         self.assertEqual(snapshot["activity"]["new_tickets"], 1)
         self.assertTrue(snapshot["visible_approval_queue"]["complete"])
+
+    def test_rejects_incomplete_saved_ledger_as_ledger_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "activity.json"
+            path.write_text('{"since": 100, "comments": {}}')
+            with self.assertRaisesRegex(self.observer.ProbeError, "invalid_activity_ledger"):
+                self.observer.load_ledger(path, None)
+
+    def test_reopens_saved_ledger_and_preserves_phase_start(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "activity.json"
+            initial = self.observer.new_ledger(100)
+            initial["created"].append("ticket")
+            self.observer.save_ledger(path, initial)
+            revived = self.observer.load_ledger(path, 100)
+            self.assertEqual(revived, initial)
+            with self.assertRaisesRegex(self.observer.ProbeError, "different_activity_ledger_start"):
+                self.observer.load_ledger(path, 101)
+
+    def test_tracks_outcome_on_second_history_page_when_pending_queue_is_empty(self):
+        ledger = self.observer.new_ledger(100)
+        calls = []
+
+        def read(*args):
+            calls.append(args)
+            if args == ("approvals", "list"):
+                return {"proposals": [], "next": None}
+            if args[-1] == "/history/proposals/outcomes":
+                return {"proposals": [], "next": "older-proposal"}
+            return {"proposals": [
+                {"id": "older-proposal", "outcome": "stale", "change": {"kind": "ticket_edit"},
+                 "proposed_at": 90_000_000, "reviewed_at": 110_000_000},
+            ], "next": None}
+
+        snapshot = self.observer.observe({}, 120, read, 2, ledger)
+        self.assertIn(("request", "GET", "/history/proposals/outcomes?after=older-proposal"), calls)
+        self.assertTrue(snapshot["coverage"]["proposal_history"]["complete"])
+        counts = snapshot["activity"]["proposal_counts"]["ticket_edit"]
+        self.assertEqual((counts["submitted"], counts["stale"]), (0, 1))
