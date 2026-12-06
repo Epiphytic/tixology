@@ -530,7 +530,16 @@ r:seeAlso :executionTraces;
 l: 'Observed agent host inputs';
 c: 'Codex and Claude Code hooks retain submitted user text before delivery. Pseudonymous run, session and turn IDs join public ticket and claim references. Retries preserve correlation. Launchers can supply a revision. Opaque context and duplicate callbacks mark gaps. Prompts stay local.';
 i: h:hooks\/hooks.json,h:scripts\/trace-hook.py,h:scripts\/trace_context.py,h:scripts\/agent-launch.py,h:README.md;
-t: qa:agent_turn.py,qa:live_agent_trace.py,qa:probe_agent_hooks.py.
+t: qa:agent_turn.py,qa:live_agent_trace.py,qa:probe_agent_hooks.py;
+r:seeAlso :hostDeliveryQualification.
+
+:hostDeliveryQualification a k:;
+u: :verification;
+l: 'Synthetic qualification of ordered host request inputs';
+c: 'The in-memory QA fixture projects decoded synthetic request events in system and message order, associates child attempts with an explicit handoff map, preserves separate request attempt IDs, and retains only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps. Phase P still requires an authentic Claude child join and pre-persistence redaction evidence from a first receiver, plus qualifying assembled delivery evidence for Codex.';
+i: qa:host_delivery_contract.py;
+t: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md;
+r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery.
 
 :executionTraceReports a k:;
 u: :verification;

@@ -1117,6 +1117,24 @@ n: 'Require opt-in and a macOS VM before opening or creating a fixture Keychain.
 ev: cs:keystore\/macos.rs,qa:macos_keychain.py,qa:test_keychain_fixture.py.
 
 :jwtLibraryUpgrade a pr:; no: 23; :url <pull/23>; s: 'merged'; m: c:60ca86f00be8a700ba1f014ad865a4a070111336; at: '2026-12-06T01:14:25Z'^^dt:; on: :cli; ev: <pull/23/files>.
+:history :includes :hostDeliveryContractPr.
+
+:hostDeliveryContractPr a pr:;
+l: 'test(profiling): qualify host prompt delivery evidence';
+no: 33; :url <pull/33>; s: 'open';
+f: ep:;
+i: 'phase-p-host-delivery-contract', 'phase-p-host', 'tixology-profile-first';
+on: :hostDeliveryQualification,:agentTraceInputs,v:,rg:;
+n: 'Adds a synthetic in-memory host input projection, seven tests and a reproducible benchmark. Independent Claude review ran the tests and measured five runs of 10,000 events at 78–80 ms and 5,900,000 encoded bytes per run. The live assembled-delivery gate remains open.';
+ev: <pull/33/files>, c:c83fa977b88cc670806aeef863d98728ddceb6e6, qa:host_delivery_contract.py, qa:test_host_delivery_contract.py, qa:host-delivery-contract.md, st:, ht:, ot:.
+
+:qualifySyntheticHostDelivery a d:;
+l: 'Qualify projection of synthetic host inputs before testing live delivery';
+in: :hostDeliveryContractPr;
+on: :hostDeliveryQualification,:agentTraceInputs,v:;
+n: 'Require explicit child identity and handoff evidence beyond a shared prompt ID. Preserve request attempt identity and ordered approved blocks. Redact other blocks before serialization and surface unsupported sources as coverage gaps. Live child correlation and retention behavior need authentic evidence from the host.';
+ev: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md, knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
+
 :agentActivityPlan a pr:;
 l: 'docs: plan the agent activity dashboard and worktree evidence';
 no: 30; :url <pull/30>; s: 'merged';
@@ -1128,7 +1146,9 @@ ev: <pull/30/files>,<blob/main/docs/superpowers/plans/2026-12-05-agent-activity-
 
 :workflowHandoffPlan a pr:;
 l: 'docs: plan durable workflow handoffs and guide parallel dispatch';
-no: 31; :url <pull/31>; s: 'open';
+no: 31; :url <pull/31>; s: 'merged';
+m: c:345c141bb8945f35504bfd7faffca33a8fbab0dc;
+at: '2026-12-06T02:37:50Z'^^dt:;
 f: er:;
 on: wf:,tk:,:handoff,:queue,lr:,auth:,wa:,:workflowQueueWatches,hooks:,:supervisedWorkerLoop,:cli,v:,rg:;
 n: 'Plans acceptance and phase gates, durable role handoffs, bounded phase scheduling and observable worker dispatch. Adds dependency-review guidance for the existing CLI and reconciles both repository graphs.';
