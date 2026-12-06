@@ -1,3 +1,4 @@
+mod action_commands;
 mod agent;
 mod auth;
 mod claim_commands;
@@ -247,6 +248,9 @@ enum Command {
     },
     #[command(flatten)]
     Ticket(claim_commands::TicketCommand),
+    /// Read recorded task activity
+    #[command(subcommand)]
+    Actions(action_commands::ActionCommand),
     /// Manage scoped secret providers and retrieve the worker catalog
     #[command(subcommand)]
     Secrets(claim_commands::SecretsCommand),
@@ -423,6 +427,7 @@ impl Request {
 impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
+            Self::Actions(command) => command.request()?,
             Self::Approve { id } | Self::Reject { id } => {
                 unreachable!("review command {id} handled separately")
             }

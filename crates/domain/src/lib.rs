@@ -3,6 +3,8 @@ use std::{cell::RefCell, collections::BTreeSet};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+mod actions;
+pub use actions::{next_action_deadline, reap_action_evidence};
 mod authority;
 pub use authority::{is_nostr_principal, parse_root_recipient};
 mod context;
@@ -70,6 +72,9 @@ pub const MIGRATION_POOLS: &str = include_str!("../../../migrations/0013_federat
 pub const MIGRATION_PHASE_ACCEPTANCE: &str =
     include_str!("../../../migrations/0014_phase_acceptance.sql");
 
+pub const ACTION_SCHEMA_VERSION: u32 = 15;
+pub const MIGRATION_ACTIONS: &str = include_str!("../../../migrations/0015_task_actions.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
@@ -85,6 +90,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_SECRETS,
     MIGRATION_POOLS,
     MIGRATION_PHASE_ACCEPTANCE,
+    MIGRATION_ACTIONS,
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -303,6 +309,22 @@ fn dispatch_with_context(
                 "designate" | "withdraw" | "block" | "unblock" | "checkout" | "renew" | "release",
             ],
         ) => false,
+        ("GET", ["tasks", id, "actions"]) => {
+            return operation
+                .list_actions(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", id, "actions"]) => {
+            return operation
+                .append_actions(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", id, "actions", "runs"]) => {
+            return operation
+                .register_action_run(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", _, "actions", "purge"]) => false,
         ("GET", ["tasks", id, "status"]) => {
             return operation
                 .get_task_status(id)
@@ -396,6 +418,7 @@ fn dispatch_with_context(
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),
+        ["tasks", id, "actions", "purge"] => operation.purge_actions(id),
         ["tasks", id, "turn"] => operation.update_turn(id),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),

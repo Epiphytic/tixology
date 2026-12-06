@@ -165,6 +165,7 @@ def main():
             check(port, "POST", "/projects/other/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)
             check(port, "POST", "/projects/other/nodes", 201, NODE, NODE, signer=signer)
             check(port, "GET", "/projects/demo/_storage-probe", 200, signer=signer)
+            check_idle_action_expiry(port, state, signer)
             check_scoped_imports(port, signer)
             check_history_imports(port, signer)
             check_import_watches(port, signer)
@@ -214,6 +215,44 @@ def main():
     print(f"workerd SQLite {versions.pop()}: authenticated HTTP persistence, project isolation, "
           "lease alarms, watch hibernation, rollback, foreign keys, FTS5 unicode61, "
           "STRICT, RETURNING, and JSON passed")
+
+
+def check_idle_action_expiry(port, state, signer):
+    project = "/projects/idle-actions"
+    task = f"{project}/tasks/action-expiry"
+    check(port, "POST", f"{project}/bootstrap", 201, {"recipient": OPERATOR}, signer=signer)
+    check(port, "POST", f"{project}/nodes", 201,
+          {"id": "action-expiry", "path": "/task/expiry/", "title": "Idle action expiry"},
+          signer=signer)
+    lease = json.loads(check(port, "POST", f"{task}/claim", 200,
+                             {"lease_seconds": 60}, signer=signer))
+    # A deliberately aged UUIDv7 schedules expiry just ahead of the real clock.
+    # The lease cannot drive this expiry because it remains active for a minute.
+    timestamp = (int(time.time()) - 90 * 86400 + 3) * 1000
+    run = f"{timestamp:012x}7aac8ccddeeff0123456"
+    check(port, "POST", f"{task}/actions/runs", 200,
+          {"project": "idle-actions", "task": "action-expiry", "run_id": run,
+           "worktree_id": "335e563d22634e43ac41813ef7ef8a72", "host": "codex",
+           "generation": lease["generation"]}, signer=signer)
+
+    def contains_run(database):
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
+            has_table = db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name = 'task_action_runs'"
+            ).fetchone()
+            return has_table and db.execute(
+                "SELECT 1 FROM task_action_runs WHERE run_id = ?", (run,)
+            ).fetchone()
+
+    database = next((db for db in Path(state).rglob("*.sqlite") if contains_run(db)), None)
+    assert database is not None, "registered action run not found on disk"
+    until = time.monotonic() + 8
+    while contains_run(database):
+        assert time.monotonic() < until, "idle action run not reclaimed by workerd alarm"
+        time.sleep(0.05)
+    with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
+        assert db.execute("SELECT count(*) FROM task_action_usage").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM task_leases").fetchone() == (1,)
 
 
 def check_cold_revocation_releases_lease(port, state, signer):
@@ -446,6 +485,9 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TABLE task_actions;
+            DROP TABLE task_action_runs;
+            DROP TABLE task_action_usage;
             DROP TRIGGER workflow_scope_new_task;
             DROP VIEW workflow_blocked_phase_edges;
             DROP TABLE workflow_phase_audit;
@@ -534,7 +576,7 @@ def check_upgrade(config, state, database, signer):
         columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
         assert columns.isdisjoint({"task_open", "accepted_at", "accepted_by", "accepted_implicitly"})
         assert not db.execute(
-            "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases')"
+            "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases', 'task_actions')"
         ).fetchall()
         db.execute("DROP TABLE task_handoffs")
         db.commit()
@@ -545,11 +587,13 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (14,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (15,)
         accepted_at, accepted_by, implicit = db.execute(
             "SELECT accepted_at, accepted_by, accepted_implicitly FROM nodes WHERE id = 'alarm-task'"
         ).fetchone()
         assert accepted_at > 0 and accepted_by is None and implicit == 0
+        assert db.execute("SELECT count(*) FROM task_actions").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM task_action_runs").fetchone() == (0,)
 
 
 def assert_task_reaped(databases):

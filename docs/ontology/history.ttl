@@ -1131,7 +1131,9 @@ ev: cs:keystore\/macos.rs,qa:macos_keychain.py,qa:test_keychain_fixture.py.
 
 :hostDeliveryContractPr a pr:;
 l: 'test(profiling): qualify host prompt delivery evidence';
-no: 33; :url <pull/33>; s: 'open';
+no: 33; :url <pull/33>; s: 'merged';
+m: c:af2adca13c1c1488c0d458a404017c1ae3b6ff2d;
+at: '2026-12-06T04:42:36Z'^^dt:;
 f: ep:;
 i: 'phase-p-host-delivery-contract', 'phase-p-host', 'tixology-profile-first';
 on: :hostDeliveryQualification,:agentTraceInputs,v:,rg:;
@@ -1153,6 +1155,25 @@ at: '2026-12-06T02:02:27Z'^^dt:;
 on: :executionTraces,hooks:;
 i: 'agent-activity-dashboard';
 ev: <pull/30/files>,<blob/main/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md>.
+
+:history :includes :taskActionEvidencePr.
+
+:taskActionEvidencePr a pr:;
+l: 'feat(actions): record claim-bound task actions';
+no: 35; :url <pull/35>; s: 'open';
+f: :agentActivityPlan;
+i: 'agent-activity-dashboard-action-api';
+on: :taskActionEvidence,wf:,tk:,:cli,mg:,v:,rg:;
+n: 'Implements the A1 task action API and read CLI with claim-generation fencing, idempotent receipts, scoped replay, bounded retention and explicit purge. At f9e7161, 12 domain checks, 9 native unit checks, 33 native integration checks and six signed HTTP checks on each of native SQLite and local workerd passed. In the signed profile, 999 records in 10 batches took 351.87 ms on native and 268.42 ms on workerd. Paging at seven rows took 2.13 s on native and 2.15 s on workerd for 143 pages. At the 25 MiB task limit, 427 batches of 61,335 bytes took 10.56 s on native and 9.70 s on workerd. The focused workerd idle purge check passed.';
+ev: <pull/35/files>, c:6f14e6cc14b3e775530bec87c37619d7feb1e2d4, c:f9e7161b477bb0830e0f92857565914054ff3600, ms:0015_task_actions.sql, test:actions.rs,
+<blob/main/crates/domain/tests/actions.rs>, <blob/main/crates/native/src/store.rs>, <blob/main/crates/worker/tests/local.py>, st:, ht:, ot:.
+
+:preserveApprovedActionEvidencePlan a d:;
+l: 'Retain the independently approved A1 design assertions';
+in: :taskActionEvidencePr;
+on: :taskActionEvidence,wf:,rg:;
+n: 'The signed review of proposal 9b7652b6895bbe1136966743d55d13c5ad52ab304ceda79be65a235f1658d822 was approved by reviewer public signer 68e939a39ccf for proposer public signer 61dd151d8109. The receipt records version 5 of source specification at /spec/repository/. Preserve the five approved design assertions and link the delivered capability separately.';
+ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, <pull/30/files>, <pull/35/files>, st:.
 
 :workflowHandoffPlan a pr:;
 l: 'docs: plan durable workflow handoffs and guide parallel dispatch';
@@ -1196,7 +1217,9 @@ ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-
 
 :phaseAcceptanceGatesPr a pr:;
 l: 'feat(workflow): persist phase acceptance and inherited gates';
-no: 34; :url <pull/34>; s: 'open';
+no: 34; :url <pull/34>; s: 'merged';
+m: c:c82e604d497a379e36d9d49d2b2709cb5f161cea;
+at: '2026-12-06T04:42:41Z'^^dt:;
 f: :workflowHandoffPlan;
 i: 'workflow-handoffs-1', 'tixology-knf.1';
 on: :phaseAcceptanceGates,tk:,:queue,auth:,mg:,wa:,v:,rg:;
@@ -1258,7 +1281,9 @@ ev: c:98b0b3116a5fda613d59ae7cd1e38843032f327a, c:c3bf1716d560133b775e9545aea00c
 
 :managedCodexSignerPreflightPr a pr:;
 l: 'feat(plugin): check scoped signing before Codex worker claims';
-no: 36; :url <pull/36>; s: 'open';
+no: 36; :url <pull/36>; s: 'merged';
+m: c:d8711af66aea84c9e4dbf71eb985ccfbce229000;
+at: '2026-12-06T04:41:48Z'^^dt:;
 on: :managedCodexSignerPreflight, :supervisedWorkerLoop, :signingSession, :gitScopedIdentities, rg:;
 n: 'The PR verification notes record regression failures on the base, 41 passing adapter tests, and the pinned macOS Codex 0.172.0 contract. The 3f2f1ee qualification denies a decoy socket and an unrelated HTTPS host, and verifies a signed read in the actual Codex worker shell through the configured proxy. SQLite qualifies signed proposal and Stop attribution from fresh worker sessions and same-signer lease resumption after the binding is filtered.';
 ev: <pull/36>, <pull/36/files>, c:98b0b3116a5fda613d59ae7cd1e38843032f327a, qa:agent_turn.py.
@@ -1274,7 +1299,9 @@ ev: <blob/98b0b3116a5fda613d59ae7cd1e38843032f327a/integrations/agent-turn/scrip
 
 :scopedBuildObservationChange a pr:;
 l: 'feat(plugin): observe scoped build and review activity';
-no: 37; :url <pull/37>; s: 'open';
+no: 37; :url <pull/37>; s: 'merged';
+m: c:2e9e0b627ef0c708639e852fb2acd1468a70b406;
+at: '2026-12-06T04:42:00Z'^^dt:;
 f: :continuousOntologyReviewChange, :managedCodexSignerPreflightPr;
 on: :observeScopedBuildActivity,:continuousOntologyReview,wf:,rg:;
 n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. The initial review follow-up validates saved ledger structure and phase start, clarifies which reviews contribute approval commit evidence and documents the proposal history page limit. That observer revision passed 15 tests. The follow-up to 9b8174e fixes server ticket IDs in resulting revisions and reports malformed scan entries while preserving valid observations on later entries and pages. The follow-up adds three regression tests and documents the direct QA command. Reconciles both repository ontologies.';
@@ -1326,7 +1353,9 @@ ev: c:9b8174e012821296219405a7731062adec124265, c:cba387d1610950495cc5f84454555e
 
 :reviewedTicketEditRecoveryChange a pr:;
 l: 'fix(plugin): recover reviewed ticket edits after retained work';
-no: 39; :url <pull/39>; s: 'open';
+no: 39; :url <pull/39>; s: 'merged';
+m: c:d9f44c976e299540f6bda68ce30ceb4de5ef3d5c;
+at: '2026-12-06T04:42:07Z'^^dt:;
 f: :scopedBuildObservationChange;
 i: 'observe-review-apply-conflict';
 on: :recoverReviewedTicketEdit, :reviewedProposals, rg:;
@@ -1356,7 +1385,9 @@ ev: recovery:integrations\/agent-turn\/scripts\/review-apply.py, <pull/37>,
 
 :cliTransientRecoveryChange a pr:;
 l: 'feat(cli): recover transient errors and review them after execution';
-no: 40; :url <pull/40>; s: 'open';
+no: 40; :url <pull/40>; s: 'merged';
+m: c:9fb40f77b8d6fd3547ee559a1c186f4e17fbdeac;
+at: '2026-12-06T04:42:13Z'^^dt:;
 i: 'cli-transient-recovery';
 f: :reviewedTicketEditRecoveryChange;
 on: :cli,:cliHttpRecovery,:claimResume,:claimedTicketRevisions,:cliApprovalRecovery,:reviewedProposals,
