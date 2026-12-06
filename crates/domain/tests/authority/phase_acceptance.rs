@@ -139,3 +139,42 @@ fn only_current_verified_merge_evidence_releases_default_phase_edges() {
         "an older proof must not match the current integration record",
     );
 }
+
+#[test]
+fn standalone_and_explicit_acceptance_use_the_same_project_clock() {
+    let mut host = Host::new();
+    host.invoke(OP, "POST", "/bootstrap", json!({"recipient":ROOT}), 201);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"standalone","path":"/task/standalone/","title":"Standalone"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/phases",
+        json!({"id":"phase","path":"/task/phase/"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"scoped","path":"/task/phase/scoped/","title":"Scoped"}),
+        201,
+    );
+    host.now += 1;
+    let explicit = host.invoke(ROOT, "POST", "/tasks/scoped/accept", json!({}), 200);
+    let standalone: i64 = host
+        .conn
+        .query_row(
+            "SELECT accepted_at FROM nodes WHERE id = 'standalone'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(standalone, (host.now - 1) * 1_000_000);
+    assert_eq!(explicit["accepted_at"], host.now * 1_000_000);
+}

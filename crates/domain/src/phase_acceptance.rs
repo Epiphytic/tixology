@@ -26,16 +26,25 @@ pub(super) use accepted_phase_gate;
 const MAX_BATCH: usize = 100;
 
 // A phase depends on its members, and each member depends on all the
-// producers for every phase enclosing it.
+// producers for every phase enclosing it. Visit child phases and member
+// tasks in one recursive arm to stay within workerd's five-term limit.
 const WORKFLOW_REACHABLE: &str = "
-WITH RECURSIVE reachable(id, is_phase) AS (
+WITH RECURSIVE member_kinds(is_phase) AS (VALUES (0), (1)),
+reachable(id, is_phase) AS (
     SELECT ?2, ?3
     UNION
     SELECT e.to_id, 0 FROM reachable r JOIN edges e ON e.from_id = r.id
     WHERE r.is_phase = 0 AND e.kind = 'depends_on'
     UNION
-    SELECT m.task_id, 0 FROM reachable r JOIN workflow_phase_members m ON m.phase_id = r.id
-    WHERE r.is_phase = 1
+    SELECT coalesce(member.task_id, child.id), kind.is_phase FROM reachable r
+    JOIN workflow_phases phase ON phase.id = r.id
+    CROSS JOIN member_kinds kind
+    LEFT JOIN workflow_phase_members member
+      ON kind.is_phase = 0 AND member.phase_id = phase.id
+    LEFT JOIN workflow_phases child
+      ON kind.is_phase = 1 AND child.path > phase.path
+     AND child.path < substr(phase.path, 1, length(phase.path) - 1) || '0'
+    WHERE r.is_phase = 1 AND coalesce(member.task_id, child.id) IS NOT NULL
     UNION
     SELECT edge.producer_id, 1 FROM reachable r
     JOIN workflow_phases phase ON phase.id = r.id
@@ -310,8 +319,29 @@ impl Operation<'_> {
              SELECT ?1, id FROM nodes WHERE path >= ?2 AND path < ?3",
             &[json!(id), json!(path), json!(upper)],
         )?;
+        self.query(
+            "UPDATE nodes
+             SET accepted_at = NULL, accepted_by = NULL, accepted_implicitly = 0
+             WHERE task_open = 1 AND accepted_implicitly = 1
+               AND id IN (SELECT task_id FROM workflow_phase_members WHERE phase_id = ?1)
+               AND NOT EXISTS (
+                   SELECT 1 FROM task_leases WHERE task_id = nodes.id AND expires_at > ?2
+               )",
+            &[json!(id), json!(self.req.now)],
+        )?;
         self.audit_phase(&id, "create", json!({"path":path}))?;
         Ok(row)
+    }
+
+    pub(super) fn accept_standalone_task(&self, id: &str) -> Result<(), Failure> {
+        self.query(
+            "UPDATE nodes
+             SET accepted_at = ?2, accepted_by = ?3, accepted_implicitly = 1
+             WHERE id = ?1 AND task_open = 1 AND accepted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM workflow_phase_members WHERE task_id = ?1)",
+            &[json!(id), json!(self.now_micros), json!(self.req.principal)],
+        )?;
+        Ok(())
     }
 
     fn accept_task_node(&self, id: &str) -> Result<Value, Failure> {

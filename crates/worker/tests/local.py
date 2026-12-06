@@ -485,6 +485,16 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TRIGGER workflow_scope_new_task;
+            DROP VIEW workflow_blocked_phase_edges;
+            DROP TABLE workflow_phase_audit;
+            DROP TABLE workflow_phase_prerequisites;
+            DROP TABLE workflow_phase_members;
+            DROP TABLE workflow_phase_authority;
+            DROP TABLE workflow_phases;
+            ALTER TABLE nodes DROP COLUMN accepted_implicitly;
+            ALTER TABLE nodes DROP COLUMN accepted_by;
+            ALTER TABLE nodes DROP COLUMN accepted_at;
             DROP TABLE secret_issuance;
             DROP TABLE secret_checkouts;
             DROP TABLE secret_designations;
@@ -561,7 +571,7 @@ def check_upgrade(config, state, database, signer):
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT version FROM tixology_schema").fetchone() == (2,)
         columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
-        assert "task_open" not in columns
+        assert columns.isdisjoint({"task_open", "accepted_at", "accepted_by", "accepted_implicitly"})
         assert not db.execute(
             "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases')"
         ).fetchall()
@@ -574,7 +584,11 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (13,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (14,)
+        accepted_at, accepted_by, implicit = db.execute(
+            "SELECT accepted_at, accepted_by, accepted_implicitly FROM nodes WHERE id = 'alarm-task'"
+        ).fetchone()
+        assert accepted_at > 0 and accepted_by is None and implicit == 0
 
 
 def assert_task_reaped(databases):

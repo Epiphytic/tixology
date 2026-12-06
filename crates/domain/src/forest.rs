@@ -158,6 +158,9 @@ impl Operation<'_> {
             .next()
             .ok_or_else(|| Failure::new(409, "node ID or path already exists"))?;
         let stored: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
+        if tree(&stored.path) == "task" {
+            self.accept_standalone_task(&stored.id)?;
+        }
         self.record_attribution(attribution, &stored.id, stored.version)?;
         stored.response()
     }
