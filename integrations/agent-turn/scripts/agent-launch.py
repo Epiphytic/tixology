@@ -7,8 +7,13 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 
 from codex_preflight import signing_preflight
+from intake import (
+    CONTEXT, HOSTS, launch_environment, prepare_command, read_context, read_result,
+    require_startup, resume_target, save_payload,
+)
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
 from trace_context import configure, dropped
 from turn_binding import read_binding
@@ -60,6 +65,8 @@ def launch(binary, runner, command, env=None):
                 print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
         except (OSError, subprocess.TimeoutExpired):
             print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
+    if status == 0 and env is not None:
+        require_startup(env)
     return status if status >= 0 else 128 - status
 
 
@@ -101,15 +108,41 @@ def main(arguments):
                 session.append("--no-prompt")
             os.execv(binary, [*session, "--", sys.executable,
                               str(Path(__file__).resolve()), "--in-session", *arguments])
+    host_name = Path(host[0]).name
+    if options.loop and host_name != "codex" and resume_target(host):
+        raise ValueError("a managed tix worker requires a fresh host context")
     if supervised:
         def launch_ticket(env):
             signing_preflight(binary, host, env)
-            return launch(binary, "--attached-host", host, env)
+            if host_name in HOSTS:
+                env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, env=env)
+            return launch(binary, "--attached-host", prepare_command(host, env), env)
 
         return serve(binary, options.loop, options.max_tickets,
                      lambda: signing_preflight(binary, host), launch_ticket)
     if options.loop:
         return launch(binary, "--supervised-loop", arguments)
+    selected = os.environ.get("TIXOLOGY_TURN_BINDING")
+    if selected and host_name in HOSTS:
+        path = Path(selected)
+        binding = read_binding(path)
+        env = launch_environment(host, path, managed=False)
+        pinned = read_context(binary, binding, env, view="context")
+        revision = pinned["revision"]
+        intake = read_context(binary, binding, env, view="intake", revision=revision, scope=pinned.pop("scope_digest"))
+        assignment = read_result([
+            binary, "request", "GET", f"/tasks/{binding['ticket']}/revision/{revision}",
+        ], env=env)
+        task = assignment.get("task")
+        if not isinstance(task, dict) or task.get("id") != binding["ticket"] or assignment.get("revision") != revision:
+            raise ValueError("intake assignment does not match the acknowledged tix revision")
+        with tempfile.TemporaryDirectory(prefix="intake-", dir=path.parent) as directory:
+            context = Path(directory) / "context.json"
+            save_payload(context, {
+                "task": task, "revision": revision, "context": pinned, "intake": intake,
+            })
+            env.update({CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(Path(__file__).with_name("turn-update.py"))})
+            return launch(binary, "--attached-host", prepare_command(host, env), env)
     return launch(binary, "--attached-host", host)
 
 

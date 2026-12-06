@@ -85,7 +85,7 @@ ORDER BY kind, CASE WHEN kind = 'notes' THEN CAST(id AS INTEGER) END DESC, id
 LIMIT ?5 OFFSET ?6";
 
 impl Operation<'_> {
-    pub(super) fn get_claim_context(&self, id: &str) -> Result<Value, Failure> {
+    pub(super) fn get_claim_context(&self, id: &str, intake: bool) -> Result<Value, Failure> {
         let cursor = context_cursor_parameter(&self.req.route)?;
         let node = self.load_node(id)?;
         if !self.permitted("task", &node.path, READ)?
@@ -97,11 +97,24 @@ impl Operation<'_> {
             "SELECT token FROM task_leases WHERE task_id = ?1 AND owner = ?2 AND expires_at > ?3",
             &[json!(id), json!(self.req.principal), json!(self.req.now)],
         )?.pop().ok_or_else(not_found)?;
-        self.claim_context(
-            id,
-            lease["token"].as_str().ok_or_else(Failure::internal)?,
-            cursor,
-        )
+        let token = lease["token"].as_str().ok_or_else(Failure::internal)?;
+        if intake {
+            self.claim_intake(id, token, cursor)
+        } else {
+            self.claim_context(id, token, cursor)
+        }
+    }
+
+    pub(super) fn claim_intake(
+        &self,
+        id: &str,
+        token: &str,
+        cursor: Option<&str>,
+    ) -> Result<Value, Failure> {
+        let mut context = self.claim_context_page(id, token, cursor, None)?;
+        context["ticket"] = json!(id);
+        context["claim_id"] = json!(crate::tasks::claim_id(token));
+        Ok(context)
     }
 
     pub(super) fn claim_context(
@@ -187,7 +200,13 @@ impl Operation<'_> {
             task.version,
             task_references,
             note_tip,
-            scopes
+            scopes,
+            pinned_revision.is_some(),
+            if pinned_revision.is_none() {
+                self.effective_work_revision(id)?
+            } else {
+                pinned_revision
+            },
         ]);
         let cursor_for = |offset: usize| {
             let material = json!([binding, offset, token]);
@@ -247,6 +266,7 @@ impl Operation<'_> {
         }
         let mut response = json!({
             "project":self.project,
+            "scope_digest":format!("{:x}", Sha256::digest(json!(branches).to_string())),
             "permissions":permissions,
             "can_delegate":can_delegate,
             "can_grant":can_grant,

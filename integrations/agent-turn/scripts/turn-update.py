@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 
+from intake import require_startup
 from tix_command import (
     identity_selection, recovery_deadline, recovery_options, tix_binary, workspace_directory,
 )
@@ -294,6 +295,7 @@ def run(mode, comment):
     if not path.is_absolute():
         raise ValueError("TIXOLOGY_TURN_BINDING must be an absolute path")
     if mode == "stop":
+        require_startup(os.environ)
         event = json.load(sys.stdin)
         turn = host_turn(event)
         if turn is None:

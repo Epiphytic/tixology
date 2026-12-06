@@ -29,6 +29,12 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\"",
             "timeout": 8
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/intake-hook.py\"",
+            "timeout": 8,
+            "additionalContextLimit": 0
           }
         ]
       }

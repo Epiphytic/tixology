@@ -360,8 +360,17 @@ impl Operation<'_> {
     ) -> Result<(), Failure> {
         let token = reply["token"].as_str().ok_or_else(Failure::internal)?;
         let context = self.claim_context(id, token, None)?;
+        let intake = match self.claim_intake(id, token, None) {
+            Ok(intake) => intake,
+            // The work revision remains usable if the live view outgrows its
+            // traversal bounds. Report that failure without losing a claim.
+            Err(failure) if failure.status == 422 => failure.body,
+            Err(failure) => return Err(failure),
+        };
         reply["revision"] = context["revision"].clone();
         reply["pending_revision"] = context["pending_revision"].clone();
+        reply["intake_route"] = json!(format!("/tasks/{id}/intake"));
+        reply["intake"] = intake;
         reply["context"] = context;
         reply["resumed"] = json!(resumed);
         if resumed {
