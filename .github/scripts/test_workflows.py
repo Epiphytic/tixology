@@ -38,7 +38,13 @@ class ReleaseWorkflows(unittest.TestCase):
                 continue
             candidate = source + "/new_module.rs" if source.endswith("src") else source
             with self.subTest(path=candidate):
-                self.assertTrue(any(fnmatchcase(candidate, pattern) for pattern in paths))
+                parts = candidate.split("/")
+                self.assertTrue(any(
+                    candidate.startswith(pattern[:-2]) if pattern.endswith("/**") else
+                    len(parts) == len(pattern.split("/")) and all(
+                        fnmatchcase(part, glob) for part, glob in zip(parts, pattern.split("/"))
+                    ) for pattern in paths
+                ))
 
     def test_release_selector_allows_its_checked_out_workspace_in_the_container(self):
         select = workflow("release.yml")["jobs"]["select"]
