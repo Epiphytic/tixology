@@ -1821,13 +1821,14 @@ ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs
 
 :history :includes :boundHostLeaseRenewalChange.
 
-:boundHostLeaseRenewalChange a :Change;
-l: 'Renew the claim for the lifetime of an attached host';
+:boundHostLeaseRenewalChange a pr:;
+l: 'fix(agent-turn): keep bound leases alive while workers run';
+no: 54; :url <pull/54>; s: 'open';
 f: :boundHostActivityChange;
 on: :boundHostLeaseRenewal, hooks:, :supervisedWorkerLoop, :signingSession, rg:;
 n: 'Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. This change also reconciles both repository ontologies and records the confirmed merges of PRs 51 and 52.';
 ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
-  qa:agent_turn.py, st:, ht:, ot:, <pull/51>, <pull/52>.
+  qa:agent_turn.py, st:, ht:, ot:, <pull/51>, <pull/52>, <pull/54>, <pull/54/files>.
 
 :renewOnlyOriginalAttachedClaim a d:;
 l: 'Keep lease renewal tied to the attached child and its original claim';
