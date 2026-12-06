@@ -401,9 +401,11 @@ t: q:repository_ontology.rs, q:imports.rs.
 :continuousOntologyReview a k:;
 u: :repositoryOntologies;
 l: 'Continuously review worker proposals for the main project ontology';
-c: 'A worker submits a complete replacement for the designated specification source using the observed graph version, preserving unrelated assertions and attaching evidence. A separately scoped, independent reviewer waits for and drains pending proposals, checks the semantic diff and evidence, and records a disposition with a distinct signer. After reconnect, refresh the authorized queue and check the audit before retrying an uncertain decision. Stale proposals require a fresh graph baseline and a new review. The coordinator monitors reviewer liveness and outstanding dispositions and reconciles live outcomes with the reviewed repository source before publication. PR 37 adds read-only evidence of proposal outcomes and approval coverage for the current pull request head to support these checks.';
-i: h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase, doc:task-loop.md\#continuous-ontology-review;
-t: q:repository_ontology.rs, pp:, qa:plugin_discovery.py;
+c: 'A worker submits a complete replacement for the designated specification source using the observed graph version, preserving unrelated assertions and attaching evidence. A separately scoped, independent reviewer waits for and drains pending proposals, checks the semantic diff and evidence, and records a disposition with a distinct signer. After reconnect, refresh the authorized queue and check the audit before retrying an uncertain decision. Stale proposals require a fresh graph baseline and a new review. The coordinator monitors reviewer liveness and outstanding dispositions and reconciles live outcomes with the reviewed repository source before publication. PR 37 adds read-only evidence of proposal outcomes and approval coverage for the current pull request head. When an outcome is missing from a partial scan, use a scoped exact-ID read to verify its disposition.';
+i: h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase, doc:task-loop.md\#continuous-ontology-review,
+  <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
+t: q:repository_ontology.rs, pp:, qa:plugin_discovery.py,
+  <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>;
 r:seeAlso :maintainIndependentOntologyReview, :observeScopedBuildActivity.
 
 :agentWorkflows a k:;
@@ -418,11 +420,11 @@ t: qa:live_agent_workflow.py, ac:, pp:,
 :observeScopedBuildActivity a k:;
 u: :continuousOntologyReview;
 l: 'Observe live build work and review handoffs';
-c: 'Planned in PR 37. A read-only scoped observer compares registered local process births, current ticket status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting ticket or graph revisions. It deduplicates evidenced ticket creations, claims, completions and informational comments while reporting scope and telemetry gaps.';
-i: <../36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/scripts/build-observer.py>,
-  <../36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
-t: <../36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>, qa:test_build_observer.py;
-r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals.
+c: 'Under review in PR 37. A read-only scoped observer compares registered local process births, current ticket status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting ticket or graph revisions. It deduplicates evidenced ticket creations, claims, completions and informational comments while reporting scope and telemetry gaps. Ticket IDs in resulting revisions, creation receipts and lifecycle traces follow the server grammar of 1 to 128 ASCII letters, digits, hyphens or underscores, including leading hyphens and underscores. Validate the revisions of a recorded outcome before adding its ledger entry or counting its created tickets. When an entry fails validation during a proposal scan, skip it, report the invalid entry count and incomplete coverage, and continue through later entries and pages within the configured limit.';
+i: <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
+  <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
+t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, qa:test_build_observer.py;
+r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes.
 
 
 :claimResume a k:;

@@ -1234,9 +1234,10 @@ l: 'feat(plugin): observe scoped build and review activity';
 no: 37; :url <pull/37>; s: 'open';
 f: :continuousOntologyReviewChange;
 on: :observeScopedBuildActivity,:continuousOntologyReview,wf:,rg:;
-n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. The review follow-up validates saved ledger structure and phase start, clarifies which reviews contribute approval commit evidence and documents the proposal history page limit. The exact observer revision passed 15 observer tests. Reconciles both repository ontologies.';
+n: 'Adds a read-only build observer and documents private roster setup, phase activity counts, coverage gaps and final coordinator verification. The initial review follow-up validates saved ledger structure and phase start, clarifies which reviews contribute approval commit evidence and documents the proposal history page limit. That observer revision passed 15 tests. The follow-up to 9b8174e fixes server ticket IDs in resulting revisions and reports malformed scan entries while preserving valid observations on later entries and pages. The follow-up adds three regression tests and documents the direct QA command. Reconciles both repository ontologies.';
 ev: <pull/37>, <pull/37/files>, c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, c:26398ece9d7c272e6cc9b54f9d12bbebee830d1f, c:2fd6b5652d2663ef146664c036a4b45108b0c0b2, st:, ht:, ot:,
-<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>.
+<blob/36ac3a9d49149f31da8d4f1e61bbec46b0e2123e/qa/test_build_observer.py>,
+  c:cba387d1610950495cc5f84454555ee9aa8c74d2.
 
 :useScopedBuildObservationLedger a d:;
 l: 'Observe scoped build activity with bounded read-only probes';
@@ -1267,3 +1268,15 @@ n: 'Stacking PR 37 changed the reachable implementation history. Pin the evidenc
 ev: c:36ac3a9d49149f31da8d4f1e61bbec46b0e2123e, c:2fd6b5652d2663ef146664c036a4b45108b0c0b2,
   <https://tix.dev.epiphytic.org/projects/tixology/proposals/52e1631e23417456d3b5704a5cdf80efa8bd013fa84ee4414439d763e4d35063>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/repair-observer-evidence/turns?after=88>.
+
+:retainValidProposalObservations a d:;
+l: 'Retain valid observations when a proposal scan encounters malformed entries';
+in: :scopedBuildObservationChange;
+on: :observeScopedBuildActivity,:continuousOntologyReview,rg:;
+n: 'Use the server node ID grammar for ticket IDs in resulting revisions, verified creation receipts and lifecycle traces and validate all revisions before recording an outcome or its approved follow-up creations. Count entries that fail scan validation in invalid_entries and mark coverage incomplete. Continue processing valid entries on the same and subsequent pages within the scan limit. Keep scoped exact-ID reads available to verify missing dispositions. The regressions exercise leading underscore and hyphen IDs across pages and verify that malformed entries are counted while valid creations on both pages are retained. Disposable native and local workerd runs each observed 21 approved follow-ups across two pages, including _lead and -follow.';
+ev: c:9b8174e012821296219405a7731062adec124265, c:cba387d1610950495cc5f84454555ee9aa8c74d2,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/src/lib.rs>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>,
+  <blob/cba387d1610950495cc5f84454555ee9aa8c74d2/qa/README.md>.
