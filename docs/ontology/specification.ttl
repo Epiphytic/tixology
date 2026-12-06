@@ -439,7 +439,7 @@ i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
   cl:agent.rs, recoveryLockCounters:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md;
 t: qa:live_agent_workflow.py, ac:, pp:,
   wp:;
-r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation.
+r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
@@ -466,6 +466,32 @@ c: 'Run tix workflow validate FILE with a local Turtle file or use a hyphen for 
 i: w2a:crates\/cli\/src\/main.rs, w2a:crates\/workflow\/README.md;
 t: w2a:crates\/cli\/tests\/workflow.rs;
 r:seeAlso :workflowPackageValidation.
+
+:workflowRuntimePinning a k:;
+u: :agentWorkflows;
+l: 'Preproduction workflow pinning and scoped readback';
+c: 'In the preproduction runtime draft, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a validated built-in package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. Omitting the digest permits ordinary unpinned acceptance. New pins are rejected for tix with existing recorded acceptance, including migrated acceptance, and for tix with a recorded prior claim acquisition even if phase registration cleared implicit acceptance. An unknown digest returns 400 on an otherwise eligible tix and leaves it unaccepted. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and reports each listed step as missing_adapter. Trusted transition dispatch, runtime role and evidence checks, and runtime event receipts remain open.';
+i: d:workflow_packages.rs, d:phase_acceptance.rs, d:lib.rs, <crates/workflow/src/lib.rs>,
+  m:0016_workflow_packages.sql;
+t: q:workflow_runtime.rs, q:phase_acceptance.rs;
+r:seeAlso :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
+  :workflowPackageEvaluation, :workflowLegacyFencing, :workflowRuntimePinningChange.
+
+:workflowLegacyFencing a k:;
+u: :workflowRuntimePinning;
+l: 'Preproduction fencing of legacy task entry points';
+c: 'In the preproduction runtime draft, pinned tix are omitted from legacy ready and claim-next selection and do not produce legacy queue ready wakeups. Direct and forced claims of pinned tix are blocked. A Beads import that would complete a pinned tix before native completion returns 409 even under trust_import.';
+i: d:workflow_packages.rs, d:tasks.rs, d:watch.rs, d:imports\/beads.rs;
+t: q:workflow_runtime.rs, q:imports.rs;
+r:seeAlso :queue, :workflowQueueWatches, :beadsImports, :workflowRuntimePinningChange.
+
+:cliWorkflowStatus a k:;
+u: :cli;
+l: 'Read the preproduction workflow pin from the project';
+c: 'In the preproduction runtime draft, tix workflow status ID uses the configured project authentication to request GET /tasks/{id}/workflow and emits the scoped server response, including missing_adapter markers for listed steps on pinned tix.';
+i: cl:main.rs, d:workflow_packages.rs;
+t: ct:http.rs, q:workflow_runtime.rs;
+r:seeAlso :workflowRuntimePinning, :workflowRuntimePinningChange.
 
 :taskActionEvidence a k:;
 u: :agentWorkflows;
@@ -754,9 +780,12 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :agentWorkflows r:seeAlso :workflowOntologyHandoffsPlan, :proposeValidatedWorkflowPackages, :proposeWorkflowPackageConsent, w2Plan:.
 :authority r:seeAlso :proposeValidatedWorkflowPackages, :proposeWorkflowPackageConsent.
 :handoff r:seeAlso :proposeWorkflowMergeReconciliation, w2Plan:\#2c-persist-role-handoffs-and-evidence.
-:queue r:seeAlso :proposeWorkflowMergeReconciliation.
-:workflowQueueWatches r:seeAlso :proposeWorkflowMergeReconciliation.
-:cli r:seeAlso :cliWorkflowValidation, :proposeWorkflowPackageConsent.
+:queue r:seeAlso :proposeWorkflowMergeReconciliation, :workflowLegacyFencing.
+:workflowQueueWatches r:seeAlso :proposeWorkflowMergeReconciliation, :workflowLegacyFencing.
+:cli r:seeAlso :cliWorkflowValidation, :cliWorkflowStatus, :proposeWorkflowPackageConsent.
+:phaseAcceptanceGates r:seeAlso :workflowRuntimePinning.
+:migrations r:seeAlso :workflowRuntimePinning.
+:beadsImports r:seeAlso :workflowLegacyFencing.
 :verification r:seeAlso :workflowOntologyHandoffsPlan, w2Plan:\#5-qualify-and-roll-out.
 
 # Proposed extensions. The contracts and qualification links above describe shipped behavior.

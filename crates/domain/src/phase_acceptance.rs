@@ -367,14 +367,23 @@ impl Operation<'_> {
     pub(super) fn accept_workflow_task(&self, id: &str) -> Result<Value, Failure> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct AcceptTask {}
-        let AcceptTask {} = self.parse()?;
+        struct AcceptTask {
+            workflow_digest: Option<String>,
+        }
+        let AcceptTask { workflow_digest } = self.parse()?;
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" {
             return Err(not_found());
         }
         self.require_workflow_approval(&node.path)?;
-        self.accept_task_node(id)
+        if let Some(digest) = workflow_digest {
+            self.pin_new_workflow(id, &digest)?;
+        }
+        let mut accepted = self.accept_task_node(id)?;
+        if let Some(pin) = self.workflow_pin(id)? {
+            accepted["workflow"] = pin;
+        }
+        Ok(accepted)
     }
 
     pub(super) fn accept_workflow_phase(&self, id: &str) -> Result<Value, Failure> {

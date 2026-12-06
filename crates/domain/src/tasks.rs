@@ -8,6 +8,7 @@ use crate::{
     forest::{CreateNode, StoredNode, not_found, tree},
     phase_acceptance::accepted_phase_gate,
     validate_id,
+    workflow_packages::legacy_workflow_gate,
 };
 
 const MAX_LEASE_SECONDS: i64 = 3600;
@@ -41,6 +42,8 @@ WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
   AND (s.assignee IS NULL OR s.assignee = ?2)
   AND ",
     accepted_phase_gate!(),
+    " AND ",
+    legacy_workflow_gate!(),
     "
   AND NOT EXISTS (
       SELECT 1 FROM task_leases l WHERE l.task_id = n.id AND l.expires_at > ?1
@@ -438,6 +441,8 @@ impl Operation<'_> {
                 "SELECT 1 AS blocked FROM nodes n WHERE n.id = ?1 AND (
                      NOT (",
                 accepted_phase_gate!(),
+                " AND ",
+                legacy_workflow_gate!(),
                 ") OR EXISTS (
                          SELECT 1 FROM edges e
                          LEFT JOIN task_state dependency ON dependency.task_id = e.to_id

@@ -32,6 +32,7 @@ mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
+mod workflow_packages;
 
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{
@@ -91,6 +92,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_POOLS,
     MIGRATION_PHASE_ACCEPTANCE,
     MIGRATION_ACTIONS,
+    include_str!("../../../migrations/0016_workflow_packages.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -325,6 +327,11 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["tasks", _, "actions", "purge"]) => false,
+        ("GET", ["tasks", id, "workflow"]) => {
+            return operation
+                .read_workflow(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "status"]) => {
             return operation
                 .get_task_status(id)

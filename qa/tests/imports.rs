@@ -636,3 +636,39 @@ fn a_source_closure_can_sync_after_native_completion() {
     source.as_object_mut().unwrap().remove("closed_at");
     post(source, Some("trust_import"), 409);
 }
+
+#[test]
+fn workflow_pin_blocks_completion_from_a_source_import() {
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/task/managed-import/";
+    p.check(
+        1,
+        "POST",
+        "/phases",
+        Some(json!({"id":"managed","path":destination})),
+        201,
+    );
+    let mut source = issue("task", "Managed", "2026-01-01T00:00:00Z");
+    let accept = |source: &Value, status| {
+        let mut body = envelope("beads", destination, "board", &source.to_string());
+        body["policy"] = json!("trust_import");
+        p.check(1, "POST", "/imports", Some(body), status)
+    };
+    accept(&source, 200);
+    let id = imported_id(&p, destination, "board", "task");
+    let workflow_digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+    p.check(
+        1,
+        "POST",
+        &format!("/tasks/{id}/accept"),
+        Some(json!({ "workflow_digest":workflow_digest })),
+        200,
+    );
+    source["status"] = "closed".into();
+    source["updated_at"] = "2026-01-02T00:00:00Z".into();
+    source["closed_at"] = "2026-01-02T00:00:00Z".into();
+    accept(&source, 409);
+    let current = p.check(1, "GET", &format!("/tasks/{id}/status"), None, 200);
+    assert_eq!(current["status"], "open");
+}

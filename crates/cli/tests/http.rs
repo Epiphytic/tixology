@@ -1248,3 +1248,16 @@ fn x509_profile_requires_tls_before_opening_workload_socket() {
     std::fs::remove_dir_all(dir).unwrap();
     assert_input_error(result, "X.509-SVID requires HTTPS");
 }
+
+#[test]
+fn workflow_status_requests_scoped_server_readback() {
+    let output = exchange(
+        &["workflow", "status", "managed"],
+        b"",
+        "GET /projects/sample/tasks/managed/workflow HTTP/1.1",
+        b"",
+        OK,
+    );
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"{\"ok\":true}\n");
+}

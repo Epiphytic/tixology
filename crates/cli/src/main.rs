@@ -139,6 +139,8 @@ struct Options {
 enum WorkflowCommand {
     /// Validate a Turtle package locally (- for standard input)
     Validate { file: std::path::PathBuf },
+    /// Read the task’s pinned workflow from the project
+    Status { id: String },
 }
 
 #[derive(Subcommand)]
@@ -444,8 +446,12 @@ impl Command {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
             Self::Secrets(cmd) => cmd.request()?,
+            Self::Workflow(WorkflowCommand::Status { id }) => {
+                validate_id(&id)?;
+                Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)
+            }
             Self::Trace(_)
-            | Self::Workflow(_)
+            | Self::Workflow(WorkflowCommand::Validate { .. })
             | Self::Session(_)
             | Self::Ticket(_)
             | Self::Credentials(_)

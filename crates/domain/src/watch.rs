@@ -8,6 +8,7 @@ use crate::{
     phase_acceptance::accepted_phase_gate,
     tasks::accessible_queue_branches,
     validate_id,
+    workflow_packages::legacy_workflow_gate,
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -235,7 +236,9 @@ pub fn authorize_federated_watch_event(
                 .query(
                     concat!(
                         "SELECT id FROM nodes n WHERE n.id = ?1 AND ",
-                        accepted_phase_gate!()
+                        accepted_phase_gate!(),
+                        " AND ",
+                        legacy_workflow_gate!()
                     ),
                     &[json!(event.id)],
                 )
@@ -283,7 +286,7 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
     let queue_schema = db
         .query(
             "SELECT name FROM sqlite_schema
-         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges')",
+         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins')",
             &[],
         )
         .map_err(|_| Failure::internal())?;
@@ -299,12 +302,20 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         } else {
             ""
         };
+        let workflow_gate = if queue_schema
+            .iter()
+            .any(|row| row["name"] == "task_workflow_pins")
+        {
+            concat!(" AND ", legacy_workflow_gate!())
+        } else {
+            ""
+        };
         rows.extend(
             db.query(
                 &format!(
                     "SELECT n.id, n.path, 'ready' AS status
              FROM task_queue_dirty changed JOIN nodes n ON n.id = changed.task_id
-             WHERE n.task_open = 1 {gate}
+             WHERE n.task_open = 1 {gate}{workflow_gate}
                AND NOT EXISTS (SELECT 1 FROM task_leases l WHERE l.task_id = n.id)
                AND NOT EXISTS (
                    SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
