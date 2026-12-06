@@ -6,6 +6,7 @@ use crate::{
     Db, Failure, Operation,
     authority::{CLAIM, Grant, GrantRequest, READ, WRITE, validate_principal},
     forest::{CreateNode, StoredNode, not_found, tree},
+    phase_acceptance::accepted_phase_gate,
     validate_id,
 };
 
@@ -30,13 +31,17 @@ WITH RECURSIVE lineage(leaf, parent_id, depth) AS (
 SELECT g.branch, g.actions FROM grants g JOIN lineage l ON g.id = l.leaf
 WHERE l.parent_id IS NULL ORDER BY g.branch";
 
-const READY_TASKS: &str = "
+const READY_TASKS: &str = concat!(
+    "
 SELECT n.id, n.path, n.title, n.document, n.version, s.assignee
 FROM nodes n INDEXED BY open_task_paths
 LEFT JOIN task_state s ON s.task_id = n.id
 WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
   AND n.path >= ?3 AND n.path < ?4 AND n.path != ?5
   AND (s.assignee IS NULL OR s.assignee = ?2)
+  AND ",
+    accepted_phase_gate!(),
+    "
   AND NOT EXISTS (
       SELECT 1 FROM task_leases l WHERE l.task_id = n.id AND l.expires_at > ?1
   )
@@ -44,7 +49,8 @@ WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
       SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
       WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
   )
-ORDER BY n.path LIMIT ?6";
+ORDER BY n.path LIMIT ?6"
+);
 
 #[derive(Deserialize)]
 struct QueueGrant {
@@ -419,9 +425,18 @@ impl Operation<'_> {
             return Err(not_ready());
         }
         let blocked = self.query(
-            "SELECT 1 AS blocked FROM edges e
-             LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
-             WHERE e.from_id = ?1 AND e.kind = 'depends_on' AND dependency.completed_at IS NULL LIMIT 1",
+            concat!(
+                "SELECT 1 AS blocked FROM nodes n WHERE n.id = ?1 AND (
+                     NOT (",
+                accepted_phase_gate!(),
+                ") OR EXISTS (
+                         SELECT 1 FROM edges e
+                         LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
+                         WHERE e.from_id = n.id AND e.kind = 'depends_on'
+                           AND dependency.completed_at IS NULL
+                     )
+                 )",
+            ),
             &[json!(id)],
         )?;
         if !blocked.is_empty() {
