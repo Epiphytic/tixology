@@ -1125,6 +1125,17 @@ mod scheduler_tests {
             2,
         )
         .unwrap();
+        // Model pins written by the v23 preview without enabling new pins on the upgrading host.
+        let source = include_str!("../../workflow/packages/predetermined-tree.ttl");
+        connection
+            .execute(
+                "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+                 VALUES (?1, ?2, '1.0.0', ?3)",
+                rusqlite::params![TREE, WORKFLOW, source],
+            )
+            .unwrap();
+        let issuer = "b".repeat(64);
+        let initial = "https://tixology.dev/workflows/reviewed-build#phase-dependency-review";
         let mut accepted_pins = Vec::new();
         for (id, create_event) in [("work", 3), ("other", 5)] {
             dispatch(
@@ -1135,18 +1146,26 @@ mod scheduler_tests {
                 create_event,
             )
             .unwrap();
-            let accepted = dispatch(
+            let accept_route = format!("/tasks/{id}/accept");
+            dispatch(&db, "POST", &accept_route, json!({}), create_event + 1).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![id, TREE, initial, issuer],
+                )
+                .unwrap();
+            let replay = dispatch(
                 &db,
                 "POST",
-                &format!("/tasks/{id}/accept"),
-                json!({"workflow_digest":TREE,"enrollment_issuer":"b".repeat(64)}),
-                create_event + 1,
+                &accept_route,
+                json!({"workflow_digest":TREE,"enrollment_issuer":issuer}),
+                create_event + 100,
             )
             .unwrap();
-            accepted_pins.push(accepted.body["workflow"].clone());
+            accepted_pins.push(replay.body["workflow"].clone());
         }
-        let turtle = include_str!("../../workflow/packages/predetermined-tree.ttl")
-            .replace("1.0.0", "1.0.1+project.canary");
+        let turtle = source.replace("1.0.0", "1.0.1+project.canary");
         let admission = dispatch(
             &db,
             "POST",
