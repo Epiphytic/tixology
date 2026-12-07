@@ -179,7 +179,10 @@ enum WorkflowCommand {
         #[arg(long)]
         enrollment_issuer: Option<String>,
     },
-    /// Migrate an unstarted task to the active workflow package
+    /// Migrate a task to the active workflow package. The server checks stage eligibility.
+    ///
+    /// Schema 24 supports only the initial stage. Schema 25 also supports eligible
+    /// tasks that completed intake before any builder enrollment grant is issued.
     Migrate {
         task: String,
         /// Current pin digest from workflow status
@@ -191,7 +194,7 @@ enum WorkflowCommand {
         /// Work revision from workflow status
         #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
         work_revision: u64,
-        /// Current initial state IRI from workflow status
+        /// Current stage IRI from workflow status. Migration keeps this stage.
         #[arg(long, value_name = "IRI")]
         state: String,
         /// Pin migration generation from workflow status (0 if absent)
@@ -1796,6 +1799,28 @@ mod workflow_activation_tests {
         "--operation-key",
         "relabel",
     ];
+
+    #[test]
+    fn workflow_migration_help_describes_stage_eligibility() {
+        let error = Options::try_parse_from(["tix", "workflow", "migrate", "--help"])
+            .err()
+            .expect("--help must display help");
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+        let help = error.to_string();
+        let text = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains("The server checks stage eligibility."),
+            "{help}"
+        );
+        assert!(
+            text.contains("Schema 24 supports only the initial stage. Schema 25 also supports eligible tasks that completed intake before any builder enrollment grant is issued."),
+            "{help}"
+        );
+        assert!(
+            text.contains("Current stage IRI from workflow status. Migration keeps this stage"),
+            "{help}"
+        );
+    }
 
     #[test]
     fn workflow_migration_dispatches_exact_scoped_request() {
