@@ -173,17 +173,21 @@ def exercise(host, options, signer, digest, *, legacy_request=False, cli=None):
             send("POST", route + "/closeout", closeout, actor=8, expect=409)
             assert "dependent-child" not in {row["id"] for row in send("GET", PROJECT + "/tasks/ready")}
             progress(approved=True)
+            send("POST", route + "/closeout", {**closeout, "workflow_digest": CHANGED_HEAD_PREVIEW_DIGEST},
+                 actor=8, expect=409)
+            send("POST", route + "/closeout", {**closeout, "expected_revision": revision + 1},
+                 actor=8, expect=409)
             if cli:
                 closeout_args = (
                     "integration", "closeout", task, "--attempt", "1", "--grant", integrator,
                     "--operation-key", "phase-child-closeout", "--work-revision", str(revision),
                     "--integration-event", integrated["event_id"], "--merge-commit", objects["merge_commit"],
-                    "--workflow-digest", digest,
                 )
                 closed = workflow_cli(cli, origin, repo, 8, *closeout_args)
             else:
                 closed = send("POST", route + "/closeout", closeout, actor=8)
             assert closed["to_state"] == BUILD + "done"
+            assert closed["workflow_digest"] == digest
 
         with host(state, **options) as origin:
             def send(*parts, **kwargs):
@@ -195,6 +199,7 @@ def exercise(host, options, signer, digest, *, legacy_request=False, cli=None):
                                        integrator, "phase-child-result", *record_args) == integrated
                 assert (provider / "requests").read_text() == provider_reads
                 assert workflow_cli(cli, origin, repo, 8, *closeout_args) == closed
+                assert workflow_cli(cli, origin, repo, 8, *closeout_args, "--workflow-digest", digest) == closed
             else:
                 assert send("POST", route + "/closeout", closeout, actor=8) == closed
                 assert send("POST", route + "/integrations", result, actor=8) == integrated

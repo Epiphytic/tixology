@@ -28,6 +28,11 @@ pub(super) const PHASE_CHILD_PREVIEW_DIGEST: &str =
 
 const INTEGRATION_RECEIPT_MISSING: &str = "integration receipt does not exist";
 const INVALIDATION_RECEIPT_MISSING: &str = "integration invalidation receipt does not exist";
+const CLOSEOUT_DIGESTS: [&str; 3] = [
+    CLOSEOUT_PREVIEW_DIGEST,
+    CHANGED_HEAD_PREVIEW_DIGEST,
+    PHASE_CHILD_PREVIEW_DIGEST,
+];
 
 #[derive(Clone, Copy)]
 enum IntegrationMethod {
@@ -119,9 +124,9 @@ pub(super) struct Scope {
 #[derive(ClapArgs)]
 pub(super) struct CloseoutScope {
     task: String,
-    /// Exact pinned workflow digest. Defaults to preview.9.
-    #[arg(long, default_value = CLOSEOUT_PREVIEW_DIGEST, value_parser = [CLOSEOUT_PREVIEW_DIGEST, CHANGED_HEAD_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST])]
-    workflow_digest: String,
+    /// Exact workflow digest. If omitted, read the task's accepted workflow pin.
+    #[arg(long, value_parser = CLOSEOUT_DIGESTS)]
+    workflow_digest: Option<String>,
     /// Exact attempt of the applied integration
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
     attempt: i64,
@@ -143,24 +148,38 @@ pub(super) struct CloseoutScope {
 }
 
 impl CloseoutScope {
-    fn request(&self) -> std::result::Result<Request, CliError> {
+    fn run(
+        self,
+        query: impl Fn(Request) -> std::result::Result<Value, CliError>,
+    ) -> std::result::Result<Value, CliError> {
         for value in [&self.task, &self.grant, &self.operation_key] {
             validate_id(value).map_err(input_error)?;
         }
+        let route = format!("/tasks/{}/workflow", self.task);
+        let pin;
+        let digest = match self.workflow_digest.as_deref() {
+            Some(digest) => digest,
+            None => {
+                pin = query(Request::new(Method::GET, route.clone(), None))?;
+                pin["workflow"]["digest"]
+                    .as_str()
+                    .filter(|digest| CLOSEOUT_DIGESTS.contains(digest))
+                    .ok_or_else(|| {
+                        failure("task does not have a supported closeout workflow pin")
+                    })?
+            }
+        };
         let body = json!({
-            "workflow_digest": self.workflow_digest,
+            "workflow_digest": digest,
             "expected_revision": self.work_revision,
             "grant_id": self.grant,
             "integration_event_id": self.integration_event,
             "merge_commit": self.merge_commit,
             "idempotency_key": self.operation_key,
         });
-        Ok(Request::new(
+        query(Request::new(
             Method::POST,
-            format!(
-                "/tasks/{}/workflow/attempts/{}/closeout",
-                self.task, self.attempt
-            ),
+            format!("{route}/attempts/{}/closeout", self.attempt),
             Some(serde_json::to_vec(&body).map_err(failure)?),
         ))
     }
@@ -500,7 +519,7 @@ impl IntegrationCommand {
     ) -> std::result::Result<Value, CliError> {
         let (scope, action) = match self {
             Self::Authorize(scope) => (scope, Action::Authorize),
-            Self::Closeout(scope) => return query(scope.request()?),
+            Self::Closeout(scope) => return scope.run(query),
             Self::Inspect(scope) => return scope.inspect(query),
             Self::InvalidateHead(scope) => return scope.run(receipt_lookup, query),
             Self::Record {
