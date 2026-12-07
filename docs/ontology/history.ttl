@@ -1823,7 +1823,8 @@ ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs
 
 :documentContinuousDeliveryPurposeChange a pr:;
 l: 'docs: explain evolving intent at tix intake';
-no: 56; :url <pull/56>; s: 'open';
+no: 56; :url <pull/56>; s: 'merged';
+m: c:bd738168d8e03eeaddd7aa78012aa574efbe2cef; at: '2026-12-07T05:46:27Z'^^dt:;
 i: 'document-continuous-delivery-purpose';
 on: sp:, :projectPurpose, :currentOntologyIntake, rg:;
 n: 'Expresses the project purpose in the README and assigns it a stable IRI in the repository specification. Assesses current scoped claim intake, records the gap in discovery of authorized intersecting active tix, and explains the project workflow for grounding agents in accepted intent. The documentation update applies ASD-STE100 to the landing pages and directs agents to the ontology README. The implementation plan covers discovery of related work, changes since the previous claim, and tests of the final agent prompt. Reconciles the confirmed merges of PRs 51 and 52.';
@@ -1852,11 +1853,12 @@ no: 53; :url <pull/53>; s: 'open';
 i: 'rdf-publication-a3';
 f: :deterministicRdfUploadA2Change, :linkedRdfPublicationPlan;
 on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:;
-n: 'Implements section A preflight and reproducible manifests for file and stdin input. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. Reconciles the recorded merges of PRs 51 and 52.';
+n: 'Implements section A preflight and reproducible manifests for file and stdin input. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. The follow-up verifies each spool read against its manifest digest and covers altered bytes, exact and over-limit part counts and cleanup after a spool write signal. Reconciles the recorded merges of PRs 51, 52 and 56.';
 ev: <pull/53>, <pull/53/files>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
   <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
   c:0fc81cf926675964c2089d46b78619fe128e9926, <pull/51>, c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/52>,
-  cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs, st:, ht:, ot:.
+  cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs,
+  c:f583631c561ae7fe3923e2dbd87f3ccd34585a3a, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/56>, st:, ht:, ot:.
 
 :preflightCompleteRdfInputLocally a d:;
 l: 'Validate complete bounded Turtle input before remote submission';
@@ -1864,3 +1866,10 @@ in: :deterministicRdfUploadA3Change;
 on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding;
 n: 'Use the same input snapshot for the original-byte SHA-256 and ordered v1 packing. For offline preflight, spool only complete encoded parts in a bounded anonymous file and retain their lengths in the manifest so a part can be read by index. Bound legacy request preparation in memory so an ordinary import needs no writable temporary directory. Recreate the manifest and parts from identical input in a new process. Report parser or packing failures before selecting credentials or submitting an import. Keep legacy validation available for ordinary imports inside the raw request limit when the external base or a statement exceeds a v1-only packing limit.';
 ev: cs:main.rs, cs:rdf_preflight.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_preflight.rs, b:crates\/cli\/tests\/http.rs, test:cli.rs.
+
+:verifyRdfSpoolAgainstManifest a d:;
+l: 'Verify the manifest digest on every packed-part read';
+in: :deterministicRdfUploadA3Change;
+on: :rdfPublicationPreflightV1, :orderedRdfPackingV1;
+n: 'Use the manifest length to read each part and check its digest before returning bytes, including on retry. Verify every part before emitting the offline result. Exercise altered spool bytes, the exact part-count ceiling, rejection of an extra part and anonymous spool cleanup after a write signal.';
+ev: cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs.
