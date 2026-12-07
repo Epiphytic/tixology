@@ -209,6 +209,19 @@ fn preview_eight_applies_only_its_exact_single_parent_result() {
             "githubSingleParentReviewedTreeAttestation".into()
         )
     );
+    let registered: (bool, bool) = conn
+        .query_row(
+            "SELECT EXISTS (
+                 SELECT 1 FROM workflow_attempt_operation_keys
+                 WHERE task_id = 'work' AND actor = 'integrator' AND idempotency_key = 'single-parent-key'
+             ), EXISTS (
+                 SELECT 1 FROM workflow_attempt_operation_events WHERE event_id = 'single-parent-result'
+             )",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(registered, (true, true));
     refused(pin_update(&conn, "integration-ready"));
     refused(single_parent_result(
         &conn,
@@ -287,6 +300,26 @@ fn preview_four_cannot_use_the_single_parent_result_table() {
     refused(single_parent_result(&conn, Report::default()));
     receipt(&conn, 1, "1", MERGED_AT, BASE, HEAD, RECORD_AT).unwrap();
     assert_eq!(state(&conn), format!("{PREFIX}closeout-ready"));
+}
+
+#[test]
+fn a_wrong_method_cannot_store_a_receipt_without_its_application() {
+    let conn = claimed_single_parent();
+    conn.execute_batch("DROP TRIGGER workflow_attempt_integration_receipts_guard")
+        .unwrap();
+    refused(receipt(&conn, 1, "1", MERGED_AT, BASE, HEAD, RECORD_AT));
+    assert_eq!(count(&conn, "workflow_attempt_integration_receipts"), 0);
+    assert_eq!(state(&conn), format!("{PREFIX}integration-ready"));
+
+    let classic = current_schema();
+    integration_fixture(&classic, PREVIEW_4);
+    claim_valid_integration(&classic);
+    classic
+        .execute_batch("DROP TRIGGER workflow_attempt_single_parent_integration_receipts_guard")
+        .unwrap();
+    refused(single_parent_result(&classic, Report::default()));
+    assert_eq!(count(&classic, TABLE), 0);
+    assert_eq!(state(&classic), format!("{PREFIX}integration-ready"));
 }
 
 #[test]

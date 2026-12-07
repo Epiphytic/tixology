@@ -92,7 +92,9 @@ SELECT task_id, actor, idempotency_key FROM workflow_attempt_integration_authori
 UNION ALL
 SELECT task_id, actor, idempotency_key FROM workflow_attempt_integration_claims
 UNION ALL
-SELECT task_id, actor, idempotency_key FROM workflow_attempt_integration_results;
+SELECT task_id, actor, idempotency_key FROM workflow_attempt_integration_receipts
+UNION ALL
+SELECT task_id, actor, idempotency_key FROM workflow_attempt_single_parent_integration_receipts;
 
 DROP VIEW workflow_attempt_operation_events;
 CREATE VIEW workflow_attempt_operation_events AS
@@ -123,7 +125,11 @@ SELECT event_id FROM (
     UNION ALL
     SELECT event_id FROM workflow_attempt_integration_claims
     UNION ALL
-    SELECT event_id FROM workflow_attempt_integration_results
+    SELECT event_id FROM (
+        SELECT event_id FROM workflow_attempt_integration_receipts
+        UNION ALL
+        SELECT event_id FROM workflow_attempt_single_parent_integration_receipts
+    )
 )
 UNION ALL
 SELECT event_id FROM (
@@ -391,10 +397,16 @@ SELECT task_id, attempt, digest,
 FROM workflow_rework_enrollments
 UNION ALL
 SELECT task_id, attempt, digest, from_state, to_state, event_id, transition, recorded_at
-FROM workflow_attempt_integration_results
-UNION ALL
-SELECT task_id, attempt, digest, from_state, to_state, event_id, transition, recorded_at
-FROM workflow_attempt_dispatch_receipts;
+FROM (
+    SELECT task_id, attempt, digest, from_state, to_state, event_id, transition, recorded_at
+    FROM workflow_attempt_integration_receipts
+    UNION ALL
+    SELECT task_id, attempt, digest, from_state, to_state, event_id, transition, recorded_at
+    FROM workflow_attempt_single_parent_integration_receipts
+    UNION ALL
+    SELECT task_id, attempt, digest, from_state, to_state, event_id, transition, recorded_at
+    FROM workflow_attempt_dispatch_receipts
+);
 
 DROP TRIGGER task_workflow_pins_attempt_state_guard;
 CREATE TRIGGER task_workflow_pins_attempt_state_guard BEFORE UPDATE OF state ON task_workflow_pins
@@ -528,8 +540,10 @@ END;
 
 DROP TRIGGER workflow_attempt_integration_receipts_apply;
 CREATE TRIGGER workflow_attempt_integration_receipts_apply AFTER INSERT ON workflow_attempt_integration_receipts
-WHEN EXISTS (SELECT 1 FROM workflow_role_preview_packages WHERE digest = NEW.digest AND supports_classic_integration)
 BEGIN
+    SELECT CASE WHEN NOT EXISTS (
+        SELECT 1 FROM workflow_role_preview_packages WHERE digest = NEW.digest AND supports_classic_integration
+    ) THEN RAISE(ABORT, 'workflow classic receipt requires a classic integration pin') END;
     UPDATE task_workflow_pins SET state = NEW.to_state
     WHERE task_id = NEW.task_id AND digest = NEW.digest AND state = NEW.from_state;
     SELECT CASE WHEN changes() <> 1 THEN RAISE(ABORT, 'workflow integration receipt did not advance exact pin') END;
@@ -539,8 +553,10 @@ BEGIN
 END;
 
 CREATE TRIGGER workflow_attempt_single_parent_integration_receipts_apply AFTER INSERT ON workflow_attempt_single_parent_integration_receipts
-WHEN EXISTS (SELECT 1 FROM workflow_role_preview_packages WHERE digest = NEW.digest AND supports_single_parent_integration)
 BEGIN
+    SELECT CASE WHEN NOT EXISTS (
+        SELECT 1 FROM workflow_role_preview_packages WHERE digest = NEW.digest AND supports_single_parent_integration
+    ) THEN RAISE(ABORT, 'workflow single-parent receipt requires a single-parent integration pin') END;
     UPDATE task_workflow_pins SET state = NEW.to_state
     WHERE task_id = NEW.task_id AND digest = NEW.digest AND state = NEW.from_state;
     SELECT CASE WHEN changes() <> 1 OR NOT EXISTS (
