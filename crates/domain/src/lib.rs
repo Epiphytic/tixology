@@ -36,6 +36,10 @@ mod workflow_activations;
 mod workflow_artifacts;
 mod workflow_enrollment;
 mod workflow_events;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_integration_preview;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_integration_target;
 mod workflow_packages;
 mod workflow_pin_migrations;
 mod workflow_registry;
@@ -120,6 +124,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0026_workflow_role_leases.sql"),
     include_str!("../../../migrations/0027_workflow_review_role_leases.sql"),
     include_str!("../../../migrations/0028_workflow_rework_attempts.sql"),
+    include_str!("../../../migrations/0029_workflow_task_integration.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -428,6 +433,56 @@ fn dispatch_with_context(
                 .read_preview_artifact(id, attempt, sha256)
                 .map(|body| Reply { status: 200, body });
         }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "integration-context",
+                kind,
+                grant,
+            ],
+        ) => {
+            return operation
+                .read_integration_context(id, attempt, kind, grant)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "integration-receipts",
+                kind,
+                grant,
+                key,
+            ],
+        ) => {
+            return operation
+                .read_integration_receipt(id, attempt, kind, grant, key)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["workflow", "integration-authority"]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "attempts",
+                _,
+                "integration-authorizations" | "integration-leases" | "integrations",
+            ],
+        ) => false,
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
                 .read_workflow(id)
@@ -542,6 +597,30 @@ fn dispatch_with_context(
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "enroll"] => {
             operation.enroll_rework_preview(id, workflow_role_preview::attempt_number(attempt)?)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["workflow", "integration-authority"] => operation.designate_integration_authority(),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "integration-authorizations",
+        ] => operation.authorize_integration(id, attempt),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "integration-leases",
+        ] => operation.claim_integration(id, attempt),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "integrations"] => {
+            operation.record_integration(id, attempt)
         }
         ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),

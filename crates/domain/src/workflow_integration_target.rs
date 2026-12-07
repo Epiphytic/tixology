@@ -1,0 +1,185 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    Failure, Operation, workflow_packages::builtin, workflow_registry::INTEGRATION_PREVIEW_DIGEST,
+};
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct IntegrationTarget {
+    provider: String,
+    host: String,
+    owner: String,
+    repository: String,
+    repository_id: String,
+    #[serde(rename = "ref")]
+    target_ref: String,
+}
+
+pub(super) fn decimal_id(value: &str) -> bool {
+    value
+        .parse::<u64>()
+        .is_ok_and(|id| id != 0 && id.to_string() == value)
+}
+
+pub(super) fn deserialize_target<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<IntegrationTarget>, D::Error> {
+    IntegrationTarget::deserialize(input).map(Some)
+}
+
+fn owner_slug(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 39
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn repository_slug(value: &str) -> bool {
+    !matches!(value, "" | "." | "..")
+        && value.len() <= 100
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_.".contains(&byte)
+        })
+}
+
+fn target_branch(value: &str) -> bool {
+    let Some(branch) = value.strip_prefix("refs/heads/") else {
+        return false;
+    };
+    value.len() <= 255
+        && !branch.contains("..")
+        && !branch.ends_with('.')
+        && branch.split('/').all(|segment| {
+            !segment.is_empty()
+                && !segment.starts_with('.')
+                && !segment.ends_with(".lock")
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        })
+}
+
+impl IntegrationTarget {
+    fn validate(&self) -> Result<(), Failure> {
+        if self.provider == "github"
+            && self.host == "github.com"
+            && owner_slug(&self.owner)
+            && repository_slug(&self.repository)
+            && decimal_id(&self.repository_id)
+            && target_branch(&self.target_ref)
+        {
+            Ok(())
+        } else {
+            Err(Failure::bad_request("invalid GitHub integration target"))
+        }
+    }
+}
+
+fn conflict(message: &str) -> Failure {
+    Failure::new(409, message)
+}
+
+impl Operation<'_> {
+    pub(super) fn integration_target(&self, id: &str) -> Result<Option<Value>, Failure> {
+        Ok(self
+            .query(
+                "SELECT provider, host, repository_owner AS owner, repository_name AS repository,
+                        repository_id, target_ref AS ref
+                 FROM workflow_task_integration_targets WHERE task_id = ?1",
+                &[json!(id)],
+            )?
+            .pop())
+    }
+
+    pub(super) fn accept_preview_integration(
+        &self,
+        id: &str,
+        issuer: Option<&str>,
+        target: IntegrationTarget,
+    ) -> Result<Value, Failure> {
+        self.require_project_administrator()?;
+        self.require_preview_signed_body()?;
+        target.validate()?;
+        let entry = builtin(INTEGRATION_PREVIEW_DIGEST)?.ok_or_else(Failure::internal)?;
+        if let Some(pin) = self.workflow_pin(id)? {
+            if pin["digest"] != INTEGRATION_PREVIEW_DIGEST
+                || self.integration_target(id)?.as_ref() != Some(&json!(target))
+            {
+                return Err(conflict(
+                    "task already has a different integration target or workflow",
+                ));
+            }
+            self.pin_new_workflow(id, INTEGRATION_PREVIEW_DIGEST, issuer)?;
+        } else {
+            let eligibility = self
+                .query(
+                    "SELECT accepted_at, accepted_implicitly,
+                         EXISTS (SELECT 1 FROM workflow_phase_members WHERE task_id = ?1) AS phase,
+                         EXISTS (SELECT 1 FROM task_claim_acquisitions WHERE task_id = ?1)
+                             OR EXISTS (SELECT 1 FROM task_leases WHERE task_id = ?1) AS claimed
+                     FROM nodes WHERE id = ?1 AND task_open = 1",
+                    &[json!(id)],
+                )?
+                .pop()
+                .ok_or_else(|| conflict("task cannot be accepted"))?;
+            if eligibility["phase"] != 0 {
+                return Err(conflict("integration preview requires a standalone task"));
+            }
+            if eligibility["claimed"] != 0
+                || (!eligibility["accepted_at"].is_null()
+                    && eligibility["accepted_implicitly"] != 1)
+            {
+                return Err(conflict(
+                    "previously accepted or claimed task cannot bind an integration target",
+                ));
+            }
+            let activation = self.current_workflow_activation(entry.package.id())?;
+            if !activation.is_some_and(|active| active["digest"] == INTEGRATION_PREVIEW_DIGEST) {
+                return Err(conflict(
+                    "integration workflow digest is not active for this project",
+                ));
+            }
+            self.store_builtin_workflow(entry)?;
+            let request_digest = format!("{:x}", Sha256::digest(&self.req.body));
+            self.query(
+                "INSERT INTO workflow_task_integration_targets
+                 (task_id, digest, provider, host, repository_id, repository_owner,
+                  repository_name, target_ref, initial_enrollment_issuer, actor, event_id,
+                  request_digest, recorded_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                &[
+                    json!(id),
+                    json!(INTEGRATION_PREVIEW_DIGEST),
+                    json!(target.provider),
+                    json!(target.host),
+                    json!(target.repository_id),
+                    json!(target.owner),
+                    json!(target.repository),
+                    json!(target.target_ref),
+                    json!(issuer),
+                    json!(self.req.principal),
+                    json!(self.req.event_id),
+                    json!(request_digest),
+                    json!(self.now_micros),
+                ],
+            )?;
+        }
+        let mut accepted = self
+            .query(
+                "SELECT id, accepted_at, accepted_by FROM nodes WHERE id = ?1 AND accepted_at IS NOT NULL",
+                &[json!(id)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let mut pin = self.workflow_pin(id)?.ok_or_else(Failure::internal)?;
+        pin["integration_target"] = json!(target);
+        accepted["workflow"] = pin;
+        Ok(accepted)
+    }
+}

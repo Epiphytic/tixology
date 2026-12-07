@@ -178,7 +178,7 @@ impl Operation<'_> {
                 .query(
                     "SELECT 1 FROM task_workflow_pins pin JOIN workflow_role_preview_packages package USING(digest)
                      WHERE pin.task_id = ?1 AND pin.digest = ?2
-                       AND package.version = '2.0.0-role-lease-preview.3'",
+                       AND package.version IN ('2.0.0-role-lease-preview.3', '2.0.0-role-lease-preview.4')",
                     &[json!(binding.task), json!(binding.digest)],
                 )?
                 .is_empty()

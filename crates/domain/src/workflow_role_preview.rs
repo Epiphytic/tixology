@@ -494,6 +494,14 @@ impl Operation<'_> {
             self.scoped_preview_builder(&binding, &node, attempt, &input.enrollment_grant_id)?;
         let grant = &scope.grant;
         input.artifact.validate()?;
+        if binding.digest == crate::workflow_registry::INTEGRATION_PREVIEW_DIGEST
+            && (!crate::workflow_integration_preview::github_commit_id(&input.artifact.base)
+                || !crate::workflow_integration_preview::github_commit_id(&input.artifact.head))
+        {
+            return Err(Failure::bad_request(
+                "integration preview requires SHA-1 artifact commits",
+            ));
+        }
         let key = [
             json!(id),
             json!(self.req.principal),

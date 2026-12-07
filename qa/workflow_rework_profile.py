@@ -42,7 +42,8 @@ def signed(origin, signer, method, target, body=None, *, actor=1, expect=200):
         conn.request(method, target, request, headers)
         response = conn.getresponse()
         reply = json.loads(response.read())
-    assert response.status == expect, (target, response.status, reply)
+    valid_statuses = expect if isinstance(expect, tuple) else (expect,)
+    assert response.status in valid_statuses, (target, response.status, reply)
     return reply
 
 
@@ -59,8 +60,7 @@ def bootstrap(send, *, digest=DIGEST, phase=True):
         send("POST", PROJECT + "/grants",
              {"id": name, "parent_id": "root-task", "recipient": actor, "branch": BRANCH,
               "actions": actions, "delegable": delegable}, expect=201)
-    if phase:
-        send("POST", PROJECT + "/phases/authority", {"grant": "phase-reviewer"}, expect=201)
+    send("POST", PROJECT + "/phases/authority", {"grant": "phase-reviewer"}, expect=201)
     for stage in ["ontology", "technical"]:
         send("POST", PROJECT + "/workflow/review-authority",
              {"grant": f"{stage}-review", "stage": stage}, expect=201)

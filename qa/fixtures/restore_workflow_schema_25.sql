@@ -1,4 +1,19 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TRIGGER IF EXISTS task_workflow_pins_integration_target_guard;
+DROP TRIGGER IF EXISTS workflow_phase_members_integration_guard;
+DROP TRIGGER IF EXISTS workflow_phase_members_integration_update_guard;
+DROP TRIGGER IF EXISTS workflow_review_authority_integration_guard;
+DROP TRIGGER IF EXISTS workflow_review_authority_integration_update_guard;
+DROP VIEW IF EXISTS workflow_current_integration_lease;
+DROP VIEW IF EXISTS workflow_current_integrator_authority;
+DROP VIEW IF EXISTS workflow_integration_designated_grants;
+DROP VIEW IF EXISTS workflow_current_integration_context;
+DROP VIEW IF EXISTS workflow_integration_operation_keys;
+DROP TABLE IF EXISTS workflow_attempt_integration_receipts;
+DROP TABLE IF EXISTS workflow_attempt_integration_claims;
+DROP TABLE IF EXISTS workflow_attempt_integration_authorizations;
+DROP TABLE IF EXISTS workflow_integration_authority;
+DROP TABLE IF EXISTS workflow_task_integration_targets;
 DROP TRIGGER task_workflow_pins_attempt_state_guard;
 DROP TRIGGER task_workflow_pins_review_activation_guard;
 DROP TRIGGER workflow_transition_receipts_attempt_guard;

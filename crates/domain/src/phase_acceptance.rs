@@ -401,10 +401,18 @@ impl Operation<'_> {
         struct AcceptTask {
             workflow_digest: Option<String>,
             enrollment_issuer: Option<String>,
+            #[cfg(feature = "workflow-role-preview")]
+            #[serde(
+                default,
+                deserialize_with = "crate::workflow_integration_target::deserialize_target"
+            )]
+            integration_target: Option<crate::workflow_integration_target::IntegrationTarget>,
         }
         let AcceptTask {
             workflow_digest,
             enrollment_issuer,
+            #[cfg(feature = "workflow-role-preview")]
+            integration_target,
         } = self.parse()?;
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" {
@@ -418,10 +426,33 @@ impl Operation<'_> {
                     return Err(Failure::forbidden());
                 }
             }
+            #[cfg(feature = "workflow-role-preview")]
+            if digest == crate::workflow_registry::INTEGRATION_PREVIEW_DIGEST {
+                let target = integration_target.ok_or_else(|| {
+                    Failure::bad_request("integration preview requires an integration target")
+                })?;
+                return self.accept_preview_integration(id, enrollment_issuer.as_deref(), target);
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            if integration_target.is_some() {
+                return Err(Failure::bad_request(
+                    "integration target requires the exact integration preview",
+                ));
+            }
             self.pin_new_workflow(id, &digest, enrollment_issuer.as_deref())?;
         } else if enrollment_issuer.is_some() {
             return Err(Failure::bad_request(
                 "an enrollment issuer requires a workflow digest",
+            ));
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        if integration_target.is_some()
+            || self.workflow_pin(id)?.is_some_and(|pin| {
+                pin["digest"] == crate::workflow_registry::INTEGRATION_PREVIEW_DIGEST
+            })
+        {
+            return Err(Failure::bad_request(
+                "integration acceptance requires the exact digest and target",
             ));
         }
         let mut accepted = self.accept_task_node(id)?;
