@@ -164,6 +164,18 @@ impl Operation<'_> {
         }
         self.load_workflow_intake(id)?;
 
+        #[cfg(feature = "workflow-role-preview")]
+        if [
+            input.expected_workflow_digest.as_str(),
+            input.target_workflow_digest.as_str(),
+        ]
+        .contains(&crate::workflow_registry::PREVIEW_DIGEST)
+        {
+            return Err(Failure::new(
+                409,
+                "preview workflow pins do not support migration",
+            ));
+        }
         let old = self.pinned_workflow_package(&input.expected_workflow_digest)?;
         let activation = self.current_workflow_activation(old.id())?;
         if !activation.is_some_and(|row| {

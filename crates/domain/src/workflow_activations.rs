@@ -58,7 +58,13 @@ impl Operation<'_> {
                 let mut unsupported: Vec<_> = package
                     .transitions()
                     .map(|transition| transition.id())
-                    .filter(|id| family.and_then(|family| family.adapter(id)).is_none())
+                    .filter(|id| {
+                        #[cfg(feature = "workflow-role-preview")]
+                        if crate::workflow_registry::preview_attempt_adapter(family, id) {
+                            return false;
+                        }
+                        family.and_then(|family| family.adapter(id)).is_none()
+                    })
                     .collect();
                 unsupported.sort_unstable();
                 (json!(package.version()), json!(unsupported))

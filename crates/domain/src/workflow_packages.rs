@@ -75,7 +75,31 @@ pub(super) fn known_workflow(iri: &str) -> Result<bool, Failure> {
 }
 
 pub(super) fn builtin(digest: &str) -> Result<Option<&'static BuiltinPackage>, Failure> {
+    #[cfg(feature = "workflow-role-preview")]
+    if digest == crate::workflow_registry::PREVIEW_DIGEST {
+        return preview_builtin().map(Some);
+    }
     Ok(builtins()?.iter().find(|entry| entry.digest == digest))
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn preview_builtin() -> Result<&'static BuiltinPackage, Failure> {
+    const SOURCE: &str = include_str!("../fixtures/role-lease-predetermined-tree.ttl");
+    static PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    PREVIEW
+        .get_or_init(|| {
+            let package = Package::parse_turtle(SOURCE).map_err(|_| Failure::internal())?;
+            if !crate::workflow_registry::exact_preview(&package) {
+                return Err(Failure::internal());
+            }
+            Ok(BuiltinPackage {
+                digest: crate::workflow_registry::PREVIEW_DIGEST.to_owned(),
+                source: SOURCE,
+                package,
+            })
+        })
+        .as_ref()
+        .map_err(|_| Failure::internal())
 }
 
 pub(super) fn unknown_digest() -> Failure {
@@ -114,6 +138,9 @@ impl Operation<'_> {
                 .steps_at(state)
                 .map(|(role, event, transition)| {
                     let adapter = family.and_then(|family| family.adapter(transition.id()));
+                    #[cfg(feature = "workflow-role-preview")]
+                    let preview_submit =
+                        crate::workflow_registry::preview_attempt_adapter(family, transition.id());
                     let unavailable = match adapter {
                         Some(WorkflowAdapter::Enrollment) => {
                             self.enrollment_blocker(id, &node.path, &pin)?
@@ -125,6 +152,8 @@ impl Operation<'_> {
                             self.artifact_review_blocker(&node, digest, revision, adapter)?
                         }
                         Some(adapter) => self.intake_blocker(id, &node.path, adapter)?,
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if preview_submit => self.preview_submit_blocker(&node, revision)?,
                         None => Some("missing_adapter"),
                     };
                     let mut step = json!({
@@ -150,6 +179,11 @@ impl Operation<'_> {
                 .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
             result["receipts"] = json!(self.workflow_receipts(id)?);
+            #[cfg(feature = "workflow-role-preview")]
+            if family == Some(crate::workflow_registry::AdapterFamily::RolePreview) {
+                self.add_preview_readback(id, &mut result)?;
+                return Ok(result);
+            }
             let migrations = self.workflow_pin_migrations(id)?;
             if let Some(latest) = migrations.last() {
                 result["pin_migration_generation"] = latest["generation"].clone();
@@ -327,9 +361,12 @@ impl Operation<'_> {
         }
         let alternate;
         let package = if let Some(entry) = builtin(digest)? {
-            if let Some(current) = self.current_workflow_activation(entry.package.id())?
-                && current["digest"] != digest
-            {
+            let active = self.current_workflow_activation(entry.package.id())?;
+            #[cfg(feature = "workflow-role-preview")]
+            if digest == crate::workflow_registry::PREVIEW_DIGEST && active.is_none() {
+                return Err(conflict("preview workflow requires explicit activation"));
+            }
+            if active.is_some_and(|current| current["digest"] != digest) {
                 return Err(conflict("workflow digest is not active for this project"));
             }
             self.store_builtin_workflow(entry)?;
@@ -419,6 +456,59 @@ mod tests {
             );
         }
         assert_eq!(builtins().unwrap().len(), OFFICIAL_PACKAGE_SOURCES.len());
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn preview_has_an_exact_registration_and_separate_attempt_adapter() {
+        use crate::workflow_registry::{
+            AdapterFamily, ENROLL_TRANSITION, PREVIEW_DIGEST, SUBMIT_TRANSITION,
+            preview_attempt_adapter,
+        };
+
+        let entry = preview_builtin().unwrap();
+        assert_eq!(entry.digest, PREVIEW_DIGEST);
+        assert!(std::ptr::eq(
+            builtin(PREVIEW_DIGEST).unwrap().unwrap(),
+            entry
+        ));
+        assert!(qualified_builtin_digest(&entry.package).is_none());
+        let family = qualified_family(&entry.package);
+        assert_eq!(family, Some(AdapterFamily::RolePreview));
+        let family = family.unwrap();
+        assert_eq!(
+            family.intake_transition(),
+            "https://tixology.dev/workflows/reviewed-build#accept-phase-transition"
+        );
+        assert!(matches!(
+            family.adapter(family.intake_transition()),
+            Some(WorkflowAdapter::Phase)
+        ));
+        assert!(matches!(
+            family.adapter(ENROLL_TRANSITION),
+            Some(WorkflowAdapter::Enrollment)
+        ));
+        assert!(family.adapter(SUBMIT_TRANSITION).is_none());
+        assert!(preview_attempt_adapter(Some(family), SUBMIT_TRANSITION));
+        for transition in entry.package.transitions() {
+            let id = transition.id();
+            if ![
+                family.intake_transition(),
+                ENROLL_TRANSITION,
+                SUBMIT_TRANSITION,
+            ]
+            .contains(&id)
+            {
+                assert!(family.adapter(id).is_none());
+                assert!(!preview_attempt_adapter(Some(family), id));
+            }
+        }
+        let relabeled = entry.source.replace(
+            "2.0.0-role-lease-preview.1",
+            "2.0.0-role-lease-preview.1+project.canary",
+        );
+        let package = Package::parse_turtle(&relabeled).unwrap();
+        assert!(qualified_family(&package).is_none());
     }
 
     #[test]

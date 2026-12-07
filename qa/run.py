@@ -56,13 +56,13 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
 
 
 @contextmanager
-def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False):
+def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False, config=None):
     source = ROOT / "crates/worker/tests/local.py"
     spec = importlib.util.spec_from_file_location("local_worker", source)
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
     with local.running(
-        str(source.parents[1] / "wrangler.toml"), state, enabled=True, jwt_config=JWT_CONFIG,
+        str(config or source.parents[1] / "wrangler.toml"), state, enabled=True, jwt_config=JWT_CONFIG,
         cold_root=cold_root, federated_config=federated_config, crash_on_exit=crash_on_exit,
     ) as port:
         yield f"http://127.0.0.1:{port}"

@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Failure, Operation,
-    authority::READ,
+    authority::{Grant, READ},
     forest::{StoredNode, not_found, tree},
     phase_acceptance::validate_revision,
     workflow_enrollment::EnrollmentBinding,
@@ -29,10 +29,10 @@ pub(super) fn valid_sha256(digest: &str) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Artifact {
-    base: String,
-    head: String,
-    sha256: String,
-    patch: String,
+    pub(super) base: String,
+    pub(super) head: String,
+    pub(super) sha256: String,
+    pub(super) patch: String,
 }
 
 impl Artifact {
@@ -102,12 +102,22 @@ impl Operation<'_> {
         node: &StoredNode,
         grant_id: &str,
     ) -> Result<Value, Failure> {
-        self.enrollment_grant(binding, node, grant_id)?;
+        self.scoped_artifact_enrollment(binding, node, grant_id)
+            .map(|(_, enrollment)| enrollment)
+    }
+
+    pub(super) fn scoped_artifact_enrollment(
+        &self,
+        binding: &EnrollmentBinding,
+        node: &StoredNode,
+        grant_id: &str,
+    ) -> Result<(Grant, Value), Failure> {
+        let grant = self.enrollment_grant(binding, node, grant_id)?;
         let enrollment = self.artifact_enrollment(binding)?;
         if enrollment["actor"] != self.req.principal || enrollment["authority_grant"] != grant_id {
             return Err(Failure::forbidden());
         }
-        Ok(enrollment)
+        Ok((grant, enrollment))
     }
 
     pub(super) fn artifact_blocker(

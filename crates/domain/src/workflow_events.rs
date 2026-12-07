@@ -46,7 +46,7 @@ pub(super) struct Intake {
 const PUBLIC_RECEIPT: &str = "task_id, transition, digest AS workflow_digest,
     from_state, to_state, actor, event_id, work_revision, recorded_at";
 
-fn digest_json(domain: &[u8], value: &Value) -> String {
+pub(super) fn digest_json(domain: &[u8], value: &Value) -> String {
     let mut hash = Sha256::new();
     hash.update(domain);
     hash.update(value.to_string().as_bytes());
@@ -249,6 +249,13 @@ impl Operation<'_> {
         if pin["digest"] != step.workflow_digest || pin["state"] != step.expected_state {
             return Err(Failure::new(409, "workflow state or digest is stale"));
         }
+        #[cfg(feature = "workflow-role-preview")]
+        if family == Some(AdapterFamily::RolePreview) && self.preview_attempt_exists(id)? {
+            return Err(Failure::new(
+                409,
+                "workflow attempt requires the preview event route",
+            ));
+        }
         let intake = self.load_workflow_intake(id)?;
         let work = self.work_state(id)?;
         let revision = work
@@ -368,6 +375,12 @@ impl Operation<'_> {
                 json!(evidence_digest), json!(self.now_micros),
             ],
         )?.pop().ok_or_else(Failure::internal)?;
+        #[cfg(feature = "workflow-role-preview")]
+        if family == Some(AdapterFamily::RolePreview)
+            && matches!(adapter, WorkflowAdapter::Enrollment)
+        {
+            self.open_preview_attempt(id, revision)?;
+        }
         if let Some(artifact) = &step.artifact {
             self.record_workflow_artifact(id, artifact)?;
         }

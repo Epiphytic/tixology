@@ -40,6 +40,8 @@ mod workflow_packages;
 mod workflow_pin_migrations;
 mod workflow_registry;
 mod workflow_reviews;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_role_preview;
 
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{
@@ -390,6 +392,28 @@ fn dispatch_with_context(
                 .read_workflow_artifact(id, sha256)
                 .map(|body| Reply { status: 200, body });
         }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["tasks", _, "workflow", "leases"] | ["tasks", _, "workflow", "attempts", _, "events"],
+        ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "artifact",
+                sha256,
+            ],
+        ) => {
+            return operation
+                .read_preview_artifact(id, attempt, sha256)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
                 .read_workflow(id)
@@ -489,6 +513,12 @@ fn dispatch_with_context(
         }
         ["tasks", id, "accept"] => operation.accept_workflow_task(id),
         ["tasks", id, "workflow", "events"] => operation.apply_workflow_event(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "leases"] => operation.claim_preview_lease(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "events"] => {
+            operation.submit_preview_artifact(id, attempt)
+        }
         ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),
