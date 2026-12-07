@@ -4740,6 +4740,21 @@ ev: c:46e77b28b6b877b23fcce8e2198c16bbb81adfaf, cs:workflow_integration.rs,
   <blob/main/crates/cli/tests/workflow_integration.rs>, qa:workflow_phase_child_preview.py,
   qa:workflow_closeout_preview.py, st:, ht:, ot:.
 
+:history :includes :poolWorkerdInspectorIsolationChange.
+
+:poolWorkerdInspectorIsolationChange a pr:;
+l: "fix(test): isolate the local workerd inspector socket";
+no: 80; :url <pull/80>; s: "merged";
+m: c:a23414df47d4f4d0b180eedda76258fb85031ddf; at: "2026-12-07T18:31:03Z"^^dt:;
+ev: c:bf0524dd3e1962e2b12ce42204113a02dad7a0aa, <pull/80>;
+ev: <pull/80/files>, c:b7d4dcf975b1303f7fe0cb4532d1852e2c62c7c0;
+f: :w2dBuilderScopeWakePreviewChange;
+on: :localWorkerdFixtureIsolation, :runtime, rg:;
+n: 'Local Wrangler fixtures use inspector port 0 so workerd allocates the inspector proxy socket at bind time. Independently hosted fixture state and the existing HTTP listener configuration remain in use.';
+v: 'The overlapping fixture reproduced an inspector socket collision twice in three runs on the base. The patched run passed ten consecutive overlapping cycles with independent HTTP listeners, distinct state directories, restart and listener cleanup. The make runtime target runs this regression.';
+ev: c:42c57452bb692093d1980c0c51005ac03f150cff, <blob/main/crates/worker/tests/local.py>,
+  <blob/main/crates/worker/tests/fixture_overlap.py>, <blob/main/Makefile>, st:, ht:, ot:.
+
 :history :includes :poolLeaseKeyLifetimeChange.
 
 :poolLeaseKeyLifetimeChange a pr:;

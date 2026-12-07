@@ -63,6 +63,8 @@ def running(config, state, enabled, jwt_config=None, cold_root=None, federated_c
     with tempfile.TemporaryFile() as log:
         command = WRANGLER + [
             "dev", "--local", "--ip", "127.0.0.1", "--port", str(port),
+            # Let workerd allocate the inspector proxy port at bind time.
+            "--inspector-port", "0",
             "--persist-to", str(state), "--show-interactive-dev-session", "false",
             "--config", config,
         ]
