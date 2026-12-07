@@ -37,6 +37,12 @@ mod workflow_artifacts;
 mod workflow_enrollment;
 mod workflow_events;
 #[cfg(feature = "workflow-role-preview")]
+mod workflow_hold_preview;
+#[cfg(feature = "workflow-role-preview")]
+pub use workflow_hold_preview::{
+    HOLD_SCHEMA_VERSION, expire_due_builder_holds, next_builder_hold_deadline,
+};
+#[cfg(feature = "workflow-role-preview")]
 mod workflow_integration_preview;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_integration_target;
@@ -125,6 +131,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0027_workflow_review_role_leases.sql"),
     include_str!("../../../migrations/0028_workflow_rework_attempts.sql"),
     include_str!("../../../migrations/0029_workflow_task_integration.sql"),
+    include_str!("../../../migrations/0030_workflow_builder_holds.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -483,6 +490,40 @@ fn dispatch_with_context(
                 "integration-authorizations" | "integration-leases" | "integrations",
             ],
         ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "holds",
+                hold,
+                "checkpoint",
+            ],
+        ) if req.route == path => {
+            return operation
+                .read_builder_hold_checkpoint(id, attempt, hold)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["workflow", "hold-authority"]
+            | ["tasks", _, "workflow", "attempts", _, "holds"]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "attempts",
+                _,
+                "holds",
+                _,
+                "ack" | "resume",
+            ],
+        ) if req.route == path => false,
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
                 .read_workflow(id)
@@ -622,6 +663,34 @@ fn dispatch_with_context(
         ["tasks", id, "workflow", "attempts", attempt, "integrations"] => {
             operation.record_integration(id, attempt)
         }
+        #[cfg(feature = "workflow-role-preview")]
+        ["workflow", "hold-authority"] => operation.designate_hold_authority(),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "holds"] => {
+            operation.open_builder_hold(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "holds",
+            hold,
+            "ack",
+        ] => operation.acknowledge_builder_hold(id, attempt, hold),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "holds",
+            hold,
+            "resume",
+        ] => operation.resume_builder_hold(id, attempt, hold),
         ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),

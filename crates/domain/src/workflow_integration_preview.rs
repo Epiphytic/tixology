@@ -255,11 +255,11 @@ fn lineage_mentions(lineage: &Value, principal: &str) -> Result<bool, Failure> {
     }))
 }
 
-fn stored_lineage(row: &Value, key: &str) -> Result<Value, Failure> {
+pub(super) fn stored_lineage(row: &Value, key: &str) -> Result<Value, Failure> {
     serde_json::from_str(query_text(row, key)?).map_err(|_| Failure::internal())
 }
 
-fn independent_of(
+pub(super) fn independent_of(
     actor: &str,
     lineage: &Value,
     prior_actor: &str,

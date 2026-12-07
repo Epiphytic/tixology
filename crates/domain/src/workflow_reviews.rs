@@ -249,6 +249,18 @@ impl Operation<'_> {
                 "grant is already designated for an integration role",
             ));
         }
+        if !self
+            .query(
+                "SELECT 1 AS designated FROM workflow_hold_authority WHERE grant_id = ?1",
+                &[json!(grant)],
+            )?
+            .is_empty()
+        {
+            return Err(Failure::new(
+                409,
+                "grant is already designated for a hold role",
+            ));
+        }
         self.query(
             "INSERT INTO workflow_review_authority VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT DO NOTHING",

@@ -271,10 +271,7 @@ impl Store {
         };
         let reconciled = projection == Projection::Changed;
         let mut dispatch = |connection: &Connection| {
-            let now_micros = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_micros() as i64;
+            let now_micros = unix_micros();
             request.now = now_micros / 1_000_000;
             if request.now > request.valid_until
                 || credential_expires_at.is_some_and(|expires| request.now >= expires)
@@ -533,6 +530,13 @@ fn run_project_timer(
     }
 }
 
+fn unix_micros() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros() as i64
+}
+
 fn maintain_project(
     path: &Path,
     watches: &WatchHub,
@@ -560,6 +564,17 @@ fn maintain_project(
         None
     };
     let next = lease_deadline.into_iter().chain(action_deadline).min();
+    #[cfg(feature = "workflow-role-preview")]
+    let next = if version >= tixology_domain::HOLD_SCHEMA_VERSION {
+        tixology_domain::expire_due_builder_holds(&db, unix_micros())
+            .map_err(|error| error.body.to_string())?;
+        let hold_deadline = tixology_domain::next_builder_hold_deadline(&db)
+            .map_err(|error| error.body.to_string())?
+            .map(|deadline| deadline.max(now + 1));
+        next.into_iter().chain(hold_deadline).min()
+    } else {
+        next
+    };
     let events = if version >= WATCH_SCHEMA_VERSION {
         drain_watch_events(&db).map_err(|error| error.body.to_string())?
     } else {

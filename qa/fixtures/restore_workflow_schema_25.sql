@@ -1,4 +1,22 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TRIGGER IF EXISTS workflow_review_authority_hold_guard;
+DROP TRIGGER IF EXISTS workflow_review_authority_hold_update_guard;
+DROP TRIGGER IF EXISTS workflow_integration_authority_hold_guard;
+DROP TRIGGER IF EXISTS workflow_transition_receipts_hold_guard;
+DROP TRIGGER IF EXISTS workflow_role_lease_claims_hold_guard;
+DROP TRIGGER IF EXISTS workflow_attempt_receipts_hold_guard;
+DROP TRIGGER IF EXISTS workflow_attempt_artifacts_hold_guard;
+DROP TRIGGER IF EXISTS workflow_attempt_builder_evidence_hold_guard;
+DROP TRIGGER IF EXISTS task_workflow_pins_hold_state_guard;
+DROP VIEW IF EXISTS workflow_hold_controller_context;
+DROP VIEW IF EXISTS workflow_hold_builder_context;
+DROP VIEW IF EXISTS workflow_hold_operation_keys;
+DROP TABLE IF EXISTS workflow_attempt_hold_current;
+DROP TABLE IF EXISTS workflow_attempt_hold_resumes;
+DROP TABLE IF EXISTS workflow_attempt_hold_resolutions;
+DROP TABLE IF EXISTS workflow_attempt_hold_checkpoints;
+DROP TABLE IF EXISTS workflow_attempt_holds;
+DROP TABLE IF EXISTS workflow_hold_authority;
 DROP TRIGGER IF EXISTS task_workflow_pins_integration_target_guard;
 DROP TRIGGER IF EXISTS workflow_phase_members_integration_guard;
 DROP TRIGGER IF EXISTS workflow_phase_members_integration_update_guard;

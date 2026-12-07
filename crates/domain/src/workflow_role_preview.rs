@@ -234,8 +234,9 @@ impl Operation<'_> {
         node: &StoredNode,
         enrollment: &ReworkBuilderEnrollment,
         grant_id: &str,
+        actor: &str,
     ) -> Result<Grant, Failure> {
-        if enrollment.actor != self.req.principal || enrollment.grant_id != grant_id {
+        if enrollment.actor != actor || enrollment.grant_id != grant_id {
             return Err(Failure::forbidden());
         }
         let grant = self
@@ -257,6 +258,22 @@ impl Operation<'_> {
         Ok(grant)
     }
 
+    pub(super) fn hold_builder_authority(
+        &self,
+        node: &StoredNode,
+        revision: i64,
+        grant_id: &str,
+        actor: &str,
+    ) -> Result<Grant, Failure> {
+        let binding = EnrollmentBinding {
+            task: node.id.clone(),
+            digest: crate::workflow_registry::HOLD_PREVIEW_DIGEST.to_owned(),
+            revision,
+        };
+        let enrollment = self.rework_builder_enrollment(&binding, Some(1))?;
+        self.live_rework_builder_grant(node, &enrollment, grant_id, actor)
+    }
+
     fn scoped_preview_builder(
         &self,
         binding: &EnrollmentBinding,
@@ -268,7 +285,8 @@ impl Operation<'_> {
         // An exact replay may still be authorized after a replacement opens.
         if rework_preview_digest(&binding.digest) {
             let enrollment = self.rework_builder_enrollment(binding, Some(attempt))?;
-            let grant = self.live_rework_builder_grant(node, &enrollment, grant_id)?;
+            let grant =
+                self.live_rework_builder_grant(node, &enrollment, grant_id, &self.req.principal)?;
             return Ok(BuilderScope {
                 grant,
                 enrollment_event: enrollment.enrollment_event.clone(),
@@ -298,6 +316,9 @@ impl Operation<'_> {
             || (rework_preview_digest(&binding.digest) && attempt > MAX_REWORK_ATTEMPTS)
         {
             return Err(stale());
+        }
+        if let Some(reason) = self.hold_blocks_builder(&node.id, attempt, &binding.digest)? {
+            return Err(conflict(reason));
         }
         let work = self.work_state(&node.id)?;
         if work
@@ -411,16 +432,18 @@ impl Operation<'_> {
             )?
             .pop();
         let expected = if let Some(latest) = latest {
+            let generation = latest["generation"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?;
             if latest["expires_at"]
                 .as_i64()
                 .ok_or_else(Failure::internal)?
                 > self.now_micros
+                && !self.builder_hold_fenced(id, input.attempt, generation, &binding.digest)?
             {
                 return Err(conflict("workflow builder lease is still active"));
             }
-            latest["generation"]
-                .as_i64()
-                .ok_or_else(Failure::internal)?
+            generation
         } else {
             0
         };
@@ -689,9 +712,9 @@ impl Operation<'_> {
         generation: Option<i64>,
         grant_id: &str,
     ) -> Result<Option<String>, Failure> {
-        self
+        let lease = self
             .query(
-                "SELECT event_id FROM workflow_role_lease_claims l
+                "SELECT l.event_id, l.generation FROM workflow_role_lease_claims l
              WHERE l.task_id = ?1 AND l.attempt = ?2 AND l.role = ?3 AND l.generation = COALESCE(?4, l.generation)
                AND l.holder = ?5 AND l.grant_id = ?6 AND l.recorded_at <= ?7 AND l.expires_at > ?7
                AND l.digest = ?8 AND l.work_revision = ?9 AND l.state = ?10
@@ -711,11 +734,20 @@ impl Operation<'_> {
                     json!(ARTIFACT_READY),
                 ],
             )?
-            .pop()
-            .map(|row| {
-                row["event_id"].as_str().map(str::to_owned).ok_or_else(Failure::internal)
-            })
-            .transpose()
+            .pop();
+        let Some(lease) = lease else {
+            return Ok(None);
+        };
+        let generation = lease["generation"].as_i64().ok_or_else(Failure::internal)?;
+        if self.builder_hold_fenced(&binding.task, attempt, generation, &binding.digest)? {
+            return Ok(None);
+        }
+        Ok(Some(
+            lease["event_id"]
+                .as_str()
+                .ok_or_else(Failure::internal)?
+                .to_owned(),
+        ))
     }
 
     fn rework_submit_blocker(
@@ -734,7 +766,12 @@ impl Operation<'_> {
             Err(error) if error.status == 409 => return Ok(Some("revision_stale")),
             Err(error) => return Err(error),
         };
-        match self.live_rework_builder_grant(node, &enrollment, &enrollment.grant_id) {
+        match self.live_rework_builder_grant(
+            node,
+            &enrollment,
+            &enrollment.grant_id,
+            &self.req.principal,
+        ) {
             Ok(_) => {}
             Err(error) if error.status == 403 => return Ok(Some("permission_denied")),
             Err(error) => return Err(error),
@@ -798,6 +835,9 @@ impl Operation<'_> {
         digest: &str,
         revision: i64,
     ) -> Result<Option<&'static str>, Failure> {
+        if let Some(reason) = self.hold_blocks_builder(&node.id, 1, digest)? {
+            return Ok(Some(reason));
+        }
         if rework_preview_digest(digest) {
             return self.rework_submit_blocker(node, digest, revision);
         }

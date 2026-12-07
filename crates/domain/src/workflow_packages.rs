@@ -17,8 +17,8 @@ use crate::{
 
 #[cfg(feature = "workflow-role-preview")]
 use crate::workflow_registry::{
-    AdapterFamily, INTEGRATION_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST,
-    rework_preview_digest, role_preview_family,
+    AdapterFamily, HOLD_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST,
+    REWORK_PREVIEW_DIGEST, rework_preview_digest, role_preview_family,
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -96,6 +96,7 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
     static REVIEWED_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static REWORK_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static INTEGRATION_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static HOLD_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     let (source, cache) = match digest {
         PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-predetermined-tree.ttl"),
@@ -112,6 +113,10 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
         INTEGRATION_PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-integration-predetermined-tree.ttl"),
             &INTEGRATION_PREVIEW,
+        ),
+        HOLD_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-hold-predetermined-tree.ttl"),
+            &HOLD_PREVIEW,
         ),
         _ => return Err(unknown_digest()),
     };
@@ -179,6 +184,10 @@ impl Operation<'_> {
                 result["workflow"]["integration_target"] =
                     self.integration_target(id)?.ok_or_else(Failure::internal)?;
             }
+            #[cfg(feature = "workflow-role-preview")]
+            if family == Some(AdapterFamily::HoldRolePreview) {
+                result["hold"] = json!(self.current_builder_hold(id)?);
+            }
             let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
             result["work_revision"] = json!(revision);
             let steps = package
@@ -218,6 +227,14 @@ impl Operation<'_> {
                                 == crate::workflow_rework_preview::ENROLL_TRANSITION =>
                         {
                             Some("rework_enrollment_required")
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family == Some(AdapterFamily::HoldRolePreview)
+                            && crate::workflow_hold_preview::hold_control_transition(
+                                transition.id(),
+                            ) =>
+                        {
+                            self.preview_hold_blocker(&node, transition.id())?
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None if family == Some(AdapterFamily::IntegrationRolePreview)
@@ -499,7 +516,10 @@ impl Operation<'_> {
         #[cfg(feature = "workflow-role-preview")]
         if matches!(
             entry.digest.as_str(),
-            REVIEWED_PREVIEW_DIGEST | REWORK_PREVIEW_DIGEST | INTEGRATION_PREVIEW_DIGEST
+            REVIEWED_PREVIEW_DIGEST
+                | REWORK_PREVIEW_DIGEST
+                | INTEGRATION_PREVIEW_DIGEST
+                | HOLD_PREVIEW_DIGEST
         ) && self
             .query(
                 "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",

@@ -483,8 +483,8 @@ def upgrade_case(host, options, old_options, signer):
                                    "head_repository_id": TARGET["repository_id"], "target_ref": TARGET["ref"],
                                    "base": artifact["base"], "head": artifact["head"], "state": "open"}},
                  expect=409)
-        check_schema_version(state, 29)
-    print("Signed v28→29 upgrade kept prior preview.3 bytes and disallowed new integration")
+        check_schema_version(state, 30)
+    print("Signed v28→30 upgrade kept prior preview.3 bytes and disallowed new integration")
 
 
 def profile(host, options, signer):
