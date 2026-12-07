@@ -319,8 +319,7 @@ fn receipt(
         generation,
         pr,
         merged,
-        first_parent,
-        pull_head,
+        (first_parent, pull_head),
         time,
         ("integration", "integration"),
     )
@@ -331,8 +330,7 @@ fn receipt_with_identity(
     generation: i64,
     pr: &str,
     merged: i64,
-    first_parent: &str,
-    pull_head: &str,
+    (first_parent, pull_head): (&str, &str),
     time: i64,
     (event, key): (&str, &str),
 ) -> rusqlite::Result<usize> {
@@ -537,8 +535,7 @@ fn exact_provider_attestation_is_the_only_advancing_receipt() {
         1,
         "1",
         MERGED_AT,
-        BASE,
-        HEAD,
+        (BASE, HEAD),
         RECORD_AT,
         ("other-event", "integration-claim-1"),
     ));
@@ -547,8 +544,7 @@ fn exact_provider_attestation_is_the_only_advancing_receipt() {
         1,
         "1",
         MERGED_AT,
-        BASE,
-        HEAD,
+        (BASE, HEAD),
         RECORD_AT,
         ("intake", "unique-key"),
     ));

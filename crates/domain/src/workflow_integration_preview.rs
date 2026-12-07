@@ -901,6 +901,7 @@ impl Operation<'_> {
             &context,
             Some(&authorization),
         )?;
+        let lineage = lineage.to_string();
         let lease = self
             .latest_integration_lease(task, attempt)?
             .filter(|lease| {
@@ -908,7 +909,7 @@ impl Operation<'_> {
                     && lease["authorization_event"] == input.authorization_event_id
                     && lease["actor"] == self.req.principal
                     && lease["grant_id"] == grant.id
-                    && lease["authority_lineage"] == lineage.to_string()
+                    && lease["authority_lineage"] == lineage
                     && lease["expires_at"]
                         .as_i64()
                         .is_some_and(|expires| expires > self.now_micros)
@@ -1020,7 +1021,7 @@ impl Operation<'_> {
                     json!(input.authorization_event_id),
                     json!(self.req.principal),
                     json!(grant.id),
-                    json!(lineage.to_string()),
+                    json!(lineage),
                     context["repository_id"].clone(),
                     json!(proof.target_ref),
                     json!(proof.base_repository_id),
