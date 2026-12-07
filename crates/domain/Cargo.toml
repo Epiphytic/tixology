@@ -4,9 +4,13 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+workflow-role-preview = ["tixology-workflow/workflow-role-preview"]
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tixology = { path = "../.." }
+tixology-workflow = { path = "../workflow" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -17,4 +21,4 @@ oxttl = "0.2.5"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 
 [dev-dependencies]
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.40", features = ["bundled", "limits"] }

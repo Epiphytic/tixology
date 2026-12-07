@@ -1,0 +1,185 @@
+use super::{
+    CHANGED_HEAD_PREVIEW_DIGEST, Context, GitHub, INVALIDATION_RECEIPT_MISSING,
+    PHASE_CHILD_PREVIEW_DIGEST,
+    github::{AuthorizedPull, Decimal, PullObservation},
+};
+use crate::{
+    CliError, Method, Request, execution_trace::hex_id, failure, input_error, json, validate_id,
+};
+use clap::Args;
+use serde::Serialize;
+use serde_json::Value;
+
+type Output<T> = std::result::Result<T, CliError>;
+
+fn supports_observation(digest: &str) -> bool {
+    matches!(
+        digest,
+        CHANGED_HEAD_PREVIEW_DIGEST | PHASE_CHILD_PREVIEW_DIGEST
+    )
+}
+
+#[derive(Args)]
+pub(crate) struct Scope {
+    task: String,
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    attempt: i64,
+    /// Current designated grant for this action
+    #[arg(long)]
+    grant: String,
+    /// Display number on the pinned GitHub repository
+    #[arg(long, value_parser = Decimal::parse)]
+    pr: Decimal,
+    /// Event ID of the stored maintainer authorization
+    #[arg(long, value_parser = hex_id::<64>)]
+    authorization_event: String,
+}
+
+impl Scope {
+    fn route(&self) -> Output<String> {
+        validate_id(&self.task).map_err(input_error)?;
+        validate_id(&self.grant).map_err(input_error)?;
+        Ok(format!(
+            "/tasks/{}/workflow/attempts/{}",
+            self.task, self.attempt
+        ))
+    }
+
+    fn observe(
+        &self,
+        route: &str,
+        kind: &str,
+        query: &impl Fn(Request) -> Output<Value>,
+    ) -> Output<(Context, PullObservation)> {
+        let context = Context::read(route, kind, &self.grant, query)?;
+        let method = context.validate_attempt(self.attempt).map_err(failure)?;
+        if !supports_observation(method.digest()) {
+            return Err(failure(
+                "changed-head observation requires a preview.10 or preview.11 workflow",
+            ));
+        }
+        let target = &context.integration_target;
+        let authorization = context
+            .authorization(&self.authorization_event, &self.pr)
+            .map_err(failure)?;
+        let github = GitHub::from_environment().map_err(input_error)?;
+        let (pull, _) = github.observe(target, &self.pr, false).map_err(failure)?;
+        let observation = pull
+            .inspect(
+                target,
+                &authorization.pull_request,
+                authorization.recorded_at,
+            )
+            .map_err(failure)?;
+        Ok((context, observation))
+    }
+
+    pub(super) fn inspect(self, query: impl Fn(Request) -> Output<Value>) -> Output<Value> {
+        let route = self.route()?;
+        let (context, observation) = self.observe(&route, "integrator", &query)?;
+        let mut report = json!({
+            "task": self.task,
+            "attempt": self.attempt,
+            "workflow_digest": context.workflow_digest,
+            "work_revision": context.work_revision,
+            "authorization_event_id": self.authorization_event,
+            "pull_request_number": self.pr,
+            "expected_head": context.head,
+        });
+        match observation {
+            PullObservation::Open(pull) => {
+                report["status"] = json!(if pull.head == context.head {
+                    "open_unchanged"
+                } else {
+                    "open_changed"
+                });
+                report["observed_head"] = json!(pull.head);
+            }
+            PullObservation::Merged(pull) => {
+                report["status"] = json!("merged_record_required");
+                report["observed_head"] = json!(context.head);
+                report["merge_commit"] = json!(pull.merge_commit);
+            }
+        }
+        Ok(report)
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct Invalidation {
+    #[command(flatten)]
+    scope: Scope,
+    /// Exact distinct PR head to invalidate
+    #[arg(long, value_parser = hex_id::<40>)]
+    observed_head: String,
+    /// Reuse this key with identical arguments to recover the original receipt
+    #[arg(long)]
+    operation_key: String,
+}
+
+#[derive(Serialize)]
+struct OpenObservation {
+    #[serde(flatten)]
+    pull: AuthorizedPull,
+    merged: bool,
+    draft: bool,
+}
+
+impl Invalidation {
+    pub(super) fn run(
+        self,
+        receipt_lookup: impl FnOnce(Request, &'static str) -> Output<Option<Value>>,
+        query: impl Fn(Request) -> Output<Value>,
+    ) -> Output<Value> {
+        let route = self.scope.route()?;
+        validate_id(&self.operation_key).map_err(input_error)?;
+        let lookup = format!(
+            "{route}/integration-invalidation-receipts/{}/{}",
+            self.scope.grant, self.operation_key
+        );
+        if let Some(receipt) = receipt_lookup(
+            Request::new(Method::GET, lookup, None),
+            INVALIDATION_RECEIPT_MISSING,
+        )? {
+            if receipt["task"] != self.scope.task
+                || !receipt["workflow_digest"]
+                    .as_str()
+                    .is_some_and(supports_observation)
+                || receipt["attempt"] != self.scope.attempt
+                || receipt["grant_id"] != self.scope.grant
+                || receipt["idempotency_key"] != self.operation_key
+                || receipt["pull_request_number"] != self.scope.pr.as_str()
+                || receipt["authorization_event_id"] != self.scope.authorization_event
+                || receipt["observed_head"] != self.observed_head
+            {
+                return Err(failure(
+                    "stored invalidation receipt does not match the explicit attempt and input",
+                ));
+            }
+            return Ok(receipt);
+        }
+
+        let (context, observation) = self.scope.observe(&route, "maintainer", &query)?;
+        let PullObservation::Open(pull) = observation else {
+            return Err(failure("invalidation requires an open pull request"));
+        };
+        if pull.head == context.head || pull.head != self.observed_head {
+            return Err(failure(
+                "invalidation requires the exact distinct observed pull request head",
+            ));
+        }
+        let body = json!({
+            "workflow_digest": context.workflow_digest,
+            "expected_revision": context.work_revision,
+            "grant_id": self.scope.grant,
+            "authorization_event_id": self.scope.authorization_event,
+            "idempotency_key": self.operation_key,
+            "pull_request": OpenObservation { pull, merged: false, draft: false },
+        });
+        query(Request::new(
+            Method::POST,
+            format!("{route}/integration-invalidations"),
+            Some(serde_json::to_vec(&body).map_err(failure)?),
+        ))
+    }
+}

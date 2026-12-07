@@ -947,6 +947,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tixology",
+ "tixology-workflow",
 ]
 
 [[package]]
@@ -989,6 +990,15 @@ dependencies = [
  "tixology-ontology",
  "wasm-bindgen",
  "worker",
+]
+
+[[package]]
+name = "tixology-workflow"
+version = "0.1.0"
+dependencies = [
+ "oxrdf",
+ "oxttl",
+ "sha2",
 ]
 
 [[package]]

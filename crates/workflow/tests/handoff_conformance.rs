@@ -4,11 +4,7 @@ use tixology_workflow::{
 };
 
 const WORKFLOWS: &str = "https://tixology.dev/workflows/";
-const READY: Facts = Facts {
-    phase_ready: true,
-    current_revision: true,
-    independent_reviewer: true,
-};
+const READY: Facts = Facts::new(true, true, true);
 
 type Step = (
     &'static str,
@@ -267,11 +263,7 @@ fn handoff_guards_require_only_the_expected_facts() {
             for phase_ready in [false, true] {
                 for current_revision in [false, true] {
                     for independent_reviewer in [false, true] {
-                        let facts = Facts {
-                            phase_ready,
-                            current_revision,
-                            independent_reviewer,
-                        };
+                        let facts = Facts::new(phase_ready, current_revision, independent_reviewer);
                         let permitted = match operation {
                             AdapterOperation::EnrollWorktree => phase_ready,
                             AdapterOperation::ReviewPhaseDependencies
@@ -282,6 +274,22 @@ fn handoff_guards_require_only_the_expected_facts() {
                             AdapterOperation::SubmitArtifact
                             | AdapterOperation::Integrate
                             | AdapterOperation::Closeout => current_revision,
+                            #[cfg(feature = "workflow-role-preview")]
+                            AdapterOperation::ReviewTechnical
+                            | AdapterOperation::RequestReviewChanges
+                            | AdapterOperation::EnrollRework
+                            | AdapterOperation::RecordTaskIntegration
+                            | AdapterOperation::RequestBuilderHold
+                            | AdapterOperation::AcknowledgeBuilderHold
+                            | AdapterOperation::ResumeBuilderHold
+                            | AdapterOperation::RequestTaskAuthorization
+                            | AdapterOperation::ApproveTaskAuthorization
+                            | AdapterOperation::RejectTaskAuthorization
+                            | AdapterOperation::StartBuildExecution
+                            | AdapterOperation::DispatchCommittedArtifact
+                            | AdapterOperation::InvalidateIntegrationHead => {
+                                panic!("preview operation in official path")
+                            }
                         };
                         let result =
                             evaluate(&package, step, EventKind::Signed, facts, [evidence].into());
@@ -367,5 +375,183 @@ fn repeated_event_at_the_same_input_evaluates_again_and_is_denied_at_the_next_st
                 Denied::Unavailable,
             );
         }
+    }
+}
+
+const REVIEWED_PREVIEW: &str =
+    include_str!("../../domain/fixtures/role-lease-reviewed-predetermined-tree.ttl");
+
+#[cfg(not(feature = "workflow-role-preview"))]
+#[test]
+fn default_grammar_rejects_reviewed_preview_source() {
+    assert_eq!(
+        Package::parse_turtle(REVIEWED_PREVIEW).err(),
+        Some(tixology_workflow::ValidationError::Schema)
+    );
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn reviewed_preview_retains_the_phase_enrollment_and_builder_handoffs() {
+    let package = Package::parse_turtle(REVIEWED_PREVIEW).unwrap();
+    assert_eq!(package.id(), format!("{WORKFLOWS}predetermined-tree"));
+    assert_eq!(package.version(), "2.0.0-role-lease-preview.2");
+
+    let mut state = package.initial();
+    for (step, facts) in [
+        (PACKAGES[0].3, READY),
+        (SHARED_PATH[0], READY),
+        (
+            SHARED_PATH[1],
+            Facts {
+                active_role_lease: true,
+                ..READY
+            },
+        ),
+    ] {
+        let (_, _, event, to, evidence, operation) = step;
+        assert_eq!(state, iri(step.0), "{event}");
+        let transition =
+            evaluate(&package, step, EventKind::Signed, facts, [evidence].into()).unwrap();
+        assert_eq!(transition.id(), iri(&format!("{event}-transition")));
+        assert_eq!(transition.next_state(), iri(to));
+        assert_eq!(transition.operation(), Some(operation));
+        state = transition.next_state();
+    }
+    assert_eq!(state, iri("ontology-ready"));
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn reviewed_preview_requires_all_three_facts_for_each_approval() {
+    let package = Package::parse_turtle(REVIEWED_PREVIEW).unwrap();
+    let verified = Facts {
+        active_role_lease: true,
+        ..READY
+    };
+    let mut state = iri("ontology-ready");
+    for (role, event, next, evidence, wrong_review, operation) in [
+        (
+            "ontology-reviewer",
+            "approve-ontology",
+            "technical-review-ready",
+            "ontologyReview",
+            Evidence::TechnicalReview,
+            "reviewOntology",
+        ),
+        (
+            "technical-reviewer",
+            "approve-technical",
+            "integration-ready",
+            "technicalReview",
+            Evidence::OntologyReview,
+            "reviewTechnical",
+        ),
+    ] {
+        let steps: Vec<_> = package.steps_at(&state).collect();
+        let [(declared_role, declared_event, declared)] = steps.as_slice() else {
+            panic!("expected one signed approval in {state}");
+        };
+        assert_eq!(*declared_role, iri(role));
+        assert_eq!(*declared_event, iri(event));
+        assert_eq!(
+            declared
+                .evidence()
+                .iter()
+                .map(|item| item.name())
+                .collect::<Vec<_>>(),
+            [evidence]
+        );
+        let evaluate = |facts, evidence: &_| {
+            package.evaluate(
+                &state,
+                declared_role,
+                declared_event,
+                EventKind::Signed,
+                facts,
+                evidence,
+            )
+        };
+        for (name, incomplete) in [
+            (
+                "activeRoleLease",
+                Facts {
+                    active_role_lease: false,
+                    ..verified
+                },
+            ),
+            (
+                "currentRevision",
+                Facts {
+                    current_revision: false,
+                    ..verified
+                },
+            ),
+            (
+                "independentReviewer",
+                Facts {
+                    independent_reviewer: false,
+                    ..verified
+                },
+            ),
+        ] {
+            assert_eq!(
+                evaluate(incomplete, declared.evidence()).unwrap_err(),
+                Denied::Guard,
+                "{event} without {name}"
+            );
+        }
+        for wrong in [Evidence::TixReview, wrong_review] {
+            assert_eq!(
+                evaluate(verified, &[wrong].into()).unwrap_err(),
+                Denied::Evidence,
+                "{event} with {} evidence",
+                wrong.name()
+            );
+        }
+        let transition = evaluate(verified, declared.evidence()).unwrap();
+        assert_eq!(transition.id(), iri(&format!("{event}-transition")));
+        assert_eq!(transition.operation().unwrap().name(), operation);
+        assert_eq!(transition.next_state(), iri(next));
+        state = transition.next_state().to_owned();
+    }
+    assert_eq!(state, iri("integration-ready"));
+    assert_eq!(
+        package
+            .steps_at(&state)
+            .map(|(_, event, _)| event)
+            .collect::<Vec<_>>(),
+        [iri("integrate")]
+    );
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn role_preview_versions_have_distinct_pinned_identities() {
+    let original = include_str!("../../domain/fixtures/role-lease-predetermined-tree.ttl");
+    for (source, version, digest, contract) in [
+        (
+            original,
+            "2.0.0-role-lease-preview.1",
+            "db33b4d64ed417a6d78fd4d94e316da31da336e63e70c773663d0b01feb3cecd",
+            "a716c7a01ee677969593210b5a02893a895951c34def1ce172de3d67d562d952",
+        ),
+        (
+            REVIEWED_PREVIEW,
+            "2.0.0-role-lease-preview.2",
+            "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79",
+            "105591b5fb72efa093b36bc1d1a941fb89087f2137efbeb6ea16e07bb768dd1d",
+        ),
+    ] {
+        let package = Package::parse_turtle(source).unwrap();
+        let hex = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        assert_eq!(package.version(), version);
+        assert_eq!(hex(package.digest()), digest);
+        assert_eq!(hex(package.contract_digest()), contract);
     }
 }

@@ -4,7 +4,7 @@ use tixology::Node;
 
 use crate::{
     Db, Failure, Operation, Request,
-    authority::{APPROVE, READ},
+    authority::{APPROVE, Grant, READ},
     forest::{not_found, tree, validated},
     tasks::claim_id,
     validate_id,
@@ -24,6 +24,13 @@ macro_rules! accepted_phase_gate {
 pub(super) use accepted_phase_gate;
 
 const MAX_BATCH: usize = 100;
+
+fn is_workflow_root(grant: &Grant) -> bool {
+    grant.branch == "/task/"
+        && grant.parent_id.is_none()
+        && grant.deployment_depth.unwrap_or(grant.depth) == 1
+        && grant.actions & APPROVE != 0
+}
 
 // A phase depends on its members, and each member depends on all the
 // producers for every phase enclosing it. Visit child phases and member
@@ -179,7 +186,7 @@ fn conflict(message: &str) -> Failure {
     Failure::new(409, message)
 }
 
-fn validate_revision(revision: &str) -> Result<(), Failure> {
+pub(super) fn validate_revision(revision: &str) -> Result<(), Failure> {
     if matches!(revision.len(), 40 | 64)
         && revision
             .bytes()
@@ -214,32 +221,100 @@ impl Operation<'_> {
         serde_json::from_value(row).map_err(|_| Failure::internal())
     }
 
-    fn has_workflow_root(&self) -> Result<bool, Failure> {
-        Ok(self.effective_grants()?.iter().any(|grant| {
-            grant.branch == "/task/"
-                && grant.parent_id.is_none()
-                && grant.deployment_depth.unwrap_or(grant.depth) == 1
-                && grant.actions & APPROVE != 0
-        }))
+    fn workflow_root(&self) -> Result<Option<Grant>, Failure> {
+        Ok(self
+            .effective_grants()?
+            .into_iter()
+            .filter(is_workflow_root)
+            .min_by(|left, right| left.id.cmp(&right.id)))
     }
 
-    fn require_workflow_approval(&self, path: &str) -> Result<(), Failure> {
-        if self.has_workflow_root()? {
-            return Ok(());
+    pub(super) fn has_workflow_root(&self) -> Result<bool, Failure> {
+        Ok(self.workflow_root()?.is_some())
+    }
+
+    pub(super) fn workflow_approval_grants(&self, path: &str) -> Result<Vec<Grant>, Failure> {
+        if let Some(root) = self.workflow_root()? {
+            return Ok(vec![root]);
         }
         let candidates = self.query(
             "SELECT g.id FROM workflow_phase_authority a JOIN grants g ON g.id = a.grant_id
              WHERE g.recipient = ?1 AND g.tree = 'task' AND (g.actions & ?2) != 0
-               AND substr(?3, 1, length(g.branch)) = g.branch",
+               AND substr(?3, 1, length(g.branch)) = g.branch
+             ORDER BY g.id",
             &[json!(self.req.principal), json!(APPROVE), json!(path)],
         )?;
+        let mut grants = Vec::new();
         for candidate in candidates {
             let id = candidate["id"].as_str().ok_or_else(Failure::internal)?;
-            if self.live_grant(id)?.is_some() {
-                return Ok(());
+            if let Some(grant) = self.live_grant(id)? {
+                grants.push(grant);
             }
         }
-        Err(self.denied_node_mutation(path)?)
+        Ok(grants)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn scoped_workflow_approval_grant(
+        &self,
+        id: &str,
+        path: &str,
+    ) -> Result<Grant, Failure> {
+        let grant = self
+            .live_grant(id)?
+            .filter(|grant| {
+                grant.recipient == self.req.principal
+                    && grant.tree == "task"
+                    && grant.actions & APPROVE != 0
+                    && path.starts_with(&grant.branch)
+            })
+            .ok_or_else(Failure::forbidden)?;
+        if !is_workflow_root(&grant)
+            && self
+                .query(
+                    "SELECT 1 AS designated FROM workflow_phase_authority WHERE grant_id = ?1",
+                    &[json!(id)],
+                )?
+                .is_empty()
+        {
+            return Err(Failure::forbidden());
+        }
+        Ok(grant)
+    }
+
+    pub(super) fn require_workflow_approval(&self, path: &str) -> Result<(), Failure> {
+        if self.workflow_approval_grants(path)?.is_empty() {
+            return Err(self.denied_node_mutation(path)?);
+        }
+        Ok(())
+    }
+
+    pub(super) fn reject_authorization_designated_grant(&self, grant: &str) -> Result<(), Failure> {
+        if !self
+            .query(
+                "SELECT 1 AS used FROM workflow_task_authorization_authority WHERE grant_id = ?1",
+                &[json!(grant)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict(
+                "grant is already designated for task authorization",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn reject_coverage_designated_grant(&self, grant: &str) -> Result<(), Failure> {
+        if !self
+            .query(
+                "SELECT 1 AS used FROM workflow_phase_coverage_authority WHERE grant_id = ?1",
+                &[json!(grant)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict("grant is already designated for phase coverage"));
+        }
+        Ok(())
     }
 
     pub(super) fn designate_phase_authority(&self) -> Result<Value, Failure> {
@@ -254,6 +329,8 @@ impl Operation<'_> {
         }
         validate_id(&grant)?;
         let live = self.live_grant(&grant)?.ok_or_else(not_found)?;
+        self.reject_authorization_designated_grant(&grant)?;
+        self.reject_coverage_designated_grant(&grant)?;
         if live.tree != "task" || live.actions & APPROVE == 0 {
             return Err(Failure::bad_request(
                 "a workflow designation requires a task approve grant",
@@ -305,6 +382,39 @@ impl Operation<'_> {
             ));
         }
         self.require_workflow_approval(&path)?;
+        if !self.query(
+            "SELECT 1 AS exists_already FROM workflow_phases WHERE id = ?1 OR path = ?2 LIMIT 1",
+            &[json!(id), json!(path)],
+        )?.is_empty() {
+            return Err(conflict("phase ID or path already exists"));
+        }
+        let upper = format!("{}0", path.strip_suffix('/').ok_or_else(Failure::internal)?);
+        if !self
+            .query(
+                "SELECT 1 AS reviewed FROM nodes n
+             WHERE n.path >= ?1 AND n.path < ?2 AND n.task_open = 1
+               AND EXISTS (SELECT 1 FROM workflow_transition_receipts r WHERE r.task_id = n.id)
+             LIMIT 1",
+                &[json!(path), json!(upper)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict(
+                "phase cannot change a reviewed task's containing phases",
+            ));
+        }
+        if !self
+            .query(
+                "SELECT 1 AS bound FROM workflow_integration_target_paths
+             WHERE path >= ?1 AND path < ?2 LIMIT 1",
+                &[json!(path), json!(upper)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict(
+                "phase cannot change the containing phases of a task with a frozen target",
+            ));
+        }
         let row = self
             .query(
                 "INSERT INTO workflow_phases (id, path) VALUES (?1, ?2)
@@ -313,7 +423,6 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(|| conflict("phase ID or path already exists"))?;
-        let upper = format!("{}0", path.strip_suffix('/').ok_or_else(Failure::internal)?);
         self.query(
             "INSERT INTO workflow_phase_members (phase_id, task_id)
              SELECT ?1, id FROM nodes WHERE path >= ?2 AND path < ?3",
@@ -367,14 +476,96 @@ impl Operation<'_> {
     pub(super) fn accept_workflow_task(&self, id: &str) -> Result<Value, Failure> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct AcceptTask {}
-        let AcceptTask {} = self.parse()?;
+        struct AcceptTask {
+            workflow_digest: Option<String>,
+            enrollment_issuer: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "crate::workflow_integration_target::deserialize_target"
+            )]
+            integration_target: Option<crate::workflow_integration_target::IntegrationTarget>,
+            #[serde(
+                default,
+                deserialize_with = "crate::workflow_integration_target::deserialize_owning_phase"
+            )]
+            owning_phase_id: Option<String>,
+        }
+        let AcceptTask {
+            workflow_digest,
+            enrollment_issuer,
+            integration_target,
+            owning_phase_id,
+        } = self.parse()?;
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" {
             return Err(not_found());
         }
         self.require_workflow_approval(&node.path)?;
-        self.accept_task_node(id)
+        if let Some(digest) = workflow_digest {
+            if let Some(issuer) = enrollment_issuer.as_deref() {
+                crate::authority::validate_principal(issuer)?;
+                if self.key_revoked(issuer)? {
+                    return Err(Failure::forbidden());
+                }
+            }
+            #[cfg(not(feature = "workflow-role-preview"))]
+            if integration_target.is_some() {
+                return self.replay_archived_integration_acceptance(id, &digest);
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            if crate::workflow_registry::integration_preview_digest(&digest) {
+                let target = integration_target.ok_or_else(|| {
+                    Failure::bad_request("integration preview requires an integration target")
+                })?;
+                return self.accept_preview_integration(
+                    id,
+                    &digest,
+                    enrollment_issuer.as_deref(),
+                    target,
+                    owning_phase_id.as_deref(),
+                );
+            }
+            if integration_target.is_some() || owning_phase_id.is_some() {
+                return Err(Failure::bad_request(
+                    "integration target or owning phase requires the exact integration preview",
+                ));
+            }
+            self.pin_new_workflow(id, &digest, enrollment_issuer.as_deref())?;
+        } else if enrollment_issuer.is_some() {
+            return Err(Failure::bad_request(
+                "an enrollment issuer requires a workflow digest",
+            ));
+        }
+        #[cfg(not(feature = "workflow-role-preview"))]
+        if integration_target.is_some()
+            || owning_phase_id.is_some()
+            || (self
+                .workflow_pin(id)?
+                .is_some_and(|pin| crate::workflow_packages::parked_preview(&pin, "id"))
+                && self.integration_target(id)?.is_some())
+        {
+            return Err(Failure::bad_request(
+                "integration acceptance requires the exact digest and target",
+            ));
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        if integration_target.is_some()
+            || owning_phase_id.is_some()
+            || self.workflow_pin(id)?.is_some_and(|pin| {
+                pin["digest"]
+                    .as_str()
+                    .is_some_and(crate::workflow_registry::integration_preview_digest)
+            })
+        {
+            return Err(Failure::bad_request(
+                "integration acceptance requires the exact digest and target",
+            ));
+        }
+        let mut accepted = self.accept_task_node(id)?;
+        if let Some(pin) = self.workflow_pin(id)? {
+            accepted["workflow"] = pin;
+        }
+        Ok(accepted)
     }
 
     pub(super) fn accept_workflow_phase(&self, id: &str) -> Result<Value, Failure> {
@@ -432,6 +623,20 @@ impl Operation<'_> {
         let consumer_phase = self.workflow_phase(consumer)?;
         self.require_workflow_approval(&consumer_phase.path)?;
         let producer_phase = self.require_readable_phase(&producer)?;
+        if !self
+            .query(
+                "SELECT 1 AS reviewed FROM workflow_phase_members m
+             JOIN nodes n ON n.id = m.task_id
+             JOIN workflow_transition_receipts r ON r.task_id = n.id
+             WHERE m.phase_id = ?1 AND n.task_open = 1 LIMIT 1",
+                &[json!(consumer)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict(
+                "phase prerequisites cannot change after member review",
+            ));
+        }
         if consumer_phase.path.starts_with(&producer_phase.path)
             || producer_phase.path.starts_with(&consumer_phase.path)
         {

@@ -11,8 +11,16 @@ use oxrdf::{
 use oxttl::TurtleParser;
 use sha2::{Digest, Sha256};
 
-const VOCAB: &str = "https://tixology.dev/workflow/v1#";
+pub const WORKFLOW_ENGINE_VERSION: u32 = 1;
+pub const WORKFLOW_VOCABULARY: &str = "https://tixology.dev/workflow/v1#";
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
+
+/// Turtle sources for the immutable official workflow packages.
+pub const OFFICIAL_PACKAGE_SOURCES: [&str; 2] = [
+    include_str!("../packages/predetermined-tree.ttl"),
+    include_str!("../packages/suggestion-pool.ttl"),
+];
+
 const MAX_TRIPLES: usize = 2048;
 const MAX_GRAPH_BYTES: usize = 256 * 1024;
 
@@ -48,6 +56,50 @@ pub struct Facts {
     pub phase_ready: bool,
     pub current_revision: bool,
     pub independent_reviewer: bool,
+    /// A live role lease verified by the caller for this transition.
+    #[cfg(feature = "workflow-role-preview")]
+    pub active_role_lease: bool,
+    /// The caller verified that another attempt is available at the approved revision.
+    #[cfg(feature = "workflow-role-preview")]
+    pub rework_available: bool,
+    /// The caller verified that the integrator is independent.
+    #[cfg(feature = "workflow-role-preview")]
+    pub independent_integrator: bool,
+    /// The caller verified a separate authorization for this integration.
+    #[cfg(feature = "workflow-role-preview")]
+    pub integration_authorized: bool,
+    /// The caller verified that the hold controller is independent.
+    #[cfg(feature = "workflow-role-preview")]
+    pub independent_hold_controller: bool,
+    /// The caller verified that the maintainer is independent for this action.
+    #[cfg(feature = "workflow-role-preview")]
+    pub independent_maintainer: bool,
+}
+
+impl Facts {
+    pub const fn new(
+        phase_ready: bool,
+        current_revision: bool,
+        independent_reviewer: bool,
+    ) -> Self {
+        Self {
+            phase_ready,
+            current_revision,
+            independent_reviewer,
+            #[cfg(feature = "workflow-role-preview")]
+            active_role_lease: false,
+            #[cfg(feature = "workflow-role-preview")]
+            rework_available: false,
+            #[cfg(feature = "workflow-role-preview")]
+            independent_integrator: false,
+            #[cfg(feature = "workflow-role-preview")]
+            integration_authorized: false,
+            #[cfg(feature = "workflow-role-preview")]
+            independent_hold_controller: false,
+            #[cfg(feature = "workflow-role-preview")]
+            independent_maintainer: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -55,20 +107,123 @@ pub enum Evidence {
     Artifact,
     PhaseReview,
     OntologyReview,
+    #[cfg(feature = "workflow-role-preview")]
+    TechnicalReview,
+    #[cfg(feature = "workflow-role-preview")]
+    RejectedAttempt,
     WorktreeEnrollment,
     TixReview,
     Integration,
+    #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskIntegration,
+    #[cfg(feature = "workflow-role-preview")]
+    HoldRequest,
+    #[cfg(feature = "workflow-role-preview")]
+    HoldCheckpoint,
+    #[cfg(feature = "workflow-role-preview")]
+    ResolvedHold,
+    #[cfg(feature = "workflow-role-preview")]
+    TaskAuthorizationRequest,
+    #[cfg(feature = "workflow-role-preview")]
+    TaskAuthorizationDecision,
+    #[cfg(feature = "workflow-role-preview")]
+    ApprovedTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    BuilderStart,
+    #[cfg(feature = "workflow-role-preview")]
+    CommittedArtifact,
+    #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskSingleParentIntegration,
+    #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskCloseout,
+    #[cfg(feature = "workflow-role-preview")]
+    ObservedIntegrationHeadChange,
+    #[cfg(feature = "workflow-role-preview")]
+    ReworkBasis,
 }
 
 impl Evidence {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Artifact => "artifact",
+            Self::PhaseReview => "phaseReview",
+            Self::OntologyReview => "ontologyReview",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::TechnicalReview => "technicalReview",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RejectedAttempt => "rejectedAttempt",
+            Self::WorktreeEnrollment => "worktreeEnrollment",
+            Self::TixReview => "tixReview",
+            Self::Integration => "integration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskIntegration => "verifiedTaskIntegration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::HoldRequest => "holdRequest",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::HoldCheckpoint => "holdCheckpoint",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ResolvedHold => "resolvedHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::TaskAuthorizationRequest => "taskAuthorizationRequest",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::TaskAuthorizationDecision => "taskAuthorizationDecision",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ApprovedTaskAuthorization => "approvedTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::BuilderStart => "builderStart",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::CommittedArtifact => "committedArtifact",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskSingleParentIntegration => "verifiedTaskSingleParentIntegration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskCloseout => "verifiedTaskCloseout",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ObservedIntegrationHeadChange => "observedIntegrationHeadChange",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ReworkBasis => "reworkBasis",
+        }
+    }
+
     fn parse(iri: &str) -> Result<Self, ValidationError> {
-        match iri.strip_prefix(VOCAB) {
+        match iri.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("artifact") => Ok(Self::Artifact),
             Some("phaseReview") => Ok(Self::PhaseReview),
             Some("ontologyReview") => Ok(Self::OntologyReview),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("technicalReview") => Ok(Self::TechnicalReview),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("rejectedAttempt") => Ok(Self::RejectedAttempt),
             Some("worktreeEnrollment") => Ok(Self::WorktreeEnrollment),
             Some("tixReview") => Ok(Self::TixReview),
             Some("integration") => Ok(Self::Integration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskIntegration") => Ok(Self::VerifiedTaskIntegration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("holdRequest") => Ok(Self::HoldRequest),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("holdCheckpoint") => Ok(Self::HoldCheckpoint),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("resolvedHold") => Ok(Self::ResolvedHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("taskAuthorizationRequest") => Ok(Self::TaskAuthorizationRequest),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("taskAuthorizationDecision") => Ok(Self::TaskAuthorizationDecision),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("approvedTaskAuthorization") => Ok(Self::ApprovedTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("builderStart") => Ok(Self::BuilderStart),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("committedArtifact") => Ok(Self::CommittedArtifact),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskSingleParentIntegration") => {
+                Ok(Self::VerifiedTaskSingleParentIntegration)
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskCloseout") => Ok(Self::VerifiedTaskCloseout),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("observedIntegrationHeadChange") => Ok(Self::ObservedIntegrationHeadChange),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("reworkBasis") => Ok(Self::ReworkBasis),
             _ => Err(ValidationError::Schema),
         }
     }
@@ -79,21 +234,111 @@ pub enum AdapterOperation {
     SubmitArtifact,
     ReviewPhaseDependencies,
     ReviewOntology,
+    #[cfg(feature = "workflow-role-preview")]
+    ReviewTechnical,
+    #[cfg(feature = "workflow-role-preview")]
+    RequestReviewChanges,
+    #[cfg(feature = "workflow-role-preview")]
+    EnrollRework,
     EnrollWorktree,
     ReviewTix,
     Integrate,
+    #[cfg(feature = "workflow-role-preview")]
+    RecordTaskIntegration,
+    #[cfg(feature = "workflow-role-preview")]
+    RequestBuilderHold,
+    #[cfg(feature = "workflow-role-preview")]
+    AcknowledgeBuilderHold,
+    #[cfg(feature = "workflow-role-preview")]
+    ResumeBuilderHold,
+    #[cfg(feature = "workflow-role-preview")]
+    RequestTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    ApproveTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    RejectTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    StartBuildExecution,
+    #[cfg(feature = "workflow-role-preview")]
+    DispatchCommittedArtifact,
+    #[cfg(feature = "workflow-role-preview")]
+    InvalidateIntegrationHead,
     Closeout,
 }
 
 impl AdapterOperation {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SubmitArtifact => "submitArtifact",
+            Self::ReviewPhaseDependencies => "reviewPhaseDependencies",
+            Self::ReviewOntology => "reviewOntology",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ReviewTechnical => "reviewTechnical",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RequestReviewChanges => "requestReviewChanges",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::EnrollRework => "enrollRework",
+            Self::EnrollWorktree => "enrollWorktree",
+            Self::ReviewTix => "reviewTix",
+            Self::Integrate => "integrate",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RecordTaskIntegration => "recordTaskIntegration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RequestBuilderHold => "requestBuilderHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::AcknowledgeBuilderHold => "acknowledgeBuilderHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ResumeBuilderHold => "resumeBuilderHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RequestTaskAuthorization => "requestTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ApproveTaskAuthorization => "approveTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RejectTaskAuthorization => "rejectTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::StartBuildExecution => "startBuildExecution",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::DispatchCommittedArtifact => "dispatchCommittedArtifact",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::InvalidateIntegrationHead => "invalidateIntegrationHead",
+            Self::Closeout => "closeout",
+        }
+    }
+
     fn parse(iri: &str) -> Result<Self, ValidationError> {
-        match iri.strip_prefix(VOCAB) {
+        match iri.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("submitArtifact") => Ok(Self::SubmitArtifact),
             Some("reviewPhaseDependencies") => Ok(Self::ReviewPhaseDependencies),
             Some("reviewOntology") => Ok(Self::ReviewOntology),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("reviewTechnical") => Ok(Self::ReviewTechnical),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("requestReviewChanges") => Ok(Self::RequestReviewChanges),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("enrollRework") => Ok(Self::EnrollRework),
             Some("enrollWorktree") => Ok(Self::EnrollWorktree),
             Some("reviewTix") => Ok(Self::ReviewTix),
             Some("integrate") => Ok(Self::Integrate),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("recordTaskIntegration") => Ok(Self::RecordTaskIntegration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("requestBuilderHold") => Ok(Self::RequestBuilderHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("acknowledgeBuilderHold") => Ok(Self::AcknowledgeBuilderHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("resumeBuilderHold") => Ok(Self::ResumeBuilderHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("requestTaskAuthorization") => Ok(Self::RequestTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("approveTaskAuthorization") => Ok(Self::ApproveTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("rejectTaskAuthorization") => Ok(Self::RejectTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("startBuildExecution") => Ok(Self::StartBuildExecution),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("dispatchCommittedArtifact") => Ok(Self::DispatchCommittedArtifact),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("invalidateIntegrationHead") => Ok(Self::InvalidateIntegrationHead),
             Some("closeout") => Ok(Self::Closeout),
             _ => Err(ValidationError::Schema),
         }
@@ -114,20 +359,51 @@ pub enum EventKind {
     Automatic,
 }
 
-const PHASE_READY: u8 = 1;
-const CURRENT_REVISION: u8 = 2;
-const INDEPENDENT_REVIEWER: u8 = 4;
+type GuardMask = u16;
 
-fn guard(iri: &str) -> Result<u8, ValidationError> {
-    match iri.strip_prefix(VOCAB) {
+const PHASE_READY: GuardMask = 1;
+const CURRENT_REVISION: GuardMask = 2;
+const INDEPENDENT_REVIEWER: GuardMask = 4;
+#[cfg(feature = "workflow-role-preview")]
+const ACTIVE_ROLE_LEASE: GuardMask = 8;
+#[cfg(feature = "workflow-role-preview")]
+const REWORK_AVAILABLE: GuardMask = 16;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_INTEGRATOR: GuardMask = 32;
+#[cfg(feature = "workflow-role-preview")]
+const INTEGRATION_AUTHORIZED: GuardMask = 64;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_HOLD_CONTROLLER: GuardMask = 128;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_MAINTAINER: GuardMask = 256;
+
+fn guard(iri: &str) -> Result<GuardMask, ValidationError> {
+    match iri.strip_prefix(WORKFLOW_VOCABULARY) {
         Some("phaseReady") => Ok(PHASE_READY),
         Some("currentRevision") => Ok(CURRENT_REVISION),
         Some("independentReviewer") => Ok(INDEPENDENT_REVIEWER),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("activeRoleLease") => Ok(ACTIVE_ROLE_LEASE),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("reworkAvailable") => Ok(REWORK_AVAILABLE),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("independentIntegrator") => Ok(INDEPENDENT_INTEGRATOR),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("integrationAuthorized") => Ok(INTEGRATION_AUTHORIZED),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("independentHoldController") => Ok(INDEPENDENT_HOLD_CONTROLLER),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("independentMaintainer") => Ok(INDEPENDENT_MAINTAINER),
         _ => Err(ValidationError::Schema),
     }
 }
 
-fn guards_overlap(first_true: u8, first_false: u8, second_true: u8, second_false: u8) -> bool {
+fn guards_overlap(
+    first_true: GuardMask,
+    first_false: GuardMask,
+    second_true: GuardMask,
+    second_false: GuardMask,
+) -> bool {
     (first_true & second_false) | (first_false & second_true) == 0
 }
 
@@ -138,8 +414,8 @@ pub struct Transition {
     event_kind: EventKind,
     evidence: BTreeSet<Evidence>,
     operation: Option<AdapterOperation>,
-    require_true: u8,
-    require_false: u8,
+    require_true: GuardMask,
+    require_false: GuardMask,
 }
 
 impl Transition {
@@ -174,11 +450,81 @@ pub struct Package {
     terminal: BTreeSet<String>,
     transitions: Transitions,
     digest: [u8; 32],
+    contract_digest: [u8; 32],
+}
+
+/// Display metadata for a stored workflow graph. This type cannot evaluate a
+/// transition and deliberately does not extend the executable workflow grammar.
+#[derive(Debug)]
+pub struct ArchivedPackage {
+    pub id: String,
+    pub version: String,
+    pub digest: [u8; 32],
+    pub steps: Vec<ArchivedStep>,
+}
+
+/// An edge as declared by an archived graph, without interpreted guards.
+#[derive(Debug)]
+pub struct ArchivedStep {
+    pub id: String,
+    pub from: String,
+    pub role: String,
+    pub event: String,
+    pub operation: Option<String>,
+    pub evidence: Vec<String>,
+}
+
+impl ArchivedPackage {
+    /// Canonicalise using the same source, triple and graph bounds as the live parser.
+    /// Callers must compare the digest and identity with the immutable stored record.
+    pub fn parse_turtle(source: &str) -> Result<Self, ValidationError> {
+        let ParsedGraph {
+            mut nodes, digest, ..
+        } = parse_turtle(source)?;
+        let mut roots = nodes
+            .iter_mut()
+            .filter(|(_, node)| node.kind == Kind::Workflow);
+        let (id, root) = roots.next().ok_or(ValidationError::Schema)?;
+        if roots.next().is_some() {
+            return Err(ValidationError::Schema);
+        }
+        let id = id.clone();
+        let version = root.version()?;
+        let steps = nodes
+            .into_iter()
+            .filter(|(_, node)| node.kind == Kind::Transition)
+            .map(|(id, mut node)| {
+                let operation = match node.iris("operation")?.as_slice() {
+                    [] => None,
+                    [iri] => Some(iri.clone()),
+                    _ => return Err(ValidationError::Schema),
+                };
+                Ok(ArchivedStep {
+                    id,
+                    from: node.one("from")?,
+                    role: node.one("role")?,
+                    event: node.one("event")?,
+                    operation,
+                    evidence: node.iris("requireEvidence")?,
+                })
+            })
+            .collect::<Result<_, ValidationError>>()?;
+        Ok(Self {
+            id,
+            version,
+            digest,
+            steps,
+        })
+    }
 }
 
 impl Package {
     pub fn parse_turtle(source: &str) -> Result<Self, ValidationError> {
-        let (mut nodes, digest) = parse_turtle(source)?;
+        let ParsedGraph {
+            mut nodes,
+            digest,
+            contract_digest,
+        } = parse_turtle(source)?;
         let roots: Vec<_> = nodes
             .iter()
             .filter(|(_, node)| node.kind == Kind::Workflow)
@@ -203,7 +549,7 @@ impl Package {
         }
 
         let mut transitions = Transitions::new();
-        let mut automatic_guards = BTreeMap::<String, Vec<(u8, u8)>>::new();
+        let mut automatic_guards = BTreeMap::<String, Vec<(GuardMask, GuardMask)>>::new();
         for (transition_id, mut node) in nodes
             .into_iter()
             .filter(|(_, node)| node.kind == Kind::Transition)
@@ -280,6 +626,7 @@ impl Package {
             terminal,
             transitions,
             digest,
+            contract_digest,
         })
     }
 
@@ -289,6 +636,11 @@ impl Package {
 
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    /// Digest of the canonical package graph with the workflow version removed.
+    pub fn contract_digest(&self) -> &[u8; 32] {
+        &self.contract_digest
     }
 
     pub fn digest(&self) -> &[u8; 32] {
@@ -301,6 +653,25 @@ impl Package {
 
     pub fn is_terminal(&self, state: &str) -> bool {
         self.terminal.contains(state)
+    }
+
+    /// Iterate over the transitions in the validated package.
+    pub fn transitions(&self) -> impl Iterator<Item = &Transition> {
+        self.transitions.values().flatten()
+    }
+
+    pub fn steps_at<'a>(
+        &'a self,
+        state: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a str, &'a Transition)> {
+        self.transitions
+            .iter()
+            .filter(move |((from, _, _), _)| from == state)
+            .flat_map(|((_, role, event), rules)| {
+                rules
+                    .iter()
+                    .map(|rule| (role.as_str(), event.as_str(), rule))
+            })
     }
 
     pub fn evaluate(
@@ -319,13 +690,22 @@ impl Package {
         if rules[0].event_kind != event_kind {
             return Err(Denied::EventKind);
         }
-        let facts = (u8::from(facts.phase_ready) * PHASE_READY)
-            | (u8::from(facts.current_revision) * CURRENT_REVISION)
-            | (u8::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
+        let fact_mask = (GuardMask::from(facts.phase_ready) * PHASE_READY)
+            | (GuardMask::from(facts.current_revision) * CURRENT_REVISION)
+            | (GuardMask::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
+        #[cfg(feature = "workflow-role-preview")]
+        let fact_mask = fact_mask
+            | (GuardMask::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE)
+            | (GuardMask::from(facts.rework_available) * REWORK_AVAILABLE)
+            | (GuardMask::from(facts.independent_integrator) * INDEPENDENT_INTEGRATOR)
+            | (GuardMask::from(facts.integration_authorized) * INTEGRATION_AUTHORIZED)
+            | (GuardMask::from(facts.independent_hold_controller) * INDEPENDENT_HOLD_CONTROLLER)
+            | (GuardMask::from(facts.independent_maintainer) * INDEPENDENT_MAINTAINER);
         let rule = rules
             .iter()
             .find(|rule| {
-                facts & rule.require_true == rule.require_true && facts & rule.require_false == 0
+                fact_mask & rule.require_true == rule.require_true
+                    && fact_mask & rule.require_false == 0
             })
             .ok_or(Denied::Guard)?;
         if !rule.evidence.is_subset(evidence) {
@@ -347,7 +727,7 @@ enum Kind {
 
 impl Kind {
     fn parse(term: &Term) -> Result<Self, ValidationError> {
-        match named(term)?.strip_prefix(VOCAB) {
+        match named(term)?.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("Workflow") => Ok(Self::Workflow),
             Some("State") => Ok(Self::State),
             Some("Role") => Ok(Self::Role),
@@ -396,7 +776,7 @@ impl Node {
             .collect()
     }
 
-    fn guards(&mut self, property: &str) -> Result<u8, ValidationError> {
+    fn guards(&mut self, property: &str) -> Result<GuardMask, ValidationError> {
         self.iris(property)?
             .iter()
             .try_fold(0, |mask, iri| Ok(mask | guard(iri)?))
@@ -418,7 +798,13 @@ fn named(term: &Term) -> Result<&str, ValidationError> {
     }
 }
 
-fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), ValidationError> {
+struct ParsedGraph {
+    nodes: BTreeMap<String, Node>,
+    digest: [u8; 32],
+    contract_digest: [u8; 32],
+}
+
+fn parse_turtle(source: &str) -> Result<ParsedGraph, ValidationError> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(ValidationError::Limit);
     }
@@ -454,6 +840,8 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
     }
     let mut digest = Sha256::new();
     digest.update(b"tixology-workflow-turtle-v1\0");
+    let mut contract_digest = Sha256::new();
+    contract_digest.update(b"tixology-workflow-contract-v1\0");
     let mut subjects = BTreeMap::<String, Properties>::new();
     for (line, triple) in statements {
         digest.update(line.as_bytes());
@@ -466,11 +854,15 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
             triple
                 .predicate
                 .as_str()
-                .strip_prefix(VOCAB)
+                .strip_prefix(WORKFLOW_VOCABULARY)
                 .ok_or(ValidationError::Schema)?
         };
         if triple.predicate != rdf::TYPE && property == "type" {
             return Err(ValidationError::Schema);
+        }
+        // Package validation permits this property only on the workflow root.
+        if property != "version" {
+            contract_digest.update(line.as_bytes());
         }
         subjects
             .entry(subject.into_string())
@@ -493,7 +885,11 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
             },
         );
     }
-    Ok((nodes, digest.finalize().into()))
+    Ok(ParsedGraph {
+        nodes,
+        digest: digest.finalize().into(),
+        contract_digest: contract_digest.finalize().into(),
+    })
 }
 
 fn declarations(

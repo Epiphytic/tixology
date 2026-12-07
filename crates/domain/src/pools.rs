@@ -201,7 +201,7 @@ pub(super) fn pool_reads(
 }
 
 impl Operation<'_> {
-    fn require_project_administrator(&self) -> Result<(), Failure> {
+    pub(super) fn require_project_administrator(&self) -> Result<(), Failure> {
         if self.req.principal == self.req.operator && !crate::deployment::owns_project(self.db)? {
             return Ok(());
         }

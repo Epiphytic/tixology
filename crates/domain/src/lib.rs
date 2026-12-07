@@ -21,6 +21,8 @@ mod forest;
 mod history;
 mod imports;
 mod phase_acceptance;
+#[cfg(feature = "workflow-role-preview")]
+mod phase_coverage_preview;
 pub use phase_acceptance::{VerifiedPhaseIntegration, record_verified_phase_integration};
 mod pools;
 pub use pools::PoolEvidence;
@@ -32,12 +34,39 @@ mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
+mod workflow_activations;
+mod workflow_artifacts;
+mod workflow_enrollment;
+mod workflow_events;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_hold_preview;
+#[cfg(feature = "workflow-role-preview")]
+pub use workflow_hold_preview::{
+    HOLD_SCHEMA_VERSION, expire_due_builder_holds, next_builder_hold_deadline,
+};
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_integration_preview;
+mod workflow_integration_target;
+mod workflow_packages;
+mod workflow_pin_migrations;
+mod workflow_registry;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_review_role_preview;
+mod workflow_reviews;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_rework_preview;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_role_preview;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_task_authorization_preview;
 
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{
     WatchEvent, WatchFilter, authorize_federated_watch, authorize_federated_watch_event,
     authorize_watch, authorize_watch_event, drain_watch_events,
 };
+#[cfg(feature = "workflow-role-preview")]
+pub use workflow_role_preview::{expire_due_builder_wakes, next_builder_wake_deadline};
 
 pub use tixology::MAX_BODY_BYTES;
 
@@ -73,10 +102,11 @@ pub const MIGRATION_PHASE_ACCEPTANCE: &str =
     include_str!("../../../migrations/0014_phase_acceptance.sql");
 
 pub const ACTION_SCHEMA_VERSION: u32 = 15;
+#[cfg(feature = "workflow-role-preview")]
+pub const BUILDER_WAKE_SCHEMA_VERSION: u32 = 39;
 pub const MIGRATION_ACTIONS: &str = include_str!("../../../migrations/0015_task_actions.sql");
 
-pub const MIGRATION_TASK_PRIORITY: &str =
-    include_str!("../../../migrations/0016_task_priority.sql");
+const MIGRATION_TASK_PRIORITY: &str = include_str!("../../../migrations/0016_task_priority.sql");
 
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
@@ -95,12 +125,64 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_PHASE_ACCEPTANCE,
     MIGRATION_ACTIONS,
     MIGRATION_TASK_PRIORITY,
+    include_str!("../../../migrations/0017_workflow_packages.sql"),
+    include_str!("../../../migrations/0018_workflow_transition_receipts.sql"),
+    include_str!("../../../migrations/0019_workflow_enrollment.sql"),
+    include_str!("../../../migrations/0020_workflow_artifacts.sql"),
+    include_str!("../../../migrations/0021_workflow_review_authority.sql"),
+    include_str!("../../../migrations/0022_workflow_activations.sql"),
+    include_str!("../../../migrations/0023_workflow_package_admissions.sql"),
+    include_str!("../../../migrations/0024_workflow_pin_migrations.sql"),
+    include_str!("../../../migrations/0025_workflow_reviewed_pin_migrations.sql"),
+    include_str!("../../../migrations/0026_workflow_role_leases.sql"),
+    include_str!("../../../migrations/0027_workflow_review_role_leases.sql"),
+    include_str!("../../../migrations/0028_workflow_rework_attempts.sql"),
+    include_str!("../../../migrations/0029_workflow_task_integration.sql"),
+    include_str!("../../../migrations/0030_workflow_builder_holds.sql"),
+    include_str!("../../../migrations/0031_workflow_task_authorization.sql"),
+    include_str!("../../../migrations/0032_workflow_build_dispatch.sql"),
+    include_str!("../../../migrations/0033_workflow_single_parent_integration.sql"),
+    include_str!("../../../migrations/0034_workflow_terminal_closeout.sql"),
+    include_str!("../../../migrations/0035_workflow_changed_head_rework.sql"),
+    include_str!("../../../migrations/0036_workflow_phase_child_integration.sql"),
+    include_str!("../../../migrations/0037_workflow_phase_coverage.sql"),
+    include_str!("../../../migrations/0038_workflow_builder_ready_index.sql"),
+    include_str!("../../../migrations/0039_workflow_builder_direct_wake.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
 /// objects with SQL column names as keys and SQL integers as JSON numbers.
 pub trait Db {
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String>;
+}
+
+/// Resolve the migrations against the schema inside the host's write transaction.
+pub fn pending_project_migrations(
+    db: &dyn Db,
+    version: usize,
+) -> Result<impl Iterator<Item = &'static str> + use<>, String> {
+    // The prerelease workflow branch used versions 16–19 before priority
+    // claimed slot 16. Its workflow migrations have identical SQL at 17–20.
+    let prerelease_workflow = (16..=19).contains(&version)
+        && !db
+            .query(
+                "SELECT 1 AS workflow_only FROM sqlite_schema
+                 WHERE type = 'table' AND name = 'task_workflow_pins'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM sqlite_schema
+                       WHERE type = 'index' AND name = 'open_task_priorities'
+                   )",
+                &[],
+            )?
+            .is_empty();
+    let installed = version + usize::from(prerelease_workflow);
+    let pending = MIGRATIONS
+        .get(installed..)
+        .ok_or_else(|| format!("unsupported project schema version {version}"))?;
+    Ok(prerelease_workflow
+        .then_some(MIGRATION_TASK_PRIORITY)
+        .into_iter()
+        .chain(pending.iter().copied()))
 }
 
 /// Hosts populate the principal, replay ID, and inclusive replay deadline
@@ -328,7 +410,177 @@ fn dispatch_with_context(
                 .register_action_run(id)
                 .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["tasks", _, "actions", "purge"]) => false,
+        (
+            "POST",
+            ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events" | "migrate"],
+        ) => false,
+        ("GET", ["workflow", "activations"]) => {
+            return operation
+                .read_workflow_activations()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["workflow", "activations" | "packages"]) => false,
+        ("POST", ["workflow", "review-authority"]) => true,
+        ("GET", ["tasks", id, "workflow", "artifacts", sha256]) => {
+            return operation
+                .read_workflow_artifact(id, sha256)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["tasks", _, "workflow", "leases" | "review-leases"]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "attempts",
+                _,
+                "events" | "reviews" | "enroll" | "start" | "dispatch",
+            ],
+        ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "artifact",
+                sha256,
+            ],
+        ) => {
+            return operation
+                .read_preview_artifact(id, attempt, sha256)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "integration-context",
+                kind,
+                grant,
+            ],
+        ) if req.route == path => {
+            return operation
+                .read_integration_context(id, attempt, kind, grant)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "integration-receipts",
+                kind,
+                grant,
+                key,
+            ],
+        ) if req.route == path => {
+            return operation
+                .read_integration_receipt(id, attempt, kind, grant, key)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "integration-invalidation-receipts",
+                grant,
+                key,
+            ],
+        ) if req.route == path => {
+            return operation
+                .read_invalidation_receipt(id, attempt, grant, key)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["workflow", "integration-authority"]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "attempts",
+                _,
+                "integration-authorizations"
+                | "integration-leases"
+                | "integrations"
+                | "closeout"
+                | "integration-invalidations",
+            ],
+        ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "holds",
+                hold,
+                "checkpoint",
+            ],
+        ) if req.route == path => {
+            return operation
+                .read_builder_hold_checkpoint(id, attempt, hold)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["workflow", "hold-authority"]
+            | ["tasks", _, "workflow", "attempts", _, "holds"]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "attempts",
+                _,
+                "holds",
+                _,
+                "ack" | "resume",
+            ],
+        ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["workflow", "task-authorization-authority"]
+            | ["tasks", _, "workflow", "authorization-requests"]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "authorization-requests",
+                _,
+                "decision",
+            ],
+        ) if req.route == path => false,
+        ("GET", ["tasks", id, "workflow"]) => {
+            return operation
+                .read_workflow(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "status"]) => {
             return operation
                 .get_task_status(id)
@@ -354,12 +606,38 @@ fn dispatch_with_context(
                 .ready_tasks()
                 .map(|body| Reply { status: 200, body });
         }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["workflow", "builder-ready"]) => {
+            return operation
+                .ready_preview_builders()
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["workflow", "builder-ready", "changes"]) => {
+            return operation
+                .read_preview_builder_wake()
+                .map(|body| Reply { status: 200, body });
+        }
         ("POST", ["exports", "jsonld" | "yaml" | "turtle"]) => {
             return operation.export().map(|body| Reply { status: 200, body });
         }
         ("POST", ["search"]) => {
             return operation.search().map(|body| Reply { status: 200, body });
         }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["phases", phase, "coverage-scope"]) if req.route == path => {
+            return operation
+                .read_phase_coverage_scope(phase)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["phases", phase, "coverage-receipts", grant, key]) if req.route == path => {
+            return operation
+                .read_phase_coverage_receipt(phase, grant, key)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("POST", ["phases", _, "coverage" | "coverage-authority"]) if req.route == path => false,
         ("POST", ["phases"] | ["phases", "authority"] | ["phases", _, "prerequisites"]) => true,
         (
             "POST",
@@ -412,6 +690,13 @@ fn dispatch_with_context(
         ["search", "rebuild"] => operation.rebuild_search(),
         ["phases"] => operation.create_workflow_phase(),
         ["phases", "authority"] => operation.designate_phase_authority(),
+        ["workflow", "activations"] => operation.record_workflow_activation(),
+        ["workflow", "packages"] => operation.admit_workflow_package(),
+        ["workflow", "review-authority"] => operation.designate_workflow_reviewer(),
+        #[cfg(feature = "workflow-role-preview")]
+        ["phases", phase, "coverage"] => operation.attest_phase_coverage(phase),
+        #[cfg(feature = "workflow-role-preview")]
+        ["phases", phase, "coverage-authority"] => operation.designate_phase_coverage(phase),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),
         ["phases", id, "prerequisites"] => operation.add_phase_prerequisite(id),
@@ -419,6 +704,112 @@ fn dispatch_with_context(
             operation.override_phase_prerequisite(id, producer)
         }
         ["tasks", id, "accept"] => operation.accept_workflow_task(id),
+        ["tasks", id, "workflow", "events"] => operation.apply_workflow_event(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "leases"] => operation.claim_preview_lease(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "events"] => {
+            operation.submit_preview_artifact(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "review-leases"] => operation.claim_preview_review_lease(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "reviews"] => {
+            operation.approve_preview_review(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "enroll"] => {
+            operation.enroll_rework_preview(id, workflow_role_preview::attempt_number(attempt)?)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["workflow", "integration-authority"] => operation.designate_integration_authority(),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "integration-authorizations",
+        ] => operation.authorize_integration(id, attempt),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "integration-leases",
+        ] => operation.claim_integration(id, attempt),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "integrations"] => {
+            operation.record_integration(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["workflow", "hold-authority"] => operation.designate_hold_authority(),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "holds"] => {
+            operation.open_builder_hold(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "holds",
+            hold,
+            "ack",
+        ] => operation.acknowledge_builder_hold(id, attempt, hold),
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "holds",
+            hold,
+            "resume",
+        ] => operation.resume_builder_hold(id, attempt, hold),
+        #[cfg(feature = "workflow-role-preview")]
+        ["workflow", "task-authorization-authority"] => operation.designate_task_authorization(),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "authorization-requests"] => {
+            operation.request_task_authorization(id)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "authorization-requests",
+            generation,
+            "decision",
+        ] => operation.decide_task_authorization(id, generation),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "start"] => {
+            operation.start_preview_build(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "dispatch"] => {
+            operation.dispatch_preview_artifact(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "closeout"] => {
+            operation.close_preview_workflow(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "integration-invalidations",
+        ] => operation.invalidate_workflow_integration_head(id, attempt),
+        ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),

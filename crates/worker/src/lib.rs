@@ -11,7 +11,8 @@ use tixology_domain::{
     Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent,
     WatchFilter, apply_deployment_page, authorize_deployment_bootstrap,
     dispatch_authenticated_project, drain_watch_events, is_nostr_principal, is_read_only,
-    next_action_deadline, next_deadline, parse_root_recipient, reap_action_evidence, reap_expired,
+    next_action_deadline, next_deadline, parse_root_recipient, pending_project_migrations,
+    reap_action_evidence, reap_expired,
 };
 use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
@@ -382,6 +383,8 @@ pub struct Project {
     state: State,
     storage: Rc<Storage>,
     initialized: Cell<bool>,
+    #[cfg(feature = "workflow-role-preview")]
+    builder_wakes_armed: Cell<bool>,
     // Hold through commit and publication so a concurrent subscription or
     // authority mutation cannot interleave with delivery of the committed batch.
     transaction_order: Mutex<()>,
@@ -397,6 +400,8 @@ impl DurableObject for Project {
             storage: Rc::new(state.storage()),
             state,
             initialized: Cell::new(false),
+            #[cfg(feature = "workflow-role-preview")]
+            builder_wakes_armed: Cell::new(false),
             transaction_order: Mutex::new(()),
             remote_trust: federation::RemoteTrust::default(),
             #[cfg(feature = "storage-probe")]
@@ -483,6 +488,8 @@ impl DurableObject for Project {
             return error_response("authentication event expired", 401);
         }
         self.initialize(&sql)?;
+        #[cfg(feature = "workflow-role-preview")]
+        self.arm_builder_wakes_on_activation().await?;
         #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "GET" && input.route == "/_storage-probe" {
             return probe::run(&self.storage, &sql);
@@ -675,10 +682,36 @@ impl DurableObject for Project {
                         .map(|deadline| deadline.max(now + 1));
                 }
                 let deadline = lease_deadline.into_iter().chain(action_deadline).min();
+                #[cfg(feature = "workflow-role-preview")]
+                let deadline = {
+                    let mut holds =
+                        tixology_domain::next_builder_hold_deadline(&db).map_err(database_error)?;
+                    if holds.is_some_and(|due| due <= now) {
+                        let now_micros = js_sys::Date::now() as i64 * 1000;
+                        tixology_domain::expire_due_builder_holds(&db, now_micros)
+                            .map_err(database_error)?;
+                        holds = tixology_domain::next_builder_hold_deadline(&db)
+                            .map_err(database_error)?
+                            .map(|deadline| deadline.max(now + 1));
+                    }
+                    let mut wakes =
+                        tixology_domain::next_builder_wake_deadline(&db).map_err(database_error)?;
+                    if wakes.is_some_and(|due| due <= now) {
+                        let now_micros = js_sys::Date::now() as i64 * 1000;
+                        tixology_domain::expire_due_builder_wakes(&db, now_micros)
+                            .map_err(database_error)?;
+                        wakes = tixology_domain::next_builder_wake_deadline(&db)
+                            .map_err(database_error)?
+                            .map(|deadline| deadline.max(now + 1));
+                    }
+                    deadline.into_iter().chain(holds).chain(wakes).min()
+                };
                 rearm(&storage, deadline, watch_deadline).await?;
                 Ok(())
             })
             .await?;
+        #[cfg(feature = "workflow-role-preview")]
+        self.builder_wakes_armed.set(true);
         let events = events.take();
         self.publish(&events).await;
         Response::ok("")
@@ -767,10 +800,22 @@ fn unix_seconds() -> i64 {
     (js_sys::Date::now() / 1000.0) as i64
 }
 
+// Call after project schema initialization, including on read-only activation.
 fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
     let lease = next_deadline(db).map_err(database_error)?;
     let action = next_action_deadline(db).map_err(database_error)?;
-    Ok(lease.into_iter().chain(action).min())
+    let deadline = lease.into_iter().chain(action).min();
+    #[cfg(feature = "workflow-role-preview")]
+    let deadline = deadline
+        .into_iter()
+        .chain(tixology_domain::next_builder_hold_deadline(db).map_err(database_error)?)
+        .chain(
+            tixology_domain::next_builder_wake_deadline(db)
+                .map_err(database_error)?
+                .map(|deadline| deadline.max(unix_seconds() + 1)),
+        )
+        .min();
+    Ok(deadline)
 }
 
 async fn rearm(
@@ -800,6 +845,31 @@ fn live_watches(sockets: Vec<WebSocket>) -> impl Iterator<Item = (WebSocket, Sub
 }
 
 impl Project {
+    #[cfg(feature = "workflow-role-preview")]
+    async fn arm_builder_wakes_on_activation(&self) -> Result<()> {
+        if self.builder_wakes_armed.get() {
+            return Ok(());
+        }
+
+        let sql = self.storage.sql();
+        let storage = Rc::clone(&self.storage);
+        let watch_deadline = self.next_watch_deadline();
+        self.storage
+            .transaction(move |_| async move {
+                let db = Sqlite(&sql);
+                if tixology_domain::next_builder_wake_deadline(&db)
+                    .map_err(database_error)?
+                    .is_some()
+                {
+                    rearm(&storage, project_deadline(&db)?, watch_deadline).await?;
+                }
+                Ok(())
+            })
+            .await?;
+        self.builder_wakes_armed.set(true);
+        Ok(())
+    }
+
     async fn persist_authority(
         &self,
         snapshot: AuthoritySnapshot,
@@ -1029,10 +1099,8 @@ impl Project {
                 [Migration { version }] => *version as usize,
                 _ => return Err(Error::from("Unexpected project schema version")),
             };
-            let pending = MIGRATIONS
-                .get(version..)
-                .ok_or_else(|| Error::from("Unsupported project schema version"))?;
-            if !pending.is_empty() {
+            let pending = pending_project_migrations(&Sqlite(sql), version).map_err(Error::from)?;
+            if version != MIGRATIONS.len() {
                 for migration in pending {
                     sql.exec(migration, None)?;
                 }

@@ -150,6 +150,20 @@ fn exchange_with_auth(
         });
         let output = child.wait_with_output().unwrap();
         worker.join().unwrap();
+        if response.is_empty()
+            && matches!(
+                request_line,
+                ACTIVATIONS_POST | ADMISSION_POST | MIGRATION_POST
+            )
+        {
+            assert!(
+                matches!(
+                    listener.accept(),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+                ),
+                "CLI sent another request after the lost reply"
+            );
+        }
         output
     })
 }
@@ -1250,6 +1264,597 @@ fn x509_profile_requires_tls_before_opening_workload_socket() {
 }
 
 #[test]
+fn workflow_status_requests_scoped_server_readback() {
+    let output = exchange(
+        &["workflow", "status", "managed"],
+        b"",
+        "GET /projects/sample/tasks/managed/workflow HTTP/1.1",
+        b"",
+        OK,
+    );
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"{\"ok\":true}\n");
+}
+
+const ACCEPT_POST: &str = "POST /projects/sample/tasks/managed/accept HTTP/1.1";
+
+#[test]
+fn workflow_accept_without_new_flags_preserves_legacy_body_bytes() {
+    for with_issuer in [false, true] {
+        let mut args = vec![
+            "workflow",
+            "accept",
+            "managed",
+            "--digest",
+            ACTIVATION_DIGEST,
+        ];
+        let issuer = if with_issuer {
+            args.extend(["--enrollment-issuer", PUBKEY]);
+            format!(r#","enrollment_issuer":"{PUBKEY}""#)
+        } else {
+            String::new()
+        };
+        let body = format!(r#"{{"workflow_digest":"{ACTIVATION_DIGEST}"{issuer}}}"#);
+        let output = exchange(&args, b"", ACCEPT_POST, body.as_bytes(), OK);
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+#[cfg(feature = "workflow-role-preview")]
+const PHASE_CHILD_DIGEST: &str = "cae5404122cbd5068d9b217a0d1261594109dfeb644721d2029f8211cf94e984";
+
+#[test]
+fn workflow_accept_exposes_phase_child_flags_only_in_preview() {
+    let output = cli()
+        .args(["workflow", "accept", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    for flag in [
+        "--github-repository",
+        "--github-repository-id",
+        "--target-ref",
+        "--owning-phase",
+    ] {
+        assert_eq!(
+            help.contains(flag),
+            cfg!(feature = "workflow-role-preview"),
+            "{flag}"
+        );
+    }
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn workflow_accept_signs_exact_preview_target_and_optional_owner() {
+    for phase in [None, Some("release-phase")] {
+        let mut args = vec![
+            "workflow",
+            "accept",
+            "managed",
+            "--digest",
+            PHASE_CHILD_DIGEST,
+            "--enrollment-issuer",
+            PUBKEY,
+            "--github-repository",
+            "example/project",
+            "--github-repository-id",
+            "9007199254740993",
+            "--target-ref",
+            "refs/heads/topic/final",
+        ];
+        let opener = match phase {
+            Some(phase) => {
+                args.extend(["--owning-phase", phase]);
+                format!(r#","owning_phase_id":"{phase}""#)
+            }
+            None => String::new(),
+        };
+        let body = format!(
+            concat!(
+                r#"{{"workflow_digest":"{}","enrollment_issuer":"{}","integration_target":{{"#,
+                r#""provider":"github","host":"github.com","owner":"example","repository":"project","#,
+                r#""repository_id":"9007199254740993","ref":"refs/heads/topic/final"}}{}}}"#,
+            ),
+            PHASE_CHILD_DIGEST, PUBKEY, opener
+        );
+        let receipt = match phase {
+            Some(phase) => serde_json::json!({"workflow":{"owning_phase":{
+                "id":phase,"path":"/release-phase/","accepted_at":1,"accepted_by":PUBKEY,
+            }}}),
+            None => serde_json::json!({"workflow":{"digest":PHASE_CHILD_DIGEST}}),
+        };
+        let response_body = receipt.to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{response_body}",
+            response_body.len()
+        );
+        let mut command = cli();
+        command.env_remove("PATH");
+        let output = exchange_with(command, &args, b"", ACCEPT_POST, body.as_bytes(), &response);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+            receipt
+        );
+    }
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn workflow_accept_rejects_mixed_partial_or_invalid_target_before_signing() {
+    let complete = [
+        "workflow",
+        "accept",
+        "managed",
+        "--digest",
+        PHASE_CHILD_DIGEST,
+        "--enrollment-issuer",
+        PUBKEY,
+        "--github-repository",
+        "example/project",
+        "--github-repository-id",
+        "9007199254740993",
+        "--target-ref",
+        "refs/heads/topic/final",
+        "--owning-phase",
+        "release-phase",
+    ];
+    for (flag, value, error) in [
+        (
+            "--digest",
+            Some(ACTIVATION_DIGEST),
+            "exact preview.11 workflow digest",
+        ),
+        ("--target-ref", None, "requires --github-repository"),
+        ("--enrollment-issuer", None, "requires --enrollment-issuer"),
+        (
+            "--github-repository",
+            Some("https://github.com/example/project"),
+            "invalid immutable GitHub integration target",
+        ),
+        (
+            "--github-repository-id",
+            Some("09007199254740993"),
+            "canonical positive decimal GitHub ID",
+        ),
+        (
+            "--target-ref",
+            Some("refs/tags/v1"),
+            "invalid immutable GitHub integration target",
+        ),
+        (
+            "--github-repository",
+            Some("Example/Project"),
+            "invalid immutable GitHub integration target",
+        ),
+        (
+            "--github-repository",
+            Some("example/ProJect"),
+            "invalid immutable GitHub integration target",
+        ),
+        (
+            "--github-repository",
+            Some("-example/project"),
+            "invalid immutable GitHub integration target",
+        ),
+        (
+            "--github-repository",
+            Some("example-/project"),
+            "invalid immutable GitHub integration target",
+        ),
+        (
+            "--github-repository",
+            Some("owner_name/project"),
+            "invalid immutable GitHub integration target",
+        ),
+        (
+            "--target-ref",
+            Some("refs/heads/topic+final"),
+            "invalid immutable GitHub integration target",
+        ),
+        ("--owning-phase", Some("../invalid"), "id must contain"),
+    ] {
+        let mut args = complete.to_vec();
+        let index = args.iter().position(|arg| *arg == flag).unwrap();
+        let joined;
+        if let Some(value) = value {
+            if value.starts_with('-') {
+                joined = format!("{flag}={value}");
+                args.splice(index..index + 2, [joined.as_str()]);
+            } else {
+                args[index + 1] = value;
+            }
+        } else {
+            args.drain(index..index + 2);
+        }
+        let output = cli()
+            .env("TIXOLOGY_ORIGIN", "http://127.0.0.1:9")
+            .env("TIXOLOGY_PROJECT", "sample")
+            .env("TIXOLOGY_RECOVERY_BUDGET_MS", "0")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{flag}: {output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(error), "{flag}: {stderr}");
+    }
+}
+
+const ACTIVATION_WORKFLOW: &str = "https://tixology.dev/workflows/predetermined-tree";
+const ACTIVATION_DIGEST: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+const ACTIVATIONS_POST: &str = "POST /projects/sample/workflow/activations HTTP/1.1";
+
+#[test]
+fn workflow_activation_commands_sign_exact_requests() {
+    let workflow = ACTIVATION_WORKFLOW;
+    let digest = ACTIVATION_DIGEST;
+    for (args, route, body, reply) in [
+        (
+            &["workflow", "activations"][..],
+            "GET /projects/sample/workflow/activations HTTP/1.1",
+            String::new(),
+            "[]".to_owned(),
+        ),
+        (
+            &[
+                "workflow",
+                "activate",
+                workflow,
+                "--digest",
+                digest,
+                "--expected-generation",
+                "0",
+                "--operation-key",
+                "enable",
+            ],
+            ACTIVATIONS_POST,
+            format!(
+                r#"{{"workflow":"{workflow}","digest":"{digest}","expected_generation":0,"idempotency_key":"enable"}}"#
+            ),
+            format!(
+                r#"{{"workflow":"{workflow}","digest":"{digest}","generation":1,"actor":"{PUBKEY}","recorded_at":1,"event_id":"{digest}"}}"#
+            ),
+        ),
+        (
+            &[
+                "workflow",
+                "deactivate",
+                workflow,
+                "--expected-generation",
+                "1",
+                "--operation-key",
+                "disable",
+            ],
+            ACTIVATIONS_POST,
+            format!(
+                r#"{{"workflow":"{workflow}","digest":null,"expected_generation":1,"idempotency_key":"disable"}}"#
+            ),
+            format!(
+                r#"{{"workflow":"{workflow}","digest":null,"generation":2,"actor":"{PUBKEY}","recorded_at":2,"event_id":"{digest}"}}"#
+            ),
+        ),
+        (
+            &["workflow", "accept", "managed", "--digest", digest],
+            "POST /projects/sample/tasks/managed/accept HTTP/1.1",
+            format!(r#"{{"workflow_digest":"{digest}"}}"#),
+            format!(r#"{{"workflow":{{"digest":"{digest}"}}}}"#),
+        ),
+        (
+            &[
+                "workflow",
+                "accept",
+                "managed",
+                "--digest",
+                digest,
+                "--enrollment-issuer",
+                PUBKEY,
+            ],
+            "POST /projects/sample/tasks/managed/accept HTTP/1.1",
+            format!(r#"{{"workflow_digest":"{digest}","enrollment_issuer":"{PUBKEY}"}}"#),
+            format!(r#"{{"workflow":{{"digest":"{digest}","enrollment_issuer":"{PUBKEY}"}}}}"#),
+        ),
+    ] {
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+            reply.len()
+        );
+        let output = exchange(args, b"", route, body.as_bytes(), &response);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&reply).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn workflow_activation_lost_reply_requires_explicit_replay() {
+    let workflow = ACTIVATION_WORKFLOW;
+    let digest = ACTIVATION_DIGEST;
+    let args = [
+        "workflow",
+        "activate",
+        workflow,
+        "--digest",
+        digest,
+        "--expected-generation",
+        "0",
+        "--operation-key",
+        "enable",
+    ];
+    let body = format!(
+        r#"{{"workflow":"{workflow}","digest":"{digest}","expected_generation":0,"idempotency_key":"enable"}}"#
+    );
+    let auth = WireAuth::jwt(true);
+    let output = exchange_with_auth(
+        auth.cli(),
+        &args,
+        b"",
+        ACTIVATIONS_POST,
+        body.as_bytes(),
+        "",
+        &auth,
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+
+    let output = exchange_with_auth(
+        auth.cli(),
+        &args,
+        b"",
+        ACTIVATIONS_POST,
+        body.as_bytes(),
+        OK,
+        &auth,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let WireAuth::Jwt { event_ids, .. } = auth else {
+        unreachable!()
+    };
+    let event_ids = event_ids.into_inner().unwrap();
+    assert_eq!(event_ids.len(), 2);
+    assert_ne!(event_ids[0], event_ids[1]);
+}
+
+const MIGRATION_POST: &str = "POST /projects/sample/tasks/ticket/workflow/migrate HTTP/1.1";
+const MIGRATION_TARGET: &str = "b23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+const MIGRATION_ARGS: [&str; 17] = [
+    "workflow",
+    "migrate",
+    "ticket",
+    "--from-digest",
+    ACTIVATION_DIGEST,
+    "--to-digest",
+    MIGRATION_TARGET,
+    "--work-revision",
+    "7",
+    "--state",
+    "urn:workflow:initial",
+    "--migration-generation",
+    "0",
+    "--activation-generation",
+    "3",
+    "--operation-key",
+    "relabel",
+];
+
+fn migration_body() -> String {
+    format!(
+        concat!(
+            r#"{{"expected_workflow_digest":"{}","expected_work_revision":7,"#,
+            r#""expected_state":"urn:workflow:initial","expected_migration_generation":0,"#,
+            r#""expected_activation_generation":3,"target_workflow_digest":"{}","#,
+            r#""target_state":"urn:workflow:initial","idempotency_key":"relabel"}}"#,
+        ),
+        ACTIVATION_DIGEST, MIGRATION_TARGET,
+    )
+}
+
+fn migration_receipt() -> String {
+    format!(
+        concat!(
+            r#"{{"task_id":"ticket","workflow_id":"{}","old_digest":"{}","new_digest":"{}","#,
+            r#""state":"urn:workflow:initial","work_revision":7,"activation_generation":3,"#,
+            r#""generation":1,"actor":"{}","event_id":"{}","recorded_at":1}}"#,
+        ),
+        ACTIVATION_WORKFLOW,
+        ACTIVATION_DIGEST,
+        MIGRATION_TARGET,
+        PUBKEY,
+        "f".repeat(64),
+    )
+}
+
+#[test]
+fn workflow_migration_signs_exact_nostr_request_and_prints_receipt() {
+    let receipt = migration_receipt();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{receipt}",
+        receipt.len()
+    );
+    let output = exchange(
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        migration_body().as_bytes(),
+        &response,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{receipt}\n").as_bytes());
+}
+
+#[test]
+fn workflow_migration_surfaces_http_conflict() {
+    let error = r#"{"error":"workflow pin or work revision is stale"}"#;
+    let response = format!(
+        "HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{error}",
+        error.len()
+    );
+    let output = exchange(
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        migration_body().as_bytes(),
+        &response,
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("HTTP 409 Conflict"), "{stderr}");
+    assert!(stderr.contains(error), "{stderr}");
+}
+
+#[test]
+fn workflow_migration_lost_reply_requires_explicit_dpop_replay() {
+    let auth = WireAuth::jwt(true);
+    let body = migration_body();
+    let output = exchange_with_auth(
+        auth.cli(),
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        body.as_bytes(),
+        "",
+        &auth,
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+
+    let receipt = migration_receipt();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{receipt}",
+        receipt.len()
+    );
+    let output = exchange_with_auth(
+        auth.cli(),
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        body.as_bytes(),
+        &response,
+        &auth,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{receipt}\n").as_bytes());
+
+    let WireAuth::Jwt { event_ids, .. } = auth else {
+        unreachable!()
+    };
+    let event_ids = event_ids.into_inner().unwrap();
+    assert_eq!(event_ids.len(), 2);
+    assert_ne!(event_ids[0], event_ids[1]);
+}
+
+const ADMISSION_POST: &str = "POST /projects/sample/workflow/packages HTTP/1.1";
+const ADMISSION_SOURCE: &str = include_str!("../../workflow/packages/predetermined-tree.ttl");
+
+fn admission_envelope(source: &str) -> String {
+    format!(
+        r#"{{"digest":"{ACTIVATION_DIGEST}","turtle":{}}}"#,
+        serde_json::to_string(source).unwrap()
+    )
+}
+
+#[test]
+fn workflow_admission_signs_exact_file_and_stdin_requests() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(file.path(), ADMISSION_SOURCE).unwrap();
+    let boundary = format!(
+        "{ADMISSION_SOURCE}{}",
+        " ".repeat(65536 - admission_envelope(ADMISSION_SOURCE).len())
+    );
+    for (path, input, source) in [
+        (file.path().to_str().unwrap(), "", ADMISSION_SOURCE),
+        ("-", boundary.as_str(), boundary.as_str()),
+    ] {
+        let output = exchange(
+            &["workflow", "packages", "admit", path],
+            input.as_bytes(),
+            ADMISSION_POST,
+            admission_envelope(source).as_bytes(),
+            OK,
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"{\"ok\":true}\n");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
+fn workflow_admission_surfaces_http_errors_and_leaves_lost_reply_unresolved() {
+    let args = ["workflow", "packages", "admit", "-"];
+    let body = admission_envelope(ADMISSION_SOURCE);
+    for (status, message) in [
+        (
+            "400 Bad Request",
+            "workflow package contract is not approved",
+        ),
+        ("401 Unauthorized", "unauthorized"),
+        ("403 Forbidden", "forbidden"),
+        (
+            "409 Conflict",
+            "workflow package identity conflicts with an immutable package",
+        ),
+        ("413 Payload Too Large", "request body too large"),
+    ] {
+        let error = format!(r#"{{"error":"{message}"}}"#);
+        let response = format!(
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{error}",
+            error.len()
+        );
+        let output = exchange(
+            &args,
+            ADMISSION_SOURCE.as_bytes(),
+            ADMISSION_POST,
+            body.as_bytes(),
+            &response,
+        );
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(&format!("HTTP {status}")), "{stderr}");
+        assert!(stderr.contains(&error), "{stderr}");
+    }
+
+    let output = exchange(
+        &args,
+        ADMISSION_SOURCE.as_bytes(),
+        ADMISSION_POST,
+        body.as_bytes(),
+        "",
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+}
+
+#[test]
+fn workflow_admission_rejects_malformed_stdin_locally() {
+    for (source, message) in [(&b"\xff"[..], "invalid utf-8"), (&b"@prefix"[..], "Turtle")] {
+        let mut child = local_cli()
+            .args(["workflow", "packages", "admit", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(source).unwrap();
+        assert_input_error(child.wait_with_output().unwrap(), message);
+    }
+}
+
+#[test]
 fn turtle_import_resolves_external_base_before_sending_to_legacy_route() {
     let body = serde_json::json!({
         "format": "turtle",
@@ -1334,4 +1939,120 @@ fn turtle_import_rejects_non_utf8_comments_with_external_base() {
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert_input_error(output, "utf-8");
+}
+
+#[test]
+fn workflow_phase_coverage_is_preview_only() {
+    let output = cli()
+        .args(["workflow", "phase-coverage", "--help"])
+        .output()
+        .unwrap();
+    if cfg!(feature = "workflow-role-preview") {
+        assert!(output.status.success(), "{output:?}");
+        let help = String::from_utf8(output.stdout).unwrap();
+        for command in ["designate", "scope", "attest", "receipt"] {
+            assert!(help.contains(command));
+        }
+    } else {
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("unrecognized subcommand")
+        );
+    }
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn workflow_phase_coverage_signs_the_exact_scope_designation_attestation_and_receipt_requests() {
+    const REVISION: &str = "1111111111111111111111111111111111111111";
+    const INTEGRATION_EVENT: &str =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const CLOSEOUT_EVENT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let manifest = tempfile::NamedTempFile::new().unwrap();
+    let child = |task, attempt, work_revision| {
+        format!(
+            r#"{{"task_id":"{task}","attempt":{attempt},"work_revision":{work_revision},"integration_event_id":"{INTEGRATION_EVENT}","closeout_event_id":"{CLOSEOUT_EVENT}"}}"#
+        )
+    };
+    let first = child("alpha", 2, 9);
+    let second = child("beta", 1, 8);
+    fs::write(manifest.path(), format!("[ {second}, {first} ]")).unwrap();
+    let body = format!(
+        r#"{{"phase_revision":"{REVISION}","phase_epoch":7,"grant_id":"reviewer","idempotency_key":"coverage-key","children":[{first},{second}]}}"#
+    );
+
+    let requests = [
+        (
+            vec![
+                "workflow",
+                "phase-coverage",
+                "designate",
+                "phase-one",
+                "--grant",
+                "reviewer",
+            ],
+            "POST /projects/sample/phases/phase-one/coverage-authority HTTP/1.1",
+            r#"{"grant_id":"reviewer"}"#,
+            serde_json::json!({"phase":"phase-one","grant_id":"reviewer"}),
+        ),
+        (
+            vec!["workflow", "phase-coverage", "scope", "phase-one"],
+            "GET /projects/sample/phases/phase-one/coverage-scope HTTP/1.1",
+            "",
+            serde_json::json!({"phase":"phase-one","phase_epoch":7,"phase_revision":REVISION,"stage":"review_approved","max_children":32}),
+        ),
+        (
+            vec![
+                "workflow",
+                "phase-coverage",
+                "attest",
+                "phase-one",
+                "--revision",
+                REVISION,
+                "--epoch",
+                "7",
+                "--grant",
+                "reviewer",
+                "--key",
+                "coverage-key",
+                "--manifest",
+                manifest.path().to_str().unwrap(),
+            ],
+            "POST /projects/sample/phases/phase-one/coverage HTTP/1.1",
+            &body,
+            serde_json::json!({"phase":"phase-one","phase_epoch":7,"event_id":CLOSEOUT_EVENT}),
+        ),
+        (
+            vec![
+                "workflow",
+                "phase-coverage",
+                "receipt",
+                "phase-one",
+                "--grant",
+                "reviewer",
+                "--key",
+                "coverage-key",
+            ],
+            "GET /projects/sample/phases/phase-one/coverage-receipts/reviewer/coverage-key HTTP/1.1",
+            "",
+            serde_json::json!({"phase":"phase-one","phase_epoch":7,"event_id":CLOSEOUT_EVENT}),
+        ),
+    ];
+    for (args, route, expected, receipt) in requests {
+        let reply = receipt.to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+            reply.len()
+        );
+        let mut command = cli();
+        command.env_remove("PATH");
+        let output = exchange_with(command, &args, b"", route, expected.as_bytes(), &response);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+            receipt
+        );
+    }
 }

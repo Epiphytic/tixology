@@ -21,6 +21,18 @@ mod setup;
 mod trace_report;
 mod trace_store;
 mod watch_runtime;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_build;
+mod workflow_catalog;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_hold;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_integration;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_phase_coverage;
+mod workflow_review;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_task_authorization;
 mod workload_tls;
 
 use std::{
@@ -144,8 +156,114 @@ struct Options {
 
 #[derive(Subcommand)]
 enum WorkflowCommand {
+    /// Manage the local workflow package catalog
+    #[command(subcommand)]
+    Catalog(workflow_catalog::Command),
     /// Validate a Turtle package locally (- for standard input)
     Validate { file: std::path::PathBuf },
+    /// Manage workflow packages in the project
+    #[command(subcommand)]
+    Packages(WorkflowPackageCommand),
+    /// Read the task's pinned workflow from the project
+    Status { id: String },
+    /// List the project's current workflow activations
+    Activations,
+    /// Activate a workflow package for new task pins
+    Activate {
+        workflow: String,
+        #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+        digest: String,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        expected_generation: u64,
+        #[arg(long)]
+        operation_key: String,
+    },
+    /// Block new explicit pins for a workflow
+    Deactivate {
+        workflow: String,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        expected_generation: u64,
+        #[arg(long)]
+        operation_key: String,
+    },
+    /// Accept a task and pin an explicit workflow package
+    Accept {
+        task: String,
+        #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+        digest: String,
+        #[arg(long)]
+        enrollment_issuer: Option<String>,
+        #[cfg(feature = "workflow-role-preview")]
+        #[command(flatten)]
+        target: workflow_integration::AcceptTarget,
+    },
+    /// Migrate a task to the active workflow package. The server checks stage eligibility.
+    ///
+    /// Schema 24 supports only the initial stage. Schema 25 also supports eligible
+    /// tasks that completed intake before any builder enrollment grant is issued.
+    Migrate {
+        task: String,
+        /// Current pin digest from workflow status
+        #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+        from_digest: String,
+        /// Target digest from workflow activations
+        #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+        to_digest: String,
+        /// Work revision from workflow status
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        work_revision: u64,
+        /// Current stage IRI from workflow status. Migration keeps this stage.
+        #[arg(long, value_name = "IRI")]
+        state: String,
+        /// Pin migration generation from workflow status (0 if absent)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        migration_generation: u64,
+        /// Target generation from workflow activations
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        activation_generation: u64,
+        /// Reuse this key with identical input to recover a lost reply
+        #[arg(long)]
+        operation_key: String,
+    },
+    /// Approve an explicitly identified Git artifact after verifying its local commits
+    Review(workflow_review::Args),
+    /// Nominate an existing task-scoped hold controller grant
+    #[cfg(feature = "workflow-role-preview")]
+    HoldAuthority {
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        grant: String,
+    },
+    /// Request, acknowledge, resume or inspect a builder hold
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    Hold(workflow_hold::Command),
+    /// Start a leased build or dispatch its committed artifact
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    Build(workflow_build::Command),
+    /// Request and decide optional pre-intake task authorization
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    TaskAuthorization(workflow_task_authorization::Command),
+    /// Designate and record review coverage for a declared subset of phase children
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    PhaseCoverage(workflow_phase_coverage::Command),
+    /// Verify and record scoped GitHub integration evidence
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    Integration(workflow_integration::IntegrationCommand),
+}
+
+#[derive(Subcommand)]
+enum WorkflowPackageCommand {
+    /// Admit a Turtle package to the project (- for standard input)
+    Admit {
+        #[arg(value_name = "FILE")]
+        file: std::path::PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -162,7 +280,7 @@ enum Command {
     /// Collect, inspect or delete checkout-scoped execution traces
     #[command(subcommand)]
     Trace(execution_trace::Control),
-    /// Inspect a declarative workflow package
+    /// Inspect workflows and review artifacts
     #[command(subcommand)]
     Workflow(WorkflowCommand),
     /// View a task subtree in a local browser
@@ -403,6 +521,55 @@ struct Request {
     body: Option<Zeroizing<Vec<u8>>>,
 }
 
+const WORKFLOW_ACTIVATIONS: &str = "/workflow/activations";
+
+fn workflow_admission_request(file: &Path) -> Result<Request> {
+    #[derive(Serialize)]
+    struct AdmissionBody<'a> {
+        digest: String,
+        turtle: &'a str,
+    }
+
+    let source = read_workflow_source(file).map_err(|(_, error)| error)?;
+    let package = tixology_workflow::Package::parse_turtle(&source)?;
+    let body = serde_json::to_vec(&AdmissionBody {
+        digest: hex::encode(package.digest()),
+        turtle: &source,
+    })?;
+    if body.len() > MAX_BODY {
+        return Err("request body exceeds 64 KiB".into());
+    }
+    Ok(Request::new(Method::POST, "/workflow/packages", Some(body)))
+}
+
+fn workflow_activation_request(
+    workflow: &str,
+    digest: Option<&str>,
+    expected_generation: u64,
+    idempotency_key: &str,
+) -> Result<Request> {
+    // The server uses the exact body bytes to identify a replay.
+    #[derive(Serialize)]
+    struct ActivationBody<'a> {
+        workflow: &'a str,
+        digest: Option<&'a str>,
+        expected_generation: u64,
+        idempotency_key: &'a str,
+    }
+
+    validate_id(idempotency_key)?;
+    let body = serde_json::to_vec(&ActivationBody {
+        workflow,
+        digest,
+        expected_generation,
+        idempotency_key,
+    })?;
+    if body.len() > MAX_BODY {
+        return Err("request body exceeds 64 KiB".into());
+    }
+    Ok(Request::new(Method::POST, WORKFLOW_ACTIVATIONS, Some(body)))
+}
+
 impl Request {
     fn new(method: Method, route: impl Into<String>, body: Option<Vec<u8>>) -> Self {
         Self {
@@ -465,8 +632,137 @@ impl Command {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
             Self::Secrets(cmd) => cmd.request()?,
+            Self::Workflow(WorkflowCommand::Status { id }) => {
+                validate_id(&id)?;
+                Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)
+            }
+            Self::Workflow(WorkflowCommand::Packages(WorkflowPackageCommand::Admit { file })) => {
+                workflow_admission_request(&file)?
+            }
+            Self::Workflow(WorkflowCommand::Activations) => {
+                Request::new(Method::GET, WORKFLOW_ACTIVATIONS, None)
+            }
+            Self::Workflow(WorkflowCommand::Activate {
+                workflow,
+                digest,
+                expected_generation,
+                operation_key,
+            }) => workflow_activation_request(
+                &workflow,
+                Some(&digest),
+                expected_generation,
+                &operation_key,
+            )?,
+            Self::Workflow(WorkflowCommand::Deactivate {
+                workflow,
+                expected_generation,
+                operation_key,
+            }) => {
+                workflow_activation_request(&workflow, None, expected_generation, &operation_key)?
+            }
+            Self::Workflow(WorkflowCommand::Migrate {
+                task,
+                from_digest,
+                to_digest,
+                work_revision,
+                state,
+                migration_generation,
+                activation_generation,
+                operation_key,
+            }) => {
+                // Keep the field order stable for replay of the signed body.
+                #[derive(Serialize)]
+                struct MigrationBody<'a> {
+                    expected_workflow_digest: &'a str,
+                    expected_work_revision: u64,
+                    expected_state: &'a str,
+                    expected_migration_generation: u64,
+                    expected_activation_generation: u64,
+                    target_workflow_digest: &'a str,
+                    target_state: &'a str,
+                    idempotency_key: &'a str,
+                }
+
+                validate_id(&task)?;
+                validate_id(&operation_key)?;
+                let body = serde_json::to_vec(&MigrationBody {
+                    expected_workflow_digest: &from_digest,
+                    expected_work_revision: work_revision,
+                    expected_state: &state,
+                    expected_migration_generation: migration_generation,
+                    expected_activation_generation: activation_generation,
+                    target_workflow_digest: &to_digest,
+                    target_state: &state,
+                    idempotency_key: &operation_key,
+                })?;
+                if body.len() > MAX_BODY {
+                    return Err("request body exceeds 64 KiB".into());
+                }
+                Request::new(
+                    Method::POST,
+                    format!("/tasks/{task}/workflow/migrate"),
+                    Some(body),
+                )
+            }
+            Self::Workflow(WorkflowCommand::Accept {
+                task,
+                digest,
+                enrollment_issuer,
+                #[cfg(feature = "workflow-role-preview")]
+                target,
+            }) => {
+                #[derive(Serialize)]
+                struct AcceptBody<'a> {
+                    workflow_digest: &'a str,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    enrollment_issuer: Option<&'a str>,
+                    #[cfg(feature = "workflow-role-preview")]
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    integration_target: Option<workflow_integration::Target>,
+                    #[cfg(feature = "workflow-role-preview")]
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    owning_phase_id: Option<&'a str>,
+                }
+
+                validate_id(&task)?;
+                if let Some(issuer) = &enrollment_issuer {
+                    check_principal(issuer)?;
+                }
+                #[cfg(feature = "workflow-role-preview")]
+                let (integration_target, owning_phase_id) =
+                    target.into_target(&digest, enrollment_issuer.as_deref())?;
+                let body = serde_json::to_vec(&AcceptBody {
+                    workflow_digest: &digest,
+                    enrollment_issuer: enrollment_issuer.as_deref(),
+                    #[cfg(feature = "workflow-role-preview")]
+                    integration_target,
+                    #[cfg(feature = "workflow-role-preview")]
+                    owning_phase_id: owning_phase_id.as_deref(),
+                })?;
+                Request::new(Method::POST, format!("/tasks/{task}/accept"), Some(body))
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::HoldAuthority { task, grant }) => {
+                workflow_hold::nominate(task, grant)?
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::Hold(command)) => command.request()?,
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::Build(command)) => command.request()?,
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::TaskAuthorization(command)) => command.request()?,
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::PhaseCoverage(command)) => command.request()?,
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::Integration(_)) => {
+                unreachable!("integration command uses scoped HTTP")
+            }
             Self::Trace(_)
-            | Self::Workflow(_)
+            | Self::Workflow(
+                WorkflowCommand::Catalog(_)
+                | WorkflowCommand::Validate { .. }
+                | WorkflowCommand::Review(_),
+            )
             | Self::Dashboard(_)
             | Self::ActivityWatchFiles { .. }
             | Self::Session(_)
@@ -1008,8 +1304,8 @@ fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
     }
 }
 
-fn validate_workflow(path: &Path) -> std::result::Result<(), CliError> {
-    use tixology_workflow::{MAX_SOURCE_BYTES, Package, ValidationError};
+fn read_workflow_source(path: &Path) -> std::result::Result<String, CliError> {
+    use tixology_workflow::{MAX_SOURCE_BYTES, ValidationError};
 
     let reader: Box<dyn Read> = if path == Path::new("-") {
         Box::new(io::stdin().lock())
@@ -1024,8 +1320,12 @@ fn validate_workflow(path: &Path) -> std::result::Result<(), CliError> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(input_error(ValidationError::Limit));
     }
-    let source = std::str::from_utf8(&source).map_err(input_error)?;
-    let package = Package::parse_turtle(source).map_err(input_error)?;
+    String::from_utf8(source).map_err(input_error)
+}
+
+fn validate_workflow(path: &Path) -> std::result::Result<(), CliError> {
+    let source = read_workflow_source(path)?;
+    let package = tixology_workflow::Package::parse_turtle(&source).map_err(input_error)?;
     writeln!(
         io::stdout().lock(),
         "{}",
@@ -1044,6 +1344,9 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if let Command::Workflow(WorkflowCommand::Catalog(command)) = &options.command {
+        return workflow_catalog::run(command, &options);
+    }
     if let Command::Dashboard(args) = &options.command {
         return dashboard::run(args, &options);
     }
@@ -1567,5 +1870,473 @@ mod keychain_interaction_tests {
             let options = Options::try_parse_from(arguments).unwrap();
             assert_eq!(allows_keychain_ui(&options.command, terminal), allowed);
         }
+    }
+}
+
+#[cfg(test)]
+mod workflow_activation_tests {
+    use super::*;
+
+    const WORKFLOW: &str = "https://tixology.dev/workflows/predetermined-tree";
+    const DIGEST: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+    const ISSUER: &str = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9";
+
+    fn request(args: &[&str]) -> Result<Request> {
+        let options =
+            Options::try_parse_from(["tix", "workflow"].into_iter().chain(args.iter().copied()))?;
+        options
+            .command
+            .request(&Credentials::Nostr(Zeroizing::new(String::new())))
+    }
+
+    const MIGRATION_TARGET: &str =
+        "b23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+    const MIGRATION_ARGS: [&str; 16] = [
+        "migrate",
+        "ticket",
+        "--from-digest",
+        DIGEST,
+        "--to-digest",
+        MIGRATION_TARGET,
+        "--work-revision",
+        "7",
+        "--state",
+        "urn:workflow:initial",
+        "--migration-generation",
+        "0",
+        "--activation-generation",
+        "3",
+        "--operation-key",
+        "relabel",
+    ];
+
+    #[test]
+    fn workflow_migration_help_describes_stage_eligibility() {
+        let error = Options::try_parse_from(["tix", "workflow", "migrate", "--help"])
+            .err()
+            .expect("--help must display help");
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+        let help = error.to_string();
+        let text = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains("The server checks stage eligibility."),
+            "{help}"
+        );
+        assert!(
+            text.contains("Schema 24 supports only the initial stage. Schema 25 also supports eligible tasks that completed intake before any builder enrollment grant is issued."),
+            "{help}"
+        );
+        assert!(
+            text.contains("Current stage IRI from workflow status. Migration keeps this stage"),
+            "{help}"
+        );
+    }
+
+    #[test]
+    fn workflow_migration_dispatches_exact_scoped_request() {
+        let request = request(&MIGRATION_ARGS).unwrap();
+        assert_eq!(request.method, Method::POST);
+        assert_eq!(request.route, "/tasks/ticket/workflow/migrate");
+        assert_eq!(
+            request
+                .url("https://api.example", "sample")
+                .unwrap()
+                .as_str(),
+            "https://api.example/projects/sample/tasks/ticket/workflow/migrate"
+        );
+        let expected = format!(
+            concat!(
+                r#"{{"expected_workflow_digest":"{}","expected_work_revision":7,"#,
+                r#""expected_state":"urn:workflow:initial","expected_migration_generation":0,"#,
+                r#""expected_activation_generation":3,"target_workflow_digest":"{}","#,
+                r#""target_state":"urn:workflow:initial","idempotency_key":"relabel"}}"#,
+            ),
+            DIGEST, MIGRATION_TARGET,
+        );
+        assert_eq!(request.body.unwrap().as_slice(), expected.as_bytes());
+    }
+
+    #[test]
+    fn workflow_migration_rejects_invalid_input_locally() {
+        for (index, value, expected) in [
+            (1, "bad/task", "id must contain"),
+            (3, &DIGEST[..63], "lowercase hexadecimal"),
+            (5, &MIGRATION_TARGET.to_uppercase(), "lowercase hexadecimal"),
+            (7, "9223372036854775808", "--work-revision"),
+            (11, "9223372036854775808", "--migration-generation"),
+            (13, "9223372036854775808", "--activation-generation"),
+            (15, "bad/key", "id must contain"),
+        ] {
+            let mut args = MIGRATION_ARGS;
+            args[index] = value;
+            let error = request(&args).err().expect("invalid command must fail");
+            assert!(error.to_string().contains(expected), "{args:?}: {error}");
+        }
+
+        let oversized = format!("urn:{}", "a".repeat(32768));
+        let mut args = MIGRATION_ARGS;
+        args[9] = &oversized;
+        let error = request(&args).err().expect("oversized body must fail");
+        assert!(
+            error.to_string().contains("request body exceeds 64 KiB"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn workflow_admission_dispatches_exact_bounded_request() {
+        let source = include_str!("../../workflow/packages/predetermined-tree.ttl");
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let args = ["packages", "admit", file.path().to_str().unwrap()];
+        let envelope = |source: &str| {
+            format!(
+                r#"{{"digest":"{DIGEST}","turtle":{}}}"#,
+                serde_json::to_string(source).unwrap()
+            )
+        };
+
+        let padded = format!("{source}{}", " ".repeat(MAX_BODY - envelope(source).len()));
+        std::fs::write(file.path(), &padded).unwrap();
+        let admission = request(&args).unwrap();
+        assert_eq!(admission.method, Method::POST);
+        assert_eq!(admission.route, "/workflow/packages");
+        let url = admission.url("https://api.example", "sample").unwrap();
+        let credentials = Credentials::Workload {
+            token: Zeroizing::new("fixture-token".into()),
+            selector: "fixture".into(),
+            origin: url.origin().ascii_serialization(),
+        };
+        let mut headers = http::HeaderMap::new();
+        let (code, error) = credentials
+            .headers(&admission, &url, &mut headers)
+            .unwrap_err();
+        assert_eq!(code, 2);
+        assert_eq!(
+            error.to_string(),
+            "JWT-SVID bearer credentials can only read and watch"
+        );
+        assert!(headers.is_empty());
+
+        let body = admission.body.unwrap();
+        assert_eq!(body.len(), 65536);
+        assert_eq!(body.as_slice(), envelope(&padded).as_bytes());
+
+        for (source, error) in [
+            (format!("{padded} "), "request body exceeds 64 KiB"),
+            (
+                format!("{source}{}", "\n".repeat(40 * 1024)),
+                "request body exceeds 64 KiB",
+            ),
+            (
+                " ".repeat(tixology_workflow::MAX_SOURCE_BYTES + 1),
+                "exceeds a size limit",
+            ),
+        ] {
+            std::fs::write(file.path(), source).unwrap();
+            let Err(actual) = request(&args) else {
+                panic!("expected {error}");
+            };
+            assert!(actual.to_string().contains(error), "{actual}");
+        }
+    }
+
+    #[test]
+    fn workflow_activation_commands_dispatch_exact_requests() {
+        for (args, method, route, body) in [
+            (
+                &["activations"][..],
+                Method::GET,
+                "/workflow/activations",
+                None,
+            ),
+            (
+                &[
+                    "activate",
+                    WORKFLOW,
+                    "--digest",
+                    DIGEST,
+                    "--expected-generation",
+                    "0",
+                    "--operation-key",
+                    "enable",
+                ],
+                Method::POST,
+                "/workflow/activations",
+                Some(format!(
+                    r#"{{"workflow":"{WORKFLOW}","digest":"{DIGEST}","expected_generation":0,"idempotency_key":"enable"}}"#
+                )),
+            ),
+            (
+                &[
+                    "deactivate",
+                    WORKFLOW,
+                    "--expected-generation",
+                    "1",
+                    "--operation-key",
+                    "disable",
+                ],
+                Method::POST,
+                "/workflow/activations",
+                Some(format!(
+                    r#"{{"workflow":"{WORKFLOW}","digest":null,"expected_generation":1,"idempotency_key":"disable"}}"#
+                )),
+            ),
+            (
+                &["accept", "ticket", "--digest", DIGEST],
+                Method::POST,
+                "/tasks/ticket/accept",
+                Some(format!(r#"{{"workflow_digest":"{DIGEST}"}}"#)),
+            ),
+            (
+                &[
+                    "accept",
+                    "ticket",
+                    "--digest",
+                    DIGEST,
+                    "--enrollment-issuer",
+                    ISSUER,
+                ],
+                Method::POST,
+                "/tasks/ticket/accept",
+                Some(format!(
+                    r#"{{"workflow_digest":"{DIGEST}","enrollment_issuer":"{ISSUER}"}}"#
+                )),
+            ),
+        ] {
+            let request = request(args).unwrap_or_else(|error| panic!("{args:?}: {error}"));
+            assert_eq!(request.method, method);
+            assert_eq!(request.route, route);
+            assert_eq!(
+                request.body.as_ref().map(|bytes| bytes.as_slice()),
+                body.as_deref().map(str::as_bytes)
+            );
+        }
+    }
+
+    #[test]
+    fn workflow_activation_commands_reject_invalid_input() {
+        for (args, expected) in [
+            (
+                &["accept", "ticket", "--digest", &DIGEST[..63]][..],
+                "lowercase hexadecimal",
+            ),
+            (
+                &["accept", "ticket", "--digest", &DIGEST.to_uppercase()],
+                "lowercase hexadecimal",
+            ),
+            (
+                &[
+                    "deactivate",
+                    WORKFLOW,
+                    "--expected-generation",
+                    "9223372036854775808",
+                    "--operation-key",
+                    "disable",
+                ],
+                "9223372036854775807",
+            ),
+            (
+                &[
+                    "deactivate",
+                    WORKFLOW,
+                    "--expected-generation",
+                    "1",
+                    "--operation-key",
+                    "bad/key",
+                ],
+                "id must contain",
+            ),
+            (
+                &["accept", "bad/task", "--digest", DIGEST],
+                "id must contain",
+            ),
+            (
+                &[
+                    "accept",
+                    "ticket",
+                    "--digest",
+                    DIGEST,
+                    "--enrollment-issuer",
+                    "bad",
+                ],
+                "expected a valid Nostr public key",
+            ),
+            (
+                &[
+                    "deactivate",
+                    WORKFLOW,
+                    "--expected-generation",
+                    "1",
+                    "--operation-key",
+                    "disable",
+                    "--digest",
+                    DIGEST,
+                ],
+                "unexpected argument '--digest'",
+            ),
+            (&["accept", "ticket"], "--digest"),
+            (
+                &[
+                    "activate",
+                    WORKFLOW,
+                    "--digest",
+                    DIGEST,
+                    "--expected-generation",
+                    "0",
+                ],
+                "--operation-key",
+            ),
+            (
+                &[
+                    "activate",
+                    WORKFLOW,
+                    "--digest",
+                    DIGEST,
+                    "--operation-key",
+                    "enable",
+                ],
+                "--expected-generation",
+            ),
+        ] {
+            let error = request(args).err().expect("invalid command must fail");
+            assert!(error.to_string().contains(expected), "{args:?}: {error}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod workflow_hold_routing_tests {
+    use super::*;
+
+    #[test]
+    fn builder_hold_commands_are_opt_in() {
+        for command in ["hold", "hold-authority"] {
+            let error = Options::try_parse_from(["tix", "workflow", command, "--help"])
+                .err()
+                .unwrap();
+            let expected = if cfg!(feature = "workflow-role-preview") {
+                clap::error::ErrorKind::DisplayHelp
+            } else {
+                clap::error::ErrorKind::InvalidSubcommand
+            };
+            assert_eq!(error.kind(), expected);
+        }
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn builder_hold_mutations_bind_exact_scope_and_evidence() {
+        let request = |args: &[&str]| {
+            Options::try_parse_from(["tix", "workflow"].into_iter().chain(args.iter().copied()))
+                .unwrap()
+                .command
+                .request(&Credentials::Nostr(Zeroizing::new(String::new())))
+                .unwrap()
+        };
+        let digest = "d151effa6349c931b3cc60e27d37c65ab17d7038c6caa060100735699102f582";
+        let nomination = request(&[
+            "hold-authority",
+            "--task",
+            "ticket",
+            "--grant",
+            "controller",
+        ]);
+        assert_eq!(nomination.route, "/workflow/hold-authority");
+        assert_eq!(nomination.method, Method::POST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&nomination.body.unwrap()).unwrap(),
+            json!({"task":"ticket","grant":"controller"})
+        );
+
+        let opening = request(&[
+            "hold",
+            "request",
+            "--task",
+            "ticket",
+            "--attempt",
+            "1",
+            "--work-revision",
+            "9",
+            "--hold-grant",
+            "controller",
+            "--key",
+            "open",
+            "--expected-generation",
+            "0",
+            "--expected-active",
+            "false",
+            "--reason",
+            "Wait for input",
+        ]);
+        let route = "/tasks/ticket/workflow/attempts/1/holds";
+        assert_eq!(opening.route, route);
+        assert_eq!(opening.method, Method::POST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&opening.body.unwrap()).unwrap(),
+            json!({"workflow_digest":digest,"expected_revision":9,"hold_grant_id":"controller","idempotency_key":"open","expected_generation":0,"expected_active":false,"reason":"Wait for input"})
+        );
+
+        let ack = request(&[
+            "hold",
+            "ack",
+            "--task",
+            "ticket",
+            "--attempt",
+            "1",
+            "--sequence",
+            "2",
+            "--work-revision",
+            "9",
+            "--enrollment-grant",
+            "enroll",
+            "--lease-generation",
+            "3",
+            "--key",
+            "ack",
+            "--no-progress",
+        ]);
+        assert_eq!(ack.route, format!("{route}/2/ack"));
+        assert_eq!(ack.method, Method::POST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&ack.body.unwrap()).unwrap(),
+            json!({"workflow_digest":digest,"expected_revision":9,"enrollment_grant_id":"enroll","lease_generation":3,"idempotency_key":"ack","no_progress":true})
+        );
+
+        let resume = request(&[
+            "hold",
+            "resume",
+            "--task",
+            "ticket",
+            "--attempt",
+            "1",
+            "--sequence",
+            "2",
+            "--work-revision",
+            "9",
+            "--hold-grant",
+            "controller",
+            "--key",
+            "resume",
+        ]);
+        assert_eq!(resume.route, format!("{route}/2/resume"));
+        assert_eq!(resume.method, Method::POST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&resume.body.unwrap()).unwrap(),
+            json!({"workflow_digest":digest,"expected_revision":9,"hold_grant_id":"controller","idempotency_key":"resume"})
+        );
+
+        let read = request(&[
+            "hold",
+            "checkpoint",
+            "--task",
+            "ticket",
+            "--attempt",
+            "1",
+            "--sequence",
+            "2",
+        ]);
+        assert_eq!(read.route, format!("{route}/2/checkpoint"));
+        assert_eq!(read.method, Method::GET);
+        assert!(read.body.is_none());
     }
 }

@@ -12,7 +12,7 @@ mod scoped_init;
 use crate::{
     CliError, Command, Credentials, Options, canonical_origin, failure, input_error, keystore,
     setup::{self, SetupArgs, config::Config},
-    validate_id,
+    validate_id, workflow_catalog,
 };
 
 const DEFAULT_ORIGIN: &str = "http://127.0.0.1:8787";
@@ -211,6 +211,7 @@ pub(crate) fn run(args: &InitArgs, options: &Options) -> Result<(), CliError> {
         let key = Credentials::from_env(options.profile.as_deref())?
             .public_key()
             .map_err(input_error)?;
+        workflow_catalog::bootstrap(parent)?;
         config.remove("PROFILE");
         key
     } else {
@@ -220,6 +221,8 @@ pub(crate) fn run(args: &InitArgs, options: &Options) -> Result<(), CliError> {
             .or_else(|| config.get("PROFILE"))
             .unwrap_or(keystore::DEFAULT_PROFILE)
             .to_owned();
+        keystore::profile_name(&profile)?;
+        workflow_catalog::bootstrap(parent)?;
         let key = setup::get_profile(&profile, None, None)?;
         config.set("PROFILE", &profile)?;
         key
@@ -228,6 +231,9 @@ pub(crate) fn run(args: &InitArgs, options: &Options) -> Result<(), CliError> {
     config.set("PROJECT", &project)?;
     config.save(&path)?;
     drop(lock);
+    if let Err((_, error)) = workflow_catalog::after_local_init(parent) {
+        eprintln!("Warning: workflow catalog update: {error}");
+    }
 
     let mut stdout = io::stdout().lock();
     writeln!(

@@ -4,6 +4,13 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+workflow-role-preview = []
+
+[[test]]
+name = "workflow_runtime"
+required-features = ["workflow-role-preview"]
+
 [dev-dependencies]
 oxrdf = "0.3"
 oxrdfio = "0.2"
@@ -15,3 +22,4 @@ tungstenite = "0.28"
 base64 = "0.22"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 sha2 = "0.10"
+tixology-workflow = { path = "../crates/workflow" }

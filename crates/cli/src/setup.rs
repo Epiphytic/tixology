@@ -99,10 +99,17 @@ impl SiteConfig {
         })
     }
 
+    pub(crate) fn validate_working_binding(&self) -> Result<()> {
+        if let Some(root) = self.config.get(&self.site.setting("COLD_ROOT")) {
+            check_epoch_binding(&self.config, &self.site, root)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn credentials(&self, cold: bool) -> Result<Credentials> {
         let profile = self.profile(cold);
-        if !cold && let Some(root) = self.config.get(&self.site.setting("COLD_ROOT")) {
-            check_epoch_binding(&self.config, &self.site, root)?;
+        if !cold {
+            self.validate_working_binding()?;
         }
         let keychain = cold.then(|| self.cold_keychain()).flatten();
         let credentials = if crate::session::active() {

@@ -83,7 +83,7 @@ impl Operation<'_> {
             .ok_or_else(Failure::forbidden)
     }
 
-    fn claim_lineage(&self, grant_id: &str) -> Result<Value, Failure> {
+    pub(super) fn claim_lineage(&self, grant_id: &str) -> Result<Value, Failure> {
         Ok(json!(self.query(
             "WITH RECURSIVE lineage(id, parent_id, issuer, recipient, depth) AS (
                  SELECT g.id, coalesce(g.parent_id,p.parent_id), g.issuer, g.recipient, 1
@@ -310,6 +310,12 @@ impl Operation<'_> {
             )?
             .pop()
             .unwrap_or(Value::Null);
+        #[cfg(feature = "workflow-role-preview")]
+        if result["completion"].is_null()
+            && let Some(completion) = self.workflow_closeout_completion(id, revision)?
+        {
+            result["completion"] = completion;
+        }
         result["context"] = self.archived_revision_context(id, revision)?;
         Ok(result)
     }

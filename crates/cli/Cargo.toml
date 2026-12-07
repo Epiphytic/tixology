@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 default-run = "tixology"
 
+[features]
+workflow-role-preview = ["dep:percent-encoding", "dep:time"]
+
 [dependencies]
 base64 = "0.22"
 jsonwebtoken = { version = "10.3", default-features = false, features = ["rust_crypto"] }
@@ -15,6 +18,7 @@ httpdate = "1"
 k256 = { version = "0.13.4", default-features = false, features = ["schnorr"] }
 nostr = { version = "0.44.8", features = ["nip44"] }
 oxrdf = "=0.3.5"
+percent-encoding = { version = "2.3", optional = true }
 oxttl = "=0.2.5"
 libc = "0.2"
 subtle = "2"
@@ -22,6 +26,7 @@ tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+time = { version = "0.3", optional = true, features = ["parsing"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 webpki-roots = "1"
 spiffe = { version = "0.19", features = ["workload-api"] }

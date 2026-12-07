@@ -1719,6 +1719,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tixology",
+ "tixology-workflow",
 ]
 
 [[package]]
@@ -1774,6 +1775,15 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
+]
+
+[[package]]
+name = "tixology-workflow"
+version = "0.1.0"
+dependencies = [
+ "oxrdf",
+ "oxttl",
+ "sha2 0.10.9",
 ]
 
 [[package]]

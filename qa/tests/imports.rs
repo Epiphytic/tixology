@@ -81,24 +81,54 @@ fn repository_graphs_round_trip_as_turtle() {
         ),
         ("history", include_str!("../../docs/ontology/history.ttl")),
     ] {
-        let body = envelope("turtle", "/spec/repository/", source, content);
-        let report = p.check(1, "POST", "/imports", Some(body), 200);
-        assert_eq!(report["created"], 1);
-        let route = "/exports/turtle";
-        let body =
-            json!({"mode":"import","destination":"/spec/repository/","source":source}).to_string();
-        let header = p.signed(1, "POST", route, body.as_bytes());
-        let (status, mime, output) =
-            p.send_with_content_type("POST", route, body.as_bytes(), Some(&header));
-        assert_eq!(status, 200, "{output}");
-        assert_eq!(mime, "text/turtle");
         let graph = |s: &str| {
             RdfParser::from_format(RdfFormat::Turtle)
                 .for_slice(s.as_bytes())
                 .collect::<Result<HashSet<_>, _>>()
                 .unwrap()
         };
-        assert_eq!(graph(content), graph(&output));
+        let expected = graph(content);
+        // The repository graphs can exceed a single signed import request. Use
+        // absolute Turtle statements and budget their JSON-escaped size.
+        const CHUNK_CONTENT_BYTES: usize = 63 * 1024;
+        let mut statements: Vec<_> = expected.iter().map(|quad| format!("{quad} .\n")).collect();
+        statements.sort_unstable();
+        let mut chunks = vec![String::new()];
+        let mut chunk_bytes = 0;
+        for statement in statements {
+            let bytes = serde_json::to_string(&statement).unwrap().len() - 2;
+            assert!(
+                bytes <= CHUNK_CONTENT_BYTES,
+                "oversized repository statement"
+            );
+            if chunk_bytes + bytes > CHUNK_CONTENT_BYTES {
+                chunks.push(String::new());
+                chunk_bytes = 0;
+            }
+            chunks.last_mut().unwrap().push_str(&statement);
+            chunk_bytes += bytes;
+        }
+
+        let destination = "/spec/repository/";
+        let mut actual = HashSet::new();
+        for (index, chunk) in chunks.into_iter().enumerate() {
+            let source = format!("{source}-{index}");
+            let body = envelope("turtle", destination, &source, &chunk);
+            assert_eq!(
+                p.check(1, "POST", "/imports", Some(body), 200)["created"],
+                1
+            );
+            let route = "/exports/turtle";
+            let body =
+                json!({"mode":"import","destination":destination,"source":source}).to_string();
+            let header = p.signed(1, "POST", route, body.as_bytes());
+            let (status, mime, output) =
+                p.send_with_content_type("POST", route, body.as_bytes(), Some(&header));
+            assert_eq!(status, 200, "{output}");
+            assert_eq!(mime, "text/turtle");
+            actual.extend(graph(&output));
+        }
+        assert_eq!(expected, actual);
     }
 }
 
@@ -635,4 +665,99 @@ fn a_source_closure_can_sync_after_native_completion() {
     source["status"] = "open".into();
     source.as_object_mut().unwrap().remove("closed_at");
     post(source, Some("trust_import"), 409);
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn workflow_pin_blocks_completion_from_a_source_import() {
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/task/managed-import/";
+    p.check(
+        1,
+        "POST",
+        "/phases",
+        Some(json!({"id":"managed","path":destination})),
+        201,
+    );
+    let mut source = issue("task", "Managed", "2026-01-01T00:00:00Z");
+    let accept = |source: &Value, status| {
+        let mut body = envelope("beads", destination, "board", &source.to_string());
+        body["policy"] = json!("trust_import");
+        p.check(1, "POST", "/imports", Some(body), status)
+    };
+    accept(&source, 200);
+    let id = imported_id(&p, destination, "board", "task");
+    let workflow_digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+    p.check(
+        1,
+        "POST",
+        &format!("/tasks/{id}/accept"),
+        Some(json!({ "workflow_digest":workflow_digest })),
+        200,
+    );
+    source["status"] = "closed".into();
+    source["updated_at"] = "2026-01-02T00:00:00Z".into();
+    source["closed_at"] = "2026-01-02T00:00:00Z".into();
+    accept(&source, 409);
+    let current = p.check(1, "GET", &format!("/tasks/{id}/status"), None, 200);
+    assert_eq!(current["status"], "open");
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn signed_workflow_review_preserves_the_reviewed_import_revision() {
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/task/managed-import/";
+    p.check(
+        1,
+        "POST",
+        "/phases",
+        Some(json!({"id":"managed","path":destination})),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({"id":"phase-reviewer","parent_id":"root-task",
+        "recipient":common::pubkey(2),"branch":destination,"actions":["read","approve"]})),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/phases/authority",
+        Some(json!({"grant":"phase-reviewer"})),
+        201,
+    );
+    let mut source = issue("task", "Reviewed title", "2026-01-01T00:00:00Z");
+    let import = |record: &Value, status| {
+        let mut body = envelope("beads", destination, "board", &record.to_string());
+        body["policy"] = json!("trust_import");
+        p.check(1, "POST", "/imports", Some(body), status)
+    };
+    import(&source, 200);
+    let id = imported_id(&p, destination, "board", "task");
+    let digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+    p.check(
+        1,
+        "POST",
+        &format!("/tasks/{id}/accept"),
+        Some(json!({"workflow_digest":digest})),
+        200,
+    );
+    p.check(2,"POST",&format!("/tasks/{id}/workflow/events"),Some(json!({
+        "idempotency_key":"review",
+        "workflow_digest":digest,
+        "transition":"https://tixology.dev/workflows/reviewed-build#accept-phase-transition",
+        "expected_state":"https://tixology.dev/workflows/reviewed-build#phase-dependency-review",
+        "expected_revision":1
+    })),200);
+    source["title"] = "Changed after review".into();
+    source["updated_at"] = "2026-01-02T00:00:00Z".into();
+    import(&source, 409);
+    let node = p.check(1, "GET", &format!("/nodes/{id}"), None, 200);
+    assert_eq!(node["title"], "Reviewed title");
 }
