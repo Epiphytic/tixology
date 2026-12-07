@@ -313,3 +313,71 @@ fn deferred_review_allows_same_head_with_a_new_turn() {
     assert_eq!(prior["current"], false);
     complete(&p, 2, &lease, 409);
 }
+
+#[test]
+fn same_key_reclaim_after_expiry_requires_fresh_review_of_the_same_head() {
+    let p = setup();
+    let predecessor = p.check(
+        2,
+        "POST",
+        &format!("{TASK}/claim"),
+        Some(json!({"lease_seconds":2})),
+        200,
+    );
+    let old_path = review_path("old-generation");
+    let old_receipt = readiness(&p, &predecessor, "old-generation", HEAD, 200);
+    let old_acquisition = acquire(
+        &p,
+        3,
+        &old_path,
+        acquire_input(&predecessor, HEAD, "before-expiry", 60),
+        200,
+    );
+    let mut delayed = review(&predecessor, HEAD, "accepted");
+    delayed["merge_commit"] = json!(MERGE);
+    delayed["review_generation"] = old_acquisition["review_generation"].clone();
+
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(p.check(2, "GET", &old_path, None, 200)["current"], false);
+    let successor = claim(&p, 2, "claim");
+    assert_ne!(successor["generation"], predecessor["generation"]);
+    assert_ne!(successor["claim_id"], predecessor["claim_id"]);
+    assert_eq!(successor["revision"], predecessor["revision"]);
+    p.check(3, "POST", &old_path, Some(delayed.clone()), 409);
+    complete(&p, 2, &predecessor, 409);
+    complete(&p, 2, &successor, 409);
+
+    let new_path = review_path("new-generation");
+    readiness(&p, &successor, "new-generation", HEAD, 200);
+    assert_eq!(
+        readiness(&p, &predecessor, "old-generation", HEAD, 200),
+        old_receipt
+    );
+    p.check(3, "POST", &old_path, Some(delayed.clone()), 409);
+    p.check(3, "POST", &new_path, Some(delayed), 409);
+    complete(&p, 2, &successor, 409);
+
+    let new_acquisition = acquire(
+        &p,
+        3,
+        &new_path,
+        acquire_input(&successor, HEAD, "after-reclaim", 60),
+        200,
+    );
+    assert_ne!(
+        new_acquisition["review_generation"],
+        old_acquisition["review_generation"]
+    );
+    let mut accepted = review(&successor, HEAD, "accepted");
+    accepted["merge_commit"] = json!(MERGE);
+    accepted["review_generation"] = old_acquisition["review_generation"].clone();
+    p.check(3, "POST", &new_path, Some(accepted.clone()), 409);
+    accepted["review_generation"] = new_acquisition["review_generation"].clone();
+    p.check(3, "POST", &new_path, Some(accepted), 200);
+    complete(&p, 2, &predecessor, 409);
+    complete(&p, 2, &successor, 200);
+    assert!(p.check(2, "GET", &new_path, None, 200)["consumed_at"].is_number());
+    let old = p.check(2, "GET", &old_path, None, 200);
+    assert!(old["disposition"].is_null());
+    assert!(old["consumed_at"].is_null());
+}
