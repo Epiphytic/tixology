@@ -148,6 +148,34 @@ enum WorkflowCommand {
     Validate { file: std::path::PathBuf },
     /// Read the task's pinned workflow from the project
     Status { id: String },
+    /// List the project's current workflow activations
+    Activations,
+    /// Activate a built-in workflow package for new task pins
+    Activate {
+        workflow: String,
+        #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+        digest: String,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        expected_generation: u64,
+        #[arg(long)]
+        operation_key: String,
+    },
+    /// Block new explicit pins for a workflow
+    Deactivate {
+        workflow: String,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        expected_generation: u64,
+        #[arg(long)]
+        operation_key: String,
+    },
+    /// Accept a task and pin an explicit workflow package
+    Accept {
+        task: String,
+        #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+        digest: String,
+        #[arg(long)]
+        enrollment_issuer: Option<String>,
+    },
     /// Approve an explicitly identified Git artifact after verifying its local commits
     Review(workflow_review::Args),
 }
@@ -402,6 +430,36 @@ struct Request {
     body: Option<Zeroizing<Vec<u8>>>,
 }
 
+const WORKFLOW_ACTIVATIONS: &str = "/workflow/activations";
+
+fn workflow_activation_request(
+    workflow: &str,
+    digest: Option<&str>,
+    expected_generation: u64,
+    idempotency_key: &str,
+) -> Result<Request> {
+    // The server uses the exact body bytes to identify a replay.
+    #[derive(Serialize)]
+    struct ActivationBody<'a> {
+        workflow: &'a str,
+        digest: Option<&'a str>,
+        expected_generation: u64,
+        idempotency_key: &'a str,
+    }
+
+    validate_id(idempotency_key)?;
+    let body = serde_json::to_vec(&ActivationBody {
+        workflow,
+        digest,
+        expected_generation,
+        idempotency_key,
+    })?;
+    if body.len() > MAX_BODY {
+        return Err("request body exceeds 64 KiB".into());
+    }
+    Ok(Request::new(Method::POST, WORKFLOW_ACTIVATIONS, Some(body)))
+}
+
 impl Request {
     fn new(method: Method, route: impl Into<String>, body: Option<Vec<u8>>) -> Self {
         Self {
@@ -467,6 +525,49 @@ impl Command {
             Self::Workflow(WorkflowCommand::Status { id }) => {
                 validate_id(&id)?;
                 Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)
+            }
+            Self::Workflow(WorkflowCommand::Activations) => {
+                Request::new(Method::GET, WORKFLOW_ACTIVATIONS, None)
+            }
+            Self::Workflow(WorkflowCommand::Activate {
+                workflow,
+                digest,
+                expected_generation,
+                operation_key,
+            }) => workflow_activation_request(
+                &workflow,
+                Some(&digest),
+                expected_generation,
+                &operation_key,
+            )?,
+            Self::Workflow(WorkflowCommand::Deactivate {
+                workflow,
+                expected_generation,
+                operation_key,
+            }) => {
+                workflow_activation_request(&workflow, None, expected_generation, &operation_key)?
+            }
+            Self::Workflow(WorkflowCommand::Accept {
+                task,
+                digest,
+                enrollment_issuer,
+            }) => {
+                #[derive(Serialize)]
+                struct AcceptBody<'a> {
+                    workflow_digest: &'a str,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    enrollment_issuer: Option<&'a str>,
+                }
+
+                validate_id(&task)?;
+                if let Some(issuer) = &enrollment_issuer {
+                    check_principal(issuer)?;
+                }
+                let body = serde_json::to_vec(&AcceptBody {
+                    workflow_digest: &digest,
+                    enrollment_issuer: enrollment_issuer.as_deref(),
+                })?;
+                Request::new(Method::POST, format!("/tasks/{task}/accept"), Some(body))
             }
             Self::Trace(_)
             | Self::Workflow(
@@ -1552,6 +1653,186 @@ mod keychain_interaction_tests {
         ] {
             let options = Options::try_parse_from(arguments).unwrap();
             assert_eq!(allows_keychain_ui(&options.command, terminal), allowed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod workflow_activation_tests {
+    use super::*;
+
+    const WORKFLOW: &str = "https://tixology.dev/workflows/predetermined-tree";
+    const DIGEST: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+    const ISSUER: &str = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9";
+
+    fn request(args: &[&str]) -> Result<Request> {
+        let options =
+            Options::try_parse_from(["tix", "workflow"].into_iter().chain(args.iter().copied()))?;
+        options
+            .command
+            .request(&Credentials::Nostr(Zeroizing::new(String::new())))
+    }
+
+    #[test]
+    fn workflow_activation_commands_dispatch_exact_requests() {
+        for (args, method, route, body) in [
+            (
+                &["activations"][..],
+                Method::GET,
+                "/workflow/activations",
+                None,
+            ),
+            (
+                &[
+                    "activate",
+                    WORKFLOW,
+                    "--digest",
+                    DIGEST,
+                    "--expected-generation",
+                    "0",
+                    "--operation-key",
+                    "enable",
+                ],
+                Method::POST,
+                "/workflow/activations",
+                Some(format!(
+                    r#"{{"workflow":"{WORKFLOW}","digest":"{DIGEST}","expected_generation":0,"idempotency_key":"enable"}}"#
+                )),
+            ),
+            (
+                &[
+                    "deactivate",
+                    WORKFLOW,
+                    "--expected-generation",
+                    "1",
+                    "--operation-key",
+                    "disable",
+                ],
+                Method::POST,
+                "/workflow/activations",
+                Some(format!(
+                    r#"{{"workflow":"{WORKFLOW}","digest":null,"expected_generation":1,"idempotency_key":"disable"}}"#
+                )),
+            ),
+            (
+                &["accept", "ticket", "--digest", DIGEST],
+                Method::POST,
+                "/tasks/ticket/accept",
+                Some(format!(r#"{{"workflow_digest":"{DIGEST}"}}"#)),
+            ),
+            (
+                &[
+                    "accept",
+                    "ticket",
+                    "--digest",
+                    DIGEST,
+                    "--enrollment-issuer",
+                    ISSUER,
+                ],
+                Method::POST,
+                "/tasks/ticket/accept",
+                Some(format!(
+                    r#"{{"workflow_digest":"{DIGEST}","enrollment_issuer":"{ISSUER}"}}"#
+                )),
+            ),
+        ] {
+            let request = request(args).unwrap_or_else(|error| panic!("{args:?}: {error}"));
+            assert_eq!(request.method, method);
+            assert_eq!(request.route, route);
+            assert_eq!(
+                request.body.as_ref().map(|bytes| bytes.as_slice()),
+                body.as_deref().map(str::as_bytes)
+            );
+        }
+    }
+
+    #[test]
+    fn workflow_activation_commands_reject_invalid_input() {
+        for (args, expected) in [
+            (
+                &["accept", "ticket", "--digest", &DIGEST[..63]][..],
+                "lowercase hexadecimal",
+            ),
+            (
+                &["accept", "ticket", "--digest", &DIGEST.to_uppercase()],
+                "lowercase hexadecimal",
+            ),
+            (
+                &[
+                    "deactivate",
+                    WORKFLOW,
+                    "--expected-generation",
+                    "9223372036854775808",
+                    "--operation-key",
+                    "disable",
+                ],
+                "9223372036854775807",
+            ),
+            (
+                &[
+                    "deactivate",
+                    WORKFLOW,
+                    "--expected-generation",
+                    "1",
+                    "--operation-key",
+                    "bad/key",
+                ],
+                "id must contain",
+            ),
+            (
+                &["accept", "bad/task", "--digest", DIGEST],
+                "id must contain",
+            ),
+            (
+                &[
+                    "accept",
+                    "ticket",
+                    "--digest",
+                    DIGEST,
+                    "--enrollment-issuer",
+                    "bad",
+                ],
+                "expected a valid Nostr public key",
+            ),
+            (
+                &[
+                    "deactivate",
+                    WORKFLOW,
+                    "--expected-generation",
+                    "1",
+                    "--operation-key",
+                    "disable",
+                    "--digest",
+                    DIGEST,
+                ],
+                "unexpected argument '--digest'",
+            ),
+            (&["accept", "ticket"], "--digest"),
+            (
+                &[
+                    "activate",
+                    WORKFLOW,
+                    "--digest",
+                    DIGEST,
+                    "--expected-generation",
+                    "0",
+                ],
+                "--operation-key",
+            ),
+            (
+                &[
+                    "activate",
+                    WORKFLOW,
+                    "--digest",
+                    DIGEST,
+                    "--operation-key",
+                    "enable",
+                ],
+                "--expected-generation",
+            ),
+        ] {
+            let error = request(args).err().expect("invalid command must fail");
+            assert!(error.to_string().contains(expected), "{args:?}: {error}");
         }
     }
 }

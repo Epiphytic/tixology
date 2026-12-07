@@ -105,6 +105,46 @@ After losing a local package, reinstall it or choose an installed version of
 the same workflow to restore its selection.
 Project authority and existing tix pins are governed by the server.
 
+## Manage project workflow activations
+
+Use a project administrator identity to list or change activations on a
+server that supports this API. The server accepts only built-in packages
+that it knows. The CLI uses the specified workflow IRI and digest.
+Project activations and task pins use explicit server requests.
+
+```sh
+tix workflow activations
+tix workflow activate https://tixology.dev/workflows/predetermined-tree \
+  --digest a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c \
+  --expected-generation 0 --operation-key enable-tree
+tix workflow deactivate https://tixology.dev/workflows/predetermined-tree \
+  --expected-generation 1 --operation-key disable-tree
+```
+
+Use generation `0` for a workflow with no activation record. For later
+changes, use the current generation from `tix workflow activations`.
+Each successful change increases the generation by one. The list shows
+the current records, including deactivations, and identifies transitions
+that have no server adapter. Activation makes a digest eligible for new
+explicit pins.
+
+Use a new operation key for each change. The server keeps keys for each
+signer across all workflows in the project. If a reply is lost, repeat the
+same command with the same signer and key. A replay returns the original
+receipt. Run `tix workflow activations` to check the current record.
+To restore a previous digest, activate it with the current generation and
+a new operation key.
+
+Deactivation blocks new explicit pins for that workflow. Existing pins stay
+in effect. If a workflow has no activation record, a permitted caller can
+still pin a supported built-in digest. Existing acceptance without a digest
+continues to work on the legacy API.
+
+The CLI uses the enrolled worktree identity unless you explicitly select a
+different signer. A designated task-scoped approval grant can authorize
+task acceptance. Listing or changing activations requires project
+administrator authority.
+
 ## Author a package
 
 Add a package to the local catalog after authoring it.
@@ -213,14 +253,19 @@ lease-generation checks for package transitions, and server replay belong to
 
 The preproduction server can pin a built-in digest at first acceptance and
 record an independent phase dependency review for the predetermined-tree
-package. A project coordinator uses the existing workflow approval authority
-to accept a newly scoped task. Supply `workflow_digest` on the signed
-`POST /tasks/ID/accept` request. A separate authorized reviewer can inspect
-the pinned state, current work revision, and each step's availability:
+package. Use an identity with workflow approval authority for the task path.
+Supply the digest explicitly when you accept the task.
 
 ```sh
+tix workflow accept ID --digest SHA256
 tix workflow status ID
 ```
+
+The CLI sends the digest as `workflow_digest` on the signed
+`POST /tasks/ID/accept` request. Use `--enrollment-issuer PRINCIPAL` when
+you need to designate an issuer. A separate authorized reviewer can use
+`tix workflow status` to inspect the pinned state, the current work revision,
+and the available steps.
 
 For the supported phase review step, submit the following fields to
 `tix request POST /tasks/ID/workflow/events --json FILE`. Use the digest,

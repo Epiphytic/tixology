@@ -150,6 +150,15 @@ fn exchange_with_auth(
         });
         let output = child.wait_with_output().unwrap();
         worker.join().unwrap();
+        if response.is_empty() && request_line == ACTIVATIONS_POST {
+            assert!(
+                matches!(
+                    listener.accept(),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+                ),
+                "CLI sent another request after the lost reply"
+            );
+        }
         output
     })
 }
@@ -1260,6 +1269,150 @@ fn workflow_status_requests_scoped_server_readback() {
     );
     assert!(output.status.success());
     assert_eq!(output.stdout, b"{\"ok\":true}\n");
+}
+
+const ACTIVATION_WORKFLOW: &str = "https://tixology.dev/workflows/predetermined-tree";
+const ACTIVATION_DIGEST: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+const ACTIVATIONS_POST: &str = "POST /projects/sample/workflow/activations HTTP/1.1";
+
+#[test]
+fn workflow_activation_commands_sign_exact_requests() {
+    let workflow = ACTIVATION_WORKFLOW;
+    let digest = ACTIVATION_DIGEST;
+    for (args, route, body, reply) in [
+        (
+            &["workflow", "activations"][..],
+            "GET /projects/sample/workflow/activations HTTP/1.1",
+            String::new(),
+            "[]".to_owned(),
+        ),
+        (
+            &[
+                "workflow",
+                "activate",
+                workflow,
+                "--digest",
+                digest,
+                "--expected-generation",
+                "0",
+                "--operation-key",
+                "enable",
+            ],
+            ACTIVATIONS_POST,
+            format!(
+                r#"{{"workflow":"{workflow}","digest":"{digest}","expected_generation":0,"idempotency_key":"enable"}}"#
+            ),
+            format!(
+                r#"{{"workflow":"{workflow}","digest":"{digest}","generation":1,"actor":"{PUBKEY}","recorded_at":1,"event_id":"{digest}"}}"#
+            ),
+        ),
+        (
+            &[
+                "workflow",
+                "deactivate",
+                workflow,
+                "--expected-generation",
+                "1",
+                "--operation-key",
+                "disable",
+            ],
+            ACTIVATIONS_POST,
+            format!(
+                r#"{{"workflow":"{workflow}","digest":null,"expected_generation":1,"idempotency_key":"disable"}}"#
+            ),
+            format!(
+                r#"{{"workflow":"{workflow}","digest":null,"generation":2,"actor":"{PUBKEY}","recorded_at":2,"event_id":"{digest}"}}"#
+            ),
+        ),
+        (
+            &["workflow", "accept", "managed", "--digest", digest],
+            "POST /projects/sample/tasks/managed/accept HTTP/1.1",
+            format!(r#"{{"workflow_digest":"{digest}"}}"#),
+            format!(r#"{{"workflow":{{"digest":"{digest}"}}}}"#),
+        ),
+        (
+            &[
+                "workflow",
+                "accept",
+                "managed",
+                "--digest",
+                digest,
+                "--enrollment-issuer",
+                PUBKEY,
+            ],
+            "POST /projects/sample/tasks/managed/accept HTTP/1.1",
+            format!(r#"{{"workflow_digest":"{digest}","enrollment_issuer":"{PUBKEY}"}}"#),
+            format!(r#"{{"workflow":{{"digest":"{digest}","enrollment_issuer":"{PUBKEY}"}}}}"#),
+        ),
+    ] {
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+            reply.len()
+        );
+        let output = exchange(args, b"", route, body.as_bytes(), &response);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&reply).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn workflow_activation_lost_reply_requires_explicit_replay() {
+    let workflow = ACTIVATION_WORKFLOW;
+    let digest = ACTIVATION_DIGEST;
+    let args = [
+        "workflow",
+        "activate",
+        workflow,
+        "--digest",
+        digest,
+        "--expected-generation",
+        "0",
+        "--operation-key",
+        "enable",
+    ];
+    let body = format!(
+        r#"{{"workflow":"{workflow}","digest":"{digest}","expected_generation":0,"idempotency_key":"enable"}}"#
+    );
+    let auth = WireAuth::jwt(true);
+    let output = exchange_with_auth(
+        auth.cli(),
+        &args,
+        b"",
+        ACTIVATIONS_POST,
+        body.as_bytes(),
+        "",
+        &auth,
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+
+    let output = exchange_with_auth(
+        auth.cli(),
+        &args,
+        b"",
+        ACTIVATIONS_POST,
+        body.as_bytes(),
+        OK,
+        &auth,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let WireAuth::Jwt { event_ids, .. } = auth else {
+        unreachable!()
+    };
+    let event_ids = event_ids.into_inner().unwrap();
+    assert_eq!(event_ids.len(), 2);
+    assert_ne!(event_ids[0], event_ids[1]);
 }
 
 #[test]

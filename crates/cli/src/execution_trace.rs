@@ -126,7 +126,7 @@ fn value_name<T: ValueEnum>(value: T) -> String {
         .into()
 }
 
-fn hex_id<const N: usize>(value: &str) -> std::result::Result<String, &'static str> {
+pub(crate) fn hex_id<const N: usize>(value: &str) -> std::result::Result<String, &'static str> {
     if value.len() == N
         && value
             .bytes()
@@ -685,6 +685,7 @@ fn route_template(route: &str) -> &'static str {
             "/tasks/provision/{agent}/revoke"
         }
         (Some("tasks"), Some(_), Some("claim"), None) => "/tasks/{ticket}/claim",
+        (Some("tasks"), Some(_), Some("accept"), None) => "/tasks/{ticket}/accept",
         (Some("tasks"), Some(_), Some("force"), None) => "/tasks/{ticket}/force",
         (Some("tasks"), Some(_), Some("context"), None) => "/tasks/{ticket}/context",
         (Some("tasks"), Some(_), Some("status"), None) => "/tasks/{ticket}/status",
@@ -698,6 +699,7 @@ fn route_template(route: &str) -> &'static str {
         (Some("tasks"), Some(_), Some("comments"), None) => "/tasks/{ticket}/comments",
         (Some("tasks"), Some(_), Some("revisions"), _) => "/tasks/{ticket}/revisions/{revision}",
         (Some("watch"), None, None, None) => "/watch",
+        (Some("workflow"), Some("activations"), None, None) => "/workflow/activations",
         (Some("bootstrap"), None, None, None) => "/bootstrap",
         (Some("exports"), Some(_), None, None) => "/exports/{format}",
         (Some("imports"), None, None, None) => "/imports",
