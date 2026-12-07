@@ -1156,8 +1156,9 @@ ev: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md, knowledgePl
 
 :history :includes :claudeOtlpMetadataPreflightChange.
 
-:claudeOtlpMetadataPreflightChange a :Change;
-l: 'Add a metadata-only OTLP preflight for Claude Code';
+:claudeOtlpMetadataPreflightChange a pr:;
+l: 'test(profiling): check Claude loopback metadata routing';
+no: 61; :url <pull/61>; s: 'open';
 f: :hostDeliveryContractPr;
 i: 'phase-p-host-delivery-contract', 'phase-p-host', 'tixology-profile-first';
 on: :claudeOtlpMetadataPreflight, :hostDeliveryQualification, v:, rg:;
