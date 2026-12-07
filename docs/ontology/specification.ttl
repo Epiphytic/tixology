@@ -828,7 +828,7 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval.
 
 
-:agentWorkflows r:seeAlso :queueRecoveryGuidance.
+:agentWorkflows r:seeAlso :queueRecoveryGuidance, :workflowPluginQualification.
 :phaseAcceptanceGates r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
 :workflowPackageEvaluation r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
 :handoff r:seeAlso :queueRecoveryGuidance.
@@ -837,7 +837,7 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :workflowQueueWatches r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
 :phasedCoordinatorGuidance r:seeAlso :reconcileQueueWithScopedEvidence.
 :recoveryReports r:seeAlso :reconcileQueueWithScopedEvidence.
-:verification r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
+:verification r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart, :workflowPluginQualification, :reviewedPullRequestIntegration.
 
 :queueRecoveryGuidance a k:;
 u: :agentWorkflows;
@@ -846,3 +846,19 @@ c: 'The documented recovery procedure keeps automatic consumers off, matches eac
 i: queueRecoveryPlan:;
 t: q:repository_ontology.rs;
 r:seeAlso :phasedCoordinatorGuidance, :reviewedWorkflowQueueRecoveryChange.
+
+:workflowPluginQualification a k:;
+u: :agentWorkflows;
+l: 'Planned conformance gate for workflow packages and harness plugins';
+c: 'Before managed activation, require every shipped and user-supplied package and its harness plugins to declare states, roles and boundary fixtures. Run each happy path and fresh-process replay after interruption at commit, reply and notification boundaries, including disconnect, duplicate delivery, stale revision, expired lease and optional gates in both settings. Compare state, exact revision, successor role, queue membership and evidence and receipt counts across deterministic Rust transitions and supported adapters. Keep the activation check and fixtures in W2b and W2c respectively and run the full conformance suite in W5. The proposed W5 Lean pilot compares model and Rust traces for unique next role, stale-lease exclusion and idempotent replay under explicit assumptions. Host and crash-recovery tests cover I/O beyond the model. The gate, fixtures and proofs remain planned.';
+i: <AGENTS.md#qualify-workflow-packages-and-harness-plugins>, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot;
+t: q:repository_ontology.rs;
+r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :verification, :qualifyPluginsBeforeManagedActivation, :boundLeanWorkflowProofs.
+
+:reviewedPullRequestIntegration a k:;
+u: :verification;
+l: 'Authorization to merge a reviewed pull request';
+c: 'The maintainer authorizes a GitHub pull request merge after Claude reviews the current changes, blocking findings are resolved and required tests pass. Verify the remote pull request head and make the merge conditional on that head. Respect branch protection and explicit holds.';
+i: <AGENTS.md#branch-finishing-preference>, <AGENTS.md#build-and-review-preferences>;
+t: q:repository_ontology.rs;
+r:seeAlso :authorizeReviewedPullRequestMerge.
