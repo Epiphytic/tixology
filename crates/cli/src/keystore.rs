@@ -199,6 +199,10 @@ pub(crate) fn save_lease(
     let mut secret = Secret::default();
     hex::decode_to_slice(token, secret.as_mut())
         .map_err(|_| input_error("invalid server lease token"))?;
+    #[cfg(test)]
+    if let Some(path) = fixture_lease_path(&entry) {
+        return std::fs::write(path, secret.as_ref()).map_err(failure);
+    }
     if let Err(error) = native::create(&entry, &secret) {
         let existing = native::load(&entry).map_err(failure)?;
         if existing.as_deref() != Some(&*secret) {
@@ -217,20 +221,51 @@ pub(crate) fn load_lease(
     if crate::session::active() {
         return crate::session::load_lease(entry);
     }
-    Ok(native::load(&entry)
+    load_native_lease(&entry)
+}
+
+pub(crate) fn load_native_lease(entry: &str) -> Result<Option<Zeroizing<String>>, CliError> {
+    require_native()?;
+    validate_lease_entry(entry)?;
+    #[cfg(test)]
+    if let Some(path) = fixture_lease_path(entry) {
+        return match std::fs::read(path) {
+            Ok(secret) => Ok(Some(Zeroizing::new(hex::encode(Zeroizing::new(secret))))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(failure(error)),
+        };
+    }
+    Ok(native::load(entry)
         .map_err(failure)?
         .map(|s| Zeroizing::new(hex::encode(s.as_ref()))))
 }
 
 pub(crate) fn delete_lease(entry: &str) -> Result<(), CliError> {
     require_native()?;
+    validate_lease_entry(entry)?;
+    #[cfg(test)]
+    if let Some(path) = fixture_lease_path(entry) {
+        return match std::fs::remove_file(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result.map_err(failure),
+        };
+    }
+    native::delete(entry).map_err(failure)
+}
+
+fn validate_lease_entry(entry: &str) -> Result<(), CliError> {
     if !entry
         .strip_prefix("lease:")
         .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
     {
         return Err(input_error("invalid managed lease reference"));
     }
-    native::delete(entry).map_err(failure)
+    Ok(())
+}
+
+#[cfg(test)]
+fn fixture_lease_path(entry: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os("TIX_TEST_LEASE_STORE").map(|path| Path::new(&path).join(entry))
 }
 
 pub(crate) fn delete_worker(profile: &str, pinned: &str) -> Result<(), CliError> {

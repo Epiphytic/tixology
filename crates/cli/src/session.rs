@@ -23,7 +23,7 @@ use subtle::ConstantTimeEq;
 const SOCKET: &str = "TIXOLOGY_SESSION_SOCKET";
 const CAPABILITY: &str = "TIXOLOGY_SESSION_CAPABILITY";
 pub(crate) const INVENTORY: &str = "TIXOLOGY_SESSION_INVENTORY";
-const MAX_LEASES: usize = 128;
+pub(crate) const MAX_LEASES: usize = 128;
 const FRAME_LIMIT: usize = MAX_BODY * 5 + 16 * 1024;
 
 #[derive(Subcommand)]
@@ -343,9 +343,52 @@ struct Broker<'a> {
     public_key: String,
     target: Target,
     leases: HashMap<String, Lease>,
+    managed_leases: Option<lifecycle::ManagedLeases>,
 }
 
-impl Broker<'_> {
+impl<'a> Broker<'a> {
+    fn new(
+        credentials: &'a Credentials,
+        profile: &'a str,
+        capability: &'a str,
+        target: Target,
+    ) -> std::result::Result<Self, CliError> {
+        let public_key = credentials.public_key().map_err(input_error)?;
+        let managed_leases = lifecycle::ManagedLeases::for_session(
+            profile,
+            &public_key,
+            &target.origin,
+            &target.project,
+        )?;
+        #[cfg(target_os = "macos")]
+        if managed_leases.is_some() {
+            keystore::configure_interaction(false);
+        }
+        let mut leases = HashMap::new();
+        if let Some((claim, entry)) = bound_claim(&target)? {
+            let (token, expires) = if let Some(managed) = &managed_leases {
+                managed.load(&entry, now())?.ok_or_else(missing_lease)?
+            } else {
+                let expires = lifecycle::lease_expiry(&entry, &public_key)?
+                    .filter(|expires| *expires > now())
+                    .ok_or_else(missing_lease)?;
+                let token = keystore::load_lease(&target.origin, &target.project, &claim)?
+                    .ok_or_else(missing_lease)?;
+                (token, expires)
+            };
+            leases.insert(entry, Lease { token, expires });
+        }
+        Ok(Self {
+            credentials,
+            profile,
+            capability,
+            public_key,
+            target,
+            leases,
+            managed_leases,
+        })
+    }
+
     fn handle(&mut self, stream: UnixStream) -> std::result::Result<(), CliError> {
         configure(&stream)?;
         let deadline = Instant::now() + Duration::from_secs(1);
@@ -391,9 +434,8 @@ impl Broker<'_> {
                         "request target does not match the signing session project",
                     ));
                 }
-                if lease
-                    .as_ref()
-                    .is_some_and(|entry| !self.leases.contains_key(entry))
+                if let Some(entry) = lease
+                    && !self.leases.contains_key(entry)
                 {
                     return Err(missing_lease());
                 }
@@ -437,11 +479,18 @@ impl Broker<'_> {
                         "lease does not match the signing session project or claim",
                     ));
                 }
+                if *expires <= time {
+                    return Err(input_error("cannot save an expired signing session lease"));
+                }
                 if self.leases.len() >= MAX_LEASES && !self.leases.contains_key(entry) {
                     return Err(input_error("signing session lease limit reached"));
                 }
-                if *expires <= time {
-                    return Err(input_error("cannot save an expired signing session lease"));
+                if let Some(managed) = &self.managed_leases {
+                    // Native lease tokens round-trip through their canonical hex representation.
+                    if token.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                        return Err(input_error("invalid server lease token"));
+                    }
+                    managed.save(&claim, token, time, *expires)?;
                 }
                 self.leases.insert(
                     entry.clone(),
@@ -453,6 +502,11 @@ impl Broker<'_> {
                 Ok(None)
             }
             Action::DeleteLease(entry) => {
+                if let Some(managed) = &self.managed_leases
+                    && self.leases.contains_key(entry)
+                {
+                    managed.retire(entry)?;
+                }
                 self.leases.remove(entry);
                 Ok(None)
             }
@@ -625,30 +679,13 @@ pub(crate) fn run(
         site,
         target,
     } = launch;
-    let public_key = credentials.public_key().map_err(input_error)?;
-    let mut leases = HashMap::new();
-    if let Some((claim, entry)) = bound_claim(&target)? {
-        let expires = lifecycle::lease_expiry(&entry, &public_key)?
-            .filter(|expires| *expires > now())
-            .ok_or_else(missing_lease)?;
-        let token = keystore::load_lease(&target.origin, &target.project, &claim)?
-            .ok_or_else(missing_lease)?;
-        leases.insert(entry, Lease { token, expires });
-    }
+    let mut capability = Zeroizing::new(random()?);
+    capability.replace_range(..1, if explicit_selection { "1" } else { "0" });
+    let mut broker = Broker::new(credentials, profile, &capability, target)?;
     let directory = Directory::new()?;
     let socket = directory.0.join("sock");
     let listener = UnixListener::bind(&socket).map_err(failure)?;
     listener.set_nonblocking(true).map_err(failure)?;
-    let mut capability = Zeroizing::new(random()?);
-    capability.replace_range(..1, if explicit_selection { "1" } else { "0" });
-    let mut broker = Broker {
-        credentials,
-        profile,
-        capability: &capability,
-        public_key,
-        target,
-        leases,
-    };
     let executable = env::current_exe().map_err(failure)?;
     let tix = directory.0.join("tix");
     symlink(&executable, &tix).map_err(failure)?;

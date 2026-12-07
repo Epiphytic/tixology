@@ -12,10 +12,12 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, CliError>;
 const LAUNCH_WINDOW: i64 = 86400;
 const AUTO_INTERVAL: i64 = 60;
+const MAX_MANAGED_LEASE_AHEAD: i64 = 3600 + 60;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -319,7 +321,7 @@ fn process_start(pid: u32) -> Result<Option<String>> {
     let output = std::process::Command::new(bin)
         .env("LC_ALL", "C")
         .env("TZ", "UTC")
-        .args(["-p", &pid.to_string(), "-o", "uid=,lstart="])
+        .args(["-p", &pid.to_string(), "-o", "stat=,uid=,lstart="])
         .output()
         .map_err(failure)?;
     if !output.status.success() {
@@ -328,8 +330,16 @@ fn process_start(pid: u32) -> Result<Option<String>> {
         }
         return Err(failure("could not inspect worker process"));
     }
-    let stamp = String::from_utf8(output.stdout).map_err(failure)?;
-    Ok(Some(stamp.trim().to_owned()).filter(|s| !s.is_empty()))
+    let row = String::from_utf8(output.stdout).map_err(failure)?;
+    let (state, stamp) = row
+        .trim()
+        .split_once(char::is_whitespace)
+        .ok_or_else(|| failure("could not inspect worker process"))?;
+    // An unreaped process retains its PID and start time but cannot sign.
+    if state.starts_with('Z') {
+        return Ok(None);
+    }
+    Ok(Some(stamp.trim_start().to_owned()))
 }
 
 pub(crate) fn project_target(profile: &str) -> Result<Option<(String, String)>> {
@@ -520,6 +530,121 @@ pub(crate) fn lease(
     Ok(())
 }
 
+pub(crate) struct ManagedLeases {
+    profile: String,
+    owner: String,
+    origin: String,
+    project: String,
+}
+
+impl ManagedLeases {
+    pub(crate) fn for_session(
+        profile: &str,
+        owner: &str,
+        origin: &str,
+        project: &str,
+    ) -> Result<Option<Self>> {
+        let scope = Self {
+            profile: profile.to_owned(),
+            owner: owner.to_owned(),
+            origin: origin.to_owned(),
+            project: project.to_owned(),
+        };
+        Ok(inventory(false, |inv, _| Ok(scope.matches_worker(inv)))?
+            .unwrap_or(false)
+            .then_some(scope))
+    }
+
+    fn matches_worker(&self, inv: &Inventory) -> bool {
+        inv.workers.get(&self.profile).is_some_and(|worker| {
+            worker.public_key == self.owner
+                && worker.origin == self.origin
+                && worker.project == self.project
+        })
+    }
+
+    pub(crate) fn save(&self, claim: &str, token: &str, time: i64, expires: i64) -> Result<()> {
+        let entry = keystore::lease_entry(&self.origin, &self.project, claim)?;
+        inventory(false, |inv, path| {
+            if !self.matches_worker(inv) {
+                return Err(input_error(
+                    "managed signing profile changed during the session",
+                ));
+            }
+            let previous = inv.leases.get(&entry);
+            if previous.is_some_and(|lease| lease.owner != self.owner) {
+                return Err(input_error("lease belongs to a different signing identity"));
+            }
+            // Allow the server's one-hour lease plus the NIP-98 clock skew.
+            // Also permit an exact retry after local clock rollback.
+            if expires > time.saturating_add(MAX_MANAGED_LEASE_AHEAD)
+                && previous.is_none_or(|lease| lease.expires != expires)
+            {
+                return Err(input_error(
+                    "signing session lease exceeds the server lifetime limit",
+                ));
+            }
+            if previous.is_none_or(|lease| lease.expires <= time)
+                && inv
+                    .leases
+                    .values()
+                    .filter(|lease| lease.owner == self.owner && lease.expires > time)
+                    .count()
+                    >= crate::session::MAX_LEASES
+            {
+                return Err(input_error("signing session lease limit reached"));
+            }
+            inv.leases.insert(
+                entry,
+                Lease {
+                    owner: self.owner.clone(),
+                    expires,
+                },
+            );
+            // Journal the deadline before writing the secret, while GC is locked out.
+            persist(path, &serde_json::to_vec(inv).map_err(failure)?)?;
+            keystore::save_lease(&self.origin, &self.project, claim, token)
+        })?
+        .ok_or_else(|| input_error("managed signing profile inventory is unavailable"))
+    }
+
+    fn scoped_token(
+        &self,
+        inv: &Inventory,
+        entry: &str,
+        time: Option<i64>,
+    ) -> Result<Option<(Zeroizing<String>, i64)>> {
+        let Some(lease) = inv.leases.get(entry).filter(|lease| {
+            lease.owner == self.owner && time.is_none_or(|time| lease.expires > time)
+        }) else {
+            return Ok(None);
+        };
+        let Some(token) = keystore::load_native_lease(entry)? else {
+            return Ok(None);
+        };
+        let claim = hex::encode(Sha256::digest(token.as_bytes()));
+        Ok(
+            (keystore::lease_entry(&self.origin, &self.project, &claim)? == entry)
+                .then_some((token, lease.expires)),
+        )
+    }
+
+    pub(crate) fn load(&self, entry: &str, time: i64) -> Result<Option<(Zeroizing<String>, i64)>> {
+        Ok(inventory(false, |inv, _| self.scoped_token(inv, entry, Some(time)))?.flatten())
+    }
+
+    pub(crate) fn retire(&self, entry: &str) -> Result<()> {
+        inventory(false, |inv, _| {
+            if self.scoped_token(inv, entry, None)?.is_some() {
+                keystore::delete_lease(entry)?;
+                inv.leases.remove(entry);
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 pub(crate) fn tracked(origin: &str, project: &str, claim: &str) -> Result<bool> {
     let entry = keystore::lease_entry(origin, project, claim)?;
     if crate::session::active() {
@@ -685,6 +810,45 @@ mod worktree_tests {
         ] {
             assert!(!is_worktree_profile(profile));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_start_ignores_zombies_and_preserves_existing_stamps() {
+        use std::process::{Command, Stdio};
+
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let previous = Command::new("/bin/ps")
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .args(["-p", &pid.to_string(), "-o", "uid=,lstart="])
+            .output()
+            .unwrap();
+        let live_stamp = process_start(pid);
+        drop(child.stdin.take());
+
+        // SAFETY: pid identifies our child, and siginfo has space for waitid's output.
+        let wait = unsafe {
+            let mut siginfo = std::mem::zeroed::<libc::siginfo_t>();
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                &mut siginfo,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        let zombie_stamp = process_start(pid);
+        assert!(child.wait().unwrap().success());
+
+        assert!(previous.status.success());
+        let previous = std::str::from_utf8(&previous.stdout).unwrap().trim();
+        assert_eq!(live_stamp.unwrap().as_deref(), Some(previous));
+        assert_eq!(wait, 0);
+        assert_eq!(zombie_stamp.unwrap(), None);
     }
 
     #[test]

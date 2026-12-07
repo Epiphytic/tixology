@@ -203,11 +203,27 @@ launcher handles session setup for both individual hosts and supervised
 worker loops. Use `tix session check` to verify the inherited signer and,
 when a turn binding is set, its live lease.
 
-A new session can load an existing managed lease from the binding selected
-by `TIXOLOGY_TURN_BINDING` before the host starts. Lease tokens acquired inside
-a session live in its memory. To recover a live claim after that session
-ends, unset `TIXOLOGY_TURN_BINDING`, start a fresh session with the same signer,
-and run `tix claim-next --turn-binding PATH` with a fresh binding path.
+The signing session keeps bound lease tokens in the OS credential store when
+the worker profile, signer, origin and project match the credential inventory.
+Credential collection keeps the signing key while a recorded lease is live.
+Completion removes the lease token. Credential collection also removes expired
+lease tokens.
+
+To recover a live managed lease after the signing session ends:
+
+1. Set `TIXOLOGY_TURN_BINDING` to the previous binding file.
+2. Start `tix session run -- COMMAND` with the same signer, origin and project.
+   On macOS, use `tix session run --no-prompt -- COMMAND`.
+3. Run `tix session check` in the new session.
+4. Run `tix status TASK_ID`.
+5. Make sure that the claimant and claim generation match the binding.
+
+Other signing sessions store new lease tokens in memory. If the token is
+unavailable but the signer still has the live claim, unset `TIXOLOGY_TURN_BINDING`.
+Start a new session with the same signer. Run `tix claim-next --turn-binding PATH`
+with a new binding path. If the lease ends before this command, the command can
+claim a different task. If the signing key is unavailable, contact the task
+coordinator.
 
 Run local setup, key management and the scoped-secret runtime separately
 from signing sessions.
