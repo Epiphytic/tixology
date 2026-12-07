@@ -227,3 +227,125 @@ fn install_respects_the_catalog_write_lock() {
     success(catalog(home, "inspect"));
     assert_eq!(fs::read(path).unwrap(), before);
 }
+
+fn local_init(home: &Path) {
+    let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .env_clear()
+        .env("XDG_CONFIG_HOME", home)
+        .env(
+            "TIXOLOGY_SECRET_KEY",
+            "0000000000000000000000000000000000000000000000000000000000000003",
+        )
+        .current_dir(home)
+        .args(["--project", "fixture", "init"])
+        .output()
+        .unwrap();
+    let stdout = success(output);
+    assert!(String::from_utf8_lossy(&stdout).starts_with("Configured project fixture"));
+    assert!(!String::from_utf8_lossy(&stdout).contains("format_version"));
+}
+
+fn global_init_without_keychain(home: &Path) {
+    use std::{
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .env_clear()
+        .env("XDG_CONFIG_HOME", home)
+        .env("TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE", "1")
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+        .current_dir(home)
+        .args([
+            "--origin",
+            "http://127.0.0.1:1",
+            "--profile",
+            "fixture",
+            "init",
+            "--global",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            child.wait().unwrap();
+            panic!("global init did not exit without a keychain");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("fixture requires an explicit keychain")
+            || stderr.contains("Secret Service")
+            || stderr.contains("native signing key storage requires"),
+        "{stderr}"
+    );
+}
+
+fn assert_first_setup(init: fn(&Path)) {
+    let expected = tempfile::tempdir().unwrap();
+    install(expected.path());
+    let expected = fs::read(expected.path().join("tixology/workflow-catalog.json")).unwrap();
+
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let path = home.join("tixology/workflow-catalog.json");
+    init(home);
+    let before = fs::read(&path).expect("first init must create the workflow catalog");
+    assert_eq!(before, expected);
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(path.with_extension("json.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    init(home);
+    drop(lock);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+
+    let mut older: Value = serde_json::from_slice(&before).unwrap();
+    let mut entry = older["entries"][0].clone();
+    let source = entry["source"]
+        .as_str()
+        .unwrap()
+        .replace("w:version \"1.0.0\"", "w:version \"0.9.0\"");
+    let fixture = home.join("prior.ttl");
+    fs::write(&fixture, &source).unwrap();
+    let parsed: Value = serde_json::from_slice(&success(tix(
+        home,
+        &["workflow", "validate", fixture.to_str().unwrap()],
+    )))
+    .unwrap();
+    assert_eq!(parsed["version"], "0.9.0");
+    entry["source"] = json!(source);
+    entry["version"] = parsed["version"].clone();
+    entry["digest"] = parsed["digest"].clone();
+    older["entries"] = json!([entry]);
+    let prior = serde_json::to_vec(&older).unwrap();
+    fs::write(&path, &prior).unwrap();
+    success(catalog(home, "inspect"));
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    init(home);
+    assert_eq!(fs::read(&path).unwrap(), prior);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+}
+
+#[test]
+fn local_init_bootstraps_catalog_once() {
+    assert_first_setup(local_init);
+}
+
+#[test]
+fn global_init_bootstraps_catalog_once_without_keychain() {
+    assert_first_setup(global_init_without_keychain);
+}

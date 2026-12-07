@@ -217,6 +217,42 @@ impl Catalog {
     }
 }
 
+fn bundled_entries() -> Result<Vec<Entry>> {
+    OFFICIAL_PACKAGE_SOURCES
+        .iter()
+        .map(|source| Entry::parse((*source).to_owned()))
+        .collect()
+}
+
+fn lock_for_write(directory: &Path, path: &Path, lock_path: &Path) -> Result<fs::File> {
+    let lock = config::lock(path)?;
+    check_path(directory, true)?;
+    check_path(lock_path, false)?;
+    Ok(lock)
+}
+
+pub(crate) fn bootstrap(directory: &Path) -> Result<()> {
+    let path = directory.join(NAME);
+    let lock_path = directory.join(LOCK_NAME);
+    check_path(directory, true)?;
+    if check_path(&path, false)? {
+        return Ok(());
+    }
+    check_path(&lock_path, false)?;
+    // Init holds its configuration lock. The catalog lock uses try_lock and
+    // is released before init accesses credentials or contacts the service.
+    let _lock = lock_for_write(directory, &path, &lock_path)?;
+    if check_path(&path, false)? {
+        return Ok(());
+    }
+
+    Catalog {
+        format_version: FORMAT_VERSION,
+        entries: bundled_entries()?,
+    }
+    .save(directory, &path)
+}
+
 pub(crate) fn run(command: Command) -> Result<()> {
     let client = init::client_path()
         .ok_or_else(|| input_error("set HOME or an absolute XDG_CONFIG_HOME"))?;
@@ -226,10 +262,7 @@ pub(crate) fn run(command: Command) -> Result<()> {
     let exists = check_path(directory, true)?;
     check_path(&lock_path, false)?;
 
-    let official = OFFICIAL_PACKAGE_SOURCES
-        .iter()
-        .map(|source| Entry::parse((*source).to_owned()))
-        .collect::<Result<Vec<_>>>()?;
+    let official = bundled_entries()?;
     if matches!(command, Command::Inspect) {
         return Catalog::read(&path, &official)?.print();
     }
@@ -245,9 +278,7 @@ pub(crate) fn run(command: Command) -> Result<()> {
         check_path(directory, true)?;
     }
     check_path(&path, false)?;
-    let _lock = config::lock(&path)?;
-    check_path(directory, true)?;
-    check_path(&lock_path, false)?;
+    let _lock = lock_for_write(directory, &path, &lock_path)?;
     let mut catalog = Catalog::read(&path, &official)?;
     let before = catalog.entries.len();
     for entry in official {

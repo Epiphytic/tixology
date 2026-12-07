@@ -25,7 +25,10 @@ tix workflow catalog inspect
 ```
 
 The catalog is stored in `tixology/workflow-catalog.json` under the user's
-configuration directory. Installation verifies the package sources, retains
+configuration directory.
+A first `tix init` or `tix init --global` also installs the bundled catalog
+silently if the file is absent. Later setup preserves the installed versions.
+Run the explicit install command to add bundled versions from a newer CLI. Installation verifies the package sources, retains
 installed engine-compatible versions of known workflows, and adds missing
 bundled versions in one atomic update. A repeated install leaves the file
 intact when all bundled versions are already present. Inspect returns each
