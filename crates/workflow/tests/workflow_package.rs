@@ -89,18 +89,20 @@ fn signed_artifact_requires_an_active_role_lease_and_artifact_evidence() {
 
 #[cfg(feature = "workflow-role-preview")]
 #[test]
-fn active_role_lease_guards_preserve_overlap_detection() {
-    let graph = role_lease_graph();
-    let second = "\np:duplicate a w:Transition ; w:from p:ready ; w:role p:builder ; w:event p:submit ; w:to p:done .";
-    assert_eq!(
-        validate(&format!("{graph}{second}")).err(),
-        Some(ValidationError::Ambiguous)
-    );
-    let exclusive = second.replace(
-        "w:to p:done",
-        "w:to p:done ; w:requireFalse w:activeRoleLease",
-    );
-    assert!(validate(&format!("{graph}{exclusive}")).is_ok());
+fn preview_guards_preserve_overlap_detection() {
+    for guard in ["w:activeRoleLease", "w:independentMaintainer"] {
+        let graph = GRAPH.replace("w:phaseReady", guard);
+        let second = "\np:duplicate a w:Transition ; w:from p:ready ; w:role p:builder ; w:event p:submit ; w:to p:done .";
+        assert_eq!(
+            validate(&format!("{graph}{second}")).err(),
+            Some(ValidationError::Ambiguous)
+        );
+        let exclusive = second.replace(
+            "w:to p:done",
+            &format!("w:to p:done ; w:requireFalse {guard}"),
+        );
+        assert!(validate(&format!("{graph}{exclusive}")).is_ok());
+    }
 }
 
 #[test]
@@ -670,4 +672,20 @@ fn verified_task_closeout_evidence_is_preview_only() {
     assert!(parsed.is_ok(), "{:?}", parsed.err());
     #[cfg(not(feature = "workflow-role-preview"))]
     assert_eq!(parsed.err(), Some(ValidationError::Schema));
+}
+
+#[test]
+fn changed_head_vocabulary_is_preview_only() {
+    for (baseline, term) in [
+        ("w:phaseReady", "w:independentMaintainer"),
+        ("w:artifact", "w:observedIntegrationHeadChange"),
+        ("w:artifact", "w:reworkBasis"),
+        ("w:submitArtifact", "w:invalidateIntegrationHead"),
+    ] {
+        let parsed = validate(&GRAPH.replace(baseline, term));
+        #[cfg(feature = "workflow-role-preview")]
+        assert!(parsed.is_ok(), "{term}: {:?}", parsed.err());
+        #[cfg(not(feature = "workflow-role-preview"))]
+        assert_eq!(parsed.err(), Some(ValidationError::Schema), "{term}");
+    }
 }

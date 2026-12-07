@@ -286,7 +286,8 @@ fn handoff_guards_require_only_the_expected_facts() {
                             | AdapterOperation::ApproveTaskAuthorization
                             | AdapterOperation::RejectTaskAuthorization
                             | AdapterOperation::StartBuildExecution
-                            | AdapterOperation::DispatchCommittedArtifact => {
+                            | AdapterOperation::DispatchCommittedArtifact
+                            | AdapterOperation::InvalidateIntegrationHead => {
                                 panic!("preview operation in official path")
                             }
                         };

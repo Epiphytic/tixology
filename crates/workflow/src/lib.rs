@@ -71,6 +71,9 @@ pub struct Facts {
     /// The caller verified that the hold controller is independent.
     #[cfg(feature = "workflow-role-preview")]
     pub independent_hold_controller: bool,
+    /// The caller verified that the maintainer is independent for this action.
+    #[cfg(feature = "workflow-role-preview")]
+    pub independent_maintainer: bool,
 }
 
 impl Facts {
@@ -93,6 +96,8 @@ impl Facts {
             integration_authorized: false,
             #[cfg(feature = "workflow-role-preview")]
             independent_hold_controller: false,
+            #[cfg(feature = "workflow-role-preview")]
+            independent_maintainer: false,
         }
     }
 }
@@ -131,6 +136,10 @@ pub enum Evidence {
     VerifiedTaskSingleParentIntegration,
     #[cfg(feature = "workflow-role-preview")]
     VerifiedTaskCloseout,
+    #[cfg(feature = "workflow-role-preview")]
+    ObservedIntegrationHeadChange,
+    #[cfg(feature = "workflow-role-preview")]
+    ReworkBasis,
 }
 
 impl Evidence {
@@ -168,6 +177,10 @@ impl Evidence {
             Self::VerifiedTaskSingleParentIntegration => "verifiedTaskSingleParentIntegration",
             #[cfg(feature = "workflow-role-preview")]
             Self::VerifiedTaskCloseout => "verifiedTaskCloseout",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ObservedIntegrationHeadChange => "observedIntegrationHeadChange",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ReworkBasis => "reworkBasis",
         }
     }
 
@@ -207,6 +220,10 @@ impl Evidence {
             }
             #[cfg(feature = "workflow-role-preview")]
             Some("verifiedTaskCloseout") => Ok(Self::VerifiedTaskCloseout),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("observedIntegrationHeadChange") => Ok(Self::ObservedIntegrationHeadChange),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("reworkBasis") => Ok(Self::ReworkBasis),
             _ => Err(ValidationError::Schema),
         }
     }
@@ -244,6 +261,8 @@ pub enum AdapterOperation {
     StartBuildExecution,
     #[cfg(feature = "workflow-role-preview")]
     DispatchCommittedArtifact,
+    #[cfg(feature = "workflow-role-preview")]
+    InvalidateIntegrationHead,
     Closeout,
 }
 
@@ -280,6 +299,8 @@ impl AdapterOperation {
             Self::StartBuildExecution => "startBuildExecution",
             #[cfg(feature = "workflow-role-preview")]
             Self::DispatchCommittedArtifact => "dispatchCommittedArtifact",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::InvalidateIntegrationHead => "invalidateIntegrationHead",
             Self::Closeout => "closeout",
         }
     }
@@ -316,6 +337,8 @@ impl AdapterOperation {
             Some("startBuildExecution") => Ok(Self::StartBuildExecution),
             #[cfg(feature = "workflow-role-preview")]
             Some("dispatchCommittedArtifact") => Ok(Self::DispatchCommittedArtifact),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("invalidateIntegrationHead") => Ok(Self::InvalidateIntegrationHead),
             Some("closeout") => Ok(Self::Closeout),
             _ => Err(ValidationError::Schema),
         }
@@ -336,21 +359,25 @@ pub enum EventKind {
     Automatic,
 }
 
-const PHASE_READY: u8 = 1;
-const CURRENT_REVISION: u8 = 2;
-const INDEPENDENT_REVIEWER: u8 = 4;
-#[cfg(feature = "workflow-role-preview")]
-const ACTIVE_ROLE_LEASE: u8 = 8;
-#[cfg(feature = "workflow-role-preview")]
-const REWORK_AVAILABLE: u8 = 16;
-#[cfg(feature = "workflow-role-preview")]
-const INDEPENDENT_INTEGRATOR: u8 = 32;
-#[cfg(feature = "workflow-role-preview")]
-const INTEGRATION_AUTHORIZED: u8 = 64;
-#[cfg(feature = "workflow-role-preview")]
-const INDEPENDENT_HOLD_CONTROLLER: u8 = 128;
+type GuardMask = u16;
 
-fn guard(iri: &str) -> Result<u8, ValidationError> {
+const PHASE_READY: GuardMask = 1;
+const CURRENT_REVISION: GuardMask = 2;
+const INDEPENDENT_REVIEWER: GuardMask = 4;
+#[cfg(feature = "workflow-role-preview")]
+const ACTIVE_ROLE_LEASE: GuardMask = 8;
+#[cfg(feature = "workflow-role-preview")]
+const REWORK_AVAILABLE: GuardMask = 16;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_INTEGRATOR: GuardMask = 32;
+#[cfg(feature = "workflow-role-preview")]
+const INTEGRATION_AUTHORIZED: GuardMask = 64;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_HOLD_CONTROLLER: GuardMask = 128;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_MAINTAINER: GuardMask = 256;
+
+fn guard(iri: &str) -> Result<GuardMask, ValidationError> {
     match iri.strip_prefix(WORKFLOW_VOCABULARY) {
         Some("phaseReady") => Ok(PHASE_READY),
         Some("currentRevision") => Ok(CURRENT_REVISION),
@@ -365,11 +392,18 @@ fn guard(iri: &str) -> Result<u8, ValidationError> {
         Some("integrationAuthorized") => Ok(INTEGRATION_AUTHORIZED),
         #[cfg(feature = "workflow-role-preview")]
         Some("independentHoldController") => Ok(INDEPENDENT_HOLD_CONTROLLER),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("independentMaintainer") => Ok(INDEPENDENT_MAINTAINER),
         _ => Err(ValidationError::Schema),
     }
 }
 
-fn guards_overlap(first_true: u8, first_false: u8, second_true: u8, second_false: u8) -> bool {
+fn guards_overlap(
+    first_true: GuardMask,
+    first_false: GuardMask,
+    second_true: GuardMask,
+    second_false: GuardMask,
+) -> bool {
     (first_true & second_false) | (first_false & second_true) == 0
 }
 
@@ -380,8 +414,8 @@ pub struct Transition {
     event_kind: EventKind,
     evidence: BTreeSet<Evidence>,
     operation: Option<AdapterOperation>,
-    require_true: u8,
-    require_false: u8,
+    require_true: GuardMask,
+    require_false: GuardMask,
 }
 
 impl Transition {
@@ -450,7 +484,7 @@ impl Package {
         }
 
         let mut transitions = Transitions::new();
-        let mut automatic_guards = BTreeMap::<String, Vec<(u8, u8)>>::new();
+        let mut automatic_guards = BTreeMap::<String, Vec<(GuardMask, GuardMask)>>::new();
         for (transition_id, mut node) in nodes
             .into_iter()
             .filter(|(_, node)| node.kind == Kind::Transition)
@@ -591,16 +625,17 @@ impl Package {
         if rules[0].event_kind != event_kind {
             return Err(Denied::EventKind);
         }
-        let fact_mask = (u8::from(facts.phase_ready) * PHASE_READY)
-            | (u8::from(facts.current_revision) * CURRENT_REVISION)
-            | (u8::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
+        let fact_mask = (GuardMask::from(facts.phase_ready) * PHASE_READY)
+            | (GuardMask::from(facts.current_revision) * CURRENT_REVISION)
+            | (GuardMask::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
         #[cfg(feature = "workflow-role-preview")]
         let fact_mask = fact_mask
-            | (u8::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE)
-            | (u8::from(facts.rework_available) * REWORK_AVAILABLE)
-            | (u8::from(facts.independent_integrator) * INDEPENDENT_INTEGRATOR)
-            | (u8::from(facts.integration_authorized) * INTEGRATION_AUTHORIZED)
-            | (u8::from(facts.independent_hold_controller) * INDEPENDENT_HOLD_CONTROLLER);
+            | (GuardMask::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE)
+            | (GuardMask::from(facts.rework_available) * REWORK_AVAILABLE)
+            | (GuardMask::from(facts.independent_integrator) * INDEPENDENT_INTEGRATOR)
+            | (GuardMask::from(facts.integration_authorized) * INTEGRATION_AUTHORIZED)
+            | (GuardMask::from(facts.independent_hold_controller) * INDEPENDENT_HOLD_CONTROLLER)
+            | (GuardMask::from(facts.independent_maintainer) * INDEPENDENT_MAINTAINER);
         let rule = rules
             .iter()
             .find(|rule| {
@@ -676,7 +711,7 @@ impl Node {
             .collect()
     }
 
-    fn guards(&mut self, property: &str) -> Result<u8, ValidationError> {
+    fn guards(&mut self, property: &str) -> Result<GuardMask, ValidationError> {
         self.iris(property)?
             .iter()
             .try_fold(0, |mask, iri| Ok(mask | guard(iri)?))
