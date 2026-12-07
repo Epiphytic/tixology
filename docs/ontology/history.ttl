@@ -106,6 +106,7 @@ PREFIX handoffTests: <blob/75c6a17ce3e35626d322df736797d2407be43dda/>
 
 PREFIX w2Catalog: <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/>
 PREFIX w2Setup: <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/>
+PREFIX w2Local: <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/>
 PREFIX w2Preflight: <https://github.com/Epiphytic/tixology/blob/bb6bf18e6691bb2d32e36f7661b273ef73ad7792/>
 
 :history a :History;
@@ -2255,6 +2256,66 @@ f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
 on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, cr:, rg:;
 n: 'Moves the two embedded sources from the domain crate to the shared workflow crate on base 12aed688. The draft runtime uses the shared inventory for its existing lookup. Both Turtle files keep the same bytes, versions and digests. The CLI release selector includes the embedded package directory. At that stage, catalog installation and server activation were planned. The offline catalog addition on base b8e460f supplies explicit installation and inspection in the user configuration directory. The first-setup change on base 319ac2b adds silent catalog installation to local tix init and tix init --global when the file is absent. Setup preserves installed versions. Repository and worktree enrollment retain their usual behavior. Project selection and activation, automatic updates, consent and pin migration remain for later work. This PR also updates both repository graphs.';
 n: 'The change on base f4a5c6c checks the named site target origin and existing cold-root binding before catalog creation. Local and named site setup leave the catalog absent when these input checks fail.';
+n: 'GitHub reports PR 63 as an open draft stacked on feat/workflow-runtime-w2a at base 12aed688. The verified PR head is bc51f75. The local package change on that head adds an explicit offline file or standard input command. It validates input before catalog writes and stores local provenance. It reserves both the official workflow prefix and the full engine namespace prefix. It uses the canonical digest to identify repeat imports and to reject conflicts for an installed IRI and version. Local versions can coexist with each other and with bundled versions. The project still controls activation and tix pins. This follow-up also reconciles both repository graphs.';
+v: 'The /tmp/tix-w2b-local-package-red.log records four failures because the add command was absent. The /tmp/tix-w2b-local-reserved-red.log records a failure because the reserved-namespace test found a successful add. The /tmp/tix-w2b-local-package-integrated-green.log records 13 passing catalog tests and two passing validator tests. From the repository root, run cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_catalog --test workflow. The new tests cover offline file and standard input, canonical digest equality, conflicting digests, coexistence, invalid input before directory creation, stored entry validation and the write lock.';
+v: '''The catalog profile used two bundled versions and 30 local versions. The catalog held 32 entries and used 105764 bytes. The p95 for 30 sequential adds as the catalog grew from 3 to 32 entries was 43.879 ms. The p95 for 30 inspections at 32 entries was 34.675 ms. The 33rd entry was denied and the catalog file stayed unchanged.
+To reproduce the workload, run these commands from the repository root with the locked dependencies cached. The fixture changes only the workflow root IRI and version in predetermined-tree.ttl.
+catalog_target="$(mktemp -d)"
+cargo build --offline --locked --manifest-path crates/cli/Cargo.toml --bin tix --target-dir "$catalog_target"
+python3 - "$catalog_target/debug/tix" <<'PYTHON'
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+binary = Path(sys.argv[1]).resolve()
+fixture = Path("crates/workflow/packages/predetermined-tree.ttl").read_text()
+fixture = fixture.replace(
+    "<https://tixology.dev/workflows/predetermined-tree>",
+    "<urn:tixology:workflow:catalog-profile>", 1,
+)
+
+def source(version):
+    return fixture.replace('w:version "1.0.0"', f'w:version "1.0.{version}"', 1).encode()
+
+with tempfile.TemporaryDirectory() as config:
+    def run(*args, data=None):
+        return subprocess.run(
+            [binary, "workflow", "catalog", *args], input=data,
+            cwd=config, env={"XDG_CONFIG_HOME": config}, capture_output=True,
+        )
+
+    def measure(args, counts, versions):
+        samples = []
+        for count, version in zip(counts, versions):
+            data = source(version) if version is not None else None
+            start = time.perf_counter_ns()
+            result = run(*args, data=data)
+            samples.append((time.perf_counter_ns() - start) / 1_000_000)
+            result.check_returncode()
+            assert len(json.loads(result.stdout)["entries"]) == count
+        return sorted(samples)[math.ceil(0.95 * len(samples)) - 1]
+
+    installed = run("install")
+    installed.check_returncode()
+    assert len(json.loads(installed.stdout)["entries"]) == 2
+    print("add p95 (ms)", measure(("add", "-"), range(3, 33), range(1, 31)))
+    print("inspect p95 (ms)", measure(("inspect",), [32] * 30, [None] * 30))
+    catalog = Path(config) / "tixology/workflow-catalog.json"
+    before = catalog.read_bytes()
+    modified = catalog.stat().st_mtime_ns
+    denied = run("add", "-", data=source(31))
+    assert denied.returncode != 0 and not denied.stdout
+    assert b"too many packages" in denied.stderr
+    assert catalog.read_bytes() == before
+    assert catalog.stat().st_mtime_ns == modified
+    assert len(before) == 105764
+    print("32 entries, bytes:", len(before))
+PYTHON
+''';
 v: 'The /tmp/tix-w2b-bootstrap-invalid-red.log records that the named site test found a catalog after rejection. The local setup test passed. The /tmp/tix-w2b-bootstrap-preflight-green.log records 37 passing tests across init, keystore, scoped_defaults, workflow and workflow_catalog. The catalog tests check that the file stays absent after a named site origin or cold-root mismatch, or an invalid local origin, project or profile.';
 v: 'The source-agent log records the expected missing inventory symbol and four release selector failures before implementation. After implementation, 10 workflow package tests and five release selector tests passed. Seven conformance tests from the merged PR 58 fixture also passed against the changed workflow crate, including the expected version and digest checks for both sources.';
 v: 'The offline-store-agent log records five expected failures before the catalog command was available. The compatible-version red log records a failure when installation rejected the compatible newer version. The offline-store green log records five passing catalog tests and two passing validator tests. From the repository root, run cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_catalog --test workflow. To run the version fixture alone, use cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_catalog retains_engine_compatible_versions_and_rejects_mutation. The catalog tests use an empty environment apart from XDG_CONFIG_HOME and run in temporary directories. They check the current predetermined-tree IRI, version 1.0.0 and digest a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c. They also check the 0.9.0 and 1.1.0 retention fixtures, refusal of a changed 1.0.0 digest, the prior file snapshot after replacement, an interrupted staging file, the catalog write lock and refusal of corrupt files and symbolic links.';
@@ -2328,6 +2389,15 @@ ev: c:12aed68838df57cb65172e546431e8f2e1efa698,
   w2Preflight:crates\/cli\/src\/scoped_init.rs\#L119-L137,
   w2Preflight:crates\/cli\/src\/setup.rs\#L102-L113,
   w2Preflight:crates\/cli\/tests\/workflow_catalog.rs\#L353-L399,
+  c:bc51f75754f2c8641b72dc9e5c0d46863d64353c, c:7d1f6f77ad76f246833de28b3eccca521b77d0d6,
+  w2Local:crates\/cli\/src\/main.rs\#L1011-L1056,
+  w2Local:crates\/cli\/src\/workflow_catalog.rs\#L18-L125,
+  w2Local:crates\/cli\/src\/workflow_catalog.rs\#L151-L220,
+  w2Local:crates\/cli\/src\/workflow_catalog.rs\#L272-L330,
+  w2Local:crates\/workflow\/README.md\#author-a-package,
+  w2Local:crates\/workflow\/packages\/predetermined-tree.ttl,
+  w2Local:crates\/cli\/tests\/workflow_catalog.rs\#L401-L569,
+  w2Local:crates\/cli\/tests\/workflow.rs,
   st:, ht:, ot:.
 
 :installOfficialWorkflowCatalogLocally a d:;
@@ -2354,3 +2424,13 @@ ev: w2Setup:crates\/cli\/src\/init.rs\#L198-L232,
   w2Setup:crates\/workflow\/README.md\#workflow-catalog,
   w2Setup:crates\/cli\/tests\/workflow_catalog.rs\#L231-L292,
   w2Setup:crates\/cli\/tests\/workflow_catalog.rs\#L294-L351.
+
+:addAuthoredWorkflowPackagesLocally a d:;
+l: 'Add authored workflow packages by explicit offline input';
+in: :w2bInitialSourceInventoryChange;
+on: :cliWorkflowCatalog;
+n: 'Parse bounded Turtle input and check the workflow IRI before catalog writes. Use local provenance. Reserve the official workflow and engine namespace prefixes for all versions. Use the catalog write lock and atomic replacement to add a new IRI and version. Preserve the installed entry when its canonical digest matches. Deny a different digest at the same IRI and version. Keep project activation and pin changes under server authority.';
+ev: w2Local:crates\/cli\/src\/main.rs\#L1011-L1056,
+  w2Local:crates\/cli\/src\/workflow_catalog.rs\#L18-L125,
+  w2Local:crates\/cli\/src\/workflow_catalog.rs\#L272-L330,
+  w2Local:crates\/cli\/tests\/workflow_catalog.rs\#L401-L569.
