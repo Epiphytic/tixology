@@ -1224,6 +1224,24 @@ on: wf:,:queue,wa:,:workflowQueueWatches,hooks:,:supervisedWorkerLoop,v:;
 n: 'Use a shared eligibility query and a scoped snapshot with replay and resync. Preserve valid claims on restart, report failures, and qualify recovery and phase limits on native SQLite and local workerd.';
 ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-roll-out.
 
+:history :includes :boundHostLeaseRenewalChange.
+
+:boundHostLeaseRenewalChange a pr:;
+l: 'fix(agent-turn): keep bound leases alive while workers run';
+no: 54; :url <pull/54>; s: 'open';
+f: :boundHostActivityChange;
+on: :boundHostLeaseRenewal, hooks:, :supervisedWorkerLoop, :signingSession, rg:;
+n: 'Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. A follow-up places the heartbeat subprocess in a separate session so a terminal interrupt during the attached host run does not prematurely kill that subprocess. This change reconciles both repository ontologies and the confirmed merges of PRs 51, 52, 56 and 57.';
+ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
+  qa:agent_turn.py, st:, ht:, ot:, <pull/51>, <pull/52>, <pull/54>, <pull/54/files>, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/57>, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63.
+
+:renewOnlyOriginalAttachedClaim a d:;
+l: 'Keep lease renewal tied to the attached child and its original claim';
+in: :boundHostLeaseRenewalChange;
+on: :boundHostLeaseRenewal, :supervisedWorkerLoop, :signingSession;
+n: 'Use the existing signer session and a private snapshot of the launch binding for bounded heartbeat requests. Stop renewal on observed exit, binding mismatch or rejection. Retry transient failures within a bounded window. Share the Stop hook delivery lock and let an in-flight request settle within its budget. Isolate the heartbeat subprocess from attached terminal interrupts while preserving its time budget. Keep the renewal outcome and observed exit status for review with signed tix status. Keep explicit completion and acknowledgement as the gates for successful handoff.';
+ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py, qa:agent_turn.py.
+
 :history :includes :phaseAcceptanceGatesPr.
 
 :phaseAcceptanceGatesPr a pr:;
@@ -1594,7 +1612,7 @@ m: c:9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9; at: '2026-12-06T06:28:32Z'^^dt:;
 f: :scopedKnowledgePlan, er:, :freshTixIntakeChange;
 i: 'verify-rdf-ingress-and-growth';
 on: :imports,rf:,cx:,:currentOntologyIntake,:reviewedProposals,:cli,v:,rg:;
-n: 'Extends the scoped knowledge graph plan with phased delivery of a deterministic upload format, indexed immutable source revisions, staged signed publication, depth-limited retrieval and cross-host qualification. Specifies how to evaluate the ingress changes from open PR 38 and qualify the checked-in history, specification and Geas fixtures. Reconciles the recorded merges of PRs 41 and 43.';
+n: 'Extends the scoped knowledge graph plan with phased delivery of a deterministic upload format, indexed immutable source revisions, staged signed publication, depth-limited retrieval and cross-host qualification. Specifies how to evaluate the ingress changes proposed in PR 38 and qualify the checked-in history, specification and Geas fixtures. PR 38 later closed without merging. Reconciles the recorded merges of PRs 41 and 43.';
 ev: <pull/44>, <pull/44/files>, linkedRdfPlan:, <pull/38>, <pull/41>, <pull/43>, st:, ht:, ot:.
 
 :planRepeatableRdfUpload a d:;
@@ -1772,7 +1790,7 @@ m: c:8b74606411de2fb2808deecb572e2db5408a2dab; at: '2026-12-06T08:24:03Z'^^dt:;
 f: :agentActivityPlan, :boundHostActivityChange;
 on: :boundGitActivity, :boundHostActivity, :taskActionEvidence, hooks:, rg:;
 n: 'Delivers Git evidence from phase 3 of the agent activity dashboard plan. Adds host-local command and ref observations under the existing A2 outbox binding. Extends the version 1 Git ref payload to distinguish repository and worktree scopes and to represent a symbolic HEAD change at the same object ID. Keeps separate author and commit timestamps. Twelve real Git fixtures exercise custom hooks, read and failure evidence, external changes, symbolic HEAD transitions, simultaneous linked worktrees, exclusion, batch receipts and unavailable storage. Independent Claude review identified two gaps. Follow-up regressions verify that a newly excluded ref produces a gap without exposing its name and that an unavailable collector import preserves Git output and exit status. A broader independent review reproduced cross-task shared-ref name exposure and false HEAD attribution after a transient nested run. The collector now fences snapshot comparisons with local run presence, suppresses ambiguous evidence and resets its baseline. A SQLite contention fixture verifies that successful collection resumes with a coverage gap before reporting further changes. A separate fixture verifies that a continuing observation failure records its closing interval when the checkout returns. The launcher fixture checks distinct signed runs across a supervised handoff. The eight signed HTTP action tests passed on native SQLite and local workerd, including round-trip and exact replay of real collector envelopes, acceptance of symbolic targets and rejection of invalid scope or unknown fields. Reconciles both repository ontologies and records the verified merge of PR 49.';
-ev: <pull/52>, <pull/52/files>, c:42ac9c5473184e868dacae59fd39d85c709fe1df,
+ev: <pull/52>, <pull/52/files>, c:8b74606411de2fb2808deecb572e2db5408a2dab, c:42ac9c5473184e868dacae59fd39d85c709fe1df,
   <blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#3-capture-git-evidence>,
   b:integrations\/agent-turn\/scripts\/git_activity_capture.py, b:integrations\/agent-turn\/scripts\/activity.py,
   b:integrations\/agent-turn\/scripts\/agent-launch.py, b:crates\/domain\/src\/actions\/input.rs,
@@ -1810,7 +1828,7 @@ i: 'rdf-publication-a2';
 f: :deterministicRdfUploadA1Change, :linkedRdfPublicationPlan;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding, rg:;
 n: 'Implements section A packing and manifest in the shared Rust RDF codec. Golden vectors fix manifest bytes and the digests for single-part and multipart inputs. A compile-time check keeps the maximum raw part and manifest sizes under 64 KiB. Regression tests cover repeated triples across the statement boundary, exact-fit and oversized statements, and manifest bounds. The release profiling test exercised the checked-in graphs before PR association (1,072 specification statements and 2,547 history statements), representative generated statement counts, and exact and over-limit inputs. Reconciles the recorded merge of PR 49.';
-ev: <pull/51>, <pull/51/files>, linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
+ev: <pull/51>, <pull/51/files>, c:0fc81cf926675964c2089d46b78619fe128e9926, linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
   <pull/49>, c:eda2748d2bd9072169c89a0e1c6d35c0a5f80452, st:, ht:, ot:.
 
 :bindOrderedRdfPartDigests a d:;
@@ -1825,7 +1843,8 @@ ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs
 
 :reviewedWorkflowQueueRecoveryChange a pr:;
 l: 'docs(workflow): recover the queue and qualify durable handoffs';
-no: 57; :url <pull/57>; s: 'open';
+no: 57; :url <pull/57>; s: 'merged';
+m: c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63; at: '2026-12-07T05:50:21Z'^^dt:;
 f: :workflowHandoffPlan, :workflowOntologyHandoffsPlan;
 on: :queueRecoveryGuidance, :workflowPluginQualification, :reviewedPullRequestIntegration, wf:, :phaseAcceptanceGates, :workflowPackageEvaluation,
   :handoff, :queue, lr:, :workflowQueueWatches, :phasedCoordinatorGuidance, :recoveryReports, v:, rg:;
