@@ -1,14 +1,14 @@
 # Tixology
 
-Tixology keeps software agents up to date as they build. The team records what the software must do and why. Each time an agent claims a work item, it gets the current specifications and decisions that it has permission to read.
+Tixology keeps software agents up to date as they build. The team records what the software must do and why. Each time an agent claims a tix, it gets the current specifications and decisions that it has permission to read.
 
 ## Why Tixology exists
 
-A few minutes can change the meaning of an assignment. Suppose one agent changes the unit for a timeout from seconds to milliseconds. A reviewer accepts the decision. Another agent updates the server. A third agent starts the client with the specification it read an hour ago. The client sends `10` for a ten-second wait. The server waits only ten milliseconds. Both agents can pass their own tests and still produce an incompatible system.
+A few minutes can change the meaning of an assignment. Suppose one agent changes the unit for a timeout from seconds to milliseconds. A reviewer accepts the decision. Another agent updates the server. A third agent starts the client with the specification it read an hour ago. The client sends `10` for a ten-second wait. The server waits only ten milliseconds. The server agent and the client agent can each pass their tests. The two programs still disagree.
 
 The time between changes can be short even in this project. Within 46 minutes, the team merged a Turtle encoder, a workflow validator, and support for recording Git activity. A worker that waited through those changes could start its next assignment with all three missing from its original instructions. [Encoder PR](https://github.com/Epiphytic/tixology/pull/46) · [Validator PR](https://github.com/Epiphytic/tixology/pull/48) · [Git activity PR](https://github.com/Epiphytic/tixology/pull/52)
 
-**Tix** means tickets. It also sounds like the ticks of a clock. Each claim is a time to check what has changed. Two agents need to agree on the unit for that timeout. With 20, 200, or 2,000 agents, each worker still needs to know which decisions affect its part of the project. These team sizes are targets for the [implementation and load test plan](docs/superpowers/plans/2026-12-06-current-intent-at-claim.md).
+**Tix** stands for tickets. It also sounds like the ticks of a clock. Each claim is a time to check what has changed. Two agents need to agree on the unit for that timeout. With 20, 200, or 2,000 agents, each worker still needs to know which decisions affect its part of the project. These team sizes are targets for the [implementation and load test plan](docs/superpowers/plans/2026-12-06-current-intent-at-claim.md).
 
 Today, a claim retrieves current project knowledge and retains the accepted instructions for the tix. The next step is to show which other agents have active tix on the same interface. See the [intake assessment](docs/intent-at-intake.md).
 
@@ -33,7 +33,9 @@ The installer verifies the binary against the release commit and the Epiphytic b
 
 ## Project references
 
-Use the [ontology README](docs/ontology/README.md) for the specification, history, graph queries, and import examples. See [project memory](docs/history.md) to record decisions. See the [watch protocol](docs/watches.md) to follow changes to a tix.
+For a manual production deployment, run `tix init deploy prod` from the operator checkout.
+
+Use the [ontology README](docs/ontology/README.md) for the specification, history, graph queries, and import examples. See [project memory](docs/history.md) to record decisions. See the [watch protocol](docs/watches.md) to follow changes to a tix or a branch.
 
 ## Verification
 

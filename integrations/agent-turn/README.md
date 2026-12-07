@@ -26,7 +26,7 @@ claude --plugin-dir "$plugin"
 agy plugin install "$plugin"
 ```
 
-- **Codex.** Use `/hooks` to review and trust the SessionStart and Stop commands. Review each change before you trust a new hook definition.
+- **Codex.** Use `/hooks` to review the commands before you trust them. The [hook manifest](hooks/hooks.json) lists SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop. Review each change before you trust a new hook definition.
 - **Claude Code.** Start the host with `--plugin-dir` to load the hooks.
 - **Antigravity.** The installer reads the plugin's root hook configuration and installs the `tixology-turn` hook.
 

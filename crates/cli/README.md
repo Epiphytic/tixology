@@ -19,7 +19,7 @@ tix --version
 
 The default server address is `http://127.0.0.1:8787`. The default project ID uses the hostname and the last two directory names. For example, the directory `/repos/tixology` on host `atlas` gives the ID `atlas-repos-tixology`.
 
-Use `--origin`, `--project`, or `--profile` to change these settings. The CLI saves the server address and project in `$XDG_CONFIG_HOME/tixology/client.env`. If you use the default configuration directory, the path is `$HOME/.config/tixology/client.env`.
+Use `--origin`, `--project`, or `--profile` to change these settings. The CLI saves the server address and project in `$XDG_CONFIG_HOME/tixology/client.env`. If `XDG_CONFIG_HOME` is not set, the CLI uses `$HOME/.config/tixology/client.env`.
 
 Credentials in the environment take precedence over the saved profile. If you use `TIXOLOGY_SECRET_KEY` during setup, keep it available in the shell that signs later commands.
 

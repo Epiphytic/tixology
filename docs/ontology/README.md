@@ -10,7 +10,7 @@ Use this guide to find the intent, decisions, and evidence for a tix. Run the ex
 
 ## Start a tix
 
-Read the project purpose at `urn:tixology:repo:projectPurpose`. At each claim, read the current specifications and decisions that you have permission to see. Use the assignment and rules from the accepted work revision. Check related active tix when a change affects a shared interface. Record your decisions so the next agent can use them.
+Read the project purpose at `urn:tixology:repo:projectPurpose`. At each claim, read the current specifications and decisions that you have permission to see. Use the assignment and rules from the accepted work revision. Use a [context export](#context-exports) to inspect shared interfaces. Use `tix status ID` to check a known related tix. Record your decisions so the next agent can use them.
 
 Git holds the reviewed source files. Agents receive published data through the service. The [repository instructions](../../AGENTS.md) explain how to publish and verify each source. See the [intake assessment](../intent-at-intake.md) for current limits.
 
@@ -44,12 +44,12 @@ Use `{"mode":"forest"}` for all readable nodes or `{"mode":"subtree","id":"parse
 Configure the CLI origin, project and signing credentials for your repository. Choose a stable source name for each collection and reuse it when uploading revisions to the same destination.
 
 ```sh
-tixology import turtle /spec/repository/ guide guide.ttl
+tixology import turtle /spec/example/ guide guide.ttl
 tixology import beads /task/release/ tracker .beads/issues.jsonl
 tixology import beads /task/release/ tracker .beads/issues.jsonl --sync
-tixology import turtle /spec/repository/ guide new.ttl --policy trust_import
-tixology import turtle /spec/repository/ guide guide.ttl --base https://example.org/guide/
-echo '{"mode":"import","destination":"/spec/repository/","source":"guide"}' | tixology export turtle -
+tixology import turtle /spec/example/ guide new.ttl --policy trust_import
+tixology import turtle /spec/example/ guide guide.ttl --base https://example.org/guide/
+echo '{"mode":"import","destination":"/spec/example/","source":"guide"}' | tixology export turtle -
 ```
 
 Beads accepts an issue, an array of issues, or one issue per line. Use `-` as the filename for standard input. Omitted issues stay in place. For included issues, omitting `dependencies` preserves source-managed dependencies and `[]` clears them. A committed batch returns counts named `created`, `updated`, and `skipped`.
