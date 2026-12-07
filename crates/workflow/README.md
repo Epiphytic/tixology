@@ -160,5 +160,37 @@ proof remain private workflow evidence.
 This evidence establishes project-scoped credential provisioning and
 possession. Physical checkout state requires a separately trusted host
 signal. The development runtime still fences managed tix from the legacy
-ready, watch, and claim paths. Artifact publication and role dispatch remain
-separate transitions.
+ready, watch, and claim paths.
+
+### Builder artifact handoff
+
+For either built-in workflow, the enrolled builder signs
+`POST /tasks/ID/workflow/events` with the full
+`https://tixology.dev/workflows/reviewed-build#submit-transition` IRI, the
+`artifact-ready` state IRI, the pinned workflow digest, the effective work
+revision, an idempotency key, and the same `enrollment_grant_id` recorded at
+enrollment. Include an `artifact` object with `base` and `head` Git commit
+hashes, the lowercase `sha256` of the patch bytes, and the UTF-8 `patch`.
+Generate the patch with `git diff --binary --no-ext-diff --no-textconv BASE HEAD`.
+The patch limit is 32 KiB and the signed JSON envelope limit is 64 KiB,
+including any JSON escaping.
+
+The server hashes the supplied bytes and commits the immutable patch,
+transition receipt, and `ontology-ready` state together. Sign a new request
+with the same input and operation key to retrieve the original receipt while
+the enrollment grant remains live. A changed request using that key
+conflicts. If the grant is revoked before submission, the builder loses the
+ability to advance. Recovery with a new builder requires a role reassignment
+transition.
+
+Readers with task read authority can discover the digest and other artifact
+metadata at `GET /tasks/ID/workflow` and retrieve the bytes at
+`GET /tasks/ID/workflow/artifacts/SHA256`. The server validates the byte
+digest and records the builder's signed commit IDs. The ontology-review
+adapter must verify that the retrieved patch matches the declared base and
+head before it can record approval. Ontology review and role dispatch need
+their own adapters.
+
+Use `python3 qa/workflow_artifact_recovery.py` from the repository root to
+verify retrieval and replay across abrupt host restarts on SQLite and local
+workerd. Add `--patch-bytes 32768` to exercise the patch size limit.

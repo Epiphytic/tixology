@@ -99,6 +99,7 @@ PREFIX w2Runtime: <blob/ade887feaff38c0a1dc0c60ff4b9932e3b860b2e/>
 PREFIX w2RuntimeHardening: <blob/b40f4a7e8d4d34505e86d2116e78378c4527a80c/>
 PREFIX w2Intake: <https://github.com/Epiphytic/tixology/blob/0558f5e2f3c90127c6105fe1f43abb35879fd54b/>
 PREFIX w2Suggestion: <https://github.com/Epiphytic/tixology/blob/9b077839a6be5270b6f135333ec372690062d3bb/>
+PREFIX w2Artifact: <blob/a39cf669c16f163660912523e78578bdab42fe29/>
 PREFIX w2SuggestionFix: <https://github.com/Epiphytic/tixology/blob/dcc369a4d9367d652e072bc1be32188f66b89cec/>
 
 :history a :History;
@@ -1546,7 +1547,7 @@ ev: w2Plan:\#2c-persist-role-handoffs-and-evidence, w2Plan:\#2d-reconcile-merges
 :taskPriorityChange a pr:;
 l: 'feat(tasks): prioritize eligible tix';
 no: 55; :url <pull/55>; s: 'merged';
-mc: c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0; at: '2026-12-07T06:11:25Z'^^xsd:dateTime;
+m: c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0; at: '2026-12-07T06:11:25Z'^^dt:;
 ev: <pull/55>, <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff,
   c:8ef4312715e43cfdfe403ea23f01e822b0cdf8c4;
 on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
@@ -1774,12 +1775,13 @@ ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_pac
 :workflowRuntimePinningChange a pr:;
 l: 'feat(workflow): prototype immutable task workflow pins';
 no: 50; :url <pull/50>; s: 'open';
-f: :workflowPackageValidatorChange;
+f: :workflowPackageValidatorChange, :taskPriorityChange;
 i: 'tixology-knf.2.1';
 on: wf:, :phaseAcceptanceGates, :workflowRuntimePinning, :workflowPhaseIntake, :workflowSuggestionIntake,
-  :workflowLegacyFencing, :workflowCredentialEnrollment, :reviewedProposals, :cliWorkflowStatus, :queue, lr:, :workflowQueueWatches,
-  :beadsImports, mg:, rg:;
-n: 'Open draft PR 50 is the preproduction W2a runtime prototype. It originally targeted the validator branch at 95620cb. After validator PR 48 merged, PR 50 was retargeted to main at 064ca0c. The runtime branch incorporated that base at 009f2b0, the baseline for the phase intake follow-up. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. The phase intake follow-up at 0558f5e adds the first trusted signed transition for the predetermined-tree package. It checks live reviewer independence and stored prerequisites, advances the exact tix to enrollment and records an immutable receipt with scoped readback. The suggestion intake follow-up at 9b07783 builds on draft head 0b3e12b, which incorporates main at 0fc81cf. It advances a pinned suggestion-pool child to enrollment using the exact visible approved follow-up at the current child revision and the original reviewer. Independent review found that this implementation also gated suggestion intake on prerequisites. The correction at dcc369a records only the proposal as suggestion review evidence and defers readiness to enrollment. Phase intake continues to check and record prerequisites. The enrollment follow-up binds independent scoped credential provisioning and a signed possession check to the exact tix package and revision. Artifact publication and role dispatch remain unwired. This entry also covers reconciliation of both repository ontology graphs for these follow-ups.';
+  :workflowLegacyFencing, :workflowCredentialEnrollment, :workflowArtifactSubmission, :reviewedProposals,
+  :cliWorkflowStatus, :queue, lr:, :workflowQueueWatches,
+  :beadsImports, :taskPriority, mg:, rg:;
+n: 'Open draft PR 50 is the preproduction W2a runtime prototype. It originally targeted the validator branch at 95620cb. After validator PR 48 merged, PR 50 was retargeted to main at 064ca0c. The runtime branch incorporated that base at 009f2b0, the baseline for the phase intake follow-up. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. The phase intake follow-up at 0558f5e adds the first trusted signed transition for the predetermined-tree package. It checks live reviewer independence and stored prerequisites, advances the exact tix to enrollment and records an immutable receipt with scoped readback. The suggestion intake follow-up at 9b07783 builds on draft head 0b3e12b, which incorporates main at 0fc81cf. It advances a pinned suggestion-pool child to enrollment using the exact visible approved follow-up at the current child revision and the original reviewer. Independent review found that this implementation also gated suggestion intake on prerequisites. The correction at dcc369a records only the proposal as suggestion review evidence and defers readiness to enrollment. Phase intake continues to check and record prerequisites. The enrollment follow-up binds independent scoped credential provisioning and a signed possession check to the exact tix package and revision. At the enrollment revision, artifact submission and role dispatch were still unwired. The artifact follow-up at f5f62e8 builds on draft head 3a8f7c4. It accepts a signed UTF-8 patch from the enrolled builder, hashes its bytes, and commits the immutable artifact, receipt and ontology-ready state together. Task readers can retrieve the patch by tix and digest. Revision a39cf66 specifies that a future ontology-review adapter must verify Git base/head correspondence before approval. The combined draft keeps priority and workflow storage at distinct schema versions and retains priority ordering for eligible legacy work. Ontology review, technical review, role dispatch, integration and closeout remain unwired. This entry also covers reconciliation of both repository ontology graphs for these follow-ups.';
 v: 'Draft verification reported on native SQLite and local workerd: seven workflow_runtime cases, eight phase_acceptance cases and the workflow_pin_blocks_completion_from_a_source_import case on each host. The signed CLI workflow_status_requests_scoped_server_readback test also passed. At b40f4a7, the SQLite phase_acceptance_upgrade suite passed both tests. Its v15-to-v16 case verifies that the migration preserves an existing lease and creates no pins. It also checks that the database rejects package updates and deletes, pin digest updates, and pin deletes. The full local workerd suite passed with schema version 16 and empty workflow storage after upgrade from v2, including migration rollback checks. The signed workflow and phase cases passed again on both hosts after hardening.';
 v: 'Phase intake follow-up verification reported thirteen workflow_runtime and eight phase_acceptance cases on each of native SQLite and local workerd, including scoped receipt readback after revoking review authority while retaining read scope. The Beads regression rejected a source edit to reviewed work and preserved the reviewed title. The SQLite v16-to-v17 test preserved existing pins and rejected receipt updates and deletes. The full local workerd suite verified migration from v2 to v17, including rollback and empty receipt storage after upgrade. A 30-tix run on each host produced equal normalized receipts, workflow readbacks and legacy ready queue outputs.';
 v: 'On both native SQLite and local workerd, the initial suggestion intake run passed fourteen workflow_runtime and eight phase_acceptance cases. The live-only delegation check then returned 200 where the regression expected 403 after revocation on both hosts. The independent review rebuilt from the draft checkout and passed fifteen workflow_runtime and eight phase_acceptance cases per host at 926d38b. It verified delegation denial before and after revocation, rejection of a stale approved child revision, and a successful intake and exact retry by the original reviewer.';
@@ -1787,7 +1789,9 @@ v: 'The readiness regression initially failed on native SQLite and local workerd
 v: 'The earlier suggestion intake profile used 30 tix per host. Native SQLite median and p95 times were 5.572 and 6.199 ms for signed intake, 3.205 and 3.653 ms for scoped receipt readback, and 3.100 and 3.441 ms for an idempotent retry. Local workerd times were 5.038 and 9.751 ms, 3.286 and 5.208 ms, and 3.447 and 5.358 ms for the same operations. Both hosts returned equal normalized receipts, workflow state and legacy ready queue results.';
 v: 'Claude verified the fixes for issuer authority derived from the builder and for unchecked ancestry on companion grants. The final enrollment run at 3a8f7c4 passed 26 workflow_runtime, eight phase_acceptance and two workflow import cases on each host. The import cases check that a source import cannot complete a pinned tix or change its reviewed revision.';
 v: 'The same 30 enrollment traces produced matching normalized receipts on native SQLite and local workerd. The p95 times for provision, enroll and exact retry were 4.294, 4.929 and 3.365 ms on native SQLite and 6.243, 5.422 and 4.895 ms on local workerd.';
-v: 'The pending ontology reconciliation passed cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+v: 'Before artifact integration, signed tests passed on native SQLite and local workerd. On each host, the tasks suite passed five cases, phase_acceptance passed eight and workflow_runtime passed 27. The priority and pin test checks that ready and claim-next select ranked unpinned work and that a direct claim on a pinned tix returns 409, even when that tix has the highest priority.';
+v: 'Artifact follow-up verification reported 29 workflow_runtime cases on each of native SQLite and local workerd, plus the separate restart recovery scenario on each host. The runtime cases cover both built-in packages, digest and size validation, scoped retrieval, conflicting and concurrent submissions, exact replay under a live grant, and replay denial after revocation. python3 qa/workflow_artifact_recovery.py runs the restart scenario with the 147-byte fixture patch. The --patch-bytes 32768 run exercises the maximum patch size. For both sizes, the harness kills each host after enrollment and again after successful submission. After restart, the test checks the stored state and event ID. It hashes and applies the downloaded patch in a separate fixture checkout and verifies that an exact replay returns the original receipt. The future review adapter must check the Git base and head declarations. Rust domain checks and WASM Clippy were also reported.';
+v: 'Combined host verification is pending.';
 ev: <pull/50>, <pull/50/files>, c:3a8f7c43079371af71bd8d0250d3a3a7e5987f64,
   c:7f63109244c97b696984ad58ea3e32f3e689356e, test:workflow_runtime.rs, test:phase_acceptance.rs, test:imports.rs,
   c:f47255ccdabf512fba077463a83acbf5c3b69c07, c:dcc369a4d9367d652e072bc1be32188f66b89cec,
@@ -1809,9 +1813,17 @@ ev: <pull/50>, <pull/50/files>, c:3a8f7c43079371af71bd8d0250d3a3a7e5987f64,
   w2Intake:crates\/worker\/tests\/local.py,
   w2Intake:docs\/ontology\/specification.ttl, w2Intake:docs\/ontology\/history.ttl,
   w2Suggestion:qa\/tests\/workflow_runtime.rs, w2Suggestion:qa\/tests\/phase_acceptance.rs,
-  w2SuggestionFix:qa\/tests\/workflow_runtime.rs, w2SuggestionFix:qa\/tests\/phase_acceptance.rs, ot:;
+  w2SuggestionFix:qa\/tests\/workflow_runtime.rs, w2SuggestionFix:qa\/tests\/phase_acceptance.rs,
+  c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0, c:4c4cc19252c4b1912183aa82c63c355aefc89352,
+  c:065b3fc83768a3ebe5a9555483b39691644f6d79, c:ac067f14c663cddc027ac6875f83f117ed34cc42,
+  c:f5f62e856abde6eb059009817d049d66ae47e1a3, c:a39cf669c16f163660912523e78578bdab42fe29,
+  ms:0016_task_priority.sql, ms:0017_workflow_packages.sql, ms:0018_workflow_transition_receipts.sql,
+  ms:0019_workflow_enrollment.sql, ms:0020_workflow_artifacts.sql, test:tasks.rs,
+  w2Artifact:qa\/tests\/workflow_runtime.rs, w2Artifact:qa\/workflow_artifact_recovery.py,
+  w2Artifact:qa\/fixtures\/workflow-builder.patch, ot:;
 r:seeAlso :recordTrustedWorkflowPhaseIntake, :recordTrustedWorkflowSuggestionIntake,
-  :deferSuggestionReadinessToEnrollment, :bindEnrollmentCredentialToWorkflowRevision, :orderPriorityAndWorkflowMigrations.
+  :deferSuggestionReadinessToEnrollment, :bindEnrollmentCredentialToWorkflowRevision,
+  :orderPriorityAndWorkflowMigrations, :storeScopedBuilderArtifact, :verifyBuilderArtifactGitCorrespondence.
 
 :pinWorkflowAtFirstAuthorizedAcceptance a d:;
 l: 'Pin one server-validated digest at first authorized acceptance in preproduction';
@@ -1980,17 +1992,20 @@ on: :workflowCredentialEnrollment, :workflowRuntimePinning, :workflowLegacyFenci
 n: 'Use a designated issuer to provision one live scope for the exact tix path and reviewed revision. Check the parent lineage of each read, claim and optional write grant. Reject the lineage if it includes the reviewer or builder as a recipient or an issuer on a grant with a parent. For new enrollment, check the full claim lineage for the reviewer and the ancestry above the builder’s grant for the builder. Save the claim grant binding atomically. Require the builder to prove key possession under live authority. Keep grant lineage and evidence private. An exact retry returns the recorded result under current authority. A separate trusted host signal is required to verify checkout state.';
 ev: c:7f63109244c97b696984ad58ea3e32f3e689356e, c:3a8f7c43079371af71bd8d0250d3a3a7e5987f64,
   <blob/3a8f7c43079371af71bd8d0250d3a3a7e5987f64/migrations/0018_workflow_enrollment.sql>,
-  b:crates\/domain\/src\/workflow_enrollment.rs, b:crates\/domain\/src\/workflow_events.rs, b:crates\/domain\/src\/provision.rs,
+  ms:0019_workflow_enrollment.sql, b:crates\/domain\/src\/workflow_enrollment.rs, b:crates\/domain\/src\/workflow_events.rs, b:crates\/domain\/src\/provision.rs,
   test:workflow_runtime.rs, b:crates\/domain\/tests\/phase_acceptance_upgrade.rs, b:crates\/worker\/tests\/local.py, <pull/50/files>.
 
 :orderPriorityAndWorkflowMigrations a d:;
 l: 'Reserve distinct schema versions for priority and workflow storage';
 in: :workflowRuntimePinningChange;
-on: mg:, :taskPriority, :workflowRuntimePinning, :workflowPhaseIntake, :workflowCredentialEnrollment;
-n: 'Keep task priority at version 16. Assign versions 17, 18 and 19 to workflow packages and pins, transition receipts and enrollment, in that order. The earlier workflow draft used versions 16 through 18 for those three migrations. Detect an earlier workflow schema from the presence of the pins table and the absence of the priority index. Add priority and apply only the remaining workflow migrations. Version 20 is reserved for the planned trusted artifact migration.';
+on: mg:, :taskPriority, :workflowRuntimePinning, :workflowPhaseIntake, :workflowCredentialEnrollment,
+  :workflowArtifactSubmission, :workflowLegacyFencing, :queue;
+n: 'Keep task priority at version 16. Assign versions 17, 18 and 19 to workflow packages and pins, transition receipts and enrollment, in that order. The earlier workflow drafts used versions 16 through 19 for packages, receipts, enrollment and artifact storage. Detect an earlier workflow schema from the presence of the pins table and the absence of the priority index. Add priority and apply only the remaining migrations. Use version 20 for immutable artifact storage. Preserve existing pins and artifacts from workflow-only drafts and assigned priorities from the released priority schema. In the legacy queue, apply priority only to eligible unpinned tix.';
 ev: <pull/50/files>, <pull/55/files>, ms:0016_task_priority.sql, ms:0017_workflow_packages.sql,
-  ms:0018_workflow_transition_receipts.sql, ms:0019_workflow_enrollment.sql, b:crates\/domain\/src\/lib.rs,
-  b:crates\/native\/src\/store.rs, b:crates\/domain\/tests\/phase_acceptance_upgrade.rs, b:crates\/worker\/tests\/local.py,
+  ms:0018_workflow_transition_receipts.sql, ms:0019_workflow_enrollment.sql, ms:0020_workflow_artifacts.sql,
+  b:crates\/domain\/src\/lib.rs, b:crates\/native\/src\/store.rs, b:crates\/worker\/src\/lib.rs,
+  b:crates\/domain\/tests\/phase_acceptance_upgrade.rs, b:crates\/worker\/tests\/local.py,
+  test:workflow_runtime.rs, c:4c4cc19252c4b1912183aa82c63c355aefc89352,
   w2RuntimeHardening:migrations\/0016_workflow_packages.sql, w2Intake:migrations\/0017_workflow_transition_receipts.sql,
   <blob/3a8f7c43079371af71bd8d0250d3a3a7e5987f64/migrations/0018_workflow_enrollment.sql>.
 
@@ -2075,10 +2090,11 @@ ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-pref
 :devTestDeploymentChange a pr:;
 l: 'docs(agents): authorize dev deployments for testing';
 no: 59; :url <pull/59>; s: 'merged';
-mc: c:9d30b08c55f102311bc883c581a32c8f5bd09700; at: '2026-12-07T06:04:13Z'^^xsd:dateTime;
+m: c:9d30b08c55f102311bc883c581a32c8f5bd09700; at: '2026-12-07T06:04:13Z'^^dt:;
 on: :devTestDeployment, cfsite:, rg:;
 n: 'Records standing authorization for dev test deployments and scoped canaries. Updates both repository ontologies and records the merge of PR 54.';
-ev: <pull/59/files>, c:6d5668b3a3727f262b7f120cf16030d51471dcac, <pull/54>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032, st:, ht:, ot:.
+ev: <pull/59>, <pull/59/files>, c:9d30b08c55f102311bc883c581a32c8f5bd09700,
+  c:6d5668b3a3727f262b7f120cf16030d51471dcac, <pull/54>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032, st:, ht:, ot:.
 
 :authorizeDevTestDeployments a d:;
 l: 'Authorize dev test deployments and scoped canaries';
@@ -2086,3 +2102,21 @@ in: :devTestDeploymentChange;
 on: :devTestDeployment, cfsite:;
 n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
 ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.
+
+:storeScopedBuilderArtifact a d:;
+l: 'Commit the signed artifact bytes, receipt and workflow state together';
+in: :workflowRuntimePinningChange;
+on: :workflowRuntimePinning, :workflowArtifactSubmission, :workflowCredentialEnrollment, :cliWorkflowStatus, mg:;
+n: 'Require the same builder and live scoped claim grant as enrollment. Hash the supplied patch bytes and store the immutable patch separately from compact receipt evidence in the state transition transaction. Bind the request fingerprint to the artifact metadata, including its content digest and declared Git base and head, so an authorized exact retry can recover its original receipt. Scope digest lookup to the tix and its readers, so independent readback remains available after the uploader loses submission authority.';
+ev: c:f5f62e856abde6eb059009817d049d66ae47e1a3, w2Artifact:crates\/domain\/src\/workflow_artifacts.rs,
+  w2Artifact:crates\/domain\/src\/workflow_events.rs, w2Artifact:migrations\/0020_workflow_artifacts.sql,
+  ms:0020_workflow_artifacts.sql, w2Artifact:qa\/tests\/workflow_runtime.rs,
+  w2Artifact:qa\/workflow_artifact_recovery.py, w2Artifact:qa\/fixtures\/workflow-builder.patch.
+
+:verifyBuilderArtifactGitCorrespondence a d:;
+l: 'Require Git base and head correspondence before ontology review approval';
+in: :workflowRuntimePinningChange;
+on: :workflowArtifactSubmission, :workflowRuntimePinning;
+n: 'Treat the recorded base and head as builder declarations. Before recording approval, require the future ontology-review adapter to verify that the retrieved patch matches those Git commits. The restart fixture verifies exact byte recovery and patch application in a fixture checkout. Its declared base and head are test values.';
+ev: c:a39cf669c16f163660912523e78578bdab42fe29, w2Artifact:crates\/workflow\/README.md\#builder-artifact-handoff,
+  w2Artifact:qa\/tests\/workflow_runtime.rs, w2Artifact:qa\/fixtures\/workflow-builder.patch.

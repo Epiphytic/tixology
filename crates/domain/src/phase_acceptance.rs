@@ -179,7 +179,7 @@ fn conflict(message: &str) -> Failure {
     Failure::new(409, message)
 }
 
-fn validate_revision(revision: &str) -> Result<(), Failure> {
+pub(super) fn validate_revision(revision: &str) -> Result<(), Failure> {
     if matches!(revision.len(), 40 | 64)
         && revision
             .bytes()

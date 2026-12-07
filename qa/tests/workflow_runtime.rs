@@ -15,9 +15,14 @@ fn post(project: &Project, key: u8, route: &str, body: Value, status: u16) -> Va
 
 fn setup() -> Project {
     let project = Project::new();
+    setup_project(&project);
+    project
+}
+
+fn setup_project(project: &Project) {
     project.bootstrap();
     post(
-        &project,
+        project,
         1,
         "/phases",
         json!({"id":"release","path":"/task/release/"}),
@@ -25,14 +30,13 @@ fn setup() -> Project {
     );
     for id in ["managed", "legacy"] {
         post(
-            &project,
+            project,
             1,
             "/nodes",
             json!({"id":id,"path":format!("/task/release/{id}/"),"title":id}),
             201,
         );
     }
-    project
 }
 
 #[test]
@@ -735,6 +739,15 @@ fn suggestion_intake_requires_the_original_approved_followup_and_reviewer() {
     let mut event = enrollment_event(provisioned["grants"][0]["id"].as_str().unwrap());
     event["workflow_digest"] = json!(POOL);
     assert_eq!(post(&p, 5, route, event, 200)["to_state"], ARTIFACT_READY);
+    let mut artifact = artifact_event(
+        provisioned["grants"][0]["id"].as_str().unwrap(),
+        BUILDER_PATCH,
+    );
+    artifact["workflow_digest"] = json!(POOL);
+    let submitted = post(&p, 5, route, artifact, 200);
+    assert_eq!(submitted["to_state"], ONTOLOGY_READY);
+    let workflow = p.check(2, "GET", "/tasks/approved/workflow", None, 200);
+    assert_eq!(workflow["artifact"]["workflow_digest"], POOL);
 
     post(
         &p,
@@ -904,11 +917,16 @@ fn install_enrollment_issuer(p: &Project) {
 
 fn setup_enrollment(issuer: u8, assigned: Option<u8>) -> Project {
     let p = setup();
-    install_enrollment_issuer(&p);
-    install_phase_reviewer(&p, 2, "phase-reviewer");
+    review_for_enrollment(&p, issuer, assigned);
+    p
+}
+
+fn review_for_enrollment(p: &Project, issuer: u8, assigned: Option<u8>) {
+    install_enrollment_issuer(p);
+    install_phase_reviewer(p, 2, "phase-reviewer");
     if let Some(assigned) = assigned {
         post(
-            &p,
+            p,
             1,
             "/tasks/managed/reassign",
             json!({"assignee":pubkey(assigned)}),
@@ -916,7 +934,7 @@ fn setup_enrollment(issuer: u8, assigned: Option<u8>) -> Project {
         );
     }
     post(
-        &p,
+        p,
         1,
         "/tasks/managed/accept",
         json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(issuer)}),
@@ -925,8 +943,7 @@ fn setup_enrollment(issuer: u8, assigned: Option<u8>) -> Project {
     let revision = p.check(1, "GET", "/nodes/managed", None, 200)["version"]
         .as_i64()
         .unwrap();
-    post(&p, 2, MANAGED_EVENTS, phase_event("review", revision), 200);
-    p
+    post(p, 2, MANAGED_EVENTS, phase_event("review", revision), 200);
 }
 
 fn provision_body(signer: u8, branch: &str, revision: i64) -> Value {
@@ -969,7 +986,10 @@ fn enrollment_records_live_provisioned_scope_without_releasing_legacy_builders()
     assert_eq!(post(&p, 3, MANAGED_EVENTS, event.clone(), 200), receipt);
     let current = p.check(3, "GET", "/tasks/managed/workflow", None, 200);
     assert_eq!(current["workflow"]["state"], ARTIFACT_READY);
-    assert_eq!(current["steps"][0]["unavailable"], "missing_adapter");
+    assert_eq!(
+        current["steps"][0]["unavailable"],
+        "artifact_evidence_required"
+    );
     assert_eq!(current["receipts"].as_array().unwrap().len(), 2);
     assert_eq!(p.check(3, "GET", "/tasks/ready", None, 200), json!([]));
 
@@ -1258,4 +1278,256 @@ fn enrollment_issuance_checks_the_ancestry_of_companion_grants() {
         403,
     );
     p.check(3, "GET", "/tasks/managed/workflow", None, 404);
+}
+
+const SUBMIT_ARTIFACT: &str = "https://tixology.dev/workflows/reviewed-build#submit-transition";
+const ONTOLOGY_READY: &str = "https://tixology.dev/workflows/reviewed-build#ontology-ready";
+const BUILDER_PATCH: &str = include_str!("../fixtures/workflow-builder.patch");
+
+fn sha256(data: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    format!("{:x}", Sha256::digest(data.as_bytes()))
+}
+
+fn artifact_event(grant_id: &str, patch: &str) -> Value {
+    json!({
+        "idempotency_key": "submit-builder-patch",
+        "workflow_digest": TREE,
+        "transition": SUBMIT_ARTIFACT,
+        "expected_state": ARTIFACT_READY,
+        "expected_revision": 1,
+        "enrollment_grant_id": grant_id,
+        "artifact": {
+            "base": "b".repeat(40),
+            "head": "a".repeat(40),
+            "sha256": sha256(patch),
+            "patch": patch,
+        }
+    })
+}
+
+#[test]
+fn builder_artifact_is_durable_and_retrievable_by_an_independent_reader() {
+    let p = setup_enrollment(6, None);
+    let grant = provision_enrollee(&p, 6, 3, "/task/release/managed/");
+    post(&p, 3, MANAGED_EVENTS, enrollment_event(&grant), 200);
+    let event = artifact_event(&grant, BUILDER_PATCH);
+    let receipt = post(&p, 3, MANAGED_EVENTS, event.clone(), 200);
+    assert_eq!(receipt["to_state"], ONTOLOGY_READY);
+    assert_eq!(receipt["actor"], pubkey(3));
+    assert_eq!(receipt["work_revision"], 1);
+
+    let workflow = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    assert_eq!(workflow["workflow"]["state"], ONTOLOGY_READY);
+    assert_eq!(workflow["steps"][0]["unavailable"], "missing_adapter");
+    assert_eq!(workflow["receipts"].as_array().unwrap().len(), 3);
+    let artifact = &workflow["artifact"];
+    assert_eq!(artifact["sha256"], event["artifact"]["sha256"]);
+    assert_eq!(artifact["head"], event["artifact"]["head"]);
+    assert_eq!(artifact["base"], event["artifact"]["base"]);
+    assert_eq!(artifact["workflow_digest"], TREE);
+    assert_eq!(artifact["work_revision"], 1);
+    assert_eq!(artifact["bytes"], BUILDER_PATCH.len());
+    assert_eq!(artifact["event_id"], receipt["event_id"]);
+    assert!(artifact.get("patch").is_none());
+
+    let digest = artifact["sha256"].as_str().unwrap();
+    let route = format!("/tasks/managed/workflow/artifacts/{digest}");
+    let downloaded = p.check(2, "GET", &route, None, 200);
+    assert_eq!(downloaded["patch"], BUILDER_PATCH);
+    assert_eq!(sha256(downloaded["patch"].as_str().unwrap()), digest);
+    p.check(7, "GET", &route, None, 404);
+    p.check(
+        2,
+        "GET",
+        &format!("/tasks/legacy/workflow/artifacts/{digest}"),
+        None,
+        404,
+    );
+    assert_eq!(post(&p, 3, MANAGED_EVENTS, event.clone(), 200), receipt);
+
+    let mut altered = artifact_event(&grant, "changed patch");
+    altered["idempotency_key"] = event["idempotency_key"].clone();
+    post(&p, 3, MANAGED_EVENTS, altered, 409);
+    let mut altered = event.clone();
+    altered["artifact"]["head"] = json!("c".repeat(40));
+    post(&p, 3, MANAGED_EVENTS, altered, 409);
+    post(&p, 6, &format!("/grants/{grant}/revoke"), json!({}), 200);
+    post(&p, 3, MANAGED_EVENTS, event, 403);
+    assert_eq!(p.check(2, "GET", &route, None, 200), downloaded);
+    assert_eq!(p.check(3, "GET", "/tasks/ready", None, 200), json!([]));
+}
+
+#[test]
+fn builder_artifact_denies_forged_stale_and_oversize_evidence_without_advancing() {
+    let p = setup_enrollment(6, None);
+    let grant = provision_enrollee(&p, 6, 3, "/task/release/managed/");
+    let event = artifact_event(&grant, BUILDER_PATCH);
+    post(&p, 3, MANAGED_EVENTS, event.clone(), 409);
+    post(&p, 3, MANAGED_EVENTS, enrollment_event(&grant), 200);
+    post(&p, 2, MANAGED_EVENTS, event.clone(), 403);
+    post(&p, 6, MANAGED_EVENTS, event.clone(), 403);
+    post(&p, 7, MANAGED_EVENTS, event.clone(), 404);
+    let mut stale = event.clone();
+    stale["expected_revision"] = json!(2);
+    post(&p, 3, MANAGED_EVENTS, stale, 409);
+    let mut stale = event.clone();
+    stale["workflow_digest"] = json!(POOL);
+    post(&p, 3, MANAGED_EVENTS, stale, 409);
+    let mut forged = event.clone();
+    forged["artifact"]["patch"] = json!("bytes do not match");
+    post(&p, 3, MANAGED_EVENTS, forged, 400);
+    let mut forged = event.clone();
+    forged["artifact"]["head"] = json!("https://example.test/commit");
+    post(&p, 3, MANAGED_EVENTS, forged, 400);
+    let mut forged = event.clone();
+    forged["artifact"]["url"] = json!("https://example.test/artifact");
+    post(&p, 3, MANAGED_EVENTS, forged, 400);
+    let mut forged = event.clone();
+    forged["artifact"]["base"] = forged["artifact"]["head"].clone();
+    post(&p, 3, MANAGED_EVENTS, forged, 400);
+    let wide_json = artifact_event(&grant, &"\t".repeat(32 * 1024 - 1));
+    post(&p, 3, MANAGED_EVENTS, wide_json, 413);
+    post(&p, 3, MANAGED_EVENTS, artifact_event(&grant, ""), 400);
+    let oversized = artifact_event(&grant, &"x".repeat(32 * 1024 + 1));
+    post(&p, 3, MANAGED_EVENTS, oversized, 413);
+    let workflow = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    assert_eq!(workflow["workflow"]["state"], ARTIFACT_READY);
+    assert_eq!(workflow["receipts"].as_array().unwrap().len(), 2);
+    assert_eq!(workflow["steps"][0]["unavailable"], "permission_denied");
+    let owner = p.check(3, "GET", "/tasks/managed/workflow", None, 200);
+    assert_eq!(
+        owner["steps"][0]["unavailable"],
+        "artifact_evidence_required"
+    );
+
+    let max_patch = fixture_patch(32 * 1024);
+    post(
+        &p,
+        3,
+        MANAGED_EVENTS,
+        artifact_event(&grant, &max_patch),
+        200,
+    );
+}
+
+fn fixture_patch(size: usize) -> String {
+    let extra = "x".repeat(size - BUILDER_PATCH.len());
+    format!("{}{extra}\n", BUILDER_PATCH.strip_suffix('\n').unwrap())
+}
+
+#[test]
+fn parallel_artifact_submissions_leave_one_patch_and_receipt() {
+    let p = setup_enrollment(6, None);
+    let grant = provision_enrollee(&p, 6, 3, "/task/release/managed/");
+    post(&p, 3, MANAGED_EVENTS, enrollment_event(&grant), 200);
+
+    let attempts = std::thread::scope(|scope| {
+        [0, 1]
+            .map(|extra| {
+                let p = &p;
+                let patch = fixture_patch(BUILDER_PATCH.len() + extra);
+                let body = artifact_event(&grant, &patch).to_string();
+                scope.spawn(move || {
+                    let signed = p.signed(3, "POST", MANAGED_EVENTS, body.as_bytes());
+                    let (status, _) =
+                        p.send("POST", MANAGED_EVENTS, body.as_bytes(), Some(&signed));
+                    (status, patch)
+                })
+            })
+            .map(|attempt| attempt.join().unwrap())
+    });
+    let winner = attempts.iter().find(|(status, _)| *status == 200).unwrap();
+    assert_eq!(
+        attempts.iter().filter(|(status, _)| *status == 409).count(),
+        1
+    );
+    let workflow = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    let digest = sha256(&winner.1);
+    assert_eq!(workflow["receipts"].as_array().unwrap().len(), 3);
+    assert_eq!(workflow["artifact"]["sha256"], digest);
+    let route = format!("/tasks/managed/workflow/artifacts/{digest}");
+    assert_eq!(p.check(2, "GET", &route, None, 200)["patch"], winner.1);
+}
+
+#[test]
+#[ignore = "run through qa/workflow_artifact_recovery.py"]
+fn builder_artifact_recovers_across_host_restart() {
+    let project = std::env::var("TIXOLOGY_RECOVERY_PROJECT").unwrap();
+    let host = std::env::var("TIXOLOGY_TEST_URL").unwrap();
+    let p = Project(format!("{host}/projects/{project}"));
+    let state = std::path::PathBuf::from(std::env::var_os("TIXOLOGY_RECOVERY_STATE").unwrap());
+    let submitted = state.join("submitted.json");
+    let receipt_path = state.join("receipt.json");
+    let size = std::env::var("TIXOLOGY_RECOVERY_SIZE")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let patch = fixture_patch(size);
+    let digest = sha256(&patch);
+    let route = format!("/tasks/managed/workflow/artifacts/{digest}");
+    let get_state = |principal| p.check(principal, "GET", "/tasks/managed/workflow", None, 200);
+
+    match std::env::var("TIXOLOGY_RECOVERY_PHASE").unwrap().as_str() {
+        "enroll" => {
+            setup_project(&p);
+            review_for_enrollment(&p, 6, None);
+            let grant = provision_enrollee(&p, 6, 3, "/task/release/managed/");
+            post(&p, 3, MANAGED_EVENTS, enrollment_event(&grant), 200);
+            std::fs::write(submitted, artifact_event(&grant, &patch).to_string()).unwrap();
+        }
+        "submit" => {
+            let event = serde_json::from_slice(&std::fs::read(submitted).unwrap()).unwrap();
+            assert_eq!(get_state(3)["workflow"]["state"], ARTIFACT_READY);
+            p.check(2, "GET", &route, None, 404);
+            let timer = std::time::Instant::now();
+            let receipt = post(&p, 3, MANAGED_EVENTS, event, 200);
+            eprintln!("uploaded {} bytes in {:?}", patch.len(), timer.elapsed());
+            assert_eq!(receipt["to_state"], ONTOLOGY_READY);
+            std::fs::write(receipt_path, receipt.to_string()).unwrap();
+        }
+        "retrieve" => {
+            let event = serde_json::from_slice(&std::fs::read(submitted).unwrap()).unwrap();
+            let receipt: Value =
+                serde_json::from_slice(&std::fs::read(receipt_path).unwrap()).unwrap();
+            let workflow = get_state(2);
+            assert_eq!(workflow["workflow"]["state"], ONTOLOGY_READY);
+            assert_eq!(workflow["artifact"]["event_id"], receipt["event_id"]);
+            let timer = std::time::Instant::now();
+            let artifact = p.check(2, "GET", &route, None, 200);
+            eprintln!("downloaded {} bytes in {:?}", patch.len(), timer.elapsed());
+            assert_eq!(sha256(artifact["patch"].as_str().unwrap()), digest);
+            let checkout = state.join("reviewer-checkout");
+            std::fs::create_dir(&checkout).unwrap();
+            std::fs::write(
+                checkout.join("recovered.patch"),
+                artifact["patch"].as_str().unwrap(),
+            )
+            .unwrap();
+            let apply = std::process::Command::new("git")
+                .current_dir(&checkout)
+                .args(["apply", "recovered.patch"])
+                .output()
+                .unwrap();
+            assert!(
+                apply.status.success(),
+                "{}",
+                String::from_utf8_lossy(&apply.stderr)
+            );
+            assert_eq!(
+                std::fs::read_to_string(checkout.join("README.md")).unwrap(),
+                patch
+                    .lines()
+                    .last()
+                    .unwrap()
+                    .strip_prefix('+')
+                    .unwrap()
+                    .to_owned()
+                    + "\n"
+            );
+            assert_eq!(post(&p, 3, MANAGED_EVENTS, event, 200), receipt);
+        }
+        _ => panic!("invalid workflow artifact recovery phase"),
+    }
 }

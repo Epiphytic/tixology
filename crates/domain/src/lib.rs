@@ -32,6 +32,7 @@ mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
+mod workflow_artifacts;
 mod workflow_enrollment;
 mod workflow_events;
 mod workflow_packages;
@@ -100,6 +101,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0017_workflow_packages.sql"),
     include_str!("../../../migrations/0018_workflow_transition_receipts.sql"),
     include_str!("../../../migrations/0019_workflow_enrollment.sql"),
+    include_str!("../../../migrations/0020_workflow_artifacts.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -113,9 +115,9 @@ pub fn pending_project_migrations(
     db: &dyn Db,
     version: usize,
 ) -> Result<impl Iterator<Item = &'static str> + use<>, String> {
-    // The prerelease workflow branch used versions 16–18 before priority
-    // claimed slot 16. Its workflow migrations have identical SQL at 17–19.
-    let prerelease_workflow = (16..=18).contains(&version)
+    // The prerelease workflow branch used versions 16–19 before priority
+    // claimed slot 16. Its workflow migrations have identical SQL at 17–20.
+    let prerelease_workflow = (16..=19).contains(&version)
         && !db
             .query(
                 "SELECT 1 AS workflow_only FROM sqlite_schema
@@ -363,6 +365,11 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events"]) => false,
+        ("GET", ["tasks", id, "workflow", "artifacts", sha256]) => {
+            return operation
+                .read_workflow_artifact(id, sha256)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
                 .read_workflow(id)

@@ -182,7 +182,10 @@ fn workflow_upgrade_from_priority_schema_preserves_ranked_tasks() {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    assert_eq!(priorities, [("urgent".into(), 222), ("ordinary".into(), 100)]);
+    assert_eq!(
+        priorities,
+        [("urgent".into(), 222), ("ordinary".into(), 100)]
+    );
     assert_eq!(
         conn.query_row(
             "SELECT count(*) FROM workflow_enrollment_grants",

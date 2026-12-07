@@ -80,14 +80,17 @@ impl Operation<'_> {
             let digest = pin["digest"].as_str().ok_or_else(Failure::internal)?;
             let state = pin["state"].as_str().ok_or_else(Failure::internal)?;
             let package = self.pinned_workflow_package(digest)?;
-            result["work_revision"] =
-                json!(self.effective_work_revision(id)?.unwrap_or(node.version));
+            let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
+            result["work_revision"] = json!(revision);
             let steps = package
                 .steps_at(state)
                 .map(|(role, event, transition)| {
                     let unavailable = match workflow_adapter(digest, transition.id()) {
                         Some(WorkflowAdapter::Enrollment) => {
                             self.enrollment_blocker(id, &node.path, &pin)?
+                        }
+                        Some(WorkflowAdapter::Artifact) => {
+                            self.artifact_blocker(&node, digest, revision)?
                         }
                         Some(adapter) => self.intake_blocker(id, &node.path, adapter)?,
                         None => Some("missing_adapter"),
@@ -105,6 +108,9 @@ impl Operation<'_> {
                 .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
             result["receipts"] = json!(self.workflow_receipts(id)?);
+            if let Some(artifact) = self.workflow_artifact_metadata(id)? {
+                result["artifact"] = artifact;
+            }
         }
         Ok(result)
     }
