@@ -43,6 +43,7 @@ fn graph_order_prefixes_and_duplicate_statements_do_not_change_the_digest() {
     ))
     .unwrap();
     assert_eq!(graph.digest(), equivalent.digest());
+    assert_eq!(graph.contract_digest(), equivalent.contract_digest());
     assert_ne!(
         graph.digest(),
         validate(&GRAPH.replace("1.0.0", "1.0.1")).unwrap().digest()
@@ -208,4 +209,22 @@ fn rejects_competing_automatic_events_at_the_same_state() {
         "w:event p:tock ; w:to p:done ; w:requireFalse w:phaseReady",
     );
     assert!(validate(&exclusive).is_ok());
+}
+
+#[test]
+fn contract_digest_ignores_only_the_workflow_version() {
+    let package = validate(GRAPH).unwrap();
+    let changed_version = validate(&GRAPH.replace("1.0.0", "1-next")).unwrap();
+    assert_ne!(package.digest(), package.contract_digest());
+    assert_ne!(package.digest(), changed_version.digest());
+    assert_eq!(package.contract_digest(), changed_version.contract_digest());
+    for changed in [
+        GRAPH.replace("w:requireTrue w:phaseReady ;", ""),
+        GRAPH.replace("w:operation w:submitArtifact", "w:operation w:reviewTix"),
+    ] {
+        assert_ne!(
+            package.contract_digest(),
+            validate(&changed).unwrap().contract_digest()
+        );
+    }
 }

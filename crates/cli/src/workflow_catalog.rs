@@ -15,6 +15,7 @@ use tixology_workflow::{
 
 use crate::{CliError, Options, failure, init, input_error, read_workflow_source, setup::config};
 
+mod consent;
 mod preferences;
 
 const NAME: &str = "workflow-catalog.json";
@@ -45,6 +46,15 @@ pub(crate) enum Command {
     Add { file: PathBuf },
     /// Show the metadata of installed workflow packages
     Inspect,
+    /// Manage local consent for compatible updates from the bundled official inventory
+    #[command(subcommand)]
+    Consent(consent::Command),
+    /// Install compatible bundled updates with stored local consent
+    Upgrade {
+        /// Report compatibility and eligibility without changing local files
+        #[arg(long)]
+        preview: bool,
+    },
     /// Select an installed workflow version as a local project preference
     Select { iri: String, version: String },
     /// Show the local workflow preferences for the project
@@ -301,9 +311,14 @@ pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
     let client = init::client_path()
         .ok_or_else(|| input_error("set HOME or an absolute XDG_CONFIG_HOME"))?;
     let directory = client.parent().expect("client path has a directory");
+    match command {
+        Command::Consent(command) => return consent::run(directory, command),
+        Command::Upgrade { preview } => return consent::upgrade(directory, *preview),
+        _ => {}
+    }
     let path = directory.join(NAME);
     let lock_path = directory.join(LOCK_NAME);
-    let exists = check_path(directory, true)?;
+    check_path(directory, true)?;
     check_path(&lock_path, false)?;
 
     let official = bundled_entries()?;
@@ -321,18 +336,10 @@ pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
             });
         }
         Command::Install | Command::Add { .. } => {}
+        Command::Consent(_) | Command::Upgrade { .. } => unreachable!(),
     }
 
-    if !exists {
-        let mut builder = DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.recursive(true).create(directory).map_err(failure)?;
-        check_path(directory, true)?;
-    }
+    ensure_directory(directory)?;
     check_path(&path, false)?;
     let _lock = lock_for_write(directory, &path, &lock_path)?;
     let mut catalog = Catalog::read(&path, &official)?;
@@ -361,3 +368,19 @@ pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
     }
     catalog.print()
 }
+
+fn ensure_directory(directory: &Path) -> Result<()> {
+    if !check_path(directory, true)? {
+        let mut builder = DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.recursive(true).create(directory).map_err(failure)?;
+        check_path(directory, true)?;
+    }
+    Ok(())
+}
+
+pub(crate) use consent::after_local_init;

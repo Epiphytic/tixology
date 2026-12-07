@@ -41,6 +41,39 @@ metadata prevents installation. The catalog holds up to 32 versions and
 16 MiB of serialized data. A local install creates catalog entries only.
 Project activation and existing tix pins are governed by the server.
 
+## Approve compatible updates
+
+Interactive local `tix init` offers updates from the `Epiphytic/tixology`
+inventory in the installed CLI. The prompt shows the workflows in that
+inventory. The default answer is No. An explicit No or revoke saves the
+disabled preference. An unattended run or end of input leaves the
+preference unset if it was absent.
+
+Use these commands offline.
+
+```sh
+tix workflow catalog consent inspect
+tix workflow catalog consent enable
+tix workflow catalog consent revoke
+tix workflow catalog upgrade --preview
+tix workflow catalog upgrade
+```
+
+Enable saves each bundled workflow's exact IRI, version, digest, engine,
+and vocabulary in the user configuration directory. If the catalog lacks
+the exact baseline package, review the bundle and use
+`tix workflow catalog install` to install it. Upgrade adds a bundled version
+only when its contract matches the installed consent baseline. A new
+workflow IRI or a changed contract requires a new local approval. Review
+the bundle before you install it and enable consent again.
+
+Preview shows the baseline and candidate versions and digests, the contract
+comparison, and the reason for each skipped candidate. Upgrade adds eligible
+versions in one atomic catalog update. If the batch exceeds the catalog
+capacity, the catalog retains its previous contents. Existing package
+versions remain available for selection. Local updates preserve existing
+selections and server pins. Project activation requires separate authority.
+
 ## Select a version for a project
 
 Choose an installed workflow version for one project and display its local
@@ -128,7 +161,9 @@ The restricted object is an IRI in angle brackets or a quoted version
 string. Sorting uses lexical UTF-8 byte order. Statement order, prefix
 aliases, Turtle whitespace and redundant statements within the limits
 preserve the digest. Changing an IRI, a version, or a transition yields
-different digest input.
+different digest input. The contract digest uses the
+`tixology-workflow-contract-v1` prefix and a zero byte. It uses the same
+canonical lines with the workflow version triple removed.
 
 ## Existing workflow inventory
 

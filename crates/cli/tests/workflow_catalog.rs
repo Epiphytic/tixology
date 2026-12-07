@@ -1,8 +1,8 @@
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     path::Path,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 use serde_json::{Value, json};
@@ -229,7 +229,7 @@ fn install_respects_the_catalog_write_lock() {
 }
 
 fn local_init(home: &Path) {
-    let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tix"))
         .env_clear()
         .env("XDG_CONFIG_HOME", home)
         .env(
@@ -238,8 +238,17 @@ fn local_init(home: &Path) {
         )
         .current_dir(home)
         .args(["--project", "fixture", "init"])
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
+    let written = child.stdin.take().unwrap().write_all(b"yes\n");
+    if let Err(error) = written {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.stderr.is_empty());
     let stdout = success(output);
     assert!(String::from_utf8_lossy(&stdout).starts_with("Configured project fixture"));
     assert!(!String::from_utf8_lossy(&stdout).contains("format_version"));
@@ -342,7 +351,10 @@ fn assert_first_setup(init: fn(&Path)) {
 
 #[test]
 fn local_init_bootstraps_catalog_once() {
-    assert_first_setup(local_init);
+    assert_first_setup(|home| {
+        local_init(home);
+        assert!(!home.join("tixology/workflow-catalog-consent.json").exists());
+    });
 }
 
 #[test]
@@ -566,4 +578,58 @@ fn local_add_respects_the_catalog_write_lock() {
     lock.try_lock().unwrap();
     rejected(add(home, local_source()), "lock");
     assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn consent_commands_are_offline_and_independent_of_catalog_validation() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let consent = |action| tix(home, &["workflow", "catalog", "consent", action]);
+    let inspect = || serde_json::from_slice::<Value>(&success(consent("inspect"))).unwrap();
+    assert_eq!(inspect()["status"], "absent");
+    assert!(!home.join("tixology").exists());
+    let installed = install(home);
+    let path = home.join("tixology/workflow-catalog.json");
+    fs::write(&path, "{").unwrap();
+    success(consent("enable"));
+    let enabled = inspect();
+    assert_eq!(enabled["status"], "enabled");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let record = home.join("tixology/workflow-catalog-consent.json");
+        assert_eq!(
+            fs::metadata(record).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    for (baseline, entry) in enabled["baselines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(installed["entries"].as_array().unwrap())
+    {
+        for field in ["id", "version", "digest", "engine_version", "vocabulary"] {
+            assert_eq!(baseline[field], entry[field]);
+        }
+    }
+    success(consent("revoke"));
+    assert_eq!(inspect()["status"], "revoked");
+    assert_eq!(fs::read(&path).unwrap(), b"{");
+}
+
+#[test]
+fn catalog_upgrade_preview_and_absent_consent_leave_no_files() {
+    let home = tempfile::tempdir().unwrap();
+    for flags in [&["--preview"][..], &[][..]] {
+        let mut args = vec!["workflow", "catalog", "upgrade"];
+        args.extend_from_slice(flags);
+        let report: Value = serde_json::from_slice(&success(tix(home.path(), &args))).unwrap();
+        assert!(
+            report["entries"].as_array().unwrap().iter().all(|entry| {
+                entry["consent_eligible"] == false && entry["status"] == "skipped"
+            })
+        );
+        assert!(!home.path().join("tixology").exists());
+    }
 }

@@ -231,6 +231,9 @@ pub(crate) fn run(args: &InitArgs, options: &Options) -> Result<(), CliError> {
     config.set("PROJECT", &project)?;
     config.save(&path)?;
     drop(lock);
+    if let Err((_, error)) = workflow_catalog::after_local_init(parent) {
+        eprintln!("Warning: workflow catalog update: {error}");
+    }
 
     let mut stdout = io::stdout().lock();
     writeln!(

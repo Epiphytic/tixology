@@ -205,11 +205,16 @@ pub struct Package {
     terminal: BTreeSet<String>,
     transitions: Transitions,
     digest: [u8; 32],
+    contract_digest: [u8; 32],
 }
 
 impl Package {
     pub fn parse_turtle(source: &str) -> Result<Self, ValidationError> {
-        let (mut nodes, digest) = parse_turtle(source)?;
+        let ParsedGraph {
+            mut nodes,
+            digest,
+            contract_digest,
+        } = parse_turtle(source)?;
         let roots: Vec<_> = nodes
             .iter()
             .filter(|(_, node)| node.kind == Kind::Workflow)
@@ -311,6 +316,7 @@ impl Package {
             terminal,
             transitions,
             digest,
+            contract_digest,
         })
     }
 
@@ -320,6 +326,11 @@ impl Package {
 
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    /// Digest of the canonical package graph with the workflow version removed.
+    pub fn contract_digest(&self) -> &[u8; 32] {
+        &self.contract_digest
     }
 
     pub fn digest(&self) -> &[u8; 32] {
@@ -463,7 +474,13 @@ fn named(term: &Term) -> Result<&str, ValidationError> {
     }
 }
 
-fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), ValidationError> {
+struct ParsedGraph {
+    nodes: BTreeMap<String, Node>,
+    digest: [u8; 32],
+    contract_digest: [u8; 32],
+}
+
+fn parse_turtle(source: &str) -> Result<ParsedGraph, ValidationError> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(ValidationError::Limit);
     }
@@ -499,6 +516,8 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
     }
     let mut digest = Sha256::new();
     digest.update(b"tixology-workflow-turtle-v1\0");
+    let mut contract_digest = Sha256::new();
+    contract_digest.update(b"tixology-workflow-contract-v1\0");
     let mut subjects = BTreeMap::<String, Properties>::new();
     for (line, triple) in statements {
         digest.update(line.as_bytes());
@@ -516,6 +535,10 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
         };
         if triple.predicate != rdf::TYPE && property == "type" {
             return Err(ValidationError::Schema);
+        }
+        // Package validation permits this property only on the workflow root.
+        if property != "version" {
+            contract_digest.update(line.as_bytes());
         }
         subjects
             .entry(subject.into_string())
@@ -538,7 +561,11 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
             },
         );
     }
-    Ok((nodes, digest.finalize().into()))
+    Ok(ParsedGraph {
+        nodes,
+        digest: digest.finalize().into(),
+        contract_digest: contract_digest.finalize().into(),
+    })
 }
 
 fn declarations(
