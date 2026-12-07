@@ -628,7 +628,8 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
     let content = if format == "turtle" {
         let raw = rdf_preflight::read_source(input_reader(file)?)?;
         if *preflight {
-            let prepared = rdf_preflight::PreparedTurtle::pack(&raw, base.as_deref())?;
+            let mut prepared = rdf_preflight::PreparedTurtle::pack(&raw, base.as_deref())?;
+            prepared.verify_spool()?;
             return Ok(Some(ImportPreparation::Preflight(json!({
                 "manifest": hex::encode(prepared.manifest.encode()),
                 "raw_sha256": hex::encode(raw_sha256(raw.as_bytes())?),

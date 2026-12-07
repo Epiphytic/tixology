@@ -251,7 +251,9 @@ Preflight accepts up to 64 MiB of raw Turtle. Profile 1 uses an anonymous spool
 for up to 1,280 packed parts of at most 48 KiB and 256 statements each, for
 ceilings of 60 MiB and 327,680 statements. Greedy boundaries can reach the part
 limit sooner. The base is limited to 4,096 UTF-8 bytes and the document to 256
-distinct blank nodes. The spool is released when the process exits.
+distinct blank nodes. Preflight checks the bytes read from the spool against
+the manifest before printing the result. The spool is released when the
+process exits.
 
 The signed import route still uses its existing 64 KiB JSON envelope and
 2,048-statement limit. A preflight result can be reproduced from the source

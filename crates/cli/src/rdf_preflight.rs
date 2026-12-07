@@ -3,6 +3,7 @@ use std::{
     io::{self, Cursor, Read, Seek, SeekFrom, Write},
 };
 
+use sha2::{Digest, Sha256};
 use tixology::rdf::{
     Limits, TurtleV1,
     packing::{ManifestV1, PackError, pack_v1},
@@ -30,7 +31,14 @@ impl PreparedTurtle<File> {
 }
 
 impl<Spool: Read + Seek> PreparedTurtle<Spool> {
-    /// Read one previously verified part, including on an out-of-order retry.
+    pub(crate) fn verify_spool(&mut self) -> std::result::Result<(), PackError> {
+        for index in 0..self.manifest.parts().len() {
+            self.part(index).map_err(PackError::Sink)?;
+        }
+        Ok(())
+    }
+
+    /// Read and verify one part, including on an out-of-order retry.
     pub(crate) fn part(&mut self, index: usize) -> io::Result<Option<Vec<u8>>> {
         let Some(part) = self.manifest.parts().get(index) else {
             return Ok(None);
@@ -42,6 +50,12 @@ impl<Spool: Read + Seek> PreparedTurtle<Spool> {
         self.spool.seek(SeekFrom::Start(offset))?;
         let mut bytes = vec![0; part.byte_length as usize];
         self.spool.read_exact(&mut bytes)?;
+        if <[u8; 32]>::from(Sha256::digest(&bytes)) != part.digest {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("RDF spool part {} does not match the manifest", index + 1),
+            ));
+        }
         Ok(Some(bytes))
     }
 }
@@ -137,6 +151,24 @@ fn legacy_unpacked(raw: String, base: Option<&str>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retry_rejects_changed_spool_bytes() {
+        let mut prepared = PreparedTurtle::pack("<urn:s> <urn:p> <urn:o> .", None).unwrap();
+        assert!(prepared.part(0).unwrap().is_some());
+        prepared.spool.seek(SeekFrom::Start(1)).unwrap();
+        prepared.spool.write_all(b"x").unwrap();
+
+        assert_eq!(
+            prepared.part(0).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let error: Box<dyn std::error::Error> = prepared.verify_spool().unwrap_err().into();
+        assert!(matches!(
+            error.downcast_ref::<PackError>(),
+            Some(PackError::Sink(error)) if error.kind() == io::ErrorKind::InvalidData
+        ));
+    }
 
     #[test]
     fn packed_parts_can_be_read_in_retry_order() {
