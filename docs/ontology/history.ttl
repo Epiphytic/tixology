@@ -4097,16 +4097,19 @@ ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
 
 :history :includes :w2cSingleParentIntegrationPreviewChange.
 
-:w2cSingleParentIntegrationPreviewChange a :Change;
-l: 'Record reviewed single-parent integration evidence';
+:w2cSingleParentIntegrationPreviewChange a pr:;
+l: 'feat(workflow): attest reviewed single-parent integration';
+no: 72; :url <pull/72>; s: 'open';
 f: :w2cBuildDispatchPreviewChange;
 on: :workflowSingleParentIntegrationPreview, :cliWorkflowSingleParentIntegrationPreview,
   :workflowTaskIntegrationPreview, :workflowRuntimePinning, :workflowBuildDispatchPreview,
   :cliWorkflowBuildDispatchPreview, :cliWorkflowReview, :workflowPackageEvaluation, mg:, rg:;
 n: 'This change follows draft PR 71 at 2fb32cf9c20dca49bd5200e6080efde95dd2af88. The GitHub snapshot for 2026-12-07 keeps PRs 50, 63 and 65 through 71 open as drafts without merge metadata. Their heads are outside origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+n: 'GitHub published PR 72 as an open draft at reviewed head 62013b2b7dfa42bbafc9bfdd94b2a0089f402f8b, based on feat/workflow-build-dispatch-preview at PR 71 head 2fb32cf9c20dca49bd5200e6080efde95dd2af88.';
 n: 'Preview.8 composes build start, dispatch, independent artifact review and scoped integration under a zero-ordinary-gate pin. It adds a typed single-parent result receipt while preserving the classic proof on preview.4. Both repository graphs record this change.';
 n: 'Follow-up 7ba688477c6176a094971c659e26b37d15ea49e6 makes each integration result application abort on a mismatched method and uses narrow key and event projections with grouped application sources under the five-term compound SELECT limit.';
-ev: <pull/71>, c:2fb32cf9c20dca49bd5200e6080efde95dd2af88,
+ev: <pull/72>, <pull/72/files>, c:62013b2b7dfa42bbafc9bfdd94b2a0089f402f8b,
+  <pull/71>, c:2fb32cf9c20dca49bd5200e6080efde95dd2af88,
   c:01dc441ce45e542e89f45699b590ae0ac9ba4d69, c:7ba688477c6176a094971c659e26b37d15ea49e6,
   c:e69c420774ff637d53623176003d2943a13eead2,
   b:crates\/domain\/fixtures\/role-lease-squash-integration-predetermined-tree.ttl,

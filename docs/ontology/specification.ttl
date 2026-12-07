@@ -921,7 +921,7 @@ i: <crates/domain/fixtures/role-lease-squash-integration-predetermined-tree.ttl>
 t: <crates/workflow/tests/integration_conformance.rs>, dt:workflow_integration_storage.rs,
   <crates/domain/tests/workflow_integration_storage/single_parent.rs>, qa:workflow_squash_integration_preview.py;
 r:seeAlso :workflowBuildDispatchPreview, :workflowTaskIntegrationPreview, :cliWorkflowSingleParentIntegrationPreview,
-  :migrations, :w2cSingleParentIntegrationPreviewChange.
+  :migrations, :w2cSingleParentIntegrationPreviewChange, <https://github.com/Epiphytic/tixology/pull/72/files>.
 
 :cliWorkflowSingleParentIntegrationPreview a k:;
 u: :cliWorkflowIntegrationPreview;
