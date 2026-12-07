@@ -55,6 +55,8 @@ PREFIX w2SuggestionFix: <https://github.com/Epiphytic/tixology/blob/dcc369a4d936
 PREFIX w2Catalog: <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/>
 PREFIX w2Setup: <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/>
 PREFIX w2Local: <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/>
+PREFIX w2Choice: <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/>
+PREFIX w2ChoiceRecovery: <https://github.com/Epiphytic/tixology/blob/d1c76c0630c2e29dcfe10e81be77576993093e19/>
 PREFIX w2Preflight: <https://github.com/Epiphytic/tixology/blob/bb6bf18e6691bb2d32e36f7661b273ef73ad7792/>
 
 :specification a :Specification;
@@ -550,7 +552,7 @@ r:seeAlso :workflowRuntimePinning, :workflowPackageEvaluation, :cliReleasePublic
 u: :cli;
 l: 'Manage the user-global workflow catalog offline';
 c: 'Run tix workflow catalog install to add the bundled workflow versions. Run tix workflow catalog add FILE to add one local Turtle package. Use - in place of FILE to read from standard input. Run tix workflow catalog inspect to read the catalog. These commands run without authentication, a project connection or network access. The catalog path is tixology/workflow-catalog.json under an absolute XDG_CONFIG_HOME, or under .config in an absolute HOME.';
-c: 'Each successful catalog command returns JSON with format_version and entries. Each entry contains id (the workflow IRI), version, digest, engine_version, vocabulary and provenance. The source stays in the catalog file. Inspect returns an empty entries array when the catalog is absent and creates no files.';
+c: 'Install, add and inspect return JSON with format_version and entries on success. Each entry contains id (the workflow IRI), version, digest, engine_version, vocabulary and provenance. The source stays in the catalog file. Inspect returns an empty entries array when the catalog is absent and creates no files.';
 c: 'Add reads bounded UTF-8 input and parses the Turtle before it creates the catalog directory or takes the write lock. It records local provenance. The workflow IRI must be outside the reserved prefixes https://tixology.dev/workflows/ and https://tixology.dev/workflow/. The first prefix covers bundled and unbundled official workflow IRIs. The second prefix covers all engine namespace versions. The CLI also checks these prefixes when it reads a stored local entry.';
 c: 'The CLI parses each stored source again and checks the stored IRI, version and canonical digest against that source. For official provenance, the workflow IRI must occur in the bundled inventory. For a version in the current bundle, the digest must also match the bundled digest for that IRI and version. The CLI retains older and newer versions of known official workflows when their sources and metadata pass validation and their engine and vocabulary match the CLI. For these other versions, the official provenance field is a catalog label. Validation proves source consistency and membership in the known IRI list.';
 c: 'Install and add take the catalog write lock. They add missing entries in one atomic file replacement. The CLI writes and syncs a temporary file in the catalog directory before replacement. On Unix it also syncs the directory. Each installed IRI and version keeps its canonical digest. Adding the same IRI, version and digest leaves the file and its modification time unchanged. A different digest for the same IRI and version returns a nonzero exit and preserves the file. A new version can coexist with existing versions. Local and bundled entries can coexist. A repeated install leaves the file and its modification time unchanged when all bundled versions are present.';
@@ -595,7 +597,30 @@ t: w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L10-L22,
   w2Local:crates\/cli\/tests\/workflow_catalog.rs\#L401-L569,
   w2Local:crates\/cli\/tests\/workflow.rs;
 r:seeAlso :agentWorkflows, :officialWorkflowSourceInventory, :workflowPackageValidation,
-  :workflowRuntimePinning, :w2bInitialSourceInventoryChange.
+  :workflowRuntimePinning, :cliWorkflowProjectChoice, :w2bInitialSourceInventoryChange.
+
+:cliWorkflowProjectChoice a k:;
+u: :cliWorkflowCatalog;
+l: 'Choose an installed workflow version for a local project';
+c: 'Run tix workflow catalog select IRI VERSION to select an installed version for the target project. Run tix workflow catalog selected to read its selections without a write. Both commands require an installed catalog and run without a signer or a service request. When the catalog is absent, both return a nonzero exit and create no catalog or preferences file.';
+c: 'Use the enrolled checkout binding when it is available. An unenrolled linked worktree uses its primary checkout binding when available. The CLI rejects explicit or environment target values that conflict with the binding. Without a binding, supply both --origin and --project or their environment equivalents. Named site selection is unavailable. Equivalent origins use the same canonical origin.';
+c: 'The CLI stores format version 1 preferences in tixology/workflow-preferences.json in the same configuration directory as the catalog. Each canonical origin, project ID and workflow IRI can have one selection. It contains the installed version and canonical digest. Both commands return JSON with scope set to local, the canonical origin, the project ID and a selections array for that project. Each item has iri, version and digest. A project without a selection has an empty array.';
+c: 'Select checks that the requested version is installed before it takes the preferences write lock. It reads the preferences before it reads the catalog again. Selected reads the preferences and the catalog in the same order without taking the preferences write lock. Both commands check the file type, schema, format version, canonical origins, project IDs and unique keys for the full preferences file.';
+c: 'Both commands check installed versions and canonical digests only for the target project. Selected returns a nonzero exit if a selection in that project refers to a missing version or a different digest. Select can replace a stale selection with an installed version of the same workflow IRI in that project. It checks the resulting selections before it writes. After the loss of a catalog entry, other projects can still read and write their valid selections.';
+c: 'Reads and writes have a 1 MiB preferences limit. Select writes a changed preference by atomic replacement. A repeated selection leaves the file unchanged.';
+c: 'Install and add preserve existing preferences. Select an earlier installed version to restore that local preference. Server authority controls project activation and existing tix pins.';
+i: w2Choice:crates\/cli\/src\/main.rs\#L1049-L1053,
+  w2Choice:crates\/cli\/src\/scope_config.rs\#L156-L166,
+  w2Choice:crates\/cli\/src\/scope_config.rs\#L294-L310,
+  w2Choice:crates\/cli\/src\/workflow_catalog.rs,
+  w2Choice:crates\/cli\/src\/workflow_catalog\/preferences.rs,
+  w2ChoiceRecovery:crates\/cli\/src\/workflow_catalog\/preferences.rs,
+  w2Choice:crates\/workflow\/README.md\#select-a-version-for-a-project,
+  w2ChoiceRecovery:crates\/workflow\/README.md\#select-a-version-for-a-project;
+t: w2Choice:crates\/cli\/tests\/workflow_preferences.rs,
+  w2ChoiceRecovery:crates\/cli\/tests\/workflow_preferences.rs\#L427-L461,
+  w2Choice:crates\/cli\/tests\/workflow_preferences.rs\#L243-L338;
+r:seeAlso :workflowRuntimePinning, :w2bInitialSourceInventoryChange.
 
 :cliWorkflowValidation a k:;
 u: :cli;

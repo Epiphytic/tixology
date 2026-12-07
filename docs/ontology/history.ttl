@@ -107,6 +107,8 @@ PREFIX handoffTests: <blob/75c6a17ce3e35626d322df736797d2407be43dda/>
 PREFIX w2Catalog: <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/>
 PREFIX w2Setup: <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/>
 PREFIX w2Local: <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/>
+PREFIX w2Choice: <blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/>
+PREFIX w2ChoiceRecovery: <blob/d1c76c0630c2e29dcfe10e81be77576993093e19/>
 PREFIX w2Preflight: <https://github.com/Epiphytic/tixology/blob/bb6bf18e6691bb2d32e36f7661b273ef73ad7792/>
 
 :history a :History;
@@ -2253,10 +2255,69 @@ ev: w2a:crates\/workflow\/packages\/predetermined-tree.ttl, w2a:crates\/workflow
 l: 'feat(workflow): install the offline package catalog';
 no: 63; :url <pull/63>; s: 'open';
 f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
-on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, cr:, rg:;
-n: 'Moves the two embedded sources from the domain crate to the shared workflow crate on base 12aed688. The draft runtime uses the shared inventory for its existing lookup. Both Turtle files keep the same bytes, versions and digests. The CLI release selector includes the embedded package directory. At that stage, catalog installation and server activation were planned. The offline catalog addition on base b8e460f supplies explicit installation and inspection in the user configuration directory. The first-setup change on base 319ac2b adds silent catalog installation to local tix init and tix init --global when the file is absent. Setup preserves installed versions. Repository and worktree enrollment retain their usual behavior. Project selection and activation, automatic updates, consent and pin migration remain for later work. This PR also updates both repository graphs.';
+on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, :cliWorkflowProjectChoice, cr:, rg:;
+n: 'Moves the two embedded sources from the domain crate to the shared workflow crate on base 12aed688. The draft runtime uses the shared inventory for its existing lookup. Both Turtle files keep the same bytes, versions and digests. The CLI release selector includes the embedded package directory. At that stage, catalog installation and server activation were planned. The offline catalog addition on base b8e460f supplies explicit installation and inspection in the user configuration directory. The first-setup change on base 319ac2b adds silent catalog installation to local tix init and tix init --global when the file is absent. Setup preserves installed versions. Repository and worktree enrollment retain their usual behavior. At that stage, local project choice, server activation, automatic updates, consent and pin migration remained open. This PR also updates both repository graphs.';
 n: 'The change on base f4a5c6c checks the named site target origin and existing cold-root binding before catalog creation. Local and named site setup leave the catalog absent when these input checks fail.';
-n: 'GitHub reports PR 63 as an open draft stacked on feat/workflow-runtime-w2a at base 12aed688. The verified PR head is bc51f75. The local package change on that head adds an explicit offline file or standard input command. It validates input before catalog writes and stores local provenance. It reserves both the official workflow prefix and the full engine namespace prefix. It uses the canonical digest to identify repeat imports and to reject conflicts for an installed IRI and version. Local versions can coexist with each other and with bundled versions. The project still controls activation and tix pins. This follow-up also reconciles both repository graphs.';
+n: 'GitHub reports PR 63 as an open draft stacked on feat/workflow-runtime-w2a at base 12aed688. The verified base for the authored package change is bc51f75. Commit 7d1f6f7 adds an explicit offline file or standard input command. It validates input before catalog writes and stores local provenance. It reserves both the official workflow prefix and the full engine namespace prefix. It uses the canonical digest to identify repeat imports and to reject conflicts for an installed IRI and version. Local versions can coexist with each other and with bundled versions. The project still controls activation and tix pins. This follow-up also reconciles both repository graphs.';
+n: 'The supplied GitHub metadata records 7868860 as the open draft PR head. Local commit 9dfe8f4 adds offline project choice on that base. Server activation, automatic updates, consent and pin migration remain open. This follow-up updates both repository graphs.';
+v: 'The /tmp/tix-w2b-project-selection-red.log records seven failures because select and selected were absent. The /tmp/tix-w2b-project-selection-missing-catalog-red.log records that selected succeeded without an installed catalog. The /tmp/tix-w2b-project-selection-green.log records seven passing preferences tests. At local commit 9dfe8f4, the command cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_preferences --test workflow_catalog passed seven preferences tests and 13 catalog tests. The linked worktree fixture creates a binding only in the primary checkout. It reads the same preference from the linked worktree and checks that both commands reject conflicting origin and project environment values. To run this fixture alone, use cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_preferences linked_worktree_inherits_pin_and_rejects_environment_conflicts -- --exact.';
+n: 'After independent review, commit d1c76c0 limits catalog identity checks to the target project. It permits explicit replacement of a stale selection for the same workflow IRI in that project. Both commands still check the schema and canonical keys for the full file.';
+v: 'The /tmp/tix-w2b-selection-recovery-red.log records the expected failure when a missing package blocked a read for a different project. The /tmp/tix-w2b-selection-recovery-green.log records eight passing preferences tests and 13 passing catalog tests. The recovery test checks rejection in the affected project, continued reads and writes in another project, and replacement with an installed version of the same workflow IRI.';
+v: 'The /tmp/tix-w2b-selection-recovery-full.log records 273 passing CLI tests and three ignored tests at d1c76c0.';
+v: 'The /tmp/tix-w2b-selection-recovery-profile.log records the near-limit rerun at d1c76c0. The p95 was 48.258 ms for selected and 47.335 ms for repeated select. Both commands used 4831 preferences in 1048362 bytes. The CLI rejected the extra row and preserved the file bytes.';
+v: 'The supplied /tmp/tix-w2b-selection-full-cli.log records 272 passing CLI tests and three ignored tests. A repeat in this isolated checkout stopped at 16 unit test failures when socket operations were denied. The focused catalog and preferences suites passed here. Clippy passed at 9dfe8f4 with cargo clippy --offline --locked --manifest-path crates/cli/Cargo.toml --all-targets -- -D warnings.';
+v: '''The supplied profile records 30 samples per command. It records 44.384 ms p95 for selected and 44.571 ms p95 for repeated select. A repeat from 9dfe8f4 records 46.135 ms and 47.607 ms. Both runs use 4831 preferences in 1048362 bytes. Repeat selection preserves the file. A new row that exceeds 1 MiB returns a nonzero exit and preserves the file.
+To reproduce the workload, run these commands from the repository root with the locked dependencies cached.
+choice_target="${CARGO_TARGET_DIR:-$(mktemp -d)}"
+cargo build --offline --locked --manifest-path crates/cli/Cargo.toml --bin tix --target-dir "$choice_target"
+python3 - "$choice_target/debug/tix" <<'PYTHON'
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+binary = Path(sys.argv[1]).resolve()
+origin = 'https://scope.example.test'
+with tempfile.TemporaryDirectory() as root:
+    env = {'XDG_CONFIG_HOME': root, 'PATH': os.defpath}
+    def run(*args, project='project-0000'):
+        return subprocess.run([binary, '--origin', origin, '--project', project, 'workflow',
+                               'catalog', *args], env=env, cwd=root, capture_output=True)
+    installed = run('install')
+    installed.check_returncode()
+    package = json.loads(installed.stdout)['entries'][0]
+    path = Path(root) / 'tixology' / 'workflow-preferences.json'
+    rows = [{'origin': origin, 'project': f'project-{i:04d}', 'iri': package['id'],
+             'version': package['version'], 'digest': package['digest']} for i in range(6000)]
+    encode = lambda value: json.dumps(value, separators=(',', ':')).encode()
+    prefix = b'{"format_version":1,"selections":['
+    bounded = []
+    for row in rows:
+        if len(prefix) + sum(len(item) + 1 for item in bounded) + len(encode(row)) + 2 > 1024 * 1024:
+            break
+        bounded.append(encode(row))
+    before = prefix + b','.join(bounded) + b']}'
+    path.write_bytes(before)
+    assert len(before) <= 1024 * 1024
+    for command in [('selected',), ('select', package['id'], package['version'])]:
+        samples = []
+        for i in range(30):
+            begin = time.perf_counter_ns()
+            result = run(*command)
+            samples.append((time.perf_counter_ns() - begin) / 1_000_000)
+            result.check_returncode()
+            assert len(json.loads(result.stdout)['selections']) == 1
+        print(command[0], 'p95 (ms)', sorted(samples)[math.ceil(len(samples) * .95) - 1])
+    assert path.read_bytes() == before
+    rejected = run('select', package['id'], package['version'], project='project-overflow')
+    assert rejected.returncode != 0 and b'file exceeds the size limit' in rejected.stderr
+    assert path.read_bytes() == before
+    print(len(bounded), 'preferences stored in', len(before), 'bytes, new row rejected unchanged')
+PYTHON
+''';
 v: 'The /tmp/tix-w2b-local-package-red.log records four failures because the add command was absent. The /tmp/tix-w2b-local-reserved-red.log records a failure because the reserved-namespace test found a successful add. The /tmp/tix-w2b-local-package-integrated-green.log records 13 passing catalog tests and two passing validator tests. From the repository root, run cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_catalog --test workflow. The new tests cover offline file and standard input, canonical digest equality, conflicting digests, coexistence, invalid input before directory creation, stored entry validation and the write lock.';
 v: '''The catalog profile used two bundled versions and 30 local versions. The catalog held 32 entries and used 105764 bytes. The p95 for 30 sequential adds as the catalog grew from 3 to 32 entries was 43.879 ms. The p95 for 30 inspections at 32 entries was 34.675 ms. The 33rd entry was denied and the catalog file stayed unchanged.
 To reproduce the workload, run these commands from the repository root with the locked dependencies cached. The fixture changes only the workflow root IRI and version in predetermined-tree.ttl.
@@ -2398,6 +2459,19 @@ ev: c:12aed68838df57cb65172e546431e8f2e1efa698,
   w2Local:crates\/workflow\/packages\/predetermined-tree.ttl,
   w2Local:crates\/cli\/tests\/workflow_catalog.rs\#L401-L569,
   w2Local:crates\/cli\/tests\/workflow.rs,
+  c:7868860dc05b030e6eaaf15868c3304656911526, c:9dfe8f44f26f25d8652ffa4aba6a028c92343401, <pull/63>,
+  c:d1c76c0630c2e29dcfe10e81be77576993093e19,
+  w2Choice:crates\/cli\/src\/main.rs\#L1049-L1053,
+  w2Choice:crates\/cli\/src\/scope_config.rs\#L156-L166,
+  w2Choice:crates\/cli\/src\/scope_config.rs\#L294-L310,
+  w2Choice:crates\/cli\/src\/workflow_catalog.rs,
+  w2Choice:crates\/cli\/src\/workflow_catalog\/preferences.rs,
+  w2ChoiceRecovery:crates\/cli\/src\/workflow_catalog\/preferences.rs,
+  w2Choice:crates\/workflow\/README.md\#select-a-version-for-a-project,
+  w2ChoiceRecovery:crates\/workflow\/README.md\#select-a-version-for-a-project,
+  w2Choice:crates\/cli\/tests\/workflow_preferences.rs,
+  w2ChoiceRecovery:crates\/cli\/tests\/workflow_preferences.rs\#L427-L461,
+  w2Choice:crates\/cli\/tests\/workflow_preferences.rs\#L243-L338,
   st:, ht:, ot:.
 
 :installOfficialWorkflowCatalogLocally a d:;
@@ -2434,3 +2508,20 @@ ev: w2Local:crates\/cli\/src\/main.rs\#L1011-L1056,
   w2Local:crates\/cli\/src\/workflow_catalog.rs\#L18-L125,
   w2Local:crates\/cli\/src\/workflow_catalog.rs\#L272-L330,
   w2Local:crates\/cli\/tests\/workflow_catalog.rs\#L401-L569.
+
+:selectInstalledWorkflowVersionLocally a d:;
+l: 'Store the local workflow choice for one project and workflow';
+in: :w2bInitialSourceInventoryChange;
+on: :cliWorkflowCatalog, :cliWorkflowProjectChoice;
+n: 'Use the same target conflict checks as the checkout binding. Key the preference by canonical origin, project ID and workflow IRI. Store the installed version and canonical digest in a separate preferences file. Use a preferences write lock and the catalog atomic file writer. Read the catalog after the preferences snapshot so that a preference can refer to a version installed by another process. Check catalog identity only for the target project. Apply an explicit same-IRI replacement before that check so that a stale selection can be repaired. Check the file schema and canonical keys for all projects. Keep server activation and tix pins under server authority.';
+ev: w2Choice:crates\/cli\/src\/main.rs\#L1049-L1053,
+  w2Choice:crates\/cli\/src\/scope_config.rs\#L156-L166,
+  w2Choice:crates\/cli\/src\/scope_config.rs\#L294-L310,
+  w2Choice:crates\/cli\/src\/workflow_catalog.rs,
+  w2Choice:crates\/cli\/src\/workflow_catalog\/preferences.rs,
+  w2ChoiceRecovery:crates\/cli\/src\/workflow_catalog\/preferences.rs,
+  w2Choice:crates\/workflow\/README.md\#select-a-version-for-a-project,
+  w2ChoiceRecovery:crates\/workflow\/README.md\#select-a-version-for-a-project,
+  w2Choice:crates\/cli\/tests\/workflow_preferences.rs,
+  w2ChoiceRecovery:crates\/cli\/tests\/workflow_preferences.rs\#L427-L461,
+  w2Choice:crates\/cli\/tests\/workflow_preferences.rs\#L243-L338.
