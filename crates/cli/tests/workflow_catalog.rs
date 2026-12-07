@@ -349,3 +349,51 @@ fn local_init_bootstraps_catalog_once() {
 fn global_init_bootstraps_catalog_once_without_keychain() {
     assert_first_setup(global_init_without_keychain);
 }
+
+#[test]
+fn rejected_named_site_setup_leaves_catalog_absent() {
+    for (origin, authorizing_root, expected) in [
+        (
+            "https://fixture-mismatch.example",
+            "fixture-cold",
+            "origin differs",
+        ),
+        ("https://fixture.example", "older-cold", "cold root changed"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        fs::create_dir_all(home.join("deploy/cloudflare")).unwrap();
+        fs::write(home.join("deploy/cloudflare/deploy.sh"), "").unwrap();
+        fs::write(
+            home.join(".env"),
+            format!(
+                "DEV_HOSTNAME=fixture.example\nDEV_EPOCH_PROFILE=fixture-w2b-absent\nDEV_COLD_ROOT=fixture-cold\nDEV_AUTHORIZING_ROOT={authorizing_root}\n"
+            ),
+        ).unwrap();
+        let output = tix(
+            home,
+            &["--site", "dev", "--origin", origin, "init", "--global"],
+        );
+        assert!(!output.status.success());
+        assert!(
+            !home.join("tixology/workflow-catalog.json").exists(),
+            "invalid site setup initialized the workflow catalog"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+}
+
+#[test]
+fn rejected_local_setup_leaves_catalog_absent() {
+    for args in [
+        ["--origin", "invalid-origin", "init"],
+        ["--project", "invalid/project", "init"],
+        ["--profile", "invalid profile", "init"],
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        assert!(!tix(home, &args).status.success());
+        assert!(!home.join("tixology/workflow-catalog.json").exists());
+    }
+}

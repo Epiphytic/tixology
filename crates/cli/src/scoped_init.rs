@@ -130,10 +130,12 @@ fn configure_global(options: &Options) -> Result<()> {
                 ));
             }
             keystore::profile_name(&profile)?;
+            check_target(options, &site.origin, None)?;
+            let cold_root = site.cold_root()?.to_owned();
+            site.validate_working_binding()?;
             workflow_catalog::bootstrap(directory)?;
             let credentials = site.credentials(false)?;
             let cold_profile = site.profile(true);
-            let cold_root = site.cold_root()?.to_owned();
             let cold_keychain = site.cold_keychain().map(Path::to_path_buf);
             (
                 site.origin,
@@ -150,7 +152,6 @@ fn configure_global(options: &Options) -> Result<()> {
             let credentials = signer(&profile, None)?;
             (origin, profile, credentials, None, None, None)
         };
-    check_target(options, &origin, None)?;
     let status = setup::read_status(&origin)?;
     let public_key = credentials.public_key().map_err(input_error)?;
     let (_, cold_root) = epoch(&status, &public_key)?;
