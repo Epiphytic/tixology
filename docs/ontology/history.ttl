@@ -4848,17 +4848,24 @@ ev: <blob/main/integrations/agent-turn/scripts/turn-update.py>, <blob/main/integ
 :w2dReviewedCoveredBySettlementChange a pr:;
 l: "feat(workflow): settle reviewed task coverage";
 no: 86; :url <pull/86>; s: "open";
-ev: <pull/86/files>, c:e1ff9d4eceff9db6debdfb96787074e4d2f13d80;
+ev: <pull/86/files>, c:e1ff9d4eceff9db6debdfb96787074e4d2f13d80, c:e4f3aa78a73c47453e0729b10866ecb0e2953c4e, c:cfd6da183a704b561a707ee1b800a647395f11f6;
 f: :w2dBuilderScopeWakePreviewChange, :poolConcurrentOntologyChange;
 on: :workflowReviewedCoveredBySettlementPreview, :workflowRuntimePinning, :workflowBuilderScopeWakePreview,
   :workflowPhaseChildPreview, mg:, rg:;
 n: 'A signed reviewer binds the exact covered and covering revisions to the complete requirements manifest. The covering closeout applies ordinary completion and saves a coverage-specific settlement witness. The existing pin remains available as review evidence.';
 v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_covered_by_preview.py HOST SIGNER HOST_CONFIG for native or worker. Add --manifest-size 64 for the upper-limit case and --disabled for the default-host route checks. Add --previous-config and --previous-schema together to verify upgrade from an earlier preview host.';
-v: 'On the initial coverage revision, signed native SQLite and local workerd fixtures covered full manifests of 2 and 64 requirements, concurrent claim and decision, current scope, blocked and stale settlement, watch completion, and exact replay after a lost closeout response and restart. The separate phase-coverage fixture preserves the existing phase tracker behavior. Native fixture runtimes were 12.75 and 12.89 seconds. Local workerd runtimes were 7.71 and 8.09 seconds. That revision also passed default-host route checks and native schema 25 restoration. The follow-up fixture can start an earlier preview host, save a pinned task and verify the same task and builder grant after storage upgrade.';
+v: 'On the initial coverage revision, signed native SQLite and local workerd fixtures covered full manifests of 2 and 64 requirements, concurrent claim and decision, current scope, blocked builder admission under a current approval, restored builder eligibility after a stale approval, watch completion, and exact replay after a lost closeout response and restart. The separate phase-coverage fixture preserves the existing phase tracker behavior. Native fixture runtimes were 12.75 and 12.89 seconds. Local workerd runtimes were 7.71 and 8.09 seconds. That revision also passed default-host route checks and native schema 25 restoration. The follow-up fixture can start an earlier preview host, save a pinned task and verify the same task and builder grant after storage upgrade.';
+v: 'On the later combined revision e4f3aa7, signed native SQLite and local workerd passed a fresh two-requirement case and a 64-requirement case restored from preview schema 42 to 43. The restored tix kept its exact pinned work revision and builder grant. The cases checked signed rejection and reopen, decision races, watch completion, settlement and replay after restart. Native fresh and restore runtimes were 12.27 and 11.97 seconds. Local workerd runtimes were 8.67 and 8.85 seconds. Separate cases confirmed that the default hosts deny the routes and the previous phase coverage fixture still passes.';
+n: 'The restore fixture removes the three closeout guards before removing the authorization view they use. The earlier ordering caused SQLite to reject the claim review column removal during schema 23 restoration.';
+v: 'At e1ff9d4 the full native preview suite passed 19 scheduler and unit tests and 33 HTTP tests, including schema 23 and 25 restoration. The local workerd storage-probe fixture also passed workflow and priority restoration. The only test source change from e4f3aa7 was the restore fixture order.';
+v: 'For the local cycle profile on SQLite 3.51.0, the test used 10,000 edges, 101 reached tasks and 500 queries per version. The median was 0.062 ms for the base and 0.096 ms for the candidate.';
 ev: b:crates\/domain\/src\/task_coverage_preview.rs, b:crates\/domain\/src\/phase_acceptance.rs,
   b:crates\/domain\/src\/workflow_role_preview.rs, ms:0043_workflow_task_coverage.sql,
   qa:workflow_covered_by_preview.py, qa:workflow_phase_coverage_preview.py,
+  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2d-reviewed-covered-by-settlement/turns?after=513>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2d-reviewed-covered-by-settlement/turns?after=533>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2d-reviewed-covered-by-settlement/turns?after=538>,
   st:, ht:, ot:;
 r:seeAlso :proposeWorkflowMergeReconciliation.
 
