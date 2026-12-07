@@ -205,44 +205,6 @@ SELECT phase_id, task_id, path, attempt, digest, work_revision, integration_even
        repository_id, target_ref, merge_commit, closeout_recorded_at
 FROM workflow_phase_coverage_terminal_chain;
 
-CREATE VIEW workflow_phase_coverage_child_participants AS
-WITH roles(role) AS (
-    VALUES ('accepter'), ('issuer'), ('enrollee'), ('intake'), ('builder'), ('build_start'),
-           ('dispatcher'), ('ontology'), ('technical'),
-           ('maintainer'), ('claimant'), ('integrator'), ('closer')
-),
-participants AS (
-    SELECT chain.phase_id, chain.task_id, chain.attempt,
-           CASE roles.role
-               WHEN 'accepter' THEN chain.acceptance_actor WHEN 'issuer' THEN chain.enrollment_issuer
-               WHEN 'enrollee' THEN chain.enrollee WHEN 'intake' THEN chain.intake_actor
-               WHEN 'builder' THEN chain.builder WHEN 'build_start' THEN chain.builder
-               WHEN 'dispatcher' THEN chain.dispatcher WHEN 'ontology' THEN chain.ontology_actor
-               WHEN 'technical' THEN chain.technical_actor WHEN 'maintainer' THEN chain.maintainer
-               WHEN 'claimant' THEN chain.claimant WHEN 'integrator' THEN chain.integrator
-               WHEN 'closer' THEN chain.closer
-           END AS actor,
-           CASE roles.role
-               WHEN 'enrollee' THEN chain.enrollment_lineage WHEN 'intake' THEN chain.intake_lineage
-               WHEN 'builder' THEN chain.builder_lineage WHEN 'build_start' THEN chain.build_start_lineage
-               WHEN 'dispatcher' THEN chain.dispatch_lineage WHEN 'ontology' THEN chain.ontology_lineage
-               WHEN 'technical' THEN chain.technical_lineage WHEN 'maintainer' THEN chain.maintainer_lineage
-               WHEN 'claimant' THEN chain.claim_lineage WHEN 'integrator' THEN chain.integration_lineage
-               WHEN 'closer' THEN chain.closeout_lineage
-           END AS lineage
-    FROM workflow_phase_coverage_terminal_chain chain CROSS JOIN roles
-    UNION ALL
-    SELECT chain.phase_id, chain.task_id, chain.attempt, prior.actor, prior.authority_lineage
-    FROM workflow_phase_coverage_terminal_chain chain
-    JOIN workflow_changed_head_prior_participants prior ON prior.task_id = chain.task_id
-        AND prior.invalidated_attempt < chain.attempt
-)
-SELECT phase_id, task_id, attempt, actor,
-       CASE WHEN json_valid(lineage) THEN
-           CASE WHEN json_array_length(lineage) > 0 THEN lineage END
-       END AS authority_lineage
-FROM participants;
-
 CREATE TABLE workflow_phase_coverage_receipts (
     phase_id TEXT NOT NULL,
     phase_path TEXT NOT NULL,

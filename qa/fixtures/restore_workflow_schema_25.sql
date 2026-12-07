@@ -13,7 +13,6 @@ DROP TRIGGER IF EXISTS workflow_review_authority_phase_coverage_update_guard;
 DROP TRIGGER IF EXISTS workflow_integration_authority_phase_coverage_guard;
 DROP TRIGGER IF EXISTS workflow_hold_authority_phase_coverage_guard;
 DROP TRIGGER IF EXISTS workflow_task_authorization_authority_phase_coverage_guard;
-DROP VIEW IF EXISTS workflow_phase_coverage_child_participants;
 DROP VIEW IF EXISTS workflow_phase_coverage_terminal_children;
 DROP VIEW IF EXISTS workflow_phase_coverage_terminal_chain;
 DROP VIEW IF EXISTS workflow_phase_coverage_designated_grants;

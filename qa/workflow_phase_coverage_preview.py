@@ -7,13 +7,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
+from signing import OPERATOR
+
 from run import native, worker
 from workflow_build_dispatch_preview import actor_race
 from workflow_changed_head_preview import record_body
 from workflow_hold_preview import DELEGATOR, cli_hold as workflow_cli
 from workflow_integration_preview import INTEGRATOR, MAINTAINER, TARGET, designate
 from workflow_phase_child_preview import node, phase
-from workflow_rework_profile import BRANCH, BUILD, ISSUER, PROJECT, bootstrap, signed
+from workflow_rework_profile import (
+    BRANCH, BUILD, BUILDER, ISSUER, ONTOLOGY, PHASE_REVIEWER, PROJECT, TECHNICAL, bootstrap, signed,
+)
 from workflow_role_preview import CURRENT_PREVIEW_SCHEMA, PHASE_CHILD_PREVIEW_DIGEST, check_schema_version
 from workflow_squash_integration_preview import review_accepted_attempt, squash_fixture
 
@@ -133,9 +137,20 @@ def exercise(host, options, signer, *, cli=None):
                  actor=ACTOR, expect=404)
             send("POST", endpoint, coverage_body(scope, [{**target, "closeout_event_id": "1" * 64}], "wrong"),
                  actor=ACTOR, expect=409)
-            coverage_grant(send, owner, grant="same-as-maintainer", recipient=MAINTAINER)
-            send("POST", endpoint, coverage_body(scope, [target], "self-review", grant="same-as-maintainer"),
-                 actor=7, expect=403)
+            for role, actor, recipient in [
+                ("acceptance", 1, OPERATOR),
+                ("intake-dispatch", 2, PHASE_REVIEWER),
+                ("builder", 3, BUILDER),
+                ("ontology", 4, ONTOLOGY),
+                ("technical", 5, TECHNICAL),
+                ("issuer", 6, ISSUER),
+                ("maintainer", 7, MAINTAINER),
+                ("integrator", 8, INTEGRATOR),
+            ]:
+                overlap = f"same-as-{role}"
+                coverage_grant(send, owner, grant=overlap, recipient=recipient)
+                send("POST", endpoint, coverage_body(scope, [target], "self-review", grant=overlap),
+                     actor=actor, expect=403)
             before = {row["id"] for row in send("GET", PROJECT + "/tasks/ready")}
             assert "waiting-for-phase-proof" not in before
 
@@ -155,7 +170,8 @@ def exercise(host, options, signer, *, cli=None):
             lookup = owner + f"/coverage-receipts/{GRANT}/{key}"
             assert send("POST", endpoint, request, actor=ACTOR) == receipt
             assert send("GET", lookup, actor=ACTOR) == receipt
-            send("GET", lookup, actor=8, expect=404)
+            send("GET", lookup, actor=8, expect=403)
+            send("GET", lookup, actor=10, expect=404)
             send("POST", endpoint, {**request, "children": [withheld]}, actor=ACTOR, expect=409)
             phase_progress(send, owner, expected=PHASE_REVISION, stage="suspended")
             phase_progress(send, owner, expected=PHASE_REVISION)

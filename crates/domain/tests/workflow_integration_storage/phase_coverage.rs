@@ -353,31 +353,23 @@ fn an_old_child_or_phase_participant_cannot_record_coverage_under_another_leaf()
     }
     assert_eq!(count(&conn, "workflow_phase_coverage_receipts"), 0);
     record(&conn, Header::default()).unwrap();
-    let mut query=conn.prepare(
-        "SELECT actor, authority_lineage FROM workflow_phase_coverage_child_participants WHERE phase_id=?1 AND task_id='work' AND attempt=1",
-    ).unwrap();
-    let participants = query
-        .query_map([PHASE], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-        })
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
+    let (issuer, technician, technician_lineage, integrator, integration_lineage) = conn
+        .query_row(
+            "SELECT enrollment_issuer, technical_actor, technical_lineage,
+                    integrator, integration_lineage
+             FROM workflow_phase_coverage_terminal_chain
+             WHERE phase_id = ?1 AND task_id = 'work' AND attempt = 1",
+            [PHASE],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                       row.get::<_, String>(2)?, row.get::<_, String>(3)?,
+                       row.get::<_, String>(4)?)),
+        )
         .unwrap();
-    assert!(
-        participants
-            .iter()
-            .any(|(actor, source)| actor == "issuer" && source.is_none())
-    );
-    assert!(
-        participants
-            .iter()
-            .any(|(actor, source)| actor == "technician" && source.is_some())
-    );
-    assert!(
-        participants
-            .iter()
-            .any(|(actor, source)| actor == "integrator" && source.is_some())
-    );
+    assert_eq!(issuer, "issuer");
+    assert_eq!(technician, "technician");
+    assert_eq!(integrator, "integrator");
+    assert!(serde_json::from_str::<serde_json::Value>(&technician_lineage).unwrap().is_array());
+    assert!(serde_json::from_str::<serde_json::Value>(&integration_lineage).unwrap().is_array());
 }
 
 #[test]
