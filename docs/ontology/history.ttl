@@ -4757,8 +4757,10 @@ ev: c:42c57452bb692093d1980c0c51005ac03f150cff, <blob/main/crates/worker/tests/l
 
 :history :includes :poolConcurrentOntologyChange.
 
-:poolConcurrentOntologyChange a :Change;
-l: 'Prepare new review after concurrent ontology edits';
+:poolConcurrentOntologyChange a pr:;
+l: "fix(agent-turn): preview concurrent ontology integration";
+no: 83; :url <pull/83>; s: "open";
+ev: <pull/83/files>, c:037fc3e13d333374510a24f1880d54d3f90326b3;
 f: :poolWorkerdInspectorIsolationChange;
 on: :concurrentOntologyMergePreview, rg:;
 n: 'Compare both reviewed Turtle graphs to the expected three-way result. A history-only line conflict can use a temporary Git index when its graph has the expected meaning. The resulting tree requires fresh review and integration authorization.';

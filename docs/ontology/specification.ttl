@@ -586,7 +586,7 @@ c: 'Given the full target and reviewed-head commit IDs with one merge base, the 
 c: 'Before integration, review the replacement commit with the exact reported tree, run the repository ontology test and obtain integration authorization for the replacement. Recheck the target commit, pull request and active lease generation before use.';
 i: h:scripts\/ontology-merge-preview.py, h:README.md;
 t: qa:test_ontology_merge_preview.py, q:repository_ontology.rs;
-r:seeAlso :continuousOntologyReview, :poolConcurrentOntologyChange.
+r:seeAlso :continuousOntologyReview, :poolConcurrentOntologyChange, <https://github.com/Epiphytic/tixology/pull/83/files>.
 
 :continuousOntologyReview a k:;
 u: :repositoryOntologies;
