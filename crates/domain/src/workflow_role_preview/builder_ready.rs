@@ -1,5 +1,6 @@
 use super::{
-    ARTIFACT_READY, BUILDER, EnrollmentBinding, Failure, FreshBuilderClaim, Operation, stale,
+    ARTIFACT_READY, BUILDER, EnrollmentBinding, Failure, FreshBuilderClaim, Operation, READ,
+    StoredNode, not_found, stale, tree,
 };
 use crate::{
     validate_id, workflow_events::digest_json, workflow_registry::PHASE_CHILD_PREVIEW_DIGEST,
@@ -94,6 +95,29 @@ impl Operation<'_> {
         Ok(grant_id)
     }
 
+    fn ready_read_node(&self, task: &str) -> Result<StoredNode, Failure> {
+        let node = self.load_node(task)?;
+        if tree(&node.path) != "task" {
+            return Err(not_found());
+        }
+        if self.permitted_for(&self.req.principal, "task", &node.path, READ)? {
+            return Ok(node);
+        }
+        // Resolve the same fallback as claim without writing a pool access audit.
+        let reads = crate::pools::pool_reads(
+            self.db,
+            self.req.now,
+            &self.req.principal,
+            Some("task"),
+            Some(&node.path),
+            self.evidence,
+        )?;
+        if reads.is_empty() {
+            return Err(not_found());
+        }
+        Ok(node)
+    }
+
     fn ready_builder_candidate(
         &self,
         grant_id: &str,
@@ -114,7 +138,7 @@ impl Operation<'_> {
             return Ok(None);
         };
         let task = current["id"].as_str().ok_or_else(Failure::internal)?;
-        let node = self.preview_read_node(task)?;
+        let node = self.ready_read_node(task)?;
         if !*checked_package {
             if self.preview_pin_digest(task)?.as_deref() != Some(PHASE_CHILD_PREVIEW_DIGEST) {
                 return Err(stale());
@@ -191,5 +215,63 @@ impl Operation<'_> {
             }
         }
         Ok(json!({ "tasks": tasks, "next_cursor": next_cursor }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Db, PoolEvidence, Request};
+
+    struct ReadOnlyPoolDb;
+
+    impl Db for ReadOnlyPoolDb {
+        fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String> {
+            if sql.contains("INSERT INTO pool_audit") {
+                panic!("builder readiness attempted to write a pool audit row");
+            }
+            let row = if sql.contains("FROM nodes WHERE id") {
+                json!({
+                    "id": "target", "path": "/task/target/", "title": "Target",
+                    "document": "{}", "version": 1, "priority": 100,
+                })
+            } else if sql.contains("CROSS JOIN pool_bindings") {
+                json!({"id": "pool-binding", "recipient": "pool:review"})
+            } else if sql.contains("WITH RECURSIVE lineage") {
+                if args[1] != "pool:review" {
+                    return Ok(vec![]);
+                }
+                json!({
+                    "id": "pool-read", "issuer": "operator", "recipient": "pool:review",
+                    "tree": "task", "branch": "/task/target/", "actions": 1,
+                    "delegable": 0, "depth": 2,
+                })
+            } else {
+                panic!("unexpected query: {sql}");
+            };
+            Ok(vec![row])
+        }
+    }
+
+    #[test]
+    fn builder_ready_resolves_pool_read_without_writing_audit() {
+        let request = Request {
+            method: "GET".to_owned(),
+            route: "/projects/test/workflow/builder-ready".to_owned(),
+            body: vec![],
+            principal: format!("jwt:{}", "1".repeat(64)),
+            event_id: "ready".to_owned(),
+            valid_until: 60,
+            now: 1,
+            operator: "operator".to_owned(),
+        };
+        let evidence = PoolEvidence::Oidc {
+            issuer: "https://issuer.example".to_owned(),
+            audience: "tixology".to_owned(),
+            groups: [("groups".to_owned(), vec!["review".to_owned()])].into(),
+        };
+        let mut operation = Operation::new(&ReadOnlyPoolDb, &request, "test", 1_000_000);
+        operation.evidence = Some(&evidence);
+        assert_eq!(operation.ready_read_node("target").unwrap().id, "target");
     }
 }
