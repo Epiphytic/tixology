@@ -59,6 +59,9 @@ pub struct Facts {
     /// A live role lease verified by the caller for this transition.
     #[cfg(feature = "workflow-role-preview")]
     pub active_role_lease: bool,
+    /// The caller verified that another attempt is available at the approved revision.
+    #[cfg(feature = "workflow-role-preview")]
+    pub rework_available: bool,
 }
 
 impl Facts {
@@ -73,6 +76,8 @@ impl Facts {
             independent_reviewer,
             #[cfg(feature = "workflow-role-preview")]
             active_role_lease: false,
+            #[cfg(feature = "workflow-role-preview")]
+            rework_available: false,
         }
     }
 }
@@ -84,6 +89,8 @@ pub enum Evidence {
     OntologyReview,
     #[cfg(feature = "workflow-role-preview")]
     TechnicalReview,
+    #[cfg(feature = "workflow-role-preview")]
+    RejectedAttempt,
     WorktreeEnrollment,
     TixReview,
     Integration,
@@ -97,6 +104,8 @@ impl Evidence {
             Self::OntologyReview => "ontologyReview",
             #[cfg(feature = "workflow-role-preview")]
             Self::TechnicalReview => "technicalReview",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RejectedAttempt => "rejectedAttempt",
             Self::WorktreeEnrollment => "worktreeEnrollment",
             Self::TixReview => "tixReview",
             Self::Integration => "integration",
@@ -110,6 +119,8 @@ impl Evidence {
             Some("ontologyReview") => Ok(Self::OntologyReview),
             #[cfg(feature = "workflow-role-preview")]
             Some("technicalReview") => Ok(Self::TechnicalReview),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("rejectedAttempt") => Ok(Self::RejectedAttempt),
             Some("worktreeEnrollment") => Ok(Self::WorktreeEnrollment),
             Some("tixReview") => Ok(Self::TixReview),
             Some("integration") => Ok(Self::Integration),
@@ -125,6 +136,10 @@ pub enum AdapterOperation {
     ReviewOntology,
     #[cfg(feature = "workflow-role-preview")]
     ReviewTechnical,
+    #[cfg(feature = "workflow-role-preview")]
+    RequestReviewChanges,
+    #[cfg(feature = "workflow-role-preview")]
+    EnrollRework,
     EnrollWorktree,
     ReviewTix,
     Integrate,
@@ -139,6 +154,10 @@ impl AdapterOperation {
             Self::ReviewOntology => "reviewOntology",
             #[cfg(feature = "workflow-role-preview")]
             Self::ReviewTechnical => "reviewTechnical",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RequestReviewChanges => "requestReviewChanges",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::EnrollRework => "enrollRework",
             Self::EnrollWorktree => "enrollWorktree",
             Self::ReviewTix => "reviewTix",
             Self::Integrate => "integrate",
@@ -153,6 +172,10 @@ impl AdapterOperation {
             Some("reviewOntology") => Ok(Self::ReviewOntology),
             #[cfg(feature = "workflow-role-preview")]
             Some("reviewTechnical") => Ok(Self::ReviewTechnical),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("requestReviewChanges") => Ok(Self::RequestReviewChanges),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("enrollRework") => Ok(Self::EnrollRework),
             Some("enrollWorktree") => Ok(Self::EnrollWorktree),
             Some("reviewTix") => Ok(Self::ReviewTix),
             Some("integrate") => Ok(Self::Integrate),
@@ -181,6 +204,8 @@ const CURRENT_REVISION: u8 = 2;
 const INDEPENDENT_REVIEWER: u8 = 4;
 #[cfg(feature = "workflow-role-preview")]
 const ACTIVE_ROLE_LEASE: u8 = 8;
+#[cfg(feature = "workflow-role-preview")]
+const REWORK_AVAILABLE: u8 = 16;
 
 fn guard(iri: &str) -> Result<u8, ValidationError> {
     match iri.strip_prefix(WORKFLOW_VOCABULARY) {
@@ -189,6 +214,8 @@ fn guard(iri: &str) -> Result<u8, ValidationError> {
         Some("independentReviewer") => Ok(INDEPENDENT_REVIEWER),
         #[cfg(feature = "workflow-role-preview")]
         Some("activeRoleLease") => Ok(ACTIVE_ROLE_LEASE),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("reworkAvailable") => Ok(REWORK_AVAILABLE),
         _ => Err(ValidationError::Schema),
     }
 }
@@ -419,7 +446,9 @@ impl Package {
             | (u8::from(facts.current_revision) * CURRENT_REVISION)
             | (u8::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
         #[cfg(feature = "workflow-role-preview")]
-        let fact_mask = fact_mask | (u8::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE);
+        let fact_mask = fact_mask
+            | (u8::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE)
+            | (u8::from(facts.rework_available) * REWORK_AVAILABLE);
         let rule = rules
             .iter()
             .find(|rule| {

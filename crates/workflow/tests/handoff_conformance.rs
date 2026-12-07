@@ -4,13 +4,7 @@ use tixology_workflow::{
 };
 
 const WORKFLOWS: &str = "https://tixology.dev/workflows/";
-const READY: Facts = Facts {
-    phase_ready: true,
-    current_revision: true,
-    independent_reviewer: true,
-    #[cfg(feature = "workflow-role-preview")]
-    active_role_lease: false,
-};
+const READY: Facts = Facts::new(true, true, true);
 
 type Step = (
     &'static str,
@@ -269,13 +263,7 @@ fn handoff_guards_require_only_the_expected_facts() {
             for phase_ready in [false, true] {
                 for current_revision in [false, true] {
                     for independent_reviewer in [false, true] {
-                        let facts = Facts {
-                            phase_ready,
-                            current_revision,
-                            independent_reviewer,
-                            #[cfg(feature = "workflow-role-preview")]
-                            active_role_lease: false,
-                        };
+                        let facts = Facts::new(phase_ready, current_revision, independent_reviewer);
                         let permitted = match operation {
                             AdapterOperation::EnrollWorktree => phase_ready,
                             AdapterOperation::ReviewPhaseDependencies
@@ -287,8 +275,10 @@ fn handoff_guards_require_only_the_expected_facts() {
                             | AdapterOperation::Integrate
                             | AdapterOperation::Closeout => current_revision,
                             #[cfg(feature = "workflow-role-preview")]
-                            AdapterOperation::ReviewTechnical => {
-                                panic!("preview technical review in official path")
+                            AdapterOperation::ReviewTechnical
+                            | AdapterOperation::RequestReviewChanges
+                            | AdapterOperation::EnrollRework => {
+                                panic!("preview operation in official path")
                             }
                         };
                         let result =

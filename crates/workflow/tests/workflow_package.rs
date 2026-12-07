@@ -320,3 +320,16 @@ fn default_grammar_rejects_technical_review_evidence_and_operation_independently
         assert_eq!(validate(&graph).err(), Some(ValidationError::Schema));
     }
 }
+
+#[cfg(not(feature = "workflow-role-preview"))]
+#[test]
+fn default_grammar_rejects_each_rework_term() {
+    for graph in [
+        GRAPH.replace("w:phaseReady", "w:reworkAvailable"),
+        GRAPH.replace("w:artifact", "w:rejectedAttempt"),
+        GRAPH.replace("w:submitArtifact", "w:requestReviewChanges"),
+        GRAPH.replace("w:submitArtifact", "w:enrollRework"),
+    ] {
+        assert_eq!(validate(&graph).err(), Some(ValidationError::Schema));
+    }
+}
