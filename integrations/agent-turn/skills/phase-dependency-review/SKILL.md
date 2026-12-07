@@ -19,7 +19,7 @@ While a hard prerequisite is awaiting acceptance, coordinate a pause of generic 
 
 Use a shared project pool by default for ordinary build tix. From the configured repository operator checkout, run the installed plugin's `scripts/phased-worker.sh OPERATION IDENTITY_FILE` for each slot. Use a unique stable operation per slot and a separate absolute pointer path in private state. Retry the same operation and path after an interrupted setup. The worker gets read, claim and suggest on the project's task tree and read and suggest on its specification tree. The five grants are non-delegable. Select the pointer with `TIXOLOGY_IDENTITY_FILE` in the slot launcher and run the signed preflight. Use a fresh host session per claimed tix. Keep existing claims on their current signer until closeout.
 
-Assign coordination-only tix to their coordinator. Verify reviewer and integrator coverage and phase capacity before allowing project-wide claims. Use a narrower signer when a phase requires isolation. Preserve the exact-tix enrollment required by managed workflow previews. Keep approval, write and delegation authority with their designated roles.
+Run `tix ready` before dispatch. Assign coordination-only tix and review tix to their designated roles. Check independent approval coverage for follow-up tix under `/task/` and ontology proposals under `/spec/`. Verify reviewer and integrator coverage and phase capacity before allowing project-wide claims. Use a narrower signer when a phase requires isolation. Preserve the exact-tix enrollment required by managed workflow previews. Keep approval, write and delegation authority with their designated roles.
 
 ## Review ontology proposals throughout a phase
 
