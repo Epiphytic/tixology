@@ -3973,14 +3973,17 @@ ev: b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0029_workflow_tas
 
 :history :includes :w2cBuilderHoldPreviewChange.
 
-:w2cBuilderHoldPreviewChange a :Change;
-l: 'Persist a scoped builder hold and checkpoint lifecycle';
+:w2cBuilderHoldPreviewChange a pr:;
+l: 'feat(workflow): persist scoped builder holds and checkpoint recovery';
+no: 69; :url <pull/69>; s: 'open';
 f: :w2cTaskIntegrationPreviewChange;
 on: :workflowBuilderHoldPreview, :cliWorkflowBuilderHoldPreview, :workflowRuntimePinning,
   :workflowPackageValidation, :workflowPackageEvaluation, mg:, rg:;
 n: 'The draft follows PR 68 at 0fa062518ac8d676d178a1fcb9cb24fabb612360. GitHub reported PRs 50, 63, 65, 66, 67 and 68 open, unmerged and draft on 2026-12-07. Their heads in stack order were 12aed68838df57cb65172e546431e8f2e1efa698, 09e8e9f10bff4d723d0e0d47752ce068b836dd1c, 1a73b2aa91333a111bab3b693fc43b9c2f337369, 024ef29bb270531292adae4ec55634f2b6ddba60, dc77ad5813a58294f3faec070c50848d659f1d10 and 0fa062518ac8d676d178a1fcb9cb24fabb612360. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. All six draft heads were outside that ancestry.';
+n: 'GitHub records PR 69 as an open draft at reviewed implementation head 62c58b12125dfc0b39cab526ed289b073d5bf11e, based on feat/workflow-integration-evidence at the PR 68 head 0fa062518ac8d676d178a1fcb9cb24fabb612360. At publication, all seven drafts remained open and unmerged, with heads outside main ancestry at e69c420774ff637d53623176003d2943a13eead2.';
 n: 'This change reconciles both graphs for the first-builder hold preview. Preview.5 inherits preview.3 review and rework. Preview.4 integration remains a separate fixture. The hold overlay leaves the exact pin at artifact-ready and uses the existing builder generation fence.';
-ev: <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>,
+ev: <pull/69>, <pull/69/files>, c:62c58b12125dfc0b39cab526ed289b073d5bf11e,
+  <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>,
   c:e69c420774ff637d53623176003d2943a13eead2, c:0fa062518ac8d676d178a1fcb9cb24fabb612360,
   c:26d3b3e50dfb5504f5b90d3436df9d89dbccb8fa, c:17c480d2919cf1a9137a3646e92e9ef8fcc722ba, c:dc96f0bfeabce8481c7ab473f82c3f0b9e809bcb,
   b:crates\/domain\/fixtures\/role-lease-hold-predetermined-tree.ttl,
@@ -3991,6 +3994,7 @@ ev: <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>,
   b:crates\/cli\/tests\/workflow_hold.rs, qa:workflow_hold_preview.py, st:, ht:, ot:;
 v: 'The signed hold harness passed on native SQLite and local workerd. It observed host-clock expiry through SQL after restarting a killed host before making a task request. An overdue hold could also resume on builds without alarm wiring. The actual CLI recovered the original checkpoint and receipts across three host deaths on each host. Genuine schema 29 to 30 upgrades preserved the exact signed preview.4 integration proof and refused hold routes on that pin.';
 v: 'Use qa/workflow_hold_preview.py with the host, signer, built host configuration and digest. Flags --cli and --prior-host-config run CLI restart recovery and genuine schema upgrade. Flag --profile timed 48 signed operations over 16 tix on each host with 300-second leases and 32768-byte checkpoints. Native p95 was 19.789 ms for request, 24.348708 ms for acknowledgement and 29.478542 ms for resume. Workerd p95 was 10.739 ms, 12.991167 ms and 17.263542 ms respectively.';
+v: 'The PR 69 implementation head passed 147 default signed HTTP cases on each host and the opt-in signed hold fixture on native SQLite and local workerd. The revocation case checks resume refusal, independent hold readback and continued blocking of fresh claims after controller grant-ancestor revocation.';
 v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_hold_storage --features workflow-role-preview for the direct SQLite guards. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and git diff --check for the graph changes.'.
 
 :keepBuilderHoldStateInScopedOverlay a d:;
