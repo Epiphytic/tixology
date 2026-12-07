@@ -60,6 +60,8 @@ PREFIX w2ChoiceRecovery: <https://github.com/Epiphytic/tixology/blob/d1c76c0630c
 PREFIX w2Consent: <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/>
 PREFIX w2Preflight: <https://github.com/Epiphytic/tixology/blob/bb6bf18e6691bb2d32e36f7661b273ef73ad7792/>
 
+PREFIX w2Activation: <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/>
+
 :specification a :Specification;
 l: 'Tixology as-built specification';
 c: 'Tixology is a continuous software delivery system built around evolving project intent. It stores task, specification and history graphs for agents. A tix is a work record in the task graph. The plural is also tix. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the tix. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tix. Deployment authority governs work across project boundaries through working epochs and scoped grants. Tix revisions pin claim inputs and scoped secret checkouts supply recipient-encrypted credentials. The agent CLI has a verified binary installer and a local initializer. Agent workflows combine claim recovery, scoped subagents, reviewed suggestions and signed host turn updates. Repository work uses the live dev project.';
@@ -515,7 +517,7 @@ i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
 t: qa:live_agent_workflow.py, ac:, pp:,
   wp:, <crates/workflow/tests/handoff_conformance.rs>;
 r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning,
-  :cliWorkflowCatalog, :phasedCoordinatorGuidance.
+  :cliWorkflowCatalog, :workflowProjectActivation, :phasedCoordinatorGuidance.
 
 :phasedCoordinatorGuidance a k:;
 u: :agentWorkflows;
@@ -637,7 +639,7 @@ c: 'Run tix workflow catalog upgrade --preview for a read-only JSON report. Run 
 c: 'An update requires enabled consent and an installed official baseline with the exact recorded IRI, version, package digest, engine and vocabulary. The candidate must match the baseline engine, vocabulary and contract digest. A new workflow IRI, a contract change or an unavailable exact baseline cannot authorize an update. Review the bundle and use the explicit catalog commands to restore or approve a baseline.';
 c: 'Upgrade takes the catalog write lock before the consent write lock. It checks the catalog and consent again with both locks held. It adds all eligible versions in one atomic catalog replacement. It preserves all existing versions. A batch over capacity preserves the previous catalog. Preview reports the entry-count limit. The catalog writer also enforces the serialized size limit.';
 c: 'After local tix init saves client configuration, the CLI offers consent when standard input and standard error are terminals and no consent record exists. The prompt shows the publisher and each bundled IRI, version and digest. An explicit Yes enables consent. An explicit No records declined status. The default is No. Empty or invalid input, end of input and unattended setup leave absent consent unset. An explicit consent action that finishes while the prompt is open takes precedence.';
-c: 'Interactive local setup attempts compatible updates when consent is enabled. It reports update skips and errors as warnings. The prompt and update step apply only to default local tix init. The attested release installer also attempts the same offline update after verified CLI replacement. Server activation and migration of existing tix pins remain pending. Local updates preserve project selections.';
+c: 'Interactive local setup attempts compatible updates when consent is enabled. It reports update skips and errors as warnings. The prompt and update step apply only to default local tix init. The attested release installer also attempts the same offline update after verified CLI replacement. Project activation requires a separate signed request to the server. Migration of existing tix pins remains pending. Local updates preserve project selections.';
 i: w2Consent:crates\/cli\/src\/init.rs,
   w2Consent:crates\/cli\/src\/workflow_catalog.rs,
   w2Consent:crates\/cli\/src\/workflow_catalog\/consent.rs,
@@ -668,8 +670,38 @@ t: q:workflow_runtime.rs, q:phase_acceptance.rs, q:imports.rs, qa:workflow_artif
   dt:phase_acceptance_upgrade.rs, wt:local.py, w2Review:qa\/tests\/workflow_runtime.rs;
 r:seeAlso :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowLegacyFencing, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowCredentialEnrollment, :workflowArtifactSubmission,
-  :workflowArtifactReview, :workflowRuntimePinningChange,
+  :workflowArtifactReview, :workflowProjectActivation, :workflowRuntimePinningChange,
   <https://github.com/Epiphytic/tixology/pull/50>.
+
+:workflowProjectActivation a k:;
+u: :workflowRuntimePinning;
+l: 'Project activation for new explicit workflow pins';
+c: 'In the preproduction draft, signed GET and POST /projects/{project}/workflow/activations require project administrator authority. A designated task approver can accept eligible tix within the designated scope under the existing approval rules. That designation gives no authority to list or change project activations.';
+c: 'The server accepts only its current built-in workflow IRIs and their associated digests. Local catalog installation, consent and selection give no server authority. An activation applies only to first acceptance with an explicit workflow digest. If the project has no activation record for that workflow IRI, the existing built-in pin path applies. When a record exists, a new explicit pin must match its active digest. An explicit deactivation blocks new explicit pins for that workflow. Acceptance without a digest, existing pins and their acceptance and transition replays retain their existing rules.';
+c: 'The POST body gives workflow, digest, expected_generation and idempotency_key. An explicit null digest deactivates the workflow. The initial expected generation is zero. Each successful change appends the next generation. A stale generation or a different request with the same operation key returns 409. After the administrator check, the server can return the original receipt for byte-exact signed request body replay by the same actor, even after a later generation. The key is unique to that actor in the project across all workflows.';
+c: 'Migration 0022 adds append-only activation rows. Each non-null digest references an immutable package for the same workflow IRI. The server stores the package and activation in one transaction. The GET response lists the latest generation for each workflow in workflow IRI order. The list includes deactivations. Each active row includes its version and the sorted transition IDs that have no adapter. Deactivated rows report a null version and an empty list. Activation provides eligibility for explicit pinning. Generic dispatch has no implementation in this draft.';
+i: w2Activation:crates\/domain\/src\/workflow_activations.rs,
+  w2Activation:crates\/domain\/src\/workflow_packages.rs,
+  w2Activation:crates\/domain\/src\/lib.rs,
+  w2Activation:migrations\/0022_workflow_activations.sql;
+t: w2Activation:qa\/tests\/workflow_activation.rs,
+  w2Activation:crates\/native\/src\/store.rs,
+  w2Activation:crates\/worker\/tests\/local.py;
+r:seeAlso :agentWorkflows, :authority, :migrations, :cliWorkflowCatalogConsent,
+  :cliWorkflowProjectActivation, :w2bInitialSourceInventoryChange.
+
+:cliWorkflowProjectActivation a k:;
+u: :cli;
+l: 'Signed CLI requests for workflow activation and explicit acceptance';
+c: 'Run tix workflow activations to list project activations. Run tix workflow activate IRI --digest SHA256 --expected-generation N --operation-key KEY to activate a built-in package. Run tix workflow deactivate IRI --expected-generation N --operation-key KEY to send a null digest. These commands sign the exact method, project route and request body for GET or POST /projects/{project}/workflow/activations.';
+c: 'Run tix workflow accept ID --digest SHA256 to send workflow_digest in the signed POST /projects/{project}/tasks/ID/accept request. Use --enrollment-issuer PRINCIPAL to include an issuer. The CLI uses the enrolled worktree identity unless the caller selects a different signer. These commands use the supplied digest independently of the local catalog.';
+c: 'The CLI sends each activation or explicit acceptance mutation once. A lost reply can leave the outcome unknown. The CLI reports an unknown outcome with exit code 3. To recover an activation receipt, repeat the same command with the same signer, generation and operation key. Use activations to read the current generation.';
+i: w2Activation:crates\/cli\/src\/main.rs,
+  w2Activation:crates\/workflow\/README.md\#manage-project-workflow-activations;
+t: w2Activation:crates\/cli\/tests\/http.rs,
+  w2Activation:qa\/tests\/workflow_activation.rs;
+r:seeAlso :workflowProjectActivation, :cliWorkflowStatus, :cliWorkflowProjectChoice,
+  :w2bInitialSourceInventoryChange.
 
 :workflowPhaseIntake a k:;
 u: :workflowRuntimePinning;
@@ -1119,7 +1151,7 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :queue r:seeAlso :proposeWorkflowMergeReconciliation, :workflowLegacyFencing.
 :leaseRecovery r:seeAlso :workflowLegacyFencing.
 :workflowQueueWatches r:seeAlso :proposeWorkflowMergeReconciliation, :workflowLegacyFencing.
-:cli r:seeAlso :cliWorkflowCatalog, :cliWorkflowValidation, :cliWorkflowStatus, :proposeWorkflowPackageConsent.
+:cli r:seeAlso :cliWorkflowProjectActivation, :cliWorkflowCatalog, :cliWorkflowValidation, :cliWorkflowStatus, :proposeWorkflowPackageConsent.
 :phaseAcceptanceGates r:seeAlso :workflowRuntimePinning.
 :migrations r:seeAlso :workflowRuntimePinning.
 :beadsImports r:seeAlso :workflowLegacyFencing.
