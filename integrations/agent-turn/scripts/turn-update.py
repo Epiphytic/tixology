@@ -4,16 +4,18 @@
 import argparse
 from contextlib import closing
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
 import time
 
 from activity import FLUSH_SECONDS, flush_bound
-from intake import require_startup
+from intake import CONTEXT, require_startup
 from tix_command import (
     identity_selection, recovery_deadline, recovery_options, tix_binary, workspace_directory,
 )
@@ -284,7 +286,61 @@ def notify_comments(database, binding, event, deadline):
         return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": notice}}
 
 
-def run(mode, comment):
+def publish_review_readiness(binding, artifact, evidence):
+    """Publish signed readiness for one exact artifact and claim."""
+    if not re.fullmatch(r"[0-9a-f]{40}", artifact or "") or not (evidence or "").strip():
+        raise ValueError("review-ready requires a full Git SHA and verification evidence")
+    generation = binding.get("generation", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", generation):
+        raise ValueError("review-ready requires a generation-bound claim")
+    context = json.loads(Path(os.environ[CONTEXT]).read_text(encoding="utf-8"))
+    revision = context["revision"]
+    if (context["task"]["id"] != binding["ticket"]
+            or context.get("generation", generation) != generation
+            or context.get("claim_id", binding["claim"]) != binding["claim"]
+            or type(revision) is not int or revision < 1):
+        raise ValueError("claim context does not match the turn binding")
+
+    comment = (f"READY FOR REVIEW\nReady for independent implementation review\n{artifact}\n"
+               f"Claim generation: {generation}\nTicket revision: {revision}\n{evidence}")
+    if len(comment.encode("utf-8")) > 16_384:
+        raise ValueError("review readiness exceeds the comment limit")
+    deadline = recovery_deadline()
+    binary = tix_binary()
+
+    def signed_call(*args, payload=None):
+        result = subprocess.run(
+            [binary, *args, "--project", binding["project"]], cwd=workspace_directory(),
+            input=payload, text=True, capture_output=True, **recovery_options(deadline),
+        )
+        if result.returncode:
+            raise ValueError(f"tix {args[0]} failed (exit {result.returncode})")
+        return result.stdout
+
+    owner = signed_call("pubkey").strip()
+    status = json.loads(signed_call("status", binding["ticket"]))
+    if (not owner or status.get("id") != binding["ticket"] or status.get("status") != "claimed"
+            or status.get("claimant") != owner or binding.get("signer", owner) != owner
+            or status.get("generation") != generation):
+        raise ValueError("the bound claim is no longer current for this signer")
+    intake = json.loads(signed_call("request", "GET", f"/tasks/{binding['ticket']}/intake"))
+    if (intake.get("project") != binding["project"] or intake.get("ticket") != binding["ticket"]
+            or intake.get("claim_id") != binding["claim"] or intake.get("revision") != revision):
+        raise ValueError("signed intake does not match the bound claim revision")
+    digest = hashlib.sha256(comment.encode("utf-8")).hexdigest()
+    turn_id = f"review-ready:{digest}"
+    payload = {**binding, "turn_id": turn_id, "state": "in_progress",
+               "comment": comment, "revision": revision}
+    receipt = json.loads(signed_call("turn-update", "--stdin", payload=json.dumps(payload)))
+    expected = {"task_id": binding["ticket"], "claim_id": binding["claim"],
+                "turn_id": turn_id, "state": "in_progress"}
+    if receipt != expected:
+        raise ValueError("review readiness receipt does not match the bound claim")
+    print(json.dumps(expected))
+    return 0
+
+
+def run(mode, comment, evidence=None):
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
     if mode in ("stop", "comments") and not selected:
         print("{}")
@@ -304,7 +360,7 @@ def run(mode, comment):
         if turn is None:
             print("{}")
             return 0
-    binding = read_binding(path)
+    binding = read_binding(path, activity=mode == "review-ready")
     # Stop must still verify the local signer and enqueue after the delivery
     # window expires. Comments are optional and need no durable enqueue.
     try:
@@ -315,6 +371,8 @@ def run(mode, comment):
             raise
         print("{}")
         return 0
+    if mode == "review-ready":
+        return publish_review_readiness(binding, comment, evidence)
     os.umask(0o077)
     with closing(sqlite3.connect(path.with_suffix(path.suffix + ".sqlite3"), timeout=8)) as database:
         bind_outbox(database, binding, selection)
@@ -350,11 +408,15 @@ def run(mode, comment):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments", "prepare-completion"))
+    parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments",
+                                         "prepare-completion", "review-ready"))
     parser.add_argument("comment", nargs="?")
+    parser.add_argument("evidence", nargs="?")
     options = parser.parse_args()
+    if options.evidence is not None and options.mode != "review-ready":
+        parser.error("unexpected evidence argument")
     try:
-        sys.exit(run(options.mode, options.comment))
+        sys.exit(run(options.mode, options.comment, options.evidence))
     except (OSError, ValueError, AttributeError, KeyError, subprocess.TimeoutExpired, sqlite3.Error) as error:
         print(f"tix turn hook: {error}", file=sys.stderr)
         sys.exit(1)
