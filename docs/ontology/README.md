@@ -1,0 +1,68 @@
+# Project ontology
+
+Use this guide to find the intent, decisions, and evidence for a tix. Run the example commands from the repository root.
+
+| File | What it records |
+| --- | --- |
+| [Specification](specification.ttl) | The features of the system, the code that implements them, and the tests that verify them. |
+| [History](history.ttl) | The changes, pull requests, and decisions that affect each feature. |
+| [Vocabulary](vocabulary.ttl) | The types and relations that the two graphs share. |
+
+## Start a tix
+
+Read the project purpose at `urn:tixology:repo:projectPurpose`. At each claim, read the current specifications and decisions that you have permission to see. Use the assignment and rules from the accepted work revision. Use a [context export](#context-exports) to inspect shared interfaces. Use `tix status ID` to check a known related tix. Record your decisions so the next agent can use them.
+
+Git holds the reviewed source files. Agents receive published data through the service. The [repository instructions](../../AGENTS.md) explain how to publish and verify each source. See the [intake assessment](../intent-at-intake.md) for current limits.
+
+## Query decisions
+
+Load the specification, history, and vocabulary into an RDF tool. This query lists decisions about delegated authority and the pull request for each decision.
+
+```sparql
+PREFIX tx: <urn:tixology:repo:>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT DISTINCT ?decision ?pr WHERE {
+  ?entry a tx:Decision ; rdfs:label ?decision ; tx:affects ?area ; tx:recordedIn ?change .
+  ?area tx:partOf* tx:authority .
+  ?change tx:url ?pr .
+}
+ORDER BY ?pr ?decision
+```
+
+## Context exports
+
+Run `tixology export yaml selection.json` to export context for an agent. Use `jsonld` or `turtle` for linked-data tools. For example, this selection includes one hop from a project specification and two from an agent role:
+
+```json
+{"mode":"neighborhood","roots":[{"id":"project","depth":1,"layer":"project"},{"id":"reviewer","depth":2,"layer":"role"}]}
+```
+
+Use `{"mode":"forest"}` for all readable nodes or `{"mode":"subtree","id":"parser"}` for one canonical branch. Boundary markers identify readable neighbors that fell outside the neighborhood. Retrieve one with `tixology read ID`. The [ontology vocabulary](../../crates/ontology/README.md) describes the fields and relation types.
+
+## Import Turtle and Beads files
+
+Configure the CLI origin, project and signing credentials for your repository. Choose a stable source name for each collection and reuse it when uploading revisions to the same destination.
+
+```sh
+tixology import turtle /spec/example/ guide guide.ttl
+tixology import beads /task/release/ tracker .beads/issues.jsonl
+tixology import beads /task/release/ tracker .beads/issues.jsonl --sync
+tixology import turtle /spec/example/ guide new.ttl --policy trust_import
+tixology import turtle /spec/example/ guide guide.ttl --base https://example.org/guide/
+echo '{"mode":"import","destination":"/spec/example/","source":"guide"}' | tixology export turtle -
+```
+
+Beads accepts an issue, an array of issues, or one issue per line. Use `-` as the filename for standard input. Omitted issues stay in place. For included issues, omitting `dependencies` preserves source-managed dependencies and `[]` clears them. A committed batch returns counts named `created`, `updated`, and `skipped`.
+
+| CLI policy | Behavior when content differs |
+| --- | --- |
+| `conflict_on_change` | Reject the batch. This is the ordinary import default. |
+| `trust_import` | Apply the incoming record. |
+| `trust_tixology` | Keep the existing record. Create missing records. |
+| `last_updated` | Keep the later record. Reject differing content if a clock is missing or tied. This is the Beads `--sync` default. |
+
+An explicit `--policy` overrides the sync default. Beads supplies its own `updated_at`. For Turtle, supply the graph revision with `--updated-at 2026-12-03T12:00:00Z` to participate in clock comparisons. Each request signs a JSON envelope containing the destination, source name, format and UTF-8 content. Relative Turtle IRIs require an in-document base or an absolute `--base` IRI. With `--base`, the CLI sends resolved statements. The 64 KiB request limit includes JSON escaping and any expansion from resolving IRIs. Give each Turtle file its own source name to replace and export its assertions independently.
+
+Imported owner and path fields remain source data. Tixology derives native tix IDs and paths from the project, destination, source and issue ID. Only Beads `blocks` relationships affect scheduling. A `closed` issue requires `closed_at`. Other source statuses remain in the document and map to an open native tix. An active lease prevents content changes. Under `/history/`, append a new revision as a new Turtle source. An existing history source accepts identical replays and policy skips.
+
+When Tixology has already completed an imported tix, a later closed Beads record can update its fields and preserve its own `closed_at` in the source document. The native completion time remains the time recorded by Tixology. An import that would reopen that native completion returns a conflict.

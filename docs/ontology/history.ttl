@@ -1836,3 +1836,28 @@ in: :boundHostLeaseRenewalChange;
 on: :boundHostLeaseRenewal, :supervisedWorkerLoop, :signingSession;
 n: 'Use the existing signer session and a private snapshot of the launch binding for bounded heartbeat requests. Stop renewal on observed exit, binding mismatch or rejection. Retry transient failures within a bounded window. Share the Stop hook delivery lock and let an in-flight request settle within its budget. Keep the renewal outcome and observed exit status for review with signed tix status. Keep explicit completion and acknowledgement as the gates for successful handoff.';
 ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py, qa:agent_turn.py.
+
+:history :includes :documentContinuousDeliveryPurposeChange.
+
+:documentContinuousDeliveryPurposeChange a pr:;
+l: 'docs: explain evolving intent at tix intake';
+no: 56; :url <pull/56>; s: 'open';
+i: 'document-continuous-delivery-purpose';
+on: sp:, :projectPurpose, :currentOntologyIntake, rg:;
+n: 'Expresses the project purpose in the README and assigns it a stable IRI in the repository specification. Assesses current scoped claim intake, records the gap in discovery of authorized intersecting active tix, and explains the project workflow for grounding agents in accepted intent. The documentation update applies ASD-STE100 to the landing pages and directs agents to the ontology README. The implementation plan covers discovery of related work, changes since the previous claim, and tests of the final agent prompt. Reconciles the confirmed merges of PRs 51 and 52.';
+ev: <pull/56>, <pull/56/files>, b:README.md, b:AGENTS.md, ontology:README.md, b:docs\/intent-at-intake.md,
+  <blob/main/docs/superpowers/plans/2026-12-06-current-intent-at-claim.md>, st:, ht:, ot:, <pull/51>, <pull/52>.
+
+:groundAgentsAtEachClaim a d:;
+l: 'Use each claim to ground agents in current authorized project intent';
+in: :documentContinuousDeliveryPurposeChange;
+on: :projectPurpose, :claimContext, :currentOntologyIntake;
+n: 'Current scoped intake lets a worker revisit accepted project knowledge with each claim while retaining pinned execution context. Use visibility checks when grounding agents in linked intent and when discovering intersecting work. Record active-tix intersection discovery as a product goal until intake implements it.';
+ev: b:docs\/intent-at-intake.md, test:agent_context.rs, st:.
+
+:documentPurposeForPeopleAndAgents a d:;
+l: 'Use separate entry points for people and agents';
+in: :documentContinuousDeliveryPurposeChange;
+on: :projectPurpose, rg:;
+n: 'Use the main landing pages to explain how changes during a build affect the next claim. Keep the graph specification and instructions for agents in the ontology README. Require ASD-STE100 for all project documentation.';
+ev: b:AGENTS.md, b:README.md, ontology:README.md, b:crates\/cli\/README.md, b:integrations\/agent-turn\/README.md, <pull/56/files>.
