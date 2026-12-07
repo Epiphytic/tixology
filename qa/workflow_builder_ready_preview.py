@@ -3,17 +3,22 @@
 import argparse
 from contextlib import closing
 import http.client
+import json
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic, sleep, time
+from time import monotonic, perf_counter_ns, sleep, time
 from urllib.parse import urlencode, urlsplit
 
 from run import native, worker
 from signing import OPERATOR
 from workflow_build_dispatch_preview import artifact, claim_body, commit_body, start_body
+from workflow_hold_preview import lease_request
 from workflow_integration_preview import TARGET
 from workflow_phase_child_preview import node, phase, set_prerequisite
-from workflow_rework_profile import BRANCH, BUILD, ISSUER, PROJECT, bootstrap, enroll_initial_attempt, signed
+from workflow_rework_profile import (
+    BRANCH, BUILD, BUILDER, ISSUER, ONTOLOGY, PROJECT, bootstrap, enroll_initial_attempt, signed,
+)
 from workflow_role_preview import CHANGED_HEAD_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, check_schema_version
 
 DIGEST = PHASE_CHILD_PREVIEW_DIGEST
@@ -222,12 +227,100 @@ def default_denial(host, options, signer):
     print("Default host refused signed and unsigned managed builder-ready requests")
 
 
+def p95(values):
+    return sorted(values)[math.ceil(.95 * len(values)) - 1]
+
+
+def profile(host, options, signer, *, own=192, other=256, times=16):
+    initial_ms, next_ms = [], []
+    with TemporaryDirectory(prefix="workflow-builder-ready-profile-") as state, host(state, **options) as url:
+        def send(*parts, **kwargs):
+            return signed(url, signer, *parts, **kwargs)
+
+        bootstrap(send, digest=DIGEST, phase=False)
+        task = "bounded-ready-child"
+        prefix = node(send, task)
+        send("POST", prefix + "/accept", {
+            "workflow_digest": DIGEST, "enrollment_issuer": ISSUER, "integration_target": TARGET,
+        })
+        path, revision, grant, _ = enroll_initial_attempt(send, task, digest=DIGEST)
+        row = ready_row(task, revision, grant, 0)
+        assert ready(send, limit=64) == {"tasks": [row], "next_cursor": None}
+
+        # The known live grant sorts after all fixture-only grant IDs.
+        key_prefix = "0" * 16
+        assert key_prefix + "0" * 4 < grant, grant
+        for index in range(own + other):
+            send("POST", PROJECT + "/grants", {
+                "id": key_prefix + f"{index:04x}", "parent_id": "root-task",
+                "recipient": BUILDER if index < own else ONTOLOGY,
+                "branch": f"{BRANCH}unowned-fixture-{index}/", "actions": ["claim"],
+                "delegable": False,
+            }, expect=201)
+
+        for _ in range(times):
+            start = perf_counter_ns()
+            page = ready(send, limit=64)
+            initial_ms.append((perf_counter_ns() - start) / 1_000_000)
+            assert page["tasks"] == [] and page["next_cursor"], page
+            start = perf_counter_ns()
+            tail = ready(send, limit=64, cursor=page["next_cursor"])
+            next_ms.append((perf_counter_ns() - start) / 1_000_000)
+            assert tail == {"tasks": [row], "next_cursor": None}, tail
+        lookup = READY + "?" + urlencode({"cursor": page["next_cursor"]})
+        send("GET", lookup, actor=4, expect=400)
+        claimed = send("POST", path + "/leases", from_ready(row, "profile-confirm-ready"), actor=3)
+        assert claimed["generation"] == 1
+        assert ready(send, limit=64, cursor=page["next_cursor"]) == {"tasks": [], "next_cursor": None}
+    print(json.dumps({
+        "actor_unusable_leaves": own, "other_actor_unusable_leaves": other, "timed_requests_per_page": times,
+        "first_page_p95_ms": p95(initial_ms), "second_page_p95_ms": p95(next_ms),
+    }))
+
+
+def upgrade(host, old, new, signer):
+    with TemporaryDirectory(prefix="builder-ready-v37-lease-upgrade-") as state:
+        task = "v37-builder-lease"
+        with host(state, crash_on_exit=True, **old) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            bootstrap(send, digest=DIGEST, phase=False)
+            prefix = node(send, task)
+            send("POST", prefix + "/accept", {
+                "workflow_digest": DIGEST, "enrollment_issuer": ISSUER, "integration_target": TARGET,
+            })
+            path, revision, grant, _ = enroll_initial_attempt(send, task, digest=DIGEST)
+            request = lease_request(DIGEST, revision, grant, 0, "lease-from-v37", seconds=1)
+            receipt = send("POST", path + "/leases", request, actor=3)
+        check_schema_version(state, 37)
+        with host(state, **new) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            assert send("POST", path + "/leases", request, actor=3) == receipt
+            next_row = ready_row(task, revision, grant, 1)
+            assert wait_for_expired_ready(send, receipt["expires_at"]) == {
+                "tasks": [next_row], "next_cursor": None,
+            }
+            followup = from_ready(next_row, "exact-v38-resumption")
+            next_lease = send("POST", path + "/leases", followup, actor=3)
+            assert next_lease["generation"] == 2
+            assert send("POST", path + "/leases", request, actor=3) == receipt
+            assert ready(send) == {"tasks": [], "next_cursor": None}
+        check_schema_version(state, 38)
+    print("Schema 37 exact lease replay survived schema 38 and fresh ready matched the next signed generation")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("host", choices=("native", "worker"))
     parser.add_argument("signer", type=Path)
     parser.add_argument("host_config", type=Path)
-    parser.add_argument("--expect-default", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--expect-default", action="store_true")
+    mode.add_argument("--profile", action="store_true")
+    mode.add_argument("--previous-config", type=Path)
     args = parser.parse_args()
     config = args.host_config.resolve()
     choices = {"native": (native, {"executable": config}), "worker": (worker, {"config": config})}
@@ -235,6 +328,11 @@ if __name__ == "__main__":
     signer = args.signer.resolve()
     if args.expect_default:
         default_denial(host, options, signer)
+    elif args.profile:
+        profile(host, options, signer)
+    elif args.previous_config:
+        (option,) = options
+        upgrade(host, {option: args.previous_config.resolve()}, options, signer)
     else:
         exercise(host, options, signer)
         archived_preview_claim(host, options, signer)
