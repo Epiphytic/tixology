@@ -19,6 +19,8 @@ mod setup;
 mod trace_report;
 mod trace_store;
 mod watch_runtime;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_build;
 mod workflow_catalog;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_hold;
@@ -227,6 +229,10 @@ enum WorkflowCommand {
     #[cfg(feature = "workflow-role-preview")]
     #[command(subcommand)]
     Hold(workflow_hold::Command),
+    /// Start a leased build or dispatch its committed artifact
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    Build(workflow_build::Command),
     /// Request and decide optional pre-intake task authorization
     #[cfg(feature = "workflow-role-preview")]
     #[command(subcommand)]
@@ -707,6 +713,8 @@ impl Command {
             }
             #[cfg(feature = "workflow-role-preview")]
             Self::Workflow(WorkflowCommand::Hold(command)) => command.request()?,
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::Build(command)) => command.request()?,
             #[cfg(feature = "workflow-role-preview")]
             Self::Workflow(WorkflowCommand::TaskAuthorization(command)) => command.request()?,
             #[cfg(feature = "workflow-role-preview")]
