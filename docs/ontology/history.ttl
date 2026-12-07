@@ -1542,12 +1542,13 @@ ev: w2Plan:\#2c-persist-role-handoffs-and-evidence, w2Plan:\#2d-reconcile-merges
 
 :taskPriorityChange a pr:;
 l: 'feat(tasks): prioritize eligible tix';
-no: 55; :url <pull/55>; s: 'open';
+no: 55; :url <pull/55>; s: 'merged';
+m: c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0; at: '2026-12-07T06:11:25Z'^^dt:;
 ev: <pull/55>, <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff;
 on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
 n: 'Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. The task profiler checks rank order and ready pagination for representative workloads distributed across up to 256 priority levels, and reports ready, claim, heartbeat and complete latency. This change updates both repository ontologies and reconciles the confirmed merges of PRs 51, 52 and 56.';
 ev: c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/51>, <pull/52>,
-  ms:0016_task_priority.sql, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
+  <blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
   b:crates\/domain\/src\/task_revisions.rs, test:tasks.rs, b:crates\/worker\/tests\/local.py,
   b:docs\/task-loop.md, qa:profile.py, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, st:, ht:, ot:.
 
@@ -1556,7 +1557,7 @@ l: 'Rank eligible new tix by priority and canonical path';
 in: :taskPriorityChange;
 on: :taskPriority, :queue, :claimResume;
 n: 'Use a separate bounded integer with a shared default of 100 for new and existing tix. Keep document metadata intact. Rank eligible new tix from highest priority to lowest and break ties by canonical path. Use the same order for ready paging and new claims, while resuming a current signer’s eligible live claim first. Use a node version to fence priority-only updates without altering the live lease or pinning the priority into a work revision.';
-ev: ms:0016_task_priority.sql, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
+ev: <blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
   b:crates\/domain\/src\/task_revisions.rs, test:tasks.rs, b:docs\/task-loop.md.
 
 :history :includes :tixTerminologyChange.
@@ -1634,19 +1635,31 @@ l: 'test(workflow): exercise shipped package and worker handoffs';
 no: 58; :url <pull/58>; s: 'open';
 f: :reviewedWorkflowQueueRecoveryChange, :workflowPackageValidatorChange, :boundHostLeaseRenewalChange;
 on: wf:, :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:, rg:;
-n: 'Adds conformance tests for the two shipped workflow packages and recovery tests for the agent-turn launcher and Stop hook with a controlled CLI. Release checks run the agent-turn suite and include changes to the plugin or its test file. At 75c6a17, 15 workflow tests passed, including seven conformance tests. Two CLI workflow tests and three host death tests passed. Durable per-tix state, lease-generation checks for package transitions and replay with server receipts on native SQLite and local workerd remain pending in W2c. This PR updates both repository graphs and records the merge of PR 54.';
-ev: c:472a3e08ff58e02e0ef3eecc64659cb4a667d264, <pull/58>, <pull/58/files>, c:75c6a17ce3e35626d322df736797d2407be43dda,
-  handoffTests:crates\/workflow\/README.md, handoffTests:crates\/workflow\/tests\/handoff_conformance.rs,
-  handoffTests:crates\/cli\/tests\/workflow.rs, handoffTests:qa\/agent_turn.py,
-  <blob/75c6a17ce3e35626d322df736797d2407be43dda/.github/workflows/release-checks.yml>,
+n: 'Adds conformance tests for the two shipped workflow packages and recovery tests for the agent-turn launcher and Stop hook with a controlled CLI. Changes to the plugin or its test file can start release checks. Release checks run the agent-turn suite with umask 0002. At ce4def8, the Codex and Claude trace fixture cases fail with umask 0002 because the launcher rejects the group-writable files. At aa8d5e1, the binding fixtures set file mode 0600 explicitly. The PR reports 15 workflow tests, including seven conformance tests, and two CLI workflow tests. The local run at aa8d5e1 passed all 67 agent-turn tests with umask 0002. Durable per-tix state, lease-generation checks for package transitions and replay with server receipts on native SQLite and local workerd remain pending in W2c. This PR updates both repository graphs and records the merges of PRs 54, 55, 59 and 60.';
+ev: c:aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22, c:472a3e08ff58e02e0ef3eecc64659cb4a667d264, <pull/58>, <pull/58/files>, c:75c6a17ce3e35626d322df736797d2407be43dda,
+  handoffTests:crates\/workflow\/README.md,
+  <blob/472a3e08ff58e02e0ef3eecc64659cb4a667d264/crates/workflow/tests/handoff_conformance.rs>,
+  handoffTests:crates\/cli\/tests\/workflow.rs, <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/qa/agent_turn.py>,
+  <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/.github/workflows/release-checks.yml>,
+  <pull/55>, c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0, <pull/59>, <pull/60>, c:3056f781d121789098a718f9028770c7f05f3820,
   <pull/50>, w2Plan:\#2c-persist-role-handoffs-and-evidence, st:, ht:, ot:.
 
 :testShippedHandoffsAndLocalRecovery a d:;
 l: 'Check shipped handoffs and local recovery';
 in: :workflowHandoffConformanceChange;
 on: :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:;
-n: 'Require a named path and expected version and digest for each shipped Turtle package. Check each signed transition from intake to terminal closeout. Check denial for an incorrect role, an out-of-order event, an automatic event, missing evidence, an unready phase, a stale revision or a reviewer who is not independent. Leave rejection events to the existing reviewer workflow. Repeat the same evaluator input and check for the same transition. Supply the next state and check that the repeated event is unavailable. With a controlled CLI, kill the host before and after Stop. Check that the launcher keeps the original binding and exit record and makes no successor claim. Kill the delivery hook with a pending payload. Check that explicit retry sends the same payload and skips it after local acknowledgement.';
-ev: handoffTests:crates\/workflow\/tests\/handoff_conformance.rs, handoffTests:qa\/agent_turn.py.
+n: 'Require a named path and expected version and digest for each shipped Turtle package. Check each signed transition from intake to terminal closeout. Check all combinations of the three guard inputs for each transition. Check denial for an incorrect role, an out-of-order event, an automatic event, missing evidence, an unready phase, a stale revision or a reviewer who is not independent. Leave rejection events to the existing reviewer workflow. Repeat the same evaluator input and check for the same transition. Supply the next state and check that the repeated event is unavailable. With a controlled CLI, kill the host before and after Stop. Check that the launcher keeps the original binding and exit record and makes no successor claim. Kill the delivery hook with a pending payload. Check that explicit retry sends the same payload and skips it after local acknowledgement.';
+ev: <blob/472a3e08ff58e02e0ef3eecc64659cb4a667d264/crates/workflow/tests/handoff_conformance.rs>,
+  <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/qa/agent_turn.py>.
+
+:usePrivateBindingFixturesInReleaseChecks a d:;
+l: 'Use private binding fixtures in release checks';
+in: :workflowHandoffConformanceChange;
+on: :hostTurnHooks, :workflowPluginQualification, :verification;
+n: 'Set file mode 0600 on the controlled CLI binding files and the test bindings. The launcher rejects binding files that permit group or other users to write. Run the suite with umask 0002 to reproduce the runner conditions that exposed the fixture failure.';
+ev: c:ce4def8ef6731fc689277935e54fcb13a995d4da, c:aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22,
+  b:integrations\/agent-turn\/scripts\/turn_binding.py, <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/qa/agent_turn.py>,
+  <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/.github/workflows/release-checks.yml>.
 
 :history :includes :linkedRdfPublicationPlan.
 
@@ -1935,35 +1948,36 @@ ev: b:docs\/intent-at-intake.md, test:agent_context.rs, st:.
 :history :includes :boundFileActivityChange.
 
 :boundFileActivityChange a pr:;
-no: 60; :url <pull/60>; s: 'open';
-l: 'Batch worktree file activity for bound host runs';
+no: 60; :url <pull/60>; s: 'merged';
+m: c:3056f781d121789098a718f9028770c7f05f3820; at: '2026-12-07T06:25:09Z'^^dt:;
+l: 'feat(agent-turn): batch worktree file activity';
 i: 'agent-activity-dashboard-file-batches';
 f: :agentActivityPlan, :boundHostActivityChange, :taskActionEvidencePr;
 on: :boundFileActivity, :boundHostActivity, :taskActionEvidence, rg:;
 n: 'Implements phase 4 of the agent activity dashboard plan on base e8ceffc. Adds a native watcher, bounded path batching and a flush before hook-driven completion and at launcher exit. Linux tests exercise directory replacement before registration, events from a directory moved outside the worktree, the directory watch limit and removal of stale watches after overflow. The shared native fixture exercises notification delivery, symlink exclusion and flush order on Linux and macOS. Python fixtures exercise path rules, batching, fences, overlap, restart and handoff. The signed activity fixture passed on native SQLite and local workerd. Each host returned the receipt for the accepted file batch on replay and rejected the pending file batch and exit under the superseded claim generation. The first append left the tix status unchanged. Updates both repository graphs and records the merge of PR 57.';
 n: 'The local-outbox profile in qa/file_activity.py used workloads of 0, 50 and 2,000 files on Linux and macOS. In those runs, each host kept 0, 50 and 496 changes, respectively. At 2,000 files, each host wrote four file batches. The overflow gaps counted 3,024 dropped observations on Linux and 2,058 on macOS.';
 n: 'At b1e5fd0, five Rust unit tests, five native integration tests and 21 Python fixtures with the native watcher passed on Linux. The native integration fixture and 21 Python fixtures with the native watcher passed on macOS. The new Linux integration tests check that moving the worktree root away and back reports persistent incomplete coverage. They also check that a mixed-case target directory with 600 child directories leaves enough watch slots to report a source file change. A Python fixture checks that the persistent gap is reported in later windows.';
-ev: <pull/60>, c:b1e5fd02b93e01082c1f94f10ed80608ce5028c4, c:ca6381c17168ea3fe25262deb6bd0e0b462445cc, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63, <pull/57>,
+ev: <pull/60>, <pull/60/files>, c:862fccaea5e1e0eb8e42f1d2377900af62bc4321, c:b1e5fd02b93e01082c1f94f10ed80608ce5028c4, c:ca6381c17168ea3fe25262deb6bd0e0b462445cc, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63, <pull/57>,
   <blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#4-batch-file-activity>,
-  cs:activity_watch_files.rs, cs:activity_watch_files\/linux.rs, b:crates\/cli\/tests\/activity_watch_files.rs,
-  b:integrations\/agent-turn\/scripts\/file_activity.py, b:integrations\/agent-turn\/scripts\/activity.py,
+  <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/tests/activity_watch_files.rs>,
+  <blob/3056f781d121789098a718f9028770c7f05f3820/integrations/agent-turn/scripts/file_activity.py>, b:integrations\/agent-turn\/scripts\/activity.py,
   b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/README.md\#record-file-activity,
-  qa:file_activity.py, qa:agent_turn.py, qa:agent_activity.py, st:, ht:, ot:.
+  <blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>, qa:agent_turn.py, qa:agent_activity.py, st:, ht:, ot:.
 
 :batchEligibleFileChangesWithinRun a d:;
 l: 'Apply path rules and batch eligible file changes within one run';
 in: :boundFileActivityChange;
 on: :boundFileActivity, :boundHostActivity, :taskActionEvidence;
 n: 'Check the endpoints of a rename separately so that an eligible endpoint can remain in the batch. Preserve path spelling and apply Git ignore and private path rules before delivery. Set limits on pending observations and outgoing batches. Cut the pending window before hook-driven completion and at launcher exit. Keep the original run and claim generation for delivery and replay. Retry one pending outbox write before later writes. Use coverage gaps for overlap, overflow, incomplete fences and loss of observations across a watcher restart or an unobserved exit.';
-ev: cs:activity_watch_files.rs, b:integrations\/agent-turn\/scripts\/file_activity.py,
-  b:integrations\/agent-turn\/scripts\/activity.py, qa:file_activity.py, qa:agent_turn.py, qa:agent_activity.py.
+ev: <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/integrations/agent-turn/scripts/file_activity.py>,
+  b:integrations\/agent-turn\/scripts\/activity.py, <blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>, qa:agent_turn.py, qa:agent_activity.py.
 
 :anchorLinuxFileActivityWatches a d:;
 l: 'Register Linux directory watches from open descriptors';
 in: :boundFileActivityChange;
 on: :boundFileActivity;
 n: 'Open child directories relative to their parent descriptors without following symlinks. Register each watch through its descriptor. Check that the path still identifies the same directory before and after registration and when processing an event. Remove moved or invalid watches to prevent reporting outside paths under their former worktree names. Skip a fixed list of build and private directory names during traversal and directory event processing to keep watch slots available. Match these names without regard to ASCII case. Report a gap for a child that disappears or becomes a non-directory during registration. Keep reporting unavailable coverage until the watcher restarts if the root watch is lost, registration reaches a limit, or an error prevents Git metadata checks on a watched directory. Other errors when opening or registering a child also cause persistent incomplete coverage. After inotify reports overflow, remove old worktree watches and rebuild from the original root descriptor if it is still available at the worktree path. A failed rebuild also causes persistent incomplete coverage.';
-ev: cs:activity_watch_files\/linux.rs, b:crates\/cli\/tests\/activity_watch_files.rs, qa:file_activity.py.
+ev: <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/tests/activity_watch_files.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>.
 
 :documentPurposeForPeopleAndAgents a d:;
 l: 'Use separate entry points for people and agents';
