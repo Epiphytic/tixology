@@ -2241,3 +2241,21 @@ ev: w2a:crates\/workflow\/packages\/predetermined-tree.ttl, w2a:crates\/workflow
   w2Review:crates\/domain\/src\/workflow_events.rs, w2Review:crates\/domain\/src\/workflow_packages.rs,
   w2Review:crates\/workflow\/README.md\#approval-of-an-exact-artifact,
   w2Review:qa\/tests\/workflow_runtime.rs.
+
+:history :includes :w2bInitialSourceInventoryChange.
+
+:w2bInitialSourceInventoryChange a :Change;
+l: 'Share the initial official workflow package sources';
+s: 'pending';
+f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
+on: :officialWorkflowSourceInventory, cr:, rg:;
+n: 'Moves the two embedded sources from the domain crate to the shared workflow crate on base 12aed688. The draft runtime uses the shared inventory for its existing lookup. Both Turtle files keep the same bytes, versions and digests. The CLI release selector includes the embedded package directory. Catalog installation and server activation remain planned. This change also updates both repository graphs.';
+v: 'The source-agent log records the expected missing inventory symbol and four release selector failures before implementation. After implementation, 10 workflow package tests and five release selector tests passed. Seven conformance tests from the merged PR 58 fixture also passed against the changed workflow crate, including the expected version and digest checks for both sources.';
+ev: c:12aed68838df57cb65172e546431e8f2e1efa698,
+  w2Plan:\#2b-install-select-and-update-workflow-packages-with-user-consent,
+  <blob/e10e0b83b6a0663eca3b6c7708c6edcccd67fe80/crates/workflow/src/lib.rs#L17-L21>, <blob/e10e0b83b6a0663eca3b6c7708c6edcccd67fe80/crates/domain/src/workflow_packages.rs#L36-L52>,
+  <blob/e10e0b83b6a0663eca3b6c7708c6edcccd67fe80/.github/scripts/release.py#L24-L28>,
+  <blob/e10e0b83b6a0663eca3b6c7708c6edcccd67fe80/crates/workflow/tests/workflow_package.rs#L3-L12>,
+  <blob/e10e0b83b6a0663eca3b6c7708c6edcccd67fe80/.github/scripts/test_release_inputs.py#L78-L89>,
+  <blob/94417c5d5cae18a999ad21f3bf573f25f01f8011/crates/workflow/tests/handoff_conformance.rs#L147-L176>,
+  st:, ht:, ot:.

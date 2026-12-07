@@ -325,11 +325,12 @@ t: rc:, gs:test_workflows.py,
 u: :release;
 l: 'Versioned, attested CLI releases from pull request merges';
 c: 'A main-branch push triggers the workflow for that SHA. Release eligibility requires a GitHub-confirmed pull request merge at the push tip and a net change to a shipped CLI build input. Version selection retries while merge metadata is still indexing and fails visibly if GitHub does not confirm it. The active main ruleset requires pull requests and prohibits non-fast-forward updates and deletion. Version selection calculates the next version from the 0.1.0 seed or a prior published stable tag on main. File-level matches include the compiled CLI, local dependencies and embedded inputs. Changes to compiler setup or the binary build recipe also qualify. On eligible pull requests, release checks build the locked tix target and fail when its Cargo dependency file lists a repository-tracked input missing from the selector. Only a qualifying PR consumes a version increment, including when its original release workflow awaits a retry. Within it the highest increment among its merged commit messages wins. Documentation, ontologies, test-only files, host-only code and publication-only changes alone skip the binary builds and release. An Angular feature increments the minor version, an incompatible change marker increments the major version, and other changes increment the patch version. The epiphytic-ci runner group builds the locked tix binary with that version for x86-64 and ARM64 macOS and GNU/Linux. The Linux builds use Ubuntu 22.04 containers to retain the glibc 2.35 baseline. Apple Silicon builds both macOS architectures and verifies the Mach-O slice. The Intel version smoke test runs when Rosetta is available. Publication requires GitHub build attestations for every binary, an exact tag-to-commit match, and a draft with the complete checked asset set. Retries preserve published assets. GitHub publishes the build attestations for the public repository.';
+c: 'The CLI release selector includes crates/workflow/packages as a build input. A net change to either embedded Turtle file qualifies under the existing release rules.';
 i: gh:release.yml, gs:release.py, gs:publish.sh,
   <AGENTS.md#trigger-a-cli-release>, <../../rules/28706046>;
 t: rc:, gs:test_workflows.py,
   gs:test_release.py, gs:test_release_inputs.py, gs:test_publish.py;
-r:seeAlso :boundHostActivityChange.
+r:seeAlso :boundHostActivityChange, :officialWorkflowSourceInventory, :w2bInitialSourceInventoryChange.
 
 :cliInstaller a k:;
 u: :release;
@@ -530,6 +531,15 @@ i: w2a:crates\/workflow\/src\/lib.rs,
   w2a:crates\/workflow\/packages\/suggestion-pool.ttl;
 t: <crates/workflow/tests/handoff_conformance.rs>, <crates/workflow/tests/workflow_package.rs>;
 r:seeAlso :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
+
+:officialWorkflowSourceInventory a k:;
+u: :agentWorkflows;
+l: 'Shared official workflow package sources';
+c: 'The shared workflow crate embeds the predetermined-tree and suggestion-pool Turtle sources in OFFICIAL_PACKAGE_SOURCES. The draft runtime reads this inventory for its existing built-in lookup by digest. Both packages retain their exact source bytes, versions and digests. Catalog installation and server activation remain planned.';
+i: <crates/workflow/src/lib.rs#L17-L21>, <crates/domain/src/workflow_packages.rs#L36-L52>,
+  <crates/workflow/packages/predetermined-tree.ttl>, <crates/workflow/packages/suggestion-pool.ttl>;
+t: <crates/workflow/tests/workflow_package.rs#L3-L12>, <crates/workflow/tests/handoff_conformance.rs#L147-L176>;
+r:seeAlso :workflowRuntimePinning, :workflowPackageEvaluation, :cliReleasePublication, :w2bInitialSourceInventoryChange.
 
 :cliWorkflowValidation a k:;
 u: :cli;
