@@ -64,7 +64,7 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
 
 @contextmanager
 def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False,
-           config=None, workflow_role_preview=False):
+           config=None, workflow_role_preview=False, operator=None):
     source = ROOT / "crates/worker/tests/local.py"
     spec = importlib.util.spec_from_file_location("local_worker", source)
     local = importlib.util.module_from_spec(spec)
@@ -86,6 +86,7 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
         with local.running(
             str(config or default_config), state, enabled=True, jwt_config=JWT_CONFIG,
             cold_root=cold_root, federated_config=federated_config, crash_on_exit=crash_on_exit,
+            **({"operator": operator} if operator is not None else {}),
         ) as port:
             yield f"http://127.0.0.1:{port}"
 

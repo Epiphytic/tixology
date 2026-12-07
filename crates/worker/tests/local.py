@@ -54,7 +54,8 @@ def check(port, method, path, status, node=None, response_node=None, signer=None
 
 
 @contextmanager
-def running(config, state, enabled, jwt_config=None, cold_root=None, federated_config=None, *, crash_on_exit=False):
+def running(config, state, enabled, jwt_config=None, cold_root=None, federated_config=None, *,
+            crash_on_exit=False, operator=OPERATOR):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -69,7 +70,7 @@ def running(config, state, enabled, jwt_config=None, cold_root=None, federated_c
             command += [
                 "--var", "TIXOLOGY_LOCAL_SPIKE:1",
                 "--var", f"TIXOLOGY_ORIGIN:http://127.0.0.1:{port}",
-                "--var", f"TIXOLOGY_OPERATOR:{OPERATOR}",
+                "--var", f"TIXOLOGY_OPERATOR:{operator}",
             ]
         if jwt_config is not None:
             command += ["--var", f"TIXOLOGY_JWT_CONFIG:{jwt_config}"]
