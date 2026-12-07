@@ -1,13 +1,18 @@
-use std::{fmt::Write, sync::OnceLock};
+use std::sync::OnceLock;
+
+use serde::Deserialize;
 
 use serde_json::{Value, json};
-use tixology_workflow::{AdapterOperation, Package};
+use tixology_workflow::{AdapterOperation, OFFICIAL_PACKAGE_SOURCES, Package};
 
 use crate::{
     Failure, Operation,
     authority::READ,
     forest::{not_found, tree},
-    workflow_events::{WorkflowAdapter, workflow_adapter},
+    workflow_artifacts::valid_sha256,
+    workflow_registry::{
+        WorkflowAdapter, family_for_digest, hex_digest, project_version, qualified_family,
+    },
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -19,49 +24,71 @@ macro_rules! legacy_workflow_gate {
 }
 pub(super) use legacy_workflow_gate;
 
-const SOURCES: [&str; 2] = [
-    include_str!("../../workflow/packages/predetermined-tree.ttl"),
-    include_str!("../../workflow/packages/suggestion-pool.ttl"),
-];
-
-struct BuiltinPackage {
+pub(super) struct BuiltinPackage {
     digest: String,
     source: &'static str,
-    package: Package,
+    pub(super) package: Package,
 }
 
-fn digest_hex(package: &Package) -> String {
-    let mut digest = String::with_capacity(64);
-    for byte in package.digest() {
-        let _ = write!(digest, "{byte:02x}");
-    }
-    digest
+const ADMISSION_RECEIPT: &str =
+    "workflow_id AS workflow, version, digest, actor, event_id, recorded_at";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Admission {
+    digest: String,
+    turtle: String,
 }
 
-fn builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
+fn qualified_builtin_digest(package: &Package) -> Option<String> {
+    let digest = hex_digest(package.digest());
+    family_for_digest(&digest).map(|_| digest)
+}
+
+fn builtins() -> Result<&'static [BuiltinPackage], Failure> {
     static BUILTINS: OnceLock<Result<Vec<BuiltinPackage>, tixology_workflow::ValidationError>> =
         OnceLock::new();
-    let packages = BUILTINS
+    BUILTINS
         .get_or_init(|| {
-            SOURCES
+            OFFICIAL_PACKAGE_SOURCES
                 .into_iter()
                 .map(|source| {
                     let package = Package::parse_turtle(source)?;
-                    let digest = digest_hex(&package);
-                    Ok(BuiltinPackage {
-                        digest,
-                        source,
-                        package,
-                    })
+                    Ok(
+                        qualified_builtin_digest(&package).map(|digest| BuiltinPackage {
+                            digest,
+                            source,
+                            package,
+                        }),
+                    )
                 })
+                .filter_map(Result::transpose)
                 .collect()
         })
         .as_ref()
+        .map(Vec::as_slice)
+        .map_err(|_| Failure::internal())
+}
+
+pub(super) fn known_workflow(iri: &str) -> Result<bool, Failure> {
+    Ok(builtins()?.iter().any(|entry| entry.package.id() == iri))
+}
+
+pub(super) fn builtin(digest: &str) -> Result<Option<&'static BuiltinPackage>, Failure> {
+    Ok(builtins()?.iter().find(|entry| entry.digest == digest))
+}
+
+pub(super) fn unknown_digest() -> Failure {
+    Failure::bad_request("unknown workflow package digest")
+}
+
+fn checked_package(source: &Value, digest: &str) -> Result<Package, Failure> {
+    let package = Package::parse_turtle(source["turtle"].as_str().ok_or_else(Failure::internal)?)
         .map_err(|_| Failure::internal())?;
-    packages
-        .iter()
-        .find(|entry| entry.digest == digest)
-        .ok_or_else(|| Failure::bad_request("unknown workflow package digest"))
+    if hex_digest(package.digest()) != digest {
+        return Err(Failure::internal());
+    }
+    Ok(package)
 }
 
 fn conflict(message: &str) -> Failure {
@@ -80,12 +107,13 @@ impl Operation<'_> {
             let digest = pin["digest"].as_str().ok_or_else(Failure::internal)?;
             let state = pin["state"].as_str().ok_or_else(Failure::internal)?;
             let package = self.pinned_workflow_package(digest)?;
+            let family = qualified_family(&package);
             let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
             result["work_revision"] = json!(revision);
             let steps = package
                 .steps_at(state)
                 .map(|(role, event, transition)| {
-                    let adapter = workflow_adapter(digest, transition.id());
+                    let adapter = family.and_then(|family| family.adapter(transition.id()));
                     let unavailable = match adapter {
                         Some(WorkflowAdapter::Enrollment) => {
                             self.enrollment_blocker(id, &node.path, &pin)?
@@ -122,6 +150,11 @@ impl Operation<'_> {
                 .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
             result["receipts"] = json!(self.workflow_receipts(id)?);
+            let migrations = self.workflow_pin_migrations(id)?;
+            if let Some(latest) = migrations.last() {
+                result["pin_migration_generation"] = latest["generation"].clone();
+                result["pin_migrations"] = json!(migrations);
+            }
             if let Some(artifact) = self.workflow_artifact_metadata(id)? {
                 result["artifact"] = artifact;
                 result["artifact_reviews"] = json!(self.workflow_artifact_reviews(id)?);
@@ -138,13 +171,95 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
-        let package =
-            Package::parse_turtle(source["turtle"].as_str().ok_or_else(Failure::internal)?)
-                .map_err(|_| Failure::internal())?;
-        if digest_hex(&package) != digest {
+        checked_package(&source, digest)
+    }
+
+    pub(super) fn task_pinned_workflow_package(
+        &self,
+        task: &str,
+        digest: &str,
+    ) -> Result<Option<Package>, Failure> {
+        // The caller already checked read authority on this task. Scope the package
+        // lookup to its exact pin and return the same denial for every other digest.
+        self.query(
+            "SELECT turtle FROM task_workflow_pins
+             JOIN workflow_packages USING (digest) WHERE task_id = ?1 AND digest = ?2",
+            &[json!(task), json!(digest)],
+        )?
+        .pop()
+        .map(|source| checked_package(&source, digest))
+        .transpose()
+    }
+
+    pub(super) fn admitted_workflow_package(&self, digest: &str) -> Result<Package, Failure> {
+        let source = self.query(
+            "SELECT turtle FROM workflow_package_admissions JOIN workflow_packages USING (digest)
+             WHERE digest = ?1",
+            &[json!(digest)],
+        )?.pop().ok_or_else(unknown_digest)?;
+        Self::checked_admitted_package(&source, digest)
+    }
+
+    fn checked_admitted_package(source: &Value, digest: &str) -> Result<Package, Failure> {
+        let package = checked_package(source, digest)?;
+        if !project_version(package.version()) || qualified_family(&package).is_none() {
             return Err(Failure::internal());
         }
         Ok(package)
+    }
+
+    pub(super) fn admit_workflow_package(&self) -> Result<Value, Failure> {
+        self.require_project_administrator()?;
+        let input: Admission = self.parse()?;
+        if !valid_sha256(&input.digest) {
+            return Err(Failure::bad_request("invalid workflow package digest"));
+        }
+        let package = Package::parse_turtle(&input.turtle)
+            .map_err(|_| Failure::bad_request("invalid workflow package"))?;
+        if hex_digest(package.digest()) != input.digest {
+            return Err(Failure::bad_request(
+                "workflow package digest does not match source",
+            ));
+        }
+        if !project_version(package.version()) {
+            return Err(Failure::bad_request(
+                "workflow package requires a reserved +project. version",
+            ));
+        }
+        if qualified_family(&package).is_none() {
+            return Err(Failure::bad_request(
+                "workflow package contract is not approved",
+            ));
+        }
+
+        if let Some(receipt) = self.workflow_admission_receipt(&input.digest)? {
+            return Ok(receipt);
+        }
+        self.store_workflow_package(&input.digest, &package, &input.turtle)?;
+        self.query(
+            "INSERT INTO workflow_package_admissions (digest, actor, event_id, recorded_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            &[
+                json!(input.digest),
+                json!(self.req.principal),
+                json!(self.req.event_id),
+                json!(self.now_micros),
+            ],
+        )?;
+        self.workflow_admission_receipt(&input.digest)?
+            .ok_or_else(Failure::internal)
+    }
+
+    fn workflow_admission_receipt(&self, digest: &str) -> Result<Option<Value>, Failure> {
+        Ok(self
+            .query(
+                &format!(
+                    "SELECT {ADMISSION_RECEIPT} FROM workflow_package_admissions
+                      JOIN workflow_packages USING (digest) WHERE digest = ?1"
+                ),
+                &[json!(digest)],
+            )?
+            .pop())
     }
 
     pub(super) fn workflow_pin(&self, id: &str) -> Result<Option<Value>, Failure> {
@@ -210,31 +325,124 @@ impl Operation<'_> {
                 "previously claimed task cannot be assigned a workflow",
             ));
         }
-        let entry = builtin(digest)?;
+        let built_in = builtin(digest)?;
+        let alternate;
+        let package = if let Some(entry) = built_in {
+            if let Some(current) = self.current_workflow_activation(entry.package.id())?
+                && current["digest"] != digest
+            {
+                return Err(conflict("workflow digest is not active for this project"));
+            }
+            &entry.package
+        } else {
+            let source = self
+                .query(
+                    "SELECT package.turtle FROM workflow_packages package
+                 JOIN workflow_package_admissions admission USING (digest)
+                 JOIN workflow_activations active
+                   ON active.workflow_id = package.workflow_id AND active.digest = package.digest
+                 WHERE package.digest = ?1 AND active.generation = (
+                     SELECT MAX(generation) FROM workflow_activations
+                     WHERE workflow_id = package.workflow_id
+                 )",
+                    &[json!(digest)],
+                )?
+                .pop()
+                .ok_or_else(unknown_digest)?;
+            alternate = Self::checked_admitted_package(&source, digest)?;
+            &alternate
+        };
         if !cfg!(feature = "workflow-role-preview") {
             return Err(conflict(
                 "new workflow pins require a workflow-role-preview host",
             ));
         }
-        self.query(
-            "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
-             VALUES (?1, ?2, ?3, ?4) ON CONFLICT(digest) DO NOTHING",
-            &[
-                json!(entry.digest),
-                json!(entry.package.id()),
-                json!(entry.package.version()),
-                json!(entry.source),
-            ],
-        )?;
+        if let Some(entry) = built_in {
+            self.store_builtin_workflow(entry)?;
+        }
         self.query(
             "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES (?1, ?2, ?3, ?4)",
             &[
                 json!(id),
-                json!(entry.digest),
-                json!(entry.package.initial()),
+                json!(digest),
+                json!(package.initial()),
                 json!(issuer),
             ],
         )?;
         Ok(())
+    }
+
+    pub(super) fn store_builtin_workflow(&self, entry: &BuiltinPackage) -> Result<(), Failure> {
+        self.store_workflow_package(&entry.digest, &entry.package, entry.source)
+    }
+
+    fn store_workflow_package(
+        &self,
+        digest: &str,
+        package: &Package,
+        turtle: &str,
+    ) -> Result<(), Failure> {
+        // The project write transaction serializes this insert and conflict check.
+        // Suppress uniqueness errors only, so other storage errors still fail closed.
+        let inserted = self.query(
+            "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+             VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING RETURNING digest",
+            &[
+                json!(digest),
+                json!(package.id()),
+                json!(package.version()),
+                json!(turtle),
+            ],
+        )?;
+        if inserted.is_empty()
+            && self
+                .query(
+                    "SELECT digest FROM workflow_packages
+             WHERE digest = ?1 AND workflow_id = ?2 AND version = ?3",
+                    &[json!(digest), json!(package.id()), json!(package.version())],
+                )?
+                .is_empty()
+        {
+            return Err(conflict(
+                "workflow package identity conflicts with an immutable package",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_bundled_source_has_a_qualified_adapter_registration() {
+        for source in OFFICIAL_PACKAGE_SOURCES {
+            let package = Package::parse_turtle(source).unwrap();
+            assert!(
+                qualified_builtin_digest(&package).is_some(),
+                "{} {} is bundled without a qualified adapter registration",
+                package.id(),
+                package.version()
+            );
+        }
+        assert_eq!(builtins().unwrap().len(), OFFICIAL_PACKAGE_SOURCES.len());
+    }
+
+    #[test]
+    fn bundled_source_requires_an_exact_qualified_identity() {
+        let source = OFFICIAL_PACKAGE_SOURCES[0];
+        let approved = Package::parse_turtle(source).unwrap();
+        assert_eq!(
+            qualified_builtin_digest(&approved),
+            Some(hex_digest(approved.digest()))
+        );
+        for variant in [
+            source.replacen("w:independentReviewer", "w:phaseReady", 1),
+            source.replacen("w:version \"1.0.0\"", "w:version \"1.0.1\"", 1),
+        ] {
+            let parsed = Package::parse_turtle(&variant).unwrap();
+            assert_eq!(qualified_builtin_digest(&parsed), None);
+        }
     }
 }

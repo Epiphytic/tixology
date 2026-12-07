@@ -72,18 +72,9 @@ impl Operation<'_> {
         {
             return Err(stale());
         }
+        let package = self.pinned_workflow_package(&binding.digest)?;
         let review = self
-            .query(
-                "SELECT actor, event_id, authority_lineage FROM workflow_transition_receipts
-             WHERE task_id = ?1 AND digest = ?2 AND to_state = ?3 AND work_revision = ?4",
-                &[
-                    json!(node.id),
-                    json!(binding.digest),
-                    json!(ENROLLMENT),
-                    json!(binding.revision),
-                ],
-            )?
-            .pop()
+            .workflow_intake_receipt(&node.id, &binding.digest, binding.revision, &package)?
             .ok_or_else(stale)?;
         if !self.workflow_phase_ready(&node.id)? {
             return Err(Failure::new(
@@ -246,15 +237,25 @@ impl Operation<'_> {
         {
             return Err(Failure::forbidden());
         }
+        let mut evidence = json!({
+            "kind": "worktreeEnrollment",
+            "source": "workflowBoundCredentialProvision",
+            "issuer": grant.issuer,
+            "intake_event_id": review["event_id"],
+        });
+        if review["digest"] != binding.digest {
+            evidence["workflow_pin_migration"] = json!({
+                "generation": review["migration_generation"],
+                "event_id": review["migration_event_id"],
+                "source_event_id": review["event_id"],
+                "source_workflow_digest": review["digest"],
+                "source_evidence_digest": review["evidence_digest"],
+            });
+        }
         Ok(EnrollmentEvidence {
             grant: grant.id,
             lineage,
-            evidence: json!({
-                "kind":"worktreeEnrollment",
-                "source":"workflowBoundCredentialProvision",
-                "issuer":grant.issuer,
-                "intake_event_id":review["event_id"],
-            }),
+            evidence,
         })
     }
 

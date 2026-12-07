@@ -11,8 +11,16 @@ use oxrdf::{
 use oxttl::TurtleParser;
 use sha2::{Digest, Sha256};
 
-const VOCAB: &str = "https://tixology.dev/workflow/v1#";
+pub const WORKFLOW_ENGINE_VERSION: u32 = 1;
+pub const WORKFLOW_VOCABULARY: &str = "https://tixology.dev/workflow/v1#";
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
+
+/// Turtle sources for the immutable official workflow packages.
+pub const OFFICIAL_PACKAGE_SOURCES: [&str; 2] = [
+    include_str!("../packages/predetermined-tree.ttl"),
+    include_str!("../packages/suggestion-pool.ttl"),
+];
+
 const MAX_TRIPLES: usize = 2048;
 const MAX_GRAPH_BYTES: usize = 256 * 1024;
 
@@ -73,7 +81,7 @@ impl Evidence {
     }
 
     fn parse(iri: &str) -> Result<Self, ValidationError> {
-        match iri.strip_prefix(VOCAB) {
+        match iri.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("artifact") => Ok(Self::Artifact),
             Some("phaseReview") => Ok(Self::PhaseReview),
             Some("ontologyReview") => Ok(Self::OntologyReview),
@@ -110,7 +118,7 @@ impl AdapterOperation {
     }
 
     fn parse(iri: &str) -> Result<Self, ValidationError> {
-        match iri.strip_prefix(VOCAB) {
+        match iri.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("submitArtifact") => Ok(Self::SubmitArtifact),
             Some("reviewPhaseDependencies") => Ok(Self::ReviewPhaseDependencies),
             Some("reviewOntology") => Ok(Self::ReviewOntology),
@@ -142,7 +150,7 @@ const CURRENT_REVISION: u8 = 2;
 const INDEPENDENT_REVIEWER: u8 = 4;
 
 fn guard(iri: &str) -> Result<u8, ValidationError> {
-    match iri.strip_prefix(VOCAB) {
+    match iri.strip_prefix(WORKFLOW_VOCABULARY) {
         Some("phaseReady") => Ok(PHASE_READY),
         Some("currentRevision") => Ok(CURRENT_REVISION),
         Some("independentReviewer") => Ok(INDEPENDENT_REVIEWER),
@@ -197,11 +205,16 @@ pub struct Package {
     terminal: BTreeSet<String>,
     transitions: Transitions,
     digest: [u8; 32],
+    contract_digest: [u8; 32],
 }
 
 impl Package {
     pub fn parse_turtle(source: &str) -> Result<Self, ValidationError> {
-        let (mut nodes, digest) = parse_turtle(source)?;
+        let ParsedGraph {
+            mut nodes,
+            digest,
+            contract_digest,
+        } = parse_turtle(source)?;
         let roots: Vec<_> = nodes
             .iter()
             .filter(|(_, node)| node.kind == Kind::Workflow)
@@ -303,6 +316,7 @@ impl Package {
             terminal,
             transitions,
             digest,
+            contract_digest,
         })
     }
 
@@ -312,6 +326,11 @@ impl Package {
 
     pub fn version(&self) -> &str {
         &self.version
+    }
+
+    /// Digest of the canonical package graph with the workflow version removed.
+    pub fn contract_digest(&self) -> &[u8; 32] {
+        &self.contract_digest
     }
 
     pub fn digest(&self) -> &[u8; 32] {
@@ -324,6 +343,11 @@ impl Package {
 
     pub fn is_terminal(&self, state: &str) -> bool {
         self.terminal.contains(state)
+    }
+
+    /// Iterate over the transitions in the validated package.
+    pub fn transitions(&self) -> impl Iterator<Item = &Transition> {
+        self.transitions.values().flatten()
     }
 
     pub fn steps_at<'a>(
@@ -384,7 +408,7 @@ enum Kind {
 
 impl Kind {
     fn parse(term: &Term) -> Result<Self, ValidationError> {
-        match named(term)?.strip_prefix(VOCAB) {
+        match named(term)?.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("Workflow") => Ok(Self::Workflow),
             Some("State") => Ok(Self::State),
             Some("Role") => Ok(Self::Role),
@@ -455,7 +479,13 @@ fn named(term: &Term) -> Result<&str, ValidationError> {
     }
 }
 
-fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), ValidationError> {
+struct ParsedGraph {
+    nodes: BTreeMap<String, Node>,
+    digest: [u8; 32],
+    contract_digest: [u8; 32],
+}
+
+fn parse_turtle(source: &str) -> Result<ParsedGraph, ValidationError> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(ValidationError::Limit);
     }
@@ -491,6 +521,8 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
     }
     let mut digest = Sha256::new();
     digest.update(b"tixology-workflow-turtle-v1\0");
+    let mut contract_digest = Sha256::new();
+    contract_digest.update(b"tixology-workflow-contract-v1\0");
     let mut subjects = BTreeMap::<String, Properties>::new();
     for (line, triple) in statements {
         digest.update(line.as_bytes());
@@ -503,11 +535,15 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
             triple
                 .predicate
                 .as_str()
-                .strip_prefix(VOCAB)
+                .strip_prefix(WORKFLOW_VOCABULARY)
                 .ok_or(ValidationError::Schema)?
         };
         if triple.predicate != rdf::TYPE && property == "type" {
             return Err(ValidationError::Schema);
+        }
+        // Package validation permits this property only on the workflow root.
+        if property != "version" {
+            contract_digest.update(line.as_bytes());
         }
         subjects
             .entry(subject.into_string())
@@ -530,7 +566,11 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
             },
         );
     }
-    Ok((nodes, digest.finalize().into()))
+    Ok(ParsedGraph {
+        nodes,
+        digest: digest.finalize().into(),
+        contract_digest: contract_digest.finalize().into(),
+    })
 }
 
 fn declarations(

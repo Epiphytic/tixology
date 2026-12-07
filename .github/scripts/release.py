@@ -23,6 +23,7 @@ BREAKING_FOOTER = re.compile(r"(?m)^BREAKING[ -]CHANGE: \S")
 # The crates have independent locks; only the CLI lock resolves this build.
 RELEASE_INPUTS = (
     "src", "crates/cli/src", "crates/identity/src", "crates/workflow/src",
+    "crates/workflow/packages",  # included by crates/workflow/src/lib.rs
     "Cargo.toml", "crates/cli/Cargo.toml", "crates/identity/Cargo.toml", "crates/workflow/Cargo.toml",
     "crates/cli/Cargo.lock", "build.rs", "crates/cli/build.rs", "crates/identity/build.rs",
     ".github/scripts/runner-rust.sh",

@@ -792,6 +792,738 @@ mod scheduler_tests {
     }
 
     #[test]
+    fn migration_adds_append_only_activations_to_schema_21() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        for migration in &MIGRATIONS[..21] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO nodes (id, path, title) VALUES ('work', '/task/work/', 'Work');
+                 INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+                 VALUES ('digest', 'urn:workflow', '1', 'fixture');
+                 INSERT INTO task_workflow_pins (task_id, digest, state)
+                 VALUES ('work', 'digest', 'urn:state:pending');",
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 21).unwrap();
+
+        migrate(&mut connection).unwrap();
+        assert_eq!(
+            schema_version(&connection).unwrap() as usize,
+            MIGRATIONS.len()
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT digest, state FROM task_workflow_pins WHERE task_id = 'work'",
+                    [],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .unwrap(),
+            ("digest".into(), "urn:state:pending".into()),
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM workflow_activations", [], |row| row
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0,
+        );
+        assert!(
+            connection
+                .execute_batch(
+                    "INSERT INTO workflow_activations VALUES
+             ('urn:other', 1, 'digest', 'actor', 'other', 'request', 'event', 1);",
+                )
+                .is_err()
+        );
+        connection
+            .execute_batch(
+                "INSERT INTO workflow_activations VALUES
+             ('urn:workflow', 1, 'digest', 'actor', 'activate', 'request', 'event-1', 1),
+             ('urn:workflow', 2, NULL, 'actor', 'deactivate', 'request', 'event-2', 2);",
+            )
+            .unwrap();
+        for sql in [
+            "UPDATE workflow_activations SET digest = NULL WHERE generation = 1",
+            "DELETE FROM workflow_activations WHERE generation = 2",
+        ] {
+            assert!(connection.execute_batch(sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn migration_adds_immutable_admission_receipts_to_schema_22() {
+        const IRI: &str = "https://tixology.dev/workflows/predetermined-tree";
+        const VERSION: &str = "1.0.1+project.canary";
+        const DIGEST: &str = "4af68221cc3e4da2662abbd3118d70281055568c4d410989fd8cbd196e7d91a1";
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        for migration in &MIGRATIONS[..22] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO nodes (id, path, title) VALUES ('work', '/task/work/', 'Work');
+                 INSERT INTO workflow_packages VALUES ('old-digest', 'urn:workflow', '1', 'fixture');
+                 INSERT INTO task_workflow_pins (task_id, digest, state)
+                 VALUES ('work', 'old-digest', 'urn:state:pending');
+                 INSERT INTO workflow_activations VALUES
+                 ('urn:workflow', 1, 'old-digest', 'actor', 'start', 'request', 'old-event', 1);",
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 22).unwrap();
+        migrate(&mut connection).unwrap();
+        assert_eq!(
+            schema_version(&connection).unwrap() as usize,
+            MIGRATIONS.len()
+        );
+        let db = Sqlite(&connection);
+        assert_eq!(
+            db.query(
+                "SELECT task_id, state, generation, event_id
+                 FROM task_workflow_pins JOIN workflow_activations USING (digest)",
+                &[],
+            )
+            .unwrap(),
+            [
+                json!({"task_id":"work","state":"urn:state:pending","generation":1,"event_id":"old-event"})
+            ],
+        );
+
+        let operator = "a".repeat(64);
+        let dispatch = |db: &dyn Db, route: &str, body: Value, event: &str, now| {
+            tixology_domain::dispatch_project(
+                db,
+                &Request {
+                    method: "POST".into(),
+                    route: route.into(),
+                    body: body.to_string().into_bytes(),
+                    principal: operator.clone(),
+                    event_id: event.repeat(64),
+                    operator: operator.clone(),
+                    valid_until: i64::MAX,
+                    now: 0,
+                },
+                "fixture",
+                now,
+            )
+        };
+        dispatch(&db, "/bootstrap", json!({"recipient":operator}), "1", 10).unwrap();
+        let source = include_str!("../../workflow/packages/predetermined-tree.ttl")
+            .replace("1.0.0", VERSION);
+        let body = json!({"digest":DIGEST,"turtle":source});
+
+        // Model an older build that already occupied this canonical workflow identity.
+        // Roll back the synthetic row before exercising a successful admission.
+        let collision = connection.transaction().unwrap();
+        Sqlite(&collision)
+            .query(
+                "INSERT INTO workflow_packages VALUES ('collision', ?1, ?2, 'fixture')",
+                &[json!(IRI), json!(VERSION)],
+            )
+            .unwrap();
+        let failure = dispatch(
+            &Sqlite(&collision),
+            "/workflow/packages",
+            body.clone(),
+            "2",
+            20,
+        )
+        .unwrap_err();
+        assert_eq!(failure.status, 409);
+        collision.rollback().unwrap();
+
+        let db = Sqlite(&connection);
+        let receipt = dispatch(&db, "/workflow/packages", body, "3", 30).unwrap();
+        assert_eq!(receipt.status, 200);
+        assert_eq!(
+            receipt.body,
+            json!({
+                "workflow":IRI, "version":VERSION, "digest":DIGEST, "actor":operator,
+                "event_id":"3".repeat(64), "recorded_at":30
+            })
+        );
+        let alternate_bytes = format!("# New signed input with the same graph\n{source}");
+        let replay = dispatch(
+            &db,
+            "/workflow/packages",
+            json!({"digest":DIGEST,"turtle":alternate_bytes}),
+            "4",
+            40,
+        )
+        .unwrap();
+        assert_eq!(replay.status, 200);
+        assert_eq!(replay.body, receipt.body);
+        assert_eq!(
+            db.query(
+                "SELECT turtle FROM workflow_packages WHERE digest = ?1",
+                &[json!(DIGEST)]
+            )
+            .unwrap(),
+            [json!({"turtle":source})],
+        );
+        assert_eq!(
+            db.query(
+                "SELECT count(*) AS count FROM workflow_package_admissions",
+                &[]
+            )
+            .unwrap(),
+            [json!({"count":1})]
+        );
+        for sql in [
+            "UPDATE workflow_package_admissions SET actor = 'other'",
+            "DELETE FROM workflow_package_admissions",
+            "INSERT OR REPLACE INTO workflow_package_admissions SELECT * FROM workflow_package_admissions",
+            "UPDATE workflow_packages SET turtle = 'other' WHERE version = '1.0.1+project.canary'",
+            "INSERT INTO workflow_packages VALUES ('collision', 'urn:workflow', '1', 'fixture')",
+        ] {
+            assert!(connection.execute_batch(sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn schema_23_pin_migration_is_atomic_and_preserves_existing_rows() {
+        const TREE: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+        const TARGET: &str = "4af68221cc3e4da2662abbd3118d70281055568c4d410989fd8cbd196e7d91a1";
+        const WORKFLOW: &str = "https://tixology.dev/workflows/predetermined-tree";
+        const ROUTE: &str = "/tasks/work/workflow/migrate";
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        // SQLite REPLACE can skip delete triggers when recursive triggers are off.
+        connection
+            .pragma_update(None, "recursive_triggers", false)
+            .unwrap();
+        for migration in &MIGRATIONS[..23] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 23).unwrap();
+
+        let operator = "a".repeat(64);
+        let dispatch = |db: &dyn Db, method: &str, route: &str, body: Value, event: u8| {
+            tixology_domain::dispatch_project(
+                db,
+                &Request {
+                    method: method.into(),
+                    route: route.into(),
+                    body: body.to_string().into_bytes(),
+                    principal: operator.clone(),
+                    event_id: format!("{event:064x}"),
+                    operator: operator.clone(),
+                    valid_until: i64::MAX,
+                    now: 0,
+                },
+                "fixture",
+                i64::from(event),
+            )
+        };
+        let db = Sqlite(&connection);
+        dispatch(&db, "POST", "/bootstrap", json!({"recipient":operator}), 1).unwrap();
+        dispatch(
+            &db,
+            "POST",
+            "/phases",
+            json!({"id":"phase","path":"/task/phase/"}),
+            2,
+        )
+        .unwrap();
+        // Model pins written by the v23 preview without enabling new pins on the upgrading host.
+        let source = include_str!("../../workflow/packages/predetermined-tree.ttl");
+        connection
+            .execute(
+                "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+                 VALUES (?1, ?2, '1.0.0', ?3)",
+                rusqlite::params![TREE, WORKFLOW, source],
+            )
+            .unwrap();
+        let issuer = "b".repeat(64);
+        let initial = "https://tixology.dev/workflows/reviewed-build#phase-dependency-review";
+        let mut accepted_pins = Vec::new();
+        for (id, create_event) in [("work", 3), ("other", 5)] {
+            dispatch(
+                &db,
+                "POST",
+                "/nodes",
+                json!({"id":id,"path":format!("/task/phase/{id}/"),"title":id}),
+                create_event,
+            )
+            .unwrap();
+            let accept_route = format!("/tasks/{id}/accept");
+            dispatch(&db, "POST", &accept_route, json!({}), create_event + 1).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![id, TREE, initial, issuer],
+                )
+                .unwrap();
+            let replay = dispatch(
+                &db,
+                "POST",
+                &accept_route,
+                json!({"workflow_digest":TREE,"enrollment_issuer":issuer}),
+                create_event + 100,
+            )
+            .unwrap();
+            accepted_pins.push(replay.body["workflow"].clone());
+        }
+        let turtle = source.replace("1.0.0", "1.0.1+project.canary");
+        let admission = dispatch(
+            &db,
+            "POST",
+            "/workflow/packages",
+            json!({"digest":TARGET,"turtle":turtle}),
+            7,
+        )
+        .unwrap()
+        .body;
+        dispatch(&db, "POST", "/workflow/activations",
+                 json!({"workflow":WORKFLOW,"digest":TARGET,"expected_generation":0,"idempotency_key":"select"}), 8)
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+        let db = Sqlite(&connection);
+        let before = dispatch(&db, "GET", "/tasks/work/workflow", Value::Null, 0)
+            .unwrap()
+            .body;
+        assert_eq!(before["workflow"], accepted_pins[0]);
+        assert!(before.get("pin_migrations").is_none());
+        assert!(before.get("pin_migration_generation").is_none());
+        assert!(
+            db.query("SELECT * FROM workflow_pin_migrations", &[])
+                .unwrap()
+                .is_empty()
+        );
+        for sql in [
+            "UPDATE task_workflow_pins SET migration_generation = 1 WHERE task_id = 'work'",
+            "UPDATE task_workflow_pins SET digest = (SELECT digest FROM workflow_activations) WHERE task_id = 'work'",
+            "INSERT OR REPLACE INTO task_workflow_pins SELECT * FROM task_workflow_pins WHERE task_id = 'work'",
+        ] {
+            assert!(connection.execute_batch(sql).is_err(), "{sql}");
+        }
+
+        let body = json!({
+            "expected_workflow_digest":TREE,"expected_work_revision":before["work_revision"],
+            "expected_state":before["workflow"]["state"],"expected_migration_generation":0,
+            "expected_activation_generation":1,"target_workflow_digest":TARGET,
+            "target_state":before["workflow"]["state"],"idempotency_key":"migrate"
+        });
+        // Managed queue operations cannot produce the historical lease and
+        // acquisition combinations. Isolate each persisted blocker.
+        for (blocker, sql) in [
+            (
+                "active lease",
+                "INSERT INTO task_leases (task_id, owner, token, expires_at)
+                              VALUES ('work', 'fixture', 'token', 9223372036854775807)",
+            ),
+            (
+                "prior acquisition",
+                "INSERT INTO task_claim_acquisitions
+                                   (generation, task_id, owner, acquired_at, forced)
+                                   VALUES ('historic', 'work', 'fixture', 1, 0)",
+            ),
+            (
+                "enrollment grant",
+                "INSERT INTO workflow_enrollment_grants
+                                  SELECT 'root-task', task_id, digest, 1, '[]'
+                                  FROM task_workflow_pins WHERE task_id = 'work'",
+            ),
+            (
+                "pending revision",
+                "INSERT OR IGNORE INTO task_work_revisions
+                                  (task_id, revision, author, recorded_at, content)
+                                  VALUES ('work', 1, 'fixture', 1, '{}');
+                                  INSERT INTO task_work_revisions
+                                  (task_id, revision, author, recorded_at, content)
+                                  VALUES ('work', 2, 'fixture', 2, '{}');
+                                  INSERT INTO task_work_state VALUES ('work', 1, 2)
+                                  ON CONFLICT(task_id) DO UPDATE SET pending_revision = 2",
+            ),
+            (
+                "closed task",
+                "UPDATE nodes SET task_open = 0 WHERE id = 'work'",
+            ),
+        ] {
+            let transaction = connection.transaction().unwrap();
+            transaction.execute_batch(sql).unwrap();
+            let db = Sqlite(&transaction);
+            let refusal = dispatch(&db, "POST", ROUTE, body.clone(), 9)
+                .err()
+                .unwrap_or_else(|| panic!("migration succeeded with {blocker}"));
+            assert_eq!(refusal.status, 409, "{blocker}");
+            assert_eq!(
+                db.query("SELECT digest, state, migration_generation FROM task_workflow_pins WHERE task_id = 'work'", &[]).unwrap(),
+                [json!({"digest":TREE,"state":before["workflow"]["state"],"migration_generation":0})],
+                "{blocker}"
+            );
+            assert!(
+                db.query("SELECT * FROM workflow_pin_migrations", &[])
+                    .unwrap()
+                    .is_empty(),
+                "{blocker}"
+            );
+            transaction.rollback().unwrap();
+        }
+        let transaction = connection.transaction().unwrap();
+        let rolled_back = dispatch(&Sqlite(&transaction), "POST", ROUTE, body.clone(), 9)
+            .unwrap()
+            .body;
+        assert_eq!(rolled_back["generation"], 1);
+        transaction.rollback().unwrap();
+        let db = Sqlite(&connection);
+        assert_eq!(
+            dispatch(&db, "GET", "/tasks/work/workflow", Value::Null, 0)
+                .unwrap()
+                .body,
+            before
+        );
+        assert!(
+            db.query("SELECT * FROM workflow_pin_migrations", &[])
+                .unwrap()
+                .is_empty()
+        );
+
+        let receipt = dispatch(&db, "POST", ROUTE, body.clone(), 10).unwrap().body;
+        assert_ne!(receipt["event_id"], rolled_back["event_id"]);
+        assert_eq!(
+            dispatch(&db, "POST", ROUTE, body.clone(), 11).unwrap().body,
+            receipt
+        );
+        let other = dispatch(
+            &db,
+            "POST",
+            "/tasks/other/workflow/migrate",
+            body.clone(),
+            12,
+        );
+        assert_eq!(other.err().unwrap().status, 409);
+        assert_eq!(
+            dispatch(
+                &db,
+                "POST",
+                "/workflow/packages",
+                json!({"digest":TARGET,"turtle":turtle}),
+                13
+            )
+            .unwrap()
+            .body,
+            admission
+        );
+
+        for sql in [
+            "UPDATE workflow_pin_migrations SET actor = 'other'",
+            "DELETE FROM workflow_pin_migrations",
+            // Collide with the actor/key using an otherwise valid migration of another pin.
+            "INSERT OR REPLACE INTO workflow_pin_migrations
+             (task_id, generation, workflow_id, old_digest, new_digest, state, work_revision,
+              activation_generation, actor, event_id, idempotency_key, request_digest, recorded_at)
+             SELECT 'other', generation, workflow_id, old_digest, new_digest, state, work_revision,
+                    activation_generation, actor, event_id, idempotency_key, request_digest, recorded_at
+             FROM workflow_pin_migrations",
+            // Collide with the task/generation using a distinct actor and key.
+            "INSERT OR REPLACE INTO workflow_pin_migrations
+             (task_id, generation, workflow_id, old_digest, new_digest, state, work_revision,
+              activation_generation, actor, event_id, idempotency_key, request_digest, recorded_at)
+             SELECT task_id, generation, workflow_id, old_digest, new_digest, state, work_revision,
+                    activation_generation, 'other', event_id, 'other', request_digest, recorded_at
+             FROM workflow_pin_migrations",
+        ] {
+            assert!(connection.execute_batch(sql).is_err(), "{sql}");
+        }
+
+        // Initial migrations have the same persisted values in v24 and v25.
+        // Restore the released v24 table shape and guards before upgrading it.
+        if schema_version(&connection).unwrap() >= 25 {
+            let triggers: Vec<_> = {
+                let mut query = connection
+                    .prepare(
+                        "SELECT name FROM sqlite_schema WHERE type = 'trigger'
+                     AND tbl_name = 'workflow_transition_receipts'
+                     AND name NOT IN ('workflow_transition_receipts_no_update',
+                                      'workflow_transition_receipts_no_delete')",
+                    )
+                    .unwrap();
+                query
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap()
+            };
+            for trigger in triggers {
+                connection
+                    .execute_batch(&format!("DROP TRIGGER {trigger}"))
+                    .unwrap();
+            }
+            connection
+                .execute_batch(
+                    "DROP TRIGGER workflow_pin_migrations_guard;
+                 ALTER TABLE workflow_pin_migrations DROP COLUMN source_transition;",
+                )
+                .unwrap();
+            let (_, guard) = MIGRATIONS[23]
+                .split_once("CREATE TRIGGER workflow_pin_migrations_guard")
+                .unwrap();
+            let (guard, _) = guard
+                .split_once("CREATE TRIGGER workflow_pin_migrations_apply")
+                .unwrap();
+            connection
+                .execute_batch(&format!(
+                    "CREATE TRIGGER workflow_pin_migrations_guard{guard}"
+                ))
+                .unwrap();
+            connection.pragma_update(None, "user_version", 24).unwrap();
+        }
+        migrate(&mut connection).unwrap();
+        let db = Sqlite(&connection);
+        assert_eq!(schema_version(&connection).unwrap(), 25);
+        assert_eq!(
+            db.query(
+                "SELECT task_id, source_transition FROM workflow_pin_migrations",
+                &[]
+            )
+            .unwrap(),
+            [json!({"task_id":"work","source_transition":null})]
+        );
+        assert_eq!(
+            db.query(
+                "SELECT task_id, migration_generation FROM task_workflow_pins ORDER BY task_id",
+                &[]
+            )
+            .unwrap(),
+            [
+                json!({"task_id":"other","migration_generation":0}),
+                json!({"task_id":"work","migration_generation":1})
+            ]
+        );
+        for field in [
+            "source_transition",
+            "source_event_id",
+            "source_workflow_digest",
+        ] {
+            assert!(receipt.get(field).is_none(), "{receipt}");
+        }
+        assert_eq!(
+            dispatch(&db, "POST", ROUTE, body, 14).unwrap().body,
+            receipt
+        );
+        let after = dispatch(&db, "GET", "/tasks/work/workflow", Value::Null, 0)
+            .unwrap()
+            .body;
+        assert_eq!(after["workflow"]["digest"], TARGET);
+        assert_eq!(
+            after["workflow"]["enrollment_issuer"],
+            before["workflow"]["enrollment_issuer"]
+        );
+        assert_eq!(after["pin_migration_generation"], 1);
+        assert_eq!(after["pin_migrations"], json!([receipt]));
+        assert_eq!(
+            db.query("SELECT COUNT(*) AS count FROM workflow_packages", &[])
+                .unwrap(),
+            [json!({"count":2})]
+        );
+        let enrollment = "https://tixology.dev/workflows/reviewed-build#enrollment";
+        let initial = before["workflow"]["state"].as_str().unwrap();
+        for (label, intake) in [
+            ("missing intake", None),
+            (
+                "mismatched registered transition",
+                Some(("accept-suggestion-transition", initial, 1)),
+            ),
+            (
+                "mismatched root state",
+                Some(("accept-phase-transition", enrollment, 1)),
+            ),
+            (
+                "stale intake revision",
+                Some(("accept-phase-transition", initial, 2)),
+            ),
+        ] {
+            let tx = connection.transaction().unwrap();
+            tx.execute(
+                "UPDATE task_workflow_pins SET state = ?1 WHERE task_id = 'other'",
+                [enrollment],
+            )
+            .unwrap();
+            if let Some((transition, from, revision)) = intake {
+                tx.execute(
+                    "INSERT INTO workflow_transition_receipts
+                    (task_id, transition, digest, from_state, to_state, actor, event_id, idempotency_key,
+                     request_digest, work_revision, acceptance_actor, authority_grant, authority_lineage,
+                     evidence, evidence_digest, recorded_at)
+                    VALUES ('other', ?1, ?2, ?3, ?4, 'reviewer', 'event', 'intake', 'request', ?5,
+                            'acceptor', 'grant', '[]', '{}', 'evidence', 1)",
+                    rusqlite::params![format!("https://tixology.dev/workflows/reviewed-build#{transition}"),
+                                     TREE, from, enrollment, revision],
+                ).unwrap();
+            }
+            let db = Sqlite(&tx);
+            let snapshot = |db: &Sqlite<'_>| {
+                dispatch(db, "GET", "/tasks/other/workflow", Value::Null, 0)
+                    .unwrap()
+                    .body
+            };
+            let before = snapshot(&db);
+            let request = json!({
+                "expected_workflow_digest":TREE,"expected_work_revision":before["work_revision"],
+                "expected_state":enrollment,"expected_migration_generation":0,
+                "expected_activation_generation":1,"target_workflow_digest":TARGET,
+                "target_state":enrollment,"idempotency_key":"invalid-source"
+            });
+            let refusal = dispatch(&db, "POST", "/tasks/other/workflow/migrate", request, 15)
+                .err()
+                .unwrap_or_else(|| panic!("migration accepted {label}"));
+            assert_eq!(refusal.status, 409, "{label}");
+            assert_eq!(snapshot(&db), before, "{label}");
+            tx.rollback().unwrap();
+        }
+        check_reviewed_migration_storage(&mut connection, TREE, TARGET, WORKFLOW);
+    }
+
+    fn check_reviewed_migration_storage(
+        connection: &mut Connection,
+        source: &str,
+        target: &str,
+        workflow: &str,
+    ) {
+        const INITIAL: &str =
+            "https://tixology.dev/workflows/reviewed-build#phase-dependency-review";
+        const ENROLLMENT: &str = "https://tixology.dev/workflows/reviewed-build#enrollment";
+        const PHASE_INTAKE: &str =
+            "https://tixology.dev/workflows/reviewed-build#accept-phase-transition";
+        const INSERT_RECEIPT: &str = "INSERT INTO workflow_transition_receipts
+            (task_id, transition, digest, from_state, to_state, actor, event_id, idempotency_key,
+             request_digest, work_revision, acceptance_actor, authority_grant, authority_lineage,
+             evidence, evidence_digest, recorded_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, 'reviewer', 'event', 'intake', 'request', 1,
+                    'acceptor', 'grant', '[]', '{}', 'evidence', 1)";
+        const MIGRATION: &str = "INTO workflow_pin_migrations
+            (task_id, generation, workflow_id, old_digest, new_digest, state, work_revision,
+             activation_generation, actor, event_id, idempotency_key, request_digest,
+             recorded_at, source_transition)
+            VALUES ('other', 1, ?1, ?2, ?3, ?4, 1, 1, 'admin', 'migration-event',
+                    'reviewed-migration', 'request', 2, ?5)";
+        let tx = connection.transaction().unwrap();
+        tx.execute("UPDATE task_workflow_pins SET state = ?1", [ENROLLMENT])
+            .unwrap();
+        tx.execute(
+            INSERT_RECEIPT,
+            ["work", PHASE_INTAKE, target, INITIAL, ENROLLMENT],
+        )
+        .unwrap();
+        let rejected = |result: rusqlite::Result<usize>, case: &str| {
+            let err = result.unwrap_err();
+            assert_eq!(
+                err.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::ConstraintViolation),
+                "{case}: {err}"
+            );
+        };
+        let insert = format!("INSERT {MIGRATION}");
+        let params = |link| {
+            rusqlite::params_from_iter([
+                Some(workflow),
+                Some(source),
+                Some(target),
+                Some(ENROLLMENT),
+                link,
+            ])
+        };
+        rejected(
+            tx.execute(&insert, params(Some(PHASE_INTAKE))),
+            "cross-task source",
+        );
+        rejected(
+            tx.execute(
+                INSERT_RECEIPT,
+                ["other", PHASE_INTAKE, target, INITIAL, ENROLLMENT],
+            ),
+            "receipt with stale digest",
+        );
+        rejected(
+            tx.execute(
+                INSERT_RECEIPT,
+                ["other", PHASE_INTAKE, source, INITIAL, INITIAL],
+            ),
+            "receipt with stale destination",
+        );
+        tx.execute(
+            INSERT_RECEIPT,
+            ["other", PHASE_INTAKE, source, INITIAL, ENROLLMENT],
+        )
+        .unwrap();
+        rejected(tx.execute(&insert, params(None)), "missing source link");
+        rejected(
+            tx.execute(&insert, params(Some("urn:missing"))),
+            "missing source receipt",
+        );
+        let db = Sqlite(&tx);
+        assert_eq!(db.query("SELECT digest, migration_generation FROM task_workflow_pins WHERE task_id = 'other'", &[]).unwrap(),
+                   [json!({"digest":source,"migration_generation":0})]);
+        assert!(
+            db.query(
+                "SELECT * FROM workflow_pin_migrations WHERE task_id = 'other'",
+                &[]
+            )
+            .unwrap()
+            .is_empty()
+        );
+        let source_receipt = || {
+            db.query(
+                "SELECT * FROM workflow_transition_receipts WHERE task_id = 'other'",
+                &[],
+            )
+            .unwrap()
+        };
+        let original = source_receipt();
+        tx.execute(&insert, params(Some(PHASE_INTAKE))).unwrap();
+        let replace_receipt = INSERT_RECEIPT.replace("INSERT INTO", "INSERT OR REPLACE INTO");
+        for (statement, transition, label) in [
+            (
+                replace_receipt.replace("'intake'", "'different-key'"),
+                PHASE_INTAKE,
+                "replace archived receipt by transition",
+            ),
+            (
+                replace_receipt,
+                "urn:different-transition",
+                "replace archived receipt by operation key",
+            ),
+        ] {
+            rejected(
+                tx.execute(
+                    &statement,
+                    ["other", transition, target, INITIAL, ENROLLMENT],
+                ),
+                label,
+            );
+            assert_eq!(source_receipt(), original, "{label}");
+        }
+
+        assert_eq!(db.query("SELECT digest, migration_generation FROM task_workflow_pins WHERE task_id = 'other'", &[]).unwrap(),
+                   [json!({"digest":target,"migration_generation":1})]);
+        rejected(
+            tx.execute(
+                &format!("INSERT OR REPLACE {MIGRATION}"),
+                params(Some(PHASE_INTAKE)),
+            ),
+            "replace an existing migration",
+        );
+        rejected(tx.execute("UPDATE workflow_pin_migrations SET source_transition = NULL WHERE task_id = 'other'", []),
+                 "update a source link");
+        tx.rollback().unwrap();
+    }
+
+    #[test]
     fn project_timer_reclaims_expired_actions_without_a_request() {
         let directory = tempfile::tempdir().unwrap();
         let directory_path = directory.path().canonicalize().unwrap();

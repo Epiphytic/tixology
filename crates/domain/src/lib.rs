@@ -32,10 +32,13 @@ mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
+mod workflow_activations;
 mod workflow_artifacts;
 mod workflow_enrollment;
 mod workflow_events;
 mod workflow_packages;
+mod workflow_pin_migrations;
+mod workflow_registry;
 mod workflow_reviews;
 
 pub use tasks::{next_deadline, reap_expired};
@@ -104,6 +107,10 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0019_workflow_enrollment.sql"),
     include_str!("../../../migrations/0020_workflow_artifacts.sql"),
     include_str!("../../../migrations/0021_workflow_review_authority.sql"),
+    include_str!("../../../migrations/0022_workflow_activations.sql"),
+    include_str!("../../../migrations/0023_workflow_package_admissions.sql"),
+    include_str!("../../../migrations/0024_workflow_pin_migrations.sql"),
+    include_str!("../../../migrations/0025_workflow_reviewed_pin_migrations.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -366,7 +373,16 @@ fn dispatch_with_context(
                 .register_action_run(id)
                 .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events"]) => false,
+        (
+            "POST",
+            ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events" | "migrate"],
+        ) => false,
+        ("GET", ["workflow", "activations"]) => {
+            return operation
+                .read_workflow_activations()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["workflow", "activations" | "packages"]) => false,
         ("POST", ["workflow", "review-authority"]) => true,
         ("GET", ["tasks", id, "workflow", "artifacts", sha256]) => {
             return operation
@@ -461,6 +477,8 @@ fn dispatch_with_context(
         ["search", "rebuild"] => operation.rebuild_search(),
         ["phases"] => operation.create_workflow_phase(),
         ["phases", "authority"] => operation.designate_phase_authority(),
+        ["workflow", "activations"] => operation.record_workflow_activation(),
+        ["workflow", "packages"] => operation.admit_workflow_package(),
         ["workflow", "review-authority"] => operation.designate_workflow_reviewer(),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),
@@ -470,6 +488,7 @@ fn dispatch_with_context(
         }
         ["tasks", id, "accept"] => operation.accept_workflow_task(id),
         ["tasks", id, "workflow", "events"] => operation.apply_workflow_event(id),
+        ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),

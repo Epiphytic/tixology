@@ -7,7 +7,7 @@ use crate::{
         self, Site, SiteConfig,
         config::{Config, lock},
     },
-    unknown_outcome, validate_id, validate_path,
+    unknown_outcome, validate_id, validate_path, workflow_catalog,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -115,6 +115,7 @@ fn configure_global(options: &Options) -> Result<()> {
     let path = global_path()?;
     let _lock = lock_for(&path)?;
     let mut config = open_config(&path)?;
+    let directory = path.parent().expect("configuration has a parent");
     let (origin, profile, credentials, cold_profile, cold_keychain, expected_cold) =
         if let Some(name) = &options.site {
             let site = SiteConfig::load(name)?;
@@ -128,9 +129,13 @@ fn configure_global(options: &Options) -> Result<()> {
                     "profile must match the site's active epoch profile",
                 ));
             }
+            keystore::profile_name(&profile)?;
+            check_target(options, &site.origin, None)?;
+            let cold_root = site.cold_root()?.to_owned();
+            site.validate_working_binding()?;
+            workflow_catalog::bootstrap(directory)?;
             let credentials = site.credentials(false)?;
             let cold_profile = site.profile(true);
-            let cold_root = site.cold_root()?.to_owned();
             let cold_keychain = site.cold_keychain().map(Path::to_path_buf);
             (
                 site.origin,
@@ -142,10 +147,11 @@ fn configure_global(options: &Options) -> Result<()> {
             )
         } else {
             let (origin, profile) = direct_deployment(&config, options)?;
+            keystore::profile_name(&profile)?;
+            workflow_catalog::bootstrap(directory)?;
             let credentials = signer(&profile, None)?;
             (origin, profile, credentials, None, None, None)
         };
-    check_target(options, &origin, None)?;
     let status = setup::read_status(&origin)?;
     let public_key = credentials.public_key().map_err(input_error)?;
     let (_, cold_root) = epoch(&status, &public_key)?;

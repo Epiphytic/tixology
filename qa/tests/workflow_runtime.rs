@@ -783,6 +783,79 @@ fn suggestion_intake_requires_the_original_approved_followup_and_reviewer() {
 }
 
 #[test]
+fn admitted_suggestion_version_can_review_its_approved_followup() {
+    let p = setup();
+    let turtle = include_str!("../../crates/workflow/packages/suggestion-pool.ttl").replace(
+        "w:version \"1.0.0\"",
+        "w:version \"1.0.1+project.suggestion\"",
+    );
+    let package = tixology_workflow::Package::parse_turtle(&turtle).unwrap();
+    let digest: String = package
+        .digest()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    post(
+        &p,
+        1,
+        "/workflow/packages",
+        json!({"digest":digest,"turtle":turtle}),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/workflow/activations",
+        json!({"workflow":package.id(),"digest":digest,"expected_generation":0,
+               "idempotency_key":"activate-suggestion"}),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({"id":"proposer","parent_id":"root-task","recipient":pubkey(4),
+               "branch":"/task/release/","actions":["read","suggest"]}),
+        201,
+    );
+    install_phase_reviewer(&p, 2, "suggestion-reviewer");
+    let proposal = post(
+        &p,
+        4,
+        "/proposals",
+        json!({"kind":"follow_up","parent_id":"managed","expected_version":1,
+               "id":"approved","title":"Approved alternate suggestion"}),
+        201,
+    );
+    let proposal_id = proposal["id"].as_str().unwrap();
+    let approval = post(
+        &p,
+        2,
+        &format!("/proposals/{proposal_id}/approve"),
+        json!({}),
+        200,
+    );
+    assert_eq!(approval["outcome"], "approved");
+    let accepted = post(
+        &p,
+        1,
+        "/tasks/approved/accept",
+        json!({"workflow_digest":digest}),
+        200,
+    );
+    assert_eq!(accepted["workflow"]["digest"], digest);
+    assert_eq!(accepted["workflow"]["version"], package.version());
+    let step = json!({"idempotency_key":"alternate-suggestion-review","workflow_digest":digest,
+                      "transition":SUGGESTION_INTAKE,"expected_state":SUGGESTION_INITIAL,
+                      "expected_revision":1,"proposal_id":proposal_id});
+    let route = "/tasks/approved/workflow/events";
+    let receipt = post(&p, 2, route, step.clone(), 200);
+    assert_eq!(receipt["workflow_digest"], digest);
+    assert_eq!(receipt["to_state"], PHASE_ENROLLMENT);
+    assert_eq!(post(&p, 2, route, step, 200), receipt);
+}
+
+#[test]
 fn suggestion_intake_rejects_a_reviewer_who_conferred_the_proposers_suggest_grant() {
     let p = setup();
     post(

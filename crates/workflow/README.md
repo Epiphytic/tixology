@@ -14,7 +14,182 @@ locally. Existing project authorization and task commands continue to govern
 live tix. Registering an operation name describes a step for an adapter.
 It does not invoke that operation.
 
+## Workflow catalog
+
+Install the CLI's bundled workflow packages and inspect the installed metadata
+without a project connection or credentials.
+
+```sh
+tix workflow catalog install
+tix workflow catalog inspect
+```
+
+The catalog is stored in `tixology/workflow-catalog.json` under the user's
+configuration directory. First setup with `tix init` or `tix init --global`
+installs the bundled catalog if the file is absent. Later setup preserves the
+installed versions. Run the explicit install command to add bundled versions
+from a newer CLI. Installation verifies the package sources, retains
+installed engine-compatible versions of known workflows, and adds missing
+bundled versions in one atomic update. A repeated install leaves the file
+intact when all bundled versions are already present. Inspect returns each
+installed workflow's IRI, version, digest, engine, vocabulary and provenance
+as JSON. An empty result indicates that the catalog has not been installed.
+
+An installed version is immutable. A changed digest for the same bundled
+workflow and version, an unsupported format or engine, or corrupt stored
+metadata prevents installation. The catalog holds up to 32 versions and
+16 MiB of serialized data. A local install creates catalog entries only.
+Project activation and existing tix pins are governed by the server.
+
+## Approve compatible updates
+
+Interactive local `tix init` offers updates from the `Epiphytic/tixology`
+inventory in the installed CLI. The prompt shows the workflows in that
+inventory. The default answer is No. An explicit No or revoke saves the
+disabled preference. An unattended run or end of input leaves the
+preference unset if it was absent.
+
+Use these commands offline.
+
+```sh
+tix workflow catalog consent inspect
+tix workflow catalog consent enable
+tix workflow catalog consent revoke
+tix workflow catalog upgrade --preview
+tix workflow catalog upgrade
+```
+
+Enable saves each bundled workflow's exact IRI, version, digest, engine,
+and vocabulary in the user configuration directory. If the catalog lacks
+the exact baseline package, review the bundle and use
+`tix workflow catalog install` to install it. Upgrade adds a bundled version
+only when its contract matches the installed consent baseline. A new
+workflow IRI or a changed contract requires a new local approval. Review
+the bundle before you install it and enable consent again.
+
+Preview shows the baseline and candidate versions and digests, the contract
+comparison, and the reason for each skipped candidate. Upgrade adds eligible
+versions in one atomic catalog update. If the batch exceeds the catalog
+capacity, the catalog retains its previous contents. Existing package
+versions remain available for selection. Local updates preserve existing
+selections and server pins. Project activation requires separate authority.
+
+The attested release installer runs the compatible update after it installs
+a verified CLI that supports it. It uses the configuration of the account
+running setup. A catalog failure leaves the CLI installed and prints the
+offline retry command.
+
+## Select a version for a project
+
+Choose an installed workflow version for one project and display its local
+selections.
+
+```sh
+tix workflow catalog select https://tixology.dev/workflows/predetermined-tree 1.0.0
+tix workflow catalog selected
+```
+
+In an enrolled Git checkout, both commands use its user-managed project
+binding. An unenrolled linked worktree uses the primary repository's binding.
+Outside an enrolled checkout, supply `--origin` and `--project`. The commands
+use the same project scope for equivalent origins and refuse a target that
+conflicts with an existing binding. Use the direct origin and project options
+instead of a named site.
+
+Selections are stored in `tixology/workflow-preferences.json` under the user's
+configuration directory. Each preference records the project's canonical
+origin and ID, workflow IRI, version, and digest. Each workflow can have a
+selection in each project. Selecting a previous installed version restores
+that local preference. Installing new versions preserves existing choices.
+After losing a local package, reinstall it or choose an installed version of
+the same workflow to restore its selection.
+Project authority and existing tix pins are governed by the server.
+
+## Admit a package to a project
+
+Run this command with a project administrator identity.
+
+```sh
+tix workflow packages admit FILE
+```
+
+Use `-` to read Turtle from standard input. The CLI validates the UTF-8
+source and calculates its canonical SHA-256 digest. The source limit is
+128 KiB. The signed JSON request body has a separate 64 KiB limit. This
+limit includes the digest, JSON syntax, and escapes for characters such as
+line breaks and quotation marks. The CLI rejects an oversized body before
+it sends the request.
+
+Use a new version with a build suffix that starts with `+project.`.
+For example, use `1.0.0+project.team.1`. The server checks the workflow IRI and the contract
+against a built-in package. Only version changes qualify. An incompatible
+contract requires a separately approved server adapter.
+
+If the reply is lost, run the command again with the same package. A
+canonical repeat by a current project administrator returns the first
+admission receipt, including its `actor`, `event_id`, and `recorded_at`.
+If the same workflow IRI and version already have a different digest,
+use a new `+project.` version.
+
+Admission records the package and leaves the current activation and
+existing task pins in place. To use the package for new explicit pins,
+run `tix workflow activate` with the workflow IRI, the digest from the
+admission receipt, the expected generation, and a new operation key.
+
+## Manage project workflow activations
+
+Use a project administrator identity to list or change activations on a
+server that supports this API. The server accepts built-in packages and
+packages admitted to this project. The CLI uses the specified workflow IRI
+and digest. Project activations and task pins use explicit server requests.
+
+```sh
+tix workflow activations
+tix workflow activate https://tixology.dev/workflows/predetermined-tree \
+  --digest a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c \
+  --expected-generation 0 --operation-key enable-tree
+tix workflow deactivate https://tixology.dev/workflows/predetermined-tree \
+  --expected-generation 1 --operation-key disable-tree
+```
+
+Use generation `0` for a workflow with no activation record. For later
+changes, use the current generation from `tix workflow activations`.
+Each successful change increases the generation by one. The list shows
+the current records, including deactivations, and identifies transitions
+that have no server adapter. Activation makes a digest eligible for new
+explicit pins.
+
+Use a new operation key for each change. The server keeps keys for each
+signer across all workflows in the project. If a reply is lost, repeat the
+same command with the same signer and key. A replay returns the original
+receipt. Run `tix workflow activations` to check the current record.
+To restore a previous digest, activate it with the current generation and
+a new operation key.
+
+Deactivation blocks new explicit pins for that workflow. Existing pins stay
+in effect. If a workflow has no activation record, a permitted caller can
+still pin a supported built-in digest. Existing acceptance without a digest
+continues to work on the legacy API.
+
+The CLI uses the enrolled worktree identity unless you explicitly select a
+different signer. A designated task-scoped approval grant can authorize
+task acceptance. Listing or changing activations requires project
+administrator authority.
+
 ## Author a package
+
+Add a package to the local catalog after authoring it.
+
+```sh
+tix workflow catalog add team-workflow.ttl
+```
+
+Use `-` to read the source from standard input. The workflow IRI must be
+outside the reserved `https://tixology.dev/workflows/` and
+`https://tixology.dev/workflow/` namespaces. Inspect reports these packages
+with local provenance. Repeating an import with the same canonical digest
+preserves the existing entry. Use a new version when a change produces a new
+digest. Older versions remain available in the local catalog.
 
 Use the vocabulary namespace `https://tixology.dev/workflow/v1#`. Give the
 package and each resource an absolute IRI, with one declared type per resource.
@@ -62,7 +237,9 @@ The restricted object is an IRI in angle brackets or a quoted version
 string. Sorting uses lexical UTF-8 byte order. Statement order, prefix
 aliases, Turtle whitespace and redundant statements within the limits
 preserve the digest. Changing an IRI, a version, or a transition yields
-different digest input.
+different digest input. The contract digest uses the
+`tixology-workflow-contract-v1` prefix and a zero byte. It uses the same
+canonical lines with the workflow version triple removed.
 
 ## Existing workflow inventory
 
@@ -107,14 +284,19 @@ lease-generation checks for package transitions, and server replay belong to
 
 The preproduction server can pin a built-in digest at first acceptance and
 record an independent phase dependency review for the predetermined-tree
-package. A project coordinator uses the existing workflow approval authority
-to accept a newly scoped task. Supply `workflow_digest` on the signed
-`POST /tasks/ID/accept` request. A separate authorized reviewer can inspect
-the pinned state, current work revision, and each step's availability:
+package. Use an identity with workflow approval authority for the task path.
+Supply the digest explicitly when you accept the task.
 
 ```sh
+tix workflow accept ID --digest SHA256
 tix workflow status ID
 ```
+
+The CLI sends the digest as `workflow_digest` on the signed
+`POST /tasks/ID/accept` request. Use `--enrollment-issuer PRINCIPAL` when
+you need to designate an issuer. A separate authorized reviewer can use
+`tix workflow status` to inspect the pinned state, the current work revision,
+and the available steps.
 
 For the supported phase review step, submit the following fields to
 `tix request POST /tasks/ID/workflow/events --json FILE`. Use the digest,

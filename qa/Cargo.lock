@@ -810,6 +810,7 @@ dependencies = [
  "serde_yaml_ng",
  "sha2",
  "tixology-identity",
+ "tixology-workflow",
  "tungstenite",
 ]
 
@@ -827,6 +828,15 @@ dependencies = [
  "sha2",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "tixology-workflow"
+version = "0.1.0"
+dependencies = [
+ "oxrdf",
+ "oxttl",
+ "sha2",
 ]
 
 [[package]]

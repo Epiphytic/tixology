@@ -150,6 +150,20 @@ fn exchange_with_auth(
         });
         let output = child.wait_with_output().unwrap();
         worker.join().unwrap();
+        if response.is_empty()
+            && matches!(
+                request_line,
+                ACTIVATIONS_POST | ADMISSION_POST | MIGRATION_POST
+            )
+        {
+            assert!(
+                matches!(
+                    listener.accept(),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+                ),
+                "CLI sent another request after the lost reply"
+            );
+        }
         output
     })
 }
@@ -1260,6 +1274,378 @@ fn workflow_status_requests_scoped_server_readback() {
     );
     assert!(output.status.success());
     assert_eq!(output.stdout, b"{\"ok\":true}\n");
+}
+
+const ACTIVATION_WORKFLOW: &str = "https://tixology.dev/workflows/predetermined-tree";
+const ACTIVATION_DIGEST: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+const ACTIVATIONS_POST: &str = "POST /projects/sample/workflow/activations HTTP/1.1";
+
+#[test]
+fn workflow_activation_commands_sign_exact_requests() {
+    let workflow = ACTIVATION_WORKFLOW;
+    let digest = ACTIVATION_DIGEST;
+    for (args, route, body, reply) in [
+        (
+            &["workflow", "activations"][..],
+            "GET /projects/sample/workflow/activations HTTP/1.1",
+            String::new(),
+            "[]".to_owned(),
+        ),
+        (
+            &[
+                "workflow",
+                "activate",
+                workflow,
+                "--digest",
+                digest,
+                "--expected-generation",
+                "0",
+                "--operation-key",
+                "enable",
+            ],
+            ACTIVATIONS_POST,
+            format!(
+                r#"{{"workflow":"{workflow}","digest":"{digest}","expected_generation":0,"idempotency_key":"enable"}}"#
+            ),
+            format!(
+                r#"{{"workflow":"{workflow}","digest":"{digest}","generation":1,"actor":"{PUBKEY}","recorded_at":1,"event_id":"{digest}"}}"#
+            ),
+        ),
+        (
+            &[
+                "workflow",
+                "deactivate",
+                workflow,
+                "--expected-generation",
+                "1",
+                "--operation-key",
+                "disable",
+            ],
+            ACTIVATIONS_POST,
+            format!(
+                r#"{{"workflow":"{workflow}","digest":null,"expected_generation":1,"idempotency_key":"disable"}}"#
+            ),
+            format!(
+                r#"{{"workflow":"{workflow}","digest":null,"generation":2,"actor":"{PUBKEY}","recorded_at":2,"event_id":"{digest}"}}"#
+            ),
+        ),
+        (
+            &["workflow", "accept", "managed", "--digest", digest],
+            "POST /projects/sample/tasks/managed/accept HTTP/1.1",
+            format!(r#"{{"workflow_digest":"{digest}"}}"#),
+            format!(r#"{{"workflow":{{"digest":"{digest}"}}}}"#),
+        ),
+        (
+            &[
+                "workflow",
+                "accept",
+                "managed",
+                "--digest",
+                digest,
+                "--enrollment-issuer",
+                PUBKEY,
+            ],
+            "POST /projects/sample/tasks/managed/accept HTTP/1.1",
+            format!(r#"{{"workflow_digest":"{digest}","enrollment_issuer":"{PUBKEY}"}}"#),
+            format!(r#"{{"workflow":{{"digest":"{digest}","enrollment_issuer":"{PUBKEY}"}}}}"#),
+        ),
+    ] {
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+            reply.len()
+        );
+        let output = exchange(args, b"", route, body.as_bytes(), &response);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&reply).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn workflow_activation_lost_reply_requires_explicit_replay() {
+    let workflow = ACTIVATION_WORKFLOW;
+    let digest = ACTIVATION_DIGEST;
+    let args = [
+        "workflow",
+        "activate",
+        workflow,
+        "--digest",
+        digest,
+        "--expected-generation",
+        "0",
+        "--operation-key",
+        "enable",
+    ];
+    let body = format!(
+        r#"{{"workflow":"{workflow}","digest":"{digest}","expected_generation":0,"idempotency_key":"enable"}}"#
+    );
+    let auth = WireAuth::jwt(true);
+    let output = exchange_with_auth(
+        auth.cli(),
+        &args,
+        b"",
+        ACTIVATIONS_POST,
+        body.as_bytes(),
+        "",
+        &auth,
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+
+    let output = exchange_with_auth(
+        auth.cli(),
+        &args,
+        b"",
+        ACTIVATIONS_POST,
+        body.as_bytes(),
+        OK,
+        &auth,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let WireAuth::Jwt { event_ids, .. } = auth else {
+        unreachable!()
+    };
+    let event_ids = event_ids.into_inner().unwrap();
+    assert_eq!(event_ids.len(), 2);
+    assert_ne!(event_ids[0], event_ids[1]);
+}
+
+const MIGRATION_POST: &str = "POST /projects/sample/tasks/ticket/workflow/migrate HTTP/1.1";
+const MIGRATION_TARGET: &str = "b23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+const MIGRATION_ARGS: [&str; 17] = [
+    "workflow",
+    "migrate",
+    "ticket",
+    "--from-digest",
+    ACTIVATION_DIGEST,
+    "--to-digest",
+    MIGRATION_TARGET,
+    "--work-revision",
+    "7",
+    "--state",
+    "urn:workflow:initial",
+    "--migration-generation",
+    "0",
+    "--activation-generation",
+    "3",
+    "--operation-key",
+    "relabel",
+];
+
+fn migration_body() -> String {
+    format!(
+        concat!(
+            r#"{{"expected_workflow_digest":"{}","expected_work_revision":7,"#,
+            r#""expected_state":"urn:workflow:initial","expected_migration_generation":0,"#,
+            r#""expected_activation_generation":3,"target_workflow_digest":"{}","#,
+            r#""target_state":"urn:workflow:initial","idempotency_key":"relabel"}}"#,
+        ),
+        ACTIVATION_DIGEST, MIGRATION_TARGET,
+    )
+}
+
+fn migration_receipt() -> String {
+    format!(
+        concat!(
+            r#"{{"task_id":"ticket","workflow_id":"{}","old_digest":"{}","new_digest":"{}","#,
+            r#""state":"urn:workflow:initial","work_revision":7,"activation_generation":3,"#,
+            r#""generation":1,"actor":"{}","event_id":"{}","recorded_at":1}}"#,
+        ),
+        ACTIVATION_WORKFLOW,
+        ACTIVATION_DIGEST,
+        MIGRATION_TARGET,
+        PUBKEY,
+        "f".repeat(64),
+    )
+}
+
+#[test]
+fn workflow_migration_signs_exact_nostr_request_and_prints_receipt() {
+    let receipt = migration_receipt();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{receipt}",
+        receipt.len()
+    );
+    let output = exchange(
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        migration_body().as_bytes(),
+        &response,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{receipt}\n").as_bytes());
+}
+
+#[test]
+fn workflow_migration_surfaces_http_conflict() {
+    let error = r#"{"error":"workflow pin or work revision is stale"}"#;
+    let response = format!(
+        "HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{error}",
+        error.len()
+    );
+    let output = exchange(
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        migration_body().as_bytes(),
+        &response,
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("HTTP 409 Conflict"), "{stderr}");
+    assert!(stderr.contains(error), "{stderr}");
+}
+
+#[test]
+fn workflow_migration_lost_reply_requires_explicit_dpop_replay() {
+    let auth = WireAuth::jwt(true);
+    let body = migration_body();
+    let output = exchange_with_auth(
+        auth.cli(),
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        body.as_bytes(),
+        "",
+        &auth,
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+
+    let receipt = migration_receipt();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{receipt}",
+        receipt.len()
+    );
+    let output = exchange_with_auth(
+        auth.cli(),
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        body.as_bytes(),
+        &response,
+        &auth,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{receipt}\n").as_bytes());
+
+    let WireAuth::Jwt { event_ids, .. } = auth else {
+        unreachable!()
+    };
+    let event_ids = event_ids.into_inner().unwrap();
+    assert_eq!(event_ids.len(), 2);
+    assert_ne!(event_ids[0], event_ids[1]);
+}
+
+const ADMISSION_POST: &str = "POST /projects/sample/workflow/packages HTTP/1.1";
+const ADMISSION_SOURCE: &str = include_str!("../../workflow/packages/predetermined-tree.ttl");
+
+fn admission_envelope(source: &str) -> String {
+    format!(
+        r#"{{"digest":"{ACTIVATION_DIGEST}","turtle":{}}}"#,
+        serde_json::to_string(source).unwrap()
+    )
+}
+
+#[test]
+fn workflow_admission_signs_exact_file_and_stdin_requests() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(file.path(), ADMISSION_SOURCE).unwrap();
+    let boundary = format!(
+        "{ADMISSION_SOURCE}{}",
+        " ".repeat(65536 - admission_envelope(ADMISSION_SOURCE).len())
+    );
+    for (path, input, source) in [
+        (file.path().to_str().unwrap(), "", ADMISSION_SOURCE),
+        ("-", boundary.as_str(), boundary.as_str()),
+    ] {
+        let output = exchange(
+            &["workflow", "packages", "admit", path],
+            input.as_bytes(),
+            ADMISSION_POST,
+            admission_envelope(source).as_bytes(),
+            OK,
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"{\"ok\":true}\n");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
+fn workflow_admission_surfaces_http_errors_and_leaves_lost_reply_unresolved() {
+    let args = ["workflow", "packages", "admit", "-"];
+    let body = admission_envelope(ADMISSION_SOURCE);
+    for (status, message) in [
+        (
+            "400 Bad Request",
+            "workflow package contract is not approved",
+        ),
+        ("401 Unauthorized", "unauthorized"),
+        ("403 Forbidden", "forbidden"),
+        (
+            "409 Conflict",
+            "workflow package identity conflicts with an immutable package",
+        ),
+        ("413 Payload Too Large", "request body too large"),
+    ] {
+        let error = format!(r#"{{"error":"{message}"}}"#);
+        let response = format!(
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{error}",
+            error.len()
+        );
+        let output = exchange(
+            &args,
+            ADMISSION_SOURCE.as_bytes(),
+            ADMISSION_POST,
+            body.as_bytes(),
+            &response,
+        );
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(&format!("HTTP {status}")), "{stderr}");
+        assert!(stderr.contains(&error), "{stderr}");
+    }
+
+    let output = exchange(
+        &args,
+        ADMISSION_SOURCE.as_bytes(),
+        ADMISSION_POST,
+        body.as_bytes(),
+        "",
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+}
+
+#[test]
+fn workflow_admission_rejects_malformed_stdin_locally() {
+    for (source, message) in [(&b"\xff"[..], "invalid utf-8"), (&b"@prefix"[..], "Turtle")] {
+        let mut child = local_cli()
+            .args(["workflow", "packages", "admit", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(source).unwrap();
+        assert_input_error(child.wait_with_output().unwrap(), message);
+    }
 }
 
 #[test]
