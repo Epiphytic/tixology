@@ -28,6 +28,8 @@ pub(super) enum AdapterFamily {
     HoldRolePreview,
     #[cfg(feature = "workflow-role-preview")]
     AuthorizationRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    BuildDispatchRolePreview,
 }
 
 #[derive(Clone, Copy)]
@@ -57,6 +59,7 @@ impl AdapterFamily {
                 | Self::IntegrationRolePreview
                 | Self::HoldRolePreview
                 | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview
         )
     }
 
@@ -69,6 +72,7 @@ impl AdapterFamily {
                 | Self::IntegrationRolePreview
                 | Self::HoldRolePreview
                 | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview
         )
     }
 
@@ -80,6 +84,7 @@ impl AdapterFamily {
                 | Self::IntegrationRolePreview
                 | Self::HoldRolePreview
                 | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview
         )
     }
 
@@ -93,7 +98,8 @@ impl AdapterFamily {
             | Self::ReworkRolePreview
             | Self::IntegrationRolePreview
             | Self::HoldRolePreview
-            | Self::AuthorizationRolePreview => PHASE_INTAKE,
+            | Self::AuthorizationRolePreview
+            | Self::BuildDispatchRolePreview => PHASE_INTAKE,
         }
     }
 
@@ -108,7 +114,8 @@ impl AdapterFamily {
                 | Self::ReworkRolePreview
                 | Self::IntegrationRolePreview
                 | Self::HoldRolePreview
-                | Self::AuthorizationRolePreview,
+                | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview,
                 PHASE_INTAKE,
             ) => Some(WorkflowAdapter::Phase),
             #[cfg(feature = "workflow-role-preview")]
@@ -118,7 +125,8 @@ impl AdapterFamily {
                 | Self::ReworkRolePreview
                 | Self::IntegrationRolePreview
                 | Self::HoldRolePreview
-                | Self::AuthorizationRolePreview,
+                | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview,
                 ENROLL_TRANSITION,
             ) => Some(WorkflowAdapter::Enrollment),
             #[cfg(feature = "workflow-role-preview")]
@@ -128,7 +136,8 @@ impl AdapterFamily {
                 | Self::ReworkRolePreview
                 | Self::IntegrationRolePreview
                 | Self::HoldRolePreview
-                | Self::AuthorizationRolePreview,
+                | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview,
                 _,
             ) => None,
             (_, ENROLL_TRANSITION) => Some(WorkflowAdapter::Enrollment),
@@ -163,6 +172,10 @@ pub(super) const HOLD_PREVIEW_DIGEST: &str =
 #[cfg(feature = "workflow-role-preview")]
 pub(super) const AUTHORIZATION_PREVIEW_DIGEST: &str =
     "726214fb63c1e52a4bbe0e010c8349dac6baf5e7e6437ab9f334dece72589e91";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const BUILD_DISPATCH_PREVIEW_DIGEST: &str =
+    "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9476ad0254";
 
 #[cfg(feature = "workflow-role-preview")]
 pub(super) fn role_preview_family(digest: &str) -> Option<AdapterFamily> {
@@ -251,6 +264,13 @@ const PREVIEWS: &[PackageIdentity] = &[
         digest: AUTHORIZATION_PREVIEW_DIGEST,
         contract: "32c360a40466c3f901f314532d4c24bfab78846a83d0d6c7e1d123156924e9d7",
         family: AdapterFamily::AuthorizationRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.7",
+        digest: BUILD_DISPATCH_PREVIEW_DIGEST,
+        contract: "69b09aaadd3af18c8ff9d7372703e676a04f2b3fd518eb83b7ec15555d1da4e4",
+        family: AdapterFamily::BuildDispatchRolePreview,
     },
 ];
 

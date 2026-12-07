@@ -17,8 +17,9 @@ use crate::{
 
 #[cfg(feature = "workflow-role-preview")]
 use crate::workflow_registry::{
-    AUTHORIZATION_PREVIEW_DIGEST, AdapterFamily, HOLD_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST,
-    REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST, rework_preview_digest, role_preview_family,
+    AUTHORIZATION_PREVIEW_DIGEST, AdapterFamily, BUILD_DISPATCH_PREVIEW_DIGEST,
+    HOLD_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST,
+    REWORK_PREVIEW_DIGEST, rework_preview_digest, role_preview_family,
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -98,6 +99,7 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
     static INTEGRATION_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static HOLD_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static AUTHORIZATION_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static BUILD_DISPATCH_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     let (source, cache) = match digest {
         PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-predetermined-tree.ttl"),
@@ -122,6 +124,10 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
         AUTHORIZATION_PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-task-authorization-predetermined-tree.ttl"),
             &AUTHORIZATION_PREVIEW,
+        ),
+        BUILD_DISPATCH_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-build-dispatch-predetermined-tree.ttl"),
+            &BUILD_DISPATCH_PREVIEW,
         ),
         _ => return Err(unknown_digest()),
     };
@@ -196,6 +202,11 @@ impl Operation<'_> {
             let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
             result["work_revision"] = json!(revision);
             #[cfg(feature = "workflow-role-preview")]
+            if family == Some(AdapterFamily::BuildDispatchRolePreview) {
+                self.add_build_dispatch_readback(id, &mut result)?;
+            }
+
+            #[cfg(feature = "workflow-role-preview")]
             let authorization_status = if family == Some(AdapterFamily::AuthorizationRolePreview) {
                 let status =
                     self.task_authorization_status(id, &pin["enrollment_issuer"], revision)?;
@@ -266,6 +277,14 @@ impl Operation<'_> {
                                     .and_then(|status| status["status"].as_str())
                                     .ok_or_else(Failure::internal)?,
                             )
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family == Some(AdapterFamily::BuildDispatchRolePreview)
+                            && crate::workflow_role_preview::build_dispatch_transition(
+                                transition.id(),
+                            ) =>
+                        {
+                            self.build_dispatch_step_blocker(&node, transition.id())?
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None if preview_submit => {
@@ -504,6 +523,12 @@ impl Operation<'_> {
                 "task authorization preview requires an enrollment issuer",
             ));
         }
+        #[cfg(feature = "workflow-role-preview")]
+        if digest == BUILD_DISPATCH_PREVIEW_DIGEST && issuer.is_none() {
+            return Err(Failure::bad_request(
+                "build dispatch preview requires an enrollment issuer",
+            ));
+        }
         let acceptance = self
             .query(
                 "SELECT accepted_at, EXISTS (
@@ -577,6 +602,7 @@ impl Operation<'_> {
                 | INTEGRATION_PREVIEW_DIGEST
                 | HOLD_PREVIEW_DIGEST
                 | AUTHORIZATION_PREVIEW_DIGEST
+                | BUILD_DISPATCH_PREVIEW_DIGEST
         ) && self
             .query(
                 "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",

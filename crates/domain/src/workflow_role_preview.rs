@@ -13,10 +13,14 @@ use crate::{
     workflow_events::{ARTIFACT_READY, SUBMIT_TRANSITION, digest_json},
     workflow_packages::builtin,
     workflow_registry::{
-        AdapterFamily, ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST, qualified_family,
-        rework_preview_digest, role_preview_family,
+        AdapterFamily, BUILD_DISPATCH_PREVIEW_DIGEST, ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST,
+        qualified_family, rework_preview_digest, role_preview_family,
     },
 };
+
+mod build_dispatch;
+
+pub(super) use build_dispatch::{ARTIFACT_COMMITTED, build_dispatch_transition};
 
 const BUILDER: &str = "https://tixology.dev/workflows/reviewed-build#builder";
 const ONTOLOGY_READY: &str = "https://tixology.dev/workflows/reviewed-build#ontology-ready";
@@ -571,6 +575,26 @@ impl Operation<'_> {
             .active_builder_lease_event(&binding, attempt, Some(input.lease_generation), &grant.id)?
             .ok_or_else(|| conflict("workflow builder lease is stale or expired"))?;
 
+        let build_start = if binding.digest == BUILD_DISPATCH_PREVIEW_DIGEST {
+            Some(
+                self.build_start_event(id, attempt, &lease_event)?
+                    .ok_or_else(|| {
+                        conflict("workflow builder lease must start before artifact submission")
+                    })?,
+            )
+        } else {
+            None
+        };
+        let (next, required_evidence) = if build_start.is_some() {
+            (
+                ARTIFACT_COMMITTED,
+                [Evidence::Artifact, Evidence::BuilderStart]
+                    .into_iter()
+                    .collect(),
+            )
+        } else {
+            (ONTOLOGY_READY, [Evidence::Artifact].into_iter().collect())
+        };
         let package = &builtin(&binding.digest)?
             .ok_or_else(Failure::internal)?
             .package;
@@ -591,13 +615,16 @@ impl Operation<'_> {
                 event,
                 EventKind::Signed,
                 facts,
-                &[Evidence::Artifact].into_iter().collect(),
+                &required_evidence,
             )
             .map_err(|_| conflict("workflow transition guard did not match"))?;
-        if transition.id() != SUBMIT_TRANSITION || transition.next_state() != ONTOLOGY_READY {
+        if transition.id() != SUBMIT_TRANSITION || transition.next_state() != next {
             return Err(Failure::internal());
         }
 
+        if let Some(build_start) = build_start {
+            evidence["build_start_event_id"] = json!(build_start);
+        }
         evidence["enrollment_event_id"] = json!(scope.enrollment_event);
         evidence["lease_event_id"] = json!(lease_event);
         let evidence_digest = digest_json(b"tixology-workflow-attempt-evidence-v1\0", &evidence);
@@ -689,7 +716,7 @@ impl Operation<'_> {
                 json!(binding.digest),
                 json!(binding.revision),
                 json!(ARTIFACT_READY),
-                json!(ONTOLOGY_READY),
+                json!(next),
                 json!(BUILDER),
                 json!(input.lease_generation),
                 json!(self.req.principal),
@@ -785,11 +812,21 @@ impl Operation<'_> {
         if !self.workflow_phase_ready(&node.id)? {
             return Ok(Some("prerequisite_blocked"));
         }
-        if self
-            .active_builder_lease_event(&binding, enrollment.attempt, None, &enrollment.grant_id)?
-            .is_none()
-        {
+        let Some(lease) = self.active_builder_lease_event(
+            &binding,
+            enrollment.attempt,
+            None,
+            &enrollment.grant_id,
+        )?
+        else {
             return Ok(Some("role_lease_required"));
+        };
+        if digest == BUILD_DISPATCH_PREVIEW_DIGEST
+            && self
+                .build_start_event(&node.id, enrollment.attempt, &lease)?
+                .is_none()
+        {
+            return Ok(Some("start_required"));
         }
         Ok(Some("artifact_evidence_required"))
     }

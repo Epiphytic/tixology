@@ -13,9 +13,11 @@ use crate::{
         ARTIFACT_READY, ENROLL_TRANSITION, ENROLLMENT, SUBMIT_TRANSITION, digest_json,
     },
     workflow_registry::{
-        WorkflowAdapter, qualified_family, rework_preview_digest, role_preview_family,
+        BUILD_DISPATCH_PREVIEW_DIGEST, WorkflowAdapter, qualified_family, rework_preview_digest,
+        role_preview_family,
     },
     workflow_reviews::{ONTOLOGY_APPROVE, Review, valid_event_id},
+    workflow_role_preview::ARTIFACT_COMMITTED,
 };
 
 const ONTOLOGY_ROLE: &str = "https://tixology.dev/workflows/reviewed-build#ontology-reviewer";
@@ -353,6 +355,25 @@ impl Operation<'_> {
 
         // Resolve the exact immutable builder submission, enrollment and intake.
         // No historical grant is reloaded from current authority.
+        let (build_destination, dispatch_witness) = if digest == BUILD_DISPATCH_PREVIEW_DIGEST {
+            (
+                ARTIFACT_COMMITTED,
+                "AND EXISTS (
+                    SELECT 1 FROM workflow_attempt_dispatch_receipts dispatch
+                    JOIN workflow_attempt_pin_applications applied
+                       ON applied.task_id = dispatch.task_id AND applied.attempt = dispatch.attempt
+                      AND applied.event_id = dispatch.event_id AND applied.transition = dispatch.transition
+                    WHERE dispatch.task_id = a.task_id AND dispatch.attempt = a.attempt
+                      AND dispatch.digest = a.digest AND dispatch.work_revision = a.work_revision
+                      AND dispatch.enrollment_event = a.enrollment_event AND dispatch.artifact_event = f.event_id
+                      AND dispatch.generation = r.generation AND dispatch.base = f.base AND dispatch.head = f.head
+                      AND dispatch.sha256 = f.sha256 AND dispatch.recorded_at >= r.recorded_at
+                      AND dispatch.recorded_at <= ?11
+                )",
+            )
+        } else {
+            (ONTOLOGY_READY, "")
+        };
         let mut args = vec![
             json!(node.id),
             json!(digest),
@@ -362,7 +383,7 @@ impl Operation<'_> {
             json!(SUBMIT_TRANSITION),
             json!(PHASE_INTAKE),
             json!(ARTIFACT_READY),
-            json!(ONTOLOGY_READY),
+            json!(build_destination),
         ];
         let (enrollment, intake_state) = if rework_preview_digest(digest) {
             args.push(json!(ENROLLMENT));
@@ -387,6 +408,9 @@ impl Operation<'_> {
                 "AND i.to_state = e.from_state",
             )
         };
+        if digest == BUILD_DISPATCH_PREVIEW_DIGEST {
+            args.push(json!(self.now_micros));
+        }
         let artifact = self.query(
             &format!(
                 "SELECT a.attempt, a.digest, a.enrollment_event, a.work_revision, b.actor,
@@ -410,6 +434,7 @@ impl Operation<'_> {
                  WHERE a.task_id = ?1 AND a.digest = ?2 AND a.work_revision = ?3 AND p.state = ?4
                    AND (?5 IS NULL OR a.attempt = ?5) AND r.transition = ?6 AND i.transition = ?7
                    AND r.from_state = ?8 AND r.to_state = ?9
+                   {dispatch_witness}
                    AND NOT EXISTS (SELECT 1 FROM workflow_attempts newer
                                    WHERE newer.task_id = a.task_id AND newer.attempt > a.attempt)"
             ),

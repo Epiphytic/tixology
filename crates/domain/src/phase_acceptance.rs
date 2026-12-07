@@ -25,6 +25,13 @@ pub(super) use accepted_phase_gate;
 
 const MAX_BATCH: usize = 100;
 
+fn is_workflow_root(grant: &Grant) -> bool {
+    grant.branch == "/task/"
+        && grant.parent_id.is_none()
+        && grant.deployment_depth.unwrap_or(grant.depth) == 1
+        && grant.actions & APPROVE != 0
+}
+
 // A phase depends on its members, and each member depends on all the
 // producers for every phase enclosing it. Visit child phases and member
 // tasks in one recursive arm to stay within workerd's five-term limit.
@@ -218,12 +225,7 @@ impl Operation<'_> {
         Ok(self
             .effective_grants()?
             .into_iter()
-            .filter(|grant| {
-                grant.branch == "/task/"
-                    && grant.parent_id.is_none()
-                    && grant.deployment_depth.unwrap_or(grant.depth) == 1
-                    && grant.actions & APPROVE != 0
-            })
+            .filter(is_workflow_root)
             .min_by(|left, right| left.id.cmp(&right.id)))
     }
 
@@ -250,6 +252,34 @@ impl Operation<'_> {
             }
         }
         Ok(grants)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn scoped_workflow_approval_grant(
+        &self,
+        id: &str,
+        path: &str,
+    ) -> Result<Grant, Failure> {
+        let grant = self
+            .live_grant(id)?
+            .filter(|grant| {
+                grant.recipient == self.req.principal
+                    && grant.tree == "task"
+                    && grant.actions & APPROVE != 0
+                    && path.starts_with(&grant.branch)
+            })
+            .ok_or_else(Failure::forbidden)?;
+        if !is_workflow_root(&grant)
+            && self
+                .query(
+                    "SELECT 1 AS designated FROM workflow_phase_authority WHERE grant_id = ?1",
+                    &[json!(id)],
+                )?
+                .is_empty()
+        {
+            return Err(Failure::forbidden());
+        }
+        Ok(grant)
     }
 
     fn require_workflow_approval(&self, path: &str) -> Result<(), Failure> {

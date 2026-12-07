@@ -424,7 +424,7 @@ fn dispatch_with_context(
                 "workflow",
                 "attempts",
                 _,
-                "events" | "reviews" | "enroll",
+                "events" | "reviews" | "enroll" | "start" | "dispatch",
             ],
         ) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
@@ -724,6 +724,14 @@ fn dispatch_with_context(
             generation,
             "decision",
         ] => operation.decide_task_authorization(id, generation),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "start"] => {
+            operation.start_preview_build(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "dispatch"] => {
+            operation.dispatch_preview_artifact(id, attempt)
+        }
         ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),

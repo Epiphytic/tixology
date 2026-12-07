@@ -94,6 +94,12 @@ impl Operation<'_> {
                         {
                             return false;
                         }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family == Some(crate::workflow_registry::AdapterFamily::BuildDispatchRolePreview)
+                            && crate::workflow_role_preview::build_dispatch_transition(id)
+                        {
+                            return false;
+                        }
                         family.and_then(|family| family.adapter(id)).is_none()
                     })
                     .collect();
