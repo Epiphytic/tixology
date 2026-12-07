@@ -14,7 +14,7 @@ from workflow_build_dispatch_preview import artifact, claim_body, commit_body, s
 from workflow_integration_preview import TARGET
 from workflow_phase_child_preview import node, phase, set_prerequisite
 from workflow_rework_profile import BRANCH, BUILD, ISSUER, PROJECT, bootstrap, enroll_initial_attempt, signed
-from workflow_role_preview import PHASE_CHILD_PREVIEW_DIGEST, check_schema_version
+from workflow_role_preview import CHANGED_HEAD_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, check_schema_version
 
 DIGEST = PHASE_CHILD_PREVIEW_DIGEST
 READY = PROJECT + "/workflow/builder-ready"
@@ -131,6 +131,25 @@ def exercise(host, options, signer):
     print("Builder ready matched scoped claim, expiry, commit-before-dispatch and replay after restart")
 
 
+def archived_preview_claim(host, options, signer):
+    digest = CHANGED_HEAD_PREVIEW_DIGEST
+    task = "archived-builder"
+    with TemporaryDirectory(prefix="workflow-builder-ready-archive-") as state, host(state, **options) as origin:
+        def send(*parts, **kwargs):
+            return signed(origin, signer, *parts, **kwargs)
+
+        bootstrap(send, digest=digest, phase=False)
+        prefix = node(send, task)
+        send("POST", prefix + "/accept", {
+            "workflow_digest": digest, "enrollment_issuer": ISSUER, "integration_target": TARGET,
+        })
+        path, revision, grant, _ = enroll_initial_attempt(send, task, digest=digest)
+        assert ready(send) == {"tasks": [], "next_cursor": None}
+        lease = send("POST", path + "/leases", claim_body(digest, revision, grant, 1, 0, "archived-claim"), actor=3)
+        assert lease["generation"] == 1
+    print("Archived preview.10 still accepts explicit builder claims and remains outside managed readiness")
+
+
 def phase_blockers(host, options, signer):
     task = "phase-owned-builder"
     with TemporaryDirectory(prefix="workflow-builder-ready-phase-") as state, host(state, **options) as origin:
@@ -218,5 +237,6 @@ if __name__ == "__main__":
         default_denial(host, options, signer)
     else:
         exercise(host, options, signer)
+        archived_preview_claim(host, options, signer)
         phase_blockers(host, options, signer)
         cursor_scope(host, options, signer)
