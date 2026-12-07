@@ -4008,15 +4008,18 @@ ev: b:crates\/domain\/fixtures\/role-lease-hold-predetermined-tree.ttl,
 
 :history :includes :w2cTaskAuthorizationPreviewChange.
 
-:w2cTaskAuthorizationPreviewChange a :Change;
-l: 'Add an opt-in task authorization gate before phase intake';
+:w2cTaskAuthorizationPreviewChange a pr:;
+l: 'feat(workflow): authorize optional tasks before independent phase intake';
+no: 70; :url <pull/70>; s: 'open';
 f: :w2cBuilderHoldPreviewChange;
 on: :workflowTaskAuthorizationPreview, :cliWorkflowTaskAuthorizationPreview, :workflowRuntimePinning,
   :workflowPhaseIntake, :cliWorkflowReview, :workflowPackageValidation, :workflowPackageEvaluation, mg:, rg:;
 n: 'This change follows draft PR 69 at 3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21. The GitHub metadata snapshot for 2026-12-07 reports PRs 50, 63 and 65 through 69 as open drafts. Their heads are outside origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+n: 'GitHub published PR 70 as an open draft at reviewed head 35d4079a01c1adcf1d81581e29268a9331a0a691, based on feat/workflow-builder-hold-preview at PR 69 head 3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21.';
 n: 'The change adds signed authorization for the exact pre-intake revision. It inherits separate ontology review, technical review and rework from preview.3. The default reviewed workflow and earlier pins have zero ordinary task authorization gates. This change reconciles both repository graphs.';
 n: 'The SQL follow-up looks up the previous request by task and maximum generation. It then joins that request to its decision by task and generation. This keeps the generation, event and time checks in the request guard.';
-ev: <pull/69>, c:3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21, c:0c45595fb232caf34eb024d296c2f856fd9d3c88,
+ev: <pull/70>, <pull/70/files>, c:35d4079a01c1adcf1d81581e29268a9331a0a691,
+  <pull/69>, c:3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21, c:0c45595fb232caf34eb024d296c2f856fd9d3c88,
   <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, c:e69c420774ff637d53623176003d2943a13eead2,
   b:crates\/domain\/fixtures\/role-lease-task-authorization-predetermined-tree.ttl,
   b:crates\/domain\/src\/workflow_registry.rs, b:crates\/domain\/src\/workflow_task_authorization_preview.rs,
@@ -4024,9 +4027,9 @@ ev: <pull/69>, c:3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21, c:0c45595fb232caf34eb
   cs:workflow_task_authorization.rs, cs:workflow_review.rs,
   b:crates\/workflow\/tests\/task_authorization_conformance.rs,
   b:crates\/domain\/tests\/workflow_task_authorization_storage.rs,
-  b:crates\/cli\/tests\/workflow_task_authorization.rs, qa:workflow_task_authorization_preview.py, st:, ht:, ot:;
+  b:crates\/cli\/tests\/workflow_task_authorization.rs, qa:workflow_task_authorization_preview.py, qa:workflow_role_preview.py, st:, ht:, ot:;
 v: 'The signed harness passed on native SQLite and local workerd at implementation commit 0c45595fb232caf34eb024d296c2f856fd9d3c88. It checks exact operation key replay, the single decision in a race, rejection followed by a new owner request, and a priority edit that makes an approved revision stale before intake. Independent phase intake stores the exact authorization generation and both event IDs in the durable receipt. Both hosts refused intake by the historical authorizer’s non-root delegator and listed all three gate operations as adapted. The harness also exercises the separate ontology and technical reviewers and signed replacement enrollment. The 13 migration storage tests include a typed witness regression that rejects numeric JSON event IDs.';
-v: 'On each host, the actual CLI signed designation, request and decision. Across three host deaths, the harness recovered the original request, decision and independent phase receipt. A real version 30 to 31 upgrade kept the exact preview.5 pin and its signed hold receipt, including after preview.6 activation.';
+v: 'On each host, the actual CLI signed designation, request and decision. Across three host deaths, the harness recovered the original request, decision and independent phase receipt. A real version 30 to 31 upgrade kept the exact preview.5 pin and its signed hold receipt, including after preview.6 activation. Signed upgrade tests also preserved the earlier preview evidence from schemas 26 and 27 on both hosts.';
 v: 'Run qa/workflow_task_authorization_preview.py with the host, signer, host configuration and digest. Use --cli for CLI recovery. Use --previous-host-config for the version 30 upgrade. With --profile, each host timed 48 signed operations across 16 tix with 1024-byte decision reasons. At implementation commit 0c45595fb232caf34eb024d296c2f856fd9d3c88, native p95 was 17.390083 ms for request, 20.718875 ms for decision and 76.838958 ms for intake. Local workerd p95 was 8.257834 ms, 8.733167 ms and 43.939292 ms for those operations.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology for the graph changes. Run git diff --check for whitespace errors.'.
 

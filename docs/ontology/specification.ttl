@@ -837,7 +837,8 @@ i: <crates/domain/fixtures/role-lease-task-authorization-predetermined-tree.ttl>
 t: <crates/workflow/tests/task_authorization_conformance.rs>, dt:workflow_task_authorization_storage.rs,
   qa:workflow_task_authorization_preview.py;
 r:seeAlso :workflowPhaseIntake, :workflowPackageEvaluation, :workflowReworkRoleLeasePreview,
-  :cliWorkflowTaskAuthorizationPreview, :migrations, :w2cTaskAuthorizationPreviewChange.
+  :cliWorkflowTaskAuthorizationPreview, :migrations, :w2cTaskAuthorizationPreviewChange,
+  <https://github.com/Epiphytic/tixology/pull/70/files>.
 
 :cliWorkflowTaskAuthorizationPreview a k:;
 u: :cli;
