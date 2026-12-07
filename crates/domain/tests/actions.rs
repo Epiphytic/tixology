@@ -476,3 +476,21 @@ fn project_quota_applies_across_task_scopes() {
     );
     assert_eq!(host.append(&binding, json!([event(1)]), 200), current);
 }
+
+#[test]
+fn task_status_projects_only_the_unexpired_active_claim() {
+    let (mut host, binding) = Host::new();
+    let status = host.call("GET", "/tasks/task/status", Value::Null, 200);
+    assert_eq!(
+        status,
+        json!({
+            "id":"task", "path":"/task/task/", "status":"claimed",
+            "claimant":OPERATOR, "generation":binding["generation"], "expires_at":NOW+3600
+        })
+    );
+    host.now = NOW + 3600;
+    assert_eq!(
+        host.call("GET", "/tasks/task/status", Value::Null, 200),
+        json!({"id":"task","path":"/task/task/","status":"open"})
+    );
+}

@@ -4,6 +4,7 @@ mod activity_watch_files;
 mod agent;
 mod auth;
 mod claim_commands;
+mod dashboard;
 mod execution_trace;
 mod federation;
 mod init;
@@ -164,6 +165,8 @@ enum Command {
     /// Inspect a declarative workflow package
     #[command(subcommand)]
     Workflow(WorkflowCommand),
+    /// View a task subtree in a local browser
+    Dashboard(dashboard::Args),
     /// Track worker processes and collect retired credentials
     #[command(subcommand)]
     Credentials(lifecycle::Command),
@@ -464,6 +467,7 @@ impl Command {
             Self::Secrets(cmd) => cmd.request()?,
             Self::Trace(_)
             | Self::Workflow(_)
+            | Self::Dashboard(_)
             | Self::ActivityWatchFiles { .. }
             | Self::Session(_)
             | Self::Ticket(_)
@@ -1040,6 +1044,9 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if let Command::Dashboard(args) = &options.command {
+        return dashboard::run(args, &options);
+    }
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);
     }

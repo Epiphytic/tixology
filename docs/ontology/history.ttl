@@ -1672,7 +1672,8 @@ i: 'rdf-publication-a3';
 f: :deterministicRdfUploadA2Change, :linkedRdfPublicationPlan;
 on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:, v:;
 n: 'Adds offline preflight for Turtle files and stdin. A new process reproduces the manifest and packed bytes from the same input and base. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. The readback checks cover changed bytes, the part count limit and cleanup after an interrupted spool write. Phase C1 covers scoped server lookup by manifest. Phase C4 covers resuming a server upload from a new CLI process. On head 858b57c, the second release check passed the Linux x86-64 vectors and the install job. The three laptop-ci jobs did not reach checkout.';
-ev: <pull/53>, <pull/53/files>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
+n: 'On head 4d63283, release checks passed the install job and the Linux x86-64 preflight vectors. Three laptop-ci jobs stopped at runner setup before tests.';
+ev: <pull/53>, <pull/53/files>, c:4d6328332b8522710b314b85c999026e2c554f90, <actions/runs/47777719223>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
   <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
   c:858b57caf27f0ed550120867fe05c4422c0aeddd, <actions/runs/47759348613/attempts/2>, rc:,
   cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs,
@@ -2054,3 +2055,35 @@ in: :devTestDeploymentChange;
 on: :devTestDeployment, cfsite:;
 n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
 ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.
+
+:history :includes :localAgentActivityDashboardChange.
+
+:localAgentActivityDashboardChange a pr:;
+l: 'feat(cli): add the local agent activity dashboard';
+no: 64; :url <pull/64>; s: 'merged';
+m: c:9e592d52769b7a58a651250b6defaf9375a493b8;
+at: '2026-12-07T10:04:01Z'^^dt:;
+i: 'agent-activity-dashboard-dashboard';
+f: :agentActivityPlan, :taskActionEvidencePr, :boundHostActivityChange, :boundGitActivityChange, :boundFileActivityChange;
+on: :localAgentActivityDashboard, wf:, wa:, rg:;
+n: 'Implements phase 5 of the agent activity dashboard plan. Adds a local browser session and read-scoped views for phases, tix, timelines and runs. Adds current claim fields to the scoped status endpoint. Updates both repository graphs and records the verified merge of PR 58.';
+n: 'The dashboard fixtures check session exchange, access loss, hidden prerequisites, action cursor resync, status watch invalidation, unknown events, parallel runs and removal of an enrolled detached worktree. The signed status fixture checks reassignment, expiry and read scope on native SQLite and local workerd.';
+ev: <pull/64>, c:52a055f3dea4bccccc2939331ba5dc110b639e47, c:d31ed792af4a2433110401c7a207eefa8fbf4b21,
+  b:crates\/cli\/README.md\#open-the-local-dashboard, b:crates\/cli\/tests\/dashboard.rs, cs:dashboard\/native_tests.rs,
+  qa:dashboard_browser.mjs, qa:README.md\#local-dashboard, test:watch.rs, <pull/58>, c:94417c5d5cae18a999ad21f3bf573f25f01f8011, st:, ht:, ot:.
+
+:useSeparateDashboardViewer a d:;
+l: 'Use a separate read-scoped dashboard viewer';
+in: :localAgentActivityDashboardChange;
+on: :localAgentActivityDashboard, wf:;
+n: 'Use a provisioned reader identity or a dedicated OIDC bearer profile. Pin the project and its readable subtree. Keep viewer credentials in the CLI process. Give the browser a local session and return only authorized dashboard fields.';
+ev: cs:dashboard.rs, cs:dashboard\/http.rs, cs:dashboard\/projection.rs,
+  b:crates\/cli\/tests\/dashboard.rs, cs:dashboard\/http\/tests.rs, qa:dashboard_browser.mjs.
+
+:verifyClaimsBeforeShowingDashboardPendingReports a d:;
+l: 'Check live claim authority before showing pending reports';
+in: :localAgentActivityDashboardChange;
+on: :localAgentActivityDashboard, wa:;
+n: 'Read current ownership from the scoped status endpoint. Keep accepted run attribution as history. Show a pending local count only for a matching run and enrolled worktree under the confirmed current claim. Check task access and claim authority again after the local read.';
+ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/local.rs,
+  cs:dashboard\/projection\/tests.rs, cs:dashboard\/native_tests.rs, test:watch.rs.
