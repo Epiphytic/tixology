@@ -5,6 +5,8 @@ description: Set up Tixology for a Git repository or enroll a linked Git worktre
 
 Use the installed `tix` CLI. Installing this plugin or loading this skill does not enroll the workspace. For an ordinary coding request in an unbound workspace, leave Tixology alone.
 
+For an ordinary phased pool builder, follow the phased enrollment procedure in the phase-dependency-review skill. The repository supervisor creates a distinct project worker and passes its public identity pointer to the slot launcher. Use the explicit linked-worktree scopes below for other roles or requested isolation.
+
 ## Choose the configuration target
 
 Run `tix credentials workspace` to check for an existing binding before worktree setup. Leave any existing binding in place. In a worker session, give the setup command to the operator to run in their own shell. Perform enrollment only in an operator-controlled session when the operator has requested that change.

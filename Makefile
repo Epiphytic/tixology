@@ -4,6 +4,7 @@ check: unit runtime
 
 unit:
 	python3 qa/agent_turn.py
+	python3 -m unittest discover -s qa -p test_phased_worker.py
 	python3 qa/git_activity.py
 	python3 -m unittest discover -s qa -p test_workflow_witness.py
 	python3 qa/test_keychain_fixture.py
