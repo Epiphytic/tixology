@@ -209,7 +209,7 @@ def grandfathered_pin(host, options, signer):
     print("An existing preview.11 pin kept its direct wakes after project deactivation")
 
 
-def upgrade(host, previous, current, signer):
+def upgrade(host, previous, current, signer, *, previous_default=None):
     task = "builder-wake-from-v38"
     with TemporaryDirectory(prefix="workflow-builder-wake-v38-") as state:
         with host(state, crash_on_exit=True, **previous) as origin:
@@ -222,6 +222,10 @@ def upgrade(host, previous, current, signer):
             claim = claim_body(DIGEST, revision, grant, 1, 0, "lease-from-v38", seconds=20)
             lease = send("POST", path + "/leases", claim, actor=3)
         check_schema_version(state, 38)
+        if previous_default:
+            with host(state, crash_on_exit=True, **previous_default) as origin:
+                signed(origin, signer, "GET", PROJECT + f"/tasks/{task}/status")
+            check_schema_version(state, SCHEMA)
 
         with host(state, **current) as origin:
             def send(*parts, **kwargs):
@@ -236,7 +240,33 @@ def upgrade(host, previous, current, signer):
             wake(send, grant, 1)
             assert ready(send) == {"tasks": [ready_row(task, revision, grant, 1)], "next_cursor": None}
         check_schema_version(state, SCHEMA)
-    print("The persisted schema-38 lease armed a durable wake on the first upgraded read")
+    if previous_default:
+        print("A cold preview read armed an existing deadline after a default host upgraded the schema")
+    else:
+        print("The persisted schema-38 lease armed a durable wake on the first upgraded read")
+
+
+def restart_active(host, options, signer):
+    task = "wake-active-restart"
+    with TemporaryDirectory(prefix="workflow-builder-direct-wake-active-restart-") as state:
+        with host(state, crash_on_exit=True, **options) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            path, revision, grant, _ = fixture(send, task)
+            claim = claim_body(DIGEST, revision, grant, 1, 0, "lease-before-host-death", seconds=8)
+            lease = send("POST", path + "/leases", claim, actor=3)
+            wake(send, grant, 2, active=True)
+
+        with host(state, **options) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            pause_without_requests(lease["expires_at"])
+            wake(send, grant, 3)
+            assert send("POST", path + "/leases", claim, actor=3) == lease
+            wake(send, grant, 3)
+    print("An active builder deadline expired after process death without requests to the project")
 
 
 def fail_alarm_request(origin, signer, resource, payload):
@@ -296,19 +326,26 @@ if __name__ == "__main__":
     mode.add_argument("--expect-default", action="store_true")
     mode.add_argument("--fail-alarm", action="store_true", help="requires a Workerd storage-probe build")
     mode.add_argument("--previous-config", type=Path)
+    mode.add_argument("--restart-active", action="store_true")
+    parser.add_argument("--previous-default-config", type=Path)
     args = parser.parse_args()
     config = args.host_config.resolve()
     host, option = {"native": (native, "executable"), "worker": (worker, "config")}[args.host]
     options = {option: config}
     signer = args.signer.resolve()
+    if args.previous_default_config and not args.previous_config:
+        parser.error("--previous-default-config requires --previous-config")
     if args.expect_default:
         default_denial(host, options, signer)
     elif args.fail_alarm:
         if args.host != "worker":
             parser.error("--fail-alarm requires the Worker host")
         alarm_rollback(host, options, signer)
+    elif args.restart_active:
+        restart_active(host, options, signer)
     elif args.previous_config:
-        upgrade(host, {option: args.previous_config.resolve()}, options, signer)
+        old_default = {option: args.previous_default_config.resolve()} if args.previous_default_config else None
+        upgrade(host, {option: args.previous_config.resolve()}, options, signer, previous_default=old_default)
     else:
         exercise(host, options, signer)
         grandfathered_pin(host, options, signer)
