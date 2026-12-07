@@ -4052,15 +4052,18 @@ ev: b:crates\/domain\/src\/workflow_task_authorization_preview.rs, b:crates\/dom
 
 :history :includes :w2cBuildDispatchPreviewChange.
 
-:w2cBuildDispatchPreviewChange a :Change;
-l: 'Require signed builder start and explicit review dispatch';
+:w2cBuildDispatchPreviewChange a pr:;
+l: 'feat(workflow): record builder start and explicit artifact dispatch';
+no: 71; :url <pull/71>; s: 'open';
 f: :w2cTaskAuthorizationPreviewChange;
 on: :workflowBuildDispatchPreview, :cliWorkflowBuildDispatchPreview, :workflowRuntimePinning,
   :workflowPackageValidation, :workflowPackageEvaluation, :workflowPluginQualification,
   :cliWorkflowReview, mg:, rg:;
 n: 'This change follows draft PR 70 at ddfce2fbfd86b952a4e1b56c5a594460a735d757. The GitHub snapshot for 2026-12-07 shows PRs 50, 63 and 65 through 70 as open drafts. None of their heads is in origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+n: 'GitHub published PR 71 as an open draft at reviewed head 2517c1b2725149ba8fccf9259faa1206e6de3d46, based on feat/workflow-optional-authorization at PR 70 head ddfce2fbfd86b952a4e1b56c5a594460a735d757.';
 n: 'Preview.7 supplies a zero-ordinary-gate fixture for explicit build execution. Earlier pins keep their original contracts, including preview.6 task authorization and the earlier direct artifact submission into ontology review. Both repository ontology graphs record this change.';
-ev: <pull/70>, c:ddfce2fbfd86b952a4e1b56c5a594460a735d757, c:d5de1a65ba870948cbedde1736c2a39c509bebec,
+ev: <pull/71>, <pull/71/files>, c:2517c1b2725149ba8fccf9259faa1206e6de3d46,
+  <pull/70>, c:ddfce2fbfd86b952a4e1b56c5a594460a735d757, c:d5de1a65ba870948cbedde1736c2a39c509bebec,
   c:e69c420774ff637d53623176003d2943a13eead2,
   b:crates\/domain\/fixtures\/role-lease-build-dispatch-predetermined-tree.ttl,
   b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
@@ -4068,8 +4071,8 @@ ev: <pull/70>, c:ddfce2fbfd86b952a4e1b56c5a594460a735d757, c:d5de1a65ba870948cbe
   ms:0032_workflow_build_dispatch.sql, cs:workflow_build.rs, cs:workflow_review.rs,
   b:crates\/workflow\/tests\/build_dispatch_conformance.rs,
   b:crates\/domain\/tests\/workflow_build_dispatch_storage.rs,
-  b:crates\/cli\/tests\/workflow_build.rs, qa:workflow_build_dispatch_preview.py, st:, ht:, ot:;
-v: 'The exact preview digest was refused by signed schema 31 hosts. The signed lifecycle passed with schema 32 on native SQLite and local workerd. It recovered the start, exact artifact commit and independent dispatch after four host deaths. Both hosts fenced expired generations, required a new start, retained the committed artifact after builder grant revocation, and required a new dispatch and independent reviews on the replacement attempt. The actual CLI recovered the original receipts. The schema 31 to 32 upgrade kept exact preview.6 authorization and restricted the new lifecycle to preview.7.';
+  b:crates\/cli\/tests\/workflow_build.rs, qa:workflow_build_dispatch_preview.py, qa:workflow_role_preview.py, st:, ht:, ot:;
+v: 'The exact preview digest was refused by signed schema 31 hosts. The signed lifecycle passed with schema 32 on native SQLite and local workerd. It recovered the start, exact artifact commit and independent dispatch after four host deaths. Both hosts fenced expired generations, required a new start, retained the committed artifact after builder grant revocation, and required a new dispatch and independent reviews on the replacement attempt. The actual CLI recovered the original receipts. The schema 31 to 32 upgrade kept exact preview.6 authorization and restricted the new lifecycle to preview.7. Signed upgrades from schemas 26 and 27 preserved the earlier preview evidence on both hosts at schema 32.';
 v: 'Ten storage cases verify the exact start and lease boundary, dispatch authority and ordering, rollback on a failed pin or marker update, pin immutability and prior direct ontology review handoff. The storage setup limits SQLite compound SELECT to five terms. The engine and CLI tests cover exact vocabulary and signed request bodies.';
 v: 'Run qa/workflow_build_dispatch_preview.py with the host, signer, host configuration and exact digest. Use --cli for actual CLI checks, --previous-host-config for the schema upgrade and --profile for measurements. At implementation commit d5de1a65ba870948cbedde1736c2a39c509bebec, each host timed 64 signed operations across 16 tix with 32768-byte patches and 300-second leases. Native request p95 for claim, start, commit and dispatch was 38.028375 ms, 34.611334 ms, 149.487584 ms and 144.329625 ms. Local workerd p95 was 8.959167 ms, 13.098125 ms, 62.3895 ms and 54.8775 ms.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and git diff --check for the graph changes.'.

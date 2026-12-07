@@ -877,7 +877,7 @@ t: <crates/workflow/tests/build_dispatch_conformance.rs>, dt:workflow_build_disp
   qa:workflow_build_dispatch_preview.py;
 r:seeAlso :workflowPackageEvaluation, :workflowBuilderRoleLeasePreview, :workflowReworkRoleLeasePreview,
   :workflowArtifactReview, :workflowTaskAuthorizationPreview, :cliWorkflowBuildDispatchPreview,
-  :migrations, :w2cBuildDispatchPreviewChange.
+  :migrations, :w2cBuildDispatchPreviewChange, <https://github.com/Epiphytic/tixology/pull/71/files>.
 
 :cliWorkflowBuildDispatchPreview a k:;
 u: :cli;
