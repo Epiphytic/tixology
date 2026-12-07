@@ -1199,7 +1199,8 @@ c: 'GET /tasks/{id}/coverage returns current status, settlement and a bounded 32
 i: d:task_coverage_preview.rs, d:workflow_role_preview.rs, d:phase_acceptance.rs, m:0043_workflow_task_coverage.sql;
 t: qa:workflow_covered_by_preview.py, qa:workflow_phase_coverage_preview.py, qa:workflow_builder_direct_wake_preview.py, <qa/fixtures/restore_workflow_schema_25.sql>;
 r:seeAlso :workflowPhaseChildPreview, :workflowPhaseCoveragePreview, :workflowTerminalCloseoutPreview,
-  :workflowBuilderScopeWakePreview, :w2dReviewedCoveredBySettlementChange.
+  :workflowBuilderScopeWakePreview, :w2dReviewedCoveredBySettlementChange,
+  <https://github.com/Epiphytic/tixology/pull/86/files>.
 
 :workflowPhaseCoveragePreview a k:;
 u: :workflowRuntimePinning;
