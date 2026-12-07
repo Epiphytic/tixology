@@ -399,33 +399,82 @@ esac
     }
 
     #[test]
-    fn closeout_signs_one_exact_post_without_observing_the_provider() {
+    fn closeout_signs_one_exact_post_and_resends_the_same_scope_on_retry() {
         let git = GitFixture::new();
         let github = Provider::new(&git, false);
         let receipt = json!({"event_id":ARTIFACT,"to_state":"https://tixology.dev/workflows/reviewed-build#done"});
-        let (output, sent) = github.exchange(
+        let expected = json!({"workflow_digest":CLOSEOUT_DIGEST,"expected_revision":9,"grant_id":"role-grant",
+            "integration_event_id":AUTH,"merge_commit":git.merge,"idempotency_key":"operation"});
+        for (status, value) in [
+            (200, receipt.clone()),
+            (200, receipt.clone()),
+            (409, json!({"error":"workflow closeout conflict"})),
+            (403, json!({"error":"workflow closeout forbidden"})),
+        ] {
+            let (output, sent) = github.exchange(
+                "closeout",
+                &git,
+                vec![Step {
+                    method: "POST",
+                    suffix: "closeout",
+                    status,
+                    value,
+                }],
+            );
+            assert_eq!(sent.as_slice(), std::slice::from_ref(&expected));
+            assert!(github.calls().is_empty());
+            if status == 200 {
+                successful(&output);
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                    receipt
+                );
+            } else {
+                assert!(!output.status.success());
+            }
+        }
+    }
+
+    #[test]
+    fn closeout_rejects_bad_receipt_identifiers_and_attempt_before_signing() {
+        let argv = [
+            "workflow",
+            "integration",
             "closeout",
-            &git,
-            vec![Step {
-                method: "POST",
-                suffix: "closeout",
-                status: 200,
-                value: receipt.clone(),
-            }],
-        );
-        successful(&output);
-        assert_eq!(
-            sent,
-            [
-                json!({"workflow_digest":CLOSEOUT_DIGEST,"expected_revision":9,"grant_id":"role-grant",
-            "integration_event_id":AUTH,"merge_commit":git.merge,"idempotency_key":"operation"})
-            ]
-        );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
-            receipt
-        );
-        assert!(github.calls().is_empty());
+            "ticket",
+            "--attempt",
+            "2",
+            "--grant",
+            "role-grant",
+            "--work-revision",
+            "9",
+            "--operation-key",
+            "operation",
+            "--integration-event",
+            AUTH,
+            "--merge-commit",
+            "dddddddddddddddddddddddddddddddddddddddd",
+        ];
+        for (flag, invalid) in [
+            ("--attempt", "0"),
+            ("--integration-event", "not-an-event"),
+            ("--merge-commit", "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"),
+        ] {
+            let mut args = argv;
+            let index = args.iter().position(|arg| *arg == flag).unwrap();
+            args[index + 1] = invalid;
+            let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+                .env_clear()
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                error.contains("invalid value") && error.contains(flag),
+                "{error}"
+            );
+        }
     }
 
     #[test]
