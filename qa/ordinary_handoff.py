@@ -4,6 +4,7 @@ Run from qa/ordinary-handoff.sh or inside a private Linux Secret Service. Only t
 process is scripted. Every claim, hook, heartbeat and status check uses the real service.
 """
 import argparse
+import shlex
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,26 @@ PLUGIN = Path(__file__).resolve().parents[1] / "integrations/agent-turn"
 ARTIFACT = "a" * 40
 
 
+def interrupt_reply(args):
+    """Lose the reply after the real server commits, then deny readback until restart."""
+    cli = os.environ["REAL_HANDOFF_CLI"]
+    marker = Path(os.environ["RELEASE_COMMITTED"])
+    outage = Path(os.environ["READBACK_OFFLINE"])
+    if (outage.exists() and args[:2] == ["request", "GET"]
+            and "/detached-review/receipts/" in args[2]):
+        return 3
+    if args[:2] == ["turn-update", "--stdin"]:
+        payload = sys.stdin.buffer.read()
+        result = subprocess.run([cli, *args], input=payload, stdout=subprocess.PIPE)
+        if (result.returncode == 0 and json.loads(payload).get("protocol") == "detached-review-v1"
+                and outage.exists()):
+            marker.write_text(result.stdout.decode())
+            return 3
+        sys.stdout.buffer.write(result.stdout)
+        return result.returncode
+    os.execv(cli, [cli, *args])
+
+
 def fixture_host():
     binding = json.loads(Path(os.environ["TIXOLOGY_TURN_BINDING"]).read_text())
     ticket = binding["ticket"]
@@ -29,7 +50,7 @@ def fixture_host():
             subprocess.run([*hook, "prepare-hold-handoff", os.environ["NEXT_OWNER"],
                             "External qualification is pending"], check=True)
         else:
-            subprocess.run([*hook, "prepare-review-handoff", ARTIFACT,
+            subprocess.run([*hook, "review-ready", ARTIFACT,
                             "Candidate verified; independent review required"], check=True)
     else:
         subprocess.run([*hook, "prepare-completion", "Second tix verified"], check=True)
@@ -61,6 +82,23 @@ def exercise(url, cli, root, outcome):
                     OUTCOME=outcome, OBSERVED_HOSTS=str(observed), NEXT_OWNER=call("pubkey"))
     launch = [sys.executable, PLUGIN / "scripts/agent-launch.py", "--loop", pool,
               "--max-tickets", "2", "--", sys.executable, Path(__file__).resolve(), "--fixture-host"]
+    if outcome == "lost":
+        shim = root / "interrupt-reply"
+        shim.write_text("#!/bin/sh\nexec " + shlex.join([sys.executable, str(Path(__file__).resolve()),
+                                                       "--interrupt-reply"]) + ' "$@"\n')
+        shim.chmod(0o700)
+        marker = root / "committed.json"
+        offline = root / "readback-offline"
+        offline.touch()
+        host_env.update(TIXOLOGY_TURN_BINARY=str(shim), REAL_HANDOFF_CLI=str(cli),
+                        RELEASE_COMMITTED=str(marker), READBACK_OFFLINE=str(offline))
+        result = subprocess.run(launch, cwd=root, env=host_env, timeout=120)
+        assert result.returncode and marker.exists(), "fixture did not lose a committed receipt"
+        assert read("status", "first")["status"] == "awaiting_review"
+        assert read("status", "second")["status"] == "open"
+        assert len(observed.read_text().splitlines()) == 1
+        offline.unlink()
+        launch[launch.index("--max-tickets") + 1] = "1"
     result = subprocess.run(launch, cwd=root, env=host_env, timeout=120)
     events = [json.loads(row) for row in observed.read_text().splitlines()]
     first = read("status", "first")["status"]
@@ -76,7 +114,7 @@ def exercise(url, cli, root, outcome):
         result.check_returncode()
         assert [e[0] for e in events] == ["first", "second"], events
         assert events[0][1] != events[1][1] and events[0][2] != events[1][2], events
-        assert first == {"review": "awaiting_review", "hold": "held"}[outcome], first
+        assert first == {"review": "awaiting_review", "lost": "awaiting_review", "hold": "held"}[outcome], first
         assert second == "completed", second
     print(f"{outcome}: {events[0][0]}={first}, second={second}", flush=True)
 
@@ -98,13 +136,15 @@ def main():
                             str(PLUGIN.parents[1] / "qa/Cargo.toml"), "--test", "claim_review",
                             "--test", "detached_claim_review"],
                            env=dict(os.environ, TIXOLOGY_TEST_URL=url), check=True)
-            for outcome in ("review", "hold", "crash"):
+            for outcome in ("review", "hold", "crash", "lost"):
                 case = root / outcome
                 case.mkdir()
                 exercise(url, options.cli.resolve(), case, outcome)
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--interrupt-reply"]:
+        sys.exit(interrupt_reply(sys.argv[2:]))
     if sys.argv[1:] == ["--fixture-host"]:
         fixture_host()
     else:
