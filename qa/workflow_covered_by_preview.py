@@ -25,7 +25,9 @@ from workflow_integration_preview import TARGET
 from workflow_phase_coverage_preview import PHASE, prepare_reviewed_child_closeout
 from workflow_phase_child_preview import phase
 from workflow_rework_profile import BRANCH, ISSUER, ONTOLOGY, PROJECT, bootstrap, enroll_initial_attempt, signed
-from workflow_role_preview import PHASE_CHILD_PREVIEW_DIGEST
+from workflow_role_preview import (
+    CURRENT_PREVIEW_SCHEMA, PHASE_CHILD_PREVIEW_DIGEST, check_schema_version,
+)
 from workflow_squash_integration_preview import squash_fixture
 
 DIGEST = PHASE_CHILD_PREVIEW_DIGEST
@@ -145,15 +147,35 @@ def discard_closeout_response(origin, signer, route, body):
             assert response.status == 200, (response.status, response.read())
 
 
-def exercise(host, options, signer, requirements):
+def prepare_covered(send, requirements):
+    bootstrap(send, digest=PHASE_CHILD_PREVIEW_DIGEST, phase=False)
+    phase(send, PHASE, BRANCH)
+    return enroll(send, "covered", requirements)
+
+
+def exercise(host, options, signer, requirements, *, previous_options=None, previous_schema=None):
     with TemporaryDirectory(prefix="workflow-covered-by-") as state:
+        restored = None
+        if previous_options is not None:
+            with host(state, crash_on_exit=True, **previous_options) as origin:
+                def send_previous(*args, **kwargs):
+                    return signed(origin, signer, *args, **kwargs)
+
+                restored = prepare_covered(send_previous, requirements)
+                covered, covered_workflow, revision, _ = restored
+                assert send_previous("GET", covered_workflow)["work_revision"] == revision
+                send_previous("GET", covered + "/coverage", expect=404)
+            check_schema_version(state, previous_schema)
+
         with host(state, crash_on_exit=True, **options) as origin:
             def send(*args, **kwargs):
                 return signed(origin, signer, *args, **kwargs)
 
-            bootstrap(send, digest=PHASE_CHILD_PREVIEW_DIGEST, phase=False)
-            phase(send, PHASE, BRANCH)
-            covered, covered_workflow, revision, builder_grant = enroll(send, "covered", requirements)
+            if restored is None:
+                restored = prepare_covered(send, requirements)
+            covered, covered_workflow, revision, builder_grant = restored
+            assert send("GET", covered_workflow)["work_revision"] == revision
+            assert ready_tasks(send)["covered"]["enrollment_grant_id"] == builder_grant
             unrelated, _, unrelated_revision, unrelated_grant = enroll(send, "unrelated", requirements)
             raced, raced_workflow, raced_revision, _ = enroll(send, "race-covered", requirements)
             stale, _, stale_revision, stale_grant = enroll(send, "stale-covered", requirements)
@@ -325,6 +347,7 @@ def exercise(host, options, signer, requirements):
             send("GET", endpoint, actor=REVIEWER, expect=404)
             send("POST", endpoint, approval_request, actor=REVIEWER, expect=404)
             assert send("GET", endpoint) == state_after
+        check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
 
 
 def check_disabled(host, options, signer):
@@ -348,6 +371,8 @@ if __name__ == "__main__":
     parser.add_argument("host_config", type=Path)
     parser.add_argument("--disabled", action="store_true")
     parser.add_argument("--manifest-size", type=int, default=2, metavar="2..64")
+    parser.add_argument("--previous-config", type=Path)
+    parser.add_argument("--previous-schema", type=int)
     args = parser.parse_args()
     config = args.host_config.resolve()
     host, options = {
@@ -355,10 +380,20 @@ if __name__ == "__main__":
         "worker": (worker, {"config": config}),
     }[args.host]
     signer = args.signer.resolve()
+    if bool(args.previous_config) != (args.previous_schema is not None) or (args.disabled and args.previous_config):
+        parser.error("--previous-config and --previous-schema require each other and preview mode")
     if not 2 <= args.manifest_size <= 64:
         parser.error("--manifest-size requires 2 to 64")
     if args.disabled:
         check_disabled(host, options, signer)
     else:
-        exercise(host, options, signer, [f"requirement-{i:02d}" for i in range(args.manifest_size)])
-    print(f"{args.host}: {'default-off coverage routes' if args.disabled else 'signed coverage workflow'} passed")
+        previous = None
+        if args.previous_config:
+            (option,) = options
+            previous = {option: args.previous_config.resolve()}
+        exercise(host, options, signer, [f"requirement-{i:02d}" for i in range(args.manifest_size)],
+                 previous_options=previous, previous_schema=args.previous_schema)
+    scenario = "default-off coverage routes" if args.disabled else "signed coverage workflow"
+    if args.previous_schema is not None:
+        scenario += f" restored from schema {args.previous_schema}"
+    print(f"{args.host}: {scenario} passed")
