@@ -310,6 +310,12 @@ impl Operation<'_> {
             )?
             .pop()
             .unwrap_or(Value::Null);
+        #[cfg(feature = "workflow-role-preview")]
+        if result["completion"].is_null()
+            && let Some(completion) = self.workflow_closeout_completion(id, revision)?
+        {
+            result["completion"] = completion;
+        }
         result["context"] = self.archived_revision_context(id, revision)?;
         Ok(result)
     }

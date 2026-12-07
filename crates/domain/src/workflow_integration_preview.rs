@@ -9,11 +9,15 @@ use crate::{
     validate_id,
     workflow_integration_target::decimal_id,
     workflow_registry::{
-        INTEGRATION_PREVIEW_DIGEST, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST,
-        integration_preview_digest,
+        INTEGRATION_PREVIEW_DIGEST, integration_preview_digest,
+        single_parent_integration_preview_digest,
     },
     workflow_role_preview::attempt_number,
 };
+
+mod closeout;
+
+pub(super) use closeout::CLOSEOUT;
 
 const INTEGRATOR: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
 pub(super) const INTEGRATE: &str =
@@ -34,7 +38,7 @@ impl IntegrationShape {
     fn for_digest(digest: &str) -> Result<Self, Failure> {
         match digest {
             INTEGRATION_PREVIEW_DIGEST => Ok(Self::Classic),
-            SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST => Ok(Self::SingleParent),
+            _ if single_parent_integration_preview_digest(digest) => Ok(Self::SingleParent),
             _ => Err(stale()),
         }
     }
@@ -555,7 +559,7 @@ impl Operation<'_> {
         let Some(context) = context else {
             return Ok(Some("integration_attempt_not_current"));
         };
-        if context["digest"] == SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST
+        if single_parent_integration_preview_digest(query_text(&context, "digest")?)
             && !self.workflow_phase_ready(task)?
         {
             return Ok(Some("prerequisite_blocked"));
@@ -634,7 +638,7 @@ impl Operation<'_> {
             "latest_generation": latest.map(|row| row["generation"].clone()),
             "lease": lease.map(lease_receipt),
         });
-        if digest == SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST {
+        if single_parent_integration_preview_digest(&digest) {
             result["dispatch_event_id"] = context["dispatch_event"].clone();
         }
         Ok(result)

@@ -100,6 +100,12 @@ impl Operation<'_> {
                         {
                             return false;
                         }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family == Some(crate::workflow_registry::AdapterFamily::CloseoutRolePreview)
+                            && *id == crate::workflow_integration_preview::CLOSEOUT
+                        {
+                            return false;
+                        }
                         family.and_then(|family| family.adapter(id)).is_none()
                     })
                     .collect();

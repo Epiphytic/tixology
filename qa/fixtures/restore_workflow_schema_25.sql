@@ -1,4 +1,13 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TRIGGER IF EXISTS task_workflow_pins_closeout_admission_guard;
+DROP TRIGGER IF EXISTS task_state_workflow_closeout_insert_guard;
+DROP TRIGGER IF EXISTS task_state_workflow_closeout_update_guard;
+DROP TRIGGER IF EXISTS task_state_workflow_closeout_delete_guard;
+DROP TRIGGER IF EXISTS nodes_workflow_closeout_open_guard;
+DROP TRIGGER IF EXISTS nodes_workflow_closeout_replace_guard;
+DROP VIEW IF EXISTS workflow_closeout_completion_witness;
+DROP VIEW IF EXISTS workflow_current_closeout_context;
+DROP TABLE IF EXISTS workflow_attempt_closeout_receipts;
 DROP VIEW IF EXISTS workflow_attempt_integration_results;
 DROP TABLE IF EXISTS workflow_attempt_single_parent_integration_receipts;
 DROP TRIGGER IF EXISTS task_workflow_pins_build_dispatch_initial_guard;

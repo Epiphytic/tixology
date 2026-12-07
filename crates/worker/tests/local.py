@@ -842,7 +842,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         assert json.loads(retry) == migrated
         assert {"source_transition", "source_event_id", "source_workflow_digest"}.isdisjoint(migrated)
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (33,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (34,)
         assert db.execute("SELECT task_id, source_transition FROM workflow_pin_migrations").fetchall() == [
             ("upgrade-pin", None)
         ]
@@ -887,7 +887,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         check(port, "GET", f"{pending}/workflow/artifacts/{artifact_sha}", 200,
               response_node={"event_id": event_id, "patch": patch}, signer=signer)
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (33,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (34,)
         assert db.execute("SELECT COUNT(*) FROM workflow_attempts").fetchone() == (0,)
 
 

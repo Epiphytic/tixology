@@ -32,6 +32,8 @@ pub(super) enum AdapterFamily {
     BuildDispatchRolePreview,
     #[cfg(feature = "workflow-role-preview")]
     SingleParentIntegrationRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    CloseoutRolePreview,
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +65,7 @@ impl AdapterFamily {
                 | Self::AuthorizationRolePreview
                 | Self::BuildDispatchRolePreview
                 | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
         )
     }
 
@@ -77,6 +80,7 @@ impl AdapterFamily {
                 | Self::AuthorizationRolePreview
                 | Self::BuildDispatchRolePreview
                 | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
         )
     }
 
@@ -90,6 +94,7 @@ impl AdapterFamily {
                 | Self::AuthorizationRolePreview
                 | Self::BuildDispatchRolePreview
                 | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
         )
     }
 
@@ -97,7 +102,9 @@ impl AdapterFamily {
     pub(super) fn supports_build_dispatch(self) -> bool {
         matches!(
             self,
-            Self::BuildDispatchRolePreview | Self::SingleParentIntegrationRolePreview
+            Self::BuildDispatchRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
         )
     }
 
@@ -105,7 +112,17 @@ impl AdapterFamily {
     pub(super) fn supports_hosted_integration(self) -> bool {
         matches!(
             self,
-            Self::IntegrationRolePreview | Self::SingleParentIntegrationRolePreview
+            Self::IntegrationRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_single_parent_integration(self) -> bool {
+        matches!(
+            self,
+            Self::SingleParentIntegrationRolePreview | Self::CloseoutRolePreview
         )
     }
 
@@ -121,7 +138,8 @@ impl AdapterFamily {
             | Self::HoldRolePreview
             | Self::AuthorizationRolePreview
             | Self::BuildDispatchRolePreview
-            | Self::SingleParentIntegrationRolePreview => PHASE_INTAKE,
+            | Self::SingleParentIntegrationRolePreview
+            | Self::CloseoutRolePreview => PHASE_INTAKE,
         }
     }
 
@@ -138,7 +156,8 @@ impl AdapterFamily {
                 | Self::HoldRolePreview
                 | Self::AuthorizationRolePreview
                 | Self::BuildDispatchRolePreview
-                | Self::SingleParentIntegrationRolePreview,
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview,
                 PHASE_INTAKE,
             ) => Some(WorkflowAdapter::Phase),
             #[cfg(feature = "workflow-role-preview")]
@@ -150,7 +169,8 @@ impl AdapterFamily {
                 | Self::HoldRolePreview
                 | Self::AuthorizationRolePreview
                 | Self::BuildDispatchRolePreview
-                | Self::SingleParentIntegrationRolePreview,
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview,
                 ENROLL_TRANSITION,
             ) => Some(WorkflowAdapter::Enrollment),
             #[cfg(feature = "workflow-role-preview")]
@@ -162,7 +182,8 @@ impl AdapterFamily {
                 | Self::HoldRolePreview
                 | Self::AuthorizationRolePreview
                 | Self::BuildDispatchRolePreview
-                | Self::SingleParentIntegrationRolePreview,
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview,
                 _,
             ) => None,
             (_, ENROLL_TRANSITION) => Some(WorkflowAdapter::Enrollment),
@@ -205,6 +226,15 @@ pub(super) const BUILD_DISPATCH_PREVIEW_DIGEST: &str =
 #[cfg(feature = "workflow-role-preview")]
 pub(super) const SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST: &str =
     "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const CLOSEOUT_PREVIEW_DIGEST: &str =
+    "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn single_parent_integration_preview_digest(digest: &str) -> bool {
+    role_preview_family(digest).is_some_and(AdapterFamily::supports_single_parent_integration)
+}
 
 #[cfg(feature = "workflow-role-preview")]
 pub(super) fn build_dispatch_preview_digest(digest: &str) -> bool {
@@ -317,6 +347,13 @@ const PREVIEWS: &[PackageIdentity] = &[
         digest: SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST,
         contract: "e19db3c2e3a2d8effae248af8905cbdc070a6084ae57d64f78cf75110b5ee039",
         family: AdapterFamily::SingleParentIntegrationRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.9",
+        digest: CLOSEOUT_PREVIEW_DIGEST,
+        contract: "7dbb11023baf83364c7b9a30dc2c11913601cb2da49111b0f0af0e26547ea6e3",
+        family: AdapterFamily::CloseoutRolePreview,
     },
 ];
 

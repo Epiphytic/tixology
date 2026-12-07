@@ -18,9 +18,9 @@ use crate::{
 #[cfg(feature = "workflow-role-preview")]
 use crate::workflow_registry::{
     AUTHORIZATION_PREVIEW_DIGEST, AdapterFamily, BUILD_DISPATCH_PREVIEW_DIGEST,
-    HOLD_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST,
-    REWORK_PREVIEW_DIGEST, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST, build_dispatch_preview_digest,
-    rework_preview_digest, role_preview_family,
+    CLOSEOUT_PREVIEW_DIGEST, HOLD_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST,
+    REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST,
+    build_dispatch_preview_digest, rework_preview_digest, role_preview_family,
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -102,6 +102,7 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
     static AUTHORIZATION_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static BUILD_DISPATCH_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static SINGLE_PARENT_INTEGRATION: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static CLOSEOUT_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     let (source, cache) = match digest {
         PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-predetermined-tree.ttl"),
@@ -134,6 +135,10 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
         SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-squash-integration-predetermined-tree.ttl"),
             &SINGLE_PARENT_INTEGRATION,
+        ),
+        CLOSEOUT_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-closeout-predetermined-tree.ttl"),
+            &CLOSEOUT_PREVIEW,
         ),
         _ => return Err(unknown_digest()),
     };
@@ -207,6 +212,11 @@ impl Operation<'_> {
             }
             let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
             result["work_revision"] = json!(revision);
+            #[cfg(feature = "workflow-role-preview")]
+            if family == Some(AdapterFamily::CloseoutRolePreview) {
+                self.add_closeout_readback(id, &mut result)?;
+            }
+
             #[cfg(feature = "workflow-role-preview")]
             if family.is_some_and(AdapterFamily::supports_build_dispatch) {
                 self.add_build_dispatch_readback(id, digest, &mut result)?;
@@ -310,6 +320,12 @@ impl Operation<'_> {
                             ) =>
                         {
                             self.preview_hold_blocker(&node, transition.id())?
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family == Some(AdapterFamily::CloseoutRolePreview)
+                            && transition.id() == crate::workflow_integration_preview::CLOSEOUT =>
+                        {
+                            self.closeout_readiness(id)?
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None if family.is_some_and(AdapterFamily::supports_hosted_integration)
@@ -610,6 +626,7 @@ impl Operation<'_> {
                 | AUTHORIZATION_PREVIEW_DIGEST
                 | BUILD_DISPATCH_PREVIEW_DIGEST
                 | SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST
+                | CLOSEOUT_PREVIEW_DIGEST
         ) && self
             .query(
                 "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",

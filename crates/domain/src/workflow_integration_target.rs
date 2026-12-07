@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Failure, Operation, workflow_packages::builtin,
-    workflow_registry::SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST,
+    workflow_registry::single_parent_integration_preview_digest,
 };
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -108,7 +108,7 @@ impl Operation<'_> {
         self.require_project_administrator()?;
         self.require_preview_signed_body()?;
         target.validate()?;
-        if digest == SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST && issuer.is_none() {
+        if single_parent_integration_preview_digest(digest) && issuer.is_none() {
             return Err(Failure::bad_request(
                 "integration preview requires an enrollment issuer",
             ));

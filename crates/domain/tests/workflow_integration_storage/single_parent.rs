@@ -80,7 +80,7 @@ fn dispatch_build(conn: &Connection, digest: &str) {
 fn integration_fixture(conn: &Connection, digest: &str) {
     target(conn, digest, REPO, REF).unwrap();
     initial_enroll(conn, digest);
-    if digest == PREVIEW_8 {
+    if digest == PREVIEW_8 || digest == closeout::PREVIEW_9 {
         start_build(conn, digest);
         artifact(conn, BASE, HEAD).unwrap();
         submit_record(conn, digest, "artifact-committed");
@@ -94,6 +94,9 @@ fn integration_fixture(conn: &Connection, digest: &str) {
     nominate(conn, "maintainer-grant", "maintainer").unwrap();
     nominate(conn, "integrator-grant", "integrator").unwrap();
 }
+
+#[path = "closeout.rs"]
+mod closeout;
 
 fn claim_valid_integration(conn: &Connection) {
     authorize(conn, REPO, REPO, "1", "ontologist-approved").unwrap();

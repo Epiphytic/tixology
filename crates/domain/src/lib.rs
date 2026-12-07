@@ -137,6 +137,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0031_workflow_task_authorization.sql"),
     include_str!("../../../migrations/0032_workflow_build_dispatch.sql"),
     include_str!("../../../migrations/0033_workflow_single_parent_integration.sql"),
+    include_str!("../../../migrations/0034_workflow_terminal_closeout.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -492,7 +493,7 @@ fn dispatch_with_context(
                 "workflow",
                 "attempts",
                 _,
-                "integration-authorizations" | "integration-leases" | "integrations",
+                "integration-authorizations" | "integration-leases" | "integrations" | "closeout",
             ],
         ) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
@@ -732,6 +733,10 @@ fn dispatch_with_context(
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "dispatch"] => {
             operation.dispatch_preview_artifact(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "closeout"] => {
+            operation.close_preview_workflow(id, attempt)
         }
         ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),
