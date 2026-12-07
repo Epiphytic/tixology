@@ -98,7 +98,7 @@ impl Preferences {
         Ok(preferences)
     }
 
-    fn validate(&self, catalog: &Catalog) -> Result<()> {
+    fn validate(&self, catalog: &Catalog, target: &Target) -> Result<()> {
         let mut keys = BTreeSet::new();
         for selection in &self.selections {
             let (origin, _) = canonical_origin(&selection.origin).map_err(input_error)?;
@@ -110,6 +110,9 @@ impl Preferences {
                 return Err(invalid(
                     "duplicate selection for origin, project and workflow IRI",
                 ));
+            }
+            if !target.matches(selection) {
+                continue;
             }
             let entry = installed(catalog, &selection.iri, &selection.version)?;
             if selection.digest != entry.digest {
@@ -208,14 +211,15 @@ pub(super) fn run(
         // Read the append-only catalog after the preferences snapshot so that
         // newly installed versions pinned by another process are visible.
         let catalog = read_catalog()?;
-        preferences.validate(&catalog)?;
-        if preferences.select(&target, installed(&catalog, iri, version)?) {
+        let changed = preferences.select(&target, installed(&catalog, iri, version)?);
+        preferences.validate(&catalog, &target)?;
+        if changed {
             preferences.save(directory, &path)?;
         }
         preferences
     } else {
         let preferences = Preferences::read(&path)?;
-        preferences.validate(&read_catalog()?)?;
+        preferences.validate(&read_catalog()?, &target)?;
         preferences
     };
     preferences.print(&target)

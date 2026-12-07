@@ -63,6 +63,8 @@ configuration directory. Each preference records the project's canonical
 origin and ID, workflow IRI, version, and digest. Each workflow can have a
 selection in each project. Selecting a previous installed version restores
 that local preference. Installing new versions preserves existing choices.
+After losing a local package, reinstall it or choose an installed version of
+the same workflow to restore its selection.
 Project authority and existing tix pins are governed by the server.
 
 ## Author a package

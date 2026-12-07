@@ -370,7 +370,7 @@ fn selection_fails_closed_on_bad_or_orphan_preferences() {
         fs::write(&path, &bytes).unwrap();
         rejected(fixture.target(ORIGIN, "one", &["selected"]), error);
         rejected(
-            fixture.target(ORIGIN, "one", &["select", TREE, "1.0.0"]),
+            fixture.target(ORIGIN, "one", &["select", POOL, "1.0.0"]),
             error,
         );
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -422,4 +422,40 @@ fn selection_rejects_symlinks_and_respects_preferences_lock() {
     symlink(&outside, &lock_path).unwrap();
     rejected(fixture.target(ORIGIN, "one", &select), "lock");
     assert_eq!(fs::read(outside).unwrap(), b"outside");
+}
+
+#[test]
+fn stale_preferences_are_project_scoped_and_replaceable() {
+    let fixture = Fixture::new();
+    let source_path = fixture.home.path().join("local.ttl");
+    let source =
+        include_str!("../../workflow/packages/predetermined-tree.ttl").replace(TREE, LOCAL);
+    fs::write(&source_path, &source).unwrap();
+    success(fixture.run(&["add", source_path.to_str().unwrap()]));
+    success(fixture.target(ORIGIN, "one", &["select", LOCAL, "1.0.0"]));
+    fs::remove_file(fixture.catalog()).unwrap();
+    success(fixture.run(&["install"]));
+    rejected(
+        fixture.target(ORIGIN, "one", &["selected"]),
+        "not installed",
+    );
+    assert_eq!(
+        success(fixture.target(ORIGIN, "two", &["selected"]))["selections"],
+        json!([])
+    );
+    success(fixture.target(ORIGIN, "two", &["select", TREE, "1.0.0"]));
+
+    let replacement = source.replace("w:version \"1.0.0\"", "w:version \"1.1.0\"");
+    fs::write(&source_path, replacement).unwrap();
+    success(fixture.run(&["add", source_path.to_str().unwrap()]));
+    let repaired = success(fixture.target(ORIGIN, "one", &["select", LOCAL, "1.1.0"]));
+    assert_eq!(repaired["selections"][0]["version"], "1.1.0");
+    assert_eq!(
+        success(fixture.target(ORIGIN, "one", &["selected"])),
+        repaired
+    );
+    assert_eq!(
+        success(fixture.target(ORIGIN, "two", &["selected"]))["selections"][0]["iri"],
+        TREE
+    );
 }
