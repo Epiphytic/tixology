@@ -54,7 +54,7 @@ def check(port, method, path, status, node=None, response_node=None, signer=None
 
 
 @contextmanager
-def running(config, state, enabled, jwt_config=None, cold_root=None, federated_config=None):
+def running(config, state, enabled, jwt_config=None, cold_root=None, federated_config=None, *, crash_on_exit=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -102,7 +102,7 @@ def running(config, state, enabled, jwt_config=None, cold_root=None, federated_c
             raise
         finally:
             try:
-                os.killpg(runtime.pid, signal.SIGTERM)
+                os.killpg(runtime.pid, signal.SIGKILL if crash_on_exit else signal.SIGTERM)
             except ProcessLookupError:
                 pass
             runtime.wait(timeout=15)

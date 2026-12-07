@@ -20,7 +20,7 @@ FEDERATED_CONFIG = fixture_json("federated-auth.json")
 
 
 @contextmanager
-def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG, *, executable=None, environment=None):
+def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG, *, executable=None, environment=None, crash_on_exit=False):
     manifest = ROOT / "crates/native/Cargo.toml"
     profile_args = ["--release"] if release else []
     profile_dir = "release" if release else "debug"
@@ -48,19 +48,22 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
             raise RuntimeError(f"unexpected native listening address: {address!r}")
         yield f"http://{address}"
     finally:
-        server.terminate()
+        if crash_on_exit:
+            server.kill()
+        else:
+            server.terminate()
         server.wait(timeout=10)
 
 
 @contextmanager
-def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG):
+def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False):
     source = ROOT / "crates/worker/tests/local.py"
     spec = importlib.util.spec_from_file_location("local_worker", source)
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
     with local.running(
         str(source.parents[1] / "wrangler.toml"), state, enabled=True, jwt_config=JWT_CONFIG,
-        cold_root=cold_root, federated_config=federated_config,
+        cold_root=cold_root, federated_config=federated_config, crash_on_exit=crash_on_exit,
     ) as port:
         yield f"http://127.0.0.1:{port}"
 

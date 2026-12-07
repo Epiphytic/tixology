@@ -11,6 +11,7 @@ use crate::{
     forest::{not_found, tree},
     phase_acceptance::accepted_phase_gate,
     validate_id,
+    workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
 };
 
@@ -20,7 +21,12 @@ const SUGGESTION_PACKAGE: &str = "f9752df057ff6eb1fe70015972269a9318abb5dd411179
 const SUGGESTION_INTAKE: &str =
     "https://tixology.dev/workflows/reviewed-build#accept-suggestion-transition";
 pub(super) const ENROLLMENT: &str = "https://tixology.dev/workflows/reviewed-build#enrollment";
-const ENROLL_TRANSITION: &str = "https://tixology.dev/workflows/reviewed-build#enroll-transition";
+pub(super) const ENROLL_TRANSITION: &str =
+    "https://tixology.dev/workflows/reviewed-build#enroll-transition";
+pub(super) const ARTIFACT_READY: &str =
+    "https://tixology.dev/workflows/reviewed-build#artifact-ready";
+pub(super) const SUBMIT_TRANSITION: &str =
+    "https://tixology.dev/workflows/reviewed-build#submit-transition";
 const SNAPSHOT_LIMIT: usize = 256;
 
 #[derive(Deserialize)]
@@ -33,6 +39,7 @@ struct SignedStep {
     expected_revision: i64,
     proposal_id: Option<String>,
     enrollment_grant_id: Option<String>,
+    artifact: Option<Artifact>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +67,7 @@ pub(super) enum WorkflowAdapter {
     Phase,
     Suggestion,
     Enrollment,
+    Artifact,
 }
 
 pub(super) fn workflow_adapter(digest: &str, transition: &str) -> Option<WorkflowAdapter> {
@@ -69,6 +77,7 @@ pub(super) fn workflow_adapter(digest: &str, transition: &str) -> Option<Workflo
         (PHASE_PACKAGE | SUGGESTION_PACKAGE, ENROLL_TRANSITION) => {
             Some(WorkflowAdapter::Enrollment)
         }
+        (PHASE_PACKAGE | SUGGESTION_PACKAGE, SUBMIT_TRANSITION) => Some(WorkflowAdapter::Artifact),
         _ => None,
     }
 }
@@ -98,9 +107,17 @@ impl Operation<'_> {
                 "only suggestion review requires a proposal ID",
             ));
         }
-        let enrollment = if matches!(adapter, WorkflowAdapter::Enrollment) {
+        if matches!(adapter, WorkflowAdapter::Artifact) != step.artifact.is_some() {
+            return Err(Failure::bad_request(
+                "only artifact submission requires an artifact",
+            ));
+        }
+        let builder_scope = if matches!(
+            adapter,
+            WorkflowAdapter::Enrollment | WorkflowAdapter::Artifact
+        ) {
             let grant = step.enrollment_grant_id.as_deref().ok_or_else(|| {
-                Failure::bad_request("enrollment requires an enrollment grant ID")
+                Failure::bad_request("builder transition requires an enrollment grant ID")
             })?;
             validate_id(grant)?;
             let binding = EnrollmentBinding {
@@ -108,17 +125,30 @@ impl Operation<'_> {
                 digest: step.workflow_digest.clone(),
                 revision: step.expected_revision,
             };
-            let grant = self.enrollment_grant(&binding, &node, grant)?;
             Some((binding, grant))
         } else {
             if step.enrollment_grant_id.is_some() {
                 return Err(Failure::bad_request(
-                    "only enrollment accepts an enrollment grant ID",
+                    "only builder transitions accept an enrollment grant ID",
                 ));
             }
             None
         };
-        let grants = if enrollment.is_none() {
+        let artifact_enrollment = match (&step.artifact, &builder_scope) {
+            (Some(artifact), Some((binding, grant))) => {
+                let enrollment = self.artifact_authority(binding, &node, grant)?;
+                artifact.validate()?;
+                Some(enrollment)
+            }
+            _ => None,
+        };
+        let enrollment = if matches!(adapter, WorkflowAdapter::Enrollment) {
+            let (binding, grant) = builder_scope.as_ref().ok_or_else(Failure::internal)?;
+            Some(self.enrollment_grant(binding, &node, grant)?)
+        } else {
+            None
+        };
+        let grants = if builder_scope.is_none() {
             let grants = self.workflow_approval_grants(&node.path)?;
             if grants.is_empty() {
                 return Err(Failure::forbidden());
@@ -140,6 +170,9 @@ impl Operation<'_> {
         }
         if let Some(grant) = &step.enrollment_grant_id {
             fingerprint_fields.push(json!(grant));
+        }
+        if let Some(artifact) = &step.artifact {
+            fingerprint_fields.push(artifact.evidence());
         }
         let fingerprint = digest_json(
             b"tixology-workflow-request-v1\0",
@@ -192,8 +225,29 @@ impl Operation<'_> {
                 "workflow work revision is stale or pending",
             ));
         }
-        let (grant, lineage, evidence, builder) = if let Some((binding, grant)) = enrollment {
-            let enrollment = self.enrollment_evidence(&binding, &node, grant)?;
+        let (grant, lineage, evidence, builder) = if let Some(enrollment) = artifact_enrollment {
+            if !self.workflow_phase_ready(id)? {
+                return Err(Failure::new(
+                    409,
+                    "workflow phase or task prerequisite is blocked",
+                ));
+            }
+            let grant = enrollment["authority_grant"]
+                .as_str()
+                .ok_or_else(Failure::internal)?;
+            let lineage = self.claim_lineage(grant)?;
+            let artifact = step.artifact.as_ref().ok_or_else(Failure::internal)?;
+            let mut evidence = artifact.evidence();
+            evidence["enrollment_event_id"] = enrollment["event_id"].clone();
+            (
+                grant.to_owned(),
+                lineage,
+                evidence,
+                Some(self.req.principal.clone()),
+            )
+        } else if let Some(grant) = enrollment {
+            let (binding, _) = builder_scope.as_ref().ok_or_else(Failure::internal)?;
+            let enrollment = self.enrollment_evidence(binding, &node, grant)?;
             (
                 enrollment.grant,
                 enrollment.lineage,
@@ -229,6 +283,7 @@ impl Operation<'_> {
             WorkflowAdapter::Phase => b"tixology-workflow-phase-evidence-v1\0",
             WorkflowAdapter::Suggestion => b"tixology-workflow-suggestion-evidence-v1\0",
             WorkflowAdapter::Enrollment => b"tixology-workflow-enrollment-evidence-v1\0",
+            WorkflowAdapter::Artifact => b"tixology-workflow-artifact-evidence-v1\0",
         };
         let evidence_digest = digest_json(evidence_domain, &evidence);
         let package = self.pinned_workflow_package(&step.workflow_digest)?;
@@ -248,7 +303,7 @@ impl Operation<'_> {
         if moved.is_empty() {
             return Err(Failure::new(409, "workflow state or digest is stale"));
         }
-        self.query(
+        let receipt = self.query(
             &format!("INSERT INTO workflow_transition_receipts
                 (task_id,transition,digest,from_state,to_state,actor,event_id,idempotency_key,request_digest,
                  work_revision,acceptance_actor,builder,authority_grant,authority_lineage,evidence,evidence_digest,recorded_at)
@@ -261,7 +316,11 @@ impl Operation<'_> {
                 json!(grant), json!(lineage.to_string()), json!(evidence.to_string()),
                 json!(evidence_digest), json!(self.now_micros),
             ],
-        )?.pop().ok_or_else(Failure::internal)
+        )?.pop().ok_or_else(Failure::internal)?;
+        if let Some(artifact) = &step.artifact {
+            self.record_workflow_artifact(id, artifact)?;
+        }
+        Ok(receipt)
     }
 
     pub(super) fn load_workflow_intake(&self, id: &str) -> Result<Intake, Failure> {
@@ -368,7 +427,9 @@ impl Operation<'_> {
         let excluded = match adapter {
             WorkflowAdapter::Phase => Some(intake.accepted_by.as_str()),
             WorkflowAdapter::Suggestion => None,
-            WorkflowAdapter::Enrollment => return Err(Failure::internal()),
+            WorkflowAdapter::Enrollment | WorkflowAdapter::Artifact => {
+                return Err(Failure::internal());
+            }
         };
         if self
             .independent_intake_grant(&intake, path, grants, excluded, false)?
@@ -449,6 +510,7 @@ impl Operation<'_> {
                 AdapterOperation::EnrollWorktree,
                 Evidence::WorktreeEnrollment,
             ),
+            WorkflowAdapter::Artifact => (AdapterOperation::SubmitArtifact, Evidence::Artifact),
         };
         let (role, event, _) = package
             .steps_at(&step.expected_state)
