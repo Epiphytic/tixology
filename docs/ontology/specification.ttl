@@ -1524,7 +1524,7 @@ c: 'The review-ready command takes a full Git commit ID and verification text un
 c: 'A signer with task read and approve authority, distinct from the claimant, can acquire the exact current artifact, claimant, generation and revision for review for up to 900 seconds. The acquisition is exclusive while current. The signer records a disposition with that acquisition generation before expiry. Acceptance includes an attested merge commit and verification evidence. An exact repeat returns the saved decision. After changes requested, a successor must use a new artifact head. A deferred artifact can be submitted again with fresh readiness evidence and a new turn ID. Completion of a tix with structured readiness requires a current, accepted, unconsumed decision. A different generation cannot use a prior claim decision. Successful completion records consumption.';
 i: h:scripts\/turn-update.py, d:tasks.rs, d:task_claim_review.rs, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql;
 t: qa:test_claim_review_ready.py, qa:claim_review_hook.py, q:agent_context.rs, q:claim_review.rs;
-r:seeAlso :boundHostIntake, :continuousOntologyReview, :poolClaimantHandoffChange.
+r:seeAlso :boundHostIntake, :continuousOntologyReview, :poolClaimantHandoffChange, <https://github.com/Epiphytic/tixology/pull/84/files>.
 
 :boundHostActivity a k:;
 u: :hostTurnHooks;

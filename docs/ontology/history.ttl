@@ -4757,8 +4757,10 @@ ev: c:42c57452bb692093d1980c0c51005ac03f150cff, <blob/main/crates/worker/tests/l
 
 :history :includes :poolClaimantHandoffChange.
 
-:poolClaimantHandoffChange a :Change;
-l: 'Publish exact artifact readiness from a bound claim';
+:poolClaimantHandoffChange a pr:;
+l: "feat(tasks): lease independent review of claim readiness";
+no: 84; :url <pull/84>; s: "open";
+ev: <pull/84/files>, c:274e01fdbd3038ae98744fc5981d91a1343ce94f;
 f: :poolWorkerdInspectorIsolationChange;
 on: :hostTurnHooks, :claimantArtifactReviewReadiness, :observeScopedBuildActivity, mg:, rg:;
 n: 'A claimant can send signed readiness for an exact artifact after checking current status and intake. An identical payload derives the same turn ID. The receipt must match the requested task, claim and turn. The claimant can read back a disposition for the current binding. The observer counts well-formed claim-bound progress alongside ordinary comments. Schema 40 adds structured readiness with a single insert fenced by the current lease and effective revision. Schemas 41 and 42 store independent review, exclusive timed reviewer acquisitions and one-use completion evidence. The signer attests the merge commit from outside the relay.';
