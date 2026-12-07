@@ -45,7 +45,7 @@ fn stale() -> Failure {
 }
 
 impl Operation<'_> {
-    fn enrollment_review(
+    pub(super) fn enrollment_review(
         &self,
         binding: &EnrollmentBinding,
         node: &StoredNode,
@@ -85,7 +85,7 @@ impl Operation<'_> {
         Ok((pin, review))
     }
 
-    fn check_enrollment_independence(
+    pub(super) fn check_enrollment_independence(
         &self,
         review: &Value,
         issuer: &str,
@@ -193,16 +193,7 @@ impl Operation<'_> {
         node: &StoredNode,
         grant_id: &str,
     ) -> Result<Grant, Failure> {
-        let grant = self
-            .live_grant(grant_id)?
-            .filter(|grant| {
-                grant.recipient == self.req.principal
-                    && grant.tree == "task"
-                    && grant.branch == node.path
-                    && grant.actions == CLAIM
-                    && grant.delegable == 0
-            })
-            .ok_or_else(Failure::forbidden)?;
+        let grant = self.exact_enrollment_leaf(node, grant_id)?;
         let bound = self
             .query(
                 "SELECT digest, work_revision FROM workflow_enrollment_grants
@@ -221,14 +212,28 @@ impl Operation<'_> {
         Ok(grant)
     }
 
-    pub(super) fn enrollment_evidence(
+    pub(super) fn exact_enrollment_leaf(
         &self,
-        binding: &EnrollmentBinding,
         node: &StoredNode,
-        grant: Grant,
-    ) -> Result<EnrollmentEvidence, Failure> {
-        let (_, review) = self.enrollment_review(binding, node, &self.req.principal)?;
-        self.check_enrollment_independence(&review, &grant.issuer, &grant.recipient)?;
+        grant_id: &str,
+    ) -> Result<Grant, Failure> {
+        self.live_grant(grant_id)?
+            .filter(|grant| {
+                grant.recipient == self.req.principal
+                    && grant.tree == "task"
+                    && grant.branch == node.path
+                    && grant.actions == CLAIM
+                    && grant.delegable == 0
+            })
+            .ok_or_else(Failure::forbidden)
+    }
+
+    pub(super) fn enrollment_lineage(
+        &self,
+        review: &Value,
+        grant: &Grant,
+    ) -> Result<Value, Failure> {
+        self.check_enrollment_independence(review, &grant.issuer, &grant.recipient)?;
         let reviewer = review["actor"].as_str().ok_or_else(Failure::internal)?;
         let lineage = self.claim_lineage(&grant.id)?;
         let entries = lineage_entries(&lineage)?;
@@ -237,6 +242,17 @@ impl Operation<'_> {
         {
             return Err(Failure::forbidden());
         }
+        Ok(lineage)
+    }
+
+    pub(super) fn enrollment_evidence(
+        &self,
+        binding: &EnrollmentBinding,
+        node: &StoredNode,
+        grant: Grant,
+    ) -> Result<EnrollmentEvidence, Failure> {
+        let (_, review) = self.enrollment_review(binding, node, &self.req.principal)?;
+        let lineage = self.enrollment_lineage(&review, &grant)?;
         let mut evidence = json!({
             "kind": "worktreeEnrollment",
             "source": "workflowBoundCredentialProvision",

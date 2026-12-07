@@ -1,5 +1,11 @@
 BASE <https://github.com/Epiphytic/tixology/>
+PREFIX w2BuilderReady: <https://github.com/Epiphytic/tixology/blob/2bbb565dc159d2a0d11ac33862a57562473c5504/>
 PREFIX c: <commit/>
+PREFIX w2PhaseCoverage: <blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/>
+PREFIX w2PhaseCoverageBase: <blob/25474ee5aa240786b1f19035cdb0c513d148cf65/>
+PREFIX w2PhaseChild: <blob/276fca8e9b87303fb1459aef7439835cb60da64c/>
+PREFIX w2ChangedHead: <blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/>
+PREFIX w2Rework: <blob/7bb239c5949c1ad16a6ff13e2674f57571b78d4a/>
 PREFIX w2AdmissionServer: <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/>
 PREFIX w2BundleCoverage: <https://github.com/Epiphytic/tixology/blob/08f48d594aba0cb7707279c45805746746f0a4a8/>
 PREFIX w2AdmissionCli: <https://github.com/Epiphytic/tixology/blob/f847b079a1653443b5925f45868298fe6dec41a3/>
@@ -1852,6 +1858,8 @@ no: 50; :url <pull/50>; s: 'merged';
 m: c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574; at: '2026-12-07T16:30:54Z'^^dt:;
 n: 'During the earlier builder-lease review, GitHub reported PR 50 open as a draft at 12aed688 against main at 94417c5. That main revision is an ancestor of the draft head.';
 ev: <pull/50>, c:12aed68838df57cb65172e546431e8f2e1efa698, c:94417c5d5cae18a999ad21f3bf573f25f01f8011;
+n: 'At the earlier reviewer-lease reconciliation, GitHub still reported draft PR 50 as open. Main at 9e592d5 had no merge record for PR 50 and its merge base with the draft remained 94417c5.';
+ev: c:9e592d52769b7a58a651250b6defaf9375a493b8;
 f: :workflowPackageValidatorChange, :taskPriorityChange;
 i: 'tixology-knf.2.1';
 on: wf:, :phaseAcceptanceGates, :workflowRuntimePinning, :workflowPhaseIntake, :workflowSuggestionIntake,
@@ -2371,10 +2379,13 @@ ev: cs:retry.rs, cs:retry\/approval.rs, cs:retry\/approval\/tests.rs, cs:session
 l: 'feat(workflow): install the offline package catalog';
 no: 63; :url <pull/63>; s: 'merged';
 m: c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c; at: '2026-12-07T16:49:52Z'^^dt:;
-n: 'GitHub merged the catalog head b8e19a2 into main at 3b8ca4b. That head includes the native migration fixture correction for archived pins.';
-ev: <pull/63>, c:b8e19a20d656d0b11f8a1865eaf941fea443762d, c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c;
+n: 'Before the consolidated preview review, GitHub recorded this PR as an open draft against main with head c20da28. The successor head b8e19a2 corrects the native migration fixture for archived pins under default-off admission. GitHub merged that exact head into main at 3b8ca4b.';
+ev: <pull/63>, c:c20da280b6c4dcc4dece9e12e62b0483f81c2084, c:b8e19a20d656d0b11f8a1865eaf941fea443762d,
+  c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574, c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c;
 n: 'GitHub confirms that PR 63 remains an open draft with head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c and base feat/workflow-runtime-w2a at 12aed68838df57cb65172e546431e8f2e1efa698. The local merge base of the two draft heads equals the PR 50 head. The local main first-parent history at 94417c5 contains no merge record for either draft.';
-ev: <pull/63>, c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:12aed68838df57cb65172e546431e8f2e1efa698;
+n: 'At review lease preview reconciliation, GitHub still reports draft PR 63 as open at that head and base. The local origin/main first-parent history at 9e592d52769b7a58a651250b6defaf9375a493b8 has no merge record for PR 63.';
+ev: <pull/63>, c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:12aed68838df57cb65172e546431e8f2e1efa698,
+  c:9e592d52769b7a58a651250b6defaf9375a493b8;
 f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
 on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, :cliWorkflowProjectChoice,
   :cliWorkflowCatalogConsent, :cliInstaller, :workflowPackageValidation,
@@ -3650,17 +3661,22 @@ ev: <pull/63/files>, c:7fe933c047950f1acfe965713d6fb1ab87543862,
 
 :w2cBuilderRoleLeasePreviewChange a pr:;
 l: 'feat(workflow): gate preview builder handoffs with role leases';
-no: 65; :url <pull/65>; s: 'open';
+no: 65; :url <pull/65>; s: 'merged';
+m: c:e7ec4b3b88c64b3e15b034d2d27422dfa786fa33; at: '2026-12-07T17:01:36Z'^^dt:;
+n: 'GitHub retargeted the standalone builder lease draft to main and merged its archive-qualified head 83553d0 at e7ec4b3.';
+ev: <pull/65>, c:83553d0758e3be2d4be917db56cbcb9f94bb9697, c:e7ec4b3b88c64b3e15b034d2d27422dfa786fa33;
 f: :w2bInitialSourceInventoryChange, :workflowRuntimePinningChange;
 on: :workflowBuilderRoleLeasePreview, :workflowRuntimePinning, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowProjectActivation, :workflowCredentialEnrollment,
   :workflowArtifactSubmission, :workflowLegacyFencing, :workflowPinMigration, mg:, cr:, rg:;
 n: 'GitHub records PR 65 as an open draft. The reviewed implementation was published at e4f000fbb04a27300a82c455f406ed69eaa52b5c on feat/workflow-managed-role-leases. Its base is feat/workflow-offline-catalog at the PR 63 head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c.';
+n: 'At review lease preview reconciliation, GitHub reports draft PR 65 as open at 1a73b2aa91333a111bab3b693fc43b9c2f337369 with the same base. Its local merge base with PR 63 is the PR 63 head. The local origin/main first-parent history at 9e592d52769b7a58a651250b6defaf9375a493b8 has no merge record for PR 65.';
 n: 'The change adds schema 26 and the first explicit test-only builder lease. It also reconciles both repository graphs. Review, rework, integration, closeout and generic queue adapters remain outside this preview.';
 n: 'GitHub reported the builder lease draft at 1a73b2a when it was reconciled with the catalog candidate at 1971660 after PR 50 merged. The common workflow-role-preview feature gates all fresh pins. The builder lease package also requires an exact project activation. Existing 1.0.0 pins and their supported signed operations retain their established authority checks.';
 ev: <pull/65>, <pull/65/files>, c:e4f000fbb04a27300a82c455f406ed69eaa52b5c,
   c:1a73b2aa91333a111bab3b693fc43b9c2f337369, c:19716603ccd52730ffd2ce71edc89f5c3321c435,
   c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574,
+  c:9e592d52769b7a58a651250b6defaf9375a493b8,
   c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c, c:5f680ca5cec50ac6e40f39e4c3329c9f439f40d6,
   c:3e2b2259df8986232228a68b8d2ee63dab8a0840, qa:workflow_preview_downgrade.py,
   c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, <pull/63>, <pull/50>,
@@ -3910,3 +3926,687 @@ with tempfile.TemporaryDirectory(prefix='role-lease-profile-') as state:
     print('30 signed claims p95 (ms)', p95(lease_samples), '30 signed submissions p95 (ms)', p95(submit_samples))
 ''';
 ev: test:workflow_role_preview.rs, qa:workflow_role_preview.py.
+
+:history :includes :w2cReviewRoleLeasePreviewChange.
+
+:w2cReviewRoleLeasePreviewChange a pr:;
+l: 'feat(workflow): require independent leases for preview artifact reviews';
+no: 66; :url <pull/66>; s: 'open';
+f: :w2cBuilderRoleLeasePreviewChange;
+on: :workflowReviewRoleLeasePreview, :workflowBuilderRoleLeasePreview, :workflowRuntimePinning,
+  :workflowArtifactSubmission, :workflowArtifactReview, :cliWorkflowReview, :workflowPackageValidation,
+  :workflowPackageEvaluation, :workflowProjectActivation, :workflowProjectPackageAdmission,
+  :workflowPinMigration, :workflowLegacyFencing, mg:, rg:;
+n: 'GitHub records PR 66 as an open draft on feat/workflow-review-role-leases. Its base is feat/workflow-managed-role-leases at the PR 65 revision 1a73b2aa91333a111bab3b693fc43b9c2f337369. The current GitHub head is 024ef29bb270531292adae4ec55634f2b6ddba60. The earlier implementation and verification evidence is at ffd16c7769eed044c09518c2d3e8e2a85df39304.';
+n: 'Preview.2 is phase-only. It adds separate ontology and technical reviewer leases and approvals after the existing builder handoff. Technical approval uses independent review authority. It is separate from business or tix authorization. Both approvals refer to the same immutable builder commit pair, patch SHA-256 and artifact event. Technical approval also names the exact ontology approval event. The runtime checks this evidence against the active reviewer generation and the live designated grant. Replay fingerprints and authority lineage stay private.';
+n: 'Both archived 1.0.0 packages and preview.1 keep their source, identity and behavior. Schema 27 preserves preview.1 evidence. No relabeling or pin migration moves preview.1 work into preview.2. No deployment was migrated. Rejection, rework, integration, closeout and queues await later phases.';
+n: 'The hardening requires a signed request-body credential for preview.2 intake, enrollment, builder claims, artifact submission, reviewer claims and review approvals. Storage requires the technical claim timestamp to be at or after the persisted timestamp of its exact ontology approval receipt.';
+ev: <pull/66>, <pull/66/files>, c:024ef29bb270531292adae4ec55634f2b6ddba60,
+  c:ffd16c7769eed044c09518c2d3e8e2a85df39304,
+  <pull/65>, c:1a73b2aa91333a111bab3b693fc43b9c2f337369,
+  c:3093600debd6d0301f275f9a2dbac995d94408c1, c:ea3d3a14bd81a2429780ed1eb8128a02d5d00753,
+  c:0a0ffdbfb696240a6e35af7b1048a26093d3a625, c:b957099cb712b4e351e7496e47f6aa344abbccaf,
+  b:crates\/domain\/fixtures\/role-lease-reviewed-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_registry.rs, b:crates\/domain\/src\/workflow_review_role_preview.rs,
+  b:crates\/domain\/src\/workflow_reviews.rs, b:crates\/domain\/src\/workflow_events.rs,
+  b:crates\/domain\/src\/workflow_role_preview.rs, b:crates\/native\/src\/store.rs, cs:workflow_review.rs,
+  ms:0027_workflow_review_role_leases.sql, test:workflow_role_preview.rs,
+  b:crates\/domain\/tests\/workflow_review_role_storage.rs, qa:workflow_role_preview.py,
+  qa:workflow_review_role_profile.py, st:, ht:, ot:;
+v: 'The candidate verification reports 20 workflow engine tests in the default build and 22 in the opt-in build. The CLI passed 299 default tests and 303 opt-in tests, with three ignored in each build. Run cargo test --locked with --manifest-path crates/workflow/Cargo.toml or --manifest-path crates/cli/Cargo.toml. Repeat each command with --features workflow-role-preview.';
+v: 'The workflow_review_role_storage suite passed 15 tests in tix-w2c-review-role-storage-final-15.log. Twelve deliberate SQL mutations failed the earlier storage checks. The separate issuer-anchor regression also failed when its SQL check was absent. In tix-w2c-review-role-sql-timing-red.log, SQLite accepted a technical claim recorded before the exact ontology approval receipt. With the timestamp check, the suite rejects that backdated write and accepts a claim recorded at the receipt timestamp. Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_review_role_storage. Repeat with --features workflow-role-preview.';
+v: 'In tix-w2c-review-role-signed-body-red.log, the anchored native fixture reached the general permission denial on the builder claim. In tix-w2c-review-role-signed-body-final-green.log, the native fixture verifies the signed-body denial for a transport-only builder claim, artifact submission and enrollment. The same requests with the nostr mechanism pass that credential check. The fixture is preview_two_builder_and_enrollment_refuse_transport_only_credentials in crates/native/src/store.rs.';
+v: 'The default signed HTTP conformance run passed 147 cases on native and 147 on local workerd. Six dedicated opt-in cases passed on each host, including approvals through the real CLI against local Git commits and denial after the lease deadline or grant revocation. The separate default workerd smoke run passed on SQLite 3.54.1.';
+v: 'Six signed opt-in cases passed in each hardening harness log, tix-w2c-review-role-native-hardening-harness.log and tix-w2c-review-role-worker-hardening-harness.log. The cases cover scoped delegations in both directions between builder and reviewer authority. They also verify that revoking task READ blocks review approval and claim replay with 404 and leaves the approval receipt list empty.';
+v: 'After hardening, both hosts seeded signed enrollment, builder submission and artifact evidence on schema 26. Each host returned the exact receipts and patch after upgrade to schema 27. See the native hardening harness and tix-w2c-review-role-worker-hardening-upgrade.log. Use qa/workflow_role_preview.py with --cli-preview and the separately built host fixtures. Supply --native-v26 and --worker-v26 for signed upgrade checks. Run python3 crates/worker/tests/local.py for the workerd smoke checks.';
+v: '''Run the profile from the repository root. Build the signing fixture with cargo build --locked --release --manifest-path crates/identity/Cargo.toml --bin tixology-sign. Set REVIEW_PROFILE_SIGNER to the fixture executable. Set REVIEW_PROFILE_NATIVE to the opt-in native executable. Set REVIEW_PROFILE_WORKER_CONFIG to the local Wrangler configuration for the opt-in Worker bundle. The Worker fixture runs under local workerd.
+PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_review_role_profile.py native "$REVIEW_PROFILE_SIGNER" --native-binary "$REVIEW_PROFILE_NATIVE"
+PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_review_role_profile.py worker "$REVIEW_PROFILE_SIGNER" --worker-config "$REVIEW_PROFILE_WORKER_CONFIG"
+Each host used 31 tix, committed 62 approvals and timed 29 samples per operation. Each run checked the 300-second lease limit and admitted one winner in a reviewer lease race. The harness killed the host before and after committing the last technical approval. After restart, signed replay recovered the prepared lease and the committed receipt. A direct SQLite update without a review receipt failed before the final approval. The profile uses signed fixture attestations. The separate CLI case verifies real Git correspondence.''';
+v: 'The native profile after signed-body and timestamp enforcement measured p95 times of 13.47575 ms for ontology claim, 17.645292 ms for ontology approval, 14.001875 ms for technical claim and 17.745542 ms for technical approval. The local workerd run measured 7.565333 ms, 7.926542 ms, 8.941125 ms and 9.204 ms for the same operations. The logs are tix-w2c-review-role-native-hardening-profile.log and tix-w2c-review-role-worker-hardening-profile.log.'.
+
+:qualifyExactPhaseReviewPreview a d:;
+l: 'Require opt-in builds and signed activation for the exact review package';
+in: :w2cReviewRoleLeasePreviewChange;
+on: :workflowReviewRoleLeasePreview, :workflowProjectActivation,
+  :workflowProjectPackageAdmission, :workflowPinMigration, :cliWorkflowReview;
+n: 'Use the separate phase-only 2.0.0-role-lease-preview.2 package. Its exact Turtle source SHA-256 is 43bb964349be5802a4f1137659a859dc02c116a8249c6a8df387c192df5c10ed. Its canonical package SHA-256 is 3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79. Its contract SHA-256 is 105591b5fb72efa093b36bc1d1a941fb89087f2137efbeb6ea16e07bb768dd1d. Require workflow-role-preview on the test hosts and reviewer CLI. Require a signed project administrator activation for new pins. Exclude this identity from project admission, the official inventory and pin migration.';
+ev: b:crates\/domain\/fixtures\/role-lease-reviewed-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_registry.rs, b:crates\/domain\/src\/workflow_registry_tests.rs,
+  b:crates\/domain\/src\/workflow_packages.rs, b:crates\/domain\/src\/workflow_activations.rs,
+  b:crates\/domain\/src\/workflow_pin_migrations.rs, b:crates\/cli\/Cargo.toml,
+  b:crates\/workflow\/tests\/handoff_conformance.rs.
+
+:bindIndependentReviewLeaseToAttemptEvidence a d:;
+l: 'Bind each review lease and receipt to exact attempt evidence';
+in: :w2cReviewRoleLeasePreviewChange;
+on: :workflowReviewRoleLeasePreview, :workflowArtifactReview, :cliWorkflowReview;
+n: 'Preserve builder authority at submission for later independence checks. Use the exact current attempt, grant and generation for each review. Record the technical claim at or after the persisted timestamp of the exact ontology approval receipt. Store the immutable approval receipt and apply its transition in the same transaction. Check the scoped signed reviewer attestation against stored evidence. The reviewer CLI verifies the patch against the exact commits in its local Git repository. The Worker never runs external Git.';
+ev: b:crates\/domain\/src\/workflow_role_preview.rs, b:crates\/domain\/src\/workflow_review_role_preview.rs,
+  b:crates\/domain\/src\/workflow_reviews.rs, cs:workflow_review.rs,
+  ms:0027_workflow_review_role_leases.sql, b:crates\/domain\/tests\/workflow_review_role_storage.rs,
+  test:workflow_role_preview.rs.
+
+:history :includes :w2cReworkRoleLeasePreviewChange.
+
+:w2cReworkRoleLeasePreviewChange a pr:;
+l: 'feat(workflow): reenroll preview work after requested changes';
+no: 67; :url <pull/67>; s: 'open';
+f: :w2cReviewRoleLeasePreviewChange;
+on: :workflowReworkRoleLeasePreview, :workflowRuntimePinning, :workflowPackageValidation,
+  :workflowPackageEvaluation, :officialWorkflowSourceInventory, :workflowProjectActivation,
+  :workflowProjectPackageAdmission, :workflowPinMigration, :workflowCredentialEnrollment,
+  :workflowArtifactSubmission, :workflowArtifactReview, :workflowLegacyFencing,
+  :workflowPluginQualification, :cliWorkflowReview, mg:, rg:;
+n: 'GitHub records PR 67 as an open draft. The reviewed implementation was published at b946772606faedc28e0be8ecd2eef54ac9afaaa7 on feat/workflow-rework-attempts. Its base is feat/workflow-review-role-leases at the PR 66 head 024ef29bb270531292adae4ec55634f2b6ddba60. The implementation and test files match the earlier code candidate 7bb239c5949c1ad16a6ff13e2674f57571b78d4a.';
+n: 'On 2026-12-07 GitHub reported PRs 50, 63, 65 and 66 open and unmerged. The heads, in stack order, were 12aed68838df57cb65172e546431e8f2e1efa698, 09e8e9f10bff4d723d0e0d47752ce068b836dd1c, 1a73b2aa91333a111bab3b693fc43b9c2f337369 and 024ef29bb270531292adae4ec55634f2b6ddba60. Each preceding draft head matched the next draft base. GitHub main matched the local origin/main at 9e592d52769b7a58a651250b6defaf9375a493b8. The common ancestor of main and the stack was 94417c5d5cae18a999ad21f3bf573f25f01f8011. The draft heads were absent from main ancestry.';
+n: 'The phase-only preview adds ontology and technical requests for changes, a new grant and enrollment at the same approved effective revision, and fresh build and review leases. It preserves the prior attempts and their signed evidence. A pending or changed revision prevents replacement. Changed-revision rework, integration, closeout and managed role queues await later work. This change reconciles both repository graphs.';
+ev: <pull/67>, <pull/67/files>, c:b946772606faedc28e0be8ecd2eef54ac9afaaa7,
+  c:7bb239c5949c1ad16a6ff13e2674f57571b78d4a, c:024ef29bb270531292adae4ec55634f2b6ddba60,
+  <pull/50>, <pull/63>, <pull/65>, <pull/66>,
+  <compare/9e592d52769b7a58a651250b6defaf9375a493b8...main>,
+  w2Rework:crates\/domain\/fixtures\/role-lease-rework-predetermined-tree.ttl,
+  w2Rework:crates\/domain\/src\/workflow_rework_preview.rs,
+  w2Rework:crates\/domain\/src\/workflow_registry.rs,
+  w2Rework:crates\/domain\/src\/workflow_packages.rs,
+  w2Rework:crates\/domain\/src\/provision.rs, w2Rework:crates\/cli\/src\/workflow_review.rs,
+  w2Rework:migrations\/0028_workflow_rework_attempts.sql,
+  w2Rework:crates\/domain\/tests\/workflow_rework_storage.rs,
+  w2Rework:crates\/workflow\/tests\/rework_conformance.rs,
+  w2Rework:qa\/tests\/workflow_role_preview.rs, w2Rework:qa\/workflow_role_preview.py,
+  w2Rework:qa\/workflow_rework_profile.py, st:, ht:, ot:;
+v: 'Run cargo test --locked with --manifest-path crates/workflow/Cargo.toml or --manifest-path crates/cli/Cargo.toml. Repeat each command with --features workflow-role-preview. The workflow engine passed 22 default and 25 opt-in tests. The CLI coordinator logs report 299 default and 305 opt-in passes, with three ignored in each build.';
+v: 'The completed tix-w2c-rework-native-default-final-http.log and tix-w2c-rework-worker-default-final-http.log each record 147 passes and 24 ignored cases across 21 suites. Run cargo test --locked --manifest-path qa/Cargo.toml against a disposable default host with TIXOLOGY_TEST_URL set to its origin and TIXOLOGY_TEST_CLI set to the default CLI executable.';
+v: 'Each repaired harness log, tix-w2c-rework-native-repaired-harness.log and tix-w2c-rework-worker-repaired-harness.log, records eight signed cases in the opt-in run, including real CLI review against local Git. Each log separately records exact preservation of schema 26 and schema 27 signed evidence across upgrades to schema 28. Run python3 qa/workflow_role_preview.py with --cli-preview and the separate default and opt-in host builds. Supply --native-v26 and --native-v27 with the historical native binaries. Supply --worker-v26 and --worker-v27 with the historical local Wrangler configurations.';
+v: 'Binary checks verify that default builds exclude the exact package source. The tix-w2c-rework-native-default-stored-fence.log and tix-w2c-rework-worker-default-stored-fence.log record that the default hosts deny provisioning after restart with a stored opt-in rework pin. The metadata fence does not require the preview source.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_rework_storage. The actual Worker initially failed with too many terms in compound SELECT. Group the SQL terms to keep each compound SELECT within five terms. The emulated five-term limit reproduces the error in tix-w2c-rework-compound-storage-red.log. All 12 tests pass after grouping in tix-w2c-rework-compound-storage-green.log. Eight earlier deliberate SQL mutations each failed their targeted regression test.';
+v: '''Run the profile from the repository root. Build the signing fixture with cargo build --locked --release --manifest-path crates/identity/Cargo.toml --bin tixology-sign. Set REWORK_PROFILE_SIGNER to that executable. Set REWORK_PROFILE_NATIVE to the opt-in native executable. Set REWORK_PROFILE_WORKER_CONFIG to the local Wrangler configuration for the opt-in Worker bundle.
+PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_rework_profile.py native "$REWORK_PROFILE_SIGNER" --native-binary "$REWORK_PROFILE_NATIVE"
+PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_rework_profile.py worker "$REWORK_PROFILE_SIGNER" --worker-config "$REWORK_PROFILE_WORKER_CONFIG"
+Each host used 18 tix and 42 attempts. Each run timed 16 observations per operation, checked the eight-attempt limit and used SIGKILL at six restart boundaries. The profile checked replay and verified that an old receipt could not authorize a direct pin update. It uses signed fixture attestations. The separate signed host harness checks real CLI and Git correspondence.''';
+v: 'The native SQLite profile measured p95 times of 20.32875 ms for provision, 40.647 ms for replacement enrollment, 40.185292 ms for rejection and 60.046958 ms for replacement handoff. The local workerd profile measured 15.201667 ms, 22.166041 ms, 22.308542 ms and 25.986041 ms for the same operations. See tix-w2c-rework-native-repaired-profile.log and tix-w2c-rework-worker-repaired-profile.log.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and git diff --check for the ontology change.'.
+
+:qualifyExactPhaseReworkPreview a d:;
+l: 'Require opt-in builds and signed activation for the exact rework package';
+in: :w2cReworkRoleLeasePreviewChange;
+on: :workflowReworkRoleLeasePreview, :workflowPackageValidation, :workflowPackageEvaluation,
+  :workflowProjectActivation, :workflowProjectPackageAdmission, :workflowPinMigration, :cliWorkflowReview;
+n: 'Use the separate phase-only 2.0.0-role-lease-preview.3 package. Its canonical package SHA-256 is cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8. Its raw Turtle SHA-256 is 96b7aad1d39e26b19d16bdcbf8eae9d6055458d48c31a8e61bf40897b26a4fc0. Its contract SHA-256 is b6c5b4785251124aa8492506bb256016c51ceefd6b477d8a91dbfc23546ac7fa. Require explicit signed activation. Keep the exact source out of default builds. Use reserved package metadata to deny default provisioning for a stored opt-in pin.';
+ev: w2Rework:crates\/domain\/fixtures\/role-lease-rework-predetermined-tree.ttl,
+  w2Rework:crates\/domain\/src\/workflow_registry.rs, w2Rework:crates\/domain\/src\/workflow_registry_tests.rs,
+  w2Rework:crates\/domain\/src\/workflow_packages.rs, w2Rework:crates\/domain\/src\/provision.rs,
+  w2Rework:crates\/workflow\/tests\/rework_conformance.rs, w2Rework:qa\/workflow_role_preview.py.
+
+:bindReplacementToOriginalIssuerAndRevision a d:;
+l: 'Authorize replacement at the original approved revision';
+in: :w2cReworkRoleLeasePreviewChange;
+on: :workflowReworkRoleLeasePreview, :workflowCredentialEnrollment, :workflowArtifactSubmission, mg:;
+n: 'Require current signed authority from the original issuer for the exact tix, rejected attempt and rejection receipt. Give one winner each next binding generation. Permit replacement of an expired or revoked binding only before enrollment. Require the latest live grant for signed enrollment. Preserve the approved effective revision and original intake. Deny pending or changed revisions. Use the immutable rejected receipts and one-shot pin application markers to prevent stale advancement. Require a distinct patch digest and head. Cap the history at eight attempts and 256 KiB of patches, including rejected artifacts.';
+ev: w2Rework:crates\/domain\/src\/provision.rs,
+  w2Rework:crates\/domain\/src\/workflow_rework_preview.rs,
+  w2Rework:crates\/domain\/src\/workflow_role_preview.rs,
+  w2Rework:migrations\/0028_workflow_rework_attempts.sql,
+  w2Rework:crates\/domain\/tests\/workflow_rework_storage.rs,
+  w2Rework:qa\/tests\/workflow_role_preview.rs.
+
+:bindRejectionToIndependentAttemptReview a d:;
+l: 'Bind each rejection and replacement review to exact signed evidence';
+in: :w2cReworkRoleLeasePreviewChange;
+on: :workflowReworkRoleLeasePreview, :workflowArtifactReview, :cliWorkflowReview;
+n: 'Use separate scoped reviewer proof and the current reviewer lease. Technical review requires the exact prior ontology approval event for the current artifact and attempt. Commit the outcome, lease consumption and pin advance together. Require fresh reviews after replacement. The opt-in CLI verifies the exact patch against real local Git objects before signing --request-changes. The Worker validates the exact signed attestation against stored evidence without external execution or network access for Git verification.';
+ev: w2Rework:crates\/cli\/src\/workflow_review.rs,
+  w2Rework:crates\/domain\/src\/workflow_review_role_preview.rs,
+  w2Rework:migrations\/0028_workflow_rework_attempts.sql,
+  w2Rework:qa\/tests\/workflow_role_preview.rs.
+
+:history :includes :w2cTaskIntegrationPreviewChange.
+
+:w2cTaskIntegrationPreviewChange a pr:;
+l: 'feat(workflow): record scoped classic GitHub merge evidence';
+no: 68; :url <pull/68>; s: 'open';
+f: :w2cReworkRoleLeasePreviewChange;
+on: :workflowTaskIntegrationPreview, :cliWorkflowIntegrationPreview, :workflowRuntimePinning,
+  :workflowPackageValidation, :workflowPackageEvaluation, :workflowArtifactReview, mg:, rg:;
+n: 'This standalone, opt-in preview follows draft PR 67 at dc77ad5813a58294f3faec070c50848d659f1d10. It admits a frozen GitHub integration target, records independent maintainer authorization and an integrator lease for the current attempt, and advances the exact pin to closeout-ready on a signed classic merge receipt. This change reconciles both repository graphs.';
+n: 'On 2026-12-07 GitHub reported PRs 50, 63, 65, 66 and 67 open, unmerged and draft. Their heads in stack order were 12aed68838df57cb65172e546431e8f2e1efa698, 09e8e9f10bff4d723d0e0d47752ce068b836dd1c, 1a73b2aa91333a111bab3b693fc43b9c2f337369, 024ef29bb270531292adae4ec55634f2b6ddba60 and dc77ad5813a58294f3faec070c50848d659f1d10. Each preceding draft head matched the next base. GitHub main matched local origin/main at 9e592d52769b7a58a651250b6defaf9375a493b8. The draft heads were outside main ancestry.';
+n: 'GitHub records PR 68 as an open draft on feat/workflow-integration-evidence at reviewed implementation head 2f303a9c6e55773ad09136bd7df5072f484b5ea9. Its base is feat/workflow-rework-attempts at the PR 67 head dc77ad5813a58294f3faec070c50848d659f1d10. At publication, all six PRs were open, unmerged drafts. GitHub main and local origin/main matched at dd54f6ac172bfca98e21465dd2267ef5ac902f7b. All six draft heads were outside that main ancestry.';
+n: 'The runtime review follow-up rejects query suffixes on signed integration routes, reports an explicit conflict when a stored integration grant is designated for artifact review, and distinguishes role independence and lapsed authorization in scoped integration context.';
+ev: <pull/68>, <pull/68/files>, c:2f303a9c6e55773ad09136bd7df5072f484b5ea9,
+  c:dd54f6ac172bfca98e21465dd2267ef5ac902f7b, <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, c:dc77ad5813a58294f3faec070c50848d659f1d10,
+  <compare/9e592d52769b7a58a651250b6defaf9375a493b8...main>,
+  c:0a2c5fa717eddd9288a87dcb6c2f76ec6b4fa9f5, c:de82f3ee15944f4c499c28bf26770c24c49e7051,
+  c:d87d5f94ed8512b18818e783dd2c42d1845f8755, c:c772093d7afee4ef7e06b0756775fa5a703a2c67,
+  b:crates\/domain\/fixtures\/role-lease-integration-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_integration_target.rs, b:crates\/domain\/src\/workflow_integration_preview.rs,
+  b:crates\/domain\/src\/lib.rs, b:crates\/domain\/src\/workflow_reviews.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage.rs, b:crates\/workflow\/tests\/integration_conformance.rs,
+  ms:0029_workflow_task_integration.sql, cs:workflow_integration.rs,
+  b:crates\/cli\/tests\/workflow_integration.rs, qa:workflow_integration_preview.py, st:, ht:, ot:;
+v: 'The signed integration fixture passed on native SQLite and local workerd, including the CLI with GitHub response fixtures and actual local Git objects. Each host recovered receipts after three host deaths. The schema 29 upgrade checks preserved prior signed evidence from schemas 26, 27 and 28. Run qa/workflow_integration_preview.py with the host, signing fixture and compiled host configuration. Use --cli for the command path and --prior-host-config for the schema 28 upgrade. The signed API regressions cover query-suffixed routes, reverse grant designation conflict, and integration context after maintainer revocation.';
+v: 'The PR 68 implementation head passed 147 default signed HTTP cases on each host and the opt-in signed integration fixture on native SQLite and local workerd. Each opt-in profile timed 16 authorizations, 16 lease claims and 16 receipts for 16 tix, with leases requested at the 300-second limit. The native p95 results were 60.990625 ms, 75.077334 ms and 230.426416 ms respectively. Local workerd measured 16.131417 ms, 14.74825 ms and 57.715208 ms for the same operations. Use --profile with the signed integration harness to repeat the workload.';
+v: 'The workflow_integration_storage suite passed nine tests on actual migrations 1 through 29 with the five-term SQLite compound query limit. It exercises target, authority, time, lease and one-shot application fences, including rollback on a nested ignored write. Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage with and without --features workflow-role-preview.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and git diff --check for the ontology change.'.
+
+:bindClassicMergePreviewToStandaloneTarget a d:;
+l: 'Bind the exact opt-in package to a standalone tix and immutable repository target';
+in: :w2cTaskIntegrationPreviewChange;
+on: :workflowTaskIntegrationPreview, :workflowRuntimePinning, :workflowPackageValidation, mg:;
+n: 'Use the exact 2.0.0-role-lease-preview.4 package. Its raw Turtle SHA-256 is db7f5ce35f61595d1f9ac3349ce6c0ad240fe261824bc0d2cb3aa72c5776f602, canonical package SHA-256 is 40930aaffd1e6581b77c3e8d1dc90795ff029de67830e57132f38de1e430f524 and contract SHA-256 is 1b5e38c9f17df95d1a48417b269f2e4938c2d76ddfd9e89d4b3c420b1a98fa7c. Require explicit signed activation and a project administrator acceptance binding GitHub identity and the full target ref. Keep existing pin identities. Use atomic target, initial pin and acceptance storage and block phase membership in both directions.';
+ev: b:crates\/domain\/fixtures\/role-lease-integration-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_integration_target.rs, b:crates\/domain\/src\/workflow_registry.rs,
+  ms:0029_workflow_task_integration.sql, b:crates\/workflow\/tests\/integration_conformance.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage.rs.
+
+:separateMaintainerAuthorizationFromGitHubMergeObservation a d:;
+l: 'Require independent maintainer authorization and integrator attestation';
+in: :w2cTaskIntegrationPreviewChange;
+on: :workflowTaskIntegrationPreview, :cliWorkflowIntegrationPreview, :workflowPackageEvaluation, mg:;
+n: 'Keep separate designated live task grants for the maintainer and integrator. The maintainer signs a single open PR authorization tied to the exact current artifact and both review receipts. The integrator attests an observed later classic GitHub merge under the exact lease generation. The CLI checks provider observations and canonical local Git objects. The relay is responsible for scoped proof and stored relationships. The attestation covers observed hosted facts and verified local objects. Historical GitHub ruleset compliance is outside that evidence contract. Atomic receipt application advances the pin to closeout-ready. Revocation can leave an external result awaiting proof. Squash, rebase, auto-merge and phase release require separate capabilities.';
+ev: b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0029_workflow_task_integration.sql,
+  cs:workflow_integration.rs, b:crates\/cli\/src\/workflow_integration\/github.rs,
+  b:crates\/cli\/src\/workflow_integration\/git.rs,
+  b:crates\/cli\/tests\/workflow_integration.rs, qa:workflow_integration_preview.py.
+
+:history :includes :w2cBuilderHoldPreviewChange.
+
+:w2cBuilderHoldPreviewChange a pr:;
+l: 'feat(workflow): persist scoped builder holds and checkpoint recovery';
+no: 69; :url <pull/69>; s: 'open';
+f: :w2cTaskIntegrationPreviewChange;
+on: :workflowBuilderHoldPreview, :cliWorkflowBuilderHoldPreview, :workflowRuntimePinning,
+  :workflowPackageValidation, :workflowPackageEvaluation, mg:, rg:;
+n: 'The draft follows PR 68 at 0fa062518ac8d676d178a1fcb9cb24fabb612360. GitHub reported PRs 50, 63, 65, 66, 67 and 68 open, unmerged and draft on 2026-12-07. Their heads in stack order were 12aed68838df57cb65172e546431e8f2e1efa698, 09e8e9f10bff4d723d0e0d47752ce068b836dd1c, 1a73b2aa91333a111bab3b693fc43b9c2f337369, 024ef29bb270531292adae4ec55634f2b6ddba60, dc77ad5813a58294f3faec070c50848d659f1d10 and 0fa062518ac8d676d178a1fcb9cb24fabb612360. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. All six draft heads were outside that ancestry.';
+n: 'GitHub records PR 69 as an open draft at reviewed implementation head 62c58b12125dfc0b39cab526ed289b073d5bf11e, based on feat/workflow-integration-evidence at the PR 68 head 0fa062518ac8d676d178a1fcb9cb24fabb612360. At publication, all seven drafts remained open and unmerged, with heads outside main ancestry at e69c420774ff637d53623176003d2943a13eead2.';
+n: 'This change reconciles both graphs for the first-builder hold preview. Preview.5 inherits preview.3 review and rework. Preview.4 integration remains a separate fixture. The hold overlay leaves the exact pin at artifact-ready and uses the existing builder generation fence.';
+ev: <pull/69>, <pull/69/files>, c:62c58b12125dfc0b39cab526ed289b073d5bf11e,
+  <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>,
+  c:e69c420774ff637d53623176003d2943a13eead2, c:0fa062518ac8d676d178a1fcb9cb24fabb612360,
+  c:26d3b3e50dfb5504f5b90d3436df9d89dbccb8fa, c:17c480d2919cf1a9137a3646e92e9ef8fcc722ba, c:dc96f0bfeabce8481c7ab473f82c3f0b9e809bcb,
+  b:crates\/domain\/fixtures\/role-lease-hold-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_hold_preview.rs,
+  b:crates\/native\/src\/store.rs, b:crates\/worker\/src\/lib.rs,
+  ms:0030_workflow_builder_holds.sql, cs:workflow_hold.rs,
+  b:crates\/workflow\/tests\/hold_conformance.rs, b:crates\/domain\/tests\/workflow_hold_storage.rs,
+  b:crates\/cli\/tests\/workflow_hold.rs, qa:workflow_hold_preview.py, st:, ht:, ot:;
+v: 'The signed hold harness passed on native SQLite and local workerd. It observed host-clock expiry through SQL after restarting a killed host before making a task request. An overdue hold could also resume on builds without alarm wiring. The actual CLI recovered the original checkpoint and receipts across three host deaths on each host. Genuine schema 29 to 30 upgrades preserved the exact signed preview.4 integration proof and refused hold routes on that pin.';
+v: 'Use qa/workflow_hold_preview.py with the host, signer, built host configuration and digest. Flags --cli and --prior-host-config run CLI restart recovery and genuine schema upgrade. Flag --profile timed 48 signed operations over 16 tix on each host with 300-second leases and 32768-byte checkpoints. Native p95 was 19.789 ms for request, 24.348708 ms for acknowledgement and 29.478542 ms for resume. Workerd p95 was 10.739 ms, 12.991167 ms and 17.263542 ms respectively.';
+v: 'The PR 69 implementation head passed 147 default signed HTTP cases on each host and the opt-in signed hold fixture on native SQLite and local workerd. The revocation case checks resume refusal, independent hold readback and continued blocking of fresh claims after controller grant-ancestor revocation.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_hold_storage --features workflow-role-preview for the direct SQLite guards. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and git diff --check for the graph changes.'.
+
+:keepBuilderHoldStateInScopedOverlay a d:;
+l: 'Keep builder hold state and evidence in a scoped overlay';
+in: :w2cBuilderHoldPreviewChange;
+on: :workflowBuilderHoldPreview, :workflowPackageEvaluation, mg:;
+n: 'Use exact 2.0.0-role-lease-preview.5 with canonical SHA-256 d151effa6349c931b3cc60e27d37c65ab17d7038c6caa060100735699102f582 and contract SHA-256 6422e302a43f14cae15da56a5a2a6a3b8cdda72a8dbedbb05b8a883610d08c66. Use three signed artifact-ready self-edges for controller request, holder acknowledgement and controller resume. Keep the automatic cycle rule in the evaluator. Store expiry as a trusted host-clock resolution using the original lease deadline. Preserve acknowledged checkpoint bytes and the exact fenced generation separately from the pin and submitted artifact.';
+ev: b:crates\/domain\/fixtures\/role-lease-hold-predetermined-tree.ttl,
+  b:crates\/workflow\/src\/lib.rs, b:crates\/domain\/src\/workflow_hold_preview.rs,
+  ms:0030_workflow_builder_holds.sql, qa:workflow_hold_preview.py.
+
+:history :includes :w2cTaskAuthorizationPreviewChange.
+
+:w2cTaskAuthorizationPreviewChange a pr:;
+l: 'feat(workflow): authorize optional tasks before independent phase intake';
+no: 70; :url <pull/70>; s: 'open';
+f: :w2cBuilderHoldPreviewChange;
+on: :workflowTaskAuthorizationPreview, :cliWorkflowTaskAuthorizationPreview, :workflowRuntimePinning,
+  :workflowPhaseIntake, :cliWorkflowReview, :workflowPackageValidation, :workflowPackageEvaluation, mg:, rg:;
+n: 'This change follows draft PR 69 at 3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21. The GitHub metadata snapshot for 2026-12-07 reports PRs 50, 63 and 65 through 69 as open drafts. Their heads are outside origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+n: 'GitHub published PR 70 as an open draft at reviewed head 35d4079a01c1adcf1d81581e29268a9331a0a691, based on feat/workflow-builder-hold-preview at PR 69 head 3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21.';
+n: 'The change adds signed authorization for the exact pre-intake revision. It inherits separate ontology review, technical review and rework from preview.3. The default reviewed workflow and earlier pins have zero ordinary task authorization gates. This change reconciles both repository graphs.';
+n: 'The SQL follow-up looks up the previous request by task and maximum generation. It then joins that request to its decision by task and generation. This keeps the generation, event and time checks in the request guard.';
+ev: <pull/70>, <pull/70/files>, c:35d4079a01c1adcf1d81581e29268a9331a0a691,
+  <pull/69>, c:3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21, c:0c45595fb232caf34eb024d296c2f856fd9d3c88,
+  <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, c:e69c420774ff637d53623176003d2943a13eead2,
+  b:crates\/domain\/fixtures\/role-lease-task-authorization-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_registry.rs, b:crates\/domain\/src\/workflow_task_authorization_preview.rs,
+  b:crates\/domain\/src\/workflow_events.rs, b:crates\/domain\/src\/workflow_activations.rs, ms:0031_workflow_task_authorization.sql,
+  cs:workflow_task_authorization.rs, cs:workflow_review.rs,
+  b:crates\/workflow\/tests\/task_authorization_conformance.rs,
+  b:crates\/domain\/tests\/workflow_task_authorization_storage.rs,
+  b:crates\/cli\/tests\/workflow_task_authorization.rs, qa:workflow_task_authorization_preview.py, qa:workflow_role_preview.py, st:, ht:, ot:;
+v: 'The signed harness passed on native SQLite and local workerd at implementation commit 0c45595fb232caf34eb024d296c2f856fd9d3c88. It checks exact operation key replay, the single decision in a race, rejection followed by a new owner request, and a priority edit that makes an approved revision stale before intake. Independent phase intake stores the exact authorization generation and both event IDs in the durable receipt. Both hosts refused intake by the historical authorizer’s non-root delegator and listed all three gate operations as adapted. The harness also exercises the separate ontology and technical reviewers and signed replacement enrollment. The 13 migration storage tests include a typed witness regression that rejects numeric JSON event IDs.';
+v: 'On each host, the actual CLI signed designation, request and decision. Across three host deaths, the harness recovered the original request, decision and independent phase receipt. A real version 30 to 31 upgrade kept the exact preview.5 pin and its signed hold receipt, including after preview.6 activation. Signed upgrade tests also preserved the earlier preview evidence from schemas 26 and 27 on both hosts.';
+v: 'Run qa/workflow_task_authorization_preview.py with the host, signer, host configuration and digest. Use --cli for CLI recovery. Use --previous-host-config for the version 30 upgrade. With --profile, each host timed 48 signed operations across 16 tix with 1024-byte decision reasons. At implementation commit 0c45595fb232caf34eb024d296c2f856fd9d3c88, native p95 was 17.390083 ms for request, 20.718875 ms for decision and 76.838958 ms for intake. Local workerd p95 was 8.257834 ms, 8.733167 ms and 43.939292 ms for those operations.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology for the graph changes. Run git diff --check for whitespace errors.'.
+
+:placeOptionalTaskAuthorizationBeforePhaseIntake a d:;
+l: 'Place optional task authorization before phase intake';
+in: :w2cTaskAuthorizationPreviewChange;
+on: :workflowTaskAuthorizationPreview, :workflowPhaseIntake, :workflowReworkRoleLeasePreview, :workflowPackageEvaluation;
+n: 'The reviewed pre-intake design replaces the proposed gate after technical review. The existing replacement enrollment binds an artifact review receipt. Keep that constraint. Use three signed transitions that keep the pin at phase-dependency-review before a lease or artifact exists. After rejection, the original owner can request a decision for a newer effective revision. A separate phase reviewer advances the approved revision to enrollment. Use the existing artifact review and rework path after intake.';
+ev: queueRecoveryPlan:, b:crates\/domain\/fixtures\/role-lease-task-authorization-predetermined-tree.ttl,
+  b:crates\/workflow\/tests\/task_authorization_conformance.rs, qa:workflow_task_authorization_preview.py.
+
+:bindOptionalTaskAuthorizationToExactWorkRevision a d:;
+l: 'Bind authorization and intake to the exact work revision';
+in: :w2cTaskAuthorizationPreviewChange;
+on: :workflowTaskAuthorizationPreview, :cliWorkflowTaskAuthorizationPreview, :workflowPhaseIntake, mg:;
+n: 'Use a dedicated live authorizer grant and a signed decision for one request generation. Preserve requests and decisions as immutable evidence. Revocation and expiry remove authority for fresh decisions and private replay. Independent intake can use a committed approval only while it still matches the current revision and request. Apply the first pin advance with the exact intake receipt in one SQL statement. Require distinct actors and check non-root lineage in both directions. Require text event IDs in the receipt witness so a numeric value cannot qualify through SQLite coercion.';
+ev: b:crates\/domain\/src\/workflow_task_authorization_preview.rs, b:crates\/domain\/src\/workflow_events.rs,
+  ms:0031_workflow_task_authorization.sql, b:crates\/domain\/tests\/workflow_task_authorization_storage.rs,
+  cs:workflow_task_authorization.rs, qa:workflow_task_authorization_preview.py.
+
+:history :includes :w2cBuildDispatchPreviewChange.
+
+:w2cBuildDispatchPreviewChange a pr:;
+l: 'feat(workflow): record builder start and explicit artifact dispatch';
+no: 71; :url <pull/71>; s: 'open';
+f: :w2cTaskAuthorizationPreviewChange;
+on: :workflowBuildDispatchPreview, :cliWorkflowBuildDispatchPreview, :workflowRuntimePinning,
+  :workflowPackageValidation, :workflowPackageEvaluation, :workflowPluginQualification,
+  :cliWorkflowReview, mg:, rg:;
+n: 'This change follows draft PR 70 at ddfce2fbfd86b952a4e1b56c5a594460a735d757. The GitHub snapshot for 2026-12-07 shows PRs 50, 63 and 65 through 70 as open drafts. None of their heads is in origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+n: 'GitHub published PR 71 as an open draft at reviewed head 2517c1b2725149ba8fccf9259faa1206e6de3d46, based on feat/workflow-optional-authorization at PR 70 head ddfce2fbfd86b952a4e1b56c5a594460a735d757.';
+n: 'Preview.7 supplies a zero-ordinary-gate fixture for explicit build execution. Earlier pins keep their original contracts, including preview.6 task authorization and the earlier direct artifact submission into ontology review. Both repository ontology graphs record this change.';
+ev: <pull/71>, <pull/71/files>, c:2517c1b2725149ba8fccf9259faa1206e6de3d46,
+  <pull/70>, c:ddfce2fbfd86b952a4e1b56c5a594460a735d757, c:d5de1a65ba870948cbedde1736c2a39c509bebec,
+  c:e69c420774ff637d53623176003d2943a13eead2,
+  b:crates\/domain\/fixtures\/role-lease-build-dispatch-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  b:crates\/domain\/src\/workflow_review_role_preview.rs,
+  ms:0032_workflow_build_dispatch.sql, cs:workflow_build.rs, cs:workflow_review.rs,
+  b:crates\/workflow\/tests\/build_dispatch_conformance.rs,
+  b:crates\/domain\/tests\/workflow_build_dispatch_storage.rs,
+  b:crates\/cli\/tests\/workflow_build.rs, qa:workflow_build_dispatch_preview.py, qa:workflow_role_preview.py, st:, ht:, ot:;
+v: 'The exact preview digest was refused by signed schema 31 hosts. The signed lifecycle passed with schema 32 on native SQLite and local workerd. It recovered the start, exact artifact commit and independent dispatch after four host deaths. Both hosts fenced expired generations, required a new start, retained the committed artifact after builder grant revocation, and required a new dispatch and independent reviews on the replacement attempt. The actual CLI recovered the original receipts. The schema 31 to 32 upgrade kept exact preview.6 authorization and restricted the new lifecycle to preview.7. Signed upgrades from schemas 26 and 27 preserved the earlier preview evidence on both hosts at schema 32.';
+v: 'Ten storage cases verify the exact start and lease boundary, dispatch authority and ordering, rollback on a failed pin or marker update, pin immutability and prior direct ontology review handoff. The storage setup limits SQLite compound SELECT to five terms. The engine and CLI tests cover exact vocabulary and signed request bodies.';
+v: 'Run qa/workflow_build_dispatch_preview.py with the host, signer, host configuration and exact digest. Use --cli for actual CLI checks, --previous-host-config for the schema upgrade and --profile for measurements. At implementation commit d5de1a65ba870948cbedde1736c2a39c509bebec, each host timed 64 signed operations across 16 tix with 32768-byte patches and 300-second leases. Native request p95 for claim, start, commit and dispatch was 38.028375 ms, 34.611334 ms, 149.487584 ms and 144.329625 ms. Local workerd p95 was 8.959167 ms, 13.098125 ms, 62.3895 ms and 54.8775 ms.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and git diff --check for the graph changes.'.
+
+:fenceBuildStartByExactLeaseGeneration a d:;
+l: 'Fence builder start by its exact lease generation';
+in: :w2cBuildDispatchPreviewChange;
+on: :workflowBuildDispatchPreview, :workflowPackageEvaluation, mg:;
+n: 'Record one signed start without advancing artifact-ready. Bind submission to that start and the exact current lease at commit time. Keep the expiry boundary exclusive and never let a prior start authorize a replacement generation. Commit the patch and artifact-committed receipt together.';
+ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  ms:0032_workflow_build_dispatch.sql, b:crates\/domain\/tests\/workflow_build_dispatch_storage.rs,
+  qa:workflow_build_dispatch_preview.py.
+
+:recordIndependentDispatchBeforeReview a d:;
+l: 'Record independent dispatch before artifact review';
+in: :w2cBuildDispatchPreviewChange;
+on: :workflowBuildDispatchPreview, :workflowArtifactReview, :cliWorkflowBuildDispatchPreview, mg:;
+n: 'Apply one signed artifact dispatch with a live phase approval scope and an independent builder lineage check. The selected dispatch grant cannot also be designated to another workflow role for a fresh dispatch. The original receipt remains replayable under live phase approval scope after a later designation. Save the dispatch and pin application together. The applied dispatch establishes the earliest ontology review claim time for the exact artifact.';
+ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  b:crates\/domain\/src\/workflow_review_role_preview.rs, ms:0032_workflow_build_dispatch.sql,
+  cs:workflow_build.rs, qa:workflow_build_dispatch_preview.py.
+
+:history :includes :w2cSingleParentIntegrationPreviewChange.
+
+:w2cSingleParentIntegrationPreviewChange a pr:;
+l: 'feat(workflow): attest reviewed single-parent integration';
+no: 72; :url <pull/72>; s: 'open';
+f: :w2cBuildDispatchPreviewChange;
+on: :workflowSingleParentIntegrationPreview, :cliWorkflowSingleParentIntegrationPreview,
+  :workflowTaskIntegrationPreview, :workflowRuntimePinning, :workflowBuildDispatchPreview,
+  :cliWorkflowBuildDispatchPreview, :cliWorkflowReview, :workflowPackageEvaluation, mg:, rg:;
+n: 'This change follows draft PR 71 at 2fb32cf9c20dca49bd5200e6080efde95dd2af88. The GitHub snapshot for 2026-12-07 keeps PRs 50, 63 and 65 through 71 open as drafts without merge metadata. Their heads are outside origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+n: 'GitHub first showed PR 72 as an open draft at reviewed head 62013b2b7dfa42bbafc9bfdd94b2a0089f402f8b. On 2026-12-07 it remained open and unmerged at head f899494f7522312a67a108dc55c7946ab8bd412b, with PR 71 head 2fb32cf9c20dca49bd5200e6080efde95dd2af88 as its base. Its head was outside main ancestry.';
+n: 'Preview.8 composes build start, dispatch, independent artifact review and scoped integration under a zero-ordinary-gate pin. It adds a typed single-parent result receipt while preserving the classic proof on preview.4. Both repository graphs record this change.';
+n: 'Follow-up 7ba688477c6176a094971c659e26b37d15ea49e6 makes each integration result application abort on a mismatched method and uses narrow key and event projections with grouped application sources under the five-term compound SELECT limit.';
+ev: <pull/72>, <pull/72/files>, c:62013b2b7dfa42bbafc9bfdd94b2a0089f402f8b, c:f899494f7522312a67a108dc55c7946ab8bd412b,
+  <pull/71>, c:2fb32cf9c20dca49bd5200e6080efde95dd2af88,
+  c:01dc441ce45e542e89f45699b590ae0ac9ba4d69, c:7ba688477c6176a094971c659e26b37d15ea49e6,
+  c:e69c420774ff637d53623176003d2943a13eead2,
+  b:crates\/domain\/fixtures\/role-lease-squash-integration-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0033_workflow_single_parent_integration.sql,
+  cs:workflow_integration.rs, cs:workflow_build.rs, b:crates\/cli\/src\/workflow_integration\/git.rs,
+  b:crates\/workflow\/tests\/integration_conformance.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage\/single_parent.rs,
+  qa:workflow_squash_integration_preview.py, qa:workflow_integration_preview.py, st:, ht:, ot:;
+v: 'The signed schema 32 hosts refused the exact new digest. Native SQLite and local workerd at schema 33 passed signed build dispatch, independent review and integration, one-winner claim and result contention, dependency denial and exact retry. The CLI used real local Git objects and a simulated read-only GitHub provider. It replayed authorization and merge receipts after host shutdowns. The upgrade retained the exact classic receipt and an active preview.7 builder. The prior classic signed and CLI suites also passed on both hosts. Each default host passed 147 conformance tests. Both hosts passed the signed preview.8 and classic receipt upgrade checks again at 7ba688477c6176a094971c659e26b37d15ea49e6.';
+v: 'The SQLite integration storage suite passed 18 cases under the compound SELECT limit of five. Coverage includes exact parent and tree assertions, dispatcher exclusion, cross-method rejection, prerequisite denial, old-schema upgrades and rollback after an ignored pin or marker write.';
+v: 'The follow-up passed 19 storage cases, including the new regression for a wrong-method receipt that would otherwise survive without application.';
+v: 'Run qa/workflow_squash_integration_preview.py with the host, signer, host configuration and digest. Use --cli for the CLI checks, --previous-host-config for the upgrade and --profile for measurements. At tested revision 01dc441ce45e542e89f45699b590ae0ac9ba4d69, each host timed 48 signed operations across 16 tix with 300-second leases. Authorization, claim and recording p95 were 22.708667, 25.655542 and 148.897875 ms on native and 8.829375, 8.895542 and 78.068666 ms on local workerd. At final revision 7ba688477c6176a094971c659e26b37d15ea49e6, the same workload measured 28.009375, 27.708209 and 155.573041 ms on native and 9.822375, 9.33325 and 85.374542 ms on local workerd.'.
+
+:attestExactSingleParentReviewedTree a d:;
+l: 'Bind the observed result to the authorized reviewed tree';
+in: :w2cSingleParentIntegrationPreviewChange;
+on: :workflowSingleParentIntegrationPreview, :cliWorkflowSingleParentIntegrationPreview, mg:;
+n: 'Use the pinned digest to select the classic or single-parent schema and receipt lookup. For a single-parent result require the exact authorized base as sole parent, the exact reviewed tree and ancestry to the observed target tip. The CLI verifies Git objects and attests read-only provider observations. The relay verifies the signed workflow evidence and atomically applies the receipt to closeout-ready. These observations leave the historical GitHub merge control, branch protection and merge actor unverified.';
+ev: b:crates\/cli\/src\/workflow_integration\/git.rs,
+  b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0033_workflow_single_parent_integration.sql,
+  qa:workflow_squash_integration_preview.py.
+
+:history :includes :w2cTerminalCloseoutPreviewChange.
+
+:w2cTerminalCloseoutPreviewChange a pr:;
+l: 'feat(workflow): apply signed terminal closeout';
+no: 73; :url <pull/73>; s: 'open';
+f: :w2cSingleParentIntegrationPreviewChange;
+on: :workflowTerminalCloseoutPreview, :cliWorkflowTerminalCloseoutPreview, :workflowRuntimePinning,
+  :workflowSingleParentIntegrationPreview, :workflowPackageValidation, :workflowPackageEvaluation,
+  :claimedTicketRevisions, :queue, mg:, rg:;
+n: 'On 2026-12-07 GitHub published PR 73 as an open draft at reviewed head 01c16a4249055f53caa32fad721211039de18ae3. Its base was feat/workflow-reviewed-squash-preview at PR 72 head f899494f7522312a67a108dc55c7946ab8bd412b.';
+n: 'The next GitHub check found the same open draft at c7dd8a8017551953ab57e718dc47d1270312f07a after the graph links were added. The base branch and base SHA matched the first observation.';
+n: 'On 2026-12-07 GitHub reported PRs 50, 63 and 65 through 73 as open and unmerged drafts. Each draft after PR 50 had the preceding draft head as its base. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. All eleven draft heads were outside main ancestry.';
+n: 'Preview.9 keeps the signed single-parent integration path and applies terminal closeout to the exact standalone pin. The applied integration receipt gives the relay evidence for closeout. Ordinary tix completion then satisfies direct dependency checks. This change updates both repository graphs.';
+ev: <pull/73>, <pull/73/files>, c:01c16a4249055f53caa32fad721211039de18ae3, c:c7dd8a8017551953ab57e718dc47d1270312f07a,
+  <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>, <pull/70>, <pull/71>, <pull/72>,
+  c:e69c420774ff637d53623176003d2943a13eead2, c:f899494f7522312a67a108dc55c7946ab8bd412b,
+  c:597ddc84fdd02446ecd558b65ab7d98bb4c00232, c:f258c17f1df76595f3ee5945afe11d4830798609,
+  c:7eafb12c27bb7407f42c50d6d1a7cdd7bf6abc88, c:8136421ea8f4cd147ce64853f4c2bc9f744a335d,
+  c:8d90a2ccf371867ce37c6391c4d674e7729824f3,
+  b:crates\/domain\/fixtures\/role-lease-closeout-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_integration_preview\/closeout.rs, b:crates\/domain\/src\/task_revisions.rs,
+  b:crates\/domain\/src\/workflow_packages.rs, ms:0034_workflow_terminal_closeout.sql,
+  cs:workflow_integration.rs, cs:workflow_build.rs, cs:workflow_review.rs,
+  b:crates\/cli\/tests\/workflow_integration.rs, b:crates\/cli\/tests\/workflow_build.rs,
+  b:crates\/workflow\/tests\/closeout_conformance.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage\/closeout.rs,
+  qa:workflow_closeout_preview.py, qa:workflow_role_preview.py, qa:workflow_squash_integration_preview.py,
+  qa:run.py, test:workflow_role_preview.rs, b:crates\/worker\/tests\/local.py, st:, ht:, ot:;
+v: 'On native SQLite and local Workerd, the signed fixture delivered two competing closeout requests and one succeeded. A direct dependent became ready. The host stopped before and after closeout, and the fixture recovered the original closeout and integration receipts after restart. A separate archived run on each host used the actual opt-in CLI and an independent standby signer for signed closeout and exact replay across both host stops. On each host, upgrading from schema 33 to 34 kept the exact preview.8 integration receipt, the closeout-ready pin and the open tix.';
+v: 'Separate archived signed upgrade checks on native SQLite and local Workerd seeded evidence on hosts at schemas 26 and 27. After upgrade to schema 34, the schema 26 check recovered the exact preview.1 builder lease and submission receipts. The schema 27 check recovered the exact preview.2 ontology and technical review receipts and verified the integration-ready state. Both checks preserved the artifact and scoped workflow status.';
+v: 'The preview CLI integration suite passed all 15 cases at 8136421ea8f4cd147ce64853f4c2bc9f744a335d. The closeout cases check the feature gate, invalid arguments before signing and one exact signed POST per invocation. The simulated relay returns the same receipt on exact retry and returns HTTP 409 or 403 for rejection cases. The closeout command makes no provider calls. The authorize and record cases use actual local Git objects and a simulated read-only GitHub provider for both preview.8 and preview.9.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_closeout_preview.py HOST SIGNER HOST_CONFIG DIGEST. Set HOST to native or worker and supply the opt-in host executable or local Wrangler configuration. Supply the preview.9 digest. Add --cli with the opt-in CLI for standby recovery. Add --previous-config with the version 33 host configuration for the upgrade check.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. All 29 raw SQLite cases passed with the compound SELECT limit of five. The tests check ordinary readiness, the producer watch and dependent queue records, rollback after ignored required writes and closeout with and without an import mapping. The raw tests also check standby closeout after the original lease and authority end.';
+v: 'Pre-PR qualification reports 147 default HTTP conformance cases on each host. The native full run passed 48 tests. The local Workerd full run passed storage and watch qualification on SQLite 3.54.1.';
+v: 'For the signed profile, add --profile 16 to the repository harness command. Each host timed 16 signed closeouts in one project. Each tix had its own direct dependent and a reviewed 32249-byte patch generated from actual Git commits. At 8d90a2ccf371867ce37c6391c4d674e7729824f3, the p95 latency was 276.469708 ms on native SQLite and 65.897625 ms on local Workerd.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology for the repository graphs.'.
+
+:closeFromAppliedIntegrationEvidence a d:;
+l: 'Require current closeout authority with applied integration evidence';
+in: :w2cTerminalCloseoutPreviewChange;
+on: :workflowTerminalCloseoutPreview, :workflowPackageEvaluation, :cliWorkflowTerminalCloseoutPreview;
+n: 'Use the applied single-parent integration receipt as durable evidence for the exact pin, attempt and revision. Check current prerequisites and the signer’s designated integrator grant and independence. A standby integrator can use this evidence after the original integration lease and maintainer authority end. An exact retry with the same signer, request body and live grant returns the saved receipt.';
+ev: b:crates\/domain\/src\/workflow_integration_preview\/closeout.rs, ms:0034_workflow_terminal_closeout.sql,
+  b:crates\/workflow\/tests\/closeout_conformance.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage\/closeout.rs, qa:workflow_closeout_preview.py.
+
+:applyTerminalCompletionAtomically a d:;
+l: 'Apply pin and ordinary completion together';
+in: :w2cTerminalCloseoutPreviewChange;
+on: :workflowTerminalCloseoutPreview, :workflowRuntimePinning, :claimedTicketRevisions, :queue, mg:;
+n: 'Apply the terminal pin, application record, completion time, node closure and any existing import mapping in the receipt insert. Abort the insert if any required write fails. Use the original closeout receipt for revision completion evidence. Ordinary dependency readiness follows the existing completion projection.';
+ev: ms:0034_workflow_terminal_closeout.sql, b:crates\/domain\/src\/task_revisions.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage\/closeout.rs, qa:workflow_closeout_preview.py.
+
+:history :includes :w2cChangedHeadPreviewChange.
+
+:w2cChangedHeadPreviewChange a pr:;
+l: 'feat(workflow): require fresh review after integration head changes';
+no: 74; :url <pull/74>; s: 'open';
+f: :w2cTerminalCloseoutPreviewChange;
+on: :workflowChangedHeadPreview, :cliWorkflowChangedHeadPreview, :workflowRuntimePinning,
+  :workflowPackageValidation, :workflowPackageEvaluation, :workflowReworkRoleLeasePreview,
+  :cliWorkflowIntegrationPreview, :workflowTerminalCloseoutPreview, mg:, rg:;
+n: 'On 2026-12-07 GitHub published PR 74 as an open draft at 0f697d87acd33f6c02d4f6be1be2336643bf9520. Its base was feat/workflow-reviewed-closeout-preview at PR 73 head c7dd8a8017551953ab57e718dc47d1270312f07a. The draft records preview.10 and updates both repository graphs.';
+n: 'At preview.11 reconciliation, GitHub reported the same open draft at d584247017de0f552a8bd6f6bc99d01bd3ef359e with the same base.';
+n: 'GitHub reported PRs 50, 63 and 65 through 74 as open and unmerged drafts. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. All twelve draft heads were outside main ancestry.';
+ev: <pull/74>, <pull/74/files>, c:0f697d87acd33f6c02d4f6be1be2336643bf9520,
+  c:d584247017de0f552a8bd6f6bc99d01bd3ef359e,
+  <compare/c7dd8a8017551953ab57e718dc47d1270312f07a...0f697d87acd33f6c02d4f6be1be2336643bf9520>,
+  <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>,
+  <pull/70>, <pull/71>, <pull/72>, <pull/73>, c:e69c420774ff637d53623176003d2943a13eead2,
+  c:c7dd8a8017551953ab57e718dc47d1270312f07a, c:311e16b4d1250c5cd29cbd0c607acf9e39640e8b,
+  c:656e639a74ecebb37ef3da45d5864f6184e990af, c:2c58f91c81b2f19e74fad12cbdbc31ba57e50de5,
+  w2ChangedHead:crates\/domain\/fixtures\/role-lease-changed-head-predetermined-tree.ttl,
+  w2ChangedHead:crates\/workflow\/src\/lib.rs, w2ChangedHead:crates\/domain\/src\/workflow_registry.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_rework_preview.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_review_role_preview.rs,
+  w2ChangedHead:migrations\/0035_workflow_changed_head_rework.sql,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/github.rs,
+  w2ChangedHead:crates\/workflow\/tests\/changed_head_conformance.rs,
+  w2ChangedHead:crates\/workflow\/tests\/workflow_package.rs,
+  w2ChangedHead:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
+  w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/workflow_changed_head_preview.py,
+  w2ChangedHead:qa\/tests\/workflow_role_preview.rs, w2ChangedHead:crates\/worker\/tests\/local.py,
+  w2ChangedHead:qa\/fixtures\/restore_workflow_schema_25.sql, st:, ht:, ot:;
+v: 'The signed fixture passed on native SQLite and local Workerd with the rebuilt opt-in CLI. The build log is /tmp/tix-w2c-changed-head-cli-exact-build.log. The run logs are /tmp/tix-w2c-changed-head-native-exact-cli.log and /tmp/tix-w2c-changed-head-worker-exact-cli.log. The invalidation race and the race with a verified integration result each applied one outcome. The fixture refused old result evidence after invalidation. It required a new artifact event, dispatch, independent reviews and authorization for the exact returning artifact before integration and closeout.';
+v: 'The rebuilt CLI used genuine local Git objects and simulated read-only GitHub responses. Inspection of the changed head made no relay write. The CLI signed the maintainer invalidation and recovered the same receipt after restart without another provider call. In a separate signed case the standby integrator used the CLI to inspect a reported merge. After the original lease expired, the standby used the relay route to claim the next generation. The CLI verified the local Git objects and signed the result. It recovered the original result receipt after restart without another provider call. The runs made no hosted Git writes.';
+v: 'The signed schema 34 to 35 upgrade preserved the exact preview.9 closeout receipt, ordinary completion and direct dependency readiness on both hosts. Separate signed upgrades from schemas 26 and 27 to schema 35 preserved the preview.1 builder lease and submission receipts and the preview.2 ontology and technical review receipts, respectively. The tests also checked the saved artifacts and scoped workflow status. See /tmp/tix-w2c-changed-head-native-older-upgrades.log and /tmp/tix-w2c-changed-head-worker-older-upgrades.log.';
+v: 'Separate legacy rework runs in /tmp/tix-w2c-changed-head-native-legacy-rework.log and /tmp/tix-w2c-changed-head-worker-legacy-rework.log exercised six host termination boundaries and verified that the old receipt could not advance the replacement.';
+v: 'On each default host the HTTP conformance suite passed 147 tests, including the offline repository ontology test. Separate signed probes on both default hosts verified HTTP 400 for preview.10 activation and HTTP 404 for invalidation and invalidation receipt lookup. See /tmp/tix-w2c-changed-head-native-default-http.log and /tmp/tix-w2c-changed-head-worker-default-http.log. The separate native run passed 48 tests. The separate local Workerd run passed authenticated HTTP persistence, project isolation, lease alarms, watch hibernation and storage checks on SQLite 3.54.1. See /tmp/tix-w2c-changed-head-native-full.log and /tmp/tix-w2c-changed-head-worker-full.log.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_changed_head_preview.py HOST SIGNER HOST_CONFIG DIGEST with native or worker, the signing helper, the opt-in native executable or local Wrangler configuration, and the exact preview.10 digest. Add --cli CLI for actual CLI checks and --previous-config CONFIG for the schema 34 upgrade. Add --profile 16 to run the signed invalidation profile. Each host timed 16 invalidations on 16 tix with a 32249-byte patch per tix. The native SQLite p95 was 355.053458 ms and the local Workerd p95 was 190.117417 ms. The logs are /tmp/tix-w2c-changed-head-native-profile.log and /tmp/tix-w2c-changed-head-worker-profile.log.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. The 41 SQLite cases passed with the compound SELECT limit of five. See /tmp/tix-w2c-changed-head-storage-final.log.';
+v: 'Local SQL scratch checks in /tmp/tix-w2c-changed-head-attempt-cap.log exercised seven invalidations and eight reviewed attempts with 32 KiB patches, for exactly 256 KiB. Attempt eight refused invalidation and preserved integration authority. Checks in /tmp/tix-w2c-changed-head-cumulative.log excluded earlier integration participants from replacement building and ontology review and from a later review-rejection replacement binding. These checks cover local storage.';
+v: 'Run CARGO_TARGET_DIR=/tmp/tix-w2c-role-qa-target cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology for the repository graphs.'.
+
+:applyIndependentChangedHeadEvidence a d:;
+l: 'Apply one scoped outcome for the authorized head';
+in: :w2cChangedHeadPreviewChange;
+on: :workflowChangedHeadPreview, :workflowPackageEvaluation, :workflowRuntimePinning, mg:;
+n: 'Gate the signed changed-head operation on explicit activation of the exact preview.10 package for new pins. Require a live independent maintainer to attest the distinct head of the same open, unmerged, non-draft PR at the same authorized base, repository and ref. Require the exact current task, attempt, effective revision and authorization. Apply the receipt, pin update and application record together. Keep old evidence for scoped readback and fence it from new results. A verified integration result and an invalidation compete for the same advance even while an integration lease is held. Use exact replay to recover the original receipt.';
+ev: w2ChangedHead:crates\/domain\/src\/workflow_registry.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
+  w2ChangedHead:migrations\/0035_workflow_changed_head_rework.sql,
+  w2ChangedHead:crates\/workflow\/tests\/changed_head_conformance.rs,
+  w2ChangedHead:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
+  w2ChangedHead:qa\/workflow_changed_head_preview.py.
+
+:retainTypedChangedHeadReworkCause a d:;
+l: 'Preserve the rework cause and require independent new evidence';
+in: :w2cChangedHeadPreviewChange;
+on: :workflowChangedHeadPreview, :workflowReworkRoleLeasePreview, :workflowRuntimePinning, mg:;
+n: 'Keep review rejection and changed-head invalidation as separate typed causes for replacement provisioning and enrollment. Check role separation across all earlier invalidated attempts. Keep the original approved revision and require a current replacement grant, a fresh build event and dispatch, and new independent reviews. Permit the exact base, head and patch SHA-256 from an applied invalidation to be submitted on a changed-head replacement. Refuse partial matches and reviewer-rejected reuse. Count every submission toward the existing total patch budget.';
+ev: w2ChangedHead:crates\/domain\/src\/workflow_rework_preview.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_review_role_preview.rs,
+  w2ChangedHead:migrations\/0035_workflow_changed_head_rework.sql,
+  w2ChangedHead:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
+  w2ChangedHead:qa\/workflow_changed_head_preview.py.
+
+:inspectIntegrationBeforeScopedRecovery a d:;
+l: 'Use read-only integration inspection before recovery';
+in: :w2cChangedHeadPreviewChange;
+on: :cliWorkflowChangedHeadPreview, :workflowSingleParentIntegrationPreview;
+n: 'Let a scoped integrator inspect the observed PR without applying a workflow transition. For a reported merge, claim the next eligible lease generation and use the existing result recording path with verified local Git objects. Leave historical provider controls and external branch protections outside the evidence contract.';
+ev: w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/github.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs,
+  w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/workflow_changed_head_preview.py.
+
+:history :includes :w2cPhaseChildPreviewChange.
+
+:w2cPhaseChildPreviewChange a pr:;
+l: 'feat(workflow): bind reviewed child tix to accepted phases';
+no: 75; :url <pull/75>; s: 'open';
+f: :w2cChangedHeadPreviewChange;
+on: :workflowPhaseChildPreview, :cliWorkflowPhaseChildPreview, :workflowRuntimePinning, :phaseAcceptanceGates,
+  :workflowPackageEvaluation, :workflowProjectActivation, :cliWorkflowIntegrationPreview, mg:, rg:;
+n: 'On 2026-12-07 GitHub published PR 75 as an open draft on feat/workflow-accepted-phase-child-preview at 276fca8e9b87303fb1459aef7439835cb60da64c. Its base was feat/workflow-integration-head-rework-preview at PR 74 head d584247017de0f552a8bd6f6bc99d01bd3ef359e. The implementation and test files match the reviewed candidate e0aafbd169877f10527aa7877201cbaa25417c74.';
+n: 'Preview.11 retains the preview.10 transition contract. This change adds schema 36 to store the explicit binding between a child tix and its owning phase. It also updates both repository graphs and corrects the PR 74 conformance count description.';
+n: 'On 2026-12-07 GitHub reported PRs 50, 63 and 65 through 75 as open, unmerged drafts. Each draft after PR 50 had the preceding draft head as its base. GitHub main matched local origin/main at e69c420774ff637d53623176003d2943a13eead2. All thirteen draft heads were outside that ancestry.';
+ev: <pull/75>, <pull/75/files>, <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>, <pull/70>,
+  <pull/71>, <pull/72>, <pull/73>, <pull/74>, c:e69c420774ff637d53623176003d2943a13eead2,
+  c:d584247017de0f552a8bd6f6bc99d01bd3ef359e, c:e0aafbd169877f10527aa7877201cbaa25417c74, c:276fca8e9b87303fb1459aef7439835cb60da64c,
+  <compare/d584247017de0f552a8bd6f6bc99d01bd3ef359e...276fca8e9b87303fb1459aef7439835cb60da64c>,
+  w2PhaseChild:crates\/cli\/src\/main.rs, w2PhaseChild:crates\/cli\/src\/workflow_integration.rs,
+  w2PhaseChild:crates\/cli\/tests\/http.rs, w2PhaseChild:crates\/cli\/tests\/workflow_integration.rs,
+  w2PhaseChild:crates\/domain\/fixtures\/role-lease-phase-child-predetermined-tree.ttl,
+  w2PhaseChild:crates\/workflow\/tests\/phase_child_conformance.rs,
+  w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql,
+  w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
+  w2PhaseChild:crates\/worker\/tests\/local.py, w2PhaseChild:qa\/workflow_role_preview.py,
+  w2PhaseChild:qa\/tests\/workflow_role_preview.rs, w2PhaseChild:qa\/tests\/repository_ontology.rs,
+  w2PhaseChild:qa\/fixtures\/restore_workflow_schema_25.sql, w2PhaseChild:qa\/workflow_phase_child_preview.py,
+  w2PhaseChild:docs\/ontology\/specification.ttl, w2PhaseChild:docs\/ontology\/history.ttl;
+v: 'Native SQLite and local Workerd passed signed acceptance for a child whose nearest containing phase was accepted. The tests also checked narrow task readback and standalone acceptance. The real opt-in CLI signed acceptance, build start, artifact dispatch, integration authorization, verified single-parent integration and terminal closeout. It verified real local Git objects with simulated read-only GitHub responses. After restart it recovered the exact integration and closeout receipts. The direct dependent became ready once. Asynchronous phase coverage is outside this qualification. See /tmp/tix-w2c-phase-child-native-exact-cli.log and /tmp/tix-w2c-phase-child-worker-exact-cli.log.';
+v: 'Both hosts refused signed phase intake, fresh integration authorization, lease acquisition, result and closeout while the producer prerequisite was blocked. The fixture changed the producer revision and renewed the approval exception for the current revision to permit each advance. Separate signed runs preserved explicit changed-head invalidation and replay while the prerequisite was blocked. The signed schema 35 to 36 upgrades preserved the exact preview.10 invalidation receipt and standalone ownership.';
+v: 'On both hosts, separate signed upgrades from schema 26 to 36 preserved the exact preview.1 builder lease and artifact submission receipts. Signed upgrades from schema 27 to 36 preserved the exact preview.2 ontology and technical review receipts. Both tests also checked the saved artifact and scoped workflow status. See /tmp/tix-w2c-phase-child-native-older-upgrades.log and /tmp/tix-w2c-phase-child-worker-older-upgrades.log.';
+v: 'The default HTTP conformance run passed 147 tests per host, including the offline repository ontology test. Separate signed probes returned HTTP 400 for preview.11 activation and HTTP 400 for phase-owned acceptance on each default host. See /tmp/tix-w2c-phase-child-native-default-http.log and /tmp/tix-w2c-phase-child-worker-default-http.log.';
+v: 'The separate full native run passed 48 tests. The full local Workerd run passed authenticated HTTP persistence, project isolation, lease alarms, watch hibernation and storage checks on SQLite 3.54.1. See /tmp/tix-w2c-phase-child-native-full.log and /tmp/tix-w2c-phase-child-worker-full.log.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_phase_child_preview.py HOST SIGNER HOST_CONFIG DIGEST with native or worker, the signing helper, the opt-in native executable or local Wrangler configuration, and the exact preview.11 digest. Add --cli CLI for the actual CLI checks and --previous-config CONFIG for the schema 35 upgrade. Add --profile 16 to time 16 signed acceptances under four nested phases. Native SQLite p95 was 21.491958 ms. Local Workerd p95 was 22.248209 ms. See /tmp/tix-w2c-phase-child-native-profile-exact.log and /tmp/tix-w2c-phase-child-worker-profile-exact.log.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. The final raw SQLite run passed 54 tests with a compound SELECT limit of five, including 13 new phase child tests. See /tmp/tix-w2c-phase-child-storage-final.log.';
+v: 'A separate raw SQLite 3.51.0 check exercised 128 children with 32768-byte artifacts and three enclosing phases each, with a compound SELECT limit of five. Authorization and lease acquisition together measured 0.2567 ms at p95. The producer revision change blocked all 128 children and preserved all 128 revocation candidates. The scratch schema 36 to 25 to 36 check completed with foreign keys enabled and the same compound SELECT limit. See /tmp/tix-w2c-phase-child-schema-profile.log.';
+v: 'Run CARGO_TARGET_DIR=/tmp/tix-w2c-role-qa-target cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology for both repository graphs.'.
+
+:freezeAcceptedPhaseChildBinding a d:;
+l: 'Store the accepted phase with the child integration target';
+in: :w2cPhaseChildPreviewChange;
+on: :workflowPhaseChildPreview, :phaseAcceptanceGates, :workflowRuntimePinning, mg:;
+n: 'Require explicit signed child acceptance under the nearest containing phase. Require prior acceptance of that phase. Store the acceptance, target and exact pin together. Preserve the recorded ownership and containing phases. Report the phase acceptance actor and time only to readers with read authority on the phase.';
+ev: w2PhaseChild:crates\/domain\/src\/workflow_integration_target.rs,
+  w2PhaseChild:crates\/domain\/src\/phase_acceptance.rs,
+  w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql,
+  w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
+  w2PhaseChild:qa\/workflow_phase_child_preview.py.
+
+:checkPhaseChildPrerequisitesForForwardEvidence a d:;
+l: 'Check current prerequisites before fresh phase child advances';
+in: :w2cPhaseChildPreviewChange;
+on: :workflowPhaseChildPreview, :workflowChangedHeadPreview, :workflowTerminalCloseoutPreview, :phaseAcceptanceGates, mg:;
+n: 'Check prerequisites of all containing phases and direct tix dependencies during fresh review and integration operations and at closeout. Keep the independent changed-head invalidation path available for the exact authorization during a prerequisite block. Preserve authorized exact receipt recovery. Apply ordinary child completion with terminal closeout.';
+ev: w2PhaseChild:crates\/domain\/src\/workflow_integration_preview.rs,
+  w2PhaseChild:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
+  w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql,
+  w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
+  w2PhaseChild:qa\/workflow_phase_child_preview.py.
+
+:history :includes :w2cDeclaredPhaseCoveragePreviewChange, :pr76.
+
+:pr76 a pr:;
+l: 'feat(workflow): attest declared phase child closeouts';
+no: 76; :url <pull/76>; s: 'open';
+f: :w2cPhaseChildPreviewChange;
+on: :workflowPhaseCoveragePreview, :cliWorkflowPhaseCoveragePreview, :workflowRuntimePinning, :workflowPhaseChildPreview,
+  :phaseAcceptanceGates, mg:, rg:;
+n: 'GitHub opened PR 76 as a draft at 8d2bf21f1c60e5f57ac27bae13cf969669674af0. Its base was feat/workflow-accepted-phase-child-preview at PR 75 head 25474ee5aa240786b1f19035cdb0c513d148cf65.';
+n: 'On 2026-12-07 GitHub showed the draft at a6beb316482d6a31489f63870dd4868a6d09467e. The last commit formats the phase coverage checks.';
+ev: <pull/76>, <pull/76/files>, <pull/75>, c:8d2bf21f1c60e5f57ac27bae13cf969669674af0,
+  c:25474ee5aa240786b1f19035cdb0c513d148cf65, c:a6beb316482d6a31489f63870dd4868a6d09467e,
+  <compare/25474ee5aa240786b1f19035cdb0c513d148cf65...8d2bf21f1c60e5f57ac27bae13cf969669674af0>,
+  <compare/25474ee5aa240786b1f19035cdb0c513d148cf65...a6beb316482d6a31489f63870dd4868a6d09467e>.
+
+:w2cDeclaredPhaseCoveragePreviewChange a :Change;
+l: 'feat(workflow): attest declared phase child closeouts';
+in: :pr76;
+f: :w2cPhaseChildPreviewChange;
+on: :workflowPhaseCoveragePreview, :cliWorkflowPhaseCoveragePreview, :workflowRuntimePinning, :workflowPhaseChildPreview,
+  :phaseAcceptanceGates, mg:, rg:;
+n: 'The implementation and test files at the initial published head match 3d45a6ea9cd9316c08a2804919844a8ec837c7ae. The later commit records the coverage contract and evidence in both repository graphs.';
+n: 'The cached GitHub records on 2026-12-07 list PRs 50, 63 and 65 through 76 as open drafts. All 14 draft heads are outside cached origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+ev: <pull/76>, <pull/75>, c:25474ee5aa240786b1f19035cdb0c513d148cf65, c:3d45a6ea9cd9316c08a2804919844a8ec837c7ae,
+  c:6fe68a076fc17296601fd67de0817699b98cec2a,
+  c:20844e589ac0d5b118dd4b85a29b9da46fdaec91, c:e69c420774ff637d53623176003d2943a13eead2,
+  w2PhaseCoverageBase:migrations\/0036_workflow_phase_child_integration.sql,
+  w2PhaseCoverageBase:crates\/domain\/src\/workflow_integration_preview\/closeout.rs,
+  w2PhaseCoverage:crates\/domain\/src\/phase_coverage_preview.rs, w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql,
+  w2PhaseCoverage:crates\/cli\/src\/workflow_phase_coverage.rs, w2PhaseCoverage:crates\/cli\/tests\/http.rs,
+  w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py, w2PhaseCoverage:qa\/workflow_role_preview.py,
+  w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
+  w2PhaseCoverage:qa\/fixtures\/restore_workflow_schema_25.sql, st:, ht:, ot:;
+v: 'The signed harness passed on native SQLite and local Workerd at 3d45a6ea9cd9316c08a2804919844a8ec837c7ae. Both hosts returned 403 for coverage requests from eight existing participants with separate coverage grants. The signers performed acceptance, intake and dispatch, build, ontology review, technical review, enrollment issuance, integration authorization, and integration and closeout. Both hosts returned 403 for receipt lookup by an integrator with phase read access. They returned 404 for receipt lookup by a signer without phase read access.';
+v: 'One request won the same-set race. The receipt survived two host deaths. A later epoch at the same revision refused a fresh request for the old epoch. The original request replayed until revocation. Scope readback with a separate read grant still succeeded after revocation. The dependent tix stayed blocked. Both hosts upgraded from schema 36 to 37. They kept the exact child closeout receipt and accepted it as coverage evidence. The signed harness uses real Git commit and tree objects for each child integration.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_phase_coverage_preview.py HOST SIGNER HOST_CONFIG --cli CLI --previous-config PREVIOUS_CONFIG. Use native or worker as HOST. Use the opt-in executable or local Wrangler configuration as HOST_CONFIG. Use the corresponding schema 36 host as PREVIOUS_CONFIG.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. The final SQLite run passed all 65 tests. The coverage checks include exact and unique child evidence, epoch backfill and advancement, immutable records, rollback after an incomplete child insert, independent review, and no queue or watch writes on coverage. SQLite runs the suite with a compound SELECT limit of five.';
+v: 'Run the signed harness with --profile 32 on each host. Before the indexed reads, one declaration exceeded the 10-second Workerd request deadline. Both hosts completed all eight timed declarations at 3d45a6ea9cd9316c08a2804919844a8ec837c7ae. Each declaration covered 32 completed child tix with 32249-byte patches at a different progress epoch. Local HTTP p95 was 1419.284958 ms on native SQLite and 2499.213875 ms on Workerd.';
+v: 'The CLI HTTP tests check the signed routes and request bodies, receipt output and absence of the command in default builds. The host binary inventory checks that coverage-scope is present only with the preview feature. The final default HTTP conformance runs passed 147 tests and ignored 24 tests on each host. Separate signed checks confirmed HTTP 404 on designation, scope, attestation and receipt routes. Both builds apply the storage migration.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify both graphs.'.
+
+:recordPhaseCoverageAsDeclaredEvidence a d:;
+l: 'Record the declared subset as phase evidence without a transition';
+in: :w2cDeclaredPhaseCoveragePreviewChange;
+on: :workflowPhaseCoveragePreview, :workflowPhaseChildPreview, :workflowRuntimePinning, :phaseAcceptanceGates, mg:;
+n: 'Keep the preview.11 pin and its terminal proof. Accept 1 to 32 declared child tix with exact integration and closeout witnesses from their owning phase. Preserve the historical witnesses after separate prerequisite or old role grant changes. Record the sorted set with its child records in one transaction at the current phase progress epoch. Use the epoch to distinguish later progress at the same revision. Keep coverage evidence outside phase verification, queue readiness and watch delivery.';
+ev: w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql,
+  w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
+  w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py.
+
+:requireScopedIndependentPhaseCoverage a d:;
+l: 'Use independent authority and current read scope for phase coverage';
+in: :w2cDeclaredPhaseCoveragePreviewChange;
+on: :workflowPhaseCoveragePreview, :cliWorkflowPhaseCoveragePreview, :phaseAcceptanceGates;
+n: 'Designate a live nondelegable grant at the exact phase path and reserve it for coverage. Check the phase audit actors and the declared child participants and saved lineages before recording the receipt. Keep the request digest and lineage private. Require the original live designated authority and phase and child read access for archived replay and readback. Keep coverage routes and CLI commands behind the nondefault workflow-role-preview feature.';
+n: 'Use the exact indexed terminal chain and prior-attempt reads for child independence checks. The query audit found that the earlier participant query materialized the participant view. The exact reads removed that query from the request path. Revision 3d45a6ea9cd9316c08a2804919844a8ec837c7ae removes the unused workflow_phase_coverage_child_participants view and checks saved actor and lineage fields on the terminal chain.';
+ev: c:6fe68a076fc17296601fd67de0817699b98cec2a, c:3d45a6ea9cd9316c08a2804919844a8ec837c7ae,
+  w2PhaseCoverage:crates\/domain\/src\/phase_coverage_preview.rs, w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql,
+  w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
+  w2PhaseCoverage:crates\/cli\/tests\/http.rs, w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py,
+  w2PhaseCoverage:qa\/workflow_role_preview.py.
+
+:history :includes :w2dBuilderReadyPreviewChange, :pr77.
+
+:pr77 a pr:;
+l: 'feat(workflow): integrate managed handoff lifecycle, recovery and readiness previews';
+no: 77; :url <pull/77>; s: 'open';
+f: :pr76, :w2bInitialSourceInventoryChange, :workflowRuntimePinningChange;
+on: :cliWorkflowCatalog, :workflowRuntimePinning, :workflowBuilderRoleLeasePreview, :workflowReviewRoleLeasePreview,
+  :workflowReworkRoleLeasePreview, :workflowTaskIntegrationPreview, :workflowBuilderHoldPreview,
+  :workflowTaskAuthorizationPreview, :workflowBuildDispatchPreview, :workflowSingleParentIntegrationPreview,
+  :workflowTerminalCloseoutPreview, :workflowChangedHeadPreview, :workflowPhaseChildPreview,
+  :workflowPhaseCoveragePreview, :workflowBuilderReadyPreview, mg:, rg:;
+n: 'GitHub opened PR 77 as the draft feat(workflow): list scoped managed builder readiness at f578c9f. The initial base was PR 76 at a6beb31. The original builder readiness change and its evidence remain in the same PR.';
+n: 'GitHub retargeted and retitled the existing draft for cumulative review against main at ed1c54d. Its initial cumulative head 4fd9edc preserves the published preview stack and the reconciled offline catalog. The catalog and the first builder lease preview subsequently landed on main at 3b8ca4b and e7ec4b3. Project activation and deployment remain outside this review.';
+n: 'The consolidated review starts from the published PR 77 head 485e13a. Its ancestry contains the original catalog branch and every published draft head for PRs 65 through 77. The integration also includes the reconciled runtime and catalog ancestry. GitHub recorded PR 63 and PRs 65 through 77 as open drafts at this review point. Each earlier PR retains its own status and historical evidence.';
+n: 'The consolidated tree keeps workflow-role-preview off by default. Ordinary unpinned acceptance and supported operations on existing pins retain their scope. The eleven exact preview packages and their adapters remain behind the feature. Each preview package requires current explicit activation for a fresh pin. This includes the existing phase coverage and builder readiness scopes.';
+v: 'On the cumulative revision 4fd9edc, the default package checks and signed default-denial cases passed on native SQLite and local workerd. Separately built opt-in hosts each passed eight signed builder, reviewer and rework cases, then the integration, hold, task authorization, dispatch, single-parent integration, terminal closeout, changed-head recovery, phase child, declared coverage and builder readiness fixtures.';
+v: 'The broad signed QA at 4fd9edc passed 96 tests with 22 ignored on each default host and 148 tests with 24 ignored on each opt-in host. The full mode runs use python3 qa/run.py and python3 qa/run.py --workflow-role-preview.';
+v: 'The archive reconciliation through f97de72 passed the signed restart fixtures on native SQLite and local workerd. They exercise package versions 1.0.0, preview.1 and preview.11 with separately built default and preview hosts. Both hosts preserved existing pin and activation readback and exact supported receipts. The preview.11 tests preserve the original target and owning phase and reject a changed request, a different actor or a fresh hosted acceptance. Both default hosts return 409 when a new enclosing phase would change that frozen ownership. The preview.1 downgrade checks stored builder attempt, lease and submission records and phase intake and enrollment replay under current scope. Preview-specific execution routes still return 404 on default hosts.';
+v: 'The native schema-23 migration fixture now seeds the historical rows directly before exercising the real upgrade. The focused test passed after it stopped running a newer preview phase handler against the obsolete schema.';
+v: 'The signed Native upgrade checks preserve preview.1 evidence from schema 26, preview.2 evidence from schema 27, and the original preview.11 builder lease from schema 37 when opening those projects on schema 38. The last case also confirms that readiness matches the next signed lease generation. The role upgrade cases run in qa/tests/workflow_role_preview.rs. The schema 37 case uses the builder readiness harness with --previous-config.';
+ev: c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574, c:b3f5e7c7fc0df7b25a39869e10f31c4484bf6467,
+  c:4fd9edcfc22877c5b99801fe7329aa60badcc24b, c:b8e19a20d656d0b11f8a1865eaf941fea443762d,
+  c:af52c36e395b25a85e2f7a288af7d92d58df8f3d, c:9b1fd20b0a987d11d16d0581ec9e168751742bad,
+  c:f97de72359f5ed025a670eded5c5e64378381209,
+  b:crates\/domain\/src\/workflow_integration_target.rs, b:crates\/native\/src\/store.rs,
+  qa:workflow_preview_gate.py, qa:workflow_preview_downgrade.py, qa:run.py,
+  c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c, c:e7ec4b3b88c64b3e15b034d2d27422dfa786fa33,
+  c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:c20da280b6c4dcc4dece9e12e62b0483f81c2084,
+  test:workflow_role_preview.rs, qa:workflow_builder_ready_preview.py,
+  c:1a73b2aa91333a111bab3b693fc43b9c2f337369, c:024ef29bb270531292adae4ec55634f2b6ddba60,
+  c:dc77ad5813a58294f3faec070c50848d659f1d10, c:0fa062518ac8d676d178a1fcb9cb24fabb612360,
+  c:3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21, c:ddfce2fbfd86b952a4e1b56c5a594460a735d757,
+  c:2fb32cf9c20dca49bd5200e6080efde95dd2af88, c:f899494f7522312a67a108dc55c7946ab8bd412b,
+  c:c7dd8a8017551953ab57e718dc47d1270312f07a, c:d584247017de0f552a8bd6f6bc99d01bd3ef359e,
+  c:25474ee5aa240786b1f19035cdb0c513d148cf65, c:a6beb316482d6a31489f63870dd4868a6d09467e,
+  c:485e13a0a47ec4413fc68521e556d7f6f2300567;
+ev: <pull/77>, <pull/77/files>, <pull/76>, c:f578c9f632f331c1e72803d5598f8671600c1034,
+  c:a6beb316482d6a31489f63870dd4868a6d09467e,
+  <compare/a6beb316482d6a31489f63870dd4868a6d09467e...f578c9f632f331c1e72803d5598f8671600c1034>.
+
+:w2dBuilderReadyPreviewChange a :Change;
+l: 'Add scoped managed builder readiness';
+in: :pr77;
+f: :w2cDeclaredPhaseCoveragePreviewChange;
+on: :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview,
+  :workflowRuntimePinning, :workflowLegacyFencing, :workflowPluginQualification, mg:, rg:;
+n: 'The implementation and test revision for these checks is 2bbb565dc159d2a0d11ac33862a57562473c5504. Its base is the open PR 76 draft at a6beb316482d6a31489f63870dd4868a6d09467e. Schema 38 adds a partial grant index for the ready list.';
+n: 'On 2026-12-07 GitHub showed PRs 50, 63 and 65 through 76 as open drafts. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. The 14 draft heads were outside that ancestry.';
+ev: c:2bbb565dc159d2a0d11ac33862a57562473c5504, c:a6beb316482d6a31489f63870dd4868a6d09467e,
+  c:e69c420774ff637d53623176003d2943a13eead2, c:631db373061d1569e9b9c2536b1c9a31640a9240,
+  c:85320e5c1214b2e2821eda3f0f6950341d433d7a, <pull/76>,
+  <compare/a6beb316482d6a31489f63870dd4868a6d09467e...2bbb565dc159d2a0d11ac33862a57562473c5504>,
+  w2BuilderReady:crates\/domain\/src\/lib.rs, w2BuilderReady:crates\/domain\/src\/workflow_role_preview.rs,
+  w2BuilderReady:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
+  w2BuilderReady:migrations\/0038_workflow_builder_ready_index.sql,
+  w2BuilderReady:crates\/domain\/tests\/workflow_builder_ready_index.rs,
+  w2BuilderReady:qa\/workflow_builder_ready_preview.py, <https://github.com/Epiphytic/tixology/blob/85320e5c1214b2e2821eda3f0f6950341d433d7a/qa/workflow_role_preview.py>,
+  w2BuilderReady:qa\/fixtures\/restore_workflow_schema_25.sql, w2BuilderReady:crates\/worker\/tests\/local.py, st:, ht:, ot:;
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_builder_ready_preview.py HOST SIGNER HOST_CONFIG. Use native or worker as HOST. Use the opt-in executable or local Wrangler configuration as HOST_CONFIG.';
+v: 'The signed suite passed on native SQLite and local Workerd. It checked ready results against fresh claims, active lease exclusion, expiry and the next generation. Commit removed the ready result before dispatch. Restart preserved exact lease and commit replay. Explicit builder claims stayed available for archived preview.10. Those tasks stayed outside the ready list.';
+v: 'Both hosts checked blocked and restored prerequisites for a phase-owned builder. Both checked grant revocation and another signer with read access. Both rejected malformed pagination and changes to the cursor version, scope and binding. A previously valid cursor returned 403 after signing key revocation.';
+v: 'The fixture stores a pending work revision while each host is stopped. After restart, the pending revision excludes the tix from the ready list. An exact fresh claim returns 409 on each host.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --features workflow-role-preview builder_ready_resolves_pool_read_without_writing_audit. The test resolves pooled read access and aborts if the ready read attempts a pool audit insert.';
+v: 'Add --previous-config PREVIOUS_CONFIG to check the schema 37 to 38 upgrade. On both hosts, exact replay kept the original lease. A fresh ready result matched the next signed lease generation after expiry.';
+v: 'Run with --expect-default and the corresponding default host configuration. Separate native and Workerd checks denied signed and unsigned managed builder-ready requests.';
+v: 'The default HTTP conformance at 631db373061d1569e9b9c2536b1c9a31640a9240 passed 147 tests and ignored 24 on each host. This count includes the offline ontology test. The default Workerd smoke suite also passed storage, persistence, lease alarms and watch hibernation checks.';
+v: 'The package inventory check uses diagnostic text to detect this route in native and Workerd packages. The check passed for both feature settings on both hosts. The inventory test is at 85320e5c1214b2e2821eda3f0f6950341d433d7a.';
+v: 'The default domain suite passed 252 tests. The preview domain suite passed 260 tests. Each suite ignored two tests. The existing signed workflow role suite passed eight tests in serial on each host.';
+v: 'Run the signed harness with --profile to time 16 requests per page. This fixture uses 192 unusable caller grant leaves and 256 unusable leaves for another principal. On native SQLite, p95 was 27.990375 ms for the first page and 15.775917 ms for the second page. On local Workerd, p95 was 15.237333 ms and 22.684584 ms.';
+v: 'Run the signed harness with --late-profile to enroll 130 phase-owned builders. Before the blocker, the fixture checks two full 64-row pages and a two-row tail. After prerequisite suspension, it checks an empty page with a cursor and an empty terminal page. These pages examine 128 and two candidates respectively. The test times eight requests per page. On native SQLite, p95 was 38.427791 ms for the first page and 15.890792 ms for the continuation. On local Workerd, p95 was 86.726416 ms and 10.584041 ms.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_builder_ready_index to check the query plan. The schema 37 test detected a temporary sort. Schema 38 uses a grant ID seek within the actor index. An unforced SQLite 3.51 profile used 100000 grant leaves and 1000 caller leaves, including 600 expired leaves. With a limit of 65, VM steps fell from 13075 to 459 and p95 fell from 0.08179 ms to 0.01950 ms. The schema 38 to 25 to 38 check rebuilt the index with foreign keys enabled.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.'.
+
+:shareFreshBuilderClaimWithReady a d:;
+l: 'Share fresh builder claim eligibility with the ready list';
+in: :w2dBuilderReadyPreviewChange;
+on: :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview;
+n: 'Use the current builder authority and the same fresh lease check for the ready list and the claim. Resolve direct and pooled read scope for the GET with a read-only pool check. Keep the existing audit behavior for the claim. Keep exact receipt replay on the existing claim and event routes. Use the exact preview.11 package for the list. Keep ordinary queue and watch behavior unchanged.';
+ev: w2BuilderReady:crates\/domain\/src\/workflow_role_preview.rs,
+  w2BuilderReady:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
+  w2BuilderReady:qa\/workflow_builder_ready_preview.py.
+
+:boundBuilderReadyByActorGrant a d:;
+l: 'Limit the ready scan to the caller grant order';
+in: :w2dBuilderReadyPreviewChange;
+on: :workflowBuilderReadyPreview, :workflowRuntimePinning, mg:;
+n: 'Use a partial index by recipient and grant ID for unrevoked, delegated, nondelegable task claim grants. Keep expiration checks inside the candidate budget. Continue from the last examined grant for the same project and principal. Keep task identity and path out of the cursor.';
+ev: w2BuilderReady:migrations\/0038_workflow_builder_ready_index.sql,
+  w2BuilderReady:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
+  w2BuilderReady:crates\/domain\/tests\/workflow_builder_ready_index.rs,
+  w2BuilderReady:qa\/workflow_builder_ready_preview.py.

@@ -18,6 +18,26 @@ pub(super) enum AdapterFamily {
     Suggestion,
     #[cfg(feature = "workflow-role-preview")]
     RolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    ReviewedRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    ReworkRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    IntegrationRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    HoldRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    AuthorizationRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    BuildDispatchRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    SingleParentIntegrationRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    CloseoutRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    ChangedHeadRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    PhaseChildRolePreview,
 }
 
 #[derive(Clone, Copy)]
@@ -37,12 +57,124 @@ impl WorkflowAdapter {
 }
 
 impl AdapterFamily {
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn is_role_preview(self) -> bool {
+        matches!(
+            self,
+            Self::RolePreview
+                | Self::ReviewedRolePreview
+                | Self::ReworkRolePreview
+                | Self::IntegrationRolePreview
+                | Self::HoldRolePreview
+                | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn is_review_role_preview(self) -> bool {
+        matches!(
+            self,
+            Self::ReviewedRolePreview
+                | Self::ReworkRolePreview
+                | Self::IntegrationRolePreview
+                | Self::HoldRolePreview
+                | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_rework(self) -> bool {
+        matches!(
+            self,
+            Self::ReworkRolePreview
+                | Self::IntegrationRolePreview
+                | Self::HoldRolePreview
+                | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_build_dispatch(self) -> bool {
+        matches!(
+            self,
+            Self::BuildDispatchRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_hosted_integration(self) -> bool {
+        matches!(
+            self,
+            Self::IntegrationRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_single_parent_integration(self) -> bool {
+        matches!(
+            self,
+            Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_closeout(self) -> bool {
+        matches!(
+            self,
+            Self::CloseoutRolePreview | Self::ChangedHeadRolePreview | Self::PhaseChildRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_changed_head(self) -> bool {
+        matches!(
+            self,
+            Self::ChangedHeadRolePreview | Self::PhaseChildRolePreview
+        )
+    }
+
     pub(super) fn intake_transition(self) -> &'static str {
         match self {
             Self::Phase => PHASE_INTAKE,
             Self::Suggestion => SUGGESTION_INTAKE,
             #[cfg(feature = "workflow-role-preview")]
-            Self::RolePreview => PHASE_INTAKE,
+            Self::RolePreview
+            | Self::ReviewedRolePreview
+            | Self::ReworkRolePreview
+            | Self::IntegrationRolePreview
+            | Self::HoldRolePreview
+            | Self::AuthorizationRolePreview
+            | Self::BuildDispatchRolePreview
+            | Self::SingleParentIntegrationRolePreview
+            | Self::CloseoutRolePreview
+            | Self::ChangedHeadRolePreview
+            | Self::PhaseChildRolePreview => PHASE_INTAKE,
         }
     }
 
@@ -51,11 +183,50 @@ impl AdapterFamily {
             (Self::Phase, PHASE_INTAKE) => Some(WorkflowAdapter::Phase),
             (Self::Suggestion, SUGGESTION_INTAKE) => Some(WorkflowAdapter::Suggestion),
             #[cfg(feature = "workflow-role-preview")]
-            (Self::RolePreview, PHASE_INTAKE) => Some(WorkflowAdapter::Phase),
+            (
+                Self::RolePreview
+                | Self::ReviewedRolePreview
+                | Self::ReworkRolePreview
+                | Self::IntegrationRolePreview
+                | Self::HoldRolePreview
+                | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview,
+                PHASE_INTAKE,
+            ) => Some(WorkflowAdapter::Phase),
             #[cfg(feature = "workflow-role-preview")]
-            (Self::RolePreview, ENROLL_TRANSITION) => Some(WorkflowAdapter::Enrollment),
+            (
+                Self::RolePreview
+                | Self::ReviewedRolePreview
+                | Self::ReworkRolePreview
+                | Self::IntegrationRolePreview
+                | Self::HoldRolePreview
+                | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview,
+                ENROLL_TRANSITION,
+            ) => Some(WorkflowAdapter::Enrollment),
             #[cfg(feature = "workflow-role-preview")]
-            (Self::RolePreview, _) => None,
+            (
+                Self::RolePreview
+                | Self::ReviewedRolePreview
+                | Self::ReworkRolePreview
+                | Self::IntegrationRolePreview
+                | Self::HoldRolePreview
+                | Self::AuthorizationRolePreview
+                | Self::BuildDispatchRolePreview
+                | Self::SingleParentIntegrationRolePreview
+                | Self::CloseoutRolePreview
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview,
+                _,
+            ) => None,
             (_, ENROLL_TRANSITION) => Some(WorkflowAdapter::Enrollment),
             (_, SUBMIT_TRANSITION) => Some(WorkflowAdapter::Artifact),
             (_, ONTOLOGY_APPROVE) => Some(WorkflowAdapter::OntologyReview),
@@ -70,20 +241,89 @@ pub(super) const PREVIEW_DIGEST: &str =
     "db33b4d64ed417a6d78fd4d94e316da31da336e63e70c773663d0b01feb3cecd";
 
 #[cfg(feature = "workflow-role-preview")]
-pub(super) fn exact_preview(package: &Package) -> bool {
-    package.id() == "https://tixology.dev/workflows/predetermined-tree"
-        && package.version() == "2.0.0-role-lease-preview.1"
-        && hex_digest(package.digest()) == PREVIEW_DIGEST
-        && hex_digest(package.contract_digest())
-            == "a716c7a01ee677969593210b5a02893a895951c34def1ce172de3d67d562d952"
+pub(super) const REVIEWED_PREVIEW_DIGEST: &str =
+    "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const REWORK_PREVIEW_DIGEST: &str =
+    "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const INTEGRATION_PREVIEW_DIGEST: &str =
+    "40930aaffd1e6581b77c3e8d1dc90795ff029de67830e57132f38de1e430f524";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const HOLD_PREVIEW_DIGEST: &str =
+    "d151effa6349c931b3cc60e27d37c65ab17d7038c6caa060100735699102f582";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const AUTHORIZATION_PREVIEW_DIGEST: &str =
+    "726214fb63c1e52a4bbe0e010c8349dac6baf5e7e6437ab9f334dece72589e91";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const BUILD_DISPATCH_PREVIEW_DIGEST: &str =
+    "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9476ad0254";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST: &str =
+    "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const CLOSEOUT_PREVIEW_DIGEST: &str =
+    "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const CHANGED_HEAD_PREVIEW_DIGEST: &str =
+    "70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39ed82835f4cb90a0c";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const PHASE_CHILD_PREVIEW_DIGEST: &str =
+    "cae5404122cbd5068d9b217a0d1261594109dfeb644721d2029f8211cf94e984";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn changed_head_preview_digest(digest: &str) -> bool {
+    role_preview_family(digest).is_some_and(AdapterFamily::supports_changed_head)
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn closeout_preview_digest(digest: &str) -> bool {
+    role_preview_family(digest).is_some_and(AdapterFamily::supports_closeout)
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn single_parent_integration_preview_digest(digest: &str) -> bool {
+    role_preview_family(digest).is_some_and(AdapterFamily::supports_single_parent_integration)
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn build_dispatch_preview_digest(digest: &str) -> bool {
+    role_preview_family(digest).is_some_and(AdapterFamily::supports_build_dispatch)
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn integration_preview_digest(digest: &str) -> bool {
+    role_preview_family(digest).is_some_and(AdapterFamily::supports_hosted_integration)
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn role_preview_family(digest: &str) -> Option<AdapterFamily> {
+    PREVIEWS
+        .iter()
+        .find(|entry| entry.digest == digest)
+        .map(|entry| entry.family)
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn rework_preview_digest(digest: &str) -> bool {
+    role_preview_family(digest).is_some_and(AdapterFamily::supports_rework)
 }
 
 #[cfg(feature = "workflow-role-preview")]
 pub(super) fn preview_attempt_adapter(family: Option<AdapterFamily>, transition: &str) -> bool {
-    family == Some(AdapterFamily::RolePreview) && transition == SUBMIT_TRANSITION
+    family.is_some_and(AdapterFamily::is_role_preview) && transition == SUBMIT_TRANSITION
 }
 
-struct HistoricalPackage {
+struct PackageIdentity {
     iri: &'static str,
     version: &'static str,
     digest: &'static str,
@@ -92,20 +332,101 @@ struct HistoricalPackage {
 }
 
 // These identities qualify the released adapter contracts independently of the current bundle.
-const HISTORICAL: &[HistoricalPackage] = &[
-    HistoricalPackage {
+const HISTORICAL: &[PackageIdentity] = &[
+    PackageIdentity {
         iri: "https://tixology.dev/workflows/predetermined-tree",
         version: "1.0.0",
         digest: "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c",
         contract: "5fe4fc4550931d9ea05fc587e1eab62af1660895f397816fa59b4991379d63f5",
         family: AdapterFamily::Phase,
     },
-    HistoricalPackage {
+    PackageIdentity {
         iri: "https://tixology.dev/workflows/suggestion-pool",
         version: "1.0.0",
         digest: "f9752df057ff6eb1fe70015972269a9318abb5dd41117901364803cc04d54f36",
         contract: "40e98f610a11dd075aa787999357b6b3bfb8a37a0718803e13c46f67259c8a8c",
         family: AdapterFamily::Suggestion,
+    },
+];
+
+#[cfg(feature = "workflow-role-preview")]
+const PREVIEWS: &[PackageIdentity] = &[
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.1",
+        digest: PREVIEW_DIGEST,
+        contract: "a716c7a01ee677969593210b5a02893a895951c34def1ce172de3d67d562d952",
+        family: AdapterFamily::RolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.2",
+        digest: REVIEWED_PREVIEW_DIGEST,
+        contract: "105591b5fb72efa093b36bc1d1a941fb89087f2137efbeb6ea16e07bb768dd1d",
+        family: AdapterFamily::ReviewedRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.3",
+        digest: REWORK_PREVIEW_DIGEST,
+        contract: "b6c5b4785251124aa8492506bb256016c51ceefd6b477d8a91dbfc23546ac7fa",
+        family: AdapterFamily::ReworkRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.4",
+        digest: INTEGRATION_PREVIEW_DIGEST,
+        contract: "1b5e38c9f17df95d1a48417b269f2e4938c2d76ddfd9e89d4b3c420b1a98fa7c",
+        family: AdapterFamily::IntegrationRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.5",
+        digest: HOLD_PREVIEW_DIGEST,
+        contract: "6422e302a43f14cae15da56a5a2a6a3b8cdda72a8dbedbb05b8a883610d08c66",
+        family: AdapterFamily::HoldRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.6",
+        digest: AUTHORIZATION_PREVIEW_DIGEST,
+        contract: "32c360a40466c3f901f314532d4c24bfab78846a83d0d6c7e1d123156924e9d7",
+        family: AdapterFamily::AuthorizationRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.7",
+        digest: BUILD_DISPATCH_PREVIEW_DIGEST,
+        contract: "69b09aaadd3af18c8ff9d7372703e676a04f2b3fd518eb83b7ec15555d1da4e4",
+        family: AdapterFamily::BuildDispatchRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.8",
+        digest: SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST,
+        contract: "e19db3c2e3a2d8effae248af8905cbdc070a6084ae57d64f78cf75110b5ee039",
+        family: AdapterFamily::SingleParentIntegrationRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.9",
+        digest: CLOSEOUT_PREVIEW_DIGEST,
+        contract: "7dbb11023baf83364c7b9a30dc2c11913601cb2da49111b0f0af0e26547ea6e3",
+        family: AdapterFamily::CloseoutRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.10",
+        digest: CHANGED_HEAD_PREVIEW_DIGEST,
+        contract: "8ee7aa6baabb4a4a3aba1b7b589a334ff98ebb91c157d8a0f9ce33b5df5a6a3a",
+        family: AdapterFamily::ChangedHeadRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.11",
+        digest: PHASE_CHILD_PREVIEW_DIGEST,
+        contract: "8ee7aa6baabb4a4a3aba1b7b589a334ff98ebb91c157d8a0f9ce33b5df5a6a3a",
+        family: AdapterFamily::PhaseChildRolePreview,
     },
 ];
 
@@ -117,11 +438,16 @@ pub(super) fn family_for_digest(digest: &str) -> Option<AdapterFamily> {
 }
 
 pub(super) fn qualified_family(package: &Package) -> Option<AdapterFamily> {
-    #[cfg(feature = "workflow-role-preview")]
-    if exact_preview(package) {
-        return Some(AdapterFamily::RolePreview);
-    }
     let contract = hex_digest(package.contract_digest());
+    #[cfg(feature = "workflow-role-preview")]
+    if let Some(entry) = PREVIEWS.iter().find(|entry| {
+        entry.iri == package.id()
+            && entry.version == package.version()
+            && entry.contract == contract
+            && entry.digest == hex_digest(package.digest())
+    }) {
+        return Some(entry.family);
+    }
     let project = project_version(package.version());
     HISTORICAL.iter().find_map(|entry| {
         (entry.iri == package.id()

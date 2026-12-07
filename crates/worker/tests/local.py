@@ -630,17 +630,8 @@ def check_upgrade(config, state, database, signer):
 
 
 def restore_role_lease_schema_25(db):
-    db.executescript("""
-        DROP TRIGGER task_workflow_pins_attempt_state_guard;
-        DROP TRIGGER workflow_transition_receipts_attempt_guard;
-        DROP TRIGGER workflow_pin_migrations_attempt_guard;
-        DROP TRIGGER workflow_role_lease_claims_guard;
-        DROP TABLE workflow_attempt_receipts;
-        DROP TABLE workflow_attempt_artifacts;
-        DROP TABLE workflow_role_lease_claims;
-        DROP VIEW workflow_builder_attempt_authority;
-        DROP TABLE workflow_attempts;
-    """)
+    fixture = ROOT.parents[1] / "qa/fixtures/restore_workflow_schema_25.sql"
+    db.executescript(fixture.read_text())
 
 
 def restore_pin_migration_schema_24(db):
@@ -888,7 +879,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         assert json.loads(retry) == migrated
         assert {"source_transition", "source_event_id", "source_workflow_digest"}.isdisjoint(migrated)
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (26,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (38,)
         assert db.execute("SELECT task_id, source_transition FROM workflow_pin_migrations").fetchall() == [
             ("upgrade-pin", None)
         ]
@@ -933,7 +924,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         check(port, "GET", f"{pending}/workflow/artifacts/{artifact_sha}", 200,
               response_node={"event_id": event_id, "patch": patch}, signer=signer)
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (26,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (38,)
         assert db.execute("SELECT COUNT(*) FROM workflow_attempts").fetchone() == (0,)
 
 

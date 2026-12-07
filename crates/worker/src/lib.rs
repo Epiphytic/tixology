@@ -676,6 +676,20 @@ impl DurableObject for Project {
                         .map(|deadline| deadline.max(now + 1));
                 }
                 let deadline = lease_deadline.into_iter().chain(action_deadline).min();
+                #[cfg(feature = "workflow-role-preview")]
+                let deadline = {
+                    let mut holds =
+                        tixology_domain::next_builder_hold_deadline(&db).map_err(database_error)?;
+                    if holds.is_some_and(|due| due <= now) {
+                        let now_micros = js_sys::Date::now() as i64 * 1000;
+                        tixology_domain::expire_due_builder_holds(&db, now_micros)
+                            .map_err(database_error)?;
+                        holds = tixology_domain::next_builder_hold_deadline(&db)
+                            .map_err(database_error)?
+                            .map(|deadline| deadline.max(now + 1));
+                    }
+                    deadline.into_iter().chain(holds).min()
+                };
                 rearm(&storage, deadline, watch_deadline).await?;
                 Ok(())
             })
@@ -771,7 +785,13 @@ fn unix_seconds() -> i64 {
 fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
     let lease = next_deadline(db).map_err(database_error)?;
     let action = next_action_deadline(db).map_err(database_error)?;
-    Ok(lease.into_iter().chain(action).min())
+    let deadline = lease.into_iter().chain(action).min();
+    #[cfg(feature = "workflow-role-preview")]
+    let deadline = deadline
+        .into_iter()
+        .chain(tixology_domain::next_builder_hold_deadline(db).map_err(database_error)?)
+        .min();
+    Ok(deadline)
 }
 
 async fn rearm(

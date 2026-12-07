@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
+#[cfg(feature = "workflow-role-preview")]
+use serde::Serialize;
+use serde::{Deserialize, Deserializer, de};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -13,7 +15,15 @@ use crate::{
     workflow_enrollment::EnrollmentBinding,
 };
 
+#[cfg(feature = "workflow-role-preview")]
+use crate::{
+    workflow_events::digest_json,
+    workflow_registry::rework_preview_digest,
+    workflow_rework_preview::{BUILDER_ROLE, ReworkBinding},
+};
+
 #[derive(Deserialize)]
+#[cfg_attr(feature = "workflow-role-preview", derive(Serialize))]
 #[serde(deny_unknown_fields)]
 struct ScopedGrant {
     action: String,
@@ -32,35 +42,212 @@ struct Provision {
     #[serde(default)]
     nogrants: bool,
     workflow_enrollment: Option<EnrollmentBinding>,
+    #[cfg(feature = "workflow-role-preview")]
+    #[serde(default, deserialize_with = "present_binding")]
+    workflow_rework: Option<ReworkBinding>,
+    #[cfg(not(feature = "workflow-role-preview"))]
+    #[serde(default, deserialize_with = "present_binding")]
+    workflow_rework: Option<Value>,
+}
+
+fn present_binding<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)?
+        .map(Some)
+        .ok_or_else(|| de::Error::custom("workflow_rework must be an object"))
+}
+
+struct ScopedReceipt {
+    task: String,
+    key: String,
+    digest: String,
+}
+
+fn provision_grant_id(issuer: &str, key: &str, index: usize) -> String {
+    let identity = json!([issuer, key, index]);
+    format!("subagent-{:x}", Sha256::digest(identity.to_string()))
+}
+
+#[cfg(feature = "workflow-role-preview")]
+impl Provision {
+    fn scoped_receipt(&self, op: &Operation<'_>, binding: &EnrollmentBinding) -> ScopedReceipt {
+        let (namespace, domain): (&str, &[u8]) = if self.workflow_rework.is_some() {
+            ("workflow-rework", b"workflow-preview-rework-provision/v1\0")
+        } else {
+            (
+                "workflow-enrollment",
+                b"workflow-preview-initial-provision/v1\0",
+            )
+        };
+        let key = format!(
+            "{namespace}:{}",
+            json!([binding.task, self.idempotency_key])
+        );
+        // The exact claim action sorts first among the checked scoped actions.
+        let claim = provision_grant_id(&op.req.principal, &key, 0);
+        let digest = digest_json(
+            domain,
+            &json!({
+                "project": op.project, "issuer": op.req.principal, "role": BUILDER_ROLE,
+                "task": binding.task, "digest": binding.digest, "revision": binding.revision,
+                "assignee": self.assignee, "claim_grant": claim, "grants": self.grants,
+                "nogrants": self.nogrants, "key": self.idempotency_key, "rework": self.workflow_rework,
+            }),
+        );
+        ScopedReceipt {
+            task: binding.task.clone(),
+            key,
+            digest,
+        }
+    }
+}
+
+impl Provision {
+    fn validate_enrollment_scope(&self, path: &str, rework: bool) -> Result<(), Failure> {
+        let mut actions = BTreeSet::new();
+        if !self.nogrants
+            || self.task.is_some()
+            || self.parent_id.is_some()
+            || self.grants.iter().any(|grant| {
+                grant.branch != path
+                    || !(matches!(grant.action.as_str(), "read" | "claim")
+                        || (!rework && grant.action == "write"))
+                    || !actions.insert(grant.action.as_str())
+            })
+            || !actions.contains("claim")
+            || !actions.contains("read")
+        {
+            return Err(Failure::bad_request(if rework {
+                "workflow rework requires nondelegable read and claim grants on the exact task"
+            } else {
+                "workflow enrollment requires nondelegable read and claim grants on the exact task with optional scoped write"
+            }));
+        }
+        Ok(())
+    }
 }
 
 impl Operation<'_> {
     pub(super) fn provision(&self) -> Result<Value, Failure> {
         let input: Provision = self.parse()?;
         validate_id(&input.idempotency_key)?;
+        if input.workflow_enrollment.is_some() && input.workflow_rework.is_some() {
+            return Err(Failure::bad_request("choose initial enrollment or rework"));
+        }
+        let is_rework = input.workflow_rework.is_some();
+        #[cfg(feature = "workflow-role-preview")]
+        let is_initial_preview = input
+            .workflow_enrollment
+            .as_ref()
+            .is_some_and(|binding| rework_preview_digest(&binding.digest));
+        #[cfg(not(feature = "workflow-role-preview"))]
+        if is_rework {
+            return Err(Failure::new(409, "workflow rework preview is unavailable"));
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        if is_rework || is_initial_preview {
+            self.require_preview_signed_body()?;
+        }
+
         validate_principal(&input.assignee)?;
         if self.key_revoked(&input.assignee)? || input.assignee == self.req.principal {
             return Err(Failure::forbidden());
         }
-        let enrollment_node = input
-            .workflow_enrollment
+        let enrollment_binding = input.workflow_enrollment.as_ref();
+        #[cfg(feature = "workflow-role-preview")]
+        let rework_binding = input
+            .workflow_rework
             .as_ref()
+            .map(|input| {
+                input.validate()?;
+                Ok::<_, Failure>(input.enrollment_binding())
+            })
+            .transpose()?;
+        #[cfg(feature = "workflow-role-preview")]
+        let enrollment_binding = enrollment_binding.or(rework_binding.as_ref());
+
+        let enrollment_node = enrollment_binding
             .map(|binding| self.enrollment_issuer_node(binding))
             .transpose()?;
-        // Keep provisioning keys distinct from the legacy handoff route.
-        let operation_key = format!("provision:{}", input.idempotency_key);
-        let digest = format!("{:x}", Sha256::digest(&self.req.body));
-        if let Some(prior) = self.query(
-            "SELECT request_digest, response FROM task_handoffs WHERE principal = ?1 AND idempotency_key = ?2",
-            &[json!(self.req.principal), json!(operation_key)],
-        )?.pop() {
+        #[cfg(not(feature = "workflow-role-preview"))]
+        if let Some(binding) = enrollment_binding
+            && !self
+                .query(
+                    "SELECT 1 FROM task_workflow_pins pin JOIN workflow_role_preview_packages package USING(digest)
+                     WHERE pin.task_id = ?1 AND pin.digest = ?2
+                       AND package.supports_rework",
+                    &[json!(binding.task), json!(binding.digest)],
+                )?
+                .is_empty()
+        {
+            return Err(Failure::new(409, "workflow rework preview is unavailable"));
+        }
+        #[cfg(not(feature = "workflow-role-preview"))]
+        let scoped_receipt: Option<ScopedReceipt> = None;
+        #[cfg(feature = "workflow-role-preview")]
+        let scoped_receipt = if let Some((binding, node)) = enrollment_binding
+            .zip(enrollment_node.as_ref())
+            .filter(|_| is_rework || is_initial_preview)
+        {
+            self.rework_preview_package(&binding.task, &binding.digest)?;
+            input.validate_enrollment_scope(&node.path, is_rework)?;
+            Some(input.scoped_receipt(self, binding))
+        } else {
+            None
+        };
+
+        // Keep old provisioning keys distinct from both task-scoped receipts and
+        // the legacy handoff route, without changing their stored fingerprints.
+        let (operation_key, digest) = scoped_receipt.as_ref().map_or_else(
+            || {
+                (
+                    format!("provision:{}", input.idempotency_key),
+                    format!("{:x}", Sha256::digest(&self.req.body)),
+                )
+            },
+            |receipt| (receipt.key.clone(), receipt.digest.clone()),
+        );
+        let prior = if let Some(receipt) = &scoped_receipt {
+            self.query(
+                "SELECT request_digest, response, workflow_event_id FROM task_handoffs
+                  WHERE principal = ?1 AND idempotency_key = ?2
+                    AND workflow_task_id = ?3 AND workflow_operation_key = ?4",
+                &[
+                    json!(self.req.principal),
+                    json!(operation_key),
+                    json!(receipt.task),
+                    json!(input.idempotency_key),
+                ],
+            )?
+        } else {
+            self.query(
+                "SELECT request_digest, response FROM task_handoffs
+                  WHERE principal = ?1 AND idempotency_key = ?2",
+                &[json!(self.req.principal), json!(operation_key)],
+            )?
+        };
+        if let Some(prior) = prior.into_iter().next() {
             if prior["request_digest"] != digest {
-                return Err(Failure::new(409, "idempotency key already used for another request"));
+                return Err(Failure::new(
+                    409,
+                    "idempotency key already used for another request",
+                ));
             }
-            let response: Value = serde_json::from_str(prior["response"].as_str().ok_or_else(Failure::internal)?)
-                .map_err(|_| Failure::internal())?;
-            if input.workflow_enrollment.is_some() {
-                for grant in response["grants"].as_array().ok_or_else(Failure::internal)? {
+            let response: Value =
+                serde_json::from_str(prior["response"].as_str().ok_or_else(Failure::internal)?)
+                    .map_err(|_| Failure::internal())?;
+            #[cfg(feature = "workflow-role-preview")]
+            if let Some(binding) = &input.workflow_rework {
+                self.require_bound_rework_provision(binding, &operation_key, &prior, &response)?;
+            }
+            if enrollment_binding.is_some() {
+                for grant in response["grants"]
+                    .as_array()
+                    .ok_or_else(Failure::internal)?
+                {
                     let id = grant["id"].as_str().ok_or_else(Failure::internal)?;
                     if self.live_grant(id)?.is_none() {
                         return Err(Failure::forbidden());
@@ -69,27 +256,32 @@ impl Operation<'_> {
             }
             return Ok(response);
         }
-        let enrollment_reviewer = if let Some((binding, node)) = input
-            .workflow_enrollment
-            .as_ref()
-            .zip(enrollment_node.as_ref())
+        #[cfg(feature = "workflow-role-preview")]
+        if let Some(receipt) = &scoped_receipt {
+            self.require_unused_preview_key(&[
+                json!(receipt.task),
+                json!(self.req.principal),
+                json!(input.idempotency_key),
+            ])?;
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        let mut rework_generation = None;
+        let enrollment_reviewer = if let Some((binding, node)) =
+            enrollment_binding.zip(enrollment_node.as_ref())
         {
+            #[cfg(feature = "workflow-role-preview")]
+            let reviewer = if let Some(rework) = input.workflow_rework.as_ref() {
+                let (reviewer, generation) =
+                    self.authorize_rework_issuance(rework, binding, node, &input.assignee)?;
+                rework_generation = Some(generation);
+                reviewer
+            } else {
+                self.authorize_enrollment_issuance(binding, node, &input.assignee)?
+            };
+            #[cfg(not(feature = "workflow-role-preview"))]
             let reviewer = self.authorize_enrollment_issuance(binding, node, &input.assignee)?;
-            let mut actions = BTreeSet::new();
-            if !input.nogrants
-                || input.task.is_some()
-                || input.parent_id.is_some()
-                || input.grants.iter().any(|grant| {
-                    grant.branch != node.path
-                        || !matches!(grant.action.as_str(), "read" | "claim" | "write")
-                        || !actions.insert(grant.action.as_str())
-                })
-                || !actions.contains("claim")
-                || !actions.contains("read")
-            {
-                return Err(Failure::bad_request(
-                    "workflow enrollment requires nondelegable read and claim grants on the exact task with optional scoped write",
-                ));
+            if scoped_receipt.is_none() {
+                input.validate_enrollment_scope(&node.path, false)?;
             }
             Some(reviewer)
         } else {
@@ -149,8 +341,10 @@ impl Operation<'_> {
             if let Some(reviewer) = enrollment_reviewer.as_deref() {
                 self.require_independent_enrollment_parent(&parent_id, reviewer, &input.assignee)?;
             }
-            let identity = json!([self.req.principal, input.idempotency_key, index]);
-            let id = format!("subagent-{:x}", Sha256::digest(identity.to_string()));
+            let key = scoped_receipt
+                .as_ref()
+                .map_or(input.idempotency_key.as_str(), |scope| &scope.key);
+            let id = provision_grant_id(&self.req.principal, key, index);
             let grant = self.delegate_grant(
                 GrantRequest {
                     id,
@@ -193,10 +387,61 @@ impl Operation<'_> {
             )?;
         }
         let response = json!({"task":task,"grants":grants});
-        self.query(
-            "INSERT INTO task_handoffs (principal, idempotency_key, request_digest, response) VALUES (?1, ?2, ?3, ?4)",
-            &[json!(self.req.principal), json!(operation_key), json!(digest), json!(response.to_string())],
-        )?;
+        if let Some(receipt) = scoped_receipt {
+            self.query(
+                "INSERT INTO task_handoffs
+                 (principal, idempotency_key, request_digest, response,
+                  workflow_task_id, workflow_operation_key, workflow_event_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                &[
+                    json!(self.req.principal),
+                    json!(operation_key),
+                    json!(digest),
+                    json!(response.to_string()),
+                    json!(receipt.task),
+                    json!(input.idempotency_key),
+                    json!(self.req.event_id),
+                ],
+            )?;
+        } else {
+            self.query(
+                "INSERT INTO task_handoffs (principal, idempotency_key, request_digest, response)
+                 VALUES (?1, ?2, ?3, ?4)",
+                &[
+                    json!(self.req.principal),
+                    json!(operation_key),
+                    json!(digest),
+                    json!(response.to_string()),
+                ],
+            )?;
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        if let Some((binding, generation)) = input.workflow_rework.as_ref().zip(rework_generation) {
+            let grants = response["grants"]
+                .as_array()
+                .ok_or_else(Failure::internal)?;
+            let claim = grants
+                .iter()
+                .find(|grant| grant["actions"] == json!(["claim"]))
+                .ok_or_else(Failure::internal)?;
+            let scope: Vec<_> = grants.iter().map(|grant| &grant["id"]).collect();
+            let basis = binding.basis()?;
+            let table = basis.kind.binding_table();
+            let (attempt_column, event_column) = basis.kind.source_columns();
+            self.query(
+                &format!("INSERT INTO {table}
+                 (task_id, attempt, generation, {attempt_column}, {event_column}, digest, work_revision,
+                  issuer, builder, grant_id, scoped_grants, provision_key, provision_event, recorded_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)"),
+                &[
+                    json!(binding.task), json!(binding.next_attempt), json!(generation),
+                    json!(basis.prior_attempt), json!(basis.event),
+                    json!(binding.digest), json!(binding.revision), json!(self.req.principal),
+                    json!(input.assignee), claim["id"].clone(), json!(json!(scope).to_string()),
+                    json!(operation_key), json!(self.req.event_id), json!(self.now_micros),
+                ],
+            )?;
+        }
         Ok(response)
     }
 
@@ -230,5 +475,77 @@ impl Operation<'_> {
             json!(scope),
         )?;
         Ok(json!({"assignee":assignee, "revoked":revoked.len()}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Db, Request};
+
+    struct NoDb;
+
+    impl Db for NoDb {
+        fn query(&self, _: &str, _: &[Value]) -> Result<Vec<Value>, String> {
+            panic!("unsigned or disabled rework must fail before any storage lookup");
+        }
+    }
+
+    #[test]
+    fn null_rework_binding_does_not_enter_generic_provision() {
+        let request = Request {
+            method: "POST".into(),
+            route: "/tasks/provision".into(),
+            body: json!({
+                "idempotency_key": "scope",
+                "assignee": "a".repeat(64),
+                "grants": [{"action": "read", "branch": "/task/"}],
+                "workflow_rework": null,
+            })
+            .to_string()
+            .into_bytes(),
+            principal: "b".repeat(64),
+            event_id: "c".repeat(64),
+            valid_until: 10,
+            now: 1,
+            operator: "operator".into(),
+        };
+        let operation = Operation::new(&NoDb, &request, "project", 1_000_000);
+        assert_eq!(operation.provision().unwrap_err().status, 400);
+    }
+
+    #[test]
+    fn rework_provision_requires_opt_in_and_a_body_bound_event() {
+        let request = Request {
+            method: "POST".into(),
+            route: "/tasks/provision".into(),
+            body: json!({
+                "idempotency_key": "replacement-scope",
+                "assignee": "a".repeat(64),
+                "workflow_rework": {
+                    "task": "managed",
+                    "digest": "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8",
+                    "revision": 1,
+                    "rejected_attempt": 1,
+                    "rejection_event_id": "a".repeat(64),
+                    "next_attempt": 2,
+                    "expected_binding_generation": 0,
+                },
+            })
+            .to_string()
+            .into_bytes(),
+            principal: "issuer".into(),
+            event_id: "b".repeat(64),
+            valid_until: 10,
+            now: 1,
+            operator: "operator".into(),
+        };
+        let operation = Operation::new(&NoDb, &request, "project", 1_000_000);
+        let expected = if cfg!(feature = "workflow-role-preview") {
+            403
+        } else {
+            409
+        };
+        assert_eq!(operation.provision().unwrap_err().status, expected);
     }
 }

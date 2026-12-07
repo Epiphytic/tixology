@@ -17,6 +17,15 @@ use crate::{
     },
 };
 
+#[cfg(feature = "workflow-role-preview")]
+use crate::workflow_registry::{
+    AUTHORIZATION_PREVIEW_DIGEST, AdapterFamily, BUILD_DISPATCH_PREVIEW_DIGEST,
+    CHANGED_HEAD_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST, HOLD_PREVIEW_DIGEST,
+    INTEGRATION_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST,
+    REWORK_PREVIEW_DIGEST, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST, build_dispatch_preview_digest,
+    rework_preview_digest, role_preview_family,
+};
+
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
 // will authorize their distinct builder state using the pinned package.
 macro_rules! legacy_workflow_gate {
@@ -85,25 +94,85 @@ pub(super) fn known_workflow(iri: &str) -> Result<bool, Failure> {
 
 pub(super) fn builtin(digest: &str) -> Result<Option<&'static BuiltinPackage>, Failure> {
     #[cfg(feature = "workflow-role-preview")]
-    if digest == crate::workflow_registry::PREVIEW_DIGEST {
-        return preview_builtin().map(Some);
+    if role_preview_family(digest).is_some() {
+        return preview_builtin(digest).map(Some);
     }
     Ok(builtins()?.iter().find(|entry| entry.digest == digest))
 }
 
 #[cfg(feature = "workflow-role-preview")]
-pub(super) fn preview_builtin() -> Result<&'static BuiltinPackage, Failure> {
-    const SOURCE: &str = include_str!("../fixtures/role-lease-predetermined-tree.ttl");
+fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
+    use crate::workflow_registry::PREVIEW_DIGEST;
+
     static PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
-    PREVIEW
+    static REVIEWED_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static REWORK_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static INTEGRATION_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static HOLD_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static AUTHORIZATION_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static BUILD_DISPATCH_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static SINGLE_PARENT_INTEGRATION: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static CLOSEOUT_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static CHANGED_HEAD_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static PHASE_CHILD_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    let (source, cache) = match digest {
+        PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-predetermined-tree.ttl"),
+            &PREVIEW,
+        ),
+        REVIEWED_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-reviewed-predetermined-tree.ttl"),
+            &REVIEWED_PREVIEW,
+        ),
+        REWORK_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-rework-predetermined-tree.ttl"),
+            &REWORK_PREVIEW,
+        ),
+        INTEGRATION_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-integration-predetermined-tree.ttl"),
+            &INTEGRATION_PREVIEW,
+        ),
+        HOLD_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-hold-predetermined-tree.ttl"),
+            &HOLD_PREVIEW,
+        ),
+        AUTHORIZATION_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-task-authorization-predetermined-tree.ttl"),
+            &AUTHORIZATION_PREVIEW,
+        ),
+        BUILD_DISPATCH_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-build-dispatch-predetermined-tree.ttl"),
+            &BUILD_DISPATCH_PREVIEW,
+        ),
+        SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-squash-integration-predetermined-tree.ttl"),
+            &SINGLE_PARENT_INTEGRATION,
+        ),
+        CLOSEOUT_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-closeout-predetermined-tree.ttl"),
+            &CLOSEOUT_PREVIEW,
+        ),
+        CHANGED_HEAD_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-changed-head-predetermined-tree.ttl"),
+            &CHANGED_HEAD_PREVIEW,
+        ),
+        PHASE_CHILD_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-phase-child-predetermined-tree.ttl"),
+            &PHASE_CHILD_PREVIEW,
+        ),
+        _ => return Err(unknown_digest()),
+    };
+    cache
         .get_or_init(|| {
-            let package = Package::parse_turtle(SOURCE).map_err(|_| Failure::internal())?;
-            if !crate::workflow_registry::exact_preview(&package) {
+            let package = Package::parse_turtle(source).map_err(|_| Failure::internal())?;
+            if hex_digest(package.digest()) != digest
+                || !qualified_family(&package).is_some_and(AdapterFamily::is_role_preview)
+            {
                 return Err(Failure::internal());
             }
             Ok(BuiltinPackage {
-                digest: crate::workflow_registry::PREVIEW_DIGEST.to_owned(),
-                source: SOURCE,
+                digest: digest.to_owned(),
+                source,
                 package,
             })
         })
@@ -116,8 +185,19 @@ pub(super) fn unknown_digest() -> Failure {
 }
 
 fn checked_package(source: &Value, digest: &str) -> Result<Package, Failure> {
-    let package = Package::parse_turtle(source["turtle"].as_str().ok_or_else(Failure::internal)?)
-        .map_err(|_| Failure::internal())?;
+    let turtle = source["turtle"].as_str().ok_or_else(Failure::internal)?;
+    #[cfg(feature = "workflow-role-preview")]
+    if role_preview_family(digest).is_some_and(AdapterFamily::is_review_role_preview) {
+        let entry = preview_builtin(digest)?;
+        if turtle != entry.source
+            || (rework_preview_digest(digest)
+                && (source["workflow_id"] != entry.package.id()
+                    || source["version"] != entry.package.version()))
+        {
+            return Err(Failure::internal());
+        }
+    }
+    let package = Package::parse_turtle(turtle).map_err(|_| Failure::internal())?;
     if hex_digest(package.digest()) != digest {
         return Err(Failure::internal());
     }
@@ -129,10 +209,15 @@ pub(super) enum StoredWorkflowPackage {
     Archived(ArchivedPackage),
 }
 
-fn parked_preview(record: &Value, id_field: &str) -> bool {
+pub(super) fn parked_preview(record: &Value, id_field: &str) -> bool {
     !cfg!(feature = "workflow-role-preview")
         && record[id_field] == "https://tixology.dev/workflows/predetermined-tree"
-        && record["version"] == "2.0.0-role-lease-preview.1"
+        && matches!(
+            record["version"]
+                .as_str()
+                .and_then(|version| version.strip_prefix("2.0.0-role-lease-preview.")),
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11")
+        )
 }
 
 fn checked_stored_package(source: &Value, digest: &str) -> Result<StoredWorkflowPackage, Failure> {
@@ -186,10 +271,51 @@ impl Operation<'_> {
                     }).collect::<Vec<_>>());
                     result["receipts"] = json!(self.workflow_receipts(id)?);
                     self.add_preview_readback(id, &mut result)?;
+                    if let Some(target) = self.integration_target(id)? {
+                        result["workflow"]["integration_target"] = target;
+                        self.add_integration_owning_phase(id, &mut result["workflow"])?;
+                    }
                     return Ok(result);
                 }
             };
             let family = qualified_family(&package);
+            #[cfg(feature = "workflow-role-preview")]
+            if family.is_some_and(AdapterFamily::supports_hosted_integration) {
+                result["workflow"]["integration_target"] =
+                    self.integration_target(id)?.ok_or_else(Failure::internal)?;
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            if digest == PHASE_CHILD_PREVIEW_DIGEST {
+                self.add_integration_owning_phase(id, &mut result["workflow"])?;
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            if family == Some(AdapterFamily::HoldRolePreview) {
+                result["hold"] = json!(self.current_builder_hold(id)?);
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            if family.is_some_and(AdapterFamily::supports_closeout) {
+                self.add_closeout_readback(id, digest, &mut result)?;
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            if family.is_some_and(AdapterFamily::supports_changed_head) {
+                self.add_invalidation_readback(id, digest, &mut result)?;
+            }
+
+            #[cfg(feature = "workflow-role-preview")]
+            if family.is_some_and(AdapterFamily::supports_build_dispatch) {
+                self.add_build_dispatch_readback(id, digest, &mut result)?;
+            }
+
+            #[cfg(feature = "workflow-role-preview")]
+            let authorization_status = if family == Some(AdapterFamily::AuthorizationRolePreview) {
+                let status =
+                    self.task_authorization_status(id, &pin["enrollment_issuer"], revision)?;
+                result["task_authorization"] = status.clone();
+                Some(status)
+            } else {
+                None
+            };
+
             let steps = package
                 .steps_at(state)
                 .map(|(role, event, transition)| {
@@ -197,6 +323,15 @@ impl Operation<'_> {
                     #[cfg(feature = "workflow-role-preview")]
                     let preview_submit =
                         crate::workflow_registry::preview_attempt_adapter(family, transition.id());
+                    #[cfg(feature = "workflow-role-preview")]
+                    let preview_review = family
+                        .is_some_and(AdapterFamily::is_review_role_preview)
+                        .then(|| {
+                            crate::workflow_review_role_preview::PreviewReviewStage::for_transition(
+                                transition.id(),
+                            )
+                        })
+                        .flatten();
                     let unavailable = match adapter {
                         Some(WorkflowAdapter::Enrollment) => {
                             self.enrollment_blocker(id, &node.path, &pin)?
@@ -207,9 +342,95 @@ impl Operation<'_> {
                         Some(adapter) if adapter.is_artifact_review() => {
                             self.artifact_review_blocker(&node, digest, revision, adapter)?
                         }
-                        Some(adapter) => self.intake_blocker(id, &node.path, adapter)?,
                         #[cfg(feature = "workflow-role-preview")]
-                        None if preview_submit => self.preview_submit_blocker(&node, revision)?,
+                        Some(WorkflowAdapter::Phase) if authorization_status.is_some() => {
+                            match self.approved_task_authorization(id, revision) {
+                                Ok(approval) => self.intake_blocker(
+                                    id,
+                                    &node.path,
+                                    WorkflowAdapter::Phase,
+                                    Some(&approval),
+                                )?,
+                                Err(failure) if failure.status == 409 => {
+                                    Some("task_authorization_required")
+                                }
+                                Err(failure) if failure.status == 403 => Some("not_independent"),
+                                Err(failure) => return Err(failure),
+                            }
+                        }
+                        Some(adapter) => self.intake_blocker(id, &node.path, adapter, None)?,
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if authorization_status.is_some()
+                            && matches!(
+                                transition.operation(),
+                                Some(
+                                    AdapterOperation::RequestTaskAuthorization
+                                        | AdapterOperation::ApproveTaskAuthorization
+                                        | AdapterOperation::RejectTaskAuthorization
+                                )
+                            ) =>
+                        {
+                            crate::workflow_task_authorization_preview::authorization_step_blocker(
+                                transition.id(),
+                                authorization_status
+                                    .as_ref()
+                                    .and_then(|status| status["status"].as_str())
+                                    .ok_or_else(Failure::internal)?,
+                            )
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family.is_some_and(AdapterFamily::supports_build_dispatch)
+                            && crate::workflow_role_preview::build_dispatch_transition(
+                                transition.id(),
+                            ) =>
+                        {
+                            self.build_dispatch_step_blocker(&node, digest, transition.id())?
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if preview_submit => {
+                            self.preview_submit_blocker(&node, digest, revision)?
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family.is_some_and(AdapterFamily::supports_rework)
+                            && transition.id()
+                                == crate::workflow_rework_preview::ENROLL_TRANSITION =>
+                        {
+                            Some("rework_enrollment_required")
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family == Some(AdapterFamily::HoldRolePreview)
+                            && crate::workflow_hold_preview::hold_control_transition(
+                                transition.id(),
+                            ) =>
+                        {
+                            self.preview_hold_blocker(&node, transition.id())?
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family.is_some_and(AdapterFamily::supports_closeout)
+                            && transition.id() == crate::workflow_integration_preview::CLOSEOUT =>
+                        {
+                            self.closeout_readiness(id, digest)?
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family.is_some_and(AdapterFamily::supports_changed_head)
+                            && transition.id()
+                                == crate::workflow_integration_preview::INVALIDATE_HEAD =>
+                        {
+                            self.changed_head_readiness(id, digest)?
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family.is_some_and(AdapterFamily::supports_hosted_integration)
+                            && transition.id()
+                                == crate::workflow_integration_preview::INTEGRATE =>
+                        {
+                            self.integration_readiness(id)?
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None => match preview_review {
+                            Some(stage) => self.preview_review_blocker(&node, revision, stage)?,
+                            None => Some("missing_adapter"),
+                        },
+                        #[cfg(not(feature = "workflow-role-preview"))]
                         None => Some("missing_adapter"),
                     };
                     let mut step = json!({
@@ -230,14 +451,21 @@ impl Operation<'_> {
                         }
                         _ => {}
                     }
+                    #[cfg(feature = "workflow-role-preview")]
+                    if let Some(stage) = preview_review {
+                        step["review_stage"] = json!(stage.name());
+                    }
                     Ok(step)
                 })
                 .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
             result["receipts"] = json!(self.workflow_receipts(id)?);
             #[cfg(feature = "workflow-role-preview")]
-            if family == Some(crate::workflow_registry::AdapterFamily::RolePreview) {
+            if family.is_some_and(AdapterFamily::is_role_preview) {
                 self.add_preview_readback(id, &mut result)?;
+                if family.is_some_and(AdapterFamily::is_review_role_preview) {
+                    self.add_preview_review_readback(id, &mut result)?;
+                }
                 return Ok(result);
             }
             let migrations = self.workflow_pin_migrations(id)?;
@@ -403,9 +631,17 @@ impl Operation<'_> {
         digest: &str,
         issuer: Option<&str>,
     ) -> Result<(), Failure> {
+        #[cfg(feature = "workflow-role-preview")]
+        if rework_preview_digest(digest) {
+            self.require_preview_signed_body()?;
+        }
         if let Some(current) = self.workflow_pin(id)? {
             if current["digest"] != digest {
                 return Err(conflict("task already has a different pinned workflow"));
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            if rework_preview_digest(digest) {
+                self.pinned_workflow_package(digest)?;
             }
             if let Some(issuer) = issuer
                 && current["enrollment_issuer"] != issuer
@@ -429,6 +665,18 @@ impl Operation<'_> {
                 }
             }
             return Ok(());
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        if digest == AUTHORIZATION_PREVIEW_DIGEST && issuer.is_none() {
+            return Err(Failure::bad_request(
+                "task authorization preview requires an enrollment issuer",
+            ));
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        if build_dispatch_preview_digest(digest) && issuer.is_none() {
+            return Err(Failure::bad_request(
+                "build dispatch preview requires an enrollment issuer",
+            ));
         }
         let acceptance = self
             .query(
@@ -456,7 +704,7 @@ impl Operation<'_> {
         let package = if let Some(entry) = built_in {
             let active = self.current_workflow_activation(entry.package.id())?;
             #[cfg(feature = "workflow-role-preview")]
-            if digest == crate::workflow_registry::PREVIEW_DIGEST && active.is_none() {
+            if role_preview_family(digest).is_some() && active.is_none() {
                 return Err(conflict("preview workflow requires explicit activation"));
             }
             if active.is_some_and(|current| current["digest"] != digest) {
@@ -502,7 +750,32 @@ impl Operation<'_> {
     }
 
     pub(super) fn store_builtin_workflow(&self, entry: &BuiltinPackage) -> Result<(), Failure> {
-        self.store_workflow_package(&entry.digest, &entry.package, entry.source)
+        self.store_workflow_package(&entry.digest, &entry.package, entry.source)?;
+        #[cfg(feature = "workflow-role-preview")]
+        if matches!(
+            entry.digest.as_str(),
+            REVIEWED_PREVIEW_DIGEST
+                | REWORK_PREVIEW_DIGEST
+                | INTEGRATION_PREVIEW_DIGEST
+                | HOLD_PREVIEW_DIGEST
+                | AUTHORIZATION_PREVIEW_DIGEST
+                | BUILD_DISPATCH_PREVIEW_DIGEST
+                | SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST
+                | CLOSEOUT_PREVIEW_DIGEST
+                | CHANGED_HEAD_PREVIEW_DIGEST
+                | PHASE_CHILD_PREVIEW_DIGEST
+        ) && self
+            .query(
+                "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",
+                &[json!(entry.digest), json!(entry.source)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict(
+                "workflow package source conflicts with an immutable package",
+            ));
+        }
+        Ok(())
     }
 
     fn store_workflow_package(
@@ -566,7 +839,7 @@ mod tests {
             preview_attempt_adapter,
         };
 
-        let entry = preview_builtin().unwrap();
+        let entry = preview_builtin(PREVIEW_DIGEST).unwrap();
         assert_eq!(entry.digest, PREVIEW_DIGEST);
         assert!(std::ptr::eq(
             builtin(PREVIEW_DIGEST).unwrap().unwrap(),
@@ -609,6 +882,35 @@ mod tests {
         );
         let package = Package::parse_turtle(&relabeled).unwrap();
         assert!(qualified_family(&package).is_none());
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn rework_preview_requires_exact_stored_source_and_identity() {
+        let source = include_str!("../fixtures/role-lease-rework-predetermined-tree.ttl");
+        let package = Package::parse_turtle(source).unwrap();
+        let digest = hex_digest(package.digest());
+        let row = json!({
+            "turtle": source,
+            "workflow_id": package.id(),
+            "version": package.version(),
+        });
+        assert!(checked_package(&row, &digest).is_ok());
+
+        let alternate = format!("# alternate serialization\n{source}");
+        assert_eq!(
+            Package::parse_turtle(&alternate).unwrap().digest(),
+            package.digest()
+        );
+        for (field, value) in [
+            ("turtle", alternate.as_str()),
+            ("workflow_id", "urn:other"),
+            ("version", "2.0.0-role-lease-preview.2"),
+        ] {
+            let mut changed = row.clone();
+            changed[field] = json!(value);
+            assert!(checked_package(&changed, &digest).is_err(), "{field}");
+        }
     }
 
     #[test]

@@ -59,6 +59,21 @@ pub struct Facts {
     /// A live role lease verified by the caller for this transition.
     #[cfg(feature = "workflow-role-preview")]
     pub active_role_lease: bool,
+    /// The caller verified that another attempt is available at the approved revision.
+    #[cfg(feature = "workflow-role-preview")]
+    pub rework_available: bool,
+    /// The caller verified that the integrator is independent.
+    #[cfg(feature = "workflow-role-preview")]
+    pub independent_integrator: bool,
+    /// The caller verified a separate authorization for this integration.
+    #[cfg(feature = "workflow-role-preview")]
+    pub integration_authorized: bool,
+    /// The caller verified that the hold controller is independent.
+    #[cfg(feature = "workflow-role-preview")]
+    pub independent_hold_controller: bool,
+    /// The caller verified that the maintainer is independent for this action.
+    #[cfg(feature = "workflow-role-preview")]
+    pub independent_maintainer: bool,
 }
 
 impl Facts {
@@ -73,6 +88,16 @@ impl Facts {
             independent_reviewer,
             #[cfg(feature = "workflow-role-preview")]
             active_role_lease: false,
+            #[cfg(feature = "workflow-role-preview")]
+            rework_available: false,
+            #[cfg(feature = "workflow-role-preview")]
+            independent_integrator: false,
+            #[cfg(feature = "workflow-role-preview")]
+            integration_authorized: false,
+            #[cfg(feature = "workflow-role-preview")]
+            independent_hold_controller: false,
+            #[cfg(feature = "workflow-role-preview")]
+            independent_maintainer: false,
         }
     }
 }
@@ -82,9 +107,39 @@ pub enum Evidence {
     Artifact,
     PhaseReview,
     OntologyReview,
+    #[cfg(feature = "workflow-role-preview")]
+    TechnicalReview,
+    #[cfg(feature = "workflow-role-preview")]
+    RejectedAttempt,
     WorktreeEnrollment,
     TixReview,
     Integration,
+    #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskIntegration,
+    #[cfg(feature = "workflow-role-preview")]
+    HoldRequest,
+    #[cfg(feature = "workflow-role-preview")]
+    HoldCheckpoint,
+    #[cfg(feature = "workflow-role-preview")]
+    ResolvedHold,
+    #[cfg(feature = "workflow-role-preview")]
+    TaskAuthorizationRequest,
+    #[cfg(feature = "workflow-role-preview")]
+    TaskAuthorizationDecision,
+    #[cfg(feature = "workflow-role-preview")]
+    ApprovedTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    BuilderStart,
+    #[cfg(feature = "workflow-role-preview")]
+    CommittedArtifact,
+    #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskSingleParentIntegration,
+    #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskCloseout,
+    #[cfg(feature = "workflow-role-preview")]
+    ObservedIntegrationHeadChange,
+    #[cfg(feature = "workflow-role-preview")]
+    ReworkBasis,
 }
 
 impl Evidence {
@@ -93,9 +148,39 @@ impl Evidence {
             Self::Artifact => "artifact",
             Self::PhaseReview => "phaseReview",
             Self::OntologyReview => "ontologyReview",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::TechnicalReview => "technicalReview",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RejectedAttempt => "rejectedAttempt",
             Self::WorktreeEnrollment => "worktreeEnrollment",
             Self::TixReview => "tixReview",
             Self::Integration => "integration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskIntegration => "verifiedTaskIntegration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::HoldRequest => "holdRequest",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::HoldCheckpoint => "holdCheckpoint",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ResolvedHold => "resolvedHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::TaskAuthorizationRequest => "taskAuthorizationRequest",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::TaskAuthorizationDecision => "taskAuthorizationDecision",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ApprovedTaskAuthorization => "approvedTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::BuilderStart => "builderStart",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::CommittedArtifact => "committedArtifact",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskSingleParentIntegration => "verifiedTaskSingleParentIntegration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskCloseout => "verifiedTaskCloseout",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ObservedIntegrationHeadChange => "observedIntegrationHeadChange",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ReworkBasis => "reworkBasis",
         }
     }
 
@@ -104,9 +189,41 @@ impl Evidence {
             Some("artifact") => Ok(Self::Artifact),
             Some("phaseReview") => Ok(Self::PhaseReview),
             Some("ontologyReview") => Ok(Self::OntologyReview),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("technicalReview") => Ok(Self::TechnicalReview),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("rejectedAttempt") => Ok(Self::RejectedAttempt),
             Some("worktreeEnrollment") => Ok(Self::WorktreeEnrollment),
             Some("tixReview") => Ok(Self::TixReview),
             Some("integration") => Ok(Self::Integration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskIntegration") => Ok(Self::VerifiedTaskIntegration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("holdRequest") => Ok(Self::HoldRequest),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("holdCheckpoint") => Ok(Self::HoldCheckpoint),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("resolvedHold") => Ok(Self::ResolvedHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("taskAuthorizationRequest") => Ok(Self::TaskAuthorizationRequest),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("taskAuthorizationDecision") => Ok(Self::TaskAuthorizationDecision),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("approvedTaskAuthorization") => Ok(Self::ApprovedTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("builderStart") => Ok(Self::BuilderStart),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("committedArtifact") => Ok(Self::CommittedArtifact),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskSingleParentIntegration") => {
+                Ok(Self::VerifiedTaskSingleParentIntegration)
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskCloseout") => Ok(Self::VerifiedTaskCloseout),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("observedIntegrationHeadChange") => Ok(Self::ObservedIntegrationHeadChange),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("reworkBasis") => Ok(Self::ReworkBasis),
             _ => Err(ValidationError::Schema),
         }
     }
@@ -117,9 +234,35 @@ pub enum AdapterOperation {
     SubmitArtifact,
     ReviewPhaseDependencies,
     ReviewOntology,
+    #[cfg(feature = "workflow-role-preview")]
+    ReviewTechnical,
+    #[cfg(feature = "workflow-role-preview")]
+    RequestReviewChanges,
+    #[cfg(feature = "workflow-role-preview")]
+    EnrollRework,
     EnrollWorktree,
     ReviewTix,
     Integrate,
+    #[cfg(feature = "workflow-role-preview")]
+    RecordTaskIntegration,
+    #[cfg(feature = "workflow-role-preview")]
+    RequestBuilderHold,
+    #[cfg(feature = "workflow-role-preview")]
+    AcknowledgeBuilderHold,
+    #[cfg(feature = "workflow-role-preview")]
+    ResumeBuilderHold,
+    #[cfg(feature = "workflow-role-preview")]
+    RequestTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    ApproveTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    RejectTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    StartBuildExecution,
+    #[cfg(feature = "workflow-role-preview")]
+    DispatchCommittedArtifact,
+    #[cfg(feature = "workflow-role-preview")]
+    InvalidateIntegrationHead,
     Closeout,
 }
 
@@ -129,9 +272,35 @@ impl AdapterOperation {
             Self::SubmitArtifact => "submitArtifact",
             Self::ReviewPhaseDependencies => "reviewPhaseDependencies",
             Self::ReviewOntology => "reviewOntology",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ReviewTechnical => "reviewTechnical",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RequestReviewChanges => "requestReviewChanges",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::EnrollRework => "enrollRework",
             Self::EnrollWorktree => "enrollWorktree",
             Self::ReviewTix => "reviewTix",
             Self::Integrate => "integrate",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RecordTaskIntegration => "recordTaskIntegration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RequestBuilderHold => "requestBuilderHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::AcknowledgeBuilderHold => "acknowledgeBuilderHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ResumeBuilderHold => "resumeBuilderHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RequestTaskAuthorization => "requestTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ApproveTaskAuthorization => "approveTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RejectTaskAuthorization => "rejectTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::StartBuildExecution => "startBuildExecution",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::DispatchCommittedArtifact => "dispatchCommittedArtifact",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::InvalidateIntegrationHead => "invalidateIntegrationHead",
             Self::Closeout => "closeout",
         }
     }
@@ -141,9 +310,35 @@ impl AdapterOperation {
             Some("submitArtifact") => Ok(Self::SubmitArtifact),
             Some("reviewPhaseDependencies") => Ok(Self::ReviewPhaseDependencies),
             Some("reviewOntology") => Ok(Self::ReviewOntology),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("reviewTechnical") => Ok(Self::ReviewTechnical),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("requestReviewChanges") => Ok(Self::RequestReviewChanges),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("enrollRework") => Ok(Self::EnrollRework),
             Some("enrollWorktree") => Ok(Self::EnrollWorktree),
             Some("reviewTix") => Ok(Self::ReviewTix),
             Some("integrate") => Ok(Self::Integrate),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("recordTaskIntegration") => Ok(Self::RecordTaskIntegration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("requestBuilderHold") => Ok(Self::RequestBuilderHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("acknowledgeBuilderHold") => Ok(Self::AcknowledgeBuilderHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("resumeBuilderHold") => Ok(Self::ResumeBuilderHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("requestTaskAuthorization") => Ok(Self::RequestTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("approveTaskAuthorization") => Ok(Self::ApproveTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("rejectTaskAuthorization") => Ok(Self::RejectTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("startBuildExecution") => Ok(Self::StartBuildExecution),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("dispatchCommittedArtifact") => Ok(Self::DispatchCommittedArtifact),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("invalidateIntegrationHead") => Ok(Self::InvalidateIntegrationHead),
             Some("closeout") => Ok(Self::Closeout),
             _ => Err(ValidationError::Schema),
         }
@@ -164,24 +359,51 @@ pub enum EventKind {
     Automatic,
 }
 
-const PHASE_READY: u8 = 1;
-const CURRENT_REVISION: u8 = 2;
-const INDEPENDENT_REVIEWER: u8 = 4;
-#[cfg(feature = "workflow-role-preview")]
-const ACTIVE_ROLE_LEASE: u8 = 8;
+type GuardMask = u16;
 
-fn guard(iri: &str) -> Result<u8, ValidationError> {
+const PHASE_READY: GuardMask = 1;
+const CURRENT_REVISION: GuardMask = 2;
+const INDEPENDENT_REVIEWER: GuardMask = 4;
+#[cfg(feature = "workflow-role-preview")]
+const ACTIVE_ROLE_LEASE: GuardMask = 8;
+#[cfg(feature = "workflow-role-preview")]
+const REWORK_AVAILABLE: GuardMask = 16;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_INTEGRATOR: GuardMask = 32;
+#[cfg(feature = "workflow-role-preview")]
+const INTEGRATION_AUTHORIZED: GuardMask = 64;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_HOLD_CONTROLLER: GuardMask = 128;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_MAINTAINER: GuardMask = 256;
+
+fn guard(iri: &str) -> Result<GuardMask, ValidationError> {
     match iri.strip_prefix(WORKFLOW_VOCABULARY) {
         Some("phaseReady") => Ok(PHASE_READY),
         Some("currentRevision") => Ok(CURRENT_REVISION),
         Some("independentReviewer") => Ok(INDEPENDENT_REVIEWER),
         #[cfg(feature = "workflow-role-preview")]
         Some("activeRoleLease") => Ok(ACTIVE_ROLE_LEASE),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("reworkAvailable") => Ok(REWORK_AVAILABLE),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("independentIntegrator") => Ok(INDEPENDENT_INTEGRATOR),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("integrationAuthorized") => Ok(INTEGRATION_AUTHORIZED),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("independentHoldController") => Ok(INDEPENDENT_HOLD_CONTROLLER),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("independentMaintainer") => Ok(INDEPENDENT_MAINTAINER),
         _ => Err(ValidationError::Schema),
     }
 }
 
-fn guards_overlap(first_true: u8, first_false: u8, second_true: u8, second_false: u8) -> bool {
+fn guards_overlap(
+    first_true: GuardMask,
+    first_false: GuardMask,
+    second_true: GuardMask,
+    second_false: GuardMask,
+) -> bool {
     (first_true & second_false) | (first_false & second_true) == 0
 }
 
@@ -192,8 +414,8 @@ pub struct Transition {
     event_kind: EventKind,
     evidence: BTreeSet<Evidence>,
     operation: Option<AdapterOperation>,
-    require_true: u8,
-    require_false: u8,
+    require_true: GuardMask,
+    require_false: GuardMask,
 }
 
 impl Transition {
@@ -327,7 +549,7 @@ impl Package {
         }
 
         let mut transitions = Transitions::new();
-        let mut automatic_guards = BTreeMap::<String, Vec<(u8, u8)>>::new();
+        let mut automatic_guards = BTreeMap::<String, Vec<(GuardMask, GuardMask)>>::new();
         for (transition_id, mut node) in nodes
             .into_iter()
             .filter(|(_, node)| node.kind == Kind::Transition)
@@ -468,11 +690,17 @@ impl Package {
         if rules[0].event_kind != event_kind {
             return Err(Denied::EventKind);
         }
-        let fact_mask = (u8::from(facts.phase_ready) * PHASE_READY)
-            | (u8::from(facts.current_revision) * CURRENT_REVISION)
-            | (u8::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
+        let fact_mask = (GuardMask::from(facts.phase_ready) * PHASE_READY)
+            | (GuardMask::from(facts.current_revision) * CURRENT_REVISION)
+            | (GuardMask::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
         #[cfg(feature = "workflow-role-preview")]
-        let fact_mask = fact_mask | (u8::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE);
+        let fact_mask = fact_mask
+            | (GuardMask::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE)
+            | (GuardMask::from(facts.rework_available) * REWORK_AVAILABLE)
+            | (GuardMask::from(facts.independent_integrator) * INDEPENDENT_INTEGRATOR)
+            | (GuardMask::from(facts.integration_authorized) * INTEGRATION_AUTHORIZED)
+            | (GuardMask::from(facts.independent_hold_controller) * INDEPENDENT_HOLD_CONTROLLER)
+            | (GuardMask::from(facts.independent_maintainer) * INDEPENDENT_MAINTAINER);
         let rule = rules
             .iter()
             .find(|rule| {
@@ -548,7 +776,7 @@ impl Node {
             .collect()
     }
 
-    fn guards(&mut self, property: &str) -> Result<u8, ValidationError> {
+    fn guards(&mut self, property: &str) -> Result<GuardMask, ValidationError> {
         self.iris(property)?
             .iter()
             .try_fold(0, |mask, iri| Ok(mask | guard(iri)?))

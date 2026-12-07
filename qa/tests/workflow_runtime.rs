@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/git_review.rs"]
+mod git_review;
 #[allow(dead_code)]
 #[path = "common/socket.rs"]
 mod socket;
@@ -1541,69 +1543,11 @@ fn artifact_review_binds_evidence_and_requires_independent_scoped_reviewers() {
     post(&p, 2, MANAGED_EVENTS, replay, 403);
 }
 
-fn git_review_fixture(repo: &std::path::Path) -> (String, String, String, String) {
-    let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
-            .args(args)
-            .current_dir(repo)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    };
-    git(&["init", "-q", "--object-format=sha256"]);
-    git(&["config", "user.name", "QA"]);
-    git(&["config", "user.email", "qa@example.test"]);
-    std::fs::write(repo.join("README.md"), "Heading\n\nBefore review.\n").unwrap();
-    git(&["add", "README.md"]);
-    git(&["commit", "-qm", "base"]);
-    let base = git(&["rev-parse", "HEAD"]).trim().to_owned();
-    std::fs::write(
-        repo.join("README.md"),
-        "Heading\n\nReviewed Git object bytes.\n",
-    )
-    .unwrap();
-    git(&["add", "README.md"]);
-    git(&["commit", "-qm", "head"]);
-    let head = git(&["rev-parse", "HEAD"]).trim().to_owned();
-    let diff = |index| {
-        git(&[
-            "diff",
-            "--binary",
-            index,
-            "--no-ext-diff",
-            "--no-textconv",
-            &base,
-            &head,
-            "--",
-        ])
-    };
-    let patch = diff("--full-index");
-    git(&["config", "core.abbrev", "12"]);
-    let legacy = diff("--no-full-index");
-    git(&["config", "diff.suppressBlankEmpty", "true"]);
-    (base, head, patch, legacy)
-}
-
 #[test]
 fn workflow_review_cli_refuses_unverified_git_objects_and_approves_exact_patch() {
     let p = setup_enrollment(6, None);
-    let repo = std::env::temp_dir().join(format!("tix-review-{}", common::nonce()));
-    std::fs::create_dir(&repo).unwrap();
-    struct RemoveRepo(std::path::PathBuf);
-    impl Drop for RemoveRepo {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let _cleanup = RemoveRepo(repo.clone());
-    let (base, head, patch, legacy) = git_review_fixture(&repo);
+    let git_review::ReviewRepo(repo) = &git_review::ReviewRepo::new();
+    let (base, head, patch, legacy) = git_review::git_review_fixture(repo);
     designate_review(&p, "phase-reviewer", "ontology");
     let invoke = |task: &str,
                   stage: &str,
@@ -1637,8 +1581,8 @@ fn workflow_review_cli_refuses_unverified_git_objects_and_approves_exact_patch()
                 "CLI fixture",
             ])
             .arg("--repo")
-            .arg(&repo)
-            .current_dir(&repo)
+            .arg(repo)
+            .current_dir(repo)
             .env("XDG_CONFIG_HOME", repo.join("client-config"))
             .env("XDG_STATE_HOME", repo.join("client-state"))
             .env("TIXOLOGY_SECRET_KEY", common::key(reviewer))

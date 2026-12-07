@@ -73,6 +73,55 @@ impl Operation<'_> {
                         if crate::workflow_registry::preview_attempt_adapter(family, id) {
                             return false;
                         }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::is_review_role_preview)
+                            && crate::workflow_review_role_preview::PreviewReviewStage::for_transition(id)
+                                .is_some()
+                        {
+                            return false;
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::supports_rework)
+                            && *id == crate::workflow_rework_preview::ENROLL_TRANSITION
+                        {
+                            return false;
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::supports_hosted_integration)
+                            && *id == crate::workflow_integration_preview::INTEGRATE
+                        {
+                            return false;
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family == Some(crate::workflow_registry::AdapterFamily::HoldRolePreview)
+                            && crate::workflow_hold_preview::hold_control_transition(id)
+                        {
+                            return false;
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family == Some(crate::workflow_registry::AdapterFamily::AuthorizationRolePreview)
+                            && crate::workflow_task_authorization_preview::authorization_control_transition(id)
+                        {
+                            return false;
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::supports_build_dispatch)
+                            && crate::workflow_role_preview::build_dispatch_transition(id)
+                        {
+                            return false;
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::supports_closeout)
+                            && *id == crate::workflow_integration_preview::CLOSEOUT
+                        {
+                            return false;
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::supports_changed_head)
+                            && *id == crate::workflow_integration_preview::INVALIDATE_HEAD
+                        {
+                            return false;
+                        }
                         family.and_then(|family| family.adapter(id)).is_none()
                     })
                     .collect();
@@ -91,6 +140,14 @@ impl Operation<'_> {
         self.require_project_administrator()?;
         let input: Activation = self.parse()?;
         validate_id(&input.idempotency_key)?;
+        #[cfg(feature = "workflow-role-preview")]
+        if input
+            .digest
+            .as_deref()
+            .is_some_and(crate::workflow_registry::rework_preview_digest)
+        {
+            self.require_preview_signed_body()?;
+        }
 
         // The host authenticated these exact request bytes.
         let request_digest = format!("{:x}", Sha256::digest(&self.req.body));

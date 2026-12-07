@@ -34,7 +34,7 @@ enum Verification {
     LocalGitDiff,
 }
 
-fn valid_event_id(id: &str) -> bool {
+pub(super) fn valid_event_id(id: &str) -> bool {
     let hash = id.split_once(':').map_or(id, |(_, hash)| hash);
     id.len() <= 80 && valid_sha256(hash)
 }
@@ -138,6 +138,70 @@ fn parse_lineage(receipt: &Value) -> Result<Value, Failure> {
     .map_err(|_| Failure::internal())
 }
 
+/// The immutable evidence required by both independent review adapters.
+struct ReviewIndependence<'a> {
+    builder: &'a str,
+    issuer: &'a str,
+    acceptor: &'a str,
+    builder_lineage: Value,
+}
+
+impl<'a> ReviewIndependence<'a> {
+    fn from_artifact(artifact: &'a Value) -> Result<Self, Failure> {
+        Ok(Self {
+            builder: artifact["actor"].as_str().ok_or_else(Failure::internal)?,
+            issuer: artifact["enrollment_issuer"]
+                .as_str()
+                .ok_or_else(Failure::internal)?,
+            acceptor: artifact["acceptance_actor"]
+                .as_str()
+                .ok_or_else(Failure::internal)?,
+            builder_lineage: parse_lineage(artifact)?,
+        })
+    }
+
+    fn excludes_builder_reviewer(&self, principal: &str) -> Result<bool, Failure> {
+        Ok(
+            [self.builder, self.issuer, self.acceptor].contains(&principal)
+                || lineage_includes(&self.builder_lineage, principal)?,
+        )
+    }
+
+    fn excludes_ontology_reviewer(principal: &str, receipt: &Value) -> Result<bool, Failure> {
+        Ok(receipt["actor"] == principal || lineage_includes(&parse_lineage(receipt)?, principal)?)
+    }
+
+    fn excludes_review_lineage(
+        &self,
+        lineage: &Value,
+        prior_ontology: Option<&Value>,
+    ) -> Result<bool, Failure> {
+        if lineage_includes(lineage, self.builder)? || lineage_includes(lineage, self.issuer)? {
+            return Ok(true);
+        }
+        if let Some(receipt) = prior_ontology {
+            let reviewer = receipt["actor"].as_str().ok_or_else(Failure::internal)?;
+            return lineage_includes(lineage, reviewer);
+        }
+        Ok(false)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    fn excludes_preview_lineage(&self, lineage: &Value) -> Result<bool, Failure> {
+        let entries = lineage.as_array().ok_or_else(Failure::internal)?;
+        let root = entries.last().ok_or_else(Failure::internal)?;
+        // An accepting actor may also hold the project root. The root grant and
+        // its issuance of a top-level grant are common to independent reviewers.
+        Ok(entries.iter().any(|entry| {
+            !entry["parent_id"].is_null()
+                && (entry["recipient"] == self.acceptor
+                    || (entry["issuer"] == self.acceptor
+                        && !(entry["parent_id"] == root["id"]
+                            && root["recipient"] == self.acceptor)))
+        }))
+    }
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Stage {
@@ -168,9 +232,35 @@ impl Operation<'_> {
         }
         validate_id(&grant)?;
         let live = self.live_grant(&grant)?.ok_or_else(not_found)?;
+        self.reject_authorization_designated_grant(&grant)?;
+        self.reject_coverage_designated_grant(&grant)?;
         if live.tree != "task" || live.actions & APPROVE == 0 {
             return Err(Failure::bad_request(
                 "a review designation requires a task approve grant",
+            ));
+        }
+        if !self
+            .query(
+                "SELECT 1 AS designated FROM workflow_integration_authority WHERE grant_id = ?1",
+                &[json!(grant)],
+            )?
+            .is_empty()
+        {
+            return Err(Failure::new(
+                409,
+                "grant is already designated for an integration role",
+            ));
+        }
+        if !self
+            .query(
+                "SELECT 1 AS designated FROM workflow_hold_authority WHERE grant_id = ?1",
+                &[json!(grant)],
+            )?
+            .is_empty()
+        {
+            return Err(Failure::new(
+                409,
+                "grant is already designated for a hold role",
             ));
         }
         self.query(
@@ -209,16 +299,27 @@ impl Operation<'_> {
             WorkflowAdapter::TechnicalReview => Stage::Technical,
             _ => return Err(Failure::internal()),
         };
+        self.designated_review_grants(path, stage, None)
+    }
+
+    fn designated_review_grants(
+        &self,
+        path: &str,
+        stage: Stage,
+        exact: Option<&str>,
+    ) -> Result<Vec<Grant>, Failure> {
         let candidates = self.query(
             "SELECT g.id FROM workflow_review_authority a JOIN grants g ON g.id = a.grant_id
              WHERE g.recipient = ?1 AND g.tree = 'task' AND (g.actions & ?2) != 0
                AND substr(?3, 1, length(g.branch)) = g.branch AND a.stage = ?4
+               AND (?5 IS NULL OR g.id = ?5)
              ORDER BY g.id",
             &[
                 json!(self.req.principal),
                 json!(APPROVE),
                 json!(path),
                 json!(stage.name()),
+                json!(exact),
             ],
         )?;
         let mut grants = Vec::new();
@@ -229,6 +330,78 @@ impl Operation<'_> {
             }
         }
         Ok(grants)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn scoped_preview_review_grants(
+        &self,
+        path: &str,
+        technical: bool,
+        exact: Option<&str>,
+    ) -> Result<Vec<Grant>, Failure> {
+        let stage = if technical {
+            Stage::Technical
+        } else {
+            Stage::Ontology
+        };
+        self.designated_review_grants(path, stage, exact)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn preview_reviewer_lineage(
+        &self,
+        node: &StoredNode,
+        artifact: &Value,
+        previous: Option<&Value>,
+        grant: &Grant,
+    ) -> Result<Value, Failure> {
+        let policy = ReviewIndependence::from_artifact(artifact)?;
+        let principal = &self.req.principal;
+        let lineage = self.claim_lineage(&grant.id)?;
+        if policy.excludes_builder_reviewer(principal)?
+            || policy.excludes_review_lineage(&lineage, previous)?
+            || policy.excludes_preview_lineage(&lineage)?
+            || self.reviewer_conferred_action(policy.builder, &node.path, CLAIM)?
+            || self.reviewer_conferred_action(policy.issuer, &node.path, CLAIM)?
+            || self.has_live_review_delegation(
+                policy.acceptor,
+                &node.path,
+                crate::authority::WRITE,
+            )?
+        {
+            return Err(Failure::forbidden());
+        }
+        if let Some(prior) = previous {
+            let reviewer = prior["actor"].as_str().ok_or_else(Failure::internal)?;
+            if ReviewIndependence::excludes_ontology_reviewer(principal, prior)?
+                || self.has_live_review_delegation(reviewer, &node.path, APPROVE)?
+            {
+                return Err(Failure::forbidden());
+            }
+        }
+        Ok(lineage)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    fn has_live_review_delegation(
+        &self,
+        recipient: &str,
+        path: &str,
+        action: u8,
+    ) -> Result<bool, Failure> {
+        for row in self.query(
+            "SELECT id FROM grants WHERE recipient = ?1 AND tree = 'task'
+               AND (actions & ?2) = ?2 AND substr(?3, 1, length(branch)) = branch",
+            &[json!(recipient), json!(action), json!(path)],
+        )? {
+            let id = row["id"].as_str().ok_or_else(Failure::internal)?;
+            if self.live_grant(id)?.is_some()
+                && lineage_includes(&self.claim_lineage(id)?, &self.req.principal)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn review_artifact(
@@ -256,16 +429,10 @@ impl Operation<'_> {
         artifact: &Value,
         grants: &[Grant],
     ) -> Result<ReviewAuthority, Failure> {
-        let builder = artifact["actor"].as_str().ok_or_else(Failure::internal)?;
+        let independence = ReviewIndependence::from_artifact(artifact)?;
         let principal = self.req.principal.as_str();
-        let issuer = artifact["enrollment_issuer"]
-            .as_str()
-            .ok_or_else(Failure::internal)?;
-        if principal == builder
-            || principal == issuer
-            || artifact["acceptance_actor"] == principal
-            || lineage_includes(&parse_lineage(artifact)?, principal)?
-            || self.reviewer_conferred_action(builder, &node.path, CLAIM)?
+        if independence.excludes_builder_reviewer(principal)?
+            || self.reviewer_conferred_action(independence.builder, &node.path, CLAIM)?
         {
             return Err(Failure::forbidden());
         }
@@ -285,9 +452,7 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(|| Failure::new(409, "technical review requires current ontology review"))?;
-                if receipt["actor"] == principal
-                    || lineage_includes(&parse_lineage(&receipt)?, principal)?
-                {
+                if ReviewIndependence::excludes_ontology_reviewer(principal, &receipt)? {
                     return Err(Failure::forbidden());
                 }
                 Some(receipt)
@@ -296,19 +461,13 @@ impl Operation<'_> {
             };
         for grant in grants {
             let lineage = self.claim_lineage(&grant.id)?;
-            if lineage_includes(&lineage, builder)? || lineage_includes(&lineage, issuer)? {
+            if independence.excludes_review_lineage(&lineage, previous.as_ref())? {
                 continue;
-            }
-            if let Some(receipt) = &previous {
-                let reviewer = receipt["actor"].as_str().ok_or_else(Failure::internal)?;
-                if lineage_includes(&lineage, reviewer)? {
-                    continue;
-                }
             }
             return Ok(ReviewAuthority {
                 grant: grant.id.clone(),
                 lineage,
-                builder: builder.to_owned(),
+                builder: independence.builder.to_owned(),
                 ontology_event_id: previous
                     .as_ref()
                     .and_then(|receipt| receipt["event_id"].as_str())
@@ -367,5 +526,80 @@ impl Operation<'_> {
             Ok(receipt)
         })
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn independence_uses_the_same_historical_principals_for_both_receipt_shapes() {
+        let history = json!([
+            {"parent_id": "delegator", "issuer": "delegator", "recipient": "builder"},
+            {"parent_id": null, "issuer": "operator", "recipient": "delegator"}
+        ]);
+        let legacy = json!({
+            "actor": "builder", "enrollment_issuer": "sponsor", "acceptance_actor": "acceptor",
+            "authority_lineage": history.to_string(),
+        });
+        let attempt = json!({
+            "actor": "builder", "enrollment_issuer": "sponsor", "acceptance_actor": "acceptor",
+            "authority_lineage": history.to_string(), "attempt": 1, "event_id": "artifact",
+        });
+        let ontology = json!({
+            "actor": "ontology",
+            "authority_lineage": json!([
+                {"parent_id": "root", "issuer": "ontology-sponsor", "recipient": "ontology"},
+                {"parent_id": null, "issuer": "operator", "recipient": "root"}
+            ]).to_string(),
+        });
+        for proof in [&legacy, &attempt] {
+            let policy = ReviewIndependence::from_artifact(proof).unwrap();
+            for principal in ["builder", "sponsor", "acceptor", "delegator"] {
+                assert!(
+                    policy.excludes_builder_reviewer(principal).unwrap(),
+                    "{principal}"
+                );
+            }
+            assert!(!policy.excludes_builder_reviewer("operator").unwrap());
+            for principal in ["ontology", "ontology-sponsor"] {
+                assert!(
+                    ReviewIndependence::excludes_ontology_reviewer(principal, &ontology).unwrap()
+                );
+            }
+            for principal in ["builder", "sponsor", "ontology", "independent"] {
+                let lineage =
+                    json!([{"parent_id": "root", "issuer": principal, "recipient": "reviewer"}]);
+                assert_eq!(
+                    policy
+                        .excludes_review_lineage(&lineage, Some(&ontology))
+                        .unwrap(),
+                    principal != "independent"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn preview_distinguishes_common_root_issuance_from_acceptor_delegation() {
+        let artifact = json!({
+            "actor": "builder", "enrollment_issuer": "sponsor", "acceptance_actor": "acceptor",
+            "authority_lineage": "[]",
+        });
+        let policy = ReviewIndependence::from_artifact(&artifact).unwrap();
+        let direct = json!([
+            {"id": "review", "parent_id": "root", "issuer": "acceptor", "recipient": "reviewer"},
+            {"id": "root", "parent_id": null, "issuer": "operator", "recipient": "acceptor"}
+        ]);
+        assert!(!policy.excludes_preview_lineage(&direct).unwrap());
+        let delegated = json!([
+            {"id": "review", "parent_id": "acceptance", "issuer": "acceptor", "recipient": "reviewer"},
+            {"id": "acceptance", "parent_id": "root", "issuer": "other", "recipient": "acceptor"},
+            {"id": "root", "parent_id": null, "issuer": "operator", "recipient": "other"}
+        ]);
+        assert!(policy.excludes_preview_lineage(&delegated).unwrap());
+        assert!(!policy.excludes_review_lineage(&delegated, None).unwrap());
     }
 }

@@ -1,0 +1,148 @@
+@prefix w: <https://tixology.dev/workflow/v1#> .
+@prefix build: <https://tixology.dev/workflows/reviewed-build#> .
+
+
+<https://tixology.dev/workflows/predetermined-tree> a w:Workflow ;
+    w:version "2.0.0-role-lease-preview.9" ;
+    w:initial build:phase-dependency-review ;
+    w:terminal build:done .
+
+
+build:phase-dependency-review a w:State .
+build:enrollment a w:State .
+build:artifact-ready a w:State .
+build:artifact-committed a w:State .
+build:ontology-ready a w:State .
+build:technical-review-ready a w:State .
+build:rework-enrollment a w:State .
+build:integration-ready a w:State .
+build:closeout-ready a w:State .
+build:done a w:State .
+
+build:builder a w:Role .
+build:integrator a w:Role .
+build:ontology-reviewer a w:Role .
+build:phase-reviewer a w:Role .
+build:technical-reviewer a w:Role .
+
+build:accept-phase a w:SignedEvent .
+build:enroll a w:SignedEvent .
+build:start-build a w:SignedEvent .
+build:submit a w:SignedEvent .
+build:dispatch-artifact a w:SignedEvent .
+build:approve-ontology a w:SignedEvent .
+build:approve-technical a w:SignedEvent .
+build:request-ontology-changes a w:SignedEvent .
+build:request-technical-changes a w:SignedEvent .
+build:enroll-rework a w:SignedEvent .
+build:integrate a w:SignedEvent .
+build:closeout a w:SignedEvent .
+
+build:accept-phase-transition a w:Transition ;
+    w:from build:phase-dependency-review ;
+    w:role build:phase-reviewer ;
+    w:event build:accept-phase ;
+    w:to build:enrollment ;
+    w:requireEvidence w:phaseReview ;
+    w:operation w:reviewPhaseDependencies ;
+    w:requireTrue w:currentRevision, w:independentReviewer .
+
+build:enroll-transition a w:Transition ;
+    w:from build:enrollment ;
+    w:role build:builder ;
+    w:event build:enroll ;
+    w:to build:artifact-ready ;
+    w:requireEvidence w:worktreeEnrollment ;
+    w:operation w:enrollWorktree ;
+    w:requireTrue w:phaseReady .
+
+build:start-build-transition a w:Transition ;
+    w:from build:artifact-ready ;
+    w:role build:builder ;
+    w:event build:start-build ;
+    w:to build:artifact-ready ;
+    w:requireEvidence w:builderStart ;
+    w:operation w:startBuildExecution ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:activeRoleLease .
+
+build:submit-transition a w:Transition ;
+    w:from build:artifact-ready ;
+    w:role build:builder ;
+    w:event build:submit ;
+    w:to build:artifact-committed ;
+    w:requireEvidence w:artifact, w:builderStart ;
+    w:operation w:submitArtifact ;
+    w:requireTrue w:currentRevision, w:activeRoleLease .
+
+build:dispatch-artifact-transition a w:Transition ;
+    w:from build:artifact-committed ;
+    w:role build:phase-reviewer ;
+    w:event build:dispatch-artifact ;
+    w:to build:ontology-ready ;
+    w:requireEvidence w:committedArtifact ;
+    w:operation w:dispatchCommittedArtifact ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:independentReviewer .
+
+build:approve-ontology-transition a w:Transition ;
+    w:from build:ontology-ready ;
+    w:role build:ontology-reviewer ;
+    w:event build:approve-ontology ;
+    w:to build:technical-review-ready ;
+    w:requireEvidence w:ontologyReview ;
+    w:operation w:reviewOntology ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease .
+
+build:approve-technical-transition a w:Transition ;
+    w:from build:technical-review-ready ;
+    w:role build:technical-reviewer ;
+    w:event build:approve-technical ;
+    w:to build:integration-ready ;
+    w:requireEvidence w:technicalReview ;
+    w:operation w:reviewTechnical ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease .
+
+build:request-ontology-changes-transition a w:Transition ;
+    w:from build:ontology-ready ;
+    w:role build:ontology-reviewer ;
+    w:event build:request-ontology-changes ;
+    w:to build:rework-enrollment ;
+    w:requireEvidence w:ontologyReview ;
+    w:operation w:requestReviewChanges ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease, w:reworkAvailable .
+
+build:request-technical-changes-transition a w:Transition ;
+    w:from build:technical-review-ready ;
+    w:role build:technical-reviewer ;
+    w:event build:request-technical-changes ;
+    w:to build:rework-enrollment ;
+    w:requireEvidence w:technicalReview ;
+    w:operation w:requestReviewChanges ;
+    w:requireTrue w:currentRevision, w:independentReviewer, w:activeRoleLease, w:reworkAvailable .
+
+build:enroll-rework-transition a w:Transition ;
+    w:from build:rework-enrollment ;
+    w:role build:builder ;
+    w:event build:enroll-rework ;
+    w:to build:artifact-ready ;
+    w:requireEvidence w:worktreeEnrollment, w:rejectedAttempt ;
+    w:operation w:enrollRework ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:reworkAvailable .
+
+build:integrate-transition a w:Transition ;
+    w:from build:integration-ready ;
+    w:role build:integrator ;
+    w:event build:integrate ;
+    w:to build:closeout-ready ;
+    w:requireEvidence w:verifiedTaskSingleParentIntegration ;
+    w:operation w:recordTaskIntegration ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:activeRoleLease,
+                  w:independentIntegrator, w:integrationAuthorized .
+
+build:closeout-transition a w:Transition ;
+    w:from build:closeout-ready ;
+    w:role build:integrator ;
+    w:event build:closeout ;
+    w:to build:done ;
+    w:requireEvidence w:verifiedTaskCloseout ;
+    w:operation w:closeout ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:independentIntegrator .

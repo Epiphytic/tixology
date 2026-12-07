@@ -271,10 +271,7 @@ impl Store {
         };
         let reconciled = projection == Projection::Changed;
         let mut dispatch = |connection: &Connection| {
-            let now_micros = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_micros() as i64;
+            let now_micros = unix_micros();
             request.now = now_micros / 1_000_000;
             if request.now > request.valid_until
                 || credential_expires_at.is_some_and(|expires| request.now >= expires)
@@ -533,6 +530,13 @@ fn run_project_timer(
     }
 }
 
+fn unix_micros() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros() as i64
+}
+
 fn maintain_project(
     path: &Path,
     watches: &WatchHub,
@@ -560,6 +564,17 @@ fn maintain_project(
         None
     };
     let next = lease_deadline.into_iter().chain(action_deadline).min();
+    #[cfg(feature = "workflow-role-preview")]
+    let next = if version >= tixology_domain::HOLD_SCHEMA_VERSION {
+        tixology_domain::expire_due_builder_holds(&db, unix_micros())
+            .map_err(|error| error.body.to_string())?;
+        let hold_deadline = tixology_domain::next_builder_hold_deadline(&db)
+            .map_err(|error| error.body.to_string())?
+            .map(|deadline| deadline.max(now + 1));
+        next.into_iter().chain(hold_deadline).min()
+    } else {
+        next
+    };
     let events = if version >= WATCH_SCHEMA_VERSION {
         drain_watch_events(&db).map_err(|error| error.body.to_string())?
     } else {
@@ -990,6 +1005,104 @@ mod scheduler_tests {
         }
     }
 
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn preview_two_builder_and_enrollment_refuse_transport_only_credentials() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection).unwrap();
+        let operator = "a".repeat(64);
+        let digest = "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79";
+        let workflow = "https://tixology.dev/workflows/predetermined-tree";
+        let namespace = "https://tixology.dev/workflows/reviewed-build#";
+        let source =
+            include_str!("../../domain/fixtures/role-lease-reviewed-predetermined-tree.ttl");
+        connection
+            .execute(
+                "INSERT INTO workflow_packages VALUES (?1, ?2, '2.0.0-role-lease-preview.2', ?3)",
+                rusqlite::params![digest, workflow, source],
+            )
+            .unwrap();
+        connection.execute(
+            "INSERT INTO workflow_activations VALUES (?1, 1, ?2, ?3, 'activate', 'request', 'activation', 1)",
+            rusqlite::params![workflow, digest, operator],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth)
+             VALUES ('read', ?1, ?1, 'task', '/task/', 1, 0, 1)",
+            [&operator],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO nodes (id, path, title, accepted_by) VALUES ('preview', '/task/preview/', 'Fixture', ?1)",
+            [&operator],
+        ).unwrap();
+        connection
+            .execute(
+                "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer)
+             VALUES ('preview', ?1, ?2, ?3)",
+                rusqlite::params![digest, format!("{namespace}artifact-ready"), operator],
+            )
+            .unwrap();
+
+        let submission = json!({
+            "workflow_digest":digest,"expected_revision":1,"expected_state":format!("{namespace}artifact-ready"),
+            "transition":format!("{namespace}submit-transition"),"role":format!("{namespace}builder"),
+            "lease_generation":1,"enrollment_grant_id":"absent","idempotency_key":"submit",
+            "artifact":{"base":"b".repeat(40),"head":"a".repeat(40),"sha256":"c".repeat(64),"patch":"fixture"}
+        });
+        let claim = json!({
+            "workflow_digest":digest,"expected_revision":1,"expected_state":format!("{namespace}artifact-ready"),
+            "attempt":1,"role":format!("{namespace}builder"),"enrollment_grant_id":"absent",
+            "expected_generation":0,"lease_seconds":60,"idempotency_key":"claim"
+        });
+        let mut enrollment = submission.clone();
+        enrollment["transition"] = json!(format!("{namespace}enroll-transition"));
+        enrollment["expected_state"] = json!(format!("{namespace}enrollment"));
+        enrollment["idempotency_key"] = json!("enroll");
+        for field in ["role", "lease_generation", "artifact"] {
+            enrollment.as_object_mut().unwrap().remove(field);
+        }
+        let cases = [
+            ("/tasks/preview/workflow/leases", claim, "claim"),
+            (
+                "/tasks/preview/workflow/attempts/1/events",
+                submission,
+                "artifact",
+            ),
+            ("/tasks/preview/workflow/events", enrollment, "enrollment"),
+        ];
+        for (index, (route, body, stage)) in cases.into_iter().enumerate() {
+            let send = |mechanism, sequence| {
+                let request = Request {
+                    method: "POST".into(),
+                    route: route.into(),
+                    body: body.to_string().into_bytes(),
+                    principal: operator.clone(),
+                    event_id: format!("{:064x}", index * 2 + sequence + 1),
+                    operator: operator.clone(),
+                    valid_until: i64::MAX,
+                    now: 0,
+                };
+                tixology_domain::dispatch_authenticated_project(
+                    &Sqlite(&connection),
+                    &request,
+                    "fixture",
+                    10,
+                    None,
+                    None,
+                    mechanism,
+                )
+                .unwrap_err()
+            };
+            let unsigned = send("x509_svid", 0);
+            assert_eq!(unsigned.status, 403, "{stage}");
+            assert_eq!(
+                unsigned.body["error"], "preview workflow requires a signed request body",
+                "{stage}"
+            );
+            assert_ne!(send("nostr", 1).body, unsigned.body, "{stage}");
+        }
+    }
+
     #[test]
     fn schema_25_upgrade_preserves_legacy_artifact_and_guards_attempt_state() {
         let mut connection = Connection::open_in_memory().unwrap();
@@ -1044,7 +1157,10 @@ mod scheduler_tests {
 
         migrate(&mut connection).unwrap();
 
-        assert_eq!(schema_version(&connection).unwrap(), 26);
+        assert_eq!(
+            schema_version(&connection).unwrap() as usize,
+            MIGRATIONS.len()
+        );
         assert_eq!(legacy_rows(&connection), before);
         connection
             .execute(
@@ -1117,14 +1233,14 @@ mod scheduler_tests {
         };
         let db = Sqlite(&connection);
         dispatch(&db, "POST", "/bootstrap", json!({"recipient":operator}), 1).unwrap();
-        dispatch(
-            &db,
-            "POST",
-            "/phases",
-            json!({"id":"phase","path":"/task/phase/"}),
-            2,
-        )
-        .unwrap();
+        // Recreate the old phase row before migration. Current preview hosts query
+        // the integration-target tables when creating phases.
+        connection
+            .execute(
+                "INSERT INTO workflow_phases (id, path) VALUES ('phase', '/task/phase/')",
+                [],
+            )
+            .unwrap();
         // Model pins written by the v23 preview without enabling new pins on the upgrading host.
         let source = include_str!("../../workflow/packages/predetermined-tree.ttl");
         connection
@@ -1329,19 +1445,11 @@ mod scheduler_tests {
             assert!(connection.execute_batch(sql).is_err(), "{sql}");
         }
 
-        // Remove the additive v26 schema before restoring the v24 table shape.
+        // Remove role schema added after v25 before restoring the v24 table shape.
         connection
-            .execute_batch(
-                "DROP TRIGGER task_workflow_pins_attempt_state_guard;
-                 DROP TRIGGER workflow_transition_receipts_attempt_guard;
-                 DROP TRIGGER workflow_pin_migrations_attempt_guard;
-                 DROP TRIGGER workflow_role_lease_claims_guard;
-                 DROP TABLE workflow_attempt_receipts;
-                 DROP TABLE workflow_attempt_artifacts;
-                 DROP TABLE workflow_role_lease_claims;
-                 DROP VIEW workflow_builder_attempt_authority;
-                 DROP TABLE workflow_attempts;",
-            )
+            .execute_batch(include_str!(
+                "../../../qa/fixtures/restore_workflow_schema_25.sql"
+            ))
             .unwrap();
 
         // Initial migrations have the same persisted values in v24 and v25.
