@@ -150,7 +150,7 @@ fn exchange_with_auth(
         });
         let output = child.wait_with_output().unwrap();
         worker.join().unwrap();
-        if response.is_empty() && request_line == ACTIVATIONS_POST {
+        if response.is_empty() && matches!(request_line, ACTIVATIONS_POST | ADMISSION_POST) {
             assert!(
                 matches!(
                     listener.accept(),
@@ -1413,6 +1413,104 @@ fn workflow_activation_lost_reply_requires_explicit_replay() {
     let event_ids = event_ids.into_inner().unwrap();
     assert_eq!(event_ids.len(), 2);
     assert_ne!(event_ids[0], event_ids[1]);
+}
+
+const ADMISSION_POST: &str = "POST /projects/sample/workflow/packages HTTP/1.1";
+const ADMISSION_SOURCE: &str = include_str!("../../workflow/packages/predetermined-tree.ttl");
+
+fn admission_envelope(source: &str) -> String {
+    format!(
+        r#"{{"digest":"{ACTIVATION_DIGEST}","turtle":{}}}"#,
+        serde_json::to_string(source).unwrap()
+    )
+}
+
+#[test]
+fn workflow_admission_signs_exact_file_and_stdin_requests() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    fs::write(file.path(), ADMISSION_SOURCE).unwrap();
+    let boundary = format!(
+        "{ADMISSION_SOURCE}{}",
+        " ".repeat(65536 - admission_envelope(ADMISSION_SOURCE).len())
+    );
+    for (path, input, source) in [
+        (file.path().to_str().unwrap(), "", ADMISSION_SOURCE),
+        ("-", boundary.as_str(), boundary.as_str()),
+    ] {
+        let output = exchange(
+            &["workflow", "packages", "admit", path],
+            input.as_bytes(),
+            ADMISSION_POST,
+            admission_envelope(source).as_bytes(),
+            OK,
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"{\"ok\":true}\n");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
+fn workflow_admission_surfaces_http_errors_and_leaves_lost_reply_unresolved() {
+    let args = ["workflow", "packages", "admit", "-"];
+    let body = admission_envelope(ADMISSION_SOURCE);
+    for (status, message) in [
+        (
+            "400 Bad Request",
+            "workflow package contract is not approved",
+        ),
+        ("401 Unauthorized", "unauthorized"),
+        ("403 Forbidden", "forbidden"),
+        (
+            "409 Conflict",
+            "workflow package identity conflicts with an immutable package",
+        ),
+        ("413 Payload Too Large", "request body too large"),
+    ] {
+        let error = format!(r#"{{"error":"{message}"}}"#);
+        let response = format!(
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{error}",
+            error.len()
+        );
+        let output = exchange(
+            &args,
+            ADMISSION_SOURCE.as_bytes(),
+            ADMISSION_POST,
+            body.as_bytes(),
+            &response,
+        );
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(&format!("HTTP {status}")), "{stderr}");
+        assert!(stderr.contains(&error), "{stderr}");
+    }
+
+    let output = exchange(
+        &args,
+        ADMISSION_SOURCE.as_bytes(),
+        ADMISSION_POST,
+        body.as_bytes(),
+        "",
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+}
+
+#[test]
+fn workflow_admission_rejects_malformed_stdin_locally() {
+    for (source, message) in [(&b"\xff"[..], "invalid utf-8"), (&b"@prefix"[..], "Turtle")] {
+        let mut child = local_cli()
+            .args(["workflow", "packages", "admit", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(source).unwrap();
+        assert_input_error(child.wait_with_output().unwrap(), message);
+    }
 }
 
 #[test]

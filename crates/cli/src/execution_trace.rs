@@ -700,6 +700,7 @@ fn route_template(route: &str) -> &'static str {
         (Some("tasks"), Some(_), Some("revisions"), _) => "/tasks/{ticket}/revisions/{revision}",
         (Some("watch"), None, None, None) => "/watch",
         (Some("workflow"), Some("activations"), None, None) => "/workflow/activations",
+        (Some("workflow"), Some("packages"), None, None) => "/workflow/packages",
         (Some("bootstrap"), None, None, None) => "/bootstrap",
         (Some("exports"), Some(_), None, None) => "/exports/{format}",
         (Some("imports"), None, None, None) => "/imports",

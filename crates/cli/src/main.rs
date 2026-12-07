@@ -146,11 +146,14 @@ enum WorkflowCommand {
     Catalog(workflow_catalog::Command),
     /// Validate a Turtle package locally (- for standard input)
     Validate { file: std::path::PathBuf },
+    /// Manage workflow packages in the project
+    #[command(subcommand)]
+    Packages(WorkflowPackageCommand),
     /// Read the task's pinned workflow from the project
     Status { id: String },
     /// List the project's current workflow activations
     Activations,
-    /// Activate a built-in workflow package for new task pins
+    /// Activate a workflow package for new task pins
     Activate {
         workflow: String,
         #[arg(long, value_parser = execution_trace::hex_id::<64>)]
@@ -178,6 +181,15 @@ enum WorkflowCommand {
     },
     /// Approve an explicitly identified Git artifact after verifying its local commits
     Review(workflow_review::Args),
+}
+
+#[derive(Subcommand)]
+enum WorkflowPackageCommand {
+    /// Admit a Turtle package to the project (- for standard input)
+    Admit {
+        #[arg(value_name = "FILE")]
+        file: std::path::PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -432,6 +444,25 @@ struct Request {
 
 const WORKFLOW_ACTIVATIONS: &str = "/workflow/activations";
 
+fn workflow_admission_request(file: &Path) -> Result<Request> {
+    #[derive(Serialize)]
+    struct AdmissionBody<'a> {
+        digest: String,
+        turtle: &'a str,
+    }
+
+    let source = read_workflow_source(file).map_err(|(_, error)| error)?;
+    let package = tixology_workflow::Package::parse_turtle(&source)?;
+    let body = serde_json::to_vec(&AdmissionBody {
+        digest: hex::encode(package.digest()),
+        turtle: &source,
+    })?;
+    if body.len() > MAX_BODY {
+        return Err("request body exceeds 64 KiB".into());
+    }
+    Ok(Request::new(Method::POST, "/workflow/packages", Some(body)))
+}
+
 fn workflow_activation_request(
     workflow: &str,
     digest: Option<&str>,
@@ -525,6 +556,9 @@ impl Command {
             Self::Workflow(WorkflowCommand::Status { id }) => {
                 validate_id(&id)?;
                 Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)
+            }
+            Self::Workflow(WorkflowCommand::Packages(WorkflowPackageCommand::Admit { file })) => {
+                workflow_admission_request(&file)?
             }
             Self::Workflow(WorkflowCommand::Activations) => {
                 Request::new(Method::GET, WORKFLOW_ACTIVATIONS, None)
@@ -1671,6 +1705,63 @@ mod workflow_activation_tests {
         options
             .command
             .request(&Credentials::Nostr(Zeroizing::new(String::new())))
+    }
+
+    #[test]
+    fn workflow_admission_dispatches_exact_bounded_request() {
+        let source = include_str!("../../workflow/packages/predetermined-tree.ttl");
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let args = ["packages", "admit", file.path().to_str().unwrap()];
+        let envelope = |source: &str| {
+            format!(
+                r#"{{"digest":"{DIGEST}","turtle":{}}}"#,
+                serde_json::to_string(source).unwrap()
+            )
+        };
+
+        let padded = format!("{source}{}", " ".repeat(MAX_BODY - envelope(source).len()));
+        std::fs::write(file.path(), &padded).unwrap();
+        let admission = request(&args).unwrap();
+        assert_eq!(admission.method, Method::POST);
+        assert_eq!(admission.route, "/workflow/packages");
+        let url = admission.url("https://api.example", "sample").unwrap();
+        let credentials = Credentials::Workload {
+            token: Zeroizing::new("fixture-token".into()),
+            selector: "fixture".into(),
+            origin: url.origin().ascii_serialization(),
+        };
+        let mut headers = http::HeaderMap::new();
+        let (code, error) = credentials
+            .headers(&admission, &url, &mut headers)
+            .unwrap_err();
+        assert_eq!(code, 2);
+        assert_eq!(
+            error.to_string(),
+            "JWT-SVID bearer credentials can only read and watch"
+        );
+        assert!(headers.is_empty());
+
+        let body = admission.body.unwrap();
+        assert_eq!(body.len(), 65536);
+        assert_eq!(body.as_slice(), envelope(&padded).as_bytes());
+
+        for (source, error) in [
+            (format!("{padded} "), "request body exceeds 64 KiB"),
+            (
+                format!("{source}{}", "\n".repeat(40 * 1024)),
+                "request body exceeds 64 KiB",
+            ),
+            (
+                " ".repeat(tixology_workflow::MAX_SOURCE_BYTES + 1),
+                "exceeds a size limit",
+            ),
+        ] {
+            std::fs::write(file.path(), source).unwrap();
+            let Err(actual) = request(&args) else {
+                panic!("expected {error}");
+            };
+            assert!(actual.to_string().contains(error), "{actual}");
+        }
     }
 
     #[test]

@@ -105,12 +105,43 @@ After losing a local package, reinstall it or choose an installed version of
 the same workflow to restore its selection.
 Project authority and existing tix pins are governed by the server.
 
+## Admit a package to a project
+
+Run this command with a project administrator identity.
+
+```sh
+tix workflow packages admit FILE
+```
+
+Use `-` to read Turtle from standard input. The CLI validates the UTF-8
+source and calculates its canonical SHA-256 digest. The source limit is
+128 KiB. The signed JSON request body has a separate 64 KiB limit. This
+limit includes the digest, JSON syntax, and escapes for characters such as
+line breaks and quotation marks. The CLI rejects an oversized body before
+it sends the request.
+
+Use a new version with a build suffix that starts with `+project.`.
+For example, use `1.0.0+project.team.1`. The server checks the workflow IRI and the contract
+against a built-in package. Only version changes qualify. An incompatible
+contract requires a separately approved server adapter.
+
+If the reply is lost, run the command again with the same package. A
+canonical repeat by a current project administrator returns the first
+admission receipt, including its `actor`, `event_id`, and `recorded_at`.
+If the same workflow IRI and version already have a different digest,
+use a new `+project.` version.
+
+Admission records the package and leaves the current activation and
+existing task pins in place. To use the package for new explicit pins,
+run `tix workflow activate` with the workflow IRI, the digest from the
+admission receipt, the expected generation, and a new operation key.
+
 ## Manage project workflow activations
 
 Use a project administrator identity to list or change activations on a
-server that supports this API. The server accepts only built-in packages
-that it knows. The CLI uses the specified workflow IRI and digest.
-Project activations and task pins use explicit server requests.
+server that supports this API. The server accepts built-in packages and
+packages admitted to this project. The CLI uses the specified workflow IRI
+and digest. Project activations and task pins use explicit server requests.
 
 ```sh
 tix workflow activations
