@@ -108,6 +108,7 @@ PREFIX w2Catalog: <https://github.com/Epiphytic/tixology/blob/eea329198db80de160
 PREFIX w2Setup: <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/>
 PREFIX w2Local: <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/>
 PREFIX w2Choice: <blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/>
+PREFIX w2Consent: <blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/>
 PREFIX w2ChoiceRecovery: <blob/d1c76c0630c2e29dcfe10e81be77576993093e19/>
 PREFIX w2Preflight: <https://github.com/Epiphytic/tixology/blob/bb6bf18e6691bb2d32e36f7661b273ef73ad7792/>
 
@@ -2255,11 +2256,83 @@ ev: w2a:crates\/workflow\/packages\/predetermined-tree.ttl, w2a:crates\/workflow
 l: 'feat(workflow): install the offline package catalog';
 no: 63; :url <pull/63>; s: 'open';
 f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
-on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, :cliWorkflowProjectChoice, cr:, rg:;
+on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, :cliWorkflowProjectChoice,
+  :cliWorkflowCatalogConsent, :workflowPackageValidation, cr:, rg:;
 n: 'Moves the two embedded sources from the domain crate to the shared workflow crate on base 12aed688. The draft runtime uses the shared inventory for its existing lookup. Both Turtle files keep the same bytes, versions and digests. The CLI release selector includes the embedded package directory. At that stage, catalog installation and server activation were planned. The offline catalog addition on base b8e460f supplies explicit installation and inspection in the user configuration directory. The first-setup change on base 319ac2b adds silent catalog installation to local tix init and tix init --global when the file is absent. Setup preserves installed versions. Repository and worktree enrollment retain their usual behavior. At that stage, local project choice, server activation, automatic updates, consent and pin migration remained open. This PR also updates both repository graphs.';
 n: 'The change on base f4a5c6c checks the named site target origin and existing cold-root binding before catalog creation. Local and named site setup leave the catalog absent when these input checks fail.';
 n: 'GitHub reports PR 63 as an open draft stacked on feat/workflow-runtime-w2a at base 12aed688. The verified base for the authored package change is bc51f75. Commit 7d1f6f7 adds an explicit offline file or standard input command. It validates input before catalog writes and stores local provenance. It reserves both the official workflow prefix and the full engine namespace prefix. It uses the canonical digest to identify repeat imports and to reject conflicts for an installed IRI and version. Local versions can coexist with each other and with bundled versions. The project still controls activation and tix pins. This follow-up also reconciles both repository graphs.';
 n: 'The supplied GitHub metadata records 7868860 as the open draft PR head. Local commit 9dfe8f4 adds offline project choice on that base. Server activation, automatic updates, consent and pin migration remain open. This follow-up updates both repository graphs.';
+n: 'The supplied PR metadata records PR 63 as an open draft with base 12aed688 and head 2d71254. Local follow-up 01c6dc7 adds offline consent and compatible updates from the installed CLI bundle. It adds a contract digest while retaining the immutable package digest. Interactive local setup offers consent and can apply compatible updates. The attested installer update hook, server activation and pin migration remain subsequent work. This follow-up updates both repository graphs.';
+v: 'The supplied /tmp/tix-w2b-consent- logs include command-red.log and eof-red.log for the expected command and end-of-input failures. The digest-red.log and unit-red.log files record compile failures for the missing API and implementation. The unit-green.log file records seven passing consent cases. The integration-green.log file records two passing workflow CLI cases and 15 passing catalog cases. The integrated-cli.log file records 282 passing tests and three ignored tests.';
+v: 'The exact-engine.log file records seven passing handoff conformance cases and ten passing package validation cases. The exact-clippy.log file records a successful check of the workflow and CLI crates. The native.log and worker.log files record the workflow_runtime suite on native SQLite and local workerd. Each records 34 passing signed tests. Both leave builder_artifact_recovers_across_host_restart ignored for the separate opt-in runner qa/workflow_artifact_recovery.py.';
+v: 'The release-inputs.log file records five passing cases. The existing CLI release selector includes crates/cli/src, crates/workflow/src and crates/workflow/packages. The consent and digest implementation changes qualify as CLI build inputs. The ontology edits alone do not qualify.';
+v: '''The profile used 30 samples per command with two older official baselines and 28 authored versions in a catalog of 99154 bytes. Preview reported two eligible updates and preserved the catalog bytes. Upgrade installed both candidates and reached the 32-entry limit. The p95 was 55.417 ms for preview and 116.223 ms for upgrade. From the repository root, reproduce the workload using the following commands.
+catalog_target="$(mktemp -d)"
+cargo build --offline --locked --manifest-path crates/cli/Cargo.toml --bin tix --target-dir "$catalog_target"
+python3 - "$catalog_target/debug/tix" <<'PYTHON'
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+binary = Path(sys.argv[1]).resolve()
+fixtures = Path('crates/workflow/packages').resolve()
+with tempfile.TemporaryDirectory() as root:
+    env = {'XDG_CONFIG_HOME': root, 'PATH': os.defpath}
+    def invoke(args, data=None):
+        result = subprocess.run([binary, *args], input=data, env=env, cwd=root, capture_output=True)
+        result.check_returncode()
+        return json.loads(result.stdout)
+    def catalog(*args):
+        return invoke(['workflow', 'catalog', *args])
+    versions = [('predetermined-tree', 'https://tixology.dev/workflows/predetermined-tree'),
+                ('suggestion-pool', 'https://tixology.dev/workflows/suggestion-pool')]
+    directory = Path(root) / 'tixology'
+    directory.mkdir()
+    record = directory / 'workflow-catalog.json'
+    consent = directory / 'workflow-catalog-consent.json'
+    first = catalog('consent', 'enable')
+    entries = []
+    for file, _ in versions:
+        source = (fixtures / f'{file}.ttl').read_text().replace('"1.0.0"', '"0.9.0"', 1)
+        validated = invoke(['workflow', 'validate', '-'], source.encode())
+        base = next(entry for entry in first['baselines'] if entry['id'] == validated['id'])
+        base.update(version=validated['version'], digest=validated['digest'])
+        entries.append(dict(base, source=source, provenance='official'))
+    source = entries[0]['source'].replace(versions[0][1], 'urn:tixology:workflow:consent-profile', 1)
+    for i in range(1, 29):
+        local = source.replace('"0.9.0"', f'"0.1.{i}"', 1)
+        validated = invoke(['workflow', 'validate', '-'], local.encode())
+        base = entries[0]
+        entries.append({
+            'id': validated['id'], 'version': validated['version'], 'digest': validated['digest'],
+            'engine_version': base['engine_version'], 'vocabulary': base['vocabulary'],
+            'source': local, 'provenance': 'local',
+        })
+    consent.write_bytes(json.dumps(first, separators=(',', ':')).encode())
+    old_bytes = json.dumps({'format_version': 1, 'entries': entries}, separators=(',', ':')).encode()
+    print('baseline and authored entries =', len(entries), 'serialized bytes =', len(old_bytes))
+    preview_ms = []
+    upgrade_ms = []
+    for _ in range(30):
+        record.write_bytes(old_bytes)
+        started = time.perf_counter_ns()
+        preview = catalog('upgrade', '--preview')
+        preview_ms.append((time.perf_counter_ns() - started) / 1_000_000)
+        assert [item['status'] for item in preview['entries']] == ['eligible', 'eligible']
+        assert record.read_bytes() == old_bytes
+        started = time.perf_counter_ns()
+        result = catalog('upgrade')
+        upgrade_ms.append((time.perf_counter_ns() - started) / 1_000_000)
+        assert [item['status'] for item in result['entries']] == ['installed', 'installed']
+        assert len(json.loads(record.read_bytes())['entries']) == 32
+    for name, samples in [('preview', preview_ms), ('upgrade', upgrade_ms)]:
+        print(name, 'p95 (ms)', sorted(samples)[math.ceil(0.95 * len(samples)) - 1])
+PYTHON
+''';
 v: 'The /tmp/tix-w2b-project-selection-red.log records seven failures because select and selected were absent. The /tmp/tix-w2b-project-selection-missing-catalog-red.log records that selected succeeded without an installed catalog. The /tmp/tix-w2b-project-selection-green.log records seven passing preferences tests. At local commit 9dfe8f4, the command cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_preferences --test workflow_catalog passed seven preferences tests and 13 catalog tests. The linked worktree fixture creates a binding only in the primary checkout. It reads the same preference from the linked worktree and checks that both commands reject conflicting origin and project environment values. To run this fixture alone, use cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_preferences linked_worktree_inherits_pin_and_rejects_environment_conflicts -- --exact.';
 n: 'After independent review, commit d1c76c0 limits catalog identity checks to the target project. It permits explicit replacement of a stale selection for the same workflow IRI in that project. Both commands still check the schema and canonical keys for the full file.';
 v: 'The /tmp/tix-w2b-selection-recovery-red.log records the expected failure when a missing package blocked a read for a different project. The /tmp/tix-w2b-selection-recovery-green.log records eight passing preferences tests and 13 passing catalog tests. The recovery test checks rejection in the affected project, continued reads and writes in another project, and replacement with an installed version of the same workflow IRI.';
@@ -2472,6 +2545,16 @@ ev: c:12aed68838df57cb65172e546431e8f2e1efa698,
   w2Choice:crates\/cli\/tests\/workflow_preferences.rs,
   w2ChoiceRecovery:crates\/cli\/tests\/workflow_preferences.rs\#L427-L461,
   w2Choice:crates\/cli\/tests\/workflow_preferences.rs\#L243-L338,
+  c:2d71254c365b11422ddd0446e5d54fa624fd58e3, c:01c6dc7ce1a710ea86a2938a5db5e2dd062ce600,
+  w2Consent:crates\/cli\/src\/init.rs, w2Consent:crates\/cli\/src\/workflow_catalog.rs,
+  w2Consent:crates\/cli\/src\/workflow_catalog\/consent.rs,
+  w2Consent:crates\/cli\/src\/workflow_catalog\/consent_tests.rs,
+  w2Consent:crates\/cli\/tests\/workflow_catalog.rs,
+  w2Consent:crates\/workflow\/src\/lib.rs, w2Consent:crates\/workflow\/tests\/workflow_package.rs,
+  w2Consent:crates\/workflow\/README.md\#approve-compatible-updates,
+  w2Consent:qa\/tests\/workflow_runtime.rs,
+  <blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/.github/scripts/release.py#L22-L28>,
+  <blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/.github/scripts/test_release_inputs.py>,
   st:, ht:, ot:.
 
 :installOfficialWorkflowCatalogLocally a d:;
@@ -2525,3 +2608,12 @@ ev: w2Choice:crates\/cli\/src\/main.rs\#L1049-L1053,
   w2Choice:crates\/cli\/tests\/workflow_preferences.rs,
   w2ChoiceRecovery:crates\/cli\/tests\/workflow_preferences.rs\#L427-L461,
   w2Choice:crates\/cli\/tests\/workflow_preferences.rs\#L243-L338.
+
+:approveCompatibleBundledWorkflowUpdates a d:;
+l: 'Require exact local consent for compatible bundled workflow updates';
+in: :w2bInitialSourceInventoryChange;
+on: :cliWorkflowCatalogConsent, :workflowPackageValidation, :cliWorkflowProjectChoice;
+n: 'Use the immutable package digest to locate the exact approved baseline. Compare a separate contract digest that omits only the version triple. Use the installed CLI bundle as the source of candidates. Add eligible versions in one atomic catalog write after checking consent again under lock. Preserve project choices and server pins.';
+ev: w2Consent:crates\/workflow\/src\/lib.rs, w2Consent:crates\/workflow\/tests\/workflow_package.rs,
+  w2Consent:crates\/cli\/src\/workflow_catalog\/consent.rs,
+  w2Consent:crates\/cli\/src\/workflow_catalog\/consent_tests.rs.

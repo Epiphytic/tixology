@@ -57,6 +57,7 @@ PREFIX w2Setup: <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab50
 PREFIX w2Local: <https://github.com/Epiphytic/tixology/blob/7d1f6f77ad76f246833de28b3eccca521b77d0d6/>
 PREFIX w2Choice: <https://github.com/Epiphytic/tixology/blob/9dfe8f44f26f25d8652ffa4aba6a028c92343401/>
 PREFIX w2ChoiceRecovery: <https://github.com/Epiphytic/tixology/blob/d1c76c0630c2e29dcfe10e81be77576993093e19/>
+PREFIX w2Consent: <https://github.com/Epiphytic/tixology/blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/>
 PREFIX w2Preflight: <https://github.com/Epiphytic/tixology/blob/bb6bf18e6691bb2d32e36f7661b273ef73ad7792/>
 
 :specification a :Specification;
@@ -524,8 +525,10 @@ r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedPropos
 u: :agentWorkflows;
 l: 'Bounded validation and digest of named Turtle workflow packages';
 c: 'The validator accepts a closed Turtle vocabulary with one versioned workflow root and named states, roles, events and transitions. It checks declarations, cardinalities and references, requires every state to be reachable from the nonterminal initial state and able to reach a terminal state, and forbids transitions out of terminal states. Guards must be pairwise disjoint for rules sharing a state, role and event. All automatic rules from one source state must also have pairwise disjoint guards, including rules with different roles or events. The validator rejects cycles of automatic transitions. It caps source at 128 KiB, parsed triples at 2,048 and expanded triple lines at 256 KiB. Duplicate statements count against the triple and expanded-byte limits. The SHA-256 digest uses a versioned domain prefix and lexically sorted unique expanded triple lines. Changes to statement order, whitespace, prefix aliases or duplicate statements within the limits preserve the digest.';
-i: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/README.md;
-t: w2a:crates\/workflow\/tests\/workflow_package.rs;
+c: 'The contract digest uses SHA-256 with the prefix tixology-workflow-contract-v1 and a zero byte. It uses the same canonical lines with only the workflow version triple removed. The immutable package digest uses the prefix tixology-workflow-turtle-v1 and a zero byte. It includes the version triple and continues to identify each exact version.';
+i: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/README.md,
+  w2Consent:crates\/workflow\/src\/lib.rs, w2Consent:crates\/workflow\/README.md;
+t: w2a:crates\/workflow\/tests\/workflow_package.rs, w2Consent:crates\/workflow\/tests\/workflow_package.rs;
 r:seeAlso :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
 :workflowPackageEvaluation a k:;
@@ -557,9 +560,9 @@ c: 'Add reads bounded UTF-8 input and parses the Turtle before it creates the ca
 c: 'The CLI parses each stored source again and checks the stored IRI, version and canonical digest against that source. For official provenance, the workflow IRI must occur in the bundled inventory. For a version in the current bundle, the digest must also match the bundled digest for that IRI and version. The CLI retains older and newer versions of known official workflows when their sources and metadata pass validation and their engine and vocabulary match the CLI. For these other versions, the official provenance field is a catalog label. Validation proves source consistency and membership in the known IRI list.';
 c: 'Install and add take the catalog write lock. They add missing entries in one atomic file replacement. The CLI writes and syncs a temporary file in the catalog directory before replacement. On Unix it also syncs the directory. Each installed IRI and version keeps its canonical digest. Adding the same IRI, version and digest leaves the file and its modification time unchanged. A different digest for the same IRI and version returns a nonzero exit and preserves the file. A new version can coexist with existing versions. Local and bundled entries can coexist. A repeated install leaves the file and its modification time unchanged when all bundled versions are present.';
 c: 'Catalog commands return a nonzero exit for a corrupt catalog, an unsupported format, engine, vocabulary or provenance, an unknown official workflow IRI, a duplicate IRI and version or a bundled digest conflict. The CLI also rejects unexpected file types at the catalog directory, file and lock paths. Invalid catalog data stays intact. The format and engine versions are both 1. The catalog holds at most 32 entries and 16 MiB of serialized data. Each source is limited to 128 KiB.';
-c: 'Local tix init and tix init --global install the bundled versions when the catalog file is absent. This step runs before keychain access and service requests. It gives no catalog output. The CLI takes the catalog write lock and checks again that the file is absent before it uses the atomic writer. If the catalog file already exists, setup leaves its bytes and modification time unchanged. This applies also to a catalog that contains only an older version. In this condition, setup can continue while another process holds the catalog write lock.';
+c: 'Local tix init and tix init --global install the bundled versions when the catalog file is absent. This step runs before keychain access and service requests. It gives no catalog output. The CLI takes the catalog write lock and checks again that the file is absent before it uses the atomic writer. If the catalog file already exists, this initial installation step leaves it unchanged and does not take the catalog write lock. Interactive local setup can later add compatible versions with consent.';
 c: 'Local setup checks the origin, project and profile before it creates a catalog. Named site setup checks the target origin and the existing cold-root binding before it creates a catalog. If one of these checks fails, the CLI does not create a catalog.';
-c: 'Install and add write only to the user-global catalog. Repository and worktree enrollment retain their usual behavior. To add bundled versions to an existing catalog, run tix workflow catalog install. Project activation and changes to tix pins require separate server operations under existing project authority.';
+c: 'Install and add write only to the user-global catalog. Repository and worktree enrollment retain their usual behavior. Use tix workflow catalog install to explicitly add bundled versions to an existing catalog. Use tix workflow catalog upgrade for consent-based updates. Project activation and changes to tix pins require separate server operations under existing project authority.';
 i: w2Catalog:crates\/cli\/src\/main.rs\#L142-L151,
   w2Catalog:crates\/cli\/src\/main.rs\#L469-L480,
   w2Catalog:crates\/cli\/src\/main.rs\#L1042-L1053,
@@ -597,7 +600,7 @@ t: w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L10-L22,
   w2Local:crates\/cli\/tests\/workflow_catalog.rs\#L401-L569,
   w2Local:crates\/cli\/tests\/workflow.rs;
 r:seeAlso :agentWorkflows, :officialWorkflowSourceInventory, :workflowPackageValidation,
-  :workflowRuntimePinning, :cliWorkflowProjectChoice, :w2bInitialSourceInventoryChange.
+  :workflowRuntimePinning, :cliWorkflowProjectChoice, :cliWorkflowCatalogConsent, :w2bInitialSourceInventoryChange.
 
 :cliWorkflowProjectChoice a k:;
 u: :cliWorkflowCatalog;
@@ -608,7 +611,7 @@ c: 'The CLI stores format version 1 preferences in tixology/workflow-preferences
 c: 'Select checks that the requested version is installed before it takes the preferences write lock. It reads the preferences before it reads the catalog again. Selected reads the preferences and the catalog in the same order without taking the preferences write lock. Both commands check the file type, schema, format version, canonical origins, project IDs and unique keys for the full preferences file.';
 c: 'Both commands check installed versions and canonical digests only for the target project. Selected returns a nonzero exit if a selection in that project refers to a missing version or a different digest. Select can replace a stale selection with an installed version of the same workflow IRI in that project. It checks the resulting selections before it writes. After the loss of a catalog entry, other projects can still read and write their valid selections.';
 c: 'Reads and writes have a 1 MiB preferences limit. Select writes a changed preference by atomic replacement. A repeated selection leaves the file unchanged.';
-c: 'Install and add preserve existing preferences. Select an earlier installed version to restore that local preference. Server authority controls project activation and existing tix pins.';
+c: 'Install, add and upgrade preserve existing preferences. Select an earlier installed version to restore that local preference. Server authority controls project activation and existing tix pins.';
 i: w2Choice:crates\/cli\/src\/main.rs\#L1049-L1053,
   w2Choice:crates\/cli\/src\/scope_config.rs\#L156-L166,
   w2Choice:crates\/cli\/src\/scope_config.rs\#L294-L310,
@@ -621,6 +624,25 @@ t: w2Choice:crates\/cli\/tests\/workflow_preferences.rs,
   w2ChoiceRecovery:crates\/cli\/tests\/workflow_preferences.rs\#L427-L461,
   w2Choice:crates\/cli\/tests\/workflow_preferences.rs\#L243-L338;
 r:seeAlso :workflowRuntimePinning, :w2bInitialSourceInventoryChange.
+
+:cliWorkflowCatalogConsent a k:;
+u: :cliWorkflowCatalog;
+l: 'Approve and install compatible bundled workflow updates';
+c: 'Run tix workflow catalog consent inspect, enable or revoke offline. These commands return JSON. Inspect reports absent consent without creating files. Enable records each baseline from the installed CLI bundle in tixology/workflow-catalog-consent.json under the user configuration directory. Each baseline records the exact workflow IRI, version, package digest, engine version and vocabulary. Enable can record consent before the baseline package is in the catalog. Revoke records revoked status and clears the baselines. The format 1 record identifies Epiphytic/tixology and the installed CLI bundle. It has a 32 KiB limit and uses locked atomic replacement.';
+c: 'Run tix workflow catalog upgrade --preview for a read-only JSON report. Run tix workflow catalog upgrade to install eligible versions from the installed CLI bundle. The report gives the baseline and candidate versions and package digests, contract equality when known, consent eligibility, status and skip reason.';
+c: 'An update requires enabled consent and an installed official baseline with the exact recorded IRI, version, package digest, engine and vocabulary. The candidate must match the baseline engine, vocabulary and contract digest. A new workflow IRI, a contract change or an unavailable exact baseline cannot authorize an update. Review the bundle and use the explicit catalog commands to restore or approve a baseline.';
+c: 'Upgrade takes the catalog write lock before the consent write lock. It checks the catalog and consent again with both locks held. It adds all eligible versions in one atomic catalog replacement. It preserves all existing versions. A batch over capacity preserves the previous catalog. Preview reports the entry-count limit. The catalog writer also enforces the serialized size limit.';
+c: 'After local tix init saves client configuration, the CLI offers consent when standard input and standard error are terminals and no consent record exists. The prompt shows the publisher and each bundled IRI, version and digest. An explicit Yes enables consent. An explicit No records declined status. The default is No. Empty or invalid input, end of input and unattended setup leave absent consent unset. An explicit consent action that finishes while the prompt is open takes precedence.';
+c: 'Interactive local setup attempts compatible updates when consent is enabled. It reports update skips and errors as warnings. The prompt and update step apply only to default local tix init. The attested installer update hook is subsequent work. Project activation and changes to existing tix pins require server authority. Local updates preserve project selections.';
+i: w2Consent:crates\/cli\/src\/init.rs,
+  w2Consent:crates\/cli\/src\/workflow_catalog.rs,
+  w2Consent:crates\/cli\/src\/workflow_catalog\/consent.rs,
+  w2Consent:crates\/workflow\/README.md\#approve-compatible-updates;
+t: w2Consent:crates\/cli\/src\/workflow_catalog\/consent_tests.rs,
+  w2Consent:crates\/cli\/tests\/workflow_catalog.rs,
+  w2Consent:crates\/workflow\/tests\/workflow_package.rs;
+r:seeAlso :officialWorkflowSourceInventory, :workflowPackageValidation, :cliWorkflowProjectChoice,
+  :workflowRuntimePinning, :w2bInitialSourceInventoryChange.
 
 :cliWorkflowValidation a k:;
 u: :cli;
