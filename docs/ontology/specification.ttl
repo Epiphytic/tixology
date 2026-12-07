@@ -594,6 +594,7 @@ i: d:proposals.rs, d:authority.rs,
   d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs;
 t: qa:live_agent_workflow.py, qa:approval_tui.py, pp:,
   wp:;
+c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
 r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery.
 
 :recoverReviewedTicketEdit a k:;
@@ -801,10 +802,12 @@ l: 'Reconcile a native CLI approval and retry a retained-work rejection once';
 c: 'For a bodyless approval POST within the recovery budget, the CLI uses the same principal to read the exact proposal under current review authority and excludes self-review. After a retained-work HTTP 409, a pending tix edit is eligible for one retry. Signed reads must show the same proposal intent, completed tix status and the unchanged target base version. The service rechecks review authority and mutation constraints on the retry. Recovery returns an approved, stale or ineligible disposition confirmed by signed proposal readback for the same reviewer. An approved tix edit must name the target and exact successor revision in the receipt. A lost reply permits receipt reconciliation only. An unconfirmed recovery returns exit 3 and directs the reviewer to inspect the proposal and target before another approval. The PR 39 helper disables native recovery in its approval child to preserve the attempt count in its own receipt. Its read probes inherit the bounded caller budget and still allow one initial read at zero.';
 i: recoveryHead:crates\/cli\/src\/retry\/approval.rs, recoveryHead:crates\/cli\/src\/retry.rs,
   cliRecovery:crates\/cli\/src\/agent.rs, recoveryFollowup:integrations\/agent-turn\/scripts\/review-apply.py,
-  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py;
+  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+  cl:retry\/approval.rs, cl:session.rs;
+c: 'If the recovery deadline expires or SIGINT, SIGTERM or SIGHUP stops the retained-work wait before the retry, the CLI returns exit 3 with empty stdout. Stderr reports that the last read showed a pending proposal. Use tix approvals show with the proposal ID to check the current decision. When retained work ends, run tix approve with the same ID only if the proposal is still pending and the reviewed version still matches.';
 t: recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs, recoveryHead:qa\/approval_recovery.py,
-  recoveryFollowup:qa\/test_review_apply.py;
-r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange.
+  recoveryFollowup:qa\/test_review_apply.py, qa:approval_recovery.py;
+r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange, :pendingApprovalWaitChange.
 
 :cliWatchRecovery a k:;
 u: :cli;

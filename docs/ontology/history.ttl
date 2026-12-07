@@ -1540,7 +1540,9 @@ ev: w2Plan:\#2c-persist-role-handoffs-and-evidence, w2Plan:\#2d-reconcile-merges
 
 :taskPriorityChange a pr:;
 l: 'feat(tasks): prioritize eligible tix';
-no: 55; :url <pull/55>; s: 'open';
+no: 55; :url <pull/55>; s: 'merged';
+m: c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0;
+at: '2026-12-07T06:11:25Z'^^dt:;
 ev: <pull/55>, <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff;
 on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
 n: 'Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. The task profiler checks rank order and ready pagination for representative workloads distributed across up to 256 priority levels, and reports ready, claim, heartbeat and complete latency. This change updates both repository ontologies and reconciles the confirmed merges of PRs 51, 52 and 56.';
@@ -1912,8 +1914,10 @@ ev: b:docs\/intent-at-intake.md, test:agent_context.rs, st:.
 :history :includes :boundFileActivityChange.
 
 :boundFileActivityChange a pr:;
-no: 60; :url <pull/60>; s: 'open';
-l: 'Batch worktree file activity for bound host runs';
+no: 60; :url <pull/60>; s: 'merged';
+l: 'feat(agent-turn): batch worktree file activity';
+m: c:3056f781d121789098a718f9028770c7f05f3820;
+at: '2026-12-07T06:25:09Z'^^dt:;
 i: 'agent-activity-dashboard-file-batches';
 f: :agentActivityPlan, :boundHostActivityChange, :taskActionEvidencePr;
 on: :boundFileActivity, :boundHostActivity, :taskActionEvidence, rg:;
@@ -1986,3 +1990,22 @@ in: :devTestDeploymentChange;
 on: :devTestDeployment, cfsite:;
 n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
 ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.
+
+:history :includes :pendingApprovalWaitChange.
+
+:pendingApprovalWaitChange a :Change;
+l: 'Report the last pending proposal after a CLI approval wait';
+f: :cliTransientRecoveryChange;
+on: :cliApprovalRecovery, :reviewedProposals, rg:;
+n: 'On base 3056f78, changes the CLI response when a retained-work approval wait ends at the recovery deadline or because of a signal before the retry. Updates both repository ontologies and records the confirmed merges of PRs 55 and 60.';
+n: 'The timeout fixture failed on the base because stderr gave only the general unverified-outcome message. The signed fixture passed on native SQLite and local workerd. It checks exit 3, empty stdout, the proposal inspection and retry instructions, and a pending proposal after timeout and SIGINT. The signal case checks that the original HTTP 409 was the only approval POST. The successful case checks one retry and the exact approved receipt at version 2. The measured interval from the start of the completion request through verified readback was 170.7 ms on native SQLite and 152.6 ms on local workerd.';
+ev: c:3056f781d121789098a718f9028770c7f05f3820, <pull/55>, <pull/60>,
+  cs:retry\/approval.rs, cs:session.rs, qa:approval_recovery.py, st:, ht:, ot:.
+
+:reportLastPendingApprovalBeforeRetry a d:;
+l: 'Report a pending observation when the retained-work wait stops before the retry';
+in: :pendingApprovalWaitChange;
+f: :verifyNativeApprovalBeforeRetry;
+on: :cliApprovalRecovery, :reviewedProposals;
+n: 'Keep exit 3 because the last signed observation can become out of date. Give the reviewer the command to read the current decision. Allow a new approval only when retained work ends, the proposal is still pending and the reviewed version still matches. After a retry starts, use the signed receipt to confirm the outcome.';
+ev: cs:retry\/approval.rs, cs:session.rs, qa:approval_recovery.py.

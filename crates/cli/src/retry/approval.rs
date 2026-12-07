@@ -45,6 +45,7 @@ pub(super) fn recover(
         id,
         route: format!("/proposals/{id}"),
         principal,
+        waiting: false,
     };
     let reason = match cause {
         Cause::RetainedWork => "retained_work",
@@ -60,13 +61,32 @@ pub(super) fn recover(
             "unresolved"
         },
     );
-    Some(observed.ok_or_else(|| unresolved(id)))
+    Some(observed.ok_or_else(|| {
+        if flow.waiting && (interrupted() || Instant::now() >= flow.recovery.deadline()) {
+            pending(id)
+        } else {
+            unresolved(id)
+        }
+    }))
 }
 
 fn unresolved(id: &str) -> CliError {
     unknown_outcome(format!(
         "Approval for proposal {id} could not be verified. Run tix approvals show {id} and check the target and reviewed version before attempting another approval."
     ))
+}
+
+fn pending(id: &str) -> CliError {
+    unknown_outcome(format!(
+        "Approval for proposal {id} was last observed pending. Run tix approvals show {id} to check the decision. When retained work finishes, rerun tix approve {id} if the proposal remains pending and the reviewed version still matches."
+    ))
+}
+
+fn interrupted() -> bool {
+    #[cfg(not(test))]
+    return crate::session::SignalHandler::interrupted();
+    #[cfg(test)]
+    false
 }
 
 struct Approval<'a, 'transport> {
@@ -78,6 +98,7 @@ struct Approval<'a, 'transport> {
     id: &'a str,
     route: String,
     principal: String,
+    waiting: bool,
 }
 
 impl Approval<'_, '_> {
@@ -119,9 +140,15 @@ impl Approval<'_, '_> {
             return None;
         }
         let ticket = ticket?;
+        #[cfg(not(test))]
+        let _signals = crate::session::SignalHandler::install().ok()?;
+        self.waiting = true;
         let status_route = format!("/tasks/{}/status", ticket.id);
         let node_route = format!("/nodes/{}", ticket.id);
         loop {
+            if interrupted() {
+                return None;
+            }
             let status = self.read(&status_route)?;
             let node = self.read(&node_route)?;
             if status["id"] != ticket.id
@@ -140,7 +167,8 @@ impl Approval<'_, '_> {
                 retry_after: Duration::ZERO,
                 not_sent: true,
                 error: unresolved(self.id),
-            }) {
+            }) || interrupted()
+            {
                 return None;
             }
             proposal = self.proposal()?;
@@ -161,9 +189,10 @@ impl Approval<'_, '_> {
             return confirm(proposal, &self.principal, Some(&ticket));
         }
         let deadline = self.recovery.deadline();
-        if Instant::now() >= deadline {
+        if interrupted() || Instant::now() >= deadline {
             return None;
         }
+        self.waiting = false;
         let _ = (self.exchange)(self.request, self.url, Some(deadline), true);
         let receipt = self.proposal()?;
         if intent_digest(&receipt)? != digest {
