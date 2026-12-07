@@ -19,6 +19,7 @@ use crate::{
 };
 
 mod build_dispatch;
+mod builder_ready;
 
 pub(super) use build_dispatch::{ARTIFACT_COMMITTED, build_dispatch_transition};
 
@@ -77,6 +78,18 @@ struct BuilderScope {
     grant: Grant,
     enrollment_event: String,
     rework: Option<ReworkBuilderEnrollment>,
+}
+
+struct FreshBuilderClaim<'a> {
+    attempt: i64,
+    state: &'a str,
+    expected_generation: Option<i64>,
+    lease_seconds: i64,
+}
+
+struct FreshBuilderLease {
+    generation: i64,
+    expires_at: i64,
 }
 
 fn conflict(message: &str) -> Failure {
@@ -288,14 +301,7 @@ impl Operation<'_> {
         // Authorize the requested attempt before reading any cached receipt.
         // An exact replay may still be authorized after a replacement opens.
         if rework_preview_digest(&binding.digest) {
-            let enrollment = self.rework_builder_enrollment(binding, Some(attempt))?;
-            let grant =
-                self.live_rework_builder_grant(node, &enrollment, grant_id, &self.req.principal)?;
-            return Ok(BuilderScope {
-                grant,
-                enrollment_event: enrollment.enrollment_event.clone(),
-                rework: Some(enrollment),
-            });
+            return self.scoped_rework_builder(binding, node, Some(attempt), grant_id);
         }
         let (grant, enrollment) = self.scoped_artifact_enrollment(binding, node, grant_id)?;
         Ok(BuilderScope {
@@ -305,6 +311,23 @@ impl Operation<'_> {
                 .ok_or_else(Failure::internal)?
                 .to_owned(),
             rework: None,
+        })
+    }
+
+    fn scoped_rework_builder(
+        &self,
+        binding: &EnrollmentBinding,
+        node: &StoredNode,
+        attempt: Option<i64>,
+        grant_id: &str,
+    ) -> Result<BuilderScope, Failure> {
+        let enrollment = self.rework_builder_enrollment(binding, attempt)?;
+        let grant =
+            self.live_rework_builder_grant(node, &enrollment, grant_id, &self.req.principal)?;
+        Ok(BuilderScope {
+            grant,
+            enrollment_event: enrollment.enrollment_event.clone(),
+            rework: Some(enrollment),
         })
     }
 
@@ -377,6 +400,75 @@ impl Operation<'_> {
         Ok(())
     }
 
+    fn fresh_builder_lease(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        scope: &BuilderScope,
+        claim: FreshBuilderClaim<'_>,
+    ) -> Result<FreshBuilderLease, Failure> {
+        self.require_preview_attempt(
+            node,
+            binding,
+            claim.attempt,
+            &scope.enrollment_event,
+            claim.state,
+        )?;
+
+        let latest = self
+            .query(
+                "SELECT generation, expires_at FROM workflow_role_lease_claims
+             WHERE task_id = ?1 AND attempt = ?2 AND role = ?3
+             ORDER BY generation DESC LIMIT 1",
+                &[json!(node.id), json!(claim.attempt), json!(BUILDER)],
+            )?
+            .pop();
+        let expected = if let Some(latest) = latest {
+            let generation = latest["generation"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?;
+            if latest["expires_at"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?
+                > self.now_micros
+                && !self.builder_hold_fenced(
+                    &node.id,
+                    claim.attempt,
+                    generation,
+                    &binding.digest,
+                )?
+            {
+                return Err(conflict("workflow builder lease is still active"));
+            }
+            generation
+        } else {
+            0
+        };
+        if claim
+            .expected_generation
+            .is_some_and(|requested| requested != expected)
+        {
+            return Err(conflict("workflow builder lease generation is stale"));
+        }
+        let generation = expected
+            .checked_add(1)
+            .ok_or_else(|| conflict("lease generation is exhausted"))?;
+        let requested = self
+            .now_micros
+            .checked_add(claim.lease_seconds * MICROS_PER_SECOND)
+            .ok_or_else(Failure::internal)?;
+        let expires_at = scope.grant.expires_at.map_or(requested, |seconds| {
+            requested.min(seconds.saturating_mul(MICROS_PER_SECOND))
+        });
+        if expires_at <= self.now_micros {
+            return Err(Failure::forbidden());
+        }
+        Ok(FreshBuilderLease {
+            generation,
+            expires_at,
+        })
+    }
+
     pub(super) fn claim_preview_lease(&self, id: &str) -> Result<Value, Failure> {
         let node = self.preview_read_node(id)?;
         let input: LeaseClaim = self.parse()?;
@@ -419,54 +511,17 @@ impl Operation<'_> {
             return replay(prior, &request_digest);
         }
         self.require_unused_preview_key(&key)?;
-        self.require_preview_attempt(
+        let lease = self.fresh_builder_lease(
             &node,
             &binding,
-            input.attempt,
-            &scope.enrollment_event,
-            &input.expected_state,
+            &scope,
+            FreshBuilderClaim {
+                attempt: input.attempt,
+                state: &input.expected_state,
+                expected_generation: Some(input.expected_generation),
+                lease_seconds: input.lease_seconds,
+            },
         )?;
-
-        let latest = self
-            .query(
-                "SELECT generation, expires_at FROM workflow_role_lease_claims
-             WHERE task_id = ?1 AND attempt = ?2 AND role = ?3
-             ORDER BY generation DESC LIMIT 1",
-                &[json!(id), json!(input.attempt), json!(BUILDER)],
-            )?
-            .pop();
-        let expected = if let Some(latest) = latest {
-            let generation = latest["generation"]
-                .as_i64()
-                .ok_or_else(Failure::internal)?;
-            if latest["expires_at"]
-                .as_i64()
-                .ok_or_else(Failure::internal)?
-                > self.now_micros
-                && !self.builder_hold_fenced(id, input.attempt, generation, &binding.digest)?
-            {
-                return Err(conflict("workflow builder lease is still active"));
-            }
-            generation
-        } else {
-            0
-        };
-        if input.expected_generation != expected {
-            return Err(conflict("workflow builder lease generation is stale"));
-        }
-        let generation = expected
-            .checked_add(1)
-            .ok_or_else(|| conflict("lease generation is exhausted"))?;
-        let requested = self
-            .now_micros
-            .checked_add(input.lease_seconds * MICROS_PER_SECOND)
-            .ok_or_else(Failure::internal)?;
-        let expires = scope.grant.expires_at.map_or(requested, |seconds| {
-            requested.min(seconds.saturating_mul(MICROS_PER_SECOND))
-        });
-        if expires <= self.now_micros {
-            return Err(Failure::forbidden());
-        }
         self.query(
             &format!(
                 "INSERT INTO workflow_role_lease_claims
@@ -479,13 +534,13 @@ impl Operation<'_> {
                 json!(id),
                 json!(input.attempt),
                 json!(BUILDER),
-                json!(generation),
+                json!(lease.generation),
                 json!(binding.digest),
                 json!(binding.revision),
                 json!(ARTIFACT_READY),
                 json!(self.req.principal),
                 json!(scope.grant.id),
-                json!(expires),
+                json!(lease.expires_at),
                 json!(self.req.event_id),
                 json!(input.idempotency_key),
                 json!(request_digest),
