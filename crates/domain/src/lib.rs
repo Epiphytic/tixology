@@ -36,6 +36,7 @@ mod workflow_artifacts;
 mod workflow_enrollment;
 mod workflow_events;
 mod workflow_packages;
+mod workflow_reviews;
 
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{
@@ -102,6 +103,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0018_workflow_transition_receipts.sql"),
     include_str!("../../../migrations/0019_workflow_enrollment.sql"),
     include_str!("../../../migrations/0020_workflow_artifacts.sql"),
+    include_str!("../../../migrations/0021_workflow_review_authority.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -365,6 +367,7 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events"]) => false,
+        ("POST", ["workflow", "review-authority"]) => true,
         ("GET", ["tasks", id, "workflow", "artifacts", sha256]) => {
             return operation
                 .read_workflow_artifact(id, sha256)
@@ -458,6 +461,7 @@ fn dispatch_with_context(
         ["search", "rebuild"] => operation.rebuild_search(),
         ["phases"] => operation.create_workflow_phase(),
         ["phases", "authority"] => operation.designate_phase_authority(),
+        ["workflow", "review-authority"] => operation.designate_workflow_reviewer(),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),
         ["phases", id, "prerequisites"] => operation.add_phase_prerequisite(id),

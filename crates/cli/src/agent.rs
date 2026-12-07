@@ -489,6 +489,10 @@ pub(crate) fn dispatch(
         credentials,
     };
     match command {
+        Command::Workflow(WorkflowCommand::Review(review)) => {
+            let request = review.request(|fetch| c.query(fetch))?;
+            print_json(&c.query(request)?)?;
+        }
         Command::Ticket(cmd) => {
             print_json(&c.query(cmd.request(origin, project).map_err(input_error)?)?)?
         }

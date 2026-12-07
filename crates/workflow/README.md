@@ -171,7 +171,20 @@ For either built-in workflow, the enrolled builder signs
 revision, an idempotency key, and the same `enrollment_grant_id` recorded at
 enrollment. Include an `artifact` object with `base` and `head` Git commit
 hashes, the lowercase `sha256` of the patch bytes, and the UTF-8 `patch`.
-Generate the patch with `git diff --binary --no-ext-diff --no-textconv BASE HEAD`.
+Generate the same byte representation that the reviewer CLI checks:
+
+```sh
+git --no-pager --no-replace-objects -c core.quotePath=true \
+  -c diff.suppressBlankEmpty=false diff \
+  --binary --full-index --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ \
+  --diff-algorithm=myers --indent-heuristic --find-renames=50% --no-relative \
+  -U3 --inter-hunk-context=0 -O/dev/null --submodule=short --ignore-submodules=none \
+  BASE HEAD --
+```
+
+Use matching Git versions and patch-affecting repository settings for build and
+review. For an earlier artifact with abbreviated index lines, the CLI also checks
+the exact historical format. Its index abbreviations can vary by repository.
 The patch limit is 32 KiB and the signed JSON envelope limit is 64 KiB,
 including any JSON escaping.
 
@@ -186,11 +199,69 @@ transition.
 Readers with task read authority can discover the digest and other artifact
 metadata at `GET /tasks/ID/workflow` and retrieve the bytes at
 `GET /tasks/ID/workflow/artifacts/SHA256`. The server validates the byte
-digest and records the builder's signed commit IDs. The ontology-review
-adapter must verify that the retrieved patch matches the declared base and
-head before it can record approval. Ontology review and role dispatch need
-their own adapters.
+digest and records the builder's signed commit IDs.
 
-Use `python3 qa/workflow_artifact_recovery.py` from the repository root to
-verify retrieval and replay across abrupt host restarts on SQLite and local
-workerd. Add `--patch-bytes 32768` to exercise the patch size limit.
+### Approval of an exact artifact
+
+Both built-in workflow digests support ontology approval followed by technical
+approval. The immutable 1.0 packages name the technical step
+`approve-tix-transition` and its state `tix-ready`. In these pins the second
+approval is the required technical review. The optional tix-authorization
+gate and integration adapter are unavailable. Status exposes the installed
+`review_stage` as `ontology` or `technical`.
+
+The project workflow root designates a live task APPROVE grant using
+`POST /workflow/review-authority` with
+`{"grant":"GRANT_ID","stage":"ontology"}` or
+`{"grant":"GRANT_ID","stage":"technical"}`. Use a distinct grant for each
+stage. Ordinary phase approval does not confer artifact review authority.
+The server requires task read authority and the live designated review
+grant on the task path. It checks the reviewer and grant ancestry against
+the builder and enrollment issuer, and requires that the technical reviewer
+be independent of the ontology reviewer and their approval lineage.
+
+After inspecting the artifact and the Git objects in a trusted reviewer
+repository, run the applicable approval command with the review findings:
+
+```sh
+tix workflow review TASK ontology --artifact PATCH_SHA256 --repo /path/to/repo \
+  --operation-key ONTOLOGY_OPERATION --findings 'Ontology review findings'
+tix workflow review TASK technical --artifact PATCH_SHA256 --repo /path/to/repo \
+  --ontology-event ONTOLOGY_EVENT_ID --operation-key TECHNICAL_OPERATION \
+  --findings 'Technical review findings'
+```
+
+Use `event_id` from the ontology approval receipt for the technical command.
+The CLI retrieves the named artifact, checks the patch byte length and SHA-256,
+requires both declared objects to be local Git commits, and byte-compares
+the stored patch to the diff of those commits. Git replacement objects,
+external diff, text conversion and lazy fetching are disabled. The command
+uses a trusted local Git executable and repository without checking out,
+applying, building, pushing or fetching the patch. Separate reviewer OS
+custody protects the signer, executable and Git repository from the builder.
+
+The CLI then signs the task URL, exact pin, state and effective work revision
+with an attestation naming the artifact event, patch SHA-256, base, head and
+findings. The technical attestation also names the ontology approval event.
+The server accepts body-bound Nostr and JWT/OIDC DPoP review requests. It
+authenticates the independent scoped reviewer and checks the attestation
+against the stored artifact and prior approval. The reviewer is trusted
+to use the CLI verification or independently perform the same Git check.
+Neither host accesses a Git repository or treats findings as executable.
+The workflow transaction records the decision and advances the pinned
+state together. Status exposes the recorded attestation under
+`artifact_reviews`. Repeating the same command and operation key with live
+review authority returns the original receipt.
+
+The 1.0 pins support one artifact and one approval per stage. A reviewer
+with changes to request withholds approval. A changed work revision
+blocks review of the original artifact. These pins remain at their current
+state in either case. Rework needs a versioned package with a
+review-to-rework transition, generation-scoped artifact and review receipts,
+a new submission transition, and invalidation of all approvals on the
+superseded artifact. Existing pins require an authorized migration before
+entering that path. Integration-ready records completion of review only.
+
+Run `python3 qa/workflow_artifact_recovery.py` from the repository root to
+verify retrieval and review replay across abrupt host restarts on SQLite
+and local workerd. Add `--patch-bytes 32768` to exercise the patch size limit.

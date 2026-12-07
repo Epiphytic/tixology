@@ -19,7 +19,7 @@ const ARTIFACT_COLUMNS: &str =
     "a.task_id, a.sha256, a.base, a.head, a.bytes, r.digest AS workflow_digest,
     r.work_revision, r.event_id";
 
-fn valid_sha256(digest: &str) -> bool {
+pub(super) fn valid_sha256(digest: &str) -> bool {
     digest.len() == 64
         && digest
             .bytes()

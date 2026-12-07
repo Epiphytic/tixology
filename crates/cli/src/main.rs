@@ -17,6 +17,7 @@ mod setup;
 mod trace_report;
 mod trace_store;
 mod watch_runtime;
+mod workflow_review;
 mod workload_tls;
 
 use std::{
@@ -141,6 +142,8 @@ enum WorkflowCommand {
     Validate { file: std::path::PathBuf },
     /// Read the task's pinned workflow from the project
     Status { id: String },
+    /// Approve an explicitly identified Git artifact after verifying its local commits
+    Review(workflow_review::Args),
 }
 
 #[derive(Subcommand)]
@@ -151,7 +154,7 @@ enum Command {
     /// Collect, inspect or delete checkout-scoped execution traces
     #[command(subcommand)]
     Trace(execution_trace::Control),
-    /// Inspect a declarative workflow package
+    /// Inspect workflows and review artifacts
     #[command(subcommand)]
     Workflow(WorkflowCommand),
     /// Track worker processes and collect retired credentials
@@ -454,7 +457,7 @@ impl Command {
                 Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)
             }
             Self::Trace(_)
-            | Self::Workflow(WorkflowCommand::Validate { .. })
+            | Self::Workflow(WorkflowCommand::Validate { .. } | WorkflowCommand::Review(_))
             | Self::Session(_)
             | Self::Ticket(_)
             | Self::Credentials(_)

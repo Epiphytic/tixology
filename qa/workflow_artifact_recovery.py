@@ -1,4 +1,4 @@
-"""Exercise signed artifact upload and retrieval across killed local host processes."""
+"""Exercise signed artifact and review handoffs across killed local host processes."""
 import argparse
 import os
 from pathlib import Path
@@ -13,8 +13,8 @@ def exercise(host, size, native_binary=None):
         storage = Path(directory) / "storage"
         storage.mkdir()
         options = {"executable": native_binary} if host is native else {}
-        for phase in ("enroll", "submit", "retrieve"):
-            with host(storage, crash_on_exit=phase != "retrieve", **options) as origin:
+        for phase in ("enroll", "submit", "retrieve", "ontology", "technical", "review-replay"):
+            with host(storage, crash_on_exit=phase != "review-replay", **options) as origin:
                 print(f"{host.__name__} {phase}", flush=True)
                 subprocess.run(
                     [

@@ -85,17 +85,21 @@ impl Operation<'_> {
             let steps = package
                 .steps_at(state)
                 .map(|(role, event, transition)| {
-                    let unavailable = match workflow_adapter(digest, transition.id()) {
+                    let adapter = workflow_adapter(digest, transition.id());
+                    let unavailable = match adapter {
                         Some(WorkflowAdapter::Enrollment) => {
                             self.enrollment_blocker(id, &node.path, &pin)?
                         }
                         Some(WorkflowAdapter::Artifact) => {
                             self.artifact_blocker(&node, digest, revision)?
                         }
+                        Some(adapter) if adapter.is_artifact_review() => {
+                            self.artifact_review_blocker(&node, digest, revision, adapter)?
+                        }
                         Some(adapter) => self.intake_blocker(id, &node.path, adapter)?,
                         None => Some("missing_adapter"),
                     };
-                    Ok(json!({
+                    let mut step = json!({
                         "transition": transition.id(),
                         "role": role,
                         "event": event,
@@ -103,13 +107,24 @@ impl Operation<'_> {
                         "required_evidence": transition.evidence().iter()
                             .map(|item| item.name()).collect::<Vec<_>>(),
                         "unavailable": unavailable,
-                    }))
+                    });
+                    match adapter {
+                        Some(WorkflowAdapter::OntologyReview) => {
+                            step["review_stage"] = json!("ontology")
+                        }
+                        Some(WorkflowAdapter::TechnicalReview) => {
+                            step["review_stage"] = json!("technical")
+                        }
+                        _ => {}
+                    }
+                    Ok(step)
                 })
                 .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
             result["receipts"] = json!(self.workflow_receipts(id)?);
             if let Some(artifact) = self.workflow_artifact_metadata(id)? {
                 result["artifact"] = artifact;
+                result["artifact_reviews"] = json!(self.workflow_artifact_reviews(id)?);
             }
         }
         Ok(result)

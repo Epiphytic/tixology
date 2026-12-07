@@ -227,7 +227,7 @@ impl Operation<'_> {
             .min_by(|left, right| left.id.cmp(&right.id)))
     }
 
-    fn has_workflow_root(&self) -> Result<bool, Failure> {
+    pub(super) fn has_workflow_root(&self) -> Result<bool, Failure> {
         Ok(self.workflow_root()?.is_some())
     }
 

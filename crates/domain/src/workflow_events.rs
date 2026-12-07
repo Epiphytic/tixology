@@ -13,6 +13,7 @@ use crate::{
     validate_id,
     workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
+    workflow_reviews::Review,
 };
 
 const PHASE_PACKAGE: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
@@ -40,6 +41,7 @@ struct SignedStep {
     proposal_id: Option<String>,
     enrollment_grant_id: Option<String>,
     artifact: Option<Artifact>,
+    review: Option<Review>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +70,14 @@ pub(super) enum WorkflowAdapter {
     Suggestion,
     Enrollment,
     Artifact,
+    OntologyReview,
+    TechnicalReview,
+}
+
+impl WorkflowAdapter {
+    pub(super) fn is_artifact_review(self) -> bool {
+        matches!(self, Self::OntologyReview | Self::TechnicalReview)
+    }
 }
 
 pub(super) fn workflow_adapter(digest: &str, transition: &str) -> Option<WorkflowAdapter> {
@@ -78,6 +88,12 @@ pub(super) fn workflow_adapter(digest: &str, transition: &str) -> Option<Workflo
             Some(WorkflowAdapter::Enrollment)
         }
         (PHASE_PACKAGE | SUGGESTION_PACKAGE, SUBMIT_TRANSITION) => Some(WorkflowAdapter::Artifact),
+        (PHASE_PACKAGE | SUGGESTION_PACKAGE, crate::workflow_reviews::ONTOLOGY_APPROVE) => {
+            Some(WorkflowAdapter::OntologyReview)
+        }
+        (PHASE_PACKAGE | SUGGESTION_PACKAGE, crate::workflow_reviews::TECHNICAL_APPROVE) => {
+            Some(WorkflowAdapter::TechnicalReview)
+        }
         _ => None,
     }
 }
@@ -111,6 +127,17 @@ impl Operation<'_> {
             return Err(Failure::bad_request(
                 "only artifact submission requires an artifact",
             ));
+        }
+        if adapter.is_artifact_review() != step.review.is_some() {
+            return Err(Failure::bad_request(
+                "only artifact review requires a review attestation",
+            ));
+        }
+        if let Some(review) = &step.review {
+            if !matches!(self.mechanism, Some("nostr" | "jwt_dpop" | "oidc_dpop")) {
+                return Err(Failure::forbidden());
+            }
+            review.validate(adapter)?;
         }
         let builder_scope = if matches!(
             adapter,
@@ -149,13 +176,32 @@ impl Operation<'_> {
             None
         };
         let grants = if builder_scope.is_none() {
-            let grants = self.workflow_approval_grants(&node.path)?;
+            let grants = if adapter.is_artifact_review() {
+                self.workflow_review_grants(&node.path, adapter)?
+            } else {
+                self.workflow_approval_grants(&node.path)?
+            };
             if grants.is_empty() {
                 return Err(Failure::forbidden());
             }
             grants
         } else {
             Vec::new()
+        };
+        let artifact_review = if let Some(review) = &step.review {
+            let artifact =
+                self.review_artifact(id, &step.workflow_digest, step.expected_revision)?;
+            let authority = self.artifact_review_authority(&node, adapter, &artifact, &grants)?;
+            let mut evidence = review.evidence(adapter, &artifact, &authority)?;
+            evidence["credential_mechanism"] = json!(self.mechanism);
+            Some((
+                authority.grant,
+                authority.lineage,
+                evidence,
+                Some(authority.builder),
+            ))
+        } else {
+            None
         };
         let mut fingerprint_fields = vec![
             json!(id),
@@ -173,6 +219,9 @@ impl Operation<'_> {
         }
         if let Some(artifact) = &step.artifact {
             fingerprint_fields.push(artifact.evidence());
+        }
+        if let Some(review) = &step.review {
+            fingerprint_fields.push(review.attestation());
         }
         let fingerprint = digest_json(
             b"tixology-workflow-request-v1\0",
@@ -254,6 +303,14 @@ impl Operation<'_> {
                 enrollment.evidence,
                 Some(self.req.principal.clone()),
             )
+        } else if let Some(artifact_review) = artifact_review {
+            if !self.workflow_phase_ready(id)? {
+                return Err(Failure::new(
+                    409,
+                    "workflow phase or task prerequisite is blocked",
+                ));
+            }
+            artifact_review
         } else {
             let proposal = step
                 .proposal_id
@@ -284,6 +341,9 @@ impl Operation<'_> {
             WorkflowAdapter::Suggestion => b"tixology-workflow-suggestion-evidence-v1\0",
             WorkflowAdapter::Enrollment => b"tixology-workflow-enrollment-evidence-v1\0",
             WorkflowAdapter::Artifact => b"tixology-workflow-artifact-evidence-v1\0",
+            WorkflowAdapter::OntologyReview | WorkflowAdapter::TechnicalReview => {
+                b"tixology-workflow-artifact-review-evidence-v1\0"
+            }
         };
         let evidence_digest = digest_json(evidence_domain, &evidence);
         let package = self.pinned_workflow_package(&step.workflow_digest)?;
@@ -374,7 +434,7 @@ impl Operation<'_> {
         Ok(None)
     }
 
-    fn reviewer_conferred_action(
+    pub(super) fn reviewer_conferred_action(
         &self,
         subject: &str,
         path: &str,
@@ -427,9 +487,7 @@ impl Operation<'_> {
         let excluded = match adapter {
             WorkflowAdapter::Phase => Some(intake.accepted_by.as_str()),
             WorkflowAdapter::Suggestion => None,
-            WorkflowAdapter::Enrollment | WorkflowAdapter::Artifact => {
-                return Err(Failure::internal());
-            }
+            _ => return Err(Failure::internal()),
         };
         if self
             .independent_intake_grant(&intake, path, grants, excluded, false)?
@@ -511,6 +569,10 @@ impl Operation<'_> {
                 Evidence::WorktreeEnrollment,
             ),
             WorkflowAdapter::Artifact => (AdapterOperation::SubmitArtifact, Evidence::Artifact),
+            WorkflowAdapter::OntologyReview => {
+                (AdapterOperation::ReviewOntology, Evidence::OntologyReview)
+            }
+            WorkflowAdapter::TechnicalReview => (AdapterOperation::ReviewTix, Evidence::TixReview),
         };
         let (role, event, _) = package
             .steps_at(&step.expected_state)

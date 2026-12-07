@@ -749,6 +749,12 @@ fn suggestion_intake_requires_the_original_approved_followup_and_reviewer() {
     let workflow = p.check(2, "GET", "/tasks/approved/workflow", None, 200);
     assert_eq!(workflow["artifact"]["workflow_digest"], POOL);
 
+    designate_review(&p, "suggestion-reviewer", "ontology");
+    install_review_grant(&p, 5, "pool-builder-review-authority", "ontology");
+    install_review_grant(&p, 6, "pool-issuer-review-authority", "technical");
+    install_review_grant(&p, 8, "pool-technical-reviewer", "technical");
+    complete_independent_reviews(&p, "approved", 5);
+
     post(
         &p,
         1,
@@ -1307,6 +1313,517 @@ fn artifact_event(grant_id: &str, patch: &str) -> Value {
     })
 }
 
+const ONTOLOGY_APPROVE: &str =
+    "https://tixology.dev/workflows/reviewed-build#approve-ontology-transition";
+const TECHNICAL_APPROVE: &str =
+    "https://tixology.dev/workflows/reviewed-build#approve-tix-transition";
+const TECHNICAL_READY: &str = "https://tixology.dev/workflows/reviewed-build#tix-ready";
+const INTEGRATION_READY: &str = "https://tixology.dev/workflows/reviewed-build#integration-ready";
+
+fn review_event(artifact: &Value, transition: &str, state: &str, key: &str) -> Value {
+    json!({
+        "idempotency_key": key,
+        "workflow_digest": artifact["workflow_digest"],
+        "transition": transition,
+        "expected_state": state,
+        "expected_revision": artifact["work_revision"],
+        "review": {
+            "artifact_event_id": artifact["event_id"],
+            "base": artifact["base"],
+            "head": artifact["head"],
+            "sha256": artifact["sha256"],
+            "verification": "localGitDiff",
+            "findings": "Reviewed the exact base and head"
+        }
+    })
+}
+
+fn designate_review(p: &Project, grant: &str, stage: &str) {
+    post(
+        p,
+        1,
+        "/workflow/review-authority",
+        json!({"grant":grant,"stage":stage}),
+        201,
+    );
+}
+
+fn install_review_grant(p: &Project, key: u8, id: &str, stage: &str) {
+    post(
+        p,
+        1,
+        "/grants",
+        json!({"id":id,"parent_id":"root-task","recipient":pubkey(key),
+               "branch":"/task/release/","actions":["read","approve"]}),
+        201,
+    );
+    designate_review(p, id, stage);
+}
+
+fn complete_independent_reviews(p: &Project, task: &str, rejected_principal: u8) {
+    let route = format!("/tasks/{task}/workflow/events");
+    let status = format!("/tasks/{task}/workflow");
+    let workflow = p.check(2, "GET", &status, None, 200);
+    let artifact = &workflow["artifact"];
+    let mut ontology = review_event(artifact, ONTOLOGY_APPROVE, ONTOLOGY_READY, "ontology-ok");
+    let mut technical = review_event(artifact, TECHNICAL_APPROVE, TECHNICAL_READY, "technical-ok");
+    technical["review"]["ontology_event_id"] = json!("d".repeat(64));
+
+    post(p, 7, &route, ontology.clone(), 404);
+    post(p, rejected_principal, &route, ontology.clone(), 403);
+    post(p, 1, &route, ontology.clone(), 403);
+    post(p, 8, &route, technical.clone(), 409);
+    let mut changes_requested = ontology.clone();
+    changes_requested["transition"] =
+        json!("https://tixology.dev/workflows/reviewed-build#request-changes-transition");
+    post(p, 2, &route, changes_requested, 409);
+
+    let mut malformed = ontology.clone();
+    malformed["review"]["verification"] = json!("trustMe");
+    post(p, 2, &route, malformed, 400);
+    let mut malformed = ontology.clone();
+    malformed["review"]["outcome"] = json!("changes_requested");
+    post(p, 2, &route, malformed, 400);
+    let mut malformed = ontology.clone();
+    malformed.as_object_mut().unwrap().remove("review");
+    post(p, 2, &route, malformed, 400);
+    let mut stale = ontology.clone();
+    stale["expected_revision"] = json!(2);
+    post(p, 2, &route, stale, 409);
+    let mut stale = ontology.clone();
+    stale["review"]["artifact_event_id"] = json!("c".repeat(64));
+    post(p, 2, &route, stale, 409);
+    let mut stale = ontology.clone();
+    stale["review"]["base"] = json!("e".repeat(40));
+    post(p, 2, &route, stale, 409);
+    assert_eq!(
+        p.check(2, "GET", &status, None, 200)["workflow"]["state"],
+        ONTOLOGY_READY,
+    );
+
+    let ontology_receipt = post(p, 2, &route, ontology.clone(), 200);
+    assert_eq!(ontology_receipt["to_state"], TECHNICAL_READY);
+    assert_eq!(post(p, 2, &route, ontology.clone(), 200), ontology_receipt);
+    ontology["review"]["findings"] = json!("A different review");
+    post(p, 2, &route, ontology, 409);
+    post(p, 8, &route, technical.clone(), 409);
+    technical["review"]["ontology_event_id"] = ontology_receipt["event_id"].clone();
+    post(p, 2, &route, technical.clone(), 403);
+    post(p, 6, &route, technical.clone(), 403);
+    let technical_receipt = post(p, 8, &route, technical.clone(), 200);
+    assert_eq!(technical_receipt["to_state"], INTEGRATION_READY);
+    assert_eq!(post(p, 8, &route, technical, 200), technical_receipt);
+    let workflow = p.check(2, "GET", &status, None, 200);
+    assert_eq!(workflow["steps"][0]["unavailable"], "missing_adapter");
+    assert_eq!(workflow["receipts"].as_array().unwrap().len(), 5);
+    post(
+        p,
+        8,
+        &route,
+        json!({
+            "idempotency_key":"fake-integration",
+            "workflow_digest":artifact["workflow_digest"],
+            "transition":"https://tixology.dev/workflows/reviewed-build#integrate-transition",
+            "expected_state":INTEGRATION_READY,
+            "expected_revision":artifact["work_revision"]
+        }),
+        409,
+    );
+}
+
+#[test]
+fn artifact_review_binds_evidence_and_requires_independent_scoped_reviewers() {
+    let p = setup_enrollment(6, None);
+    let grant = provision_enrollee(&p, 6, 3, "/task/release/managed/");
+    post(&p, 3, MANAGED_EVENTS, enrollment_event(&grant), 200);
+    post(
+        &p,
+        3,
+        MANAGED_EVENTS,
+        artifact_event(&grant, BUILDER_PATCH),
+        200,
+    );
+    install_review_grant(&p, 3, "builder-review-authority", "ontology");
+    install_review_grant(&p, 6, "issuer-review-authority", "technical");
+    let workflow = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    let review = review_event(
+        &workflow["artifact"],
+        ONTOLOGY_APPROVE,
+        ONTOLOGY_READY,
+        "no-role",
+    );
+    post(&p, 2, MANAGED_EVENTS, review, 403);
+    designate_review(&p, "phase-reviewer", "ontology");
+    install_review_grant(&p, 2, "ontology-reviewer-also-technical", "technical");
+    install_review_grant(&p, 8, "technical-reviewer", "technical");
+    complete_independent_reviews(&p, "managed", 3);
+    let workflow = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    let replay = review_event(
+        &workflow["artifact"],
+        ONTOLOGY_APPROVE,
+        ONTOLOGY_READY,
+        "ontology-ok",
+    );
+    post(&p, 1, "/grants/phase-reviewer/revoke", json!({}), 200);
+    post(&p, 2, MANAGED_EVENTS, replay, 403);
+}
+
+fn git_review_fixture(repo: &std::path::Path) -> (String, String, String, String) {
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-q", "--object-format=sha256"]);
+    git(&["config", "user.name", "QA"]);
+    git(&["config", "user.email", "qa@example.test"]);
+    std::fs::write(repo.join("README.md"), "Heading\n\nBefore review.\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]).trim().to_owned();
+    std::fs::write(
+        repo.join("README.md"),
+        "Heading\n\nReviewed Git object bytes.\n",
+    )
+    .unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-qm", "head"]);
+    let head = git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let diff = |index| {
+        git(&[
+            "diff",
+            "--binary",
+            index,
+            "--no-ext-diff",
+            "--no-textconv",
+            &base,
+            &head,
+            "--",
+        ])
+    };
+    let patch = diff("--full-index");
+    git(&["config", "core.abbrev", "12"]);
+    let legacy = diff("--no-full-index");
+    git(&["config", "diff.suppressBlankEmpty", "true"]);
+    (base, head, patch, legacy)
+}
+
+#[test]
+fn workflow_review_cli_refuses_unverified_git_objects_and_approves_exact_patch() {
+    let p = setup_enrollment(6, None);
+    let repo = std::env::temp_dir().join(format!("tix-review-{}", common::nonce()));
+    std::fs::create_dir(&repo).unwrap();
+    struct RemoveRepo(std::path::PathBuf);
+    impl Drop for RemoveRepo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = RemoveRepo(repo.clone());
+    let (base, head, patch, legacy) = git_review_fixture(&repo);
+    designate_review(&p, "phase-reviewer", "ontology");
+    let invoke = |task: &str,
+                  stage: &str,
+                  sha256: &str,
+                  operation: &str,
+                  reviewer: u8,
+                  ontology: Option<&str>| {
+        let (origin, project) = p.0.split_once("/projects/").unwrap();
+        let mut command =
+            std::process::Command::new(std::env::var_os("TIXOLOGY_TEST_CLI").unwrap());
+        command.args([
+            "--origin",
+            origin,
+            "--project",
+            project,
+            "workflow",
+            "review",
+            task,
+            stage,
+        ]);
+        if let Some(ontology) = ontology {
+            command.args(["--ontology-event", ontology]);
+        }
+        command
+            .args([
+                "--artifact",
+                sha256,
+                "--operation-key",
+                operation,
+                "--findings",
+                "CLI fixture",
+            ])
+            .arg("--repo")
+            .arg(&repo)
+            .current_dir(&repo)
+            .env("XDG_CONFIG_HOME", repo.join("client-config"))
+            .env("XDG_STATE_HOME", repo.join("client-state"))
+            .env("TIXOLOGY_SECRET_KEY", common::key(reviewer))
+            .output()
+            .unwrap()
+    };
+    let submit = |task: &str, patch: &str, base: &str, head: &str, builder: u8| {
+        let path = format!("/task/release/{task}/");
+        let route = format!("/tasks/{task}/workflow/events");
+        let mut provision = provision_body(builder, &path, 1);
+        provision["workflow_enrollment"]["task"] = json!(task);
+        provision["idempotency_key"] = json!(format!("enroll-{task}"));
+        let provisioned = post(&p, 6, "/tasks/provision", provision, 201);
+        let grant = provisioned["grants"][0]["id"].as_str().unwrap();
+        post(&p, builder, &route, enrollment_event(grant), 200);
+        let mut event = artifact_event(grant, patch);
+        event["artifact"]["base"] = json!(base);
+        event["artifact"]["head"] = json!(head);
+        post(&p, builder, &route, event, 200);
+    };
+    let accept_task = |task: &str| {
+        post(
+            &p,
+            1,
+            "/nodes",
+            json!({"id":task,"path":format!("/task/release/{task}/"),"title":task}),
+            201,
+        );
+        post(
+            &p,
+            1,
+            &format!("/tasks/{task}/accept"),
+            json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(6)}),
+            200,
+        );
+        post(
+            &p,
+            2,
+            &format!("/tasks/{task}/workflow/events"),
+            phase_event("review", 1),
+            200,
+        );
+    };
+    for (task, bytes, base_id, head_id, error) in [
+        (
+            "bad-bytes",
+            "different bytes",
+            base.as_str(),
+            head.as_str(),
+            "patch does not match",
+        ),
+        (
+            "missing-head",
+            patch.as_str(),
+            base.as_str(),
+            &"e".repeat(64),
+            "not a local Git commit",
+        ),
+        (
+            "abbreviated-objects",
+            patch.as_str(),
+            &base[..40],
+            &head[..40],
+            "not a local Git commit",
+        ),
+    ] {
+        accept_task(task);
+        submit(task, bytes, base_id, head_id, 3);
+        let output = invoke(task, "ontology", &sha256(bytes), "verify", 2, None);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && stderr.contains(error),
+            "{task} unexpectedly produced {} / {stderr}",
+            String::from_utf8_lossy(&output.stdout),
+        );
+        let status = p.check(2, "GET", &format!("/tasks/{task}/workflow"), None, 200);
+        assert_eq!(status["workflow"]["state"], ONTOLOGY_READY);
+        assert_eq!(status["artifact_reviews"], json!([]));
+    }
+
+    accept_task("legacy-index");
+    submit("legacy-index", &legacy, &base, &head, 3);
+    let legacy_review = invoke(
+        "legacy-index",
+        "ontology",
+        &sha256(&legacy),
+        "verify",
+        2,
+        None,
+    );
+    assert!(
+        legacy_review.status.success(),
+        "{}",
+        String::from_utf8_lossy(&legacy_review.stderr)
+    );
+
+    submit("managed", &patch, &base, &head, 3);
+    install_review_grant(&p, 8, "cli-technical-reviewer", "technical");
+    let patch_digest = sha256(&patch);
+    let ontology = invoke("managed", "ontology", &patch_digest, "verify", 2, None);
+    assert!(
+        ontology.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ontology.stderr)
+    );
+    let replay = invoke("managed", "ontology", &patch_digest, "verify", 2, None);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    assert_eq!(ontology.stdout, replay.stdout);
+    let ontology: Value = serde_json::from_slice(&ontology.stdout).unwrap();
+    let technical = invoke(
+        "managed",
+        "technical",
+        &patch_digest,
+        "technical",
+        8,
+        ontology["event_id"].as_str(),
+    );
+    assert!(
+        technical.status.success(),
+        "{}",
+        String::from_utf8_lossy(&technical.stderr)
+    );
+    let status = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    assert_eq!(status["workflow"]["state"], INTEGRATION_READY);
+    let reviews = status["artifact_reviews"].as_array().unwrap();
+    assert_eq!(reviews.len(), 2);
+    for review in reviews {
+        assert_eq!(review["evidence"]["sha256"], patch_digest);
+        assert_eq!(review["evidence"]["head"], head);
+        assert_eq!(review["evidence"]["base"], base);
+        assert_eq!(review["evidence"]["verification"], "localGitDiff");
+        assert_eq!(
+            review["evidence"]["artifact_event_id"],
+            status["artifact"]["event_id"]
+        );
+    }
+}
+
+#[test]
+fn artifact_review_does_not_advance_after_a_prerequisite_regresses() {
+    let p = setup();
+    let first = "a".repeat(40);
+    post(
+        &p,
+        1,
+        "/phases",
+        json!({"id":"producer","path":"/task/producer/"}),
+        201,
+    );
+    post(
+        &p,
+        1,
+        "/phases/release/prerequisites",
+        json!({"phase":"producer"}),
+        201,
+    );
+    post(
+        &p,
+        1,
+        "/phases/producer/progress",
+        json!({"expected_revision":null,"revision":first,"stage":"review_approved","evidence":"fixture"}),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/phases/release/prerequisites/producer/override",
+        json!({"revision":first,"reason":"fixture"}),
+        200,
+    );
+    review_for_enrollment(&p, 6, None);
+    let grant = provision_enrollee(&p, 6, 3, "/task/release/managed/");
+    post(&p, 3, MANAGED_EVENTS, enrollment_event(&grant), 200);
+    post(
+        &p,
+        3,
+        MANAGED_EVENTS,
+        artifact_event(&grant, BUILDER_PATCH),
+        200,
+    );
+    designate_review(&p, "phase-reviewer", "ontology");
+    let workflow = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    let review = review_event(
+        &workflow["artifact"],
+        ONTOLOGY_APPROVE,
+        ONTOLOGY_READY,
+        "stale-prerequisite",
+    );
+    post(
+        &p,
+        1,
+        "/phases/producer/progress",
+        json!({"expected_revision":first,"revision":"b".repeat(40),"stage":"building","evidence":"fixture"}),
+        200,
+    );
+    post(&p, 2, MANAGED_EVENTS, review, 409);
+    let workflow = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    assert_eq!(workflow["workflow"]["state"], ONTOLOGY_READY);
+    assert_eq!(workflow["steps"][0]["unavailable"], "prerequisite_blocked");
+    assert_eq!(workflow["artifact_reviews"], json!([]));
+}
+
+#[test]
+fn reviewer_designation_cannot_extend_a_grant_scope_or_switch_its_role() {
+    let p = setup_enrollment(6, None);
+    let grant = provision_enrollee(&p, 6, 3, "/task/release/managed/");
+    post(&p, 3, MANAGED_EVENTS, enrollment_event(&grant), 200);
+    post(
+        &p,
+        3,
+        MANAGED_EVENTS,
+        artifact_event(&grant, BUILDER_PATCH),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({"id":"other-review-scope","parent_id":"root-task","recipient":pubkey(2),
+               "branch":"/task/release/legacy/","actions":["read","approve"]}),
+        201,
+    );
+    let body = json!({"grant":"other-review-scope","stage":"ontology"});
+    post(&p, 2, "/workflow/review-authority", body.clone(), 403);
+    assert_eq!(
+        post(&p, 1, "/workflow/review-authority", body.clone(), 201),
+        body
+    );
+    assert_eq!(
+        post(&p, 1, "/workflow/review-authority", body.clone(), 201),
+        body
+    );
+    post(
+        &p,
+        1,
+        "/workflow/review-authority",
+        json!({"grant":"other-review-scope","stage":"technical"}),
+        409,
+    );
+    let workflow = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    assert_eq!(workflow["steps"][0]["review_stage"], "ontology");
+    assert_eq!(workflow["steps"][0]["unavailable"], "permission_denied");
+    let mut review = review_event(
+        &workflow["artifact"],
+        ONTOLOGY_APPROVE,
+        ONTOLOGY_READY,
+        "wrong-scope",
+    );
+    post(&p, 2, MANAGED_EVENTS, review.clone(), 403);
+    review["transition"] =
+        json!("https://tixology.dev/workflows/reviewed-build#authorize-tix-transition");
+    post(&p, 2, MANAGED_EVENTS, review, 409);
+}
+
 #[test]
 fn builder_artifact_is_durable_and_retrievable_by_an_independent_reader() {
     let p = setup_enrollment(6, None);
@@ -1318,9 +1835,13 @@ fn builder_artifact_is_durable_and_retrievable_by_an_independent_reader() {
     assert_eq!(receipt["actor"], pubkey(3));
     assert_eq!(receipt["work_revision"], 1);
 
+    designate_review(&p, "phase-reviewer", "ontology");
     let workflow = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
     assert_eq!(workflow["workflow"]["state"], ONTOLOGY_READY);
-    assert_eq!(workflow["steps"][0]["unavailable"], "missing_adapter");
+    assert_eq!(
+        workflow["steps"][0]["unavailable"],
+        "review_evidence_required"
+    );
     assert_eq!(workflow["receipts"].as_array().unwrap().len(), 3);
     let artifact = &workflow["artifact"];
     assert_eq!(artifact["sha256"], event["artifact"]["sha256"]);
@@ -1527,6 +2048,66 @@ fn builder_artifact_recovers_across_host_restart() {
                     + "\n"
             );
             assert_eq!(post(&p, 3, MANAGED_EVENTS, event, 200), receipt);
+        }
+        "ontology" => {
+            designate_review(&p, "phase-reviewer", "ontology");
+            install_review_grant(&p, 8, "recovery-technical-reviewer", "technical");
+            let workflow = get_state(2);
+            assert_eq!(workflow["workflow"]["state"], ONTOLOGY_READY);
+            let request = review_event(
+                &workflow["artifact"],
+                ONTOLOGY_APPROVE,
+                ONTOLOGY_READY,
+                "recover-ontology",
+            );
+            let timer = std::time::Instant::now();
+            let receipt = post(&p, 2, MANAGED_EVENTS, request, 200);
+            eprintln!("recorded ontology review in {:?}", timer.elapsed());
+            assert_eq!(receipt["to_state"], TECHNICAL_READY);
+            std::fs::write(state.join("ontology.json"), receipt.to_string()).unwrap();
+        }
+        "technical" | "review-replay" => {
+            let phase = std::env::var("TIXOLOGY_RECOVERY_PHASE").unwrap();
+            let ontology: Value =
+                serde_json::from_slice(&std::fs::read(state.join("ontology.json")).unwrap())
+                    .unwrap();
+            let workflow = get_state(2);
+            assert_eq!(
+                workflow["workflow"]["state"],
+                if phase == "technical" {
+                    TECHNICAL_READY
+                } else {
+                    INTEGRATION_READY
+                }
+            );
+            let request = review_event(
+                &workflow["artifact"],
+                ONTOLOGY_APPROVE,
+                ONTOLOGY_READY,
+                "recover-ontology",
+            );
+            assert_eq!(post(&p, 2, MANAGED_EVENTS, request, 200), ontology);
+            let mut request = review_event(
+                &workflow["artifact"],
+                TECHNICAL_APPROVE,
+                TECHNICAL_READY,
+                "recover-technical",
+            );
+            request["review"]["ontology_event_id"] = ontology["event_id"].clone();
+            let timer = std::time::Instant::now();
+            let receipt = post(&p, 8, MANAGED_EVENTS, request, 200);
+            eprintln!("technical review {} in {:?}", phase, timer.elapsed());
+            let saved = state.join("technical.json");
+            if phase == "technical" {
+                assert_eq!(receipt["to_state"], INTEGRATION_READY);
+                std::fs::write(saved, receipt.to_string()).unwrap();
+            } else {
+                let previous: Value =
+                    serde_json::from_slice(&std::fs::read(saved).unwrap()).unwrap();
+                assert_eq!(receipt, previous);
+                assert_eq!(workflow["artifact_reviews"].as_array().unwrap().len(), 2);
+                assert_eq!(workflow["receipts"].as_array().unwrap().len(), 5);
+            }
         }
         _ => panic!("invalid workflow artifact recovery phase"),
     }
