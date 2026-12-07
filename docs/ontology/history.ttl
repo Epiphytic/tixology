@@ -1606,6 +1606,27 @@ ev: freshIntake:integrations\/agent-turn\/hooks.json, freshIntake:integrations\/
   b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/intake-hook.py,
   b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
 
+:history :includes :workflowHandoffConformanceChange.
+
+:workflowHandoffConformanceChange a pr:;
+l: 'test(workflow): exercise shipped package and worker handoffs';
+no: 58; :url <pull/58>; s: 'open';
+f: :reviewedWorkflowQueueRecoveryChange, :workflowPackageValidatorChange, :boundHostLeaseRenewalChange;
+on: wf:, :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:, rg:;
+n: 'Adds conformance tests for the two shipped workflow packages and recovery tests for the agent-turn launcher and Stop hook with a controlled CLI. Release checks run the agent-turn suite and include changes to the plugin or its test file. At 75c6a17, 15 workflow tests passed, including seven conformance tests. Two CLI workflow tests and three host death tests passed. Durable per-tix state, lease-generation checks for package transitions and replay with server receipts on native SQLite and local workerd remain pending in W2c. This PR updates both repository graphs and records the merge of PR 54.';
+ev: c:472a3e08ff58e02e0ef3eecc64659cb4a667d264, <pull/58>, <pull/58/files>, c:75c6a17ce3e35626d322df736797d2407be43dda,
+  handoffTests:crates\/workflow\/README.md, handoffTests:crates\/workflow\/tests\/handoff_conformance.rs,
+  handoffTests:crates\/cli\/tests\/workflow.rs, handoffTests:qa\/agent_turn.py,
+  <blob/75c6a17ce3e35626d322df736797d2407be43dda/.github/workflows/release-checks.yml>,
+  <pull/50>, w2Plan:\#2c-persist-role-handoffs-and-evidence, st:, ht:, ot:.
+
+:testShippedHandoffsAndLocalRecovery a d:;
+l: 'Check shipped handoffs and local recovery';
+in: :workflowHandoffConformanceChange;
+on: :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:;
+n: 'Require a named path and expected version and digest for each shipped Turtle package. Check each signed transition from intake to terminal closeout. Check denial for an incorrect role, an out-of-order event, an automatic event, missing evidence, an unready phase, a stale revision or a reviewer who is not independent. Leave rejection events to the existing reviewer workflow. Repeat the same evaluator input and check for the same transition. Supply the next state and check that the repeated event is unavailable. With a controlled CLI, kill the host before and after Stop. Check that the launcher keeps the original binding and exit record and makes no successor claim. Kill the delivery hook with a pending payload. Check that explicit retry sends the same payload and skips it after local acknowledgement.';
+ev: handoffTests:crates\/workflow\/tests\/handoff_conformance.rs, handoffTests:qa\/agent_turn.py.
+
 :history :includes :linkedRdfPublicationPlan.
 
 :linkedRdfPublicationPlan a pr:;
@@ -1918,23 +1939,19 @@ on: :reviewedPullRequestIntegration, v:;
 n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
 ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.
 
-:history :includes :workflowHandoffConformanceChange.
+:history :includes :devTestDeploymentChange.
 
-:workflowHandoffConformanceChange a pr:;
-l: 'test(workflow): exercise shipped package and worker handoffs';
-no: 58; :url <pull/58>; s: 'open';
-f: :reviewedWorkflowQueueRecoveryChange, :workflowPackageValidatorChange, :boundHostLeaseRenewalChange;
-on: wf:, :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:, rg:;
-n: 'Adds conformance tests for the two shipped workflow packages and recovery tests for the agent-turn launcher and Stop hook with a controlled CLI. Release checks run the agent-turn suite and include changes to the plugin or its test file. At 75c6a17, 15 workflow tests passed, including seven conformance tests. Two CLI workflow tests and three host death tests passed. Durable per-tix state, lease-generation checks for package transitions and replay with server receipts on native SQLite and local workerd remain pending in W2c. This PR updates both repository graphs and records the merge of PR 54.';
-ev: <pull/58>, <pull/58/files>, c:75c6a17ce3e35626d322df736797d2407be43dda,
-  handoffTests:crates\/workflow\/README.md, handoffTests:crates\/workflow\/tests\/handoff_conformance.rs,
-  handoffTests:crates\/cli\/tests\/workflow.rs, handoffTests:qa\/agent_turn.py,
-  <blob/75c6a17ce3e35626d322df736797d2407be43dda/.github/workflows/release-checks.yml>,
-  <pull/50>, w2Plan:\#2c-persist-role-handoffs-and-evidence, st:, ht:, ot:.
+:devTestDeploymentChange a pr:;
+l: 'docs(agents): authorize dev deployments for testing';
+no: 59; :url <pull/59>; s: 'merged';
+m: c:9d30b08c55f102311bc883c581a32c8f5bd09700; at: '2026-12-07T06:04:13Z'^^dt:;
+on: :devTestDeployment, cfsite:, rg:;
+n: 'Records standing authorization for dev test deployments and scoped canaries. Updates both repository ontologies and records the merge of PR 54.';
+ev: <pull/59/files>, c:6d5668b3a3727f262b7f120cf16030d51471dcac, <pull/54>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032, st:, ht:, ot:.
 
-:testShippedHandoffsAndLocalRecovery a d:;
-l: 'Check shipped handoffs and local recovery';
-in: :workflowHandoffConformanceChange;
-on: :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:;
-n: 'Require a named path and expected version and digest for each shipped Turtle package. Check each signed transition from intake to terminal closeout. Check denial for an incorrect role, an out-of-order event, an automatic event, missing evidence, an unready phase, a stale revision or a reviewer who is not independent. Leave rejection events to the existing reviewer workflow. Repeat the same evaluator input and check for the same transition. Supply the next state and check that the repeated event is unavailable. With a controlled CLI, kill the host before and after Stop. Check that the launcher keeps the original binding and exit record and makes no successor claim. Kill the delivery hook with a pending payload. Check that explicit retry sends the same payload and skips it after local acknowledgement.';
-ev: handoffTests:crates\/workflow\/tests\/handoff_conformance.rs, handoffTests:qa\/agent_turn.py.
+:authorizeDevTestDeployments a d:;
+l: 'Authorize dev test deployments and scoped canaries';
+in: :devTestDeploymentChange;
+on: :devTestDeployment, cfsite:;
+n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
+ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.
