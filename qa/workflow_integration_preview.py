@@ -17,7 +17,7 @@ import time
 from run import native, worker
 from workflow_role_preview import check_schema_version
 from workflow_rework_profile import (
-    BRANCH, BUILD, ISSUER, PROJECT, bootstrap, build_artifact, enroll_initial_attempt,
+    BRANCH, BUILD, ISSUER, PROJECT, TECHNICAL, bootstrap, build_artifact, enroll_initial_attempt,
     enrollment_request, grant_request, initial_attempt, review_request, signed,
 )
 
@@ -114,6 +114,7 @@ def designate(send, task, kind, recipient):
          {"id": grant, "parent_id": "root-task", "recipient": recipient, "branch": BRANCH + task + "/",
           "actions": ["read", "approve"], "delegable": False}, expect=201)
     assignment = {"task": task, "grant": grant, "kind": kind}
+    send("POST", PROJECT + "/workflow/integration-authority?unexpected=1", assignment, expect=404)
     original = send("POST", PROJECT + "/workflow/integration-authority", assignment)
     assert send("POST", PROJECT + "/workflow/integration-authority", assignment) == original
     return grant
@@ -155,6 +156,7 @@ def authorize(send, route, revision, events, artifact, maintainer):
     ]:
         send("POST", endpoint, {**auth, "pull_request": {**auth["pull_request"], field: value}},
              actor=7, expect=status)
+    send("POST", endpoint + "?unexpected=1", auth, actor=7, expect=404)
     approved = send("POST", endpoint, auth, actor=7)
     assert approved["pull_request"] == auth["pull_request"]
     assert approved["technical_event_id"] == events[2]
@@ -170,6 +172,7 @@ def claim(send, route, revision, integrator, auth):
     endpoint = route + "/integration-leases"
     send("POST", endpoint, {**body, "authorization_event_id": "wrong-event"}, actor=8, expect=409)
     send("POST", endpoint, {**body, "expected_generation": 1}, actor=8, expect=409)
+    send("POST", endpoint + "?unexpected=1", body, actor=8, expect=404)
     lease = send("POST", endpoint, body, actor=8)
     assert lease["generation"] == 1
     assert lease["expires_at"] - lease["recorded_at"] == 30_000_000
@@ -201,14 +204,28 @@ def exercise(host, options, signer):
             route, revision, *events = approved_attempt(send, task, artifact)
             maintainer = designate(send, task, "maintainer", MAINTAINER)
             integrator = designate(send, task, "integrator", INTEGRATOR)
+            send("POST", PROJECT + "/workflow/review-authority",
+                 {"grant": integrator, "stage": "technical"}, expect=409)
+            overlapping = "overlapping-integrator"
+            send("POST", PROJECT + "/grants",
+                 {"id": overlapping, "parent_id": "root-task", "recipient": TECHNICAL,
+                  "branch": BRANCH + task + "/", "actions": ["read", "approve"], "delegable": False},
+                 expect=201)
+            send("POST", PROJECT + "/workflow/integration-authority",
+                 {"task": task, "grant": overlapping, "kind": "integrator"})
+            error = send("GET", route + f"/integration-context/integrator/{overlapping}", actor=5, expect=403)
+            assert error["error"] == "integration scope is not independent of prior handoff roles"
             context = route + f"/integration-context/integrator/{integrator}"
             lookup = route + "/integration-receipts"
             send("GET", context, actor=7, expect=403)
+            send("GET", context + "?unexpected=1", actor=8, expect=404)
             assert send("GET", context, actor=8)["authorization"] is None
             assert send("GET", f"{lookup}/integrator/{integrator}/record-merge", actor=8, expect=404) == {
                 "error": "integration receipt does not exist"
             }
             auth_body, auth = authorize(send, route, revision, events, artifact, maintainer)
+            send("GET", f"{lookup}/maintainer/{maintainer}/allow-exact-pr?unexpected=1",
+                 actor=7, expect=404)
             assert send("GET", f"{lookup}/maintainer/{maintainer}/allow-exact-pr", actor=7) == auth
             assert send("GET", context, actor=8)["authorization"] == auth
             lease_body, lease = claim(send, route, revision, integrator, auth)
@@ -226,6 +243,7 @@ def exercise(host, options, signer):
                 send("POST", endpoint, {**result, "proof": {**result["proof"], field: value}},
                      actor=8, expect=status)
             before = durable_snapshot(state, task)
+            send("POST", endpoint + "?unexpected=1", result, actor=8, expect=404)
             recorded = send("POST", endpoint, result, actor=8)
             assert recorded["to_state"] == BUILD + "closeout-ready"
             assert recorded["artifact_event_id"] == events[0]
@@ -426,7 +444,7 @@ def contention_and_revocation(host, options, signer):
         send("POST", endpoint, {**skeleton, "lease_seconds": 30, "expected_generation": 1,
                                 "idempotency_key": "reacquired"}, actor=8)
         send("POST", PROJECT + f"/grants/{maintainer}/revoke")
-        assert send("GET", context, actor=8, expect=403)["error"] == "permission denied"
+        assert send("GET", context, actor=8, expect=403)["error"] == "integration authorization is no longer live"
         send("POST", route + "/integrations", {**body, "lease_generation": 2}, actor=8, expect=403)
         assert send("GET", route.split("/attempts/")[0])["workflow"]["state"] == BUILD + "integration-ready"
     print("Latest rework attempt, one-winner contention, lease expiry and maintainer revocation passed")

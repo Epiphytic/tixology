@@ -527,9 +527,25 @@ impl Operation<'_> {
             Kind::Maintainer => None,
             Kind::Integrator => authorization.as_ref(),
         };
-        check_independence(&self.req.principal, &lineage, &context, prior)?;
+        check_independence(&self.req.principal, &lineage, &context, prior).map_err(|failure| {
+            if failure.status == 403 {
+                Failure::new(
+                    403,
+                    "integration scope is not independent of prior handoff roles",
+                )
+            } else {
+                failure
+            }
+        })?;
         if let (Kind::Integrator, Some(authorization)) = (kind, &authorization) {
-            self.check_live_authorization(&node, authorization)?;
+            self.check_live_authorization(&node, authorization)
+                .map_err(|failure| {
+                    if failure.status == 403 {
+                        Failure::new(403, "integration authorization is no longer live")
+                    } else {
+                        failure
+                    }
+                })?;
         }
         let latest = self.latest_integration_lease(task, attempt)?;
         let lease = latest.clone().filter(|lease| {

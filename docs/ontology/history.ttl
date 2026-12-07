@@ -3929,19 +3929,21 @@ ev: w2Rework:crates\/cli\/src\/workflow_review.rs,
 l: 'Record scoped classic GitHub merge evidence in the task integration preview';
 f: :w2cReworkRoleLeasePreviewChange;
 on: :workflowTaskIntegrationPreview, :cliWorkflowIntegrationPreview, :workflowRuntimePinning,
-  :workflowPackageValidation, :workflowPackageEvaluation, mg:, rg:;
+  :workflowPackageValidation, :workflowPackageEvaluation, :workflowArtifactReview, mg:, rg:;
 n: 'This standalone, opt-in preview follows draft PR 67 at dc77ad5813a58294f3faec070c50848d659f1d10. It admits a frozen GitHub integration target, records independent maintainer authorization and an integrator lease for the current attempt, and advances the exact pin to closeout-ready on a signed classic merge receipt. This change reconciles both repository graphs.';
 n: 'On 2026-12-07 GitHub reported PRs 50, 63, 65, 66 and 67 open, unmerged and draft. Their heads in stack order were 12aed68838df57cb65172e546431e8f2e1efa698, 09e8e9f10bff4d723d0e0d47752ce068b836dd1c, 1a73b2aa91333a111bab3b693fc43b9c2f337369, 024ef29bb270531292adae4ec55634f2b6ddba60 and dc77ad5813a58294f3faec070c50848d659f1d10. Each preceding draft head matched the next base. GitHub main matched local origin/main at 9e592d52769b7a58a651250b6defaf9375a493b8. The draft heads were outside main ancestry.';
+n: 'The runtime review follow-up rejects query suffixes on signed integration routes, reports an explicit conflict when a stored integration grant is designated for artifact review, and distinguishes role independence and lapsed authorization in scoped integration context.';
 ev: <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, c:dc77ad5813a58294f3faec070c50848d659f1d10,
   <compare/9e592d52769b7a58a651250b6defaf9375a493b8...main>,
   c:0a2c5fa717eddd9288a87dcb6c2f76ec6b4fa9f5, c:de82f3ee15944f4c499c28bf26770c24c49e7051,
   c:d87d5f94ed8512b18818e783dd2c42d1845f8755, c:c772093d7afee4ef7e06b0756775fa5a703a2c67,
   b:crates\/domain\/fixtures\/role-lease-integration-predetermined-tree.ttl,
   b:crates\/domain\/src\/workflow_integration_target.rs, b:crates\/domain\/src\/workflow_integration_preview.rs,
+  b:crates\/domain\/src\/lib.rs, b:crates\/domain\/src\/workflow_reviews.rs,
   b:crates\/domain\/tests\/workflow_integration_storage.rs, b:crates\/workflow\/tests\/integration_conformance.rs,
   ms:0029_workflow_task_integration.sql, cs:workflow_integration.rs,
   b:crates\/cli\/tests\/workflow_integration.rs, qa:workflow_integration_preview.py, st:, ht:, ot:;
-v: 'The signed integration fixture passed on native SQLite and local workerd. The native CLI fixture used GitHub response fixtures, actual local Git objects and a signed host. It checked receipt recovery after three host deaths. Run qa/workflow_integration_preview.py with the host, signing fixture and compiled host configuration. Use --cli for the command path and --prior-host-config for the schema 28 upgrade.';
+v: 'The signed integration fixture passed on native SQLite and local workerd, including the CLI with GitHub response fixtures and actual local Git objects. Each host recovered receipts after three host deaths. The schema 29 upgrade checks preserved prior signed evidence from schemas 26, 27 and 28. Run qa/workflow_integration_preview.py with the host, signing fixture and compiled host configuration. Use --cli for the command path and --prior-host-config for the schema 28 upgrade. The signed API regressions cover query-suffixed routes, reverse grant designation conflict, and integration context after maintainer revocation.';
 v: 'The workflow_integration_storage suite passed nine tests on actual migrations 1 through 29 with the five-term SQLite compound query limit. It exercises target, authority, time, lease and one-shot application fences, including rollback on a nested ignored write. Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage with and without --features workflow-role-preview.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and git diff --check for the ontology change.'.
 

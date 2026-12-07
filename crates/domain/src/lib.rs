@@ -446,7 +446,7 @@ fn dispatch_with_context(
                 kind,
                 grant,
             ],
-        ) => {
+        ) if req.route == path => {
             return operation
                 .read_integration_context(id, attempt, kind, grant)
                 .map(|body| Reply { status: 200, body });
@@ -465,7 +465,7 @@ fn dispatch_with_context(
                 grant,
                 key,
             ],
-        ) => {
+        ) if req.route == path => {
             return operation
                 .read_integration_receipt(id, attempt, kind, grant, key)
                 .map(|body| Reply { status: 200, body });
@@ -482,7 +482,7 @@ fn dispatch_with_context(
                 _,
                 "integration-authorizations" | "integration-leases" | "integrations",
             ],
-        ) => false,
+        ) if req.route == path => false,
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
                 .read_workflow(id)
