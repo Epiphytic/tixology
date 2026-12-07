@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Failure, Operation, validate_id,
     workflow_artifacts::valid_sha256,
-    workflow_packages::{builtin, known_workflow},
+    workflow_packages::{StoredWorkflowPackage, builtin, known_workflow},
     workflow_registry::qualified_family,
 };
 
@@ -53,7 +53,17 @@ impl Operation<'_> {
         )?;
         for row in &mut rows {
             let (version, unsupported) = if let Some(digest) = row["digest"].as_str() {
-                let package = self.pinned_workflow_package(digest)?;
+                let package = match self.stored_workflow_package(digest)? {
+                    StoredWorkflowPackage::Executable(package) => package,
+                    StoredWorkflowPackage::Archived(archive) => {
+                        let mut transitions: Vec<_> =
+                            archive.steps.iter().map(|step| step.id.as_str()).collect();
+                        transitions.sort_unstable();
+                        row["version"] = json!(archive.version);
+                        row["unadapted_transitions"] = json!(transitions);
+                        continue;
+                    }
+                };
                 let family = qualified_family(&package);
                 let mut unsupported: Vec<_> = package
                     .transitions()
