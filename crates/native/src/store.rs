@@ -991,6 +991,94 @@ mod scheduler_tests {
     }
 
     #[test]
+    fn schema_25_upgrade_preserves_legacy_artifact_and_guards_attempt_state() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        for migration in &MIGRATIONS[..25] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 25).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO nodes (id, path, title, accepted_by) VALUES
+                    ('legacy', '/task/legacy/', 'Legacy', 'acceptor'),
+                    ('preview', '/task/preview/', 'Preview', 'acceptor');
+                 INSERT INTO workflow_packages (digest, workflow_id, version, turtle) VALUES
+                    ('legacy-digest', 'https://tixology.dev/workflows/predetermined-tree', '1.0.0', ''),
+                    ('preview-digest', 'https://tixology.dev/workflows/predetermined-tree', '2.0.0-role-lease-preview.1', '');
+                 INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES
+                    ('legacy', 'legacy-digest', 'https://tixology.dev/workflows/reviewed-build#ontology-ready', 'issuer'),
+                    ('preview', 'preview-digest', 'https://tixology.dev/workflows/reviewed-build#artifact-ready', 'issuer');
+                 INSERT INTO workflow_transition_receipts
+                    (task_id, transition, digest, from_state, to_state, actor, event_id, idempotency_key,
+                     request_digest, work_revision, acceptance_actor, authority_grant, authority_lineage,
+                     evidence, evidence_digest, recorded_at)
+                 SELECT task_id, 'https://tixology.dev/workflows/reviewed-build#' ||
+                        CASE task_id WHEN 'legacy' THEN 'submit-transition' ELSE 'enroll-transition' END,
+                        digest, 'https://tixology.dev/workflows/reviewed-build#' ||
+                        CASE task_id WHEN 'legacy' THEN 'artifact-ready' ELSE 'enrollment' END,
+                        state, 'builder', task_id || '-event', 'operation', 'request', 1, 'acceptor',
+                        'grant', '[]', '{}', 'evidence', 1
+                 FROM task_workflow_pins;
+                 INSERT INTO workflow_artifacts
+                 VALUES ('legacy', 'https://tixology.dev/workflows/reviewed-build#submit-transition',
+                         'artifact-sha', 'base', 'head', 5, 'patch');",
+            )
+            .unwrap();
+        let legacy_rows = |connection: &Connection| {
+            let db = Sqlite(connection);
+            [
+                "SELECT * FROM task_workflow_pins WHERE task_id = 'legacy'",
+                "SELECT * FROM workflow_transition_receipts WHERE task_id = 'legacy'",
+                "SELECT * FROM workflow_artifacts WHERE task_id = 'legacy'",
+            ]
+            .map(|sql| {
+                let rows = db.query(sql, &[]).unwrap();
+                assert_eq!(rows.len(), 1, "{sql}");
+                rows
+            })
+        };
+        let before = legacy_rows(&connection);
+
+        migrate(&mut connection).unwrap();
+
+        assert_eq!(schema_version(&connection).unwrap(), 26);
+        assert_eq!(legacy_rows(&connection), before);
+        connection
+            .execute(
+                "INSERT INTO workflow_attempts VALUES ('preview', 1, 'preview-digest', 1, 'preview-event', 2)",
+                [],
+            )
+            .unwrap();
+        let error = connection
+            .execute(
+                "UPDATE task_workflow_pins
+                 SET state = 'https://tixology.dev/workflows/reviewed-build#ontology-ready'
+                 WHERE task_id = 'preview'",
+                [],
+            )
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("workflow attempt pin requires an exact transition receipt"),
+            "{error}"
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT state FROM task_workflow_pins WHERE task_id = 'preview'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+            "https://tixology.dev/workflows/reviewed-build#artifact-ready"
+        );
+    }
+
+    #[test]
     fn schema_23_pin_migration_is_atomic_and_preserves_existing_rows() {
         const TREE: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
         const TARGET: &str = "4af68221cc3e4da2662abbd3118d70281055568c4d410989fd8cbd196e7d91a1";
@@ -1222,6 +1310,21 @@ mod scheduler_tests {
             assert!(connection.execute_batch(sql).is_err(), "{sql}");
         }
 
+        // Remove the additive v26 schema before restoring the v24 table shape.
+        connection
+            .execute_batch(
+                "DROP TRIGGER task_workflow_pins_attempt_state_guard;
+                 DROP TRIGGER workflow_transition_receipts_attempt_guard;
+                 DROP TRIGGER workflow_pin_migrations_attempt_guard;
+                 DROP TRIGGER workflow_role_lease_claims_guard;
+                 DROP TABLE workflow_attempt_receipts;
+                 DROP TABLE workflow_attempt_artifacts;
+                 DROP TABLE workflow_role_lease_claims;
+                 DROP VIEW workflow_builder_attempt_authority;
+                 DROP TABLE workflow_attempts;",
+            )
+            .unwrap();
+
         // Initial migrations have the same persisted values in v24 and v25.
         // Restore the released v24 table shape and guards before upgrading it.
         if schema_version(&connection).unwrap() >= 25 {
@@ -1266,7 +1369,10 @@ mod scheduler_tests {
         }
         migrate(&mut connection).unwrap();
         let db = Sqlite(&connection);
-        assert_eq!(schema_version(&connection).unwrap(), 25);
+        assert_eq!(
+            schema_version(&connection).unwrap() as usize,
+            MIGRATIONS.len()
+        );
         assert_eq!(
             db.query(
                 "SELECT task_id, source_transition FROM workflow_pin_migrations",
