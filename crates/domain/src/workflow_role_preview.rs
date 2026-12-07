@@ -20,8 +20,10 @@ use crate::{
 
 mod build_dispatch;
 mod builder_ready;
+mod builder_wake;
 
 pub(super) use build_dispatch::{ARTIFACT_COMMITTED, build_dispatch_transition};
+pub use builder_wake::{expire_due_builder_wakes, next_builder_wake_deadline};
 
 const BUILDER: &str = "https://tixology.dev/workflows/reviewed-build#builder";
 const ONTOLOGY_READY: &str = "https://tixology.dev/workflows/reviewed-build#ontology-ready";
