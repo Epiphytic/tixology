@@ -4725,8 +4725,10 @@ ev: b:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
 
 :history :includes :poolLeaseKeyLifetimeChange.
 
-:poolLeaseKeyLifetimeChange a :Change;
-l: 'fix(cli): preserve managed signing leases across broker exits';
+:poolLeaseKeyLifetimeChange a pr:;
+l: "fix(cli): preserve managed signing leases across broker exits";
+no: 82; :url <pull/82>; s: "open";
+ev: <pull/82/files>, c:86ae65a6fa70328169f20985f9e1cbd00277758b;
 f: :w2dBuilderScopeWakePreviewChange;
 on: :signingProfiles, :signingSession, :workerCredentialLifecycle, rg:;
 n: 'A signing session journals the expiry and saves the bound token in the OS credential store for a matching managed identity. This protects the signing key from collection while the recorded lease is live. A fresh session can recover the persisted claim without a new claim request. Completion and expiry allow cleanup.';

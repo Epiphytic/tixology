@@ -1565,7 +1565,7 @@ c: 'Session run requires origin and project and preflights a native Nostr signer
 i: cliRecovery:crates\/cli\/src\/session.rs, cliRecovery:crates\/cli\/src\/session\/recovery.rs, <crates/cli/README.md>, h:scripts\/agent-launch.py;
 i: cl:session.rs, cl:lifecycle.rs, cl:keystore.rs;
 t: ct:session.rs, <crates/cli/src/session/tests.rs>, qa:credential_gc.py, qa:agent_turn.py, qa:live_agent_workflow.py, qa:secret-service.sh;
-r:seeAlso :workerCredentialLifecycle, :poolLeaseKeyLifetimeChange.
+r:seeAlso :workerCredentialLifecycle, :poolLeaseKeyLifetimeChange, <https://github.com/Epiphytic/tixology/pull/82/files>.
 
 :supervisedWorkerLoop a k:;
 u: :agentWorkflows;
