@@ -4727,7 +4727,9 @@ ev: b:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
 
 :poolCloseoutPinChange a pr:;
 l: "fix(cli): use the accepted workflow pin for closeout";
-no: 81; :url <pull/81>; s: "open";
+no: 81; :url <pull/81>; s: "merged";
+m: c:ea91d26287ec498946306f501246665610d727bd; at: "2026-12-07T18:21:25Z"^^dt:;
+ev: c:2d04ef7e471fcc917da752a5288d346b22e0eea0, <pull/81>;
 ev: <pull/81/files>, c:800170ec2d8f95cff1c7dd5218f1887b53f3f806;
 f: :w2dBuilderScopeWakePreviewChange;
 on: :cliWorkflowTerminalCloseoutPreview, :cliWorkflowIntegrationPreview, :cliWorkflowChangedHeadPreview, rg:;
@@ -4737,3 +4739,16 @@ v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_phase_child_preview
 ev: c:46e77b28b6b877b23fcce8e2198c16bbb81adfaf, cs:workflow_integration.rs,
   <blob/main/crates/cli/tests/workflow_integration.rs>, qa:workflow_phase_child_preview.py,
   qa:workflow_closeout_preview.py, st:, ht:, ot:.
+
+:history :includes :poolWorkerdInspectorIsolationChange.
+
+:poolWorkerdInspectorIsolationChange a pr:;
+l: "fix(test): isolate the local workerd inspector socket";
+no: 80; :url <pull/80>; s: "open";
+ev: <pull/80/files>, c:b7d4dcf975b1303f7fe0cb4532d1852e2c62c7c0;
+f: :w2dBuilderScopeWakePreviewChange;
+on: :localWorkerdFixtureIsolation, :runtime, rg:;
+n: 'Local Wrangler fixtures use inspector port 0 so workerd allocates the inspector proxy socket at bind time. Independently hosted fixture state and the existing HTTP listener configuration remain in use.';
+v: 'The overlapping fixture reproduced an inspector socket collision twice in three runs on the base. The patched run passed ten consecutive overlapping cycles with independent HTTP listeners, distinct state directories, restart and listener cleanup. The make runtime target runs this regression.';
+ev: c:42c57452bb692093d1980c0c51005ac03f150cff, <blob/main/crates/worker/tests/local.py>,
+  <blob/main/crates/worker/tests/fixture_overlap.py>, <blob/main/Makefile>, st:, ht:, ot:.

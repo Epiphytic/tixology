@@ -19,6 +19,7 @@ unit:
 	cargo clippy --locked --manifest-path crates/worker/Cargo.toml --target wasm32-unknown-unknown --all-features -- -D warnings
 
 runtime:
+	python3 crates/worker/tests/fixture_overlap.py
 	python3 crates/worker/tests/local.py
 	python3 qa/run.py
 	python3 qa/deployment.py
