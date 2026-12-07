@@ -1633,8 +1633,7 @@ ev: freshIntake:integrations\/agent-turn\/hooks.json, freshIntake:integrations\/
 :workflowHandoffConformanceChange a pr:;
 l: 'test(workflow): exercise shipped package and worker handoffs';
 no: 58; :url <pull/58>; s: 'merged';
-m: c:94417c5d5cae18a999ad21f3bf573f25f01f8011;
-at: '2026-12-07T06:38:15Z'^^dt:;
+m: c:94417c5d5cae18a999ad21f3bf573f25f01f8011; at: '2026-12-07T06:38:15Z'^^dt:;
 f: :reviewedWorkflowQueueRecoveryChange, :workflowPackageValidatorChange, :boundHostLeaseRenewalChange;
 on: wf:, :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:, rg:;
 n: 'Adds conformance tests for the two shipped workflow packages and recovery tests for the agent-turn launcher and Stop hook with a controlled CLI. Changes to the plugin or its test file can start release checks. Release checks run the agent-turn suite with umask 0002. At ce4def8, the Codex and Claude trace fixture cases fail with umask 0002 because the launcher rejects the group-writable files. At aa8d5e1, the binding fixtures set file mode 0600 explicitly. The PR reports 15 workflow tests, including seven conformance tests, and two CLI workflow tests. The local run at aa8d5e1 passed all 67 agent-turn tests with umask 0002. Durable per-tix state, lease-generation checks for package transitions and replay with server receipts on native SQLite and local workerd remain pending in W2c. This PR updates both repository graphs and records the merges of PRs 54, 55, 59 and 60.';
@@ -2026,6 +2025,38 @@ on: :devTestDeployment, cfsite:;
 n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
 ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.
 
+:history :includes :localAgentActivityDashboardChange.
+
+:localAgentActivityDashboardChange a pr:;
+l: 'feat(cli): add the local agent activity dashboard';
+no: 64; :url <pull/64>; s: 'merged';
+m: c:9e592d52769b7a58a651250b6defaf9375a493b8;
+at: '2026-12-07T10:04:01Z'^^dt:;
+i: 'agent-activity-dashboard-dashboard';
+f: :agentActivityPlan, :taskActionEvidencePr, :boundHostActivityChange, :boundGitActivityChange, :boundFileActivityChange;
+on: :localAgentActivityDashboard, wf:, wa:, rg:;
+n: 'Implements phase 5 of the agent activity dashboard plan. Adds a local browser session and read-scoped views for phases, tix, timelines and runs. Adds current claim fields to the scoped status endpoint. Updates both repository graphs and records the verified merge of PR 58.';
+n: 'The dashboard fixtures check session exchange, access loss, hidden prerequisites, action cursor resync, status watch invalidation, unknown events, parallel runs and removal of an enrolled detached worktree. The signed status fixture checks reassignment, expiry and read scope on native SQLite and local workerd.';
+ev: <pull/64>, c:52a055f3dea4bccccc2939331ba5dc110b639e47, c:d31ed792af4a2433110401c7a207eefa8fbf4b21,
+  b:crates\/cli\/README.md\#open-the-local-dashboard, b:crates\/cli\/tests\/dashboard.rs, cs:dashboard\/native_tests.rs,
+  qa:dashboard_browser.mjs, qa:README.md\#local-dashboard, test:watch.rs, <pull/58>, c:94417c5d5cae18a999ad21f3bf573f25f01f8011, st:, ht:, ot:.
+
+:useSeparateDashboardViewer a d:;
+l: 'Use a separate read-scoped dashboard viewer';
+in: :localAgentActivityDashboardChange;
+on: :localAgentActivityDashboard, wf:;
+n: 'Use a provisioned reader identity or a dedicated OIDC bearer profile. Pin the project and its readable subtree. Keep viewer credentials in the CLI process. Give the browser a local session and return only authorized dashboard fields.';
+ev: cs:dashboard.rs, cs:dashboard\/http.rs, cs:dashboard\/projection.rs,
+  b:crates\/cli\/tests\/dashboard.rs, cs:dashboard\/http\/tests.rs, qa:dashboard_browser.mjs.
+
+:verifyClaimsBeforeShowingDashboardPendingReports a d:;
+l: 'Check live claim authority before showing pending reports';
+in: :localAgentActivityDashboardChange;
+on: :localAgentActivityDashboard, wa:;
+n: 'Read current ownership from the scoped status endpoint. Keep accepted run attribution as history. Show a pending local count only for a matching run and enrolled worktree under the confirmed current claim. Check task access and claim authority again after the local read.';
+ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/local.rs,
+  cs:dashboard\/projection\/tests.rs, cs:dashboard\/native_tests.rs, test:watch.rs.
+
 :history :includes :pendingApprovalWaitChange.
 
 :pendingApprovalWaitChange a pr:;
@@ -2035,9 +2066,9 @@ n: 'PR 62 targets main.';
 ev: <pull/62>, c:1937db8f33879dc4fa22aac4906bdd3ee6c434bc;
 f: :cliTransientRecoveryChange;
 on: :cliApprovalRecovery, :reviewedProposals, rg:;
-n: 'On base 3056f78, changes the CLI response when a retained-work approval wait ends at the recovery deadline or because of a signal before the retry. Updates both repository ontologies. This integration records the confirmed merge of PR 58.';
+n: 'On base 3056f78, changes the CLI response when a retained-work approval wait ends at the recovery deadline or because of a signal before the retry. Updates both repository ontologies. The integrations record the confirmed merges of PRs 58 and 64.';
 n: 'The timeout fixture failed on the base because stderr gave only the general unverified-outcome message. The signed fixture passed on native SQLite and local workerd. It checks exit 3, empty stdout, the proposal inspection and retry instructions, and a pending proposal after timeout and SIGINT. The signal case checks that the original HTTP 409 was the only approval POST. The successful case checks one retry and the exact approved receipt at version 2. The measured interval from the start of the completion request through verified readback was 170.7 ms on native SQLite and 152.6 ms on local workerd.';
-ev: c:3056f781d121789098a718f9028770c7f05f3820, <pull/55>, <pull/60>,
+ev: c:3056f781d121789098a718f9028770c7f05f3820, <pull/55>, <pull/60>, <pull/64>,
   cs:retry\/approval.rs, cs:session.rs, qa:approval_recovery.py, st:, ht:, ot:;
 n: 'After Claude reviewed 91bef73, the approval wait began to check for signals during backoff. The late SIGINT fixture failed the 500-millisecond limit before the fix. The revised fixture passed on native SQLite and local workerd. It sends SIGINT after the fifth target read and checks exit 3 within 500 milliseconds. The fixture checks that timeout and SIGINT each leave the proposal pending after only the first approval POST. The success case still checks one retry and the exact version 2 receipt.';
 ev: c:91bef7353f0a210b9962579abe94da55b5f55011, c:2204d7e5658f3257155a2f962b1fef64a2c1162d, cs:retry.rs,
