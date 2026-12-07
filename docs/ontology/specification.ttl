@@ -103,6 +103,9 @@ c: 'Version 27 adds independent reviewer leases and approval receipts. It preser
 c: 'Version 28 adds rework grant bindings, enrollment receipts and one-shot pin application records. It preserves the exact signed builder and reviewer evidence from versions 26 and 27. Both hosts install version 28 in default builds.';
 c: 'Version 29 adds immutable integration targets, role designations, maintainer authorizations, integrator leases and integration receipts. The exact receipt advances the preview.4 pin with a one-shot marker in the same statement. Both hosts install the storage schema in default builds. Integration storage uses bounded compound queries compatible with local workerd.';
 c: 'Version 30 adds independent hold designations, immutable builder holds, checkpoints, resolutions and resumes, and an indexed current hold projection. Both hosts install the schema in default builds. Opt-in maintenance writes due expiry resolutions in bounded batches. The signed schema 29 upgrade fixture preserves the exact preview.4 integration receipt and pin.';
+c: 'Version 31 adds immutable task authorization designations, requests and decisions. Both hosts install the schema in default builds. An intake receipt applies the exact preview.6 pin change in the same SQL statement. The signed upgrade from version 30 preserves the exact preview.5 pin and its hold receipt.';
+i: m:0031_workflow_task_authorization.sql;
+t: dt:workflow_task_authorization_storage.rs, qa:workflow_task_authorization_preview.py;
 i: m:0027_workflow_review_role_leases.sql, m:0028_workflow_rework_attempts.sql, m:0029_workflow_task_integration.sql, m:0030_workflow_builder_holds.sql;
 t: dt:workflow_hold_storage.rs, qa:workflow_hold_preview.py;
 t: dt:workflow_review_role_storage.rs, dt:workflow_rework_storage.rs, dt:workflow_integration_storage.rs,
@@ -551,10 +554,11 @@ i: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/README.md,
   w2Consent:crates\/workflow\/src\/lib.rs, w2Consent:crates\/workflow\/README.md;
 t: w2a:crates\/workflow\/tests\/workflow_package.rs, w2Consent:crates\/workflow\/tests\/workflow_package.rs;
 c: 'The nondefault workflow-role-preview feature adds the preview.3 rework vocabulary and the preview.4 operation recordTaskIntegration, evidence verifiedTaskIntegration, and facts independentIntegrator and integrationAuthorized. The same feature adds the preview.5 operations requestBuilderHold, acknowledgeBuilderHold and resumeBuilderHold, their hold evidence types, and independentHoldController. The default validator rejects the preview terms.';
+c: 'The same feature adds requestTaskAuthorization, approveTaskAuthorization and rejectTaskAuthorization operations and taskAuthorizationRequest, taskAuthorizationDecision and approvedTaskAuthorization evidence for preview.6.';
 i: <crates/workflow/src/lib.rs>;
 t: <crates/workflow/tests/workflow_package.rs>, <crates/workflow/tests/rework_conformance.rs>,
-  <crates/workflow/tests/integration_conformance.rs>;
-r:seeAlso :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
+  <crates/workflow/tests/integration_conformance.rs>, <crates/workflow/tests/task_authorization_conformance.rs>;
+r:seeAlso :workflowTaskAuthorizationPreview, :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
 :workflowPackageEvaluation a k:;
 u: :agentWorkflows;
@@ -570,7 +574,10 @@ c: 'Preview.4 has a signed integrate transition from integration-ready to closeo
 t: <crates/workflow/tests/rework_conformance.rs>, <crates/workflow/tests/integration_conformance.rs>;
 c: 'Preview.5 declares signed self-edges at artifact-ready for hold request, checkpoint acknowledgement and resume. Each requires typed evidence. Resume requires an inactive builder lease. The host records expiry as a trusted runtime resolution outside the package evaluator.';
 t: <crates/workflow/tests/hold_conformance.rs>;
-r:seeAlso :workflowBuilderHoldPreview, :workflowTaskIntegrationPreview, :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
+c: 'Preview.6 declares three signed transitions that keep the pin at phase-dependency-review. The task-authorization-owner supplies taskAuthorizationRequest evidence to request authorization. The task-authorizer supplies taskAuthorizationDecision evidence to approve or reject. Each transition requires currentRevision. The separate phase-reviewer transition to enrollment requires currentRevision, independentReviewer, phaseReview evidence and approvedTaskAuthorization evidence.';
+i: <crates/workflow/src/lib.rs>, <crates/domain/fixtures/role-lease-task-authorization-predetermined-tree.ttl>;
+t: <crates/workflow/tests/task_authorization_conformance.rs>;
+r:seeAlso :workflowTaskAuthorizationPreview, :workflowBuilderHoldPreview, :workflowTaskIntegrationPreview, :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
 :officialWorkflowSourceInventory a k:;
 u: :agentWorkflows;
@@ -706,7 +713,10 @@ t: dt:workflow_integration_storage.rs, qa:workflow_integration_preview.py;
 c: 'Preview.5 exposes the current first-attempt hold overlay on the exact opted-in pin. Hold transitions leave the pin at artifact-ready. Scoped hold routes control lease eligibility and store checkpoint evidence separately from artifact submissions.';
 i: d:workflow_hold_preview.rs, m:0030_workflow_builder_holds.sql;
 t: dt:workflow_hold_storage.rs, qa:workflow_hold_preview.py;
-r:seeAlso :workflowBuilderHoldPreview, :workflowTaskIntegrationPreview, :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
+c: 'Preview.6 exposes a scoped task_authorization status on the exact opted-in pin. The request and decision keep the pin at phase-dependency-review. Independent phase intake requires current authorization for the exact work revision. Earlier pins have zero ordinary task authorization gates.';
+i: d:workflow_task_authorization_preview.rs, m:0031_workflow_task_authorization.sql;
+t: dt:workflow_task_authorization_storage.rs, qa:workflow_task_authorization_preview.py;
+r:seeAlso :workflowTaskAuthorizationPreview, :workflowBuilderHoldPreview, :workflowTaskIntegrationPreview, :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowLegacyFencing, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowCredentialEnrollment, :workflowArtifactSubmission,
   :workflowArtifactReview, :workflowReviewRoleLeasePreview, :workflowProjectActivation,
   :workflowProjectPackageAdmission, :workflowPinMigration, :workflowRuntimePinningChange,
@@ -811,6 +821,31 @@ c: 'The opt-in CLI supports workflow hold-authority and workflow hold request, a
 i: cl:main.rs, cl:workflow_hold.rs, cl:workflow_review.rs;
 t: <crates/cli/tests/workflow_hold.rs>, qa:workflow_hold_preview.py;
 r:seeAlso :cliWorkflowReview, :workflowBuilderHoldPreview, :w2cBuilderHoldPreviewChange.
+
+:workflowTaskAuthorizationPreview a k:;
+u: :workflowRuntimePinning;
+l: 'Authorize the exact work revision before independent phase intake';
+c: 'The nondefault workflow-role-preview build recognizes the predetermined-tree fixture 2.0.0-role-lease-preview.6. Its canonical package SHA-256 is 726214fb63c1e52a4bbe0e010c8349dac6baf5e7e6437ab9f334dece72589e91. Its contract SHA-256 is 32c360a40466c3f901f314532d4c24bfab78846a83d0d6c7e1d123156924e9d7. A project administrator explicitly activates this package for new pins. Each accepted pin retains its exact contract when project activation changes. The activation listing recognizes the three signed task authorization transitions as adapted.';
+c: 'A project administrator with workflow root authority designates an exact live nondelegable task APPROVE grant for this role through POST /workflow/task-authorization-authority. The original enrollment_issuer is the request owner. The owner signs POST /tasks/{id}/workflow/authorization-requests with a live exact nondelegable task WRITE grant. POST /tasks/{id}/workflow/authorization-requests/{generation}/decision requires a signed decision from the designated authorizer. Both actions require current task READ scope. The authorizer and the grant lineage must pass independence checks against the owner and the acceptance actor. Decision authority is separate from phase, artifact review, hold and integration authority.';
+c: 'A request binds the pin digest, the effective work revision, the current generation, any prior request and decision event IDs, and the operation key. A decision binds the exact request event, generation, digest, work revision and operation key. A rejection requires a nonblank reason. A reason has a maximum length of 1024 UTF-8 bytes. The server records the signer, selected grant, event ID and UTC time. It permits one request per revision and one decision per request. An exact replay under current scope and live role authority returns the original result. Reuse of the same task, actor and operation key with changed input returns 409.';
+c: 'GET /tasks/{id}/workflow reports missing_request, waiting_for_approval, approved, rejected or stale under task READ scope. It shows the owner, current work revision and request generation. It also shows the request revision and event ID, decision event ID, decision actor and reason when available. An owner can edit the unclaimed tix and request authorization for a newer effective revision. A pre-intake priority edit also makes an earlier approval stale. Earlier evidence remains available in storage.';
+c: 'Only the separate signed phase intake can advance the pin to enrollment. Intake checks independence in both directions between the phase reviewer and the historical authorizer using their non-root grant lineages. Intake checks the current revision, prerequisites and exact approved request. The receipt records the authorization generation as an integer and the exact request and decision event IDs as text. The receipt and pin advance commit together. A pending revision blocks intake. A committed approval remains evidence for the same current revision after the authorizer grant expires or is revoked. Fresh decisions and private action replay require live authority.';
+c: 'After intake, preview.6 uses the preview.3 builder, independent ontology review, independent technical review and rework path for the approved work revision. Scheduler dispatch, external side effects, preview.5 holds, preview.4 integration and closeout are outside this fixture.';
+i: <crates/domain/fixtures/role-lease-task-authorization-predetermined-tree.ttl>,
+  d:workflow_registry.rs, d:workflow_packages.rs, d:workflow_activations.rs, d:workflow_task_authorization_preview.rs,
+  d:workflow_events.rs, d:lib.rs, d:phase_acceptance.rs, m:0031_workflow_task_authorization.sql;
+t: <crates/workflow/tests/task_authorization_conformance.rs>, dt:workflow_task_authorization_storage.rs,
+  qa:workflow_task_authorization_preview.py;
+r:seeAlso :workflowPhaseIntake, :workflowPackageEvaluation, :workflowReworkRoleLeasePreview,
+  :cliWorkflowTaskAuthorizationPreview, :migrations, :w2cTaskAuthorizationPreviewChange.
+
+:cliWorkflowTaskAuthorizationPreview a k:;
+u: :cli;
+l: 'Sign requests and decisions for the pre-intake authorization fixture';
+c: 'The opt-in CLI supports tix workflow task-authorization designate, request and decide. The caller selects the exact tix and grant. Request and decide also take the effective work revision and a caller-supplied operation key. A replacement request identifies the previous request and any previous decision. A decision identifies the request event and generation. The signer attests the body that identifies its role and exact revision. The server checks live authority and applies the workflow contract. Reuse the same key and inputs to recover a stored request or decision after a lost reply.';
+i: cl:main.rs, cl:workflow_task_authorization.rs;
+t: ct:workflow_task_authorization.rs, qa:workflow_task_authorization_preview.py;
+r:seeAlso :cliWorkflowStatus, :workflowTaskAuthorizationPreview, :w2cTaskAuthorizationPreviewChange.
 
 :cliWorkflowIntegrationPreview a k:;
 u: :cli;
@@ -923,6 +958,9 @@ c: 'Signed POST /tasks/{id}/workflow/events accepts idempotency_key, workflow_di
 c: 'Live workflow approval comes from task-root approval authority or a designated scoped approval grant. The reviewer must differ from both the recorded acceptor and any assigned builder. The qualifying grant lineage excludes the builder as a recipient or as an issuer on a grant with a parent. The reviewer cannot appear in a live task claim grant lineage held by the builder. Ordinary reassignment of a pinned task returns 409. The server selects a qualifying grant and derives the phaseReview evidence and evaluator facts from stored authority, revision and prerequisite records. Direct tix dependencies must be complete. Prerequisites inherited from containing phases must be satisfied by verified integration or a valid exception for the exact review-approved producer revision. The evidence snapshot records direct dependency IDs, versions and completion times and phase prerequisite edges, overrides and producer revision, stage and merge metadata. The combined limit is 256 dependency records. An oversized snapshot returns 413.';
 c: 'The transaction materializes the work revision if needed, advances the exact pinned state and records one immutable receipt per tix and transition, retaining the acceptor, builder, selected grant and its lineage, and the prerequisite snapshot. A matching retry by the same signer with the same tix and idempotency key returns the original receipt under current tix read scope and live workflow approval, including after the state advances. A different request with that key, mismatched digest or state, stale or pending revision, or blocked prerequisites returns 409. Competing reviews can advance the tix only once. While a reviewed tix is open, phase registration cannot add a containing phase and a containing phase cannot add a prerequisite. Beads imports that would change reviewed work return 409, including under trust_import.';
 c: 'The transition receipt migration rejects receipt updates and deletes. GET /tasks/{id}/workflow exposes the tix, transition, digest, prior and resulting states, reviewer, event ID, work revision and recording time to readers with tix scope. Request fingerprints, operation keys, evidence digests, grant lineage and full evidence stay in server storage. For the wired step, the unavailable field is null when the preflight checks pass, or contains permission_denied, not_eligible, not_independent, revision_pending, prerequisite_blocked or evidence_too_large. Legacy claim, queue and completion fencing continues to apply after review.';
+c: 'For the exact preview.6 pin, intake also requires an approved task authorization for the current work revision. The phase reviewer and authorizer must be distinct and pass non-root grant lineage checks. The private receipt includes the exact authorization generation and both event IDs. In scoped status, task_authorization_required identifies a missing current approval. An otherwise eligible phase reviewer whose lineage conflicts with the historical approval sees not_independent.';
+i: d:workflow_events.rs, d:workflow_task_authorization_preview.rs, m:0031_workflow_task_authorization.sql;
+t: dt:workflow_task_authorization_storage.rs, qa:workflow_task_authorization_preview.py;
 i: w2Intake:crates\/domain\/src\/lib.rs, w2SuggestionFix:crates\/domain\/src\/workflow_events.rs,
   w2Intake:crates\/domain\/src\/workflow_packages.rs, w2Intake:crates\/domain\/src\/phase_acceptance.rs,
   w2Intake:crates\/domain\/src\/task_revisions.rs, m:0018_workflow_transition_receipts.sql,
@@ -931,7 +969,7 @@ i: w2Intake:crates\/domain\/src\/lib.rs, w2SuggestionFix:crates\/domain\/src\/wo
 t: w2SuggestionFix:qa\/tests\/workflow_runtime.rs, w2SuggestionFix:qa\/tests\/phase_acceptance.rs,
   w2Intake:qa\/tests\/imports.rs, w2Intake:crates\/domain\/tests\/phase_acceptance_upgrade.rs,
   w2Intake:crates\/worker\/tests\/local.py;
-r:seeAlso :phaseAcceptanceGates, :migrations, :cliWorkflowStatus, :workflowLegacyFencing,
+r:seeAlso :workflowTaskAuthorizationPreview, :phaseAcceptanceGates, :migrations, :cliWorkflowStatus, :workflowLegacyFencing,
   :workflowPinMigration, :recordTrustedWorkflowPhaseIntake, <https://github.com/Epiphytic/tixology/pull/50/files>.
 
 :workflowSuggestionIntake a k:;
@@ -1030,7 +1068,8 @@ i: w2Review:crates\/cli\/src\/workflow_review.rs, w2Review:crates\/cli\/src\/mai
   cl:workflow_review.rs, <crates/cli/Cargo.toml>;
 t: w2Review:qa\/tests\/workflow_runtime.rs, cl:workflow_review.rs, q:workflow_role_preview.rs, q:common\/git_review.rs;
 c: 'Use the opt-in CLI and --request-changes to reject an artifact under the exact preview.3 pin. Supply the same attempt-scoped inputs and, for technical review, the exact ontology approval event. The CLI verifies correspondence to the exact commits in the local Git repository before it signs either review outcome. The default CLI rejects --request-changes.';
-r:seeAlso :workflowArtifactReview, :workflowArtifactSubmission, :workflowReviewRoleLeasePreview,
+c: 'Approval and --request-changes also accept the exact preview.6 digest when the stored artifact matches the requested attempt. The task authorization decision is separate from the artifact review attestation.';
+r:seeAlso :workflowTaskAuthorizationPreview, :workflowArtifactReview, :workflowArtifactSubmission, :workflowReviewRoleLeasePreview,
   :verifyArtifactWithLocalGit.
 
 :taskActionEvidence a k:;
@@ -1415,6 +1454,8 @@ i: <AGENTS.md#qualify-workflow-packages-and-harness-plugins>, <crates/workflow/R
 t: <crates/workflow/tests/handoff_conformance.rs>, qa:agent_turn.py, q:repository_ontology.rs, w2Review:qa\/tests\/workflow_runtime.rs;
 c: 'The preview.3 harness uses signed HTTP requests on both host types and verifies review with the real CLI and local Git. It checks exact signed evidence across upgrades from schema 26 and schema 27. The signed profile checks the attempt limit, old receipt fences and recovery across six host restart boundaries.';
 t: q:workflow_role_preview.rs, qa:workflow_role_preview.py, qa:workflow_rework_profile.py;
+c: 'The preview.6 harness tests signed pre-intake authorization, independent intake and inherited review and rework on native SQLite and local workerd. It replays the original results after three host deaths and checks the version 30 upgrade with an earlier pin.';
+t: qa:workflow_task_authorization_preview.py;
 r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :hostTurnHooks, :supervisedWorkerLoop, :verification,
   :workflowHandoffConformanceChange, :usePrivateBindingFixturesInReleaseChecks, :cliWorkflowReview,
   :qualifyPluginsBeforeManagedActivation, :boundLeanWorkflowProofs,
