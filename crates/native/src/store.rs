@@ -1823,7 +1823,10 @@ mod scheduler_tests {
             );
         }
         assert_eq!(changes.try_recv(), Ok(path));
-        assert_eq!(schema_version(&connection).unwrap(), 39);
+        assert_eq!(
+            schema_version(&connection).unwrap() as usize,
+            MIGRATIONS.len()
+        );
         assert_eq!(changes.try_recv(), Err(mpsc::TryRecvError::Empty));
     }
 

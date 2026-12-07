@@ -20,11 +20,12 @@ from workflow_phase_child_preview import node, phase, set_prerequisite
 from workflow_rework_profile import (
     BRANCH, BUILD, BUILDER, ISSUER, ONTOLOGY, PROJECT, bootstrap, enroll_initial_attempt, signed,
 )
-from workflow_role_preview import CHANGED_HEAD_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, check_schema_version
+from workflow_role_preview import (
+    CHANGED_HEAD_PREVIEW_DIGEST, CURRENT_PREVIEW_SCHEMA, PHASE_CHILD_PREVIEW_DIGEST, check_schema_version,
+)
 
 DIGEST = PHASE_CHILD_PREVIEW_DIGEST
 READY = PROJECT + "/workflow/builder-ready"
-SCHEMA = 38
 
 
 def ready(send, *, actor=3, limit=1, cursor=None):
@@ -135,7 +136,7 @@ def exercise(host, options, signer):
             assert ready(send) == {"tasks": [], "next_cursor": None}
             send("POST", path + "/leases",
                  claim_body(DIGEST, revision, grant, 1, 2, "no-fresh-after-commit"), actor=3, expect=409)
-        check_schema_version(state, SCHEMA)
+        check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
     print("Builder ready matched scoped claim, expiry, commit-before-dispatch and replay after restart")
 
 
@@ -425,7 +426,7 @@ def upgrade(host, old, new, signer):
             assert next_lease["generation"] == 2
             assert send("POST", path + "/leases", request, actor=3) == receipt
             assert ready(send) == {"tasks": [], "next_cursor": None}
-        check_schema_version(state, 38)
+        check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
     print("Schema 37 exact lease replay survived schema 38 and fresh ready matched the next signed generation")
 
 
