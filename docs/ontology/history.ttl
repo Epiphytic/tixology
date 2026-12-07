@@ -1825,7 +1825,9 @@ ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_pac
 l: 'feat(workflow): prototype immutable task workflow pins';
 no: 50; :url <pull/50>; s: 'open';
 n: 'GitHub confirms that PR 50 remains an open draft with head 12aed68838df57cb65172e546431e8f2e1efa698 and base main at 94417c5d5cae18a999ad21f3bf573f25f01f8011. The local base is an ancestor of its head.';
-ev: <pull/50>, c:12aed68838df57cb65172e546431e8f2e1efa698, c:94417c5d5cae18a999ad21f3bf573f25f01f8011;
+n: 'At review lease preview reconciliation, GitHub still reports draft PR 50 as open at that head and base. The local origin/main at 9e592d52769b7a58a651250b6defaf9375a493b8 has no first-parent merge record for PR 50. The local merge base remains 94417c5d5cae18a999ad21f3bf573f25f01f8011.';
+ev: <pull/50>, c:12aed68838df57cb65172e546431e8f2e1efa698, c:94417c5d5cae18a999ad21f3bf573f25f01f8011,
+  c:9e592d52769b7a58a651250b6defaf9375a493b8;
 f: :workflowPackageValidatorChange, :taskPriorityChange;
 i: 'tixology-knf.2.1';
 on: wf:, :phaseAcceptanceGates, :workflowRuntimePinning, :workflowPhaseIntake, :workflowSuggestionIntake,
@@ -2265,7 +2267,9 @@ ev: w2a:crates\/workflow\/packages\/predetermined-tree.ttl, w2a:crates\/workflow
 l: 'feat(workflow): install the offline package catalog';
 no: 63; :url <pull/63>; s: 'open';
 n: 'GitHub confirms that PR 63 remains an open draft with head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c and base feat/workflow-runtime-w2a at 12aed68838df57cb65172e546431e8f2e1efa698. The local merge base of the two draft heads equals the PR 50 head. The local main first-parent history at 94417c5 contains no merge record for either draft.';
-ev: <pull/63>, c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:12aed68838df57cb65172e546431e8f2e1efa698;
+n: 'At review lease preview reconciliation, GitHub still reports draft PR 63 as open at that head and base. The local origin/main first-parent history at 9e592d52769b7a58a651250b6defaf9375a493b8 has no merge record for PR 63.';
+ev: <pull/63>, c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:12aed68838df57cb65172e546431e8f2e1efa698,
+  c:9e592d52769b7a58a651250b6defaf9375a493b8;
 f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
 on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, :cliWorkflowProjectChoice,
   :cliWorkflowCatalogConsent, :cliInstaller, :workflowPackageValidation,
@@ -3543,8 +3547,10 @@ on: :workflowBuilderRoleLeasePreview, :workflowRuntimePinning, :workflowPackageV
   :workflowPackageEvaluation, :workflowProjectActivation, :workflowCredentialEnrollment,
   :workflowArtifactSubmission, :workflowLegacyFencing, :workflowPinMigration, mg:, cr:, rg:;
 n: 'GitHub records PR 65 as an open draft. The reviewed implementation was published at e4f000fbb04a27300a82c455f406ed69eaa52b5c on feat/workflow-managed-role-leases. Its base is feat/workflow-offline-catalog at the PR 63 head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c.';
+n: 'At review lease preview reconciliation, GitHub reports draft PR 65 as open at 1a73b2aa91333a111bab3b693fc43b9c2f337369 with the same base. Its local merge base with PR 63 is the PR 63 head. The local origin/main first-parent history at 9e592d52769b7a58a651250b6defaf9375a493b8 has no merge record for PR 65.';
 n: 'The change adds schema 26 and the first explicit test-only builder lease. It also reconciles both repository graphs. Review, rework, integration, closeout and generic queue adapters remain outside this preview.';
 ev: <pull/65>, <pull/65/files>, c:e4f000fbb04a27300a82c455f406ed69eaa52b5c,
+  c:1a73b2aa91333a111bab3b693fc43b9c2f337369, c:9e592d52769b7a58a651250b6defaf9375a493b8,
   c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, <pull/63>, <pull/50>,
   c:f11619250b538f2e09c58b9a3a4ccb5d1c96a7b8, c:2e55ce3fa4ba7263c1bd35695187cc4bc4dc2ee3,
   c:dcb95974690bf2e9a7da989943bad0809c88729a,
@@ -3782,3 +3788,60 @@ with tempfile.TemporaryDirectory(prefix='role-lease-profile-') as state:
     print('30 signed claims p95 (ms)', p95(lease_samples), '30 signed submissions p95 (ms)', p95(submit_samples))
 ''';
 ev: test:workflow_role_preview.rs, qa:workflow_role_preview.py.
+
+:history :includes :w2cReviewRoleLeasePreviewChange.
+
+:w2cReviewRoleLeasePreviewChange a :Change;
+l: 'Add independent review leases to the phase-only workflow preview';
+f: :w2cBuilderRoleLeasePreviewChange;
+on: :workflowReviewRoleLeasePreview, :workflowBuilderRoleLeasePreview, :workflowRuntimePinning,
+  :workflowArtifactSubmission, :workflowArtifactReview, :cliWorkflowReview, :workflowPackageValidation,
+  :workflowPackageEvaluation, :workflowProjectActivation, :workflowProjectPackageAdmission,
+  :workflowPinMigration, :workflowLegacyFencing, mg:, rg:;
+n: 'The branch feat/workflow-review-role-leases is for a future draft stacked on PR 65 at 1a73b2aa91333a111bab3b693fc43b9c2f337369. The code and test candidate includes hardening commit b957099cb712b4e351e7496e47f6aa344abbccaf. The draft pull request number is pending. This change also reconciles the two repository ontology graphs.';
+n: 'Preview.2 is phase-only. It adds separate ontology and technical reviewer leases and approvals after the existing builder handoff. Technical approval uses independent review authority. It is separate from business or tix authorization. Both approvals refer to the same immutable builder commit pair, patch SHA-256 and artifact event. Technical approval also names the exact ontology approval event. The runtime checks this evidence against the active reviewer generation and the live designated grant. Replay fingerprints and authority lineage stay private.';
+n: 'Both archived 1.0.0 packages and preview.1 keep their source, identity and behavior. Schema 27 preserves preview.1 evidence. No relabeling or pin migration moves preview.1 work into preview.2. No deployment was migrated. Rejection, rework, integration, closeout and queues await later phases.';
+n: 'The hardening requires a signed request-body credential for preview.2 intake, enrollment, builder claims, artifact submission, reviewer claims and review approvals. Storage requires the technical claim timestamp to be at or after the persisted timestamp of its exact ontology approval receipt.';
+ev: <pull/65>, c:1a73b2aa91333a111bab3b693fc43b9c2f337369,
+  c:3093600debd6d0301f275f9a2dbac995d94408c1, c:ea3d3a14bd81a2429780ed1eb8128a02d5d00753,
+  c:0a0ffdbfb696240a6e35af7b1048a26093d3a625, c:b957099cb712b4e351e7496e47f6aa344abbccaf,
+  b:crates\/domain\/fixtures\/role-lease-reviewed-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_registry.rs, b:crates\/domain\/src\/workflow_review_role_preview.rs,
+  b:crates\/domain\/src\/workflow_reviews.rs, b:crates\/domain\/src\/workflow_events.rs,
+  b:crates\/domain\/src\/workflow_role_preview.rs, b:crates\/native\/src\/store.rs, cs:workflow_review.rs,
+  ms:0027_workflow_review_role_leases.sql, test:workflow_role_preview.rs,
+  b:crates\/domain\/tests\/workflow_review_role_storage.rs, qa:workflow_role_preview.py,
+  qa:workflow_review_role_profile.py, st:, ht:, ot:;
+v: 'The candidate verification reports 20 workflow engine tests in the default build and 22 in the opt-in build. The CLI passed 299 default tests and 303 opt-in tests, with three ignored in each build. Run cargo test --locked with --manifest-path crates/workflow/Cargo.toml or --manifest-path crates/cli/Cargo.toml. Repeat each command with --features workflow-role-preview.';
+v: 'The workflow_review_role_storage suite passed 15 tests in tix-w2c-review-role-storage-final-15.log. Twelve deliberate SQL mutations failed the earlier storage checks. The separate issuer-anchor regression also failed when its SQL check was absent. In tix-w2c-review-role-sql-timing-red.log, SQLite accepted a technical claim recorded before the exact ontology approval receipt. With the timestamp check, the suite rejects that backdated write and accepts a claim recorded at the receipt timestamp. Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_review_role_storage. Repeat with --features workflow-role-preview.';
+v: 'In tix-w2c-review-role-signed-body-red.log, the anchored native fixture reached the general permission denial on the builder claim. In tix-w2c-review-role-signed-body-final-green.log, the native fixture verifies the signed-body denial for a transport-only builder claim, artifact submission and enrollment. The same requests with the nostr mechanism pass that credential check. The fixture is preview_two_builder_and_enrollment_refuse_transport_only_credentials in crates/native/src/store.rs.';
+v: 'The default signed HTTP conformance run passed 147 cases on native and 147 on local workerd. Six dedicated opt-in cases passed on each host, including approvals through the real CLI against local Git commits and denial after the lease deadline or grant revocation. The separate default workerd smoke run passed on SQLite 3.54.1.';
+v: 'Six signed opt-in cases passed in each hardening harness log, tix-w2c-review-role-native-hardening-harness.log and tix-w2c-review-role-worker-hardening-harness.log. The cases cover scoped delegations in both directions between builder and reviewer authority. They also verify that revoking task READ blocks review approval and claim replay with 404 and leaves the approval receipt list empty.';
+v: 'Both hosts seeded genuine signed enrollment, builder submission and artifact evidence on schema 26 and verified its receipts and patch after upgrade to schema 27. The corresponding logs are tix-w2c-review-role-upgrade-native.log and tix-w2c-review-role-upgrade-worker.log. Use qa/workflow_role_preview.py with --cli-preview and the separately built host fixtures. Supply --native-v26 and --worker-v26 for signed upgrade checks. Run python3 crates/worker/tests/local.py for the workerd smoke checks.';
+v: '''Run the profile from the repository root. Build the signing fixture with cargo build --locked --release --manifest-path crates/identity/Cargo.toml --bin tixology-sign. Set REVIEW_PROFILE_SIGNER to the fixture executable. Set REVIEW_PROFILE_NATIVE to the opt-in native executable. Set REVIEW_PROFILE_WORKER_CONFIG to the local Wrangler configuration for the opt-in Worker bundle. The Worker fixture runs under local workerd.
+PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_review_role_profile.py native "$REVIEW_PROFILE_SIGNER" --native-binary "$REVIEW_PROFILE_NATIVE"
+PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_review_role_profile.py worker "$REVIEW_PROFILE_SIGNER" --worker-config "$REVIEW_PROFILE_WORKER_CONFIG"
+Each host used 31 tix, committed 62 approvals and timed 29 samples per operation. Each run checked the 300-second lease limit and admitted one winner in a reviewer lease race. The harness killed the host before and after committing the last technical approval. After restart, signed replay recovered the prepared lease and the committed receipt. A direct SQLite update without a review receipt failed before the final approval. The profile uses signed fixture attestations. The separate CLI case verifies real Git correspondence.''';
+v: 'The native profile after signed-body and timestamp enforcement measured p95 times of 13.47575 ms for ontology claim, 17.645292 ms for ontology approval, 14.001875 ms for technical claim and 17.745542 ms for technical approval. The local workerd run measured 7.565333 ms, 7.926542 ms, 8.941125 ms and 9.204 ms for the same operations. The logs are tix-w2c-review-role-native-hardening-profile.log and tix-w2c-review-role-worker-hardening-profile.log.'.
+
+:qualifyExactPhaseReviewPreview a d:;
+l: 'Require opt-in builds and signed activation for the exact review package';
+in: :w2cReviewRoleLeasePreviewChange;
+on: :workflowReviewRoleLeasePreview, :workflowProjectActivation,
+  :workflowProjectPackageAdmission, :workflowPinMigration, :cliWorkflowReview;
+n: 'Use the separate phase-only 2.0.0-role-lease-preview.2 package. Its exact Turtle source SHA-256 is 43bb964349be5802a4f1137659a859dc02c116a8249c6a8df387c192df5c10ed. Its canonical package SHA-256 is 3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79. Its contract SHA-256 is 105591b5fb72efa093b36bc1d1a941fb89087f2137efbeb6ea16e07bb768dd1d. Require workflow-role-preview on the test hosts and reviewer CLI. Require a signed project administrator activation for new pins. Exclude this identity from project admission, the official inventory and pin migration.';
+ev: b:crates\/domain\/fixtures\/role-lease-reviewed-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_registry.rs, b:crates\/domain\/src\/workflow_registry_tests.rs,
+  b:crates\/domain\/src\/workflow_packages.rs, b:crates\/domain\/src\/workflow_activations.rs,
+  b:crates\/domain\/src\/workflow_pin_migrations.rs, b:crates\/cli\/Cargo.toml,
+  b:crates\/workflow\/tests\/handoff_conformance.rs.
+
+:bindIndependentReviewLeaseToAttemptEvidence a d:;
+l: 'Bind each review lease and receipt to exact attempt evidence';
+in: :w2cReviewRoleLeasePreviewChange;
+on: :workflowReviewRoleLeasePreview, :workflowArtifactReview, :cliWorkflowReview;
+n: 'Preserve builder authority at submission for later independence checks. Use the exact current attempt, grant and generation for each review. Record the technical claim at or after the persisted timestamp of the exact ontology approval receipt. Store the immutable approval receipt and apply its transition in the same transaction. Check the scoped signed reviewer attestation against stored evidence. The reviewer CLI verifies the patch against the exact commits in its local Git repository. The Worker never runs external Git.';
+ev: b:crates\/domain\/src\/workflow_role_preview.rs, b:crates\/domain\/src\/workflow_review_role_preview.rs,
+  b:crates\/domain\/src\/workflow_reviews.rs, cs:workflow_review.rs,
+  ms:0027_workflow_review_role_leases.sql, b:crates\/domain\/tests\/workflow_review_role_storage.rs,
+  test:workflow_role_preview.rs.
