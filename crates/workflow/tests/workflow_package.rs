@@ -1,5 +1,16 @@
 use tixology_workflow::{Denied, EventKind, Evidence, Facts, Package, ValidationError};
 
+#[test]
+fn official_inventory_matches_the_shipped_sources() {
+    assert_eq!(
+        tixology_workflow::OFFICIAL_PACKAGE_SOURCES,
+        [
+            include_str!("../packages/predetermined-tree.ttl"),
+            include_str!("../packages/suggestion-pool.ttl"),
+        ]
+    );
+}
+
 const PREFIX: &str =
     "@prefix w: <https://tixology.dev/workflow/v1#> .\n@prefix p: <urn:example:flow-package:> .\n";
 const GRAPH: &str = r#"

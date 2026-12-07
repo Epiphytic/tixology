@@ -13,6 +13,13 @@ use sha2::{Digest, Sha256};
 
 const VOCAB: &str = "https://tixology.dev/workflow/v1#";
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
+
+/// Turtle sources for the immutable official workflow packages.
+pub const OFFICIAL_PACKAGE_SOURCES: [&str; 2] = [
+    include_str!("../packages/predetermined-tree.ttl"),
+    include_str!("../packages/suggestion-pool.ttl"),
+];
+
 const MAX_TRIPLES: usize = 2048;
 const MAX_GRAPH_BYTES: usize = 256 * 1024;
 

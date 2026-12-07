@@ -47,7 +47,6 @@ class ReleaseInputs(unittest.TestCase):
             "Cargo.lock", "crates/identity/src/main.rs", "crates/cli/src/retry/scenarios.rs",
             ".github/scripts/publish.sh", "setup.sh", "integrations/plugin.json",
             "crates/workflow/Cargo.lock", "crates/workflow/README.md",
-            "crates/workflow/packages/predetermined-tree.ttl",
             "crates/workflow/tests/workflow_package.rs",
         )})
         prs = [(docs, docs, 1)]
@@ -81,6 +80,8 @@ class ReleaseInputs(unittest.TestCase):
                      "src/lib.rs", "crates/identity/src/jwt.rs", "crates/identity/Cargo.toml",
                      "crates/cli/Cargo.toml", "crates/cli/build.rs", ".cargo/config.toml",
                      "crates/workflow/Cargo.toml", "crates/workflow/src/lib.rs",
+                     "crates/workflow/packages/predetermined-tree.ttl",
+                     "crates/workflow/packages/suggestion-pool.ttl",
                      "rust-toolchain.toml", "migrations/0001_initial.sql"):
             for content in ("code", None):
                 with self.subTest(path=name, content=content):

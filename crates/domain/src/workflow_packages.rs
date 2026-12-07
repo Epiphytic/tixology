@@ -1,7 +1,7 @@
 use std::{fmt::Write, sync::OnceLock};
 
 use serde_json::{Value, json};
-use tixology_workflow::{AdapterOperation, Package};
+use tixology_workflow::{AdapterOperation, OFFICIAL_PACKAGE_SOURCES, Package};
 
 use crate::{
     Failure, Operation,
@@ -18,11 +18,6 @@ macro_rules! legacy_workflow_gate {
     };
 }
 pub(super) use legacy_workflow_gate;
-
-const SOURCES: [&str; 2] = [
-    include_str!("../../workflow/packages/predetermined-tree.ttl"),
-    include_str!("../../workflow/packages/suggestion-pool.ttl"),
-];
 
 struct BuiltinPackage {
     digest: String,
@@ -43,7 +38,7 @@ fn builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
         OnceLock::new();
     let packages = BUILTINS
         .get_or_init(|| {
-            SOURCES
+            OFFICIAL_PACKAGE_SOURCES
                 .into_iter()
                 .map(|source| {
                     let package = Package::parse_turtle(source)?;
