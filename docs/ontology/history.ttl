@@ -1228,7 +1228,8 @@ ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-
 
 :boundHostLeaseRenewalChange a pr:;
 l: 'fix(agent-turn): keep bound leases alive while workers run';
-no: 54; :url <pull/54>; s: 'open';
+no: 54; :url <pull/54>; s: 'merged';
+m: c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032; at: '2026-12-07T05:54:39Z'^^dt:;
 f: :boundHostActivityChange;
 on: :boundHostLeaseRenewal, hooks:, :supervisedWorkerLoop, :signingSession, rg:;
 n: 'Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. A follow-up places the heartbeat subprocess in a separate session so a terminal interrupt during the attached host run does not prematurely kill that subprocess. This change reconciles both repository ontologies and the confirmed merges of PRs 51, 52, 56 and 57.';
