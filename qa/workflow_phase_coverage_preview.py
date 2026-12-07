@@ -64,7 +64,7 @@ def accept_reviewed_child(send, task):
     return path
 
 
-def finish_reviewed_child(send, task, artifact, objects):
+def prepare_reviewed_child_closeout(send, task, artifact, objects):
     digest = PHASE_CHILD_PREVIEW_DIGEST
     accept_reviewed_child(send, task)
     route, revision, (artifact_event, ontology, technical) = review_accepted_attempt(send, task, digest, artifact)
@@ -92,10 +92,15 @@ def finish_reviewed_child(send, task, artifact, objects):
         "integration_event_id": integrated["event_id"], "merge_commit": objects["merge_commit"],
         "idempotency_key": "close-phase-child",
     }
+    return route, closeout
+
+
+def finish_reviewed_child(send, task, artifact, objects):
+    route, closeout = prepare_reviewed_child_closeout(send, task, artifact, objects)
     closed = send("POST", route + "/closeout", closeout, actor=8)
     assert closed["to_state"] == BUILD + "done"
-    child = {"task_id": task, "attempt": 1, "work_revision": revision,
-             "integration_event_id": integrated["event_id"], "closeout_event_id": closed["event_id"]}
+    child = {"task_id": task, "attempt": 1, "work_revision": closeout["expected_revision"],
+             "integration_event_id": closeout["integration_event_id"], "closeout_event_id": closed["event_id"]}
     return child, route, closeout, closed
 
 
