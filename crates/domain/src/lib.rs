@@ -21,6 +21,8 @@ mod forest;
 mod history;
 mod imports;
 mod phase_acceptance;
+#[cfg(feature = "workflow-role-preview")]
+mod phase_coverage_preview;
 pub use phase_acceptance::{VerifiedPhaseIntegration, record_verified_phase_integration};
 mod pools;
 pub use pools::PoolEvidence;
@@ -140,6 +142,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0034_workflow_terminal_closeout.sql"),
     include_str!("../../../migrations/0035_workflow_changed_head_rework.sql"),
     include_str!("../../../migrations/0036_workflow_phase_child_integration.sql"),
+    include_str!("../../../migrations/0037_workflow_phase_coverage.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -604,6 +607,20 @@ fn dispatch_with_context(
         ("POST", ["search"]) => {
             return operation.search().map(|body| Reply { status: 200, body });
         }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["phases", phase, "coverage-scope"]) if req.route == path => {
+            return operation
+                .read_phase_coverage_scope(phase)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["phases", phase, "coverage-receipts", grant, key]) if req.route == path => {
+            return operation
+                .read_phase_coverage_receipt(phase, grant, key)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("POST", ["phases", _, "coverage" | "coverage-authority"]) if req.route == path => false,
         ("POST", ["phases"] | ["phases", "authority"] | ["phases", _, "prerequisites"]) => true,
         (
             "POST",
@@ -659,6 +676,10 @@ fn dispatch_with_context(
         ["workflow", "activations"] => operation.record_workflow_activation(),
         ["workflow", "packages"] => operation.admit_workflow_package(),
         ["workflow", "review-authority"] => operation.designate_workflow_reviewer(),
+        #[cfg(feature = "workflow-role-preview")]
+        ["phases", phase, "coverage"] => operation.attest_phase_coverage(phase),
+        #[cfg(feature = "workflow-role-preview")]
+        ["phases", phase, "coverage-authority"] => operation.designate_phase_coverage(phase),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),
         ["phases", id, "prerequisites"] => operation.add_phase_prerequisite(id),

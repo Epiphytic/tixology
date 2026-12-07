@@ -232,6 +232,7 @@ impl Operation<'_> {
             ));
         }
         let public = "task_id AS task, grant_id AS grant, designated_by, event_id, recorded_at";
+        self.reject_coverage_designated_grant(&input.grant)?;
         let args = &[json!(input.grant)];
         if let Some(row) = self
             .query(

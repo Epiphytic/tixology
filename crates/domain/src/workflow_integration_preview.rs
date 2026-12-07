@@ -279,9 +279,9 @@ fn hash(domain: &[u8], value: &[u8]) -> String {
     format!("{:x}", digest.finalize())
 }
 
-fn exact_leaf(grant: &Grant, node: &StoredNode) -> bool {
+pub(super) fn exact_approval_leaf(grant: &Grant, path: &str) -> bool {
     grant.tree == "task"
-        && grant.branch == node.path
+        && grant.branch == path
         && grant.actions & APPROVE != 0
         && grant.actions & !(APPROVE | READ) == 0
         && grant.delegable == 0
@@ -402,7 +402,7 @@ impl Operation<'_> {
             return Err(Failure::forbidden());
         }
         let grant = self.live_grant(grant_id)?.ok_or_else(Failure::forbidden)?;
-        if grant.recipient != actor || !exact_leaf(&grant, node) {
+        if grant.recipient != actor || !exact_approval_leaf(&grant, &node.path) {
             return Err(Failure::forbidden());
         }
         Ok(grant)
@@ -418,8 +418,9 @@ impl Operation<'_> {
         let (node, _) = self.integration_node(&input.task, None)?;
         validate_id(&input.grant)?;
         self.reject_authorization_designated_grant(&input.grant)?;
+        self.reject_coverage_designated_grant(&input.grant)?;
         let grant = self.live_grant(&input.grant)?.ok_or_else(not_found)?;
-        if !exact_leaf(&grant, &node) {
+        if !exact_approval_leaf(&grant, &node.path) {
             return Err(Failure::bad_request(
                 "integration designation requires an exact task approve leaf",
             ));
@@ -705,7 +706,7 @@ fn lease_receipt(row: Value) -> Value {
 }
 
 impl Operation<'_> {
-    fn integration_request_hash(&self, domain: &[u8]) -> String {
+    pub(super) fn integration_request_hash(&self, domain: &[u8]) -> String {
         hash(domain, &self.req.body)
     }
 

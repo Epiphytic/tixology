@@ -460,3 +460,6 @@ mod changed_head;
 
 #[path = "phase_child.rs"]
 mod phase_child;
+
+#[path = "phase_coverage.rs"]
+mod phase_coverage;

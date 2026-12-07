@@ -233,6 +233,7 @@ impl Operation<'_> {
         validate_id(&grant)?;
         let live = self.live_grant(&grant)?.ok_or_else(not_found)?;
         self.reject_authorization_designated_grant(&grant)?;
+        self.reject_coverage_designated_grant(&grant)?;
         if live.tree != "task" || live.actions & APPROVE == 0 {
             return Err(Failure::bad_request(
                 "a review designation requires a task approve grant",

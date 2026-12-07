@@ -304,6 +304,19 @@ impl Operation<'_> {
         Ok(())
     }
 
+    pub(super) fn reject_coverage_designated_grant(&self, grant: &str) -> Result<(), Failure> {
+        if !self
+            .query(
+                "SELECT 1 AS used FROM workflow_phase_coverage_authority WHERE grant_id = ?1",
+                &[json!(grant)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict("grant is already designated for phase coverage"));
+        }
+        Ok(())
+    }
+
     pub(super) fn designate_phase_authority(&self) -> Result<Value, Failure> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -317,6 +330,7 @@ impl Operation<'_> {
         validate_id(&grant)?;
         let live = self.live_grant(&grant)?.ok_or_else(not_found)?;
         self.reject_authorization_designated_grant(&grant)?;
+        self.reject_coverage_designated_grant(&grant)?;
         if live.tree != "task" || live.actions & APPROVE == 0 {
             return Err(Failure::bad_request(
                 "a workflow designation requires a task approve grant",
@@ -368,6 +382,12 @@ impl Operation<'_> {
             ));
         }
         self.require_workflow_approval(&path)?;
+        if !self.query(
+            "SELECT 1 AS exists_already FROM workflow_phases WHERE id = ?1 OR path = ?2 LIMIT 1",
+            &[json!(id), json!(path)],
+        )?.is_empty() {
+            return Err(conflict("phase ID or path already exists"));
+        }
         let upper = format!("{}0", path.strip_suffix('/').ok_or_else(Failure::internal)?);
         if !self
             .query(

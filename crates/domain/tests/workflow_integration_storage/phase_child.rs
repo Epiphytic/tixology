@@ -203,9 +203,20 @@ fn binding_freezes_membership_and_acceptance_without_freezing_phase_progress() {
     assert_eq!(count(&conn, "workflow_task_integration_targets"), 1);
 }
 
-fn ready_child() -> Connection {
+pub(super) fn ready_child() -> Connection {
+    ready_child_at("/task/outer/nearest/work/")
+}
+
+pub(super) fn ready_child_at(path: &str) -> Connection {
     let conn = schema();
     phases(&conn);
+    conn.execute("UPDATE nodes SET path=?1 WHERE id='work'", [path])
+        .unwrap();
+    conn.execute(
+        "UPDATE grants SET branch=?1 WHERE branch='/task/outer/nearest/work/'",
+        [path],
+    )
+    .unwrap();
     admit_child(&conn).unwrap();
     initial_enroll(&conn, DIGEST);
     start_build(&conn, DIGEST);

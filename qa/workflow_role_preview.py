@@ -32,7 +32,8 @@ CHANGED_HEAD_PREVIEW_DIGEST = "70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39e
 CHANGED_HEAD_PREVIEW_RULE = b"w:operation w:invalidateIntegrationHead"
 PHASE_CHILD_PREVIEW_DIGEST = "cae5404122cbd5068d9b217a0d1261594109dfeb644721d2029f8211cf94e984"
 PHASE_CHILD_PREVIEW_RULE = b'w:version "2.0.0-role-lease-preview.11"'
-CURRENT_PREVIEW_SCHEMA = 36
+PHASE_COVERAGE_ROUTE = b"coverage-scope"
+CURRENT_PREVIEW_SCHEMA = 37
 PREVIEW_RULE = b"w:requireTrue w:currentRevision, w:activeRoleLease"
 WORKER = ROOT / "crates/worker"
 PREVIEW_OUTPUT = "target/role-preview-dist"
@@ -59,7 +60,7 @@ def check_binary(path, preview):
                   SINGLE_PARENT_INTEGRATION_PREVIEW_RULE, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST.encode(),
                   CLOSEOUT_PREVIEW_RULE, CLOSEOUT_PREVIEW_DIGEST.encode(),
                   CHANGED_HEAD_PREVIEW_RULE, CHANGED_HEAD_PREVIEW_DIGEST.encode(),
-                  PHASE_CHILD_PREVIEW_RULE, PHASE_CHILD_PREVIEW_DIGEST.encode()):
+                  PHASE_CHILD_PREVIEW_RULE, PHASE_CHILD_PREVIEW_DIGEST.encode(), PHASE_COVERAGE_ROUTE):
         assert (exact in data) == preview, (path, exact)
 
 
