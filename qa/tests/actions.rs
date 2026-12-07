@@ -410,3 +410,82 @@ fn concurrent_appends_serialize_at_the_configured_task_capacity() {
         started.elapsed()
     );
 }
+
+#[test]
+fn git_head_observations_keep_symbolic_targets_and_distinct_timestamps() {
+    let (project, binding) = fixture();
+    project.check(2, "POST", RUNS, Some(binding.clone()), 200);
+    let oid = "a".repeat(40);
+    let payload = json!({
+        "ref": "HEAD", "scope": "worktree", "old": oid, "new": oid, "head": oid,
+        "old_target": "refs/heads/first", "new_target": "refs/heads/second",
+        "commit_time": 600, "author_time": 450
+    });
+    let mut observation = event(1, now());
+    observation["type"] = json!("git_ref_update");
+    observation["payload"] = payload.clone();
+    project.check(
+        2,
+        "POST",
+        ACTIONS,
+        Some(json!({"run_id":binding["run_id"],"events":[observation]})),
+        200,
+    );
+    let page = project.check(2, "GET", ACTIONS, None, 200);
+    assert_eq!(page["actions"][0]["payload"], payload);
+
+    for (i, field, value) in [
+        (2, "ref", json!("refs/heads/second")),
+        (3, "new_target", json!("refs/remotes/origin/second")),
+        (4, "raw_command", json!("private")),
+        (5, "scope", json!("repository")),
+    ] {
+        let mut invalid = event(i, now());
+        invalid["type"] = json!("git_ref_update");
+        invalid["payload"] = payload.clone();
+        invalid["payload"][field] = value;
+        project.check(
+            2,
+            "POST",
+            ACTIONS,
+            Some(json!({"run_id":binding["run_id"],"events":[invalid]})),
+            400,
+        );
+    }
+}
+
+#[test]
+fn real_git_collector_envelopes_roundtrip_as_signed_actions() {
+    let output = Command::new("python3")
+        .args(["git_activity.py", "--emit"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("run the real Git activity fixture");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let batches: Vec<Vec<Value>> = serde_json::from_slice(&output.stdout).unwrap();
+    let (project, binding) = fixture();
+    project.check(2, "POST", RUNS, Some(binding.clone()), 200);
+    let mut submitted = Vec::new();
+    for batch in batches {
+        let request = json!({"run_id":binding["run_id"],"events":batch});
+        let accepted = project.check(2, "POST", ACTIONS, Some(request.clone()), 200);
+        assert_eq!(
+            accepted,
+            project.check(2, "POST", ACTIONS, Some(request), 200)
+        );
+        submitted.extend(batch);
+    }
+    let page = project.check(2, "GET", ACTIONS, None, 200);
+    let stored = page["actions"].as_array().unwrap();
+    assert_eq!(stored.len(), 5);
+    assert_eq!(stored.len(), submitted.len());
+    for (accepted, original) in stored.iter().zip(submitted) {
+        for field in ["type", "event_id", "observed_at", "payload"] {
+            assert_eq!(accepted[field], original[field]);
+        }
+    }
+}

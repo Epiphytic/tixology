@@ -45,15 +45,16 @@ fn workflow_storage_upgrade_preserves_legacy_leases_and_immutable_package_identi
     for sql in &tixology_domain::MIGRATIONS[15..] {
         conn.execute_batch(sql).unwrap();
     }
-    let state: (i64, i64) = conn
+    let state: (i64, i64, u8) = conn
         .query_row(
             "SELECT (SELECT count(*) FROM task_leases WHERE task_id='leased' AND expires_at=100),
-                    (SELECT count(*) FROM task_workflow_pins)",
+                    (SELECT count(*) FROM task_workflow_pins),
+                    (SELECT priority FROM nodes WHERE id='leased')",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    assert_eq!(state, (1, 0));
+    assert_eq!(state, (1, 0, 100));
     conn.execute_batch(
         "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
          VALUES ('digest', 'urn:workflow', '1', 'fixture'), ('other', 'urn:workflow', '2', 'fixture');
@@ -80,7 +81,7 @@ fn workflow_storage_upgrade_preserves_legacy_leases_and_immutable_package_identi
 fn transition_storage_upgrade_preserves_existing_pins_and_makes_receipts_immutable() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-    for sql in &tixology_domain::MIGRATIONS[..16] {
+    for sql in &tixology_domain::MIGRATIONS[..17] {
         conn.execute_batch(sql).unwrap();
     }
     conn.execute_batch(
@@ -92,7 +93,7 @@ fn transition_storage_upgrade_preserves_existing_pins_and_makes_receipts_immutab
          VALUES ('task','digest','urn:initial');",
     )
     .unwrap();
-    for sql in &tixology_domain::MIGRATIONS[16..17] {
+    for sql in &tixology_domain::MIGRATIONS[17..18] {
         conn.execute_batch(sql).unwrap();
     }
     assert_eq!(
@@ -109,7 +110,7 @@ fn transition_storage_upgrade_preserves_existing_pins_and_makes_receipts_immutab
                  1,'acceptor','grant','[]','{}','evidence',2);",
     )
     .unwrap();
-    for sql in &tixology_domain::MIGRATIONS[17..] {
+    for sql in &tixology_domain::MIGRATIONS[18..] {
         conn.execute_batch(sql).unwrap();
     }
     assert_eq!(
@@ -152,5 +153,43 @@ fn transition_storage_upgrade_preserves_existing_pins_and_makes_receipts_immutab
     assert!(
         conn.execute("DELETE FROM workflow_transition_receipts", [])
             .is_err()
+    );
+}
+
+#[test]
+fn workflow_upgrade_from_priority_schema_preserves_ranked_tasks() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    for sql in &tixology_domain::MIGRATIONS[..15] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(include_str!("../../../migrations/0016_task_priority.sql"))
+        .unwrap();
+    conn.execute_batch(
+        "INSERT INTO nodes (id,path,title,task_open,priority) VALUES
+         ('urgent','/task/z/','Urgent task',1,222),('ordinary','/task/a/','Ordinary task',1,100);",
+    )
+    .unwrap();
+    for sql in &tixology_domain::MIGRATIONS[16..] {
+        conn.execute_batch(sql).unwrap();
+    }
+    let priorities = conn
+        .prepare("SELECT id, priority FROM nodes ORDER BY priority DESC, path")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(priorities, [("urgent".into(), 222), ("ordinary".into(), 100)]);
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM workflow_enrollment_grants",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0,
     );
 }

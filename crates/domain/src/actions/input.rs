@@ -156,11 +156,21 @@ enum Outcome {
 struct GitRefUpdate {
     #[serde(rename = "ref")]
     reference: String,
+    scope: Option<GitRefScope>,
     old: Option<String>,
     new: Option<String>,
     head: Option<String>,
+    old_target: Option<String>,
+    new_target: Option<String>,
     commit_time: Option<i64>,
     author_time: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GitRefScope {
+    Worktree,
+    Repository,
 }
 
 #[derive(Deserialize)]
@@ -260,7 +270,25 @@ impl Event {
                 Kind::GitRefUpdate => serde_json::from_value::<GitRefUpdate>(payload.clone())
                     .is_ok_and(|update| {
                         git_ref(&update.reference)
-                            && (update.old.is_some() || update.new.is_some())
+                            && match update.scope {
+                                None => true,
+                                Some(GitRefScope::Worktree) => update.reference == "HEAD",
+                                Some(GitRefScope::Repository) => {
+                                    update.reference != "HEAD" && update.head.is_none()
+                                }
+                            }
+                            && (update.old.is_some()
+                                || update.new.is_some()
+                                || update.old_target.is_some()
+                                || update.new_target.is_some())
+                            && [&update.old_target, &update.new_target]
+                                .into_iter()
+                                .flatten()
+                                .all(|target| {
+                                    update.reference == "HEAD"
+                                        && target.starts_with("refs/heads/")
+                                        && git_ref(target)
+                                })
                             && [update.old, update.new, update.head]
                                 .iter()
                                 .all(|oid| valid_oid(oid.as_deref()))

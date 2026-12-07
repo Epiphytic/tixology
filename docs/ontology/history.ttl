@@ -79,6 +79,7 @@ PREFIX er: <urn:tixology:repo:externalReferencePlan>
 PREFIX git: <urn:tixology:repo:gitScopedIdentityPr>
 PREFIX rr: <urn:tixology:repo:attestedCliReleases>
 PREFIX wf: <urn:tixology:repo:agentWorkflows>
+PREFIX queueRecoveryPlan: <blob/main/docs/superpowers/plans/2026-12-06-queue-recovery.md>
 PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX w2Plan: <blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX w2Tracking: <blob/94e7bb68abaee7a8d0fc05464617fd5c40700925/.beads/issues.jsonl>
@@ -1228,6 +1229,25 @@ on: wf:,:queue,wa:,:workflowQueueWatches,hooks:,:supervisedWorkerLoop,v:;
 n: 'Use a shared eligibility query and a scoped snapshot with replay and resync. Preserve valid claims on restart, report failures, and qualify recovery and phase limits on native SQLite and local workerd.';
 ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-roll-out.
 
+:history :includes :boundHostLeaseRenewalChange.
+
+:boundHostLeaseRenewalChange a pr:;
+l: 'fix(agent-turn): keep bound leases alive while workers run';
+no: 54; :url <pull/54>; s: 'merged';
+m: c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032; at: '2026-12-07T05:54:39Z'^^dt:;
+f: :boundHostActivityChange;
+on: :boundHostLeaseRenewal, hooks:, :supervisedWorkerLoop, :signingSession, rg:;
+n: 'Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. A follow-up places the heartbeat subprocess in a separate session so a terminal interrupt during the attached host run does not prematurely kill that subprocess. This change reconciles both repository ontologies and the confirmed merges of PRs 51, 52, 56 and 57.';
+ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
+  qa:agent_turn.py, st:, ht:, ot:, <pull/51>, <pull/52>, <pull/54>, <pull/54/files>, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/57>, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63.
+
+:renewOnlyOriginalAttachedClaim a d:;
+l: 'Keep lease renewal tied to the attached child and its original claim';
+in: :boundHostLeaseRenewalChange;
+on: :boundHostLeaseRenewal, :supervisedWorkerLoop, :signingSession;
+n: 'Use the existing signer session and a private snapshot of the launch binding for bounded heartbeat requests. Stop renewal on observed exit, binding mismatch or rejection. Retry transient failures within a bounded window. Share the Stop hook delivery lock and let an in-flight request settle within its budget. Isolate the heartbeat subprocess from attached terminal interrupts while preserving its time budget. Keep the renewal outcome and observed exit status for review with signed tix status. Keep explicit completion and acknowledgement as the gates for successful handoff.';
+ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py, qa:agent_turn.py.
+
 :history :includes :phaseAcceptanceGatesPr.
 
 :phaseAcceptanceGatesPr a pr:;
@@ -1521,6 +1541,30 @@ r:seeAlso :proposeDurableRoleHandoffs, :enforceVerifiedPhaseRelease;
 ev: w2Plan:\#2c-persist-role-handoffs-and-evidence, w2Plan:\#2d-reconcile-merges-and-work-covered-by-another-ticket,
   w2Plan:\#5-qualify-and-roll-out, <pull/34>, <pull/35>, <pull/40>.
 
+:history :includes :taskPriorityChange.
+
+:taskPriorityChange a pr:;
+l: 'feat(tasks): prioritize eligible tix';
+no: 55; :url <pull/55>; s: 'open';
+ev: <pull/55>, <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff,
+  c:8ef4312715e43cfdfe403ea23f01e822b0cdf8c4;
+on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
+n: 'Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. The task profiler checks rank order and ready pagination for representative workloads distributed across up to 256 priority levels, and reports ready, claim, heartbeat and complete latency. This change updates both repository ontologies and preserves the confirmed merge records for PRs 51, 52, 54, 56 and 57.';
+ev: c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/51>, <pull/52>,
+  <pull/54>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032,
+  <pull/57>, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63,
+  ms:0016_task_priority.sql, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
+  b:crates\/domain\/src\/task_revisions.rs, test:tasks.rs, b:crates\/worker\/tests\/local.py,
+  b:docs\/task-loop.md, qa:profile.py, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, st:, ht:, ot:.
+
+:rankEligibleTixByNumericPriority a d:;
+l: 'Rank eligible new tix by priority and canonical path';
+in: :taskPriorityChange;
+on: :taskPriority, :queue, :claimResume;
+n: 'Use a separate bounded integer with a shared default of 100 for new and existing tix. Keep document metadata intact. Rank eligible new tix from highest priority to lowest and break ties by canonical path. Use the same order for ready paging and new claims, while resuming a current signer’s eligible live claim first. Use a node version to fence priority-only updates without altering the live lease or pinning the priority into a work revision.';
+ev: ms:0016_task_priority.sql, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
+  b:crates\/domain\/src\/task_revisions.rs, test:tasks.rs, b:docs\/task-loop.md.
+
 :history :includes :tixTerminologyChange.
 
 :tixTerminologyChange a pr:;
@@ -1598,7 +1642,7 @@ m: c:9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9; at: '2026-12-06T06:28:32Z'^^dt:;
 f: :scopedKnowledgePlan, er:, :freshTixIntakeChange;
 i: 'verify-rdf-ingress-and-growth';
 on: :imports,rf:,cx:,:currentOntologyIntake,:reviewedProposals,:cli,v:,rg:;
-n: 'Extends the scoped knowledge graph plan with phased delivery of a deterministic upload format, indexed immutable source revisions, staged signed publication, depth-limited retrieval and cross-host qualification. Specifies how to evaluate the ingress changes from open PR 38 and qualify the checked-in history, specification and Geas fixtures. Reconciles the recorded merges of PRs 41 and 43.';
+n: 'Extends the scoped knowledge graph plan with phased delivery of a deterministic upload format, indexed immutable source revisions, staged signed publication, depth-limited retrieval and cross-host qualification. Specifies how to evaluate the ingress changes proposed in PR 38 and qualify the checked-in history, specification and Geas fixtures. PR 38 later closed without merging. Reconciles the recorded merges of PRs 41 and 43.';
 ev: <pull/44>, <pull/44/files>, linkedRdfPlan:, <pull/38>, <pull/41>, <pull/43>, st:, ht:, ot:.
 
 :planRepeatableRdfUpload a d:;
@@ -1740,8 +1784,12 @@ v: 'Phase intake follow-up verification reported thirteen workflow_runtime and e
 v: 'On both native SQLite and local workerd, the initial suggestion intake run passed fourteen workflow_runtime and eight phase_acceptance cases. The live-only delegation check then returned 200 where the regression expected 403 after revocation on both hosts. The independent review rebuilt from the draft checkout and passed fifteen workflow_runtime and eight phase_acceptance cases per host at 926d38b. It verified delegation denial before and after revocation, rejection of a stale approved child revision, and a successful intake and exact retry by the original reviewer.';
 v: 'The readiness regression initially failed on native SQLite and local workerd because scoped readback returned prerequisite_blocked for suggestion intake instead of proposal_evidence_required. At dcc369a, cargo test --locked --manifest-path qa/Cargo.toml --test workflow_runtime --test phase_acceptance passed sixteen workflow_runtime and eight phase_acceptance cases per host. With an incomplete dependency, scoped readback returned proposal_evidence_required, the original reviewer advanced the child to enrollment and read back the same receipt, and an exact retry returned that receipt. A reviewer whose approval grant came from the proposer received 403 on intake. Phase intake still rejected an unresolved prerequisite.';
 v: 'The earlier suggestion intake profile used 30 tix per host. Native SQLite median and p95 times were 5.572 and 6.199 ms for signed intake, 3.205 and 3.653 ms for scoped receipt readback, and 3.100 and 3.441 ms for an idempotent retry. Local workerd times were 5.038 and 9.751 ms, 3.286 and 5.208 ms, and 3.447 and 5.358 ms for the same operations. Both hosts returned equal normalized receipts, workflow state and legacy ready queue results.';
+v: 'Claude verified the fixes for issuer authority derived from the builder and for unchecked ancestry on companion grants. The final enrollment run at 3a8f7c4 passed 26 workflow_runtime, eight phase_acceptance and two workflow import cases on each host. The import cases check that a source import cannot complete a pinned tix or change its reviewed revision.';
+v: 'The same 30 enrollment traces produced matching normalized receipts on native SQLite and local workerd. The p95 times for provision, enroll and exact retry were 4.294, 4.929 and 3.365 ms on native SQLite and 6.243, 5.422 and 4.895 ms on local workerd.';
 v: 'The pending ontology reconciliation passed cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
-ev: <pull/50>, <pull/50/files>, c:f47255ccdabf512fba077463a83acbf5c3b69c07, c:dcc369a4d9367d652e072bc1be32188f66b89cec,
+ev: <pull/50>, <pull/50/files>, c:3a8f7c43079371af71bd8d0250d3a3a7e5987f64,
+  c:7f63109244c97b696984ad58ea3e32f3e689356e, test:workflow_runtime.rs, test:phase_acceptance.rs, test:imports.rs,
+  c:f47255ccdabf512fba077463a83acbf5c3b69c07, c:dcc369a4d9367d652e072bc1be32188f66b89cec,
   c:9b077839a6be5270b6f135333ec372690062d3bb, c:926d38b23007122fc53ad0e5dd6a12b3ed520de1,
   c:0b3e12bd1fca0814d3a5f6aa7a2f4b0d25c5a3fa,
   c:0fc81cf926675964c2089d46b78619fe128e9926, c:ade887feaff38c0a1dc0c60ff4b9932e3b860b2e,
@@ -1762,7 +1810,7 @@ ev: <pull/50>, <pull/50/files>, c:f47255ccdabf512fba077463a83acbf5c3b69c07, c:dc
   w2Suggestion:qa\/tests\/workflow_runtime.rs, w2Suggestion:qa\/tests\/phase_acceptance.rs,
   w2SuggestionFix:qa\/tests\/workflow_runtime.rs, w2SuggestionFix:qa\/tests\/phase_acceptance.rs, ot:;
 r:seeAlso :recordTrustedWorkflowPhaseIntake, :recordTrustedWorkflowSuggestionIntake,
-  :deferSuggestionReadinessToEnrollment.
+  :deferSuggestionReadinessToEnrollment, :bindEnrollmentCredentialToWorkflowRevision, :orderPriorityAndWorkflowMigrations.
 
 :pinWorkflowAtFirstAuthorizedAcceptance a d:;
 l: 'Pin one server-validated digest at first authorized acceptance in preproduction';
@@ -1833,7 +1881,8 @@ m: c:eda2748d2bd9072169c89a0e1c6d35c0a5f80452; at: '2026-12-06T07:54:09Z'^^dt:;
 f: :agentActivityPlan, :taskActionEvidencePr;
 on: :boundHostActivity, hooks:, :supervisedWorkerLoop, :taskActionEvidence, :signingSession, :cli, cr:, rg:;
 n: 'Opened as a draft against main on 2026-12-06 at 07:12:53 UTC. Extends turn bindings and records host starts and observed exits through the A1 action API. Twelve local activity tests passed, covering concurrent worktree enrollment, moves and path reuse, inherited Git environment overrides, copy and symlink handling, crash and restart, offline retry under the original generation, exit recording through brief SQLite write contention, reclaiming accepted closed runs under pressure, locally visible overflow under its original binding, terminal registration rejection of later exits, and retention. Launcher fixtures cover bound Codex launch, signed-session delivery before completion and distinct supervised Claude Code runs across handoff. The CLI suite passed. The Release checks job on the initial implementation ran disposable Linux Secret Service QA and received HTTP 400 when turn-update sent the local generation field. The follow-up filters the local binding fields and adds a regression that checks the exact turn request body before signing. Changes to the compiled CLI source fall within the release workflow’s build-input gate. The pull-request release checks build the locked CLI and check its dependency file against the selector. Pending activity replays in queue insertion order. A read-only local command exposes delivery states, last observation times and original-generation coverage gaps. The completion flush verifies the active signer before it processes a bound run. The signed activity smoke measured 0.277 seconds on native SQLite and 22.933 seconds on local workerd, including startup. Each host recovered one accepted duplicate and fenced one newly submitted exit after reassignment. This change also records the confirmed merge of PR 45 and links delivered A1 to PR 35 while retaining the approved plan assertions. The ontology integration preserves the merged entries from main and records the merge of PR 48.';
-ev: <pull/49>, <pull/49/files>, c:9f84ab7e4fadff34e5badb19657da3b6fca51dbf,
+ev: <pull/49>, <pull/49/files>, c:eda2748d2bd9072169c89a0e1c6d35c0a5f80452,
+  c:9f84ab7e4fadff34e5badb19657da3b6fca51dbf,
   c:9ff4647294f1a08c55cd340540a9f7bf5b888781, <pull/45>, <pull/35>,
   <blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#2-connect-hosts-claims-and-worktrees>,
   cs:agent.rs, b:integrations\/agent-turn\/scripts\/activity.py, b:integrations\/agent-turn\/README.md\#record-host-runs,
@@ -1865,6 +1914,37 @@ n: 'Give pending activity a bounded delivery attempt before voluntary completion
 ev: b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-turn\/scripts\/activity.py,
   qa:agent_activity.py, qa:agent_turn.py.
 
+
+:history :includes :boundGitActivityChange.
+
+:boundGitActivityChange a pr:;
+l: 'feat(actions): record Git activity for bound host runs';
+no: 52; :url <pull/52>; s: 'merged';
+m: c:8b74606411de2fb2808deecb572e2db5408a2dab; at: '2026-12-06T08:24:03Z'^^dt:;
+f: :agentActivityPlan, :boundHostActivityChange;
+on: :boundGitActivity, :boundHostActivity, :taskActionEvidence, hooks:, rg:;
+n: 'Delivers Git evidence from phase 3 of the agent activity dashboard plan. Adds host-local command and ref observations under the existing A2 outbox binding. Extends the version 1 Git ref payload to distinguish repository and worktree scopes and to represent a symbolic HEAD change at the same object ID. Keeps separate author and commit timestamps. Twelve real Git fixtures exercise custom hooks, read and failure evidence, external changes, symbolic HEAD transitions, simultaneous linked worktrees, exclusion, batch receipts and unavailable storage. Independent Claude review identified two gaps. Follow-up regressions verify that a newly excluded ref produces a gap without exposing its name and that an unavailable collector import preserves Git output and exit status. A broader independent review reproduced cross-task shared-ref name exposure and false HEAD attribution after a transient nested run. The collector now fences snapshot comparisons with local run presence, suppresses ambiguous evidence and resets its baseline. A SQLite contention fixture verifies that successful collection resumes with a coverage gap before reporting further changes. A separate fixture verifies that a continuing observation failure records its closing interval when the checkout returns. The launcher fixture checks distinct signed runs across a supervised handoff. The eight signed HTTP action tests passed on native SQLite and local workerd, including round-trip and exact replay of real collector envelopes, acceptance of symbolic targets and rejection of invalid scope or unknown fields. Reconciles both repository ontologies and records the verified merge of PR 49.';
+ev: <pull/52>, <pull/52/files>, c:8b74606411de2fb2808deecb572e2db5408a2dab, c:42ac9c5473184e868dacae59fd39d85c709fe1df,
+  <blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#3-capture-git-evidence>,
+  b:integrations\/agent-turn\/scripts\/git_activity_capture.py, b:integrations\/agent-turn\/scripts\/activity.py,
+  b:integrations\/agent-turn\/scripts\/agent-launch.py, b:crates\/domain\/src\/actions\/input.rs,
+  b:integrations\/agent-turn\/README.md\#record-git-activity, b:Makefile, qa:git_activity.py, qa:agent_turn.py, test:actions.rs, <pull/49>, st:, ht:, ot:.
+
+:observeEnrolledGitWithoutChangingHooks a d:;
+l: 'Observe enrolled Git commands without editing hook configuration';
+in: :boundGitActivityChange;
+on: :boundGitActivity, :boundHostActivity;
+n: 'Use a private executable in the host PATH and dispatch the original Git command. Collect allowlisted fields in the existing bounded outbox under the original run. Batch consecutive observations by kind within 48 KiB and 128 events and check every event receipt in submission order. Preserve configured Git hooks and command output and status when collection is unavailable.';
+ev: b:integrations\/agent-turn\/scripts\/git_activity_capture.py, b:integrations\/agent-turn\/scripts\/activity.py, qa:git_activity.py.
+
+:sampleGitHeadAndSharedRefsSeparately a d:;
+l: 'Sample worktree HEAD and shared refs separately';
+in: :boundGitActivityChange;
+on: :boundGitActivity, :taskActionEvidence;
+n: 'Use local observer locks and a presence registry that changes whenever an observed run joins or exits. Suppress shared refs during repository overlap and HEAD during worktree overlap. Drop samples that cross a presence change, reset baselines after ambiguous intervals and report an unattributed gap. Report HEAD target changes independently of object IDs. Mark shared heads, tags and notes with explicit repository scope and omit the worktree HEAD. Exclude remote-tracking refs and names containing an at sign from local capture. Represent interrupted or bounded capture with coverage gaps. Close a continuing observation gap on recovery or at the final sample. Join the sampler before that final sample and before ending the host run. Recover separately from failed outbox writes by clearing baselines and recording the lost interval after SQLite writes resume. Scope identifies where a ref was sampled. External Git activity in another checkout can yield an independent observation there. A Git change between samples may lose intermediate states.';
+ev: b:integrations\/agent-turn\/scripts\/git_activity_capture.py,
+  b:crates\/domain\/src\/actions\/input.rs, qa:git_activity.py, test:actions.rs.
+
 :keepClaimBindingFieldsLocal a d:;
 l: 'Filter local claim binding fields before signing a turn update';
 in: :boundHostActivityChange;
@@ -1882,7 +1962,7 @@ i: 'rdf-publication-a2';
 f: :deterministicRdfUploadA1Change, :linkedRdfPublicationPlan;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding, rg:;
 n: 'Implements section A packing and manifest in the shared Rust RDF codec. Golden vectors fix manifest bytes and the digests for single-part and multipart inputs. A compile-time check keeps the maximum raw part and manifest sizes under 64 KiB. Regression tests cover repeated triples across the statement boundary, exact-fit and oversized statements, and manifest bounds. The release profiling test exercised the checked-in graphs before PR association (1,072 specification statements and 2,547 history statements), representative generated statement counts, and exact and over-limit inputs. Reconciles the recorded merge of PR 49.';
-ev: <pull/51>, <pull/51/files>, linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
+ev: <pull/51>, <pull/51/files>, c:0fc81cf926675964c2089d46b78619fe128e9926, linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
   <pull/49>, c:eda2748d2bd9072169c89a0e1c6d35c0a5f80452, st:, ht:, ot:.
 
 :bindOrderedRdfPartDigests a d:;
@@ -1896,7 +1976,95 @@ ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs
 l: 'Bind enrollment authority and credential possession to a reviewed revision';
 in: :workflowRuntimePinningChange;
 on: :workflowCredentialEnrollment, :workflowRuntimePinning, :workflowLegacyFencing, mg:;
-n: 'Use a designated issuer to provision one live exact-path scope after independent intake and prerequisite checks. Save the claim grant binding atomically, fence overlapping provisions and require the builder to prove key possession under live authority. Keep grant lineage and evidence private. Replay a recorded outcome under current authority without repeating the state advance. Keep physical checkout verification, artifact delivery and legacy dispatch outside this credential evidence.';
-ev: b:crates\/domain\/src\/workflow_enrollment.rs, b:crates\/domain\/src\/workflow_events.rs, b:crates\/domain\/src\/provision.rs,
-  ms:0018_workflow_enrollment.sql, test:workflow_runtime.rs, b:crates\/domain\/tests\/phase_acceptance_upgrade.rs,
-  b:crates\/worker\/tests\/local.py, <pull/50/files>.
+n: 'Use a designated issuer to provision one live scope for the exact tix path and reviewed revision. Check the parent lineage of each read, claim and optional write grant. Reject the lineage if it includes the reviewer or builder as a recipient or an issuer on a grant with a parent. For new enrollment, check the full claim lineage for the reviewer and the ancestry above the builder’s grant for the builder. Save the claim grant binding atomically. Require the builder to prove key possession under live authority. Keep grant lineage and evidence private. An exact retry returns the recorded result under current authority. A separate trusted host signal is required to verify checkout state.';
+ev: c:7f63109244c97b696984ad58ea3e32f3e689356e, c:3a8f7c43079371af71bd8d0250d3a3a7e5987f64,
+  <blob/3a8f7c43079371af71bd8d0250d3a3a7e5987f64/migrations/0018_workflow_enrollment.sql>,
+  b:crates\/domain\/src\/workflow_enrollment.rs, b:crates\/domain\/src\/workflow_events.rs, b:crates\/domain\/src\/provision.rs,
+  test:workflow_runtime.rs, b:crates\/domain\/tests\/phase_acceptance_upgrade.rs, b:crates\/worker\/tests\/local.py, <pull/50/files>.
+
+:orderPriorityAndWorkflowMigrations a d:;
+l: 'Reserve distinct schema versions for priority and workflow storage';
+in: :workflowRuntimePinningChange;
+on: mg:, :taskPriority, :workflowRuntimePinning, :workflowPhaseIntake, :workflowCredentialEnrollment;
+n: 'Keep task priority at version 16. Assign versions 17, 18 and 19 to workflow packages and pins, transition receipts and enrollment, in that order. The earlier workflow draft used versions 16 through 18 for those three migrations. Detect an earlier workflow schema from the presence of the pins table and the absence of the priority index. Add priority and apply only the remaining workflow migrations. Version 20 is reserved for the planned trusted artifact migration.';
+ev: <pull/50/files>, <pull/55/files>, ms:0016_task_priority.sql, ms:0017_workflow_packages.sql,
+  ms:0018_workflow_transition_receipts.sql, ms:0019_workflow_enrollment.sql, b:crates\/domain\/src\/lib.rs,
+  b:crates\/native\/src\/store.rs, b:crates\/domain\/tests\/phase_acceptance_upgrade.rs, b:crates\/worker\/tests\/local.py,
+  w2RuntimeHardening:migrations\/0016_workflow_packages.sql, w2Intake:migrations\/0017_workflow_transition_receipts.sql,
+  <blob/3a8f7c43079371af71bd8d0250d3a3a7e5987f64/migrations/0018_workflow_enrollment.sql>.
+
+:history :includes :reviewedWorkflowQueueRecoveryChange.
+
+:reviewedWorkflowQueueRecoveryChange a pr:;
+l: 'docs(workflow): recover the queue and qualify durable handoffs';
+no: 57; :url <pull/57>; s: 'merged';
+m: c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63; at: '2026-12-07T05:50:21Z'^^dt:;
+f: :workflowHandoffPlan, :workflowOntologyHandoffsPlan;
+on: :queueRecoveryGuidance, :workflowPluginQualification, :reviewedPullRequestIntegration, wf:, :phaseAcceptanceGates, :workflowPackageEvaluation,
+  :handoff, :queue, lr:, :workflowQueueWatches, :phasedCoordinatorGuidance, :recoveryReports, v:, rg:;
+n: 'Documents manual queue recovery, proposed role transitions, qualification on SQLite and local workerd, and a controlled restart. Records the planned package conformance gate and Lean pilot and updates the repository merge authorization. Runtime work, proofs and trial results are pending. Reconciles both ontology graphs and records the verified merge of PR 56.';
+ev: <pull/57>, <pull/57/files>, queueRecoveryPlan:, <pull/50>, <pull/51>, <pull/52>, <pull/53>, <pull/54>,
+  <pull/55>, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, b:AGENTS.md, st:, ht:, ot:.
+
+:reconcileQueueWithScopedEvidence a d:;
+l: 'Propose evidence-based reconciliation while automatic consumers are stopped';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :queueRecoveryGuidance, :queue, :handoff, :phasedCoordinatorGuidance, :recoveryReports;
+n: 'Match work to its recorded artifact, branch or explicit tix reference. Keep proposed queue moves in an operator ledger until the service supports a dry run, scoped authorization and revision-checked repair. Keep one responsible role and retain ambiguous items for investigation. Correlate recovery reports by run and match uncertain writes to receipts before retrying.';
+ev: queueRecoveryPlan:\#1-recover-existing-work.
+
+:qualifyReviewedRoleTransitionsBeforeRestart a d:;
+l: 'Propose qualifying the reviewed project workflow before restart';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :queueRecoveryGuidance, :phaseAcceptanceGates, :workflowPackageEvaluation, :handoff,
+  :queue, lr:, :workflowQueueWatches, v:;
+n: 'Pin packages across catalog upgrades and route exact revisions through independent review and verified integration. Keep tix approval gates optional and separate from suggestion approval. Retain the active lease and slot pending hold acknowledgment or expiry. Test interruption, repeat requests, same-role recovery, phase capacity and notification replay on SQLite and local workerd. Account for the recovery snapshot before a controlled trial with reviewers and integrators first.';
+ev: queueRecoveryPlan:\#2-implement-role-transitions, queueRecoveryPlan:\#3-deliver-in-dependency-order,
+  queueRecoveryPlan:\#4-controlled-restart.
+
+:history :includes :documentContinuousDeliveryPurposeChange.
+
+:documentContinuousDeliveryPurposeChange a pr:;
+l: 'docs: explain evolving intent at tix intake';
+no: 56; :url <pull/56>; s: 'merged';
+m: c:bd738168d8e03eeaddd7aa78012aa574efbe2cef; at: '2026-12-07T05:46:27Z'^^dt:;
+i: 'document-continuous-delivery-purpose';
+on: sp:, :projectPurpose, :currentOntologyIntake, rg:;
+n: 'Expresses the project purpose in the README and assigns it a stable IRI in the repository specification. Assesses current scoped claim intake, records the gap in discovery of authorized intersecting active tix, and explains the project workflow for grounding agents in accepted intent. The documentation update applies ASD-STE100 to the landing pages and directs agents to the ontology README. The implementation plan covers discovery of related work, changes since the previous claim, and tests of the final agent prompt. Reconciles the confirmed merges of PRs 51 and 52.';
+ev: <pull/56>, <pull/56/files>, b:README.md, b:AGENTS.md, ontology:README.md, b:docs\/intent-at-intake.md,
+  <blob/main/docs/superpowers/plans/2026-12-06-current-intent-at-claim.md>, st:, ht:, ot:, <pull/51>, <pull/52>.
+
+:groundAgentsAtEachClaim a d:;
+l: 'Use each claim to ground agents in current authorized project intent';
+in: :documentContinuousDeliveryPurposeChange;
+on: :projectPurpose, :claimContext, :currentOntologyIntake;
+n: 'Current scoped intake lets a worker revisit accepted project knowledge with each claim while retaining pinned execution context. Use visibility checks when grounding agents in linked intent and when discovering intersecting work. Record active-tix intersection discovery as a product goal until intake implements it.';
+ev: b:docs\/intent-at-intake.md, test:agent_context.rs, st:.
+
+:documentPurposeForPeopleAndAgents a d:;
+l: 'Use separate entry points for people and agents';
+in: :documentContinuousDeliveryPurposeChange;
+on: :projectPurpose, rg:;
+n: 'Use the main landing pages to explain how changes during a build affect the next claim. Keep the graph specification and instructions for agents in the ontology README. Require ASD-STE100 for all project documentation.';
+ev: b:AGENTS.md, b:README.md, ontology:README.md, b:crates\/cli\/README.md, b:integrations\/agent-turn\/README.md, <pull/56/files>.
+
+:qualifyPluginsBeforeManagedActivation a d:;
+l: 'Require deterministic conformance before managed activation';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :workflowPluginQualification, :workflowPackageEvaluation, :handoff, v:;
+n: 'Exercise every role boundary on its happy path and with interrupted workers, replay and stale evidence. Compare authoritative state, exact revision, role, queue membership, evidence and receipt counts on the transition core and each supported adapter. Run the same fixtures for shipped and user-supplied packages and plugins. Keep transition decisions in deterministic code and adapt typed inputs and authorized outputs at the harness boundary.';
+ev: b:AGENTS.md\#qualify-workflow-packages-and-harness-plugins, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot.
+
+:boundLeanWorkflowProofs a d:;
+l: 'Propose bounded Lean proofs and executable refinement checks';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :workflowPluginQualification, :workflowPackageEvaluation, v:;
+n: 'Model logical time, lease generation and request identity and try proofs of unique next role, exclusion of stale leases and idempotent replay. Compare model and Rust traces from the same package. Record the mapping and authentication, durability and remote-artifact assumptions. Keep host and crash tests for behavior outside the kernel.';
+ev: b:AGENTS.md\#qualify-workflow-packages-and-harness-plugins, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot.
+
+:authorizeReviewedPullRequestMerge a d:;
+l: 'Authorize head-conditional merges after review and required tests';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :reviewedPullRequestIntegration, v:;
+n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
+ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.

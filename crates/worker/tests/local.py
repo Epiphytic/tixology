@@ -201,6 +201,7 @@ def main():
             check(port, "GET", "/projects/demo/nodes/worker-1", 200, response_node=NODE, signer=signer)
             check(port, "GET", "/projects/demo/nodes/rolled-back", 404, signer=signer)
         check_upgrade(test_config.name, state, task_database, signer)
+        check_workflow_and_priority_upgrades(test_config.name, state, task_database, signer)
         databases = list(Path(state).rglob("*.sqlite"))
         versions = set()
         for database in databases:
@@ -485,10 +486,13 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TABLE workflow_enrollment_grants;
             DROP TABLE workflow_transition_receipts;
             DROP TABLE task_workflow_pins;
             DROP TABLE workflow_packages;
             DROP INDEX task_workflow_prior_claim;
+            DROP INDEX open_task_priorities;
+            ALTER TABLE nodes DROP COLUMN priority;
             DROP TABLE task_actions;
             DROP TABLE task_action_runs;
             DROP TABLE task_action_usage;
@@ -568,7 +572,6 @@ def check_upgrade(config, state, database, signer):
             DROP TABLE task_handoffs;
             DROP TABLE task_leases;
             DROP TABLE task_state;
-            DROP INDEX open_task_paths;
             ALTER TABLE nodes DROP COLUMN task_open;
             UPDATE tixology_schema SET version = 2;
             CREATE TABLE task_handoffs (conflict TEXT);
@@ -578,7 +581,7 @@ def check_upgrade(config, state, database, signer):
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT version FROM tixology_schema").fetchone() == (2,)
         columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
-        assert columns.isdisjoint({"task_open", "accepted_at", "accepted_by", "accepted_implicitly"})
+        assert columns.isdisjoint({"task_open", "accepted_at", "accepted_by", "accepted_implicitly", "priority"})
         assert not db.execute(
             "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases', 'task_actions', 'task_workflow_pins')"
         ).fetchall()
@@ -591,7 +594,8 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (18,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (19,)
+        assert db.execute("SELECT priority FROM nodes WHERE id = 'alarm-task'").fetchone() == (100,)
         assert db.execute("SELECT count(*) FROM workflow_transition_receipts").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM task_workflow_pins").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM workflow_packages").fetchone() == (0,)
@@ -601,6 +605,51 @@ def check_upgrade(config, state, database, signer):
         assert accepted_at > 0 and accepted_by is None and implicit == 0
         assert db.execute("SELECT count(*) FROM task_actions").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM task_action_runs").fetchone() == (0,)
+
+
+def check_workflow_and_priority_upgrades(config, state, database, signer):
+    # Model a persisted priority-only project. The upgrades run on the next signed read.
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            DROP TABLE workflow_enrollment_grants;
+            DROP TABLE workflow_transition_receipts;
+            DROP TABLE task_workflow_pins;
+            DROP TABLE workflow_packages;
+            DROP INDEX task_workflow_prior_claim;
+            UPDATE nodes SET priority = 222 WHERE id = 'alarm-task';
+            UPDATE tixology_schema SET version = 16;
+        """)
+    task = "/projects/demo/tasks/alarm-task"
+    with running(config, state, enabled=True) as port:
+        check(port, "GET", "/projects/demo/nodes/alarm-task", 200,
+              response_node={"priority": 222}, signer=signer)
+        check(port, "GET", f"{task}/workflow", 200, response_node={"workflow": None}, signer=signer)
+        check(port, "POST", "/projects/demo/phases", 201,
+              {"id": "upgrade-phase", "path": "/task/upgrade/"}, signer=signer)
+        check(port, "POST", "/projects/demo/nodes", 201,
+              {"id": "upgrade-pin", "path": "/task/upgrade/pin/", "title": "Stored pin"}, signer=signer)
+        pin = "/projects/demo/tasks/upgrade-pin"
+        digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c"
+        accepted = json.loads(check(port, "POST", f"{pin}/accept", 200,
+                                    {"workflow_digest": digest}, signer=signer))
+        assert accepted["workflow"]["digest"] == digest
+    # Model the workflow-only draft's final schema with an existing immutable pin.
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            DROP INDEX open_task_priorities;
+            ALTER TABLE nodes DROP COLUMN priority;
+            CREATE INDEX open_task_paths ON nodes(path)
+                WHERE task_open = 1 AND substr(path, 1, 6) = '/task/';
+            UPDATE tixology_schema SET version = 18;
+        """)
+    with running(config, state, enabled=True) as port:
+        check(port, "GET", f"{pin}/workflow", 200,
+              response_node={"workflow": accepted["workflow"]}, signer=signer)
+        check(port, "GET", "/projects/demo/nodes/upgrade-pin", 200,
+              response_node={"priority": 100}, signer=signer)
+        check(port, "POST", f"{pin}/claim", 409, {"lease_seconds": 30}, signer=signer)
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (19,)
 
 
 def assert_task_reaped(databases):

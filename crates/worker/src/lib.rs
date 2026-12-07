@@ -11,7 +11,8 @@ use tixology_domain::{
     Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent,
     WatchFilter, apply_deployment_page, authorize_deployment_bootstrap,
     dispatch_authenticated_project, drain_watch_events, is_nostr_principal, is_read_only,
-    next_action_deadline, next_deadline, parse_root_recipient, reap_action_evidence, reap_expired,
+    next_action_deadline, next_deadline, parse_root_recipient, pending_project_migrations,
+    reap_action_evidence, reap_expired,
 };
 use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
@@ -1029,10 +1030,8 @@ impl Project {
                 [Migration { version }] => *version as usize,
                 _ => return Err(Error::from("Unexpected project schema version")),
             };
-            let pending = MIGRATIONS
-                .get(version..)
-                .ok_or_else(|| Error::from("Unsupported project schema version"))?;
-            if !pending.is_empty() {
+            let pending = pending_project_migrations(&Sqlite(sql), version).map_err(Error::from)?;
+            if version != MIGRATIONS.len() {
                 for migration in pending {
                     sql.exec(migration, None)?;
                 }

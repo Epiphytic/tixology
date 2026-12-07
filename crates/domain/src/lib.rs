@@ -78,6 +78,8 @@ pub const MIGRATION_PHASE_ACCEPTANCE: &str =
 pub const ACTION_SCHEMA_VERSION: u32 = 15;
 pub const MIGRATION_ACTIONS: &str = include_str!("../../../migrations/0015_task_actions.sql");
 
+const MIGRATION_TASK_PRIORITY: &str = include_str!("../../../migrations/0016_task_priority.sql");
+
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
     MIGRATION_V2,
@@ -94,15 +96,45 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_POOLS,
     MIGRATION_PHASE_ACCEPTANCE,
     MIGRATION_ACTIONS,
-    include_str!("../../../migrations/0016_workflow_packages.sql"),
-    include_str!("../../../migrations/0017_workflow_transition_receipts.sql"),
-    include_str!("../../../migrations/0018_workflow_enrollment.sql"),
+    MIGRATION_TASK_PRIORITY,
+    include_str!("../../../migrations/0017_workflow_packages.sql"),
+    include_str!("../../../migrations/0018_workflow_transition_receipts.sql"),
+    include_str!("../../../migrations/0019_workflow_enrollment.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
 /// objects with SQL column names as keys and SQL integers as JSON numbers.
 pub trait Db {
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String>;
+}
+
+/// Resolve the migrations against the schema inside the host's write transaction.
+pub fn pending_project_migrations(
+    db: &dyn Db,
+    version: usize,
+) -> Result<impl Iterator<Item = &'static str> + use<>, String> {
+    // The prerelease workflow branch used versions 16–18 before priority
+    // claimed slot 16. Its workflow migrations have identical SQL at 17–19.
+    let prerelease_workflow = (16..=18).contains(&version)
+        && !db
+            .query(
+                "SELECT 1 AS workflow_only FROM sqlite_schema
+                 WHERE type = 'table' AND name = 'task_workflow_pins'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM sqlite_schema
+                       WHERE type = 'index' AND name = 'open_task_priorities'
+                   )",
+                &[],
+            )?
+            .is_empty();
+    let installed = version + usize::from(prerelease_workflow);
+    let pending = MIGRATIONS
+        .get(installed..)
+        .ok_or_else(|| format!("unsupported project schema version {version}"))?;
+    Ok(prerelease_workflow
+        .then_some(MIGRATION_TASK_PRIORITY)
+        .into_iter()
+        .chain(pending.iter().copied()))
 }
 
 /// Hosts populate the principal, replay ID, and inclusive replay deadline

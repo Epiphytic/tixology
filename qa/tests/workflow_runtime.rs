@@ -169,6 +169,56 @@ fn a_pinned_initial_state_cannot_be_bypassed_by_the_legacy_builder_queue() {
 }
 
 #[test]
+fn priority_ranks_the_legacy_queue_without_admitting_pinned_work() {
+    let p = setup();
+    for (id, priority) in [("managed", 255), ("legacy", 200)] {
+        assert_eq!(
+            p.check(
+                1,
+                "PATCH",
+                &format!("/nodes/{id}"),
+                Some(json!({"expected_version":1,"priority":priority})),
+                200
+            )["priority"],
+            priority
+        );
+    }
+    post(
+        &p,
+        1,
+        "/nodes",
+        json!({"id":"earlier","path":"/task/release/earlier/","title":"Earlier path"}),
+        201,
+    );
+    post(
+        &p,
+        1,
+        "/tasks/managed/accept",
+        json!({"workflow_digest":TREE}),
+        200,
+    );
+    for id in ["earlier", "legacy"] {
+        post(&p, 1, &format!("/tasks/{id}/accept"), json!({}), 200);
+    }
+    let ready = p.check(1, "GET", "/tasks/ready", None, 200);
+    assert_eq!(ready.as_array().unwrap().len(), 2);
+    assert_eq!(ready[0]["id"], "legacy");
+    assert_eq!(ready[0]["priority"], 200);
+    assert_eq!(ready[1]["id"], "earlier");
+    assert_eq!(ready[1]["priority"], 100);
+    post(
+        &p,
+        1,
+        "/tasks/managed/claim",
+        json!({"lease_seconds":30}),
+        409,
+    );
+    let claim = post(&p, 1, "/tasks/claim-next", json!({"lease_seconds":30}), 200);
+    assert_eq!(claim["task"]["id"], "legacy");
+    assert_eq!(claim["task"]["priority"], 200);
+}
+
+#[test]
 fn pinning_does_not_emit_a_legacy_queue_ready_event() {
     let p = setup();
     let mut watch = socket::Watch::connect(&p, 1, "/watch?queue=tasks");
