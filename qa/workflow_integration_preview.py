@@ -15,7 +15,7 @@ from threading import Barrier
 import time
 
 from run import native, worker
-from workflow_role_preview import check_schema_version
+from workflow_role_preview import CURRENT_PREVIEW_SCHEMA, check_schema_version
 from workflow_rework_profile import (
     BRANCH, BUILD, ISSUER, PROJECT, TECHNICAL, bootstrap, build_artifact, enroll_initial_attempt,
     enrollment_request, grant_request, initial_attempt, review_request, signed,
@@ -483,8 +483,8 @@ def upgrade_case(host, options, old_options, signer):
                                    "head_repository_id": TARGET["repository_id"], "target_ref": TARGET["ref"],
                                    "base": artifact["base"], "head": artifact["head"], "state": "open"}},
                  expect=409)
-        check_schema_version(state, 30)
-    print("Signed v28→30 upgrade kept prior preview.3 bytes and disallowed new integration")
+        check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
+    print(f"Signed v28→{CURRENT_PREVIEW_SCHEMA} upgrade kept prior preview.3 bytes and disallowed new integration")
 
 
 def profile(host, options, signer):

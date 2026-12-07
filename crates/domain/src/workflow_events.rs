@@ -273,7 +273,22 @@ impl Operation<'_> {
                 "workflow work revision is stale or pending",
             ));
         }
-        let (grant, lineage, evidence, builder) = if let Some(enrollment) = artifact_enrollment {
+        let task_authorization: Option<Value> = None;
+        #[cfg(feature = "workflow-role-preview")]
+        let task_authorization = if family == Some(AdapterFamily::AuthorizationRolePreview)
+            && matches!(adapter, WorkflowAdapter::Phase)
+        {
+            self.require_unused_preview_key(&[
+                json!(id),
+                json!(self.req.principal),
+                json!(step.idempotency_key),
+            ])?;
+            Some(self.approved_task_authorization(id, revision)?)
+        } else {
+            task_authorization
+        };
+        let (grant, lineage, mut evidence, builder) = if let Some(enrollment) = artifact_enrollment
+        {
             if !self.workflow_phase_ready(id)? {
                 return Err(Failure::new(
                     409,
@@ -320,6 +335,12 @@ impl Operation<'_> {
                 Some(proof) => proof["proposer"].as_str(),
                 None => Some(intake.accepted_by.as_str()),
             };
+            #[cfg(feature = "workflow-role-preview")]
+            let grants = if let Some(approval) = &task_authorization {
+                self.independent_authorization_phase_grants(grants, approval)?
+            } else {
+                grants
+            };
             let (grant, lineage) = self
                 .independent_intake_grant(
                     &intake,
@@ -335,6 +356,12 @@ impl Operation<'_> {
             };
             (grant, lineage, evidence, intake.assignee)
         };
+        if let Some(approval) = &task_authorization {
+            evidence["task_authorization"] = json!({
+                "generation": approval["generation"], "request_event": approval["request_event"],
+                "decision_event": approval["decision_event"],
+            });
+        }
         let evidence_domain: &[u8] = match adapter {
             WorkflowAdapter::Phase => b"tixology-workflow-phase-evidence-v1\0",
             WorkflowAdapter::Suggestion => b"tixology-workflow-suggestion-evidence-v1\0",
@@ -349,21 +376,25 @@ impl Operation<'_> {
             Some(package) => package,
             None => self.pinned_workflow_package(&step.workflow_digest)?,
         };
-        let next = self.evaluate_workflow_step(&package, &step, adapter)?;
+        let receipt_applies_transition = task_authorization.is_some();
+        let next =
+            self.evaluate_workflow_step(&package, &step, adapter, receipt_applies_transition)?;
 
         self.ensure_work_revision(&node)?;
-        let moved = self.query(
-            "UPDATE task_workflow_pins SET state = ?4
-             WHERE task_id = ?1 AND digest = ?2 AND state = ?3 RETURNING state",
-            &[
-                json!(id),
-                json!(step.workflow_digest),
-                json!(step.expected_state),
-                json!(next),
-            ],
-        )?;
-        if moved.is_empty() {
-            return Err(Failure::new(409, "workflow state or digest is stale"));
+        if !receipt_applies_transition {
+            let moved = self.query(
+                "UPDATE task_workflow_pins SET state = ?4
+                 WHERE task_id = ?1 AND digest = ?2 AND state = ?3 RETURNING state",
+                &[
+                    json!(id),
+                    json!(step.workflow_digest),
+                    json!(step.expected_state),
+                    json!(next),
+                ],
+            )?;
+            if moved.is_empty() {
+                return Err(Failure::new(409, "workflow state or digest is stale"));
+            }
         }
         let receipt = self.query(
             &format!("INSERT INTO workflow_transition_receipts
@@ -514,11 +545,18 @@ impl Operation<'_> {
         id: &str,
         path: &str,
         adapter: WorkflowAdapter,
+        _task_authorization: Option<&Value>,
     ) -> Result<Option<&'static str>, Failure> {
         let grants = self.workflow_approval_grants(path)?;
         if grants.is_empty() {
             return Ok(Some("permission_denied"));
         }
+        #[cfg(feature = "workflow-role-preview")]
+        let grants = if let Some(approval) = _task_authorization {
+            self.independent_authorization_phase_grants(grants, approval)?
+        } else {
+            grants
+        };
         let intake = match self.load_workflow_intake(id) {
             Ok(intake) => intake,
             Err(failure) if failure.status == 409 => return Ok(Some("not_eligible")),
@@ -597,6 +635,7 @@ impl Operation<'_> {
         package: &'a Package,
         step: &SignedStep,
         adapter: WorkflowAdapter,
+        _task_authorization_verified: bool,
     ) -> Result<&'a str, Failure> {
         let (operation, evidence) = match adapter {
             WorkflowAdapter::Phase => (
@@ -621,6 +660,15 @@ impl Operation<'_> {
             })
             .ok_or_else(|| Failure::new(409, "workflow transition is unavailable in this state"))?;
         let facts = Facts::new(!matches!(adapter, WorkflowAdapter::Suggestion), true, true);
+        let evidence = [evidence].into_iter().collect();
+        #[cfg(feature = "workflow-role-preview")]
+        let evidence = if _task_authorization_verified {
+            [Evidence::PhaseReview, Evidence::ApprovedTaskAuthorization]
+                .into_iter()
+                .collect()
+        } else {
+            evidence
+        };
         let transition = package
             .evaluate(
                 &step.expected_state,
@@ -628,7 +676,7 @@ impl Operation<'_> {
                 event,
                 EventKind::Signed,
                 facts,
-                &[evidence].into_iter().collect(),
+                &evidence,
             )
             .map_err(|_| Failure::new(409, "workflow transition guard did not match"))?;
         if transition.id() != step.transition {

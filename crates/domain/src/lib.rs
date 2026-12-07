@@ -56,6 +56,8 @@ mod workflow_reviews;
 mod workflow_rework_preview;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_role_preview;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_task_authorization_preview;
 
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{
@@ -525,6 +527,20 @@ fn dispatch_with_context(
                 "ack" | "resume",
             ],
         ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "POST",
+            ["workflow", "task-authorization-authority"]
+            | ["tasks", _, "workflow", "authorization-requests"]
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "authorization-requests",
+                _,
+                "decision",
+            ],
+        ) if req.route == path => false,
         ("GET", ["tasks", id, "workflow"]) => {
             return operation
                 .read_workflow(id)
@@ -692,6 +708,21 @@ fn dispatch_with_context(
             hold,
             "resume",
         ] => operation.resume_builder_hold(id, attempt, hold),
+        #[cfg(feature = "workflow-role-preview")]
+        ["workflow", "task-authorization-authority"] => operation.designate_task_authorization(),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "authorization-requests"] => {
+            operation.request_task_authorization(id)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "authorization-requests",
+            generation,
+            "decision",
+        ] => operation.decide_task_authorization(id, generation),
         ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),

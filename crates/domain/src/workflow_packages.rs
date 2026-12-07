@@ -17,8 +17,8 @@ use crate::{
 
 #[cfg(feature = "workflow-role-preview")]
 use crate::workflow_registry::{
-    AdapterFamily, HOLD_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST,
-    REWORK_PREVIEW_DIGEST, rework_preview_digest, role_preview_family,
+    AUTHORIZATION_PREVIEW_DIGEST, AdapterFamily, HOLD_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST,
+    REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST, rework_preview_digest, role_preview_family,
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -97,6 +97,7 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
     static REWORK_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static INTEGRATION_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static HOLD_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static AUTHORIZATION_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     let (source, cache) = match digest {
         PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-predetermined-tree.ttl"),
@@ -117,6 +118,10 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
         HOLD_PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-hold-predetermined-tree.ttl"),
             &HOLD_PREVIEW,
+        ),
+        AUTHORIZATION_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-task-authorization-predetermined-tree.ttl"),
+            &AUTHORIZATION_PREVIEW,
         ),
         _ => return Err(unknown_digest()),
     };
@@ -190,6 +195,16 @@ impl Operation<'_> {
             }
             let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
             result["work_revision"] = json!(revision);
+            #[cfg(feature = "workflow-role-preview")]
+            let authorization_status = if family == Some(AdapterFamily::AuthorizationRolePreview) {
+                let status =
+                    self.task_authorization_status(id, &pin["enrollment_issuer"], revision)?;
+                result["task_authorization"] = status.clone();
+                Some(status)
+            } else {
+                None
+            };
+
             let steps = package
                 .steps_at(state)
                 .map(|(role, event, transition)| {
@@ -216,7 +231,42 @@ impl Operation<'_> {
                         Some(adapter) if adapter.is_artifact_review() => {
                             self.artifact_review_blocker(&node, digest, revision, adapter)?
                         }
-                        Some(adapter) => self.intake_blocker(id, &node.path, adapter)?,
+                        #[cfg(feature = "workflow-role-preview")]
+                        Some(WorkflowAdapter::Phase) if authorization_status.is_some() => {
+                            match self.approved_task_authorization(id, revision) {
+                                Ok(approval) => self.intake_blocker(
+                                    id,
+                                    &node.path,
+                                    WorkflowAdapter::Phase,
+                                    Some(&approval),
+                                )?,
+                                Err(failure) if failure.status == 409 => {
+                                    Some("task_authorization_required")
+                                }
+                                Err(failure) if failure.status == 403 => Some("not_independent"),
+                                Err(failure) => return Err(failure),
+                            }
+                        }
+                        Some(adapter) => self.intake_blocker(id, &node.path, adapter, None)?,
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if authorization_status.is_some()
+                            && matches!(
+                                transition.operation(),
+                                Some(
+                                    AdapterOperation::RequestTaskAuthorization
+                                        | AdapterOperation::ApproveTaskAuthorization
+                                        | AdapterOperation::RejectTaskAuthorization
+                                )
+                            ) =>
+                        {
+                            crate::workflow_task_authorization_preview::authorization_step_blocker(
+                                transition.id(),
+                                authorization_status
+                                    .as_ref()
+                                    .and_then(|status| status["status"].as_str())
+                                    .ok_or_else(Failure::internal)?,
+                            )
+                        }
                         #[cfg(feature = "workflow-role-preview")]
                         None if preview_submit => {
                             self.preview_submit_blocker(&node, digest, revision)?
@@ -448,6 +498,12 @@ impl Operation<'_> {
             }
             return Ok(());
         }
+        #[cfg(feature = "workflow-role-preview")]
+        if digest == AUTHORIZATION_PREVIEW_DIGEST && issuer.is_none() {
+            return Err(Failure::bad_request(
+                "task authorization preview requires an enrollment issuer",
+            ));
+        }
         let acceptance = self
             .query(
                 "SELECT accepted_at, EXISTS (
@@ -520,6 +576,7 @@ impl Operation<'_> {
                 | REWORK_PREVIEW_DIGEST
                 | INTEGRATION_PREVIEW_DIGEST
                 | HOLD_PREVIEW_DIGEST
+                | AUTHORIZATION_PREVIEW_DIGEST
         ) && self
             .query(
                 "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",

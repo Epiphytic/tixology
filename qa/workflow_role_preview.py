@@ -20,6 +20,9 @@ INTEGRATION_PREVIEW_DIGEST = "40930aaffd1e6581b77c3e8d1dc90795ff029de67830e57132
 INTEGRATION_PREVIEW_RULE = b"w:operation w:recordTaskIntegration"
 HOLD_PREVIEW_DIGEST = "d151effa6349c931b3cc60e27d37c65ab17d7038c6caa060100735699102f582"
 HOLD_PREVIEW_RULE = b"w:operation w:requestBuilderHold"
+AUTHORIZATION_PREVIEW_DIGEST = "726214fb63c1e52a4bbe0e010c8349dac6baf5e7e6437ab9f334dece72589e91"
+AUTHORIZATION_PREVIEW_RULE = b"w:operation w:requestTaskAuthorization"
+CURRENT_PREVIEW_SCHEMA = 31
 PREVIEW_RULE = b"w:requireTrue w:currentRevision, w:activeRoleLease"
 WORKER = ROOT / "crates/worker"
 PREVIEW_OUTPUT = "target/role-preview-dist"
@@ -40,7 +43,8 @@ def check_binary(path, preview):
     for exact in (PREVIEW_RULE, PREVIEW_DIGEST.encode(), REVIEWED_PREVIEW_RULE,
                   REVIEWED_PREVIEW_DIGEST.encode(), REWORK_PREVIEW_RULE,
                   REWORK_PREVIEW_DIGEST.encode(), INTEGRATION_PREVIEW_RULE,
-                  INTEGRATION_PREVIEW_DIGEST.encode(), HOLD_PREVIEW_RULE, HOLD_PREVIEW_DIGEST.encode()):
+                  INTEGRATION_PREVIEW_DIGEST.encode(), HOLD_PREVIEW_RULE, HOLD_PREVIEW_DIGEST.encode(),
+                  AUTHORIZATION_PREVIEW_RULE, AUTHORIZATION_PREVIEW_DIGEST.encode()):
         assert (exact in data) == preview, (path, exact)
 
 
@@ -88,7 +92,7 @@ def check_upgrade(open_old_host, open_new_host, old_version):
             "TIXOLOGY_ROLE_UPGRADE_PROOF": str(Path(state) / "signed-evidence.json"),
         }
         for stage, expected, open_host in [
-            ("seed", old_version, open_old_host), ("verify", 30, open_new_host),
+            ("seed", old_version, open_old_host), ("verify", CURRENT_PREVIEW_SCHEMA, open_new_host),
         ]:
             with open_host(state) as url:
                 subprocess.run(

@@ -15,7 +15,7 @@ from threading import Barrier
 import time
 
 from run import native, worker
-from workflow_role_preview import check_schema_version
+from workflow_role_preview import CURRENT_PREVIEW_SCHEMA, check_schema_version
 import workflow_integration_preview as integration
 from workflow_rework_profile import BRANCH, BUILD, ISSUER, PATCH, PROJECT, bootstrap, enroll_initial_attempt, signed
 
@@ -374,8 +374,8 @@ def upgrade_29(host, options, old_options, signer, digest):
             for suffix, body in sends:
                 send("POST", route + suffix, body, expect=409)
             send("GET", route + "/holds/1/checkpoint", expect=409)
-        check_schema_version(state, 30)
-    print("Real signed schema 29→30 upgrade retained exact .4 integration proof and refused hold routes")
+        check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
+    print(f"Real signed schema 29→{CURRENT_PREVIEW_SCHEMA} upgrade retained exact .4 integration proof and refused hold routes")
 
 
 def profile(host, options, signer, digest):

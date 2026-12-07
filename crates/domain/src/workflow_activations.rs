@@ -88,6 +88,12 @@ impl Operation<'_> {
                         {
                             return false;
                         }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family == Some(crate::workflow_registry::AdapterFamily::AuthorizationRolePreview)
+                            && crate::workflow_task_authorization_preview::authorization_control_transition(id)
+                        {
+                            return false;
+                        }
                         family.and_then(|family| family.adapter(id)).is_none()
                     })
                     .collect();
