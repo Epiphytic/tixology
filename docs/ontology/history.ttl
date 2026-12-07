@@ -79,6 +79,7 @@ PREFIX er: <urn:tixology:repo:externalReferencePlan>
 PREFIX git: <urn:tixology:repo:gitScopedIdentityPr>
 PREFIX rr: <urn:tixology:repo:attestedCliReleases>
 PREFIX wf: <urn:tixology:repo:agentWorkflows>
+PREFIX queueRecoveryPlan: <blob/main/docs/superpowers/plans/2026-12-06-queue-recovery.md>
 PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX w2Plan: <blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX w2Tracking: <blob/94e7bb68abaee7a8d0fc05464617fd5c40700925/.beads/issues.jsonl>
@@ -1584,6 +1585,35 @@ ev: freshIntake:integrations\/agent-turn\/hooks.json, freshIntake:integrations\/
   b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/intake-hook.py,
   b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
 
+:history :includes :deterministicRdfUploadA3Change.
+
+:deterministicRdfUploadA3Change a pr:;
+l: 'feat(rdf): preflight Turtle publication inputs';
+no: 53; :url <pull/53>; s: 'open';
+i: 'rdf-publication-a3';
+f: :deterministicRdfUploadA2Change, :linkedRdfPublicationPlan;
+on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:;
+n: 'Implements section A preflight and reproducible manifests for file and stdin input. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. The follow-up verifies each spool read against its manifest digest and covers altered bytes, exact and over-limit part counts and cleanup after a spool write signal. Reconciles the recorded merges of PRs 51, 52 and 56.';
+ev: <pull/53>, <pull/53/files>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
+  <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
+  c:0fc81cf926675964c2089d46b78619fe128e9926, <pull/51>, c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/52>,
+  cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs,
+  c:f583631c561ae7fe3923e2dbd87f3ccd34585a3a, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/56>, st:, ht:, ot:.
+
+:preflightCompleteRdfInputLocally a d:;
+l: 'Validate complete bounded Turtle input before remote submission';
+in: :deterministicRdfUploadA3Change;
+on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding;
+n: 'Use the same input snapshot for the original-byte SHA-256 and ordered v1 packing. For offline preflight, spool only complete encoded parts in a bounded anonymous file and retain their lengths in the manifest so a part can be read by index. Bound legacy request preparation in memory so an ordinary import needs no writable temporary directory. Recreate the manifest and parts from identical input in a new process. Report parser or packing failures before selecting credentials or submitting an import. Keep legacy validation available for ordinary imports inside the raw request limit when the external base or a statement exceeds a v1-only packing limit.';
+ev: cs:main.rs, cs:rdf_preflight.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_preflight.rs, b:crates\/cli\/tests\/http.rs, test:cli.rs.
+
+:verifyRdfSpoolAgainstManifest a d:;
+l: 'Verify the manifest digest on every packed-part read';
+in: :deterministicRdfUploadA3Change;
+on: :rdfPublicationPreflightV1, :orderedRdfPackingV1;
+n: 'Use the manifest length to read each part and check its digest before returning bytes, including on retry. Verify every part before emitting the offline result. Exercise altered spool bytes, the exact part-count ceiling, rejection of an extra part and anonymous spool cleanup after a write signal.';
+ev: cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs.
+
 :history :includes :linkedRdfPublicationPlan.
 
 :linkedRdfPublicationPlan a pr:;
@@ -1819,6 +1849,35 @@ on: :orderedRdfPackingV1, :deterministicTurtleEncoding;
 n: 'Add parts greedily in parser emission order within the v1 byte and statement bounds. The ordered manifest binds the supplied external base and each part length, statement count and SHA-256 digest independently of credentials and timestamps. Binary encoding keeps a maximum-length manifest under the existing raw request cap.';
 ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs.
 
+
+:history :includes :reviewedWorkflowQueueRecoveryChange.
+
+:reviewedWorkflowQueueRecoveryChange a pr:;
+l: 'docs(workflow): recover the queue and qualify durable handoffs';
+no: 57; :url <pull/57>; s: 'open';
+f: :workflowHandoffPlan, :workflowOntologyHandoffsPlan;
+on: :queueRecoveryGuidance, :workflowPluginQualification, :reviewedPullRequestIntegration, wf:, :phaseAcceptanceGates, :workflowPackageEvaluation,
+  :handoff, :queue, lr:, :workflowQueueWatches, :phasedCoordinatorGuidance, :recoveryReports, v:, rg:;
+n: 'Documents manual queue recovery, proposed role transitions, qualification on SQLite and local workerd, and a controlled restart. Records the planned package conformance gate and Lean pilot and updates the repository merge authorization. Runtime work, proofs and trial results are pending. Reconciles both ontology graphs and records the verified merge of PR 56.';
+ev: <pull/57>, <pull/57/files>, queueRecoveryPlan:, <pull/50>, <pull/51>, <pull/52>, <pull/53>, <pull/54>,
+  <pull/55>, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, b:AGENTS.md, st:, ht:, ot:.
+
+:reconcileQueueWithScopedEvidence a d:;
+l: 'Propose evidence-based reconciliation while automatic consumers are stopped';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :queueRecoveryGuidance, :queue, :handoff, :phasedCoordinatorGuidance, :recoveryReports;
+n: 'Match work to its recorded artifact, branch or explicit tix reference. Keep proposed queue moves in an operator ledger until the service supports a dry run, scoped authorization and revision-checked repair. Keep one responsible role and retain ambiguous items for investigation. Correlate recovery reports by run and match uncertain writes to receipts before retrying.';
+ev: queueRecoveryPlan:\#1-recover-existing-work.
+
+:qualifyReviewedRoleTransitionsBeforeRestart a d:;
+l: 'Propose qualifying the reviewed project workflow before restart';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :queueRecoveryGuidance, :phaseAcceptanceGates, :workflowPackageEvaluation, :handoff,
+  :queue, lr:, :workflowQueueWatches, v:;
+n: 'Pin packages across catalog upgrades and route exact revisions through independent review and verified integration. Keep tix approval gates optional and separate from suggestion approval. Retain the active lease and slot pending hold acknowledgment or expiry. Test interruption, repeat requests, same-role recovery, phase capacity and notification replay on SQLite and local workerd. Account for the recovery snapshot before a controlled trial with reviewers and integrators first.';
+ev: queueRecoveryPlan:\#2-implement-role-transitions, queueRecoveryPlan:\#3-deliver-in-dependency-order,
+  queueRecoveryPlan:\#4-controlled-restart.
+
 :history :includes :documentContinuousDeliveryPurposeChange.
 
 :documentContinuousDeliveryPurposeChange a pr:;
@@ -1845,31 +1904,23 @@ on: :projectPurpose, rg:;
 n: 'Use the main landing pages to explain how changes during a build affect the next claim. Keep the graph specification and instructions for agents in the ontology README. Require ASD-STE100 for all project documentation.';
 ev: b:AGENTS.md, b:README.md, ontology:README.md, b:crates\/cli\/README.md, b:integrations\/agent-turn\/README.md, <pull/56/files>.
 
-:history :includes :deterministicRdfUploadA3Change.
+:qualifyPluginsBeforeManagedActivation a d:;
+l: 'Require deterministic conformance before managed activation';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :workflowPluginQualification, :workflowPackageEvaluation, :handoff, v:;
+n: 'Exercise every role boundary on its happy path and with interrupted workers, replay and stale evidence. Compare authoritative state, exact revision, role, queue membership, evidence and receipt counts on the transition core and each supported adapter. Run the same fixtures for shipped and user-supplied packages and plugins. Keep transition decisions in deterministic code and adapt typed inputs and authorized outputs at the harness boundary.';
+ev: b:AGENTS.md\#qualify-workflow-packages-and-harness-plugins, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot.
 
-:deterministicRdfUploadA3Change a pr:;
-l: 'feat(rdf): preflight Turtle publication inputs';
-no: 53; :url <pull/53>; s: 'open';
-i: 'rdf-publication-a3';
-f: :deterministicRdfUploadA2Change, :linkedRdfPublicationPlan;
-on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:;
-n: 'Implements section A preflight and reproducible manifests for file and stdin input. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. The follow-up verifies each spool read against its manifest digest and covers altered bytes, exact and over-limit part counts and cleanup after a spool write signal. Reconciles the recorded merges of PRs 51, 52 and 56.';
-ev: <pull/53>, <pull/53/files>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
-  <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
-  c:0fc81cf926675964c2089d46b78619fe128e9926, <pull/51>, c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/52>,
-  cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs,
-  c:f583631c561ae7fe3923e2dbd87f3ccd34585a3a, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/56>, st:, ht:, ot:.
+:boundLeanWorkflowProofs a d:;
+l: 'Propose bounded Lean proofs and executable refinement checks';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :workflowPluginQualification, :workflowPackageEvaluation, v:;
+n: 'Model logical time, lease generation and request identity and try proofs of unique next role, exclusion of stale leases and idempotent replay. Compare model and Rust traces from the same package. Record the mapping and authentication, durability and remote-artifact assumptions. Keep host and crash tests for behavior outside the kernel.';
+ev: b:AGENTS.md\#qualify-workflow-packages-and-harness-plugins, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot.
 
-:preflightCompleteRdfInputLocally a d:;
-l: 'Validate complete bounded Turtle input before remote submission';
-in: :deterministicRdfUploadA3Change;
-on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding;
-n: 'Use the same input snapshot for the original-byte SHA-256 and ordered v1 packing. For offline preflight, spool only complete encoded parts in a bounded anonymous file and retain their lengths in the manifest so a part can be read by index. Bound legacy request preparation in memory so an ordinary import needs no writable temporary directory. Recreate the manifest and parts from identical input in a new process. Report parser or packing failures before selecting credentials or submitting an import. Keep legacy validation available for ordinary imports inside the raw request limit when the external base or a statement exceeds a v1-only packing limit.';
-ev: cs:main.rs, cs:rdf_preflight.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_preflight.rs, b:crates\/cli\/tests\/http.rs, test:cli.rs.
-
-:verifyRdfSpoolAgainstManifest a d:;
-l: 'Verify the manifest digest on every packed-part read';
-in: :deterministicRdfUploadA3Change;
-on: :rdfPublicationPreflightV1, :orderedRdfPackingV1;
-n: 'Use the manifest length to read each part and check its digest before returning bytes, including on retry. Verify every part before emitting the offline result. Exercise altered spool bytes, the exact part-count ceiling, rejection of an extra part and anonymous spool cleanup after a write signal.';
-ev: cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs.
+:authorizeReviewedPullRequestMerge a d:;
+l: 'Authorize head-conditional merges after review and required tests';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :reviewedPullRequestIntegration, v:;
+n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
+ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.
