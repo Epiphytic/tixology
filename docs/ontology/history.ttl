@@ -1155,6 +1155,30 @@ on: :hostDeliveryQualification,:agentTraceInputs,v:;
 n: 'Require explicit child identity and handoff evidence beyond a shared prompt ID. Preserve request attempt identity and ordered approved blocks. Redact other blocks before serialization and surface unsupported sources as coverage gaps. Live child correlation and retention behavior need authentic evidence from the host.';
 ev: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md, knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
 
+:history :includes :claudeOtlpMetadataPreflightChange.
+
+:claudeOtlpMetadataPreflightChange a pr:;
+l: 'test(profiling): check Claude loopback metadata routing';
+no: 61; :url <pull/61>; s: 'merged';
+m: c:e69c420774ff637d53623176003d2943a13eead2; at: '2026-12-07T12:11:17Z'^^dt:;
+f: :hostDeliveryContractPr;
+i: 'phase-p-host-delivery-contract', 'phase-p-host', 'tixology-profile-first';
+on: :claudeOtlpMetadataPreflight, :hostDeliveryQualification, v:, rg:;
+n: 'Adds a QA preflight, four preflight tests and verification instructions. All four preflight tests and seven host delivery tests passed. The test with a substitute Claude process verifies the loopback route and the launcher flags. The change updates both repository graphs.';
+n: 'Claude Code 2.1.332 completed the synthetic metadata-only session. The loopback receiver received no matching prompt event. A separate debug run with raw body logging disabled showed that managed settings removed the local OTLP destination override.';
+n: 'Two earlier inline attempts used only disposable synthetic prompts. The managed collector may have received those events. The attempts used no operator transcripts or repository data. After the routing result, full body logging stayed disabled. The QA used the managed configuration and made no production code changes. The Phase P gate remains open.';
+ev: qa:claude_delivery_preflight.py, qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md,
+  qa:test_host_delivery_contract.py, <pull/61/files>, c:a50984d1ba43913da3cb614be68b72614c7084dc, st:, ht:, ot:.
+
+:requireClaudeOtlpMetadataPreflight a d:;
+l: 'Require verified loopback export before inline body collection';
+in: :claudeOtlpMetadataPreflightChange;
+on: :claudeOtlpMetadataPreflight, :hostDeliveryQualification, v:;
+n: 'Use an authorized disposable profile or host with an approved loopback OTLP destination. Require a matching synthetic user_prompt event at the loopback receiver with content logging disabled. Reject recognized body events and unredacted content attributes in matching records. A pass verifies metadata routing for that probe. The live gate requires a verified Claude child handoff and redaction before persistence, plus qualifying assembled delivery evidence for Codex. Phase P also requires completion, retry, timing, and overhead evidence.';
+ev: qa:claude_delivery_preflight.py, qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md,
+  <https://code.claude.com/docs/en/monitoring-usage#how-managed-settings-lock-the-otlp-destination>,
+  knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
+
 :agentActivityPlan a pr:;
 l: 'docs: plan the agent activity dashboard and worktree evidence';
 no: 30; :url <pull/30>; s: 'merged';
@@ -1673,7 +1697,10 @@ f: :deterministicRdfUploadA2Change, :linkedRdfPublicationPlan;
 on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:, v:;
 n: 'Adds offline preflight for Turtle files and stdin. A new process reproduces the manifest and packed bytes from the same input and base. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. The readback checks cover changed bytes, the part count limit and cleanup after an interrupted spool write. Phase C1 covers scoped server lookup by manifest. Phase C4 covers resuming a server upload from a new CLI process. On head 858b57c, the second release check passed the Linux x86-64 vectors and the install job. The three laptop-ci jobs did not reach checkout.';
 n: 'On head 4d63283, release checks passed the install job and the Linux x86-64 preflight vectors. Three laptop-ci jobs stopped at runner setup before tests.';
-ev: <pull/53>, <pull/53/files>, c:4d6328332b8522710b314b85c999026e2c554f90, <actions/runs/47777719223>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
+n: 'At head 0be6e0d7, the local signed RDF cases passed on native SQLite and local workerd. Both hosts checked the malformed tail, the absence of an import source after rejection, exact-fit import and replay, and compatibility with a legacy statement above the part limit. The local RDF unit and integration tests passed on Apple Silicon, Intel macOS under Rosetta, and an ARM64 Debian Bookworm container.';
+n: 'For the same head, GitHub release checks passed install and the Linux x86-64 RDF vectors. The other three jobs stopped at runner setup before checkout and tests. Fleet verification remains pending.';
+ev: <pull/53>, <pull/53/files>, c:0be6e0d7ec93f8cb08f9d4fc7490162773a42e38, <actions/runs/47806587323>,
+  c:4d6328332b8522710b314b85c999026e2c554f90, <actions/runs/47777719223>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
   <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
   c:858b57caf27f0ed550120867fe05c4422c0aeddd, <actions/runs/47759348613/attempts/2>, rc:,
   cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs,
@@ -2087,3 +2114,30 @@ on: :localAgentActivityDashboard, wa:;
 n: 'Read current ownership from the scoped status endpoint. Keep accepted run attribution as history. Show a pending local count only for a matching run and enrolled worktree under the confirmed current claim. Check task access and claim authority again after the local read.';
 ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/local.rs,
   cs:dashboard\/projection\/tests.rs, cs:dashboard\/native_tests.rs, test:watch.rs.
+
+:history :includes :pendingApprovalWaitChange.
+
+:pendingApprovalWaitChange a pr:;
+l: 'fix(cli): explain how to resume a pending approval';
+no: 62; :url <pull/62>; s: 'merged';
+m: c:dd54f6ac172bfca98e21465dd2267ef5ac902f7b; at: '2026-12-07T12:05:09Z'^^dt:;
+n: 'PR 62 targets main.';
+ev: <pull/62>, c:1937db8f33879dc4fa22aac4906bdd3ee6c434bc;
+f: :cliTransientRecoveryChange;
+on: :cliApprovalRecovery, :reviewedProposals, rg:;
+n: 'On base 3056f78, changes the CLI response when a retained-work approval wait ends at the recovery deadline or because of a signal before the retry. Updates both repository ontologies. The integrations record the confirmed merges of PRs 58 and 64.';
+n: 'The timeout fixture failed on the base because stderr gave only the general unverified-outcome message. The signed fixture passed on native SQLite and local workerd. It checks exit 3, empty stdout, the proposal inspection and retry instructions, and a pending proposal after timeout and SIGINT. The signal case checks that the original HTTP 409 was the only approval POST. The successful case checks one retry and the exact approved receipt at version 2. The measured interval from the start of the completion request through verified readback was 170.7 ms on native SQLite and 152.6 ms on local workerd.';
+ev: c:3056f781d121789098a718f9028770c7f05f3820, <pull/55>, <pull/60>, <pull/64>,
+  cs:retry\/approval.rs, cs:session.rs, qa:approval_recovery.py, st:, ht:, ot:;
+n: 'After Claude reviewed 91bef73, the approval wait began to check for signals during backoff. The late SIGINT fixture failed the 500-millisecond limit before the fix. The revised fixture passed on native SQLite and local workerd. It sends SIGINT after the fifth target read and checks exit 3 within 500 milliseconds. The fixture checks that timeout and SIGINT each leave the proposal pending after only the first approval POST. The success case still checks one retry and the exact version 2 receipt.';
+ev: c:91bef7353f0a210b9962579abe94da55b5f55011, c:2204d7e5658f3257155a2f962b1fef64a2c1162d, cs:retry.rs,
+  cs:retry\/approval.rs, cs:retry\/approval\/tests.rs, qa:approval_recovery.py.
+
+:reportLastPendingApprovalBeforeRetry a d:;
+l: 'Report a pending observation when the retained-work wait stops before the retry';
+in: :pendingApprovalWaitChange;
+f: :verifyNativeApprovalBeforeRetry;
+on: :cliApprovalRecovery, :reviewedProposals;
+n: 'Keep exit 3 because the last signed observation can become out of date. Give the reviewer the command to read the current decision. Tell the reviewer to run a new approval only when retained work ends, the proposal is still pending and the reviewed version still matches. After a retry starts, confirm its outcome by signed proposal readback.';
+n: 'Check for signals between sleeps of at most 50 milliseconds during approval backoff. Keep the general inspection guidance when a read shows a changed target, base version or proposal intent, or an invalid proposal identity, proposer or task status. Use the same guidance if a read shows the proposal is no longer pending and the CLI cannot confirm the outcome.';
+ev: cs:retry.rs, cs:retry\/approval.rs, cs:retry\/approval\/tests.rs, cs:session.rs, qa:approval_recovery.py.
