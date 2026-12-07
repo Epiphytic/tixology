@@ -4387,10 +4387,21 @@ ev: c:6fe68a076fc17296601fd67de0817699b98cec2a, c:3d45a6ea9cd9316c08a2804919844a
   w2PhaseCoverage:crates\/cli\/tests\/http.rs, w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py,
   w2PhaseCoverage:qa\/workflow_role_preview.py.
 
-:history :includes :w2dBuilderReadyPreviewChange.
+:history :includes :w2dBuilderReadyPreviewChange, :pr77.
+
+:pr77 a pr:;
+l: 'feat(workflow): list scoped managed builder readiness';
+no: 77; :url <pull/77>; s: 'open';
+f: :pr76;
+on: :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview, mg:, rg:;
+n: 'GitHub opened PR 77 as a draft at f578c9f632f331c1e72803d5598f8671600c1034. Its base is PR 76 at a6beb316482d6a31489f63870dd4868a6d09467e.';
+ev: <pull/77>, <pull/77/files>, <pull/76>, c:f578c9f632f331c1e72803d5598f8671600c1034,
+  c:a6beb316482d6a31489f63870dd4868a6d09467e,
+  <compare/a6beb316482d6a31489f63870dd4868a6d09467e...f578c9f632f331c1e72803d5598f8671600c1034>.
 
 :w2dBuilderReadyPreviewChange a :Change;
 l: 'Add scoped managed builder readiness';
+in: :pr77;
 f: :w2cDeclaredPhaseCoveragePreviewChange;
 on: :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview,
   :workflowRuntimePinning, :workflowLegacyFencing, :workflowPluginQualification, mg:, rg:;

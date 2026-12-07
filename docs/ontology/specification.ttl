@@ -1837,7 +1837,8 @@ i: w2BuilderReady:crates\/domain\/src\/lib.rs, w2BuilderReady:crates\/domain\/sr
 t: w2BuilderReady:qa\/workflow_builder_ready_preview.py, <https://github.com/Epiphytic/tixology/blob/85320e5c1214b2e2821eda3f0f6950341d433d7a/qa/workflow_role_preview.py>,
   w2BuilderReady:crates\/worker\/tests\/local.py, w2BuilderReady:crates\/domain\/tests\/workflow_builder_ready_index.rs;
 r:seeAlso :workflowPhaseChildPreview, :workflowLegacyFencing, :workflowBuildDispatchPreview,
-  :workflowPluginQualification, :w2dBuilderReadyPreviewChange, :migrations.
+  :workflowPluginQualification, :w2dBuilderReadyPreviewChange, :migrations, :pr77,
+  <https://github.com/Epiphytic/tixology/pull/77/files>.
 
 :workflowBuilderRoleLeasePreview r:seeAlso :workflowBuilderReadyPreview.
 :workflowPhaseChildPreview r:seeAlso :workflowBuilderReadyPreview.
