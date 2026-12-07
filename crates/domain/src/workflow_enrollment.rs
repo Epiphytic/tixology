@@ -23,15 +23,18 @@ pub(super) struct EnrollmentEvidence {
     pub(super) evidence: Value,
 }
 
-fn lineage_includes(lineage: &Value, principal: &str) -> Result<bool, Failure> {
-    Ok(lineage
+fn lineage_entries(lineage: &Value) -> Result<&[Value], Failure> {
+    lineage
         .as_array()
-        .ok_or_else(Failure::internal)?
-        .iter()
-        .any(|entry| {
-            entry["recipient"] == principal
-                || (!entry["parent_id"].is_null() && entry["issuer"] == principal)
-        }))
+        .map(Vec::as_slice)
+        .ok_or_else(Failure::internal)
+}
+
+fn lineage_includes(lineage: &[Value], principal: &str) -> bool {
+    lineage.iter().any(|entry| {
+        entry["recipient"] == principal
+            || (!entry["parent_id"].is_null() && entry["issuer"] == principal)
+    })
 }
 
 fn stale() -> Failure {
@@ -104,13 +107,14 @@ impl Operation<'_> {
                 .ok_or_else(Failure::internal)?,
         )
         .map_err(|_| Failure::internal())?;
+        let lineage = lineage_entries(&lineage)?;
         // The designation supplies issuance authority; it cannot replace an independent
         // intake review. The same delegated principal cannot act as issuer and builder.
         if issuer == builder
             || reviewer == issuer
             || reviewer == builder
-            || lineage_includes(&lineage, issuer)?
-            || lineage_includes(&lineage, builder)?
+            || lineage_includes(lineage, issuer)
+            || lineage_includes(lineage, builder)
         {
             return Err(Failure::forbidden());
         }
@@ -151,7 +155,9 @@ impl Operation<'_> {
         let issuer_parent = self
             .delegable_parent(&node.path, CLAIM)?
             .ok_or_else(Failure::forbidden)?;
-        if lineage_includes(&self.claim_lineage(&issuer_parent)?, reviewer)? {
+        let lineage = self.claim_lineage(&issuer_parent)?;
+        let lineage = lineage_entries(&lineage)?;
+        if lineage_includes(lineage, reviewer) || lineage_includes(lineage, builder) {
             return Err(Failure::forbidden());
         }
         let latest = self
@@ -228,7 +234,10 @@ impl Operation<'_> {
         self.check_enrollment_independence(&review, &grant.issuer, &grant.recipient)?;
         let reviewer = review["actor"].as_str().ok_or_else(Failure::internal)?;
         let lineage = self.claim_lineage(&grant.id)?;
-        if lineage_includes(&lineage, reviewer)? {
+        let entries = lineage_entries(&lineage)?;
+        let issuer_lineage = entries.get(1..).ok_or_else(Failure::internal)?;
+        if lineage_includes(entries, reviewer) || lineage_includes(issuer_lineage, &grant.recipient)
+        {
             return Err(Failure::forbidden());
         }
         Ok(EnrollmentEvidence {

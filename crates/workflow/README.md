@@ -141,8 +141,9 @@ at the tix path. It may include a write grant rooted at the same path. The
 server checks that independent intake reviewed this revision, its prerequisites
 are ready, and the provisioned identity matches any preassigned builder. The
 issuer and builder must be distinct from the intake reviewer and outside its
-delegation lineage. A replacement provision requires the previous scope to
-be inactive. The
+delegation lineage. The issuer also needs delegation authority independent of
+the builder. A replacement provision requires the previous scope to be
+inactive. The
 claim grant becomes evidence linked to this tix, package digest, and revision
 in the provisioning transaction.
 

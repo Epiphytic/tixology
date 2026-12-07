@@ -1139,3 +1139,37 @@ fn enrollment_exact_retry_survives_a_stale_phase_prerequisite() {
     let replay = post(&p, 6, "/tasks/provision", provision_body(3, path, 1), 201);
     assert_eq!(replay["grants"][0]["id"], grant);
 }
+
+#[test]
+fn enrollment_rejects_an_issuer_whose_authority_came_from_the_builder() {
+    let p = setup();
+    install_phase_reviewer(&p, 2, "phase-reviewer");
+    for (issuer, recipient, id, parent) in [
+        (1, 3, "builder-authority", "root-task"),
+        (3, 6, "builder-appointed-issuer", "builder-authority"),
+    ] {
+        post(
+            &p,
+            issuer,
+            "/grants",
+            json!({"id":id,"parent_id":parent,"recipient":pubkey(recipient),
+                    "branch":"/task/release/","actions":["read","claim"],"delegable":true}),
+            201,
+        );
+    }
+    post(
+        &p,
+        1,
+        "/tasks/managed/accept",
+        json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(6)}),
+        200,
+    );
+    post(&p, 2, MANAGED_EVENTS, phase_event("review", 1), 200);
+    post(
+        &p,
+        6,
+        "/tasks/provision",
+        provision_body(3, "/task/release/managed/", 1),
+        403,
+    );
+}
