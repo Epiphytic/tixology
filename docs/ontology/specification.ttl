@@ -1062,7 +1062,7 @@ r:seeAlso :workflowSingleParentIntegrationPreview, :workflowPackageEvaluation, :
   :queue, :migrations, :claimedTicketRevisions, :w2cTerminalCloseoutPreviewChange, :workflowChangedHeadPreview,
   <https://github.com/Epiphytic/tixology/pull/73/files>.
 
-:cliWorkflowTerminalCloseoutPreview r:seeAlso :poolCloseoutPinChange.
+:cliWorkflowTerminalCloseoutPreview r:seeAlso :poolCloseoutPinChange, <https://github.com/Epiphytic/tixology/pull/81/files>.
 
 :cliWorkflowTerminalCloseoutPreview a k:;
 u: :cliWorkflowIntegrationPreview;

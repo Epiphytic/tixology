@@ -4725,8 +4725,10 @@ ev: b:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
 
 :history :includes :poolCloseoutPinChange.
 
-:poolCloseoutPinChange a :Change;
-l: 'fix(cli): use the accepted workflow pin for closeout';
+:poolCloseoutPinChange a pr:;
+l: "fix(cli): use the accepted workflow pin for closeout";
+no: 81; :url <pull/81>; s: "open";
+ev: <pull/81/files>, c:800170ec2d8f95cff1c7dd5218f1887b53f3f806;
 f: :w2dBuilderScopeWakePreviewChange;
 on: :cliWorkflowTerminalCloseoutPreview, :cliWorkflowIntegrationPreview, :cliWorkflowChangedHeadPreview, rg:;
 n: 'The opt-in closeout command reads the exact accepted digest when the caller omits the digest. An explicit supported digest preserves the one-request path. The relay continues to determine whether the signed closeout can apply.';
