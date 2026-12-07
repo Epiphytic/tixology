@@ -4744,7 +4744,9 @@ ev: c:46e77b28b6b877b23fcce8e2198c16bbb81adfaf, cs:workflow_integration.rs,
 
 :poolWorkerdInspectorIsolationChange a pr:;
 l: "fix(test): isolate the local workerd inspector socket";
-no: 80; :url <pull/80>; s: "open";
+no: 80; :url <pull/80>; s: "merged";
+m: c:a23414df47d4f4d0b180eedda76258fb85031ddf; at: "2026-12-07T18:31:03Z"^^dt:;
+ev: c:bf0524dd3e1962e2b12ce42204113a02dad7a0aa, <pull/80>;
 ev: <pull/80/files>, c:b7d4dcf975b1303f7fe0cb4532d1852e2c62c7c0;
 f: :w2dBuilderScopeWakePreviewChange;
 on: :localWorkerdFixtureIsolation, :runtime, rg:;
@@ -4752,3 +4754,18 @@ n: 'Local Wrangler fixtures use inspector port 0 so workerd allocates the inspec
 v: 'The overlapping fixture reproduced an inspector socket collision twice in three runs on the base. The patched run passed ten consecutive overlapping cycles with independent HTTP listeners, distinct state directories, restart and listener cleanup. The make runtime target runs this regression.';
 ev: c:42c57452bb692093d1980c0c51005ac03f150cff, <blob/main/crates/worker/tests/local.py>,
   <blob/main/crates/worker/tests/fixture_overlap.py>, <blob/main/Makefile>, st:, ht:, ot:.
+
+:history :includes :poolClaimantHandoffChange.
+
+:poolClaimantHandoffChange a :Change;
+l: 'Publish exact artifact readiness from a bound claim';
+f: :poolWorkerdInspectorIsolationChange;
+on: :hostTurnHooks, :claimantArtifactReviewReadiness, :observeScopedBuildActivity, mg:, rg:;
+n: 'A claimant can send signed readiness for an exact artifact after checking current status and intake. An identical payload derives the same turn ID. The receipt must match the requested task, claim and turn. The claimant can read back a disposition for the current binding. The observer counts well-formed claim-bound progress alongside ordinary comments. Schema 40 adds structured readiness with a single insert fenced by the current lease and effective revision. Schemas 41 and 42 store independent review, exclusive timed reviewer acquisitions and one-use completion evidence. The signer attests the merge commit from outside the relay.';
+v: 'Run python3 -m unittest discover -s qa -p test_claim_review_ready.py. The command fixture checks exact replay from a new process, stale generation and signed readback for the bound claim. Run python3 qa/test_build_observer.py to check the progress count and pagination. The signed agent context fixture checks generation, revision, readback, retry and outdated readiness. The claim review fixture checks independent acquisition, expiry, decision replay, exact completion and refusal of a new claimant or a later claim of the same signer using a prior claim decision. The signed hook fixture checks a lost response, retry and review readback through acceptance on disposable hosts. The workflow qualification uses the current migration inventory when exercising restoration and upgrade of older packages.';
+ev: <blob/main/integrations/agent-turn/scripts/turn-update.py>, <blob/main/integrations/agent-turn/scripts/build-observer.py>,
+  qa:test_claim_review_ready.py, qa:test_build_observer.py, <blob/main/qa/tests/agent_context.rs>,
+  b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/task_claim_review.rs,
+  qa:claim_review_hook.py, <blob/main/qa/tests/claim_review.rs>, qa:workflow_role_preview.py,
+  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+  ms:0040_pool_review_readiness.sql, ms:0041_task_claim_review.sql, ms:0042_task_claim_review_acquisitions.sql, st:, ht:, ot:.
