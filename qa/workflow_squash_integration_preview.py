@@ -26,7 +26,7 @@ BUILD_DISPATCH_DIGEST = "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9
 VERIFICATION = "githubSingleParentReviewedTreeAttestation"
 
 
-def squash_fixture(repo):
+def squash_fixture(repo, *, padding=0):
     repo.mkdir()
     git(repo, "init", "--quiet", "--object-format=sha1", "--initial-branch=main")
     file = repo / "artifact.txt"
@@ -37,7 +37,7 @@ def squash_fixture(repo):
     git(repo, "switch", "--quiet", "-c", "reviewed")
     file.write_text("Base work\nReviewed first change\n")
     git(repo, "commit", "--quiet", "-am", "reviewed first")
-    file.write_text("Base work\nReviewed first change\nReviewed second change\n")
+    file.write_text("Base work\nReviewed first change\nReviewed second change\n" + ("x" * padding + "\n" if padding else ""))
     git(repo, "commit", "--quiet", "-am", "reviewed second")
     head = git(repo, "rev-parse", "HEAD").decode().strip()
     reviewed_tree = git(repo, "rev-parse", "HEAD^{tree}").decode().strip()
