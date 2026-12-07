@@ -3791,18 +3791,20 @@ ev: test:workflow_role_preview.rs, qa:workflow_role_preview.py.
 
 :history :includes :w2cReviewRoleLeasePreviewChange.
 
-:w2cReviewRoleLeasePreviewChange a :Change;
-l: 'Add independent review leases to the phase-only workflow preview';
+:w2cReviewRoleLeasePreviewChange a pr:;
+l: 'feat(workflow): require independent leases for preview artifact reviews';
+no: 66; :url <pull/66>; s: 'open';
 f: :w2cBuilderRoleLeasePreviewChange;
 on: :workflowReviewRoleLeasePreview, :workflowBuilderRoleLeasePreview, :workflowRuntimePinning,
   :workflowArtifactSubmission, :workflowArtifactReview, :cliWorkflowReview, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowProjectActivation, :workflowProjectPackageAdmission,
   :workflowPinMigration, :workflowLegacyFencing, mg:, rg:;
-n: 'The branch feat/workflow-review-role-leases is for a future draft stacked on PR 65 at 1a73b2aa91333a111bab3b693fc43b9c2f337369. The code and test candidate includes hardening commit b957099cb712b4e351e7496e47f6aa344abbccaf. The draft pull request number is pending. This change also reconciles the two repository ontology graphs.';
+n: 'GitHub records PR 66 as an open draft on feat/workflow-review-role-leases. Its base is feat/workflow-managed-role-leases at the PR 65 revision 1a73b2aa91333a111bab3b693fc43b9c2f337369. The implementation and its verification evidence were published at ffd16c7769eed044c09518c2d3e8e2a85df39304.';
 n: 'Preview.2 is phase-only. It adds separate ontology and technical reviewer leases and approvals after the existing builder handoff. Technical approval uses independent review authority. It is separate from business or tix authorization. Both approvals refer to the same immutable builder commit pair, patch SHA-256 and artifact event. Technical approval also names the exact ontology approval event. The runtime checks this evidence against the active reviewer generation and the live designated grant. Replay fingerprints and authority lineage stay private.';
 n: 'Both archived 1.0.0 packages and preview.1 keep their source, identity and behavior. Schema 27 preserves preview.1 evidence. No relabeling or pin migration moves preview.1 work into preview.2. No deployment was migrated. Rejection, rework, integration, closeout and queues await later phases.';
 n: 'The hardening requires a signed request-body credential for preview.2 intake, enrollment, builder claims, artifact submission, reviewer claims and review approvals. Storage requires the technical claim timestamp to be at or after the persisted timestamp of its exact ontology approval receipt.';
-ev: <pull/65>, c:1a73b2aa91333a111bab3b693fc43b9c2f337369,
+ev: <pull/66>, <pull/66/files>, c:ffd16c7769eed044c09518c2d3e8e2a85df39304,
+  <pull/65>, c:1a73b2aa91333a111bab3b693fc43b9c2f337369,
   c:3093600debd6d0301f275f9a2dbac995d94408c1, c:ea3d3a14bd81a2429780ed1eb8128a02d5d00753,
   c:0a0ffdbfb696240a6e35af7b1048a26093d3a625, c:b957099cb712b4e351e7496e47f6aa344abbccaf,
   b:crates\/domain\/fixtures\/role-lease-reviewed-predetermined-tree.ttl,
@@ -3817,7 +3819,7 @@ v: 'The workflow_review_role_storage suite passed 15 tests in tix-w2c-review-rol
 v: 'In tix-w2c-review-role-signed-body-red.log, the anchored native fixture reached the general permission denial on the builder claim. In tix-w2c-review-role-signed-body-final-green.log, the native fixture verifies the signed-body denial for a transport-only builder claim, artifact submission and enrollment. The same requests with the nostr mechanism pass that credential check. The fixture is preview_two_builder_and_enrollment_refuse_transport_only_credentials in crates/native/src/store.rs.';
 v: 'The default signed HTTP conformance run passed 147 cases on native and 147 on local workerd. Six dedicated opt-in cases passed on each host, including approvals through the real CLI against local Git commits and denial after the lease deadline or grant revocation. The separate default workerd smoke run passed on SQLite 3.54.1.';
 v: 'Six signed opt-in cases passed in each hardening harness log, tix-w2c-review-role-native-hardening-harness.log and tix-w2c-review-role-worker-hardening-harness.log. The cases cover scoped delegations in both directions between builder and reviewer authority. They also verify that revoking task READ blocks review approval and claim replay with 404 and leaves the approval receipt list empty.';
-v: 'Both hosts seeded genuine signed enrollment, builder submission and artifact evidence on schema 26 and verified its receipts and patch after upgrade to schema 27. The corresponding logs are tix-w2c-review-role-upgrade-native.log and tix-w2c-review-role-upgrade-worker.log. Use qa/workflow_role_preview.py with --cli-preview and the separately built host fixtures. Supply --native-v26 and --worker-v26 for signed upgrade checks. Run python3 crates/worker/tests/local.py for the workerd smoke checks.';
+v: 'After hardening, both hosts seeded signed enrollment, builder submission and artifact evidence on schema 26. Each host returned the exact receipts and patch after upgrade to schema 27. See the native hardening harness and tix-w2c-review-role-worker-hardening-upgrade.log. Use qa/workflow_role_preview.py with --cli-preview and the separately built host fixtures. Supply --native-v26 and --worker-v26 for signed upgrade checks. Run python3 crates/worker/tests/local.py for the workerd smoke checks.';
 v: '''Run the profile from the repository root. Build the signing fixture with cargo build --locked --release --manifest-path crates/identity/Cargo.toml --bin tixology-sign. Set REVIEW_PROFILE_SIGNER to the fixture executable. Set REVIEW_PROFILE_NATIVE to the opt-in native executable. Set REVIEW_PROFILE_WORKER_CONFIG to the local Wrangler configuration for the opt-in Worker bundle. The Worker fixture runs under local workerd.
 PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_review_role_profile.py native "$REVIEW_PROFILE_SIGNER" --native-binary "$REVIEW_PROFILE_NATIVE"
 PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_review_role_profile.py worker "$REVIEW_PROFILE_SIGNER" --worker-config "$REVIEW_PROFILE_WORKER_CONFIG"
