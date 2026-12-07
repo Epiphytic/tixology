@@ -3535,14 +3535,17 @@ ev: <pull/63/files>, c:7fe933c047950f1acfe965713d6fb1ab87543862,
 
 :history :includes :w2cBuilderRoleLeasePreviewChange.
 
-:w2cBuilderRoleLeasePreviewChange a :Change;
-l: 'Preview the first signed builder role lease';
+:w2cBuilderRoleLeasePreviewChange a pr:;
+l: 'feat(workflow): gate preview builder handoffs with role leases';
+no: 65; :url <pull/65>; s: 'open';
 f: :w2bInitialSourceInventoryChange, :workflowRuntimePinningChange;
 on: :workflowBuilderRoleLeasePreview, :workflowRuntimePinning, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowProjectActivation, :workflowCredentialEnrollment,
   :workflowArtifactSubmission, :workflowLegacyFencing, :workflowPinMigration, mg:, cr:, rg:;
-n: 'Draft change on feat/workflow-managed-role-leases from the published PR 63 head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c. This change is for a separate stacked draft. It adds schema 26 and the first explicit test-only builder lease. It also reconciles both repository graphs. Review, rework, integration, closeout and generic queue adapters remain outside this preview.';
-ev: c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, <pull/63>, <pull/50>,
+n: 'GitHub records PR 65 as an open draft. The reviewed implementation was published at e4f000fbb04a27300a82c455f406ed69eaa52b5c on feat/workflow-managed-role-leases. Its base is feat/workflow-offline-catalog at the PR 63 head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c.';
+n: 'The change adds schema 26 and the first explicit test-only builder lease. It also reconciles both repository graphs. Review, rework, integration, closeout and generic queue adapters remain outside this preview.';
+ev: <pull/65>, <pull/65/files>, c:e4f000fbb04a27300a82c455f406ed69eaa52b5c,
+  c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, <pull/63>, <pull/50>,
   c:f11619250b538f2e09c58b9a3a4ccb5d1c96a7b8, c:2e55ce3fa4ba7263c1bd35695187cc4bc4dc2ee3,
   c:dcb95974690bf2e9a7da989943bad0809c88729a,
   b:migrations\/0026_workflow_role_leases.sql, b:crates\/domain\/src\/workflow_role_preview.rs, st:, ht:, ot:;
