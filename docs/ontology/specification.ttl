@@ -633,7 +633,7 @@ c: 'Signed run registration binds the reporter and current tix claim generation.
 i: d:actions.rs,d:actions\/input.rs,n:store.rs,w:lib.rs,cl:action_commands.rs,m:0015_task_actions.sql;
 t: dt:actions.rs,q:actions.rs,n:store.rs,wt:local.py;
 c: 'The version 1 Git ref update payload accepts an optional scope. Worktree scope requires HEAD. Repository scope requires a named ref and omits the worktree HEAD. Existing payloads without scope remain valid. The payload allows optional old_target and new_target fields for a HEAD observation. Each supplied target must be a valid refs/heads/ name. A ref observation can describe a symbolic target change while the object IDs stay the same or are absent. The payload carries separate commit and author times when supplied.';
-r:seeAlso :agentActivityDashboardActionApiPlan, :boundHostActivity, :boundGitActivity, <https://github.com/Epiphytic/tixology/pull/35>.
+r:seeAlso :agentActivityDashboardActionApiPlan, :boundHostActivity, :boundGitActivity, :boundFileActivity, <https://github.com/Epiphytic/tixology/pull/35>.
 
 <urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:agentActivityDashboardActionApiPlan>.
 <urn:tixology:repo:agentActivityDashboardActionApiPlan> <http://www.w3.org/2000/01/rdf-schema#label> "A1 action evidence plan (agent-activity-dashboard-action-api)";
@@ -736,7 +736,7 @@ c: 'The completion hook verifies the active signer and attempts to flush pending
 i: cl:agent.rs, h:scripts\/turn_binding.py, h:scripts\/agent-launch.py, h:scripts\/activity.py,
   h:scripts\/turn-update.py, h:README.md\#record-host-runs;
 t: qa:agent_activity.py, qa:agent_turn.py, cl:agent.rs;
-r:seeAlso :taskActionEvidence, :signingSession, :supervisedWorkerLoop, :boundHostActivityChange, :cliReleasePublication, :boundGitActivity.
+r:seeAlso :taskActionEvidence, :signingSession, :supervisedWorkerLoop, :boundHostActivityChange, :cliReleasePublication, :boundGitActivity, :boundFileActivity.
 
 :boundGitActivity a k:;
 u: :boundHostActivity;
@@ -746,6 +746,21 @@ c: 'A bounded sampler compares Git snapshots during the run, waiting 500 ms betw
 i: h:scripts\/git_activity_capture.py, h:scripts\/activity.py, h:scripts\/agent-launch.py, h:README.md\#record-git-activity, d:actions\/input.rs;
 t: <Makefile>, qa:git_activity.py, qa:agent_turn.py, q:actions.rs;
 r:seeAlso :taskActionEvidence, :boundGitActivityChange, <https://github.com/Epiphytic/tixology/pull/52>.
+
+:boundFileActivity a k:;
+u: :boundHostActivity;
+l: 'Batch worktree file observations during bound host runs';
+c: 'A bound Codex or Claude Code launch monitors the enrolled worktree with inotify on Linux or FSEvents on macOS. The launcher reports the effective batch interval when collection starts. The Git repository setting tixology.fileBatchSeconds has priority over the user-global setting. The default is 10 seconds. An effective setting must be an integer from 1 through 300. An invalid setting disables file collection for that launch. The launcher records an unavailable coverage gap if the outbox accepts the write.';
+c: 'The collector combines file creates, modifications, deletions and renames by repository-relative path. It keeps the spelling of each eligible path and checks each rename endpoint separately. It applies Git ignore and private path rules when the window fills and before it writes a batch. It opens ancestor directories relative to open directory descriptors without following symlinks. It excludes nested Git checkouts and reports an unavailable coverage gap for missing ancestors. File batches contain path operations only. The collector keeps a rename followed by deletion. When FSEvents omits the rename direction, the collector records an unavailable coverage gap and can report a surviving eligible path as modified.';
+c: 'The native helper queue holds up to 256 observations before it reports dropped observations as overflow. A batch window holds up to 512 observations and 256 KiB of serialized observations. The collector checks path exclusions up to four times when a window fills. Each file batch contains up to 128 changes and approximately 32 KiB of change data. A window without eligible changes produces no file batch.';
+c: 'On Linux, inotify uses open directory descriptors to register up to 512 worktree directories. The watcher opens each child directory relative to its parent descriptor without following symlinks. It checks the directory device and inode before and after registration and when it processes notifications. During traversal and directory event processing, it ignores child directory names on a fixed list of build and private directories, such as target, node_modules and .ssh. The name match ignores ASCII case. These directories and their descendants use no watch slots. The collector still applies the full path and Git ignore rules.';
+c: 'The Linux watcher removes watches for a moved or invalid directory and its descendants. Eligible directory arrivals and removals can cause an unavailable coverage gap for the current window. File changes can occur before the watcher registers a new directory. A NotFound or NotADirectory error when the watcher opens or registers a child also causes an unavailable gap for the current window. Other errors in that operation mark coverage incomplete. Loss of the worktree root watch, errors when checking a watched directory for Git metadata, and the directory count or path length limit also mark coverage incomplete. If the inotify queue overflows, the watcher reports overflow and removes the old worktree watches. It rebuilds from the open descriptor for the original root if the root still identifies the same directory at its path. A failed rebuild marks coverage incomplete. The collector reports an unavailable gap in each window after it receives the incomplete coverage signal. This continues until the watcher restarts.';
+c: 'Before hook-driven completion and at launcher exit, the collector requests a bounded native fence and flushes observations under their original run and claim generation. The signed outbox uses the existing action API for delivery and replay. A change in run presence or overlapping runs can cause an unattributed coverage gap in place of path operations. An incomplete fence, unmatched rename or worktree replacement can cause an unavailable coverage gap. The collector retains one pending flush in memory when an outbox write fails. It retries that write before it writes a subsequent flush. After a running watcher fails, the collector tries to start it again after five seconds under the same run. It records the unobserved interval when collection continues. A later launch can record a restart gap when the prior run has no observed exit.';
+i: cl:main.rs, cl:activity_watch_files.rs, cl:activity_watch_files\/linux.rs, h:scripts\/file_activity.py,
+  h:scripts\/activity.py, h:scripts\/agent-launch.py, h:README.md\#record-file-activity;
+t: ct:activity_watch_files.rs, cl:activity_watch_files.rs, cl:activity_watch_files\/linux.rs,
+  qa:file_activity.py, qa:agent_turn.py, qa:agent_activity.py;
+r:seeAlso :taskActionEvidence, :boundFileActivityChange.
 
 :boundHostIntake a k:;
 u: :hostTurnHooks;
