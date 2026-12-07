@@ -21,6 +21,8 @@ mod trace_store;
 mod watch_runtime;
 mod workflow_catalog;
 #[cfg(feature = "workflow-role-preview")]
+mod workflow_hold;
+#[cfg(feature = "workflow-role-preview")]
 mod workflow_integration;
 mod workflow_review;
 mod workload_tls;
@@ -211,6 +213,18 @@ enum WorkflowCommand {
     },
     /// Approve an explicitly identified Git artifact after verifying its local commits
     Review(workflow_review::Args),
+    /// Nominate an existing task-scoped hold controller grant
+    #[cfg(feature = "workflow-role-preview")]
+    HoldAuthority {
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        grant: String,
+    },
+    /// Request, acknowledge, resume or inspect a builder hold
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    Hold(workflow_hold::Command),
     /// Verify and record scoped GitHub integration evidence
     #[cfg(feature = "workflow-role-preview")]
     #[command(subcommand)]
@@ -681,6 +695,12 @@ impl Command {
                 })?;
                 Request::new(Method::POST, format!("/tasks/{task}/accept"), Some(body))
             }
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::HoldAuthority { task, grant }) => {
+                workflow_hold::nominate(task, grant)?
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::Hold(command)) => command.request()?,
             #[cfg(feature = "workflow-role-preview")]
             Self::Workflow(WorkflowCommand::Integration(_)) => {
                 unreachable!("integration command uses scoped HTTP")
@@ -2101,5 +2121,142 @@ mod workflow_activation_tests {
             let error = request(args).err().expect("invalid command must fail");
             assert!(error.to_string().contains(expected), "{args:?}: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod workflow_hold_routing_tests {
+    use super::*;
+
+    #[test]
+    fn builder_hold_commands_are_opt_in() {
+        for command in ["hold", "hold-authority"] {
+            let error = Options::try_parse_from(["tix", "workflow", command, "--help"])
+                .err()
+                .unwrap();
+            let expected = if cfg!(feature = "workflow-role-preview") {
+                clap::error::ErrorKind::DisplayHelp
+            } else {
+                clap::error::ErrorKind::InvalidSubcommand
+            };
+            assert_eq!(error.kind(), expected);
+        }
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn builder_hold_mutations_bind_exact_scope_and_evidence() {
+        let request = |args: &[&str]| {
+            Options::try_parse_from(["tix", "workflow"].into_iter().chain(args.iter().copied()))
+                .unwrap()
+                .command
+                .request(&Credentials::Nostr(Zeroizing::new(String::new())))
+                .unwrap()
+        };
+        let digest = "d151effa6349c931b3cc60e27d37c65ab17d7038c6caa060100735699102f582";
+        let nomination = request(&[
+            "hold-authority",
+            "--task",
+            "ticket",
+            "--grant",
+            "controller",
+        ]);
+        assert_eq!(nomination.route, "/workflow/hold-authority");
+        assert_eq!(nomination.method, Method::POST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&nomination.body.unwrap()).unwrap(),
+            json!({"task":"ticket","grant":"controller"})
+        );
+
+        let opening = request(&[
+            "hold",
+            "request",
+            "--task",
+            "ticket",
+            "--attempt",
+            "1",
+            "--work-revision",
+            "9",
+            "--hold-grant",
+            "controller",
+            "--key",
+            "open",
+            "--expected-generation",
+            "0",
+            "--expected-active",
+            "false",
+            "--reason",
+            "Wait for input",
+        ]);
+        let route = "/tasks/ticket/workflow/attempts/1/holds";
+        assert_eq!(opening.route, route);
+        assert_eq!(opening.method, Method::POST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&opening.body.unwrap()).unwrap(),
+            json!({"workflow_digest":digest,"expected_revision":9,"hold_grant_id":"controller","idempotency_key":"open","expected_generation":0,"expected_active":false,"reason":"Wait for input"})
+        );
+
+        let ack = request(&[
+            "hold",
+            "ack",
+            "--task",
+            "ticket",
+            "--attempt",
+            "1",
+            "--sequence",
+            "2",
+            "--work-revision",
+            "9",
+            "--enrollment-grant",
+            "enroll",
+            "--lease-generation",
+            "3",
+            "--key",
+            "ack",
+            "--no-progress",
+        ]);
+        assert_eq!(ack.route, format!("{route}/2/ack"));
+        assert_eq!(ack.method, Method::POST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&ack.body.unwrap()).unwrap(),
+            json!({"workflow_digest":digest,"expected_revision":9,"enrollment_grant_id":"enroll","lease_generation":3,"idempotency_key":"ack","no_progress":true})
+        );
+
+        let resume = request(&[
+            "hold",
+            "resume",
+            "--task",
+            "ticket",
+            "--attempt",
+            "1",
+            "--sequence",
+            "2",
+            "--work-revision",
+            "9",
+            "--hold-grant",
+            "controller",
+            "--key",
+            "resume",
+        ]);
+        assert_eq!(resume.route, format!("{route}/2/resume"));
+        assert_eq!(resume.method, Method::POST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&resume.body.unwrap()).unwrap(),
+            json!({"workflow_digest":digest,"expected_revision":9,"hold_grant_id":"controller","idempotency_key":"resume"})
+        );
+
+        let read = request(&[
+            "hold",
+            "checkpoint",
+            "--task",
+            "ticket",
+            "--attempt",
+            "1",
+            "--sequence",
+            "2",
+        ]);
+        assert_eq!(read.route, format!("{route}/2/checkpoint"));
+        assert_eq!(read.method, Method::GET);
+        assert!(read.body.is_none());
     }
 }
