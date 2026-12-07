@@ -8,6 +8,8 @@ import re
 import subprocess
 import tempfile
 
+from detached_handoff import PROTOCOL
+
 from turn_binding import read_binding
 
 
@@ -174,7 +176,16 @@ def start_content(path):
         content = stream.read(MAX_INTAKE_BYTES + 1)
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB")
-    return DATA_HEADER + content
+    handoff = ""
+    if json.loads(content).get("handoff_protocol") == PROTOCOL:
+        handoff = (
+            'For independent review, run python3 "$TIXOLOGY_TURN_HOOK" '
+            'prepare-review-handoff FULL_GIT_SHA "Verification evidence" and finish the host cleanly. '
+            'For an explicit hold with a named successor, run prepare-hold-handoff NEXT_OWNER "Reason". '
+            'A prepared handoff is recorded only after clean host exit and accepted delivery. '
+            'Use prepare-completion only when genuinely completing the tix.\n'
+        )
+    return DATA_HEADER + handoff + content
 
 
 def prepare_command(command, env):

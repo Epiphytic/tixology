@@ -326,6 +326,20 @@ class Outbox:
                 SELECT kind, delivery, reason FROM queue WHERE run = ? ORDER BY sequence
             """, (run,)).fetchall()
 
+    def unaccepted_for_claim(self, run):
+        with self.database() as database:
+            return database.execute("""
+                SELECT 1 FROM runs current
+                JOIN queue start ON start.run = current.id AND start.kind = 'registration'
+                JOIN runs prior ON prior.origin = current.origin AND prior.signer = current.signer
+                    AND prior.project = current.project AND prior.task = current.task
+                JOIN queue registration ON registration.run = prior.id AND registration.kind = 'registration'
+                JOIN queue pending ON pending.run = prior.id AND pending.delivery != 'accepted'
+                WHERE current.id = ?
+                AND json_extract(start.body, '$.generation') = json_extract(registration.body, '$.generation')
+                LIMIT 1
+            """, (run,)).fetchone() is not None
+
     def flush(self, origin, signer, project, send, *, run=None, deadline=None):
         if run is None:
             # Scan only pending rows in insertion order. Joining from the run
@@ -532,30 +546,39 @@ class HostRun:
                 continue
 
     def finish(self, status):
+        collected = True
         self.stopped.set()
         if self.files is not None:
             try:
                 self.files.close()
             except (OSError, sqlite3.Error):
+                collected = False
                 print("Tixology file activity could not finish collection.", file=sys.stderr)
         if self.capture is not None:
             try:
                 self.capture.close(final=True)
             except OSError:
+                collected = False
                 print("Tixology Git activity could not finish collection.", file=sys.stderr)
         if status is not None:
             try:
                 outcome = "success" if status == 0 else "interrupted" if status < 0 else "failure"
                 self.outbox.end(self.run, outcome)
             except (OSError, sqlite3.Error):
+                collected = False
                 print("Tixology activity could not record the observed exit.", file=sys.stderr)
         if self.thread.is_alive():
             self.thread.join(FLUSH_SECONDS)
         try:
             deliver_until(self.outbox, self.binary, self.target, self.env,
                           time.monotonic() + FLUSH_SECONDS, run=self.run)
+            rows = self.outbox.deliveries(self.run)
+            prior_unaccepted = self.outbox.unaccepted_for_claim(self.run)
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
             print("Tixology activity delivery is pending.", file=sys.stderr)
+            return False
+        return (collected and not self.thread.is_alive() and not prior_unaccepted and bool(rows)
+                and all(delivery == "accepted" for _, delivery, _ in rows))
 
 
 def begin_host(binary, command, binding, env):

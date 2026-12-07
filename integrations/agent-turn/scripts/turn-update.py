@@ -15,6 +15,7 @@ import sys
 import time
 
 from activity import FLUSH_SECONDS, flush_bound
+from detached_handoff import ENABLED, prepare as prepare_handoff
 from intake import CONTEXT, require_startup
 from tix_command import (
     identity_selection, recovery_deadline, recovery_options, tix_binary, workspace_directory,
@@ -71,6 +72,7 @@ def bind_outbox(database, binding, selection):
             )
         """)
         database.execute("CREATE TABLE IF NOT EXISTS completion_request (comment TEXT NOT NULL)")
+        database.execute("CREATE TABLE IF NOT EXISTS handoff (payload TEXT NOT NULL, armed INTEGER NOT NULL)")
         database.execute("""
             CREATE TABLE IF NOT EXISTS update_trace (
                 turn_id TEXT PRIMARY KEY,
@@ -94,6 +96,8 @@ def bind_outbox(database, binding, selection):
 def request_completion(database, comment):
     with database:
         database.execute("BEGIN IMMEDIATE")
+        if database.execute("SELECT 1 FROM handoff").fetchone():
+            raise ValueError("completion and detached handoff cannot share a claim")
         if database.execute("SELECT 1 FROM updates WHERE state IS NOT NULL").fetchone():
             raise ValueError("a state transition was already recorded for this binding")
         previous = database.execute("SELECT comment FROM completion_request").fetchone()
@@ -391,7 +395,10 @@ def run(mode, comment, evidence=None):
         print("{}")
         return 0
     if mode == "review-ready":
-        return publish_review_readiness(binding, comment, evidence)
+        if os.environ.get(ENABLED) != "1":
+            return publish_review_readiness(binding, comment, evidence)
+        mode = "prepare-review-handoff"
+        binding = read_binding(path)
     if mode == "review-status":
         return read_review_status(binding, comment)
     os.umask(0o077)
@@ -400,6 +407,13 @@ def run(mode, comment, evidence=None):
         if mode == "comments":
             event = json.load(sys.stdin)
             print(json.dumps(notify_comments(database, binding, event, deadline)))
+            return 0
+        if mode in ("prepare-review-handoff", "prepare-hold-handoff"):
+            if os.environ.get(ENABLED) != "1":
+                raise ValueError("detached handoff requires a supervised worker")
+            context = json.loads(Path(os.environ[CONTEXT]).read_text(encoding="utf-8"))
+            operation = prepare_handoff(path, read_binding(path, activity=True), context, mode, comment, evidence)
+            print(json.dumps({"prepared": True, "operation_id": operation}))
             return 0
         if mode == "prepare-completion":
             if not comment or not comment.strip():
@@ -430,11 +444,12 @@ def run(mode, comment, evidence=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments",
-                                         "prepare-completion", "review-ready", "review-status"))
+                                         "prepare-completion", "review-ready", "review-status",
+                                         "prepare-review-handoff", "prepare-hold-handoff"))
     parser.add_argument("comment", nargs="?")
     parser.add_argument("evidence", nargs="?")
     options = parser.parse_args()
-    if options.evidence is not None and options.mode != "review-ready":
+    if options.evidence is not None and options.mode not in ("review-ready", "prepare-review-handoff", "prepare-hold-handoff"):
         parser.error("unexpected evidence argument")
     try:
         sys.exit(run(options.mode, options.comment, options.evidence))

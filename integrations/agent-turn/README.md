@@ -414,15 +414,29 @@ python3 "$plugin/scripts/agent-launch.py" --loop "$HOME/.local/state/tixology/wo
   'Read $TIXOLOGY_CLAIM_CONTEXT and check the status of the tix. Complete the work and verify the result. When it is done, call python3 "$TIXOLOGY_TURN_HOOK" prepare-completion "Summarize the verified result here." Then finish the turn.'
 ```
 
-The supervisor waits using `claim-next --wait` and provides the context for
-each tix using the same signed intake reads as a manual launch. The agent explicitly prepares completion for its current
-binding after verifying the work. The Stop hook records the prepared result.
-The supervisor checks the local outbox and authoritative tix status before
-claiming a successor and starting a fresh host process. It retains an
-incomplete claim's binding, context and exit receipt for review. After successful
-delivery it removes its own state files for that tix. The signer stays attached
-to the supervisor across host sessions. Use `--max-tickets N` before `--` to
-stop after a finite number of accepted completions.
+The supervisor waits using `claim-next --wait` and reads signed intake. For an
+ordinary claim on a server advertising `detached-review-v1`, intake directs the
+worker to prepare independent review or an explicit hold:
+
+```sh
+python3 "$TIXOLOGY_TURN_HOOK" prepare-review-handoff FULL_GIT_SHA "Verification evidence"
+python3 "$TIXOLOGY_TURN_HOOK" prepare-hold-handoff NEXT_OWNER_PUBLIC_KEY "Reason for the hold"
+```
+
+Choose the operation that applies. In a negotiated ordinary worker session,
+`review-ready` also prepares the review handoff. Older servers and
+non-supervised hosts retain the existing signed readiness route. Use
+`prepare-completion` only when completing the tix.
+
+The worker submits a prepared handoff after the host exits successfully and
+the activity and Stop deliveries are acknowledged. It starts a fresh host
+only after the signed service receipt confirms release of the exact prior
+claim. If the reply is lost, the worker looks up the exact durable receipt.
+A worker restart reconciles that operation before admitting additional work.
+A crash, unacknowledged delivery, or ordinary Stop leaves the claim available
+for recovery. The signer stays attached to the supervisor across sessions.
+Use `--max-tickets N` before `--` to stop after a finite number of accepted
+completions or handoffs.
 
 When a managed worker invokes `codex exec` directly, the launcher checks the scoped
 signer and runs a signed read in Codex's configured command executor before

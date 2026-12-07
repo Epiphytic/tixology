@@ -72,7 +72,7 @@ class AgentTurn(unittest.TestCase):
             "        print(json.dumps({'binding': body}))\n"
             "    else:\n"
             "        event = body['events'][0]\n"
-            "        if event['type'] == 'run_end' and os.environ.get('TEST_ACTIONS_COMPLETE'):\n"
+            "        if event['type'] == 'run_end' and (os.environ.get('TEST_ACTIONS_COMPLETE') or os.environ.get('TEST_HANDOFF_REJECT_FLUSH')):\n"
             "            print('tix: HTTP 409 Conflict', file=sys.stderr)\n"
             "            print(json.dumps({'code': 'action_stale_claim'}), file=sys.stderr)\n"
             "            sys.exit(1)\n"
@@ -113,14 +113,26 @@ class AgentTurn(unittest.TestCase):
             "    assert '--wait' in sys.argv\n"
             "    path = Path(sys.argv[sys.argv.index('--turn-binding') + 1])\n"
             "    with calls.open('a') as log: print(path, file=log)\n"
-            "    ticket = 'ticket-' + str(len(calls.read_text().splitlines()))\n"
+            "    resumed = bool(os.environ.get('TEST_RESUME_FIRST'))\n"
+            "    ticket = 'ticket-1' if resumed else 'ticket-' + str(len(calls.read_text().splitlines()))\n"
             "    binding = dict(project='p', ticket=ticket, claim=ticket)\n"
             "    if os.environ.get('TEST_ACTIONS_LOG'):\n"
             "        binding.update(origin='https://example.invalid', signer='a' * 64, generation='b' * 64)\n"
             "    path.write_text(json.dumps(binding))\n"
             "    path.chmod(0o600)\n"
-            "    print(json.dumps(dict(task=dict(id=ticket), claim_id=ticket, revision=1, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
+            "    print(json.dumps(dict(task=dict(id=ticket), claim_id=ticket, revision=1, resumed=resumed, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
             "    sys.exit(0)\n"
+            "if sys.argv[1:3] == ['request', 'GET'] and sys.argv[3].endswith('/detached-review'):\n"
+            "    if not os.environ.get('TEST_DETACHED_HANDOFF'):\n"
+            "        print('tix: HTTP 404', file=sys.stderr); sys.exit(1)\n"
+            "    print(json.dumps(dict(protocol='detached-review-v1', supported=True))); sys.exit(0)\n"
+            "if sys.argv[1:3] == ['request', 'GET'] and '/detached-review/receipts/' in sys.argv[3]:\n"
+            "    receipt = calls.with_suffix('.release')\n"
+            "    if not receipt.exists():\n"
+            "        print('tix: HTTP 404', file=sys.stderr); sys.exit(1)\n"
+            "    value = json.loads(receipt.read_text())\n"
+            "    assert value['operation_id'] == sys.argv[3].split('/')[-1]\n"
+            "    print(json.dumps(value)); sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/revision/' in sys.argv[3]:\n"
             "    ticket = sys.argv[3].split('/')[2]\n"
             "    print(json.dumps(dict(revision=1, task=dict(id=ticket, title='Effective assignment'))))\n"
@@ -188,6 +200,16 @@ class AgentTurn(unittest.TestCase):
             "    if update.get('state') == 'completed' and os.environ.get('TEST_REVIEW_STATE') in ('deferred', 'pre_merge'):\n"
             "        sys.exit(1)\n"
             "    print(json.dumps([profile, update]), file=output)\n"
+            "if update.get('protocol') == 'detached-review-v1':\n"
+            "    value = dict(released=True, task_id=update['ticket'], claim_id=update['claim'],\n"
+            "        generation=update['generation'], revision=update['revision'], operation_id=update['operation_id'],\n"
+            "        state='awaiting_review' if update['action']=='submit' else 'held')\n"
+            "    if update['action']=='submit': value['artifact_head']=update['artifact_head']\n"
+            "    if os.environ.get('TEST_HANDOFF_FALSE_RECEIPT'): value['generation']='f'*64\n"
+            "    calls.with_suffix('.release').write_text(json.dumps(value))\n"
+            "    if os.environ.get('TEST_HANDOFF_KILL_PARENT'): os.kill(os.getppid(), signal.SIGKILL)\n"
+            "    if os.environ.get('TEST_HANDOFF_LOST_RESPONSE'): sys.exit(3)\n"
+            "    print(json.dumps(value)); sys.exit(0)\n"
             "if os.environ.get('TEST_KILL_DELIVERY_HOOK'): os.kill(os.getppid(), signal.SIGKILL)\n"
             "time.sleep(float(os.environ.get('TEST_DELAY', '0')))\n"
             "sys.exit(int(os.environ.get('TEST_EXIT_STATUS', '0')))\n"
@@ -667,9 +689,9 @@ class AgentTurn(unittest.TestCase):
         lifecycle = [json.loads(line) for line in self.lifecycle_log.read_text().splitlines()]
         self.assertEqual(lifecycle, [["attach", "--pid", host_pid.read_text()], ["gc"]])
 
-    def worker_loop(self, complete, *, activity=False, fast_heartbeats=False, death=None):
+    def worker_loop(self, complete, *, activity=False, fast_heartbeats=False, death=None, state_dir=None, max_tickets=2):
         launcher = HOOK.with_name("agent-launch.py")
-        state_dir = Path(tempfile.mkdtemp(prefix="worker-", dir=self.directory))
+        state_dir = state_dir or Path(tempfile.mkdtemp(prefix="worker-", dir=self.directory))
         fake_host = self.directory / ("claude" if activity else "fake-host.py")
         fake_host.write_text(f"#!{sys.executable}\n" + """
 import json, os, signal, subprocess, sys
@@ -711,7 +733,13 @@ if os.environ.get("TEST_HEARTBEATS"):
     os.kill(os.getpid(), signal.SIGKILL)
 if death == "before-stop":
     os.kill(os.getpid(), signal.SIGKILL)
-if action == "complete":
+if os.environ.get("TEST_DETACHED_HANDOFF") and ticket == "ticket-1":
+    mode = os.environ["TEST_DETACHED_HANDOFF"]
+    operation = "review-ready" if mode == "alias" else f"prepare-{mode}-handoff"
+    assert context["handoff_protocol"] == "detached-review-v1"
+    subprocess.run([sys.executable, hook, operation, "a" * (64 if mode == "hold" else 40),
+                    "Verified fixture evidence."], check=True)
+elif action == "complete":
     subprocess.run([sys.executable, hook, "prepare-completion", "Verified fixture."], check=True)
 subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
                input=json.dumps(dict(hook_event_name="Stop", turn_id=str(os.getpid()))))
@@ -724,9 +752,9 @@ if death == "after-stop":
             fake_host.chmod(0o700)
             command = [fake_host]
             cwd = self.directory / "repo"
-            cwd.mkdir()
+            cwd.mkdir(exist_ok=True)
             subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
-        args = ["--loop", state_dir, "--max-tickets", "2", "--",
+        args = ["--loop", state_dir, "--max-tickets", str(max_tickets), "--",
                 *command, HOOK, "complete" if complete else "comment"]
         launch = [sys.executable, launcher]
         if fast_heartbeats:
@@ -902,6 +930,91 @@ if death == "after-stop":
         ])
         self.assertNotEqual(payloads[0]["turn_id"], payloads[1]["turn_id"])
         self.assertEqual(list(state_dir.iterdir()), [])
+
+    def detached_handoff(self, mode="review"):
+        self.env.update(TEST_DETACHED_HANDOFF=mode, TEST_ACTIONS_LOG=str(self.directory / "actions.jsonl"),
+                        XDG_STATE_HOME=str(self.directory / "local-state"))
+
+    def test_worker_loop_waits_for_detached_release_then_starts_fresh_successor(self):
+        self.detached_handoff()
+        result, _ = self.worker_loop(complete=True, activity=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        messages = [p for _, p in self.deliveries()]
+        self.assertEqual([row["ticket"] for row in messages], ["ticket-1", "ticket-1", "ticket-2"])
+        stop, release, next_turn = messages
+        self.assertNotIn("state", stop)
+        self.assertEqual(release["protocol"], "detached-review-v1")
+        self.assertEqual(release["action"], "submit")
+        self.assertEqual(next_turn["state"], "completed")
+
+    def test_supervised_review_ready_prepares_negotiated_handoff(self):
+        self.detached_handoff("alias")
+        result, _ = self.worker_loop(complete=True, activity=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([p.get("action") for _, p in self.deliveries()], [None, "submit", None])
+
+    def test_worker_loop_accepts_exact_hold_after_lost_response(self):
+        self.detached_handoff("hold")
+        self.env["TEST_HANDOFF_LOST_RESPONSE"] = "1"
+        result, _ = self.worker_loop(complete=True, activity=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stop, release, next_turn = [payload for _, payload in self.deliveries()]
+        self.assertEqual(release["action"], "hold")
+        self.assertEqual(release["next_owner"], "a" * 64)
+        self.assertEqual(next_turn["ticket"], "ticket-2")
+
+    def test_worker_loop_recovers_accepted_release_after_supervisor_death(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_KILL_PARENT"] = "1"
+        failed, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+        self.assertEqual([p["ticket"] for _, p in self.deliveries()], ["ticket-1", "ticket-1"])
+        self.env.pop("TEST_HANDOFF_KILL_PARENT")
+        restarted, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        self.assertEqual([p["ticket"] for _, p in self.deliveries()], ["ticket-1", "ticket-1", "ticket-2"])
+        self.assertFalse(list(directory.iterdir()))
+
+    def test_worker_loop_never_releases_after_prepared_host_crash(self):
+        self.detached_handoff()
+        result, directory = self.worker_loop(complete=True, activity=True, death="after-stop")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+        self.assertFalse(any(p.get("protocol") for _, p in self.deliveries()))
+
+    def test_worker_loop_restarts_same_claim_after_crash_before_release(self):
+        self.detached_handoff()
+        first, directory = self.worker_loop(complete=True, activity=True, death="after-stop")
+        self.assertNotEqual(first.returncode, 0)
+        self.assertFalse(any(p.get("protocol") for _, p in self.deliveries()))
+        self.env["TEST_RESUME_FIRST"] = "1"
+        second, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        messages = [p for _, p in self.deliveries()]
+        self.assertEqual([p["ticket"] for p in messages], ["ticket-1"] * 3)
+        first_stop, second_stop, release = messages
+        self.assertEqual(first_stop["claim"], release["claim"])
+        self.assertNotEqual(first_stop["turn_id"], second_stop["turn_id"])
+        self.assertEqual(release["generation"], "b" * 64)
+
+    def test_worker_loop_never_releases_after_action_flush_rejection(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_REJECT_FLUSH"] = "1"
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires acknowledged activity delivery", result.stderr)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+        self.assertFalse(any(p.get("protocol") for _, p in self.deliveries()))
+
+    def test_worker_loop_never_dispatches_after_wrong_release_receipt(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_FALSE_RECEIPT"] = "1"
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not acknowledge this exact lease release", result.stderr)
+        self.assertEqual([p["ticket"] for _, p in self.deliveries()], ["ticket-1", "ticket-1"])
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
 
     def test_worker_loop_keeps_claim_when_review_blocks_completion(self):
         for review_state in ("deferred", "pre_merge"):
