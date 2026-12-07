@@ -366,6 +366,8 @@ fn expiry_is_inclusive_and_no_progress_preserves_prior_verified_patch() {
             3
         )
     );
+    resume(&conn, 3, Some(&outcome.1), Some(1), 10 * SEC).unwrap();
+    claim(&conn, 4, 10 * SEC, 12 * SEC, "lease-4").unwrap();
 }
 
 #[test]
@@ -381,10 +383,15 @@ fn pending_revision_allows_current_checkpoint_but_blocks_resume_and_new_claim() 
     .unwrap();
     checkpoint(&conn, 1, 1, true, 3 * SEC).unwrap();
     refused(resume(&conn, 1, Some("checkpoint-1"), Some(1), 4 * SEC));
-    refused(claim(&conn, 2, 4 * SEC, 8 * SEC, "lease-2"));
     conn.execute("UPDATE task_work_state SET pending_revision = NULL", [])
         .unwrap();
     resume(&conn, 1, Some("checkpoint-1"), Some(1), 4 * SEC).unwrap();
+    conn.execute("UPDATE task_work_state SET pending_revision = 8", [])
+        .unwrap();
+    refused(claim(&conn, 2, 4 * SEC, 8 * SEC, "lease-2"));
+    conn.execute("UPDATE task_work_state SET pending_revision = NULL", [])
+        .unwrap();
+    claim(&conn, 2, 4 * SEC, 8 * SEC, "lease-2").unwrap();
 }
 
 #[test]

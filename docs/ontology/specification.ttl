@@ -102,7 +102,9 @@ c: 'Version 26 adds append-only workflow attempts, builder role lease claims, at
 c: 'Version 27 adds independent reviewer leases and approval receipts. It preserves the signed builder evidence from version 26.';
 c: 'Version 28 adds rework grant bindings, enrollment receipts and one-shot pin application records. It preserves the exact signed builder and reviewer evidence from versions 26 and 27. Both hosts install version 28 in default builds.';
 c: 'Version 29 adds immutable integration targets, role designations, maintainer authorizations, integrator leases and integration receipts. The exact receipt advances the preview.4 pin with a one-shot marker in the same statement. Both hosts install the storage schema in default builds. Integration storage uses bounded compound queries compatible with local workerd.';
-i: m:0027_workflow_review_role_leases.sql, m:0028_workflow_rework_attempts.sql, m:0029_workflow_task_integration.sql;
+c: 'Version 30 adds independent hold designations, immutable builder holds, checkpoints, resolutions and resumes, and an indexed current hold projection. Both hosts install the schema in default builds. Opt-in maintenance writes due expiry resolutions in bounded batches. The signed schema 29 upgrade fixture preserves the exact preview.4 integration receipt and pin.';
+i: m:0027_workflow_review_role_leases.sql, m:0028_workflow_rework_attempts.sql, m:0029_workflow_task_integration.sql, m:0030_workflow_builder_holds.sql;
+t: dt:workflow_hold_storage.rs, qa:workflow_hold_preview.py;
 t: dt:workflow_review_role_storage.rs, dt:workflow_rework_storage.rs, dt:workflow_integration_storage.rs,
   qa:workflow_role_preview.py, qa:workflow_integration_preview.py;
 i: m:0026_workflow_role_leases.sql, m:0025_workflow_reviewed_pin_migrations.sql, m:0024_workflow_pin_migrations.sql, <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>, m:0017_workflow_packages.sql, m:0018_workflow_transition_receipts.sql,
@@ -548,7 +550,7 @@ c: 'The contract digest uses SHA-256 with the prefix tixology-workflow-contract-
 i: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/README.md,
   w2Consent:crates\/workflow\/src\/lib.rs, w2Consent:crates\/workflow\/README.md;
 t: w2a:crates\/workflow\/tests\/workflow_package.rs, w2Consent:crates\/workflow\/tests\/workflow_package.rs;
-c: 'The nondefault workflow-role-preview feature adds the preview.3 rework vocabulary and the preview.4 operation recordTaskIntegration, evidence verifiedTaskIntegration, and facts independentIntegrator and integrationAuthorized. The default validator rejects these preview terms.';
+c: 'The nondefault workflow-role-preview feature adds the preview.3 rework vocabulary and the preview.4 operation recordTaskIntegration, evidence verifiedTaskIntegration, and facts independentIntegrator and integrationAuthorized. The same feature adds the preview.5 operations requestBuilderHold, acknowledgeBuilderHold and resumeBuilderHold, their hold evidence types, and independentHoldController. The default validator rejects the preview terms.';
 i: <crates/workflow/src/lib.rs>;
 t: <crates/workflow/tests/workflow_package.rs>, <crates/workflow/tests/rework_conformance.rs>,
   <crates/workflow/tests/integration_conformance.rs>;
@@ -566,7 +568,9 @@ t: <crates/workflow/tests/handoff_conformance.rs>, <crates/workflow/tests/workfl
 c: 'The exact phase rework preview adds two signed request-changes transitions and one signed replacement enrollment transition. Each checks its own role, facts and evidence. At the attempt limit, the request-changes transitions are unavailable and approval remains available.';
 c: 'Preview.4 has a signed integrate transition from integration-ready to closeout-ready for the integrator role. It requires verifiedTaskIntegration evidence and all five facts currentRevision, phaseReady, activeRoleLease, independentIntegrator and integrationAuthorized. Closeout has a separate evidence contract.';
 t: <crates/workflow/tests/rework_conformance.rs>, <crates/workflow/tests/integration_conformance.rs>;
-r:seeAlso :workflowTaskIntegrationPreview, :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
+c: 'Preview.5 declares signed self-edges at artifact-ready for hold request, checkpoint acknowledgement and resume. Each requires typed evidence. Resume requires an inactive builder lease. The host records expiry as a trusted runtime resolution outside the package evaluator.';
+t: <crates/workflow/tests/hold_conformance.rs>;
+r:seeAlso :workflowBuilderHoldPreview, :workflowTaskIntegrationPreview, :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
 :officialWorkflowSourceInventory a k:;
 u: :agentWorkflows;
@@ -699,7 +703,10 @@ t: dt:workflow_rework_storage.rs, qa:workflow_rework_profile.py;
 c: 'Preview.4 binds the exact integration target during signed standalone tix acceptance. This route may convert untouched implicit standalone acceptance to explicit acceptance. Scoped pin readback includes the stored target and reports the integration proof requirement.';
 i: d:workflow_integration_target.rs, d:workflow_integration_preview.rs, m:0029_workflow_task_integration.sql;
 t: dt:workflow_integration_storage.rs, qa:workflow_integration_preview.py;
-r:seeAlso :workflowTaskIntegrationPreview, :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
+c: 'Preview.5 exposes the current first-attempt hold overlay on the exact opted-in pin. Hold transitions leave the pin at artifact-ready. Scoped hold routes control lease eligibility and store checkpoint evidence separately from artifact submissions.';
+i: d:workflow_hold_preview.rs, m:0030_workflow_builder_holds.sql;
+t: dt:workflow_hold_storage.rs, qa:workflow_hold_preview.py;
+r:seeAlso :workflowBuilderHoldPreview, :workflowTaskIntegrationPreview, :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowLegacyFencing, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowCredentialEnrollment, :workflowArtifactSubmission,
   :workflowArtifactReview, :workflowReviewRoleLeasePreview, :workflowProjectActivation,
   :workflowProjectPackageAdmission, :workflowPinMigration, :workflowRuntimePinningChange,
@@ -782,6 +789,27 @@ i: <crates/domain/fixtures/role-lease-integration-predetermined-tree.ttl>, <crat
 t: <crates/workflow/tests/integration_conformance.rs>, dt:workflow_integration_storage.rs, qa:workflow_integration_preview.py;
 r:seeAlso :workflowReworkRoleLeasePreview, :workflowProjectActivation, :workflowArtifactReview,
   :cliWorkflowIntegrationPreview, :migrations, :w2cTaskIntegrationPreviewChange.
+
+:workflowBuilderHoldPreview a k:;
+u: :workflowRuntimePinning;
+l: 'Hold and resume the first builder attempt with retrievable checkpoint evidence';
+c: 'The nondefault workflow-role-preview build recognizes the exact 2.0.0-role-lease-preview.5 predetermined-tree fixture. It inherits the preview.3 review and rework path. A project administrator explicitly activates it. Hold routes apply only to the first builder attempt at artifact-ready. Existing package pins retain their identities. Integration on preview.5, holds for later attempts or other roles, and generic queue dispatch and capacity accounting are outside this preview.';
+c: 'A project administrator with workflow root authority nominates a separate exact live task approval leaf for the hold controller. Open and resume use an independent controller and bind the exact effective revision. An idle hold becomes held immediately. An active hold retains its original lease until the holder acknowledges a checkpoint or host time reaches the original deadline. A pending or held attempt refuses new builder claims and artifact handoff.';
+c: 'Acknowledgement requires the exact live builder enrollment and generation and a body-bound signed checkpoint or explicit no-progress statement. The relay checks the artifact-shaped checkpoint and its content digest, with at most 32768 patch bytes. Checkpoints retain holder attestation. Acknowledgement fences the old generation and preserves the last recorded patch across a later no-progress acknowledgement. A host expiry records an unconfirmed checkpoint outcome and retains prior patch evidence. Native project maintenance and Workerd alarms can record expiry after restart without a task request.';
+c: 'Resume requires a resolved hold, matching effective revision, current builder authority and ready prerequisites. A pending revision blocks resume. Resume can record a due expiry in the same transaction. A fresh builder claim advances to the next generation, and the old generation remains fenced. Exact signed operation replays return their original receipts under current authorization.';
+i: <crates/domain/fixtures/role-lease-hold-predetermined-tree.ttl>, d:workflow_registry.rs,
+  d:workflow_hold_preview.rs, d:workflow_role_preview.rs, m:0030_workflow_builder_holds.sql,
+  <crates/native/src/store.rs>, <crates/worker/src/lib.rs>;
+t: <crates/workflow/tests/hold_conformance.rs>, dt:workflow_hold_storage.rs, qa:workflow_hold_preview.py;
+r:seeAlso :workflowReworkRoleLeasePreview, :cliWorkflowBuilderHoldPreview, :migrations, :w2cBuilderHoldPreviewChange.
+
+:cliWorkflowBuilderHoldPreview a k:;
+u: :cli;
+l: 'Sign scoped builder hold actions and retrieve a stored checkpoint';
+c: 'The opt-in CLI supports workflow hold-authority and workflow hold request, ack, resume and checkpoint. Mutations bind explicit task, attempt, revision, grant and operation scope as applicable. Acknowledgement accepts a checkpoint JSON file or an explicit no-progress choice. A current task reader can retrieve the stored patch through the exact hold checkpoint route. The inherited CLI approval and request-changes commands also recognize exact preview.5.';
+i: cl:main.rs, cl:workflow_hold.rs, cl:workflow_review.rs;
+t: <crates/cli/tests/workflow_hold.rs>, qa:workflow_hold_preview.py;
+r:seeAlso :cliWorkflowReview, :workflowBuilderHoldPreview, :w2cBuilderHoldPreviewChange.
 
 :cliWorkflowIntegrationPreview a k:;
 u: :cli;

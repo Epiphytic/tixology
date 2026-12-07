@@ -21,6 +21,7 @@ from workflow_rework_profile import BRANCH, BUILD, ISSUER, PATCH, PROJECT, boots
 
 
 CONTROLLER = "5cbdf0646e5db4eaa398f365f2ea7a0e3d419b7e0330e39ce92bddedcac4f9bc"
+DELEGATOR = "acd484e2f0c7f65309ad178a9f559abde09796974c57e714c35f110dfc27ccbe"
 
 
 def admitted(send, task, digest, *, nominate=True):
@@ -300,6 +301,31 @@ def signed_cli_recovery(host, options, signer, digest, cli):
     print("Signed CLI retained the original checkpoint and receipts across three host deaths")
 
 
+def revocation_keeps_the_hold(send, digest):
+    task = "revoked-controller"
+    path, revision, builder, _ = admitted(send, task, digest, nominate=False)
+    branch = BRANCH + task + "/"
+    parent = "controller-ancestor"
+    control = "controller-descendant"
+    send("POST", PROJECT + "/grants",
+         {"id": parent, "parent_id": "root-task", "recipient": DELEGATOR,
+          "branch": branch, "actions": ["read", "approve"], "delegable": True}, expect=201)
+    send("POST", PROJECT + "/grants",
+         {"id": control, "parent_id": parent, "recipient": CONTROLLER,
+          "branch": branch, "actions": ["read", "approve"], "delegable": False}, actor=9, expect=201)
+    send("POST", PROJECT + "/workflow/hold-authority", {"task": task, "grant": control})
+    base = path + "/attempts/1/holds"
+    held = send("POST", base, hold_request(digest, revision, control, 0, False, "hold-revoked"), actor=7)
+    assert held["status"] == "held"
+    send("POST", PROJECT + f"/grants/{parent}/revoke")
+    route = f"{base}/{held['sequence']}/resume"
+    send("POST", route, resume_request(digest, revision, control, "cannot-resume"), actor=7, expect=403)
+    # The independently retained READ grant still lets the original holder observe the hold.
+    assert send("GET", path, actor=7)["hold"]["status"] == "held"
+    send("POST", path + "/leases", lease_request(digest, revision, builder, 0, "blocked-claim"),
+         actor=3, expect=409)
+
+
 def exercise(host, options, signer, digest):
     with TemporaryDirectory(prefix="workflow-hold-preview-") as state, host(state, **options) as origin:
         def send(*args, **kwargs):
@@ -307,6 +333,7 @@ def exercise(host, options, signer, digest):
 
         bootstrap(send, digest=digest)
         idle_then_acknowledged(send, digest)
+        revocation_keeps_the_hold(send, digest)
 
 
 def upgrade_29(host, options, old_options, signer, digest):
