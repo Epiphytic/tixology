@@ -1,5 +1,5 @@
 BASE <https://github.com/Epiphytic/tixology/blob/main/>
-PREFIX w2PhaseCoverage: <https://github.com/Epiphytic/tixology/blob/3d45a6ea9cd9316c08a2804919844a8ec837c7ae/>
+PREFIX w2PhaseCoverage: <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/>
 PREFIX w2PhaseCoverageBase: <https://github.com/Epiphytic/tixology/blob/25474ee5aa240786b1f19035cdb0c513d148cf65/>
 PREFIX w2PhaseChild: <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/>
 PREFIX w2ChangedHead: <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/>
@@ -1140,7 +1140,7 @@ i: w2PhaseCoverage:crates\/domain\/src\/lib.rs, w2PhaseCoverage:crates\/domain\/
 t: w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py, w2PhaseCoverage:qa\/workflow_role_preview.py,
   w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs;
 r:seeAlso :cliWorkflowPhaseCoveragePreview, :workflowPhaseChildPreview, :phaseAcceptanceGates, :migrations, :watches,
-  :w2cDeclaredPhaseCoveragePreviewChange.
+  :w2cDeclaredPhaseCoveragePreviewChange, :pr76, <https://github.com/Epiphytic/tixology/pull/76/files>.
 
 :cliWorkflowPhaseCoveragePreview a k:;
 u: :cli;
@@ -1148,7 +1148,8 @@ l: 'Sign and read declared phase child coverage';
 c: 'The nondefault workflow-role-preview feature adds tix workflow phase-coverage with designate, scope, attest and receipt. Attest takes the exact phase revision and epoch, the designated grant, an operation key and a JSON manifest. The CLI accepts a regular manifest file of up to 64 KiB. It checks the types and identifiers, accepts 1 to 32 distinct child tix and sorts the records by task ID before signing the request.';
 i: w2PhaseCoverage:crates\/cli\/src\/main.rs, w2PhaseCoverage:crates\/cli\/src\/workflow_phase_coverage.rs;
 t: w2PhaseCoverage:crates\/cli\/tests\/http.rs, w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py;
-r:seeAlso :workflowPhaseCoveragePreview, :w2cDeclaredPhaseCoveragePreviewChange.
+r:seeAlso :workflowPhaseCoveragePreview, :w2cDeclaredPhaseCoveragePreviewChange, :pr76,
+  <https://github.com/Epiphytic/tixology/pull/76/files>.
 
 :workflowProjectActivation a k:;
 u: :workflowRuntimePinning;
