@@ -742,10 +742,15 @@ extern "C" fn handle_signal(signal: libc::c_int, info: *mut libc::siginfo_t, _: 
     );
 }
 
-struct SignalHandler(Vec<(libc::c_int, libc::sigaction)>);
+pub(crate) struct SignalHandler(Vec<(libc::c_int, libc::sigaction)>);
 
 impl SignalHandler {
-    fn install() -> std::result::Result<Self, CliError> {
+    #[cfg(not(test))]
+    pub(crate) fn interrupted() -> bool {
+        STOP_SIGNAL.load(Ordering::Relaxed) != 0
+    }
+
+    pub(crate) fn install() -> std::result::Result<Self, CliError> {
         STOP_SIGNAL.store(0, Ordering::Relaxed);
         let mut handler = Self(Vec::new());
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {

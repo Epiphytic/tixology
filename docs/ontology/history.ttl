@@ -1180,6 +1180,31 @@ on: :hostDeliveryQualification,:agentTraceInputs,v:;
 n: 'Require explicit child identity and handoff evidence beyond a shared prompt ID. Preserve request attempt identity and ordered approved blocks. Redact other blocks before serialization and surface unsupported sources as coverage gaps. Live child correlation and retention behavior need authentic evidence from the host.';
 ev: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md, knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
 
+:history :includes :claudeOtlpMetadataPreflightChange.
+
+:claudeOtlpMetadataPreflightChange a pr:;
+l: 'test(profiling): check Claude loopback metadata routing';
+no: 61; :url <pull/61>; s: 'merged';
+m: c:e69c420774ff637d53623176003d2943a13eead2; at: '2026-12-07T12:11:17Z'^^dt:;
+f: :hostDeliveryContractPr;
+i: 'phase-p-host-delivery-contract', 'phase-p-host', 'tixology-profile-first';
+on: :claudeOtlpMetadataPreflight, :hostDeliveryQualification, v:, rg:;
+n: 'Adds a QA preflight, four preflight tests and verification instructions. All four preflight tests and seven host delivery tests passed. The test with a substitute Claude process verifies the loopback route and the launcher flags. The change updates both repository graphs.';
+n: 'Claude Code 2.1.332 completed the synthetic metadata-only session. The loopback receiver received no matching prompt event. A separate debug run with raw body logging disabled showed that managed settings removed the local OTLP destination override.';
+n: 'Two earlier inline attempts used only disposable synthetic prompts. The managed collector may have received those events. The attempts used no operator transcripts or repository data. After the routing result, full body logging stayed disabled. The QA used the managed configuration and made no production code changes. The Phase P gate remains open.';
+ev: qa:claude_delivery_preflight.py, qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md,
+  qa:test_host_delivery_contract.py, <pull/61/files>, c:a50984d1ba43913da3cb614be68b72614c7084dc,
+  c:e69c420774ff637d53623176003d2943a13eead2, st:, ht:, ot:.
+
+:requireClaudeOtlpMetadataPreflight a d:;
+l: 'Require verified loopback export before inline body collection';
+in: :claudeOtlpMetadataPreflightChange;
+on: :claudeOtlpMetadataPreflight, :hostDeliveryQualification, v:;
+n: 'Use an authorized disposable profile or host with an approved loopback OTLP destination. Require a matching synthetic user_prompt event at the loopback receiver with content logging disabled. Reject recognized body events and unredacted content attributes in matching records. A pass verifies metadata routing for that probe. The live gate requires a verified Claude child handoff and redaction before persistence, plus qualifying assembled delivery evidence for Codex. Phase P also requires completion, retry, timing, and overhead evidence.';
+ev: qa:claude_delivery_preflight.py, qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md,
+  <https://code.claude.com/docs/en/monitoring-usage#how-managed-settings-lock-the-otlp-destination>,
+  knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
+
 :agentActivityPlan a pr:;
 l: 'docs: plan the agent activity dashboard and worktree evidence';
 no: 30; :url <pull/30>; s: 'merged';
@@ -1829,18 +1854,19 @@ ev: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/tests\/workflow_pac
 
 :workflowRuntimePinningChange a pr:;
 l: 'feat(workflow): prototype immutable task workflow pins';
-no: 50; :url <pull/50>; s: 'open';
-n: 'GitHub confirms that PR 50 remains an open draft with head 12aed68838df57cb65172e546431e8f2e1efa698 and base main at 94417c5d5cae18a999ad21f3bf573f25f01f8011. The local base is an ancestor of its head.';
-n: 'At review lease preview reconciliation, GitHub still reports draft PR 50 as open at that head and base. The local origin/main at 9e592d52769b7a58a651250b6defaf9375a493b8 has no first-parent merge record for PR 50. The local merge base remains 94417c5d5cae18a999ad21f3bf573f25f01f8011.';
-ev: <pull/50>, c:12aed68838df57cb65172e546431e8f2e1efa698, c:94417c5d5cae18a999ad21f3bf573f25f01f8011,
-  c:9e592d52769b7a58a651250b6defaf9375a493b8;
+no: 50; :url <pull/50>; s: 'merged';
+m: c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574; at: '2026-12-07T16:30:54Z'^^dt:;
+n: 'During the earlier builder-lease review, GitHub reported PR 50 open as a draft at 12aed688 against main at 94417c5. That main revision is an ancestor of the draft head.';
+ev: <pull/50>, c:12aed68838df57cb65172e546431e8f2e1efa698, c:94417c5d5cae18a999ad21f3bf573f25f01f8011;
+n: 'At the earlier reviewer-lease reconciliation, GitHub still reported draft PR 50 as open. Main at 9e592d5 had no merge record for PR 50 and its merge base with the draft remained 94417c5.';
+ev: c:9e592d52769b7a58a651250b6defaf9375a493b8;
 f: :workflowPackageValidatorChange, :taskPriorityChange;
 i: 'tixology-knf.2.1';
 on: wf:, :phaseAcceptanceGates, :workflowRuntimePinning, :workflowPhaseIntake, :workflowSuggestionIntake,
   :workflowLegacyFencing, :workflowCredentialEnrollment, :workflowArtifactSubmission, :reviewedProposals,
   :workflowArtifactReview, :cliWorkflowStatus, :cliWorkflowReview, :queue, lr:, :workflowQueueWatches,
   :beadsImports, :taskPriority, mg:, rg:, rf:;
-n: 'Open draft PR 50 is the preproduction W2a runtime prototype. It originally targeted the validator branch at 95620cb. After validator PR 48 merged, PR 50 was retargeted to main at 064ca0c. The runtime branch incorporated that base at 009f2b0, the baseline for the phase intake follow-up. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. The phase intake follow-up at 0558f5e adds the first trusted signed transition for the predetermined-tree package. It checks live reviewer independence and stored prerequisites, advances the exact tix to enrollment and records an immutable receipt with scoped readback. The suggestion intake follow-up at 9b07783 builds on draft head 0b3e12b, which incorporates main at 0fc81cf. It advances a pinned suggestion-pool child to enrollment using the exact visible approved follow-up at the current child revision and the original reviewer. Independent review found that this implementation also gated suggestion intake on prerequisites. The correction at dcc369a records only the proposal as suggestion review evidence and defers readiness to enrollment. Phase intake continues to check and record prerequisites. The enrollment follow-up binds independent scoped credential provisioning and a signed possession check to the exact tix package and revision. At the enrollment revision, artifact submission and role dispatch were still unwired. The artifact follow-up at f5f62e8 builds on draft head 3a8f7c4. It accepts a signed UTF-8 patch from the enrolled builder, hashes its bytes, and commits the immutable artifact, receipt and ontology-ready state together. Task readers can retrieve the patch by tix and digest. Revision a39cf66 specifies that a future ontology-review adapter must verify Git base/head correspondence before approval. The combined draft keeps priority and workflow storage at distinct schema versions and retains priority ordering for eligible legacy work. At 552c0a2, artifact review, role dispatch, integration and closeout still required adapters. This entry also covers reconciliation of both repository ontology graphs for these follow-ups.';
+n: 'PR 50 began as the preproduction W2a runtime prototype. It originally targeted the validator branch at 95620cb. After validator PR 48 merged, PR 50 was retargeted to main at 064ca0c. The runtime branch incorporated that base at 009f2b0, the baseline for the phase intake follow-up. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. The phase intake follow-up at 0558f5e adds the first trusted signed transition for the predetermined-tree package. It checks live reviewer independence and stored prerequisites, advances the exact tix to enrollment and records an immutable receipt with scoped readback. The suggestion intake follow-up at 9b07783 builds on draft head 0b3e12b, which incorporates main at 0fc81cf. It advances a pinned suggestion-pool child to enrollment using the exact visible approved follow-up at the current child revision and the original reviewer. Independent review found that this implementation also gated suggestion intake on prerequisites. The correction at dcc369a records only the proposal as suggestion review evidence and defers readiness to enrollment. Phase intake continues to check and record prerequisites. The enrollment follow-up binds independent scoped credential provisioning and a signed possession check to the exact tix package and revision. At the enrollment revision, artifact submission and role dispatch were still unwired. The artifact follow-up at f5f62e8 builds on draft head 3a8f7c4. It accepts a signed UTF-8 patch from the enrolled builder, hashes its bytes, and commits the immutable artifact, receipt and ontology-ready state together. Task readers can retrieve the patch by tix and digest. Revision a39cf66 specifies that a future ontology-review adapter must verify Git base/head correspondence before approval. The combined draft keeps priority and workflow storage at distinct schema versions and retains priority ordering for eligible legacy work. At 552c0a2, artifact review, role dispatch, integration and closeout still required adapters. This entry also covers reconciliation of both repository ontology graphs for these follow-ups.';
 n: 'For the PR 63 pin migration follow-up, the supplied GitHub record reports PR 50 as an open draft targeting main at head 12aed68838df57cb65172e546431e8f2e1efa698. This head is an ancestor of the PR 63 head at 2dffe30a48b64ec324575a44267fc3d267b69bef. The local merge base of PR 50 and origin/main is 94417c5. The first-parent history of origin/main at that revision has no merge record for PR 50 or PR 63.';
 n: 'For the reviewed pin migration follow-up, the supplied GitHub record keeps PR 50 open as a draft against main at 12aed68838df57cb65172e546431e8f2e1efa698. This head is the local merge base with published PR 63 head 7fe933c047950f1acfe965713d6fb1ab87543862. The local merge base with origin/main is 94417c5d5cae18a999ad21f3bf573f25f01f8011. The supplied records have no merge metadata for either PR, and the first-parent history of origin/main has no merge record for either PR.';
 n: 'For the PR 63 admission follow-up, the supplied metadata still identifies 12aed688 as the stacked base. The local remote-tracking runtime branch matches that revision. The first-parent history of origin/main at 94417c5 has no merge record for PR 50 or PR 63.';
@@ -1859,7 +1885,17 @@ v: 'The six-stage restart fixture uses python3 qa/workflow_artifact_recovery.py 
 v: 'The locked CLI tests passed on the reviewed implementation. In the review before the Git compatibility fixes, Claude checked body binding, grant scope and independence, receipt replay and the disabled later transitions. It found that Git index abbreviation and diff.suppressBlankEmpty could cause a valid patch to fail review. The integrated change uses full index lines, accepts an exact legacy match and sets diff.suppressBlankEmpty to false. The signed CLI fixture covers full and abbreviated index lines and a conflicting local Git setting.';
 v: 'The QA fixture at 176da7a tests the vocabulary, specification and history graphs. For each graph, it sorts absolute Turtle statements and splits them into parts with at most 63 KiB of content after JSON escaping. It imports each part under a separate source and exports that source as Turtle. The union of the parsed exports must equal the complete graph from the repository file. The imports suite passed all 16 cases on native SQLite and local workerd, including this fixture.';
 n: 'Claude review of the draft head found that the persistence fixtures still expected schema version 20. The fixture update at 3354efa checks that upgrade creates an empty review authority table on both hosts. The native fixture checks that the stored artifact patch remains after upgrade. The Worker fixture adds an upgrade from integrated schema version 20 and checks that the existing workflow pin remains.';
+n: 'The main reconciliation preserves the separate read-scoped dashboard, pending-approval recovery and Claude metadata preflight. The integration checkpoint 792be86 preserves the original PR head 12aed68 and main e69c420 as its parents. At that checkpoint both default hosts created new pins on signed acceptance with a bundled digest. A pinned tix left the ordinary queue and could advance through independent review to integration-ready. Integration reported missing_adapter. PR 50 retains the preproduction scope of the original runtime.';
+n: 'The admission gate requires an explicitly compiled workflow-role-preview host for new built-in pins. The gate applies before the package and pin writes. Ordinary unpinned acceptance and scoped operations on existing pins retain their original rules.';
+n: 'GitHub merged the gated runtime head 70bda7f into main at ed1c54d. The merge keeps that head as a parent and retains the preview admission boundary.';
+v: 'At the integration checkpoint the signed default-mode test expected 409 before acceptance and received 200 with a newly pinned workflow on both native SQLite and local workerd. With the gate at 4b9f918, python3 qa/run.py passed 86 tests with 14 ignored on each default host. The signed admission case checks refusal of both built-in digests, unchanged scoped readback, later ordinary acceptance and claim-next, and 400 for an unknown digest.';
+v: 'python3 qa/run.py --workflow-role-preview passed 121 tests on each opt-in host, including 34 signed workflow cases. The suite reports 15 ignored cases per host. The workflow cases exercise independent authorization, intake, enrollment, artifact submission, review and legacy fences.';
+v: 'The retained pin fixture at 57a5556 records a signed phase intake receipt in a preview build, stops the host and opens the same project in a default build. Native SQLite and local workerd returned the same pin and receipt, accepted an exact replay and refused a new pin. The existing pinned task stayed outside the ordinary claim path.';
 ev: <pull/50>, <pull/50/files>, c:176da7a59423ae8864045f80f9297fbbefb59a53,
+  c:792be8654b6e44f302fb9725ac4e4855b50736ef, c:12aed68838df57cb65172e546431e8f2e1efa698,
+  c:e69c420774ff637d53623176003d2943a13eead2,
+  c:4b9f918dfcf707a93a1556b303991e4ef120ea34, c:57a555647c83d6c75a01e9f9d28acb1772373f8e,
+  c:70bda7ff9c2f8f6ff3a1e53f5bcbef01cc023613, c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574,
   c:70d8917a03d217290950f94e915d326043d72a98, c:3354efa6d1adbe3f0a2041870a14d695ce19f2ab,
   b:crates\/native\/src\/store.rs, b:crates\/worker\/tests\/local.py,
   <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>, c:552c0a2f9406a0816fcac4ef8f9e159686c6d48a,
@@ -2213,6 +2249,17 @@ on: :devTestDeployment, cfsite:;
 n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
 ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.
 
+:requirePreviewHostForNewWorkflowPins a d:;
+l: 'Require explicit preview support for new built-in workflow pins';
+in: :workflowRuntimePinningChange;
+on: :workflowRuntimePinning, :workflowLegacyFencing, :phaseAcceptanceGates;
+n: 'Keep creation of immutable workflow pins in preview builds while the integration adapter remains unavailable. Reject a known digest before writing the package or pin in a default build. Keep the existing validation for unknown digests, the ordinary unpinned admission path, and existing pins and receipts under current authority.';
+ev: c:792be8654b6e44f302fb9725ac4e4855b50736ef, c:4b9f918dfcf707a93a1556b303991e4ef120ea34,
+  c:57a555647c83d6c75a01e9f9d28acb1772373f8e, <pull/50/files>,
+  b:crates\/domain\/src\/workflow_packages.rs,
+  b:crates\/native\/Cargo.toml, b:crates\/worker\/Cargo.toml,
+  test:workflow_preview_default.rs, test:workflow_runtime.rs, qa:workflow_preview_gate.py, qa:run.py.
+
 :storeScopedBuilderArtifact a d:;
 l: 'Commit the signed artifact bytes, receipt and workflow state together';
 in: :workflowRuntimePinningChange;
@@ -2267,11 +2314,72 @@ ev: w2a:crates\/workflow\/packages\/predetermined-tree.ttl, w2a:crates\/workflow
   w2Review:crates\/workflow\/README.md\#approval-of-an-exact-artifact,
   w2Review:qa\/tests\/workflow_runtime.rs.
 
+:history :includes :localAgentActivityDashboardChange.
+
+:localAgentActivityDashboardChange a pr:;
+l: 'feat(cli): add the local agent activity dashboard';
+no: 64; :url <pull/64>; s: 'merged';
+m: c:9e592d52769b7a58a651250b6defaf9375a493b8;
+at: '2026-12-07T10:04:01Z'^^dt:;
+i: 'agent-activity-dashboard-dashboard';
+f: :agentActivityPlan, :taskActionEvidencePr, :boundHostActivityChange, :boundGitActivityChange, :boundFileActivityChange;
+on: :localAgentActivityDashboard, wf:, wa:, rg:;
+n: 'Implements phase 5 of the agent activity dashboard plan. Adds a local browser session and read-scoped views for phases, tix, timelines and runs. Adds current claim fields to the scoped status endpoint. Updates both repository graphs and records the verified merge of PR 58.';
+n: 'The dashboard fixtures check session exchange, access loss, hidden prerequisites, action cursor resync, status watch invalidation, unknown events, parallel runs and removal of an enrolled detached worktree. The signed status fixture checks reassignment, expiry and read scope on native SQLite and local workerd.';
+ev: <pull/64>, c:52a055f3dea4bccccc2939331ba5dc110b639e47, c:d31ed792af4a2433110401c7a207eefa8fbf4b21,
+  b:crates\/cli\/README.md\#open-the-local-dashboard, b:crates\/cli\/tests\/dashboard.rs, cs:dashboard\/native_tests.rs,
+  qa:dashboard_browser.mjs, qa:README.md\#local-dashboard, test:watch.rs, <pull/58>, c:94417c5d5cae18a999ad21f3bf573f25f01f8011, st:, ht:, ot:.
+
+:useSeparateDashboardViewer a d:;
+l: 'Use a separate read-scoped dashboard viewer';
+in: :localAgentActivityDashboardChange;
+on: :localAgentActivityDashboard, wf:;
+n: 'Use a provisioned reader identity or a dedicated OIDC bearer profile. Pin the project and its readable subtree. Keep viewer credentials in the CLI process. Give the browser a local session and return only authorized dashboard fields.';
+ev: cs:dashboard.rs, cs:dashboard\/http.rs, cs:dashboard\/projection.rs,
+  b:crates\/cli\/tests\/dashboard.rs, cs:dashboard\/http\/tests.rs, qa:dashboard_browser.mjs.
+
+:verifyClaimsBeforeShowingDashboardPendingReports a d:;
+l: 'Check live claim authority before showing pending reports';
+in: :localAgentActivityDashboardChange;
+on: :localAgentActivityDashboard, wa:;
+n: 'Read current ownership from the scoped status endpoint. Keep accepted run attribution as history. Show a pending local count only for a matching run and enrolled worktree under the confirmed current claim. Check task access and claim authority again after the local read.';
+ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/local.rs,
+  cs:dashboard\/projection\/tests.rs, cs:dashboard\/native_tests.rs, test:watch.rs.
+
+:history :includes :pendingApprovalWaitChange.
+
+:pendingApprovalWaitChange a pr:;
+l: 'fix(cli): explain how to resume a pending approval';
+no: 62; :url <pull/62>; s: 'merged';
+m: c:dd54f6ac172bfca98e21465dd2267ef5ac902f7b; at: '2026-12-07T12:05:09Z'^^dt:;
+n: 'PR 62 targets main.';
+ev: <pull/62>, c:1937db8f33879dc4fa22aac4906bdd3ee6c434bc;
+f: :cliTransientRecoveryChange;
+on: :cliApprovalRecovery, :reviewedProposals, rg:;
+n: 'On base 3056f78, changes the CLI response when a retained-work approval wait ends at the recovery deadline or because of a signal before the retry. Updates both repository ontologies. The integrations record the confirmed merges of PRs 58 and 64.';
+n: 'The timeout fixture failed on the base because stderr gave only the general unverified-outcome message. The signed fixture passed on native SQLite and local workerd. It checks exit 3, empty stdout, the proposal inspection and retry instructions, and a pending proposal after timeout and SIGINT. The signal case checks that the original HTTP 409 was the only approval POST. The successful case checks one retry and the exact approved receipt at version 2. The measured interval from the start of the completion request through verified readback was 170.7 ms on native SQLite and 152.6 ms on local workerd.';
+ev: c:3056f781d121789098a718f9028770c7f05f3820, <pull/55>, <pull/60>, <pull/64>,
+  cs:retry\/approval.rs, cs:session.rs, qa:approval_recovery.py, st:, ht:, ot:;
+n: 'After Claude reviewed 91bef73, the approval wait began to check for signals during backoff. The late SIGINT fixture failed the 500-millisecond limit before the fix. The revised fixture passed on native SQLite and local workerd. It sends SIGINT after the fifth target read and checks exit 3 within 500 milliseconds. The fixture checks that timeout and SIGINT each leave the proposal pending after only the first approval POST. The success case still checks one retry and the exact version 2 receipt.';
+ev: c:91bef7353f0a210b9962579abe94da55b5f55011, c:2204d7e5658f3257155a2f962b1fef64a2c1162d, cs:retry.rs,
+  cs:retry\/approval.rs, cs:retry\/approval\/tests.rs, qa:approval_recovery.py.
+
+:reportLastPendingApprovalBeforeRetry a d:;
+l: 'Report a pending observation when the retained-work wait stops before the retry';
+in: :pendingApprovalWaitChange;
+f: :verifyNativeApprovalBeforeRetry;
+on: :cliApprovalRecovery, :reviewedProposals;
+n: 'Keep exit 3 because the last signed observation can become out of date. Give the reviewer the command to read the current decision. Tell the reviewer to run a new approval only when retained work ends, the proposal is still pending and the reviewed version still matches. After a retry starts, confirm its outcome by signed proposal readback.';
+n: 'Check for signals between sleeps of at most 50 milliseconds during approval backoff. Keep the general inspection guidance when a read shows a changed target, base version or proposal intent, or an invalid proposal identity, proposer or task status. Use the same guidance if a read shows the proposal is no longer pending and the CLI cannot confirm the outcome.';
+ev: cs:retry.rs, cs:retry\/approval.rs, cs:retry\/approval\/tests.rs, cs:session.rs, qa:approval_recovery.py.
+
 :history :includes :w2bInitialSourceInventoryChange.
 
 :w2bInitialSourceInventoryChange a pr:;
 l: 'feat(workflow): install the offline package catalog';
 no: 63; :url <pull/63>; s: 'open';
+n: 'Before the consolidated preview review, GitHub still recorded this PR as an open draft. Its head c20da28 incorporates the merged runtime and targets main.';
+ev: <pull/63>, c:c20da280b6c4dcc4dece9e12e62b0483f81c2084, c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574;
 n: 'GitHub confirms that PR 63 remains an open draft with head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c and base feat/workflow-runtime-w2a at 12aed68838df57cb65172e546431e8f2e1efa698. The local merge base of the two draft heads equals the PR 50 head. The local main first-parent history at 94417c5 contains no merge record for either draft.';
 n: 'At review lease preview reconciliation, GitHub still reports draft PR 63 as open at that head and base. The local origin/main first-parent history at 9e592d52769b7a58a651250b6defaf9375a493b8 has no merge record for PR 63.';
 ev: <pull/63>, c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:12aed68838df57cb65172e546431e8f2e1efa698,
@@ -2294,6 +2402,10 @@ n: 'The supplied PR 63 metadata reports an open, mergeable draft with base 12aed
 n: 'Project administrators can admit a contract-equivalent +project. version under the frozen historical adapter policy. The first successful admission stores the exact source and immutable receipt. A matching activation is necessary for new alternate pins. The server retains existing pins, receipts and task-scoped denials. Migration 0023 adds admission storage. Migration of existing tix pins is later work. The change adds no queue or adapters.';
 n: 'The supplied GitHub record reports PR 63 as an open draft at 2dffe30a48b64ec324575a44267fc3d267b69bef, stacked on PR 50 at 12aed68838df57cb65172e546431e8f2e1efa698. The local merge base of the two draft heads is the PR 50 head. The local follow-up adds schema 24, the signed migration route and scoped receipt readback in 68935de, and the signed CLI command in a87dc6b. It updates both repository ontology graphs on this PR record. Migration of pins with completed evidence and migration across different contracts remain pending. Integration and closeout adapters remain pending.';
 n: 'The supplied GitHub record keeps PR 63 open as a draft at 7fe933c047950f1acfe965713d6fb1ab87543862 against feat/workflow-runtime-w2a. Its local merge base with the stacked PR 50 is 12aed68838df57cb65172e546431e8f2e1efa698. The pending follow-up adds migration after one completed independent intake before enrollment grant issuance. It updates both repository ontology graphs on the same PR record.';
+n: 'The catalog branch at 09e8e9f was reconciled with the gated runtime branch at 70bda7f before GitHub merged that runtime head into main at ed1c54d. The catalog branch retains its existing PR record. A qualified bundled or activated admitted digest still requires a workflow-role-preview host for first admission of a pinned tix. Project package admission, activation, supported existing pin migration and signed receipt replay have their own existing authority and state checks.';
+ev: c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:70bda7ff9c2f8f6ff3a1e53f5bcbef01cc023613,
+  c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574, c:e69c420774ff637d53623176003d2943a13eead2, b:crates\/domain\/src\/workflow_packages.rs, test:workflow_preview_default.rs;
+v: 'The reconciled catalog branch passed nine signed activation cases plus the new-pin admission test on each default host. A default project administrator admitted and activated the alternate, and first acceptance with its digest returned 409 without changing the tix. Ordinary acceptance and readiness then succeeded. Each opt-in host passed 24 activation cases with one ignored. Those cases cover phased intake and migration receipts, archived digest replay and safe subsequent enrollment. Run cargo test --locked --manifest-path qa/Cargo.toml --test workflow_activation against a disposable signed HTTP fixture. For the opt-in matrix, enable workflow-role-preview on both the host and the Cargo test.';
 ev: <pull/50>, <pull/63>, c:7fe933c047950f1acfe965713d6fb1ab87543862,
   c:94417c5d5cae18a999ad21f3bf573f25f01f8011, c:12aed68838df57cb65172e546431e8f2e1efa698, c:2dffe30a48b64ec324575a44267fc3d267b69bef,
   c:68935de05f4b40a98da3fe550636f6c27f5caa42, c:a87dc6b1be75ea220e74e34d2321b8f054803393,
@@ -3555,8 +3667,11 @@ on: :workflowBuilderRoleLeasePreview, :workflowRuntimePinning, :workflowPackageV
 n: 'GitHub records PR 65 as an open draft. The reviewed implementation was published at e4f000fbb04a27300a82c455f406ed69eaa52b5c on feat/workflow-managed-role-leases. Its base is feat/workflow-offline-catalog at the PR 63 head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c.';
 n: 'At review lease preview reconciliation, GitHub reports draft PR 65 as open at 1a73b2aa91333a111bab3b693fc43b9c2f337369 with the same base. Its local merge base with PR 63 is the PR 63 head. The local origin/main first-parent history at 9e592d52769b7a58a651250b6defaf9375a493b8 has no merge record for PR 65.';
 n: 'The change adds schema 26 and the first explicit test-only builder lease. It also reconciles both repository graphs. Review, rework, integration, closeout and generic queue adapters remain outside this preview.';
+n: 'GitHub reported the builder lease draft at 1a73b2a when it was reconciled with the catalog candidate at 1971660 after PR 50 merged. The common workflow-role-preview feature gates all fresh pins. The builder lease package also requires an exact project activation. Existing 1.0.0 pins and their supported signed operations retain their established authority checks.';
 ev: <pull/65>, <pull/65/files>, c:e4f000fbb04a27300a82c455f406ed69eaa52b5c,
-  c:1a73b2aa91333a111bab3b693fc43b9c2f337369, c:9e592d52769b7a58a651250b6defaf9375a493b8,
+  c:1a73b2aa91333a111bab3b693fc43b9c2f337369, c:19716603ccd52730ffd2ce71edc89f5c3321c435,
+  c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574,
+  c:9e592d52769b7a58a651250b6defaf9375a493b8,
   c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, <pull/63>, <pull/50>,
   c:f11619250b538f2e09c58b9a3a4ccb5d1c96a7b8, c:2e55ce3fa4ba7263c1bd35695187cc4bc4dc2ee3,
   c:dcb95974690bf2e9a7da989943bad0809c88729a,
@@ -3570,7 +3685,7 @@ l: 'Compile and explicitly activate one exact test package';
 in: :w2cBuilderRoleLeasePreviewChange;
 on: :workflowBuilderRoleLeasePreview, :workflowPackageValidation, :workflowPackageEvaluation,
   :workflowProjectActivation, :officialWorkflowSourceInventory, cr:;
-n: 'Use workflow-role-preview to compile the exact separate predetermined-tree preview source into test hosts. Require current explicit activation for a new preview pin. Keep both immutable 1.0.0 packages and their default behavior. The normal CLI and default host binaries exclude the preview source and guard. The ordinary CLI has no preview-specific activation or lease interface. The shared engine source and Cargo metadata are CLI release inputs. The default CLI dependency and binary checks exclude the preview identity and guard. Release and deployment require separate authorization.';
+n: 'Use workflow-role-preview to compile the exact separate predetermined-tree preview source into test hosts. Require current explicit activation for a new preview pin. Retain the identities of both immutable 1.0.0 packages and their existing pins. The inherited preview-host admission gate applies to fresh pins. The normal CLI and default host binaries exclude the builder lease preview source and evaluator guard. The ordinary CLI has no preview-specific activation or lease interface. The shared engine source and Cargo metadata are CLI release inputs. The default CLI dependency and binary checks exclude the preview identity and guard. Release and deployment require separate authorization.';
 ev: b:crates\/workflow\/src\/lib.rs, b:crates\/workflow\/Cargo.toml, b:crates\/domain\/Cargo.toml,
   b:crates\/native\/Cargo.toml, b:crates\/worker\/Cargo.toml,
   b:crates\/domain\/fixtures\/role-lease-predetermined-tree.ttl,
@@ -4395,6 +4510,17 @@ no: 77; :url <pull/77>; s: 'open';
 f: :pr76;
 on: :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview, mg:, rg:;
 n: 'GitHub opened PR 77 as a draft at f578c9f632f331c1e72803d5598f8671600c1034. Its base is PR 76 at a6beb316482d6a31489f63870dd4868a6d09467e.';
+n: 'The consolidated review starts from the published PR 77 head 485e13a. Its ancestry contains the original catalog branch and every published draft head for PRs 65 through 77. The integration also includes the reconciled runtime and catalog ancestry. GitHub recorded PR 63 and PRs 65 through 77 as open drafts at this review point. Each earlier PR retains its own status and historical evidence.';
+n: 'The consolidated tree keeps workflow-role-preview off by default. Ordinary unpinned acceptance and supported operations on existing pins retain their scope. The eleven exact preview packages and their adapters remain behind the feature. Each preview package requires current explicit activation for a fresh pin. This includes the existing phase coverage and builder readiness scopes.';
+ev: c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574, c:b3f5e7c7fc0df7b25a39869e10f31c4484bf6467,
+  c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:c20da280b6c4dcc4dece9e12e62b0483f81c2084,
+  c:1a73b2aa91333a111bab3b693fc43b9c2f337369, c:024ef29bb270531292adae4ec55634f2b6ddba60,
+  c:dc77ad5813a58294f3faec070c50848d659f1d10, c:0fa062518ac8d676d178a1fcb9cb24fabb612360,
+  c:3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21, c:ddfce2fbfd86b952a4e1b56c5a594460a735d757,
+  c:2fb32cf9c20dca49bd5200e6080efde95dd2af88, c:f899494f7522312a67a108dc55c7946ab8bd412b,
+  c:c7dd8a8017551953ab57e718dc47d1270312f07a, c:d584247017de0f552a8bd6f6bc99d01bd3ef359e,
+  c:25474ee5aa240786b1f19035cdb0c513d148cf65, c:a6beb316482d6a31489f63870dd4868a6d09467e,
+  c:485e13a0a47ec4413fc68521e556d7f6f2300567;
 ev: <pull/77>, <pull/77/files>, <pull/76>, c:f578c9f632f331c1e72803d5598f8671600c1034,
   c:a6beb316482d6a31489f63870dd4868a6d09467e,
   <compare/a6beb316482d6a31489f63870dd4868a6d09467e...f578c9f632f331c1e72803d5598f8671600c1034>.
