@@ -1,5 +1,8 @@
 BASE <https://github.com/Epiphytic/tixology/>
 PREFIX c: <commit/>
+PREFIX w2AdmissionServer: <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/>
+PREFIX w2BundleCoverage: <https://github.com/Epiphytic/tixology/blob/08f48d594aba0cb7707279c45805746746f0a4a8/>
+PREFIX w2AdmissionCli: <https://github.com/Epiphytic/tixology/blob/f847b079a1653443b5925f45868298fe6dec41a3/>
 PREFIX w2Activation: <https://github.com/Epiphytic/tixology/blob/eee1f060eb529d5420dba388ffd2809352b5231d/>
 PREFIX wd: <blob/3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md>
 PREFIX im: <blob/b8f9c7e2cc3da44e45ecb268def63633c835edb7/docs/superpowers/specs/2026-12-03-scoped-imports-design.md>
@@ -1828,6 +1831,7 @@ on: wf:, :phaseAcceptanceGates, :workflowRuntimePinning, :workflowPhaseIntake, :
   :workflowArtifactReview, :cliWorkflowStatus, :cliWorkflowReview, :queue, lr:, :workflowQueueWatches,
   :beadsImports, :taskPriority, mg:, rg:, rf:;
 n: 'Open draft PR 50 is the preproduction W2a runtime prototype. It originally targeted the validator branch at 95620cb. After validator PR 48 merged, PR 50 was retargeted to main at 064ca0c. The runtime branch incorporated that base at 009f2b0, the baseline for the phase intake follow-up. The initial runtime implementation is at ade887f and the hardening revision is b40f4a7. The draft makes a built-in package digest optional at first workflow-authorized tix acceptance, persists the initial state and an immutable digest pin in the acceptance transaction, exposes scoped readback, and fences legacy claims and import closure. The hardening revision enforces package and pin identity with database triggers and extends legacy fencing to claim-next resumption and completion. The phase intake follow-up at 0558f5e adds the first trusted signed transition for the predetermined-tree package. It checks live reviewer independence and stored prerequisites, advances the exact tix to enrollment and records an immutable receipt with scoped readback. The suggestion intake follow-up at 9b07783 builds on draft head 0b3e12b, which incorporates main at 0fc81cf. It advances a pinned suggestion-pool child to enrollment using the exact visible approved follow-up at the current child revision and the original reviewer. Independent review found that this implementation also gated suggestion intake on prerequisites. The correction at dcc369a records only the proposal as suggestion review evidence and defers readiness to enrollment. Phase intake continues to check and record prerequisites. The enrollment follow-up binds independent scoped credential provisioning and a signed possession check to the exact tix package and revision. At the enrollment revision, artifact submission and role dispatch were still unwired. The artifact follow-up at f5f62e8 builds on draft head 3a8f7c4. It accepts a signed UTF-8 patch from the enrolled builder, hashes its bytes, and commits the immutable artifact, receipt and ontology-ready state together. Task readers can retrieve the patch by tix and digest. Revision a39cf66 specifies that a future ontology-review adapter must verify Git base/head correspondence before approval. The combined draft keeps priority and workflow storage at distinct schema versions and retains priority ordering for eligible legacy work. At 552c0a2, artifact review, role dispatch, integration and closeout still required adapters. This entry also covers reconciliation of both repository ontology graphs for these follow-ups.';
+n: 'For the PR 63 admission follow-up, the supplied metadata still identifies 12aed688 as the stacked base. The local remote-tracking runtime branch matches that revision. The first-parent history of origin/main at 94417c5 has no merge record for PR 50 or PR 63.';
 v: 'Draft verification reported on native SQLite and local workerd: seven workflow_runtime cases, eight phase_acceptance cases and the workflow_pin_blocks_completion_from_a_source_import case on each host. The signed CLI workflow_status_requests_scoped_server_readback test also passed. At b40f4a7, the SQLite phase_acceptance_upgrade suite passed both tests. Its v15-to-v16 case verifies that the migration preserves an existing lease and creates no pins. It also checks that the database rejects package updates and deletes, pin digest updates, and pin deletes. The full local workerd suite passed with schema version 16 and empty workflow storage after upgrade from v2, including migration rollback checks. The signed workflow and phase cases passed again on both hosts after hardening.';
 v: 'Phase intake follow-up verification reported thirteen workflow_runtime and eight phase_acceptance cases on each of native SQLite and local workerd, including scoped receipt readback after revoking review authority while retaining read scope. The Beads regression rejected a source edit to reviewed work and preserved the reviewed title. The SQLite v16-to-v17 test preserved existing pins and rejected receipt updates and deletes. The full local workerd suite verified migration from v2 to v17, including rollback and empty receipt storage after upgrade. A 30-tix run on each host produced equal normalized receipts, workflow readbacks and legacy ready queue outputs.';
 v: 'On both native SQLite and local workerd, the initial suggestion intake run passed fourteen workflow_runtime and eight phase_acceptance cases. The live-only delegation check then returned 200 where the regression expected 403 after revocation on both hosts. The independent review rebuilt from the draft checkout and passed fifteen workflow_runtime and eight phase_acceptance cases per host at 926d38b. It verified delegation denial before and after revocation, rejection of a stale approved child revision, and a successful intake and exact retry by the original reviewer.';
@@ -2259,7 +2263,8 @@ no: 63; :url <pull/63>; s: 'open';
 f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
 on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, :cliWorkflowProjectChoice,
   :cliWorkflowCatalogConsent, :cliInstaller, :workflowPackageValidation,
-  :workflowRuntimePinning, :workflowProjectActivation, :cliWorkflowProjectActivation, mg:, cr:, rg:;
+  :workflowRuntimePinning, :workflowProjectActivation, :cliWorkflowProjectActivation,
+  :workflowProjectPackageAdmission, :cliWorkflowProjectPackageAdmission, mg:, cr:, rg:;
 n: 'Moves the two embedded sources from the domain crate to the shared workflow crate on base 12aed688. The draft runtime uses the shared inventory for its existing lookup. Both Turtle files keep the same bytes, versions and digests. The CLI release selector includes the embedded package directory. At that stage, catalog installation and server activation were planned. The offline catalog addition on base b8e460f supplies explicit installation and inspection in the user configuration directory. The first-setup change on base 319ac2b adds silent catalog installation to local tix init and tix init --global when the file is absent. Setup preserves installed versions. Repository and worktree enrollment retain their usual behavior. At that stage, local project choice, server activation, automatic updates, consent and pin migration remained open. This PR also updates both repository graphs.';
 n: 'The change on base f4a5c6c checks the named site target origin and existing cold-root binding before catalog creation. Local and named site setup leave the catalog absent when these input checks fail.';
 n: 'GitHub reports PR 63 as an open draft stacked on feat/workflow-runtime-w2a at base 12aed688. The verified base for the authored package change is bc51f75. Commit 7d1f6f7 adds an explicit offline file or standard input command. It validates input before catalog writes and stores local provenance. It reserves both the official workflow prefix and the full engine namespace prefix. It uses the canonical digest to identify repeat imports and to reject conflicts for an installed IRI and version. Local versions can coexist with each other and with bundled versions. The project still controls activation and tix pins. This follow-up also reconciles both repository graphs.';
@@ -2268,6 +2273,226 @@ n: 'The supplied PR metadata records PR 63 as an open draft with base 12aed688 a
 n: 'The supplied GitHub metadata records PR 63 as an open, mergeable draft with base 12aed688 and head 135ea41. The installer follow-up is local commit c6243ff on that head. It adds the offline catalog update after attestation, alias installation and executable replacement succeed. Setup probes the installed executable with empty standard input and skips the update for older CLIs. The update also receives empty standard input. If it fails, setup keeps the installed executable and prints the offline retry command. Server activation and pin migration remain pending. The follow-up adds no automatic queue. Its diff adds no shipped CLI build input and does not publish a release. This follow-up updates both repository graphs.';
 n: 'The supplied PR 63 metadata reports an open, mergeable draft. Its base 12aed688 and head 3095998 match the remote-tracking runtime and catalog branches. The local range 3095998..eee1f06 adds project activation at 352bbee and the signed CLI at eee1f06. This follow-up updates both repository ontology graphs. The earlier PR 50 metadata identifies an open draft targeting main at head 552c0a2. The remote-tracking runtime branch has since advanced to 12aed688. At origin/main revision 94417c5, the first-parent history has no merge record for PR 50 or PR 63.';
 n: 'The host adds migration 0022, project administrator activation and readback, and a generation check for new explicit pins. The CLI signs project activation and scoped task acceptance requests. Existing pins and their replays keep their original rules. The next phase plans admission of an approved compatible alternate version. Pin migration and integration are later work. Generic dispatch remains pending.';
+n: 'The supplied PR 63 metadata reports an open, mergeable draft with base 12aed688 and head 1b599d4. The local admission range 1b599d4..f847b07 adds the server at 454f378 and the signed CLI at f847b07. Reviewer test commit 08f48d5 checks that each bundled source has a literal adapter registration. This follow-up reconciles the specification and history graphs on the existing PR record.';
+n: 'Project administrators can admit a contract-equivalent +project. version under the frozen historical adapter policy. The first successful admission stores the exact source and immutable receipt. A matching activation is necessary for new alternate pins. The server retains existing pins, receipts and task-scoped denials. Migration 0023 adds admission storage. Migration of existing tix pins is later work. The change adds no queue or adapters.';
+v: 'The /tmp/tix-w2b-admission-native-red.log and worker-red.log runs each record five expected failures and seven existing passing tests. The builtin-red.log follow-up records the failure of the exact historical identity guard before the fix. The suggestion-red.log follow-up records HTTP 404 on admission when the suggestion-pool intake regression ran against the earlier host. The corresponding native-all-green.log and worker-all-green.log runs each record 12 passing workflow_activation tests and 35 passing workflow_runtime tests, with one opt-in runtime test ignored. Run cargo test --offline --locked --manifest-path qa/Cargo.toml --test workflow_activation --test workflow_runtime with TIXOLOGY_TEST_URL set to each disposable signed HTTP fixture and TIXOLOGY_TEST_CLI set to the local CLI.';
+v: 'The /tmp/tix-w2b-admission-bundle-coverage-red.log run adds a synthetic third bundled source, predetermined-tree 1.0.1, without a literal registration. The coverage test fails on that source. Run cargo test --offline --locked --manifest-path crates/domain/Cargo.toml --lib every_bundled_source_has_a_qualified_adapter_registration to check this case. The /tmp/tix-w2b-admission-bundle-coverage-green.log run on the real bundle at 08f48d5 records 111 passing domain tests and two ignored opt-in tests. The coverage test passes and checks that the qualified inventory count equals the source count.';
+v: 'The domain-final.log records 110 passing tests and two ignored. The native-full.log records 13 unit and 33 HTTP tests passing. Run cargo test --offline --locked --manifest-path crates/domain/Cargo.toml and cargo test --offline --locked --manifest-path crates/native/Cargo.toml. Run python3 crates/worker/tests/local.py for worker-migration.log, which covers migrations from v2, v16, v18, v19, v20, v21 and v22 and checks the persisted admission receipt.';
+v: 'The cli-full.log records 290 passing tests and three ignored, including 49 HTTP tests. Run cargo test --offline --locked --manifest-path crates/cli/Cargo.toml. Add --test http to run only the HTTP tests. The cli-final-clippy.log and native-final-clippy.log record successful local Clippy runs. The release-inputs.log records five passing local release selector tests. Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts -p test_release_inputs.py. Remote runner qualification on the stacked base and live deployment remain pending.';
+v: '''The cli-native-e2e.log and cli-worker-e2e.log record source builds from 3095998 and f847b07 with explicit local fixture labels tix 9.8.6 and tix 9.8.7. Build each CLI from its listed checkout with cargo build --offline --locked --manifest-path crates/cli/Cargo.toml. Set TIX_RELEASE_VERSION to 9.8.6 or 9.8.7 for the respective build. On each actual local host, the fixture accepted one tix using the historical digest and one using an explicitly activated alternate. Both CLIs validated the alternate to the same digest. The old CLI used its generic signed request to replay admission. After a forced restart with persisted state, both CLIs returned identical readbacks for both tix, and exact signed retries recovered both original phase receipts. Run from the repository root with cached offline dependencies.
+admission_fixture_dir="$(mktemp -d)"
+git worktree add --detach "$admission_fixture_dir/older" 3095998
+TIX_RELEASE_VERSION=9.8.6 cargo build --offline --locked --manifest-path "$admission_fixture_dir/older/crates/cli/Cargo.toml" --bin tix --target-dir "$admission_fixture_dir/old-target"
+git worktree remove "$admission_fixture_dir/older"
+TIX_RELEASE_VERSION=9.8.7 cargo build --offline --locked --manifest-path crates/cli/Cargo.toml --bin tix --target-dir "$admission_fixture_dir/new-target"
+cargo build --offline --locked --manifest-path crates/native/Cargo.toml --bin tixology-native --target-dir "$admission_fixture_dir/native-target"
+cargo build --offline --locked --release --manifest-path crates/identity/Cargo.toml --bin tixology-sign --target-dir "$admission_fixture_dir/signer-target"
+ADMISSION_SIGNER="$admission_fixture_dir/signer-target/release/tixology-sign"
+ADMISSION_OLD_CLI="$admission_fixture_dir/old-target/debug/tix"
+ADMISSION_NEW_CLI="$admission_fixture_dir/new-target/debug/tix"
+ADMISSION_NATIVE="$admission_fixture_dir/native-target/debug/tixology-native"
+export PYTHONPATH=qa:crates/native/scripts
+cat > "$admission_fixture_dir/two-cli.py" <<'PYTHON'
+import argparse
+from contextlib import closing
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from urllib.parse import urlsplit
+
+from run import native, worker
+from signing import OPERATOR, authorize
+
+parser = argparse.ArgumentParser()
+parser.add_argument('host', choices=['native', 'worker'])
+parser.add_argument('signer', type=Path)
+parser.add_argument('old_cli', type=Path)
+parser.add_argument('new_cli', type=Path)
+parser.add_argument('--native-binary', type=Path)
+args = parser.parse_args()
+project_id = 'workflow-admission-two-cli'
+project = '/projects/' + project_id
+iri = 'https://tixology.dev/workflows/predetermined-tree'
+reviewer_key = 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5'
+old_digest = 'a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c'
+graph = Path('crates/workflow/packages/predetermined-tree.ttl').read_text()
+build = 'https://tixology.dev/workflows/reviewed-build#'
+
+def post(origin, path, value, status, key=1):
+    body = json.dumps(value, separators=(',', ':')).encode()
+    target = project + path
+    headers = {
+        'Authorization': authorize(args.signer, origin, 'POST', target, body, f'{key:064x}'),
+        'Content-Type': 'application/json',
+    }
+    address = urlsplit(origin)
+    with closing(http.client.HTTPConnection(address.hostname, address.port, timeout=5)) as conn:
+        conn.request('POST', target, body, headers)
+        response = conn.getresponse()
+        data = response.read()
+        assert response.status == status, (target, response.status, data)
+        return json.loads(data)
+
+def phase_event(status):
+    return {
+        'workflow_digest': status['workflow']['digest'],
+        'expected_state': status['workflow']['state'],
+        'expected_revision': status['work_revision'],
+        'transition': build + 'accept-phase-transition',
+        'idempotency_key': 'review-phase',
+    }
+
+host = native if args.host == 'native' else worker
+options = {'executable': args.native_binary} if host is native else {}
+old_version = subprocess.check_output([args.old_cli, '--version'], text=True).strip()
+new_version = subprocess.check_output([args.new_cli, '--version'], text=True).strip()
+assert old_version == 'tix 9.8.6' and new_version == 'tix 9.8.7'
+with tempfile.TemporaryDirectory(prefix='admission-data-') as state, tempfile.TemporaryDirectory(prefix='admission-caller-') as caller:
+    path = Path(caller)
+    source = path / 'canary.ttl'
+    source.write_text(graph.replace('w:version "1.0.0"', 'w:version "1.0.1+project.canary"', 1))
+
+    def command(binary, origin, *params, key=1, workflow=True, stdin=None):
+        env = {'PATH': os.defpath, 'XDG_CONFIG_HOME': str(path / 'config'),
+               'XDG_STATE_HOME': str(path / 'state'), 'TIXOLOGY_SECRET_KEY': f'{key:064x}'}
+        prefix = ['workflow'] if workflow else []
+        result = subprocess.run([binary, '--origin', origin, '--project', project_id,
+                                 *prefix, *params], cwd=path, env=env, capture_output=True,
+                                text=True, input=stdin)
+        assert result.returncode == 0, (params, result.stderr)
+        return json.loads(result.stdout)
+
+    with host(state, crash_on_exit=True, **options) as origin:
+        post(origin, '/bootstrap', {'recipient': OPERATOR}, 201)
+        post(origin, '/phases', {'id': 'phase', 'path': '/task/phase/'}, 201)
+        for task in ('older', 'newer'):
+            post(origin, '/nodes', {'id': task, 'path': f'/task/phase/{task}/', 'title': task}, 201)
+        post(origin, '/grants', {'id': 'reviewer', 'parent_id': 'root-task',
+                                 'recipient': reviewer_key, 'branch': '/task/phase/',
+                                 'actions': ['read', 'approve']}, 201)
+        post(origin, '/phases/authority', {'grant': 'reviewer'}, 201)
+        command(args.new_cli, origin, 'accept', 'older', '--digest', old_digest)
+        old_status = command(args.old_cli, origin, 'status', 'older')
+        assert old_status['workflow']['digest'] == old_digest
+        signed_old = phase_event(old_status)
+        old_receipt = post(origin, '/tasks/older/workflow/events', signed_old, 200, key=2)
+
+        admitted = command(args.new_cli, origin, 'packages', 'admit', str(source))
+        assert command(args.new_cli, origin, 'packages', 'admit', str(source)) == admitted
+        delta = admitted['digest']
+        old_validation = command(args.old_cli, origin, 'validate', str(source))
+        new_validation = command(args.new_cli, origin, 'validate', str(source))
+        assert old_validation == new_validation and old_validation['digest'] == delta
+        old_body = json.dumps({'digest': old_validation['digest'], 'turtle': source.read_text()})
+        assert command(args.old_cli, origin, 'request', 'POST', '/workflow/packages', '--json', '-',
+                       workflow=False, stdin=old_body) == admitted
+        assert delta != old_digest and admitted['version'] == '1.0.1+project.canary'
+        activated = command(args.new_cli, origin, 'activate', iri, '--digest', delta,
+                            '--expected-generation', '0', '--operation-key', 'use-canary')
+        assert activated['digest'] == delta
+        command(args.new_cli, origin, 'accept', 'newer', '--digest', delta)
+        new_status = command(args.new_cli, origin, 'status', 'newer')
+        assert new_status['workflow']['digest'] == delta
+        signed_new = phase_event(new_status)
+        new_receipt = post(origin, '/tasks/newer/workflow/events', signed_new, 200, key=2)
+    with host(state, **options) as origin:
+        for task, digest, proof, receipt in [('older', old_digest, signed_old, old_receipt),
+                                             ('newer', delta, signed_new, new_receipt)]:
+            legacy = command(args.old_cli, origin, 'status', task)
+            current = command(args.new_cli, origin, 'status', task)
+            assert legacy == current
+            assert current['workflow']['digest'] == digest
+            assert current['receipts'] == [receipt]
+            assert post(origin, f'/tasks/{task}/workflow/events', proof, 200, key=2) == receipt
+    assert not (path / 'config').exists() and not (path / 'state').exists()
+    print(args.host, old_version, new_version, 'read identical versioned tix and recovered both exact receipts')
+PYTHON
+python3 "$admission_fixture_dir/two-cli.py" native "$ADMISSION_SIGNER" "$ADMISSION_OLD_CLI" "$ADMISSION_NEW_CLI" --native-binary "$ADMISSION_NATIVE"
+python3 "$admission_fixture_dir/two-cli.py" worker "$ADMISSION_SIGNER" "$ADMISSION_OLD_CLI" "$ADMISSION_NEW_CLI"
+''';
+v: '''The admission profile makes 15 signed admissions with encoded request bodies of 3177 to 3178 bytes and 15 with bodies of exactly 65536 bytes on each disposable host. Each admission uses a distinct version of the predetermined-tree template and checks the receipt digest. A Turtle comment pads each limit case. Each host rejects a 65537-byte request with HTTP 413. The timing includes signing and HTTP. Native p95 was 8.445 ms for typical requests and 10.968 ms at the limit. Local workerd p95 was 12.804 ms and 11.752 ms. See /tmp/tix-w2b-admission-native-profile-final.log and /tmp/tix-w2b-admission-worker-profile-final.log. Use the source builds and fixture directory from the two-CLI commands.
+cat > "$admission_fixture_dir/profile.py" <<'PYTHON'
+import argparse
+from contextlib import closing
+import http.client
+import json
+import math
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+from run import native, worker
+from signing import OPERATOR, authorize
+
+parser = argparse.ArgumentParser()
+parser.add_argument('host', choices=['native', 'worker'])
+parser.add_argument('signer', type=Path)
+parser.add_argument('tix', type=Path)
+parser.add_argument('--native-binary', type=Path)
+args = parser.parse_args()
+project = '/projects/admission-envelope-profile'
+route = project + '/workflow/packages'
+fixture = Path('crates/workflow/packages/predetermined-tree.ttl').read_text()
+limit = 64 * 1024
+
+def serialize(value):
+    return json.dumps(value, separators=(',', ':')).encode()
+
+def package(index, size):
+    graph = fixture.replace('w:version "1.0.0"', f'w:version "1.0.1+project.load-{index}"', 1)
+    validation = subprocess.check_output([args.tix, 'workflow', 'validate', '-'], input=graph.encode())
+    digest = json.loads(validation)['digest']
+    if size is None:
+        return serialize(dict(digest=digest, turtle=graph))
+    header = '# '
+    unpadded = serialize(dict(digest=digest, turtle=header + chr(10) + graph))
+    graph = header + 'x' * (size - len(unpadded)) + chr(10) + graph
+    payload = serialize(dict(digest=digest, turtle=graph))
+    assert len(payload) == size
+    return payload
+
+def post(origin, path, body):
+    headers = {
+        'Authorization': authorize(args.signer, origin, 'POST', path, body),
+        'Content-Type': 'application/json',
+    }
+    address = urlsplit(origin)
+    with closing(http.client.HTTPConnection(address.hostname, address.port, timeout=5)) as conn:
+        conn.request('POST', path, body, headers)
+        response = conn.getresponse()
+        return response.status, json.loads(response.read())
+
+host = native if args.host == 'native' else worker
+options = {'executable': args.native_binary} if host is native else {}
+with tempfile.TemporaryDirectory(prefix='admission-envelope-profile-') as state, host(state, **options) as origin:
+    status, bootstrap = post(origin, project + '/bootstrap', serialize({'recipient': OPERATOR}))
+    assert status == 201, bootstrap
+    for name, offset, size in [('typical', 0, None), ('64 KiB', 15, limit)]:
+        samples = []
+        lengths = []
+        for index in range(offset, offset + 15):
+            body = package(index, size)
+            start = time.perf_counter_ns()
+            status, receipt = post(origin, route, body)
+            samples.append((time.perf_counter_ns() - start) / 1_000_000)
+            lengths.append(len(body))
+            assert status == 200, receipt
+            assert receipt['digest'] == json.loads(body)['digest']
+        print(args.host, name, 'n =', len(samples), 'bytes =', min(lengths), 'to', max(lengths),
+              'p95 (ms) =', sorted(samples)[math.ceil(0.95 * len(samples)) - 1])
+    rejected = package(30, limit + 1)
+    status, reply = post(origin, route, rejected)
+    assert status == 413, reply
+    print('One byte over the envelope limit rejected, HTTP 413')
+PYTHON
+python3 "$admission_fixture_dir/profile.py" native "$ADMISSION_SIGNER" "$ADMISSION_NEW_CLI" --native-binary "$ADMISSION_NATIVE"
+python3 "$admission_fixture_dir/profile.py" worker "$ADMISSION_SIGNER" "$ADMISSION_NEW_CLI"
+''';
 v: 'The native-red.log and worker-red.log files record seven expected failures per host where the activation route returned 404. The native-green.log and worker-green.log files record seven passing signed activation cases, 34 passing workflow runtime cases and one ignored opt-in runtime case per host. The native-full.log records 12 unit and 33 HTTP tests passing. The worker-migration.log records the local workerd migration corpus from schema versions 2, 16, 18, 19, 20 and 21. The production-agent.log records 107 passing domain tests across unit and integration targets, with two ignored. These files use the /tmp/tix-w2b-activation- prefix.';
 v: 'From the repository root, run cargo test --offline --locked --manifest-path crates/domain/Cargo.toml and cargo test --offline --locked --manifest-path crates/native/Cargo.toml for the domain and full native suites. Run python3 crates/worker/tests/local.py for the local workerd migration corpus. Set PYTHONPATH=qa and set NATIVE_BIN to the selected native binary. Run python3 /tmp/tix-w2b-activation-host.py native --test workflow_activation --test workflow_runtime for the green suite. Replace native with worker for the workerd run. For red, run only --test workflow_activation against hosts built from 3095998 with the new fixture in the QA checkout.';
 v: 'The CLI review found that a shared HTTP fixture applied the lost-reply check to claim requests. Commit eee1f06 limits the check to the activation POST route. The cli-http-green.log records 46 passing cases, including signed method, route and body checks, the activation lost-reply case and the existing claim transport case. Run cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test http. Omit --test http for the full CLI suite. The cli-final-full.log records 286 passing tests and three ignored tests. The cli-native-e2e.log and cli-worker-e2e.log record separate signed CLI exercises of activation, exact receipt replay, task approver acceptance and denial, and preservation of the old pin.';
@@ -2694,6 +2919,21 @@ ev: c:12aed68838df57cb65172e546431e8f2e1efa698,
   w2Activation:crates\/cli\/src\/main.rs,
   w2Activation:crates\/cli\/tests\/http.rs,
   w2Activation:crates\/workflow\/README.md\#manage-project-workflow-activations,
+  c:1b599d483e6c44188aaae1eedfd84102a30449bb, c:454f378f125c6d0002cf30271abd75d6f1239d1c,
+  c:f847b079a1653443b5925f45868298fe6dec41a3, c:309599859ad5fd0f9fa17bacdc3f7e45f6a6d9b6,
+  c:08f48d594aba0cb7707279c45805746746f0a4a8, w2BundleCoverage:crates\/domain\/src\/workflow_packages.rs,
+  w2AdmissionServer:crates\/domain\/src\/workflow_registry.rs,
+  w2AdmissionServer:crates\/domain\/src\/workflow_packages.rs,
+  w2AdmissionServer:crates\/domain\/src\/workflow_events.rs,
+  w2AdmissionServer:crates\/domain\/src\/workflow_activations.rs,
+  w2AdmissionServer:migrations\/0023_workflow_package_admissions.sql,
+  w2AdmissionServer:crates\/native\/src\/store.rs,
+  w2AdmissionServer:crates\/worker\/tests\/local.py,
+  w2AdmissionServer:qa\/tests\/workflow_activation.rs,
+  w2AdmissionServer:qa\/tests\/workflow_runtime.rs,
+  w2AdmissionCli:crates\/cli\/tests\/http.rs,
+  w2AdmissionCli:crates\/cli\/src\/main.rs,
+  w2AdmissionCli:crates\/workflow\/README.md\#admit-a-package-to-a-project,
   st:, ht:, ot:.
 
 :installOfficialWorkflowCatalogLocally a d:;
@@ -2767,3 +3007,20 @@ ev: w2Activation:crates\/domain\/src\/workflow_activations.rs,
   w2Activation:migrations\/0022_workflow_activations.sql,
   w2Activation:qa\/tests\/workflow_activation.rs,
   w2Activation:crates\/cli\/tests\/http.rs.
+
+:admitProjectWorkflowPackagesUnderFrozenContracts a d:;
+l: 'Admit project workflow packages under frozen adapter contracts';
+in: :w2bInitialSourceInventoryChange;
+:supersedes :scopeWorkflowActivationToFreshExplicitPins;
+on: :workflowProjectPackageAdmission, :workflowProjectActivation,
+  :workflowRuntimePinning, :cliWorkflowProjectPackageAdmission, :cliWorkflowProjectActivation, mg:;
+n: 'Extend the fresh explicit pin rule to project-admitted packages. Use the two exact historical identities for built-in qualification. Require a literal adapter registration for each bundled source. A project version must match the historical workflow IRI and contract digest. An unqualified future bundle member cannot become eligible through the built-in lookup. Reuse the qualified adapter family. Keep project admission, activation and task-scoped read authority separate. Preserve the first receipt and exact source on canonical replay. Existing pins and receipts keep their prior rules.';
+ev: w2BundleCoverage:crates\/domain\/src\/workflow_packages.rs,
+  w2AdmissionServer:crates\/domain\/src\/workflow_registry.rs,
+  w2AdmissionServer:crates\/domain\/src\/workflow_registry_tests.rs,
+  w2AdmissionServer:crates\/domain\/src\/workflow_packages.rs,
+  w2AdmissionServer:crates\/domain\/src\/workflow_events.rs,
+  w2AdmissionServer:migrations\/0023_workflow_package_admissions.sql,
+  w2AdmissionServer:qa\/tests\/workflow_activation.rs,
+  w2AdmissionServer:qa\/tests\/workflow_runtime.rs,
+  w2AdmissionCli:crates\/cli\/tests\/http.rs, st:, ht:.
