@@ -1,5 +1,6 @@
 BASE <https://github.com/Epiphytic/tixology/>
 PREFIX c: <commit/>
+PREFIX w2Rework: <blob/7bb239c5949c1ad16a6ff13e2674f57571b78d4a/>
 PREFIX w2AdmissionServer: <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/>
 PREFIX w2BundleCoverage: <https://github.com/Epiphytic/tixology/blob/08f48d594aba0cb7707279c45805746746f0a4a8/>
 PREFIX w2AdmissionCli: <https://github.com/Epiphytic/tixology/blob/f847b079a1653443b5925f45868298fe6dec41a3/>
@@ -3799,11 +3800,12 @@ on: :workflowReviewRoleLeasePreview, :workflowBuilderRoleLeasePreview, :workflow
   :workflowArtifactSubmission, :workflowArtifactReview, :cliWorkflowReview, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowProjectActivation, :workflowProjectPackageAdmission,
   :workflowPinMigration, :workflowLegacyFencing, mg:, rg:;
-n: 'GitHub records PR 66 as an open draft on feat/workflow-review-role-leases. Its base is feat/workflow-managed-role-leases at the PR 65 revision 1a73b2aa91333a111bab3b693fc43b9c2f337369. The implementation and its verification evidence were published at ffd16c7769eed044c09518c2d3e8e2a85df39304.';
+n: 'GitHub records PR 66 as an open draft on feat/workflow-review-role-leases. Its base is feat/workflow-managed-role-leases at the PR 65 revision 1a73b2aa91333a111bab3b693fc43b9c2f337369. The current GitHub head is 024ef29bb270531292adae4ec55634f2b6ddba60. The earlier implementation and verification evidence is at ffd16c7769eed044c09518c2d3e8e2a85df39304.';
 n: 'Preview.2 is phase-only. It adds separate ontology and technical reviewer leases and approvals after the existing builder handoff. Technical approval uses independent review authority. It is separate from business or tix authorization. Both approvals refer to the same immutable builder commit pair, patch SHA-256 and artifact event. Technical approval also names the exact ontology approval event. The runtime checks this evidence against the active reviewer generation and the live designated grant. Replay fingerprints and authority lineage stay private.';
 n: 'Both archived 1.0.0 packages and preview.1 keep their source, identity and behavior. Schema 27 preserves preview.1 evidence. No relabeling or pin migration moves preview.1 work into preview.2. No deployment was migrated. Rejection, rework, integration, closeout and queues await later phases.';
 n: 'The hardening requires a signed request-body credential for preview.2 intake, enrollment, builder claims, artifact submission, reviewer claims and review approvals. Storage requires the technical claim timestamp to be at or after the persisted timestamp of its exact ontology approval receipt.';
-ev: <pull/66>, <pull/66/files>, c:ffd16c7769eed044c09518c2d3e8e2a85df39304,
+ev: <pull/66>, <pull/66/files>, c:024ef29bb270531292adae4ec55634f2b6ddba60,
+  c:ffd16c7769eed044c09518c2d3e8e2a85df39304,
   <pull/65>, c:1a73b2aa91333a111bab3b693fc43b9c2f337369,
   c:3093600debd6d0301f275f9a2dbac995d94408c1, c:ea3d3a14bd81a2429780ed1eb8128a02d5d00753,
   c:0a0ffdbfb696240a6e35af7b1048a26093d3a625, c:b957099cb712b4e351e7496e47f6aa344abbccaf,
@@ -3847,3 +3849,74 @@ ev: b:crates\/domain\/src\/workflow_role_preview.rs, b:crates\/domain\/src\/work
   b:crates\/domain\/src\/workflow_reviews.rs, cs:workflow_review.rs,
   ms:0027_workflow_review_role_leases.sql, b:crates\/domain\/tests\/workflow_review_role_storage.rs,
   test:workflow_role_preview.rs.
+
+:history :includes :w2cReworkRoleLeasePreviewChange.
+
+:w2cReworkRoleLeasePreviewChange a :Change;
+l: 'Add signed review rejection and same-revision replacement attempts';
+f: :w2cReviewRoleLeasePreviewChange;
+on: :workflowReworkRoleLeasePreview, :workflowRuntimePinning, :workflowPackageValidation,
+  :workflowPackageEvaluation, :officialWorkflowSourceInventory, :workflowProjectActivation,
+  :workflowProjectPackageAdmission, :workflowPinMigration, :workflowCredentialEnrollment,
+  :workflowArtifactSubmission, :workflowArtifactReview, :workflowLegacyFencing,
+  :workflowPluginQualification, :cliWorkflowReview, mg:, rg:;
+n: 'The local code candidate is 7bb239c5949c1ad16a6ff13e2674f57571b78d4a. Its base is PR 66 head 024ef29bb270531292adae4ec55634f2b6ddba60. The change awaits a pull request.';
+n: 'On 2026-12-07 GitHub reported PRs 50, 63, 65 and 66 open and unmerged. The heads, in stack order, were 12aed68838df57cb65172e546431e8f2e1efa698, 09e8e9f10bff4d723d0e0d47752ce068b836dd1c, 1a73b2aa91333a111bab3b693fc43b9c2f337369 and 024ef29bb270531292adae4ec55634f2b6ddba60. Each preceding draft head matched the next draft base. GitHub main matched the local origin/main at 9e592d52769b7a58a651250b6defaf9375a493b8. The common ancestor of main and the stack was 94417c5d5cae18a999ad21f3bf573f25f01f8011. The draft heads were absent from main ancestry.';
+n: 'The phase-only preview adds ontology and technical requests for changes, a new grant and enrollment at the same approved effective revision, and fresh build and review leases. It preserves the prior attempts and their signed evidence. A pending or changed revision prevents replacement. Changed-revision rework, integration, closeout and managed role queues await later work. This change reconciles both repository graphs.';
+ev: c:7bb239c5949c1ad16a6ff13e2674f57571b78d4a, c:024ef29bb270531292adae4ec55634f2b6ddba60,
+  <pull/50>, <pull/63>, <pull/65>, <pull/66>,
+  <compare/9e592d52769b7a58a651250b6defaf9375a493b8...main>,
+  w2Rework:crates\/domain\/fixtures\/role-lease-rework-predetermined-tree.ttl,
+  w2Rework:crates\/domain\/src\/workflow_rework_preview.rs,
+  w2Rework:crates\/domain\/src\/workflow_registry.rs,
+  w2Rework:crates\/domain\/src\/workflow_packages.rs,
+  w2Rework:crates\/domain\/src\/provision.rs, w2Rework:crates\/cli\/src\/workflow_review.rs,
+  w2Rework:migrations\/0028_workflow_rework_attempts.sql,
+  w2Rework:crates\/domain\/tests\/workflow_rework_storage.rs,
+  w2Rework:crates\/workflow\/tests\/rework_conformance.rs,
+  w2Rework:qa\/tests\/workflow_role_preview.rs, w2Rework:qa\/workflow_role_preview.py,
+  w2Rework:qa\/workflow_rework_profile.py, st:, ht:, ot:;
+v: 'Run cargo test --locked with --manifest-path crates/workflow/Cargo.toml or --manifest-path crates/cli/Cargo.toml. Repeat each command with --features workflow-role-preview. The workflow engine passed 22 default and 25 opt-in tests. The CLI coordinator logs report 299 default and 305 opt-in passes, with three ignored in each build.';
+v: 'The completed tix-w2c-rework-native-default-final-http.log and tix-w2c-rework-worker-default-final-http.log each record 147 passes and 24 ignored cases across 21 suites. Run cargo test --locked --manifest-path qa/Cargo.toml against a disposable default host with TIXOLOGY_TEST_URL set to its origin and TIXOLOGY_TEST_CLI set to the default CLI executable.';
+v: 'Each repaired harness log, tix-w2c-rework-native-repaired-harness.log and tix-w2c-rework-worker-repaired-harness.log, records eight signed cases in the opt-in run, including real CLI review against local Git. Each log separately records exact preservation of schema 26 and schema 27 signed evidence across upgrades to schema 28. Run python3 qa/workflow_role_preview.py with --cli-preview and the separate default and opt-in host builds. Supply --native-v26 and --native-v27 with the historical native binaries. Supply --worker-v26 and --worker-v27 with the historical local Wrangler configurations.';
+v: 'Binary checks verify that default builds exclude the exact package source. The tix-w2c-rework-native-default-stored-fence.log and tix-w2c-rework-worker-default-stored-fence.log record that the default hosts deny provisioning after restart with a stored opt-in rework pin. The metadata fence does not require the preview source.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_rework_storage. The actual Worker initially failed with too many terms in compound SELECT. Group the SQL terms to keep each compound SELECT within five terms. The emulated five-term limit reproduces the error in tix-w2c-rework-compound-storage-red.log. All 12 tests pass after grouping in tix-w2c-rework-compound-storage-green.log. Eight earlier deliberate SQL mutations each failed their targeted regression test.';
+v: '''Run the profile from the repository root. Build the signing fixture with cargo build --locked --release --manifest-path crates/identity/Cargo.toml --bin tixology-sign. Set REWORK_PROFILE_SIGNER to that executable. Set REWORK_PROFILE_NATIVE to the opt-in native executable. Set REWORK_PROFILE_WORKER_CONFIG to the local Wrangler configuration for the opt-in Worker bundle.
+PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_rework_profile.py native "$REWORK_PROFILE_SIGNER" --native-binary "$REWORK_PROFILE_NATIVE"
+PYTHONPATH=qa:crates/native/scripts python3 qa/workflow_rework_profile.py worker "$REWORK_PROFILE_SIGNER" --worker-config "$REWORK_PROFILE_WORKER_CONFIG"
+Each host used 18 tix and 42 attempts. Each run timed 16 observations per operation, checked the eight-attempt limit and used SIGKILL at six restart boundaries. The profile checked replay and verified that an old receipt could not authorize a direct pin update. It uses signed fixture attestations. The separate signed host harness checks real CLI and Git correspondence.''';
+v: 'The native SQLite profile measured p95 times of 20.32875 ms for provision, 40.647 ms for replacement enrollment, 40.185292 ms for rejection and 60.046958 ms for replacement handoff. The local workerd profile measured 15.201667 ms, 22.166041 ms, 22.308542 ms and 25.986041 ms for the same operations. See tix-w2c-rework-native-repaired-profile.log and tix-w2c-rework-worker-repaired-profile.log.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and git diff --check for the ontology change.'.
+
+:qualifyExactPhaseReworkPreview a d:;
+l: 'Require opt-in builds and signed activation for the exact rework package';
+in: :w2cReworkRoleLeasePreviewChange;
+on: :workflowReworkRoleLeasePreview, :workflowPackageValidation, :workflowPackageEvaluation,
+  :workflowProjectActivation, :workflowProjectPackageAdmission, :workflowPinMigration, :cliWorkflowReview;
+n: 'Use the separate phase-only 2.0.0-role-lease-preview.3 package. Its canonical package SHA-256 is cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8. Its raw Turtle SHA-256 is 96b7aad1d39e26b19d16bdcbf8eae9d6055458d48c31a8e61bf40897b26a4fc0. Its contract SHA-256 is b6c5b4785251124aa8492506bb256016c51ceefd6b477d8a91dbfc23546ac7fa. Require explicit signed activation. Keep the exact source out of default builds. Use reserved package metadata to deny default provisioning for a stored opt-in pin.';
+ev: w2Rework:crates\/domain\/fixtures\/role-lease-rework-predetermined-tree.ttl,
+  w2Rework:crates\/domain\/src\/workflow_registry.rs, w2Rework:crates\/domain\/src\/workflow_registry_tests.rs,
+  w2Rework:crates\/domain\/src\/workflow_packages.rs, w2Rework:crates\/domain\/src\/provision.rs,
+  w2Rework:crates\/workflow\/tests\/rework_conformance.rs, w2Rework:qa\/workflow_role_preview.py.
+
+:bindReplacementToOriginalIssuerAndRevision a d:;
+l: 'Authorize replacement at the original approved revision';
+in: :w2cReworkRoleLeasePreviewChange;
+on: :workflowReworkRoleLeasePreview, :workflowCredentialEnrollment, :workflowArtifactSubmission, mg:;
+n: 'Require current signed authority from the original issuer for the exact tix, rejected attempt and rejection receipt. Give one winner each next binding generation. Permit replacement of an expired or revoked binding only before enrollment. Require the latest live grant for signed enrollment. Preserve the approved effective revision and original intake. Deny pending or changed revisions. Use the immutable rejected receipts and one-shot pin application markers to prevent stale advancement. Require a distinct patch digest and head. Cap the history at eight attempts and 256 KiB of patches, including rejected artifacts.';
+ev: w2Rework:crates\/domain\/src\/provision.rs,
+  w2Rework:crates\/domain\/src\/workflow_rework_preview.rs,
+  w2Rework:crates\/domain\/src\/workflow_role_preview.rs,
+  w2Rework:migrations\/0028_workflow_rework_attempts.sql,
+  w2Rework:crates\/domain\/tests\/workflow_rework_storage.rs,
+  w2Rework:qa\/tests\/workflow_role_preview.rs.
+
+:bindRejectionToIndependentAttemptReview a d:;
+l: 'Bind each rejection and replacement review to exact signed evidence';
+in: :w2cReworkRoleLeasePreviewChange;
+on: :workflowReworkRoleLeasePreview, :workflowArtifactReview, :cliWorkflowReview;
+n: 'Use separate scoped reviewer proof and the current reviewer lease. Technical review requires the exact prior ontology approval event for the current artifact and attempt. Commit the outcome, lease consumption and pin advance together. Require fresh reviews after replacement. The opt-in CLI verifies the exact patch against real local Git objects before signing --request-changes. The Worker validates the exact signed attestation against stored evidence without external execution or network access for Git verification.';
+ev: w2Rework:crates\/cli\/src\/workflow_review.rs,
+  w2Rework:crates\/domain\/src\/workflow_review_role_preview.rs,
+  w2Rework:migrations\/0028_workflow_rework_attempts.sql,
+  w2Rework:qa\/tests\/workflow_role_preview.rs.

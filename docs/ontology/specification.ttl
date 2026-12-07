@@ -99,6 +99,10 @@ c: 'The integrated draft uses version 17 for workflow packages and tix pins, ver
 c: 'Version 24 adds a pin migration generation with a default of zero and an append-only migration receipt table. The receipt insert and the pin update occur in the same SQL statement. Existing pins and their transition receipts survive the upgrade.';
 c: 'Version 25 adds an optional link from the migration receipt to the original intake receipt. The insert guard checks the permitted state, receipt count, source transition and revision. It requires the source digest to match the current pin or its immediately preceding migration link. The transition receipt insert guard rejects replacement on either the task and transition key or the task, actor and operation key. The upgrade keeps generation-zero pins and existing migration receipts.';
 c: 'Version 26 adds append-only workflow attempts, builder role lease claims, attempt artifacts and attempt receipts. Both hosts install the schema in default builds. Upgrade from version 25 preserves existing pins, transition receipts and artifacts. An attempt-bearing pin can advance only through its matching attempt receipt.';
+c: 'Version 27 adds independent reviewer leases and approval receipts. It preserves the signed builder evidence from version 26.';
+c: 'Version 28 adds rework grant bindings, enrollment receipts and one-shot pin application records. It preserves the exact signed builder and reviewer evidence from versions 26 and 27. Both hosts install version 28 in default builds.';
+i: m:0027_workflow_review_role_leases.sql, m:0028_workflow_rework_attempts.sql;
+t: dt:workflow_review_role_storage.rs, dt:workflow_rework_storage.rs, qa:workflow_role_preview.py;
 i: m:0026_workflow_role_leases.sql, m:0025_workflow_reviewed_pin_migrations.sql, m:0024_workflow_pin_migrations.sql, <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>, m:0017_workflow_packages.sql, m:0018_workflow_transition_receipts.sql,
   m:0019_workflow_enrollment.sql, m:0020_workflow_artifacts.sql, w2Review:migrations\/0021_workflow_review_authority.sql,
   d:lib.rs, m:0009_proposals.sql, m:0010_agent_claims.sql,
@@ -542,6 +546,9 @@ c: 'The contract digest uses SHA-256 with the prefix tixology-workflow-contract-
 i: w2a:crates\/workflow\/src\/lib.rs, w2a:crates\/workflow\/README.md,
   w2Consent:crates\/workflow\/src\/lib.rs, w2Consent:crates\/workflow\/README.md;
 t: w2a:crates\/workflow\/tests\/workflow_package.rs, w2Consent:crates\/workflow\/tests\/workflow_package.rs;
+c: 'The nondefault workflow-role-preview feature adds the preview.3 rework vocabulary. The default validator rejects the new terms.';
+i: <crates/workflow/src/lib.rs>;
+t: <crates/workflow/tests/workflow_package.rs>, <crates/workflow/tests/rework_conformance.rs>;
 r:seeAlso :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
 :workflowPackageEvaluation a k:;
@@ -553,6 +560,8 @@ i: w2a:crates\/workflow\/src\/lib.rs,
   w2a:crates\/workflow\/packages\/predetermined-tree.ttl,
   w2a:crates\/workflow\/packages\/suggestion-pool.ttl;
 t: <crates/workflow/tests/handoff_conformance.rs>, <crates/workflow/tests/workflow_package.rs>;
+c: 'The exact phase rework preview adds two signed request-changes transitions and one signed replacement enrollment transition. Each checks its own role, facts and evidence. At the attempt limit, the request-changes transitions are unavailable and approval remains available.';
+t: <crates/workflow/tests/rework_conformance.rs>;
 r:seeAlso :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
 :officialWorkflowSourceInventory a k:;
@@ -670,7 +679,7 @@ u: :agentWorkflows;
 l: 'Preproduction workflow pinning and scoped readback';
 c: 'In the preproduction runtime draft, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a qualified built-in package or an active admitted package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. Omitting the digest permits ordinary unpinned acceptance. New pins are rejected for tix with existing recorded acceptance, including migrated acceptance, and for tix with a recorded prior claim acquisition even if phase registration cleared implicit acceptance. An unknown digest or an alternate digest without a matching current activation returns 400 on an otherwise eligible tix and leaves it unaccepted. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. Version 17 keys workflow packages by digest and references that digest from each tix pin. Database triggers reject package updates and deletes. They reject pin deletion and changes to the pin task ID. A workflow transition can update the pin state. For a preview pin with an attempt, the exact attempt receipt must apply the state change. A pin digest can change only through a signed migration backed by a receipt. Migration applies at the initial state or after one completed independent intake at enrollment. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and returns the effective work revision, or the node version before a work revision is created. The installed adapters handle predetermined-tree phase dependency review and suggestion-pool intake. Their availability reflects the current reader and tix. Phase intake checks and records prerequisites. Suggestion intake checks the exact approved proposal and reviewer and defers readiness to enrollment. Enrollment and builder artifact submission handle both built-in packages. At artifact-ready, preflight checks the enrollment receipt, the reader’s live grant, the current revision and readiness. It reports artifact_evidence_required when those checks pass. After a submission, the response includes artifact metadata alongside public transition receipts. Ontology and technical review require separate scoped attestations for the current artifact. After submission, status includes artifact_reviews. Review steps expose review_stage. Integration reports missing_adapter.';
 c: 'The optional builder lease preview requires a separate build and explicit activation. Its enrollment transaction opens the first attempt. Preview status adds scoped lease and receipt readback.';
-c: 'The optional phase-only review lease preview adds independent ontology and technical approvals to the first attempt. Each approval requires the exact current artifact and its own reviewer lease. Preview.2 requires a signed request-body credential for intake, enrollment, builder claims, artifact submission, reviewer claims and review approvals. Only preview.2 status adds reviewer leases and approval receipts.';
+c: 'The optional phase-only review lease preview adds independent ontology and technical approvals to the first attempt. Each approval requires the exact current artifact and its own reviewer lease. Preview.2 requires a signed request-body credential for intake, enrollment, builder claims, artifact submission, reviewer claims and review approvals. Preview.2 status adds reviewer leases and approval receipts.';
 i: d:workflow_role_preview.rs, d:workflow_review_role_preview.rs,
   m:0026_workflow_role_leases.sql, m:0027_workflow_review_role_leases.sql;
 t: q:workflow_role_preview.rs, qa:workflow_role_preview.py, dt:workflow_review_role_storage.rs;
@@ -680,6 +689,9 @@ i: w2Runtime:crates\/domain\/src\/workflow_packages.rs, w2Runtime:crates\/domain
   d:workflow_enrollment.rs, d:workflow_artifacts.rs, d:workflow_pin_migrations.rs, w2Review:crates\/domain\/src\/workflow_packages.rs;
 t: q:workflow_runtime.rs, q:workflow_activation.rs, q:phase_acceptance.rs, q:imports.rs, qa:workflow_artifact_recovery.py,
   dt:phase_acceptance_upgrade.rs, wt:local.py, w2Review:qa\/tests\/workflow_runtime.rs;
+c: 'The optional phase-only preview.3 adds signed rejection and replacement enrollment at the same approved effective revision. Scoped status retains prior attempts and their receipts and shows the current attempt and state.';
+i: d:workflow_rework_preview.rs, m:0028_workflow_rework_attempts.sql;
+t: dt:workflow_rework_storage.rs, qa:workflow_rework_profile.py;
 r:seeAlso :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowLegacyFencing, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowCredentialEnrollment, :workflowArtifactSubmission,
   :workflowArtifactReview, :workflowReviewRoleLeasePreview, :workflowProjectActivation,
@@ -714,7 +726,7 @@ c: 'Preview.2 requires a signed request-body credential for phase intake, enroll
 c: 'The project workflow root designates separate live task APPROVE grants for ontology and technical review. Signed POST /tasks/{id}/workflow/review-leases requires tix read scope and the exact designated grant with live ancestry. The request must match the current attempt, pinned digest, state and work revision. All prerequisites must be satisfied. The server checks independence from the recorded builder, enrollment issuer and acceptor. It checks the applicable grant lineages. Technical review also requires independence from the ontology reviewer and binds the exact ontology approval event. Storage requires the technical claim timestamp to be at or after the persisted timestamp of that exact ontology approval receipt. Technical approval grants no business or tix authorization. A reviewer lease starts at generation 1. A new generation requires expiry of the previous generation and the matching expected generation. The lease request allows 1 to 300 seconds. The earliest expiry in the grant ancestry can shorten the lease. Only one competing claim can win the same generation.';
 c: 'Signed POST /tasks/{id}/workflow/attempts/{attempt}/reviews requires the current reviewer lease generation and the same live designated grant and authority lineage. Each approval binds the same immutable builder base and head commits, patch SHA-256, artifact event and enrollment event. Technical approval also binds the exact ontology event for that artifact and attempt. The server checks the scoped signed localGitDiff attestation against the stored evidence. The Worker uses this attestation for Git correspondence. It never runs external Git. Schema 27 commits the immutable approval receipt and the state change together. Ontology approval advances ontology-ready to technical-review-ready. Technical approval advances technical-review-ready to integration-ready. A direct pin update cannot apply either review transition.';
 c: 'An exact replay by the same signer returns the original receipt under current tix read scope and the exact live designated grant, including after the lease expires or the state advances. The claim compares a digest of the signed body bytes. Approval compares a typed request digest. Operation keys are shared with the other workflow receipts for the same tix and signer. A conflicting reuse returns 409. Replay digests and authority lineage stay private. Scoped workflow status returns review_leases and review_receipts. An eligible step reports role_lease_required before a live claim and review_evidence_required for its holder.';
-c: 'Rejection, rework, integration, closeout and queues await later phases.';
+c: 'Preview.2 supplies approval through integration-ready. Rework requires the separate preview.3 package. Integration, closeout and managed role queues await later phases.';
 i: <crates/domain/fixtures/role-lease-reviewed-predetermined-tree.ttl>, <crates/workflow/src/lib.rs>,
   d:lib.rs, d:workflow_registry.rs, d:workflow_packages.rs, d:workflow_activations.rs,
   d:workflow_pin_migrations.rs, d:workflow_events.rs, d:workflow_role_preview.rs,
@@ -727,6 +739,25 @@ r:seeAlso :workflowBuilderRoleLeasePreview, :workflowPackageValidation, :workflo
   :workflowProjectPackageAdmission, :workflowProjectActivation, :workflowPinMigration,
   :workflowArtifactSubmission, :workflowArtifactReview, :cliWorkflowReview, :migrations,
   :w2cReviewRoleLeasePreviewChange.
+
+:workflowReworkRoleLeasePreview a k:;
+u: :workflowRuntimePinning;
+l: 'Signed replacement attempts for the phase-only workflow preview';
+c: 'Build the native host or Worker with the nondefault workflow-role-preview Cargo feature. A signed project administrator request must activate the exact phase-only predetermined-tree package before first acceptance can pin it. The immutable version is 2.0.0-role-lease-preview.3. The canonical package SHA-256 is cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8. The raw Turtle SHA-256 is 96b7aad1d39e26b19d16bdcbf8eae9d6055458d48c31a8e61bf40897b26a4fc0. The contract SHA-256 is b6c5b4785251124aa8492506bb256016c51ceefd6b477d8a91dbfc23546ac7fa. The official inventory, project package admission and pin migration exclude this identity. Default binaries exclude the exact source bytes. The default host recognizes reserved package metadata and denies rework provisioning even for a stored opt-in pin.';
+c: 'An independent ontology or technical reviewer can sign a request for changes under the exact live scoped grant and current reviewer lease generation. Both bind the current attempt, enrollment, work revision, builder artifact event, commit pair and patch SHA-256. Technical review also requires the exact prior ontology approval event for that artifact and attempt. The signed submission commits the immutable rejection, consumes the review lease and advances the pin to rework-enrollment in one transaction. The rejected attempt and its prior receipts remain in scoped history.';
+c: 'Only the original enrollment issuer with current signed authority can provision a claim grant for the next attempt. The request binds the tix, digest, approved effective work revision, current rejected attempt and exact rejection event. Provisioning checks the latest binding generation. There is one winner per generation. A binding can be replaced only before enrollment and after its grant expires or is revoked. Provisioning alone leaves the pin in rework-enrollment.';
+c: 'Signed POST /tasks/{id}/workflow/attempts/{attempt}/enroll requires the exact live claim grant from the latest binding. The builder proves possession under current tix read scope. Provisioning and enrollment preserve the original approved intake and effective work revision and reject a pending or changed revision. Enrollment atomically records the receipt, opens the next attempt and advances the pin to artifact-ready. Exact replay under the applicable live authority returns the original receipt. A conflicting operation key or stale attempt cannot apply a new transition.';
+c: 'An attempt pin transition requires the exact matching receipt. A receipt with an existing application marker cannot advance the pin. The same transaction writes the one-shot application marker. An earlier receipt cannot advance a later attempt. A replacement needs a new builder lease and both a distinct Git head and a distinct patch SHA-256 across the tix history. Fresh ontology and technical reviews require their own independent scoped authority and leases. A prior approval cannot advance the replacement. The limit is eight attempts and 256 KiB of patch bytes per tix, including rejected artifacts. At attempt eight, an eligible reviewer can still approve.';
+c: 'The Worker checks the exact signed localGitDiff attestation against stored evidence. Verification uses no network access or external commands on the Worker. Changed-revision replacement, integration, closeout and managed role queues await later work.';
+i: <crates/domain/fixtures/role-lease-rework-predetermined-tree.ttl>, <crates/workflow/src/lib.rs>,
+  d:workflow_registry.rs, d:workflow_packages.rs, d:workflow_activations.rs, d:workflow_pin_migrations.rs,
+  d:provision.rs, d:workflow_rework_preview.rs, d:workflow_role_preview.rs, d:workflow_review_role_preview.rs,
+  d:workflow_enrollment.rs, m:0028_workflow_rework_attempts.sql, cl:workflow_review.rs;
+t: <crates/workflow/tests/rework_conformance.rs>, d:workflow_registry_tests.rs, dt:workflow_rework_storage.rs,
+  q:workflow_role_preview.rs, qa:workflow_role_preview.py, qa:workflow_rework_profile.py, n:store.rs, wt:local.py;
+r:seeAlso :workflowReviewRoleLeasePreview, :workflowProjectActivation, :workflowProjectPackageAdmission,
+  :workflowPinMigration, :workflowCredentialEnrollment, :workflowArtifactSubmission, :workflowArtifactReview,
+  :workflowLegacyFencing, :cliWorkflowReview, :migrations, :w2cReworkRoleLeasePreviewChange.
 
 :workflowProjectActivation a k:;
 u: :workflowRuntimePinning;
@@ -922,7 +953,7 @@ r:seeAlso :workflowRuntimePinning, :workflowPhaseIntake, :workflowSuggestionInta
 
 :cliWorkflowReview a k:;
 u: :cli;
-l: 'Verify the local Git patch before signing artifact approval';
+l: 'Verify the local Git patch before signing an artifact review';
 c: 'Run tix workflow review TASK ontology or tix workflow review TASK technical with --artifact, --operation-key and --findings. Use --repo to specify a trusted local Git repository. The technical command also needs --ontology-event from the ontology approval receipt. The CLI retrieves the artifact by tix and digest under current read authority. It checks the tix, byte count, 32 KiB patch limit and SHA-256. It requires each full object ID to identify an exact local Git commit.';
 c: 'The CLI regenerates the binary Git diff with full index lines and compares the bytes. It also accepts an exact match with the earlier abbreviated index format. Use matching Git versions and patch-affecting repository settings. The command disables replacement objects, lazy fetch, external diff and text conversion. It bounds the comparison output to the retrieved patch length plus one byte. A failed comparison prevents signing. Verification reads the local Git objects without applying the patch or changing the checkout. Keep the reviewer signer, Git executable and repository under custody independent of the builder.';
 c: 'After verification, the CLI uses configured project authentication to submit the exact pinned digest, state, work revision and review attestation. A scoped server receipt records the result.';
@@ -931,6 +962,7 @@ i: w2Review:crates\/cli\/src\/workflow_review.rs, w2Review:crates\/cli\/src\/mai
   w2Review:crates\/cli\/src\/agent.rs, w2Review:crates\/workflow\/README.md\#approval-of-an-exact-artifact,
   cl:workflow_review.rs, <crates/cli/Cargo.toml>;
 t: w2Review:qa\/tests\/workflow_runtime.rs, cl:workflow_review.rs, q:workflow_role_preview.rs, q:common\/git_review.rs;
+c: 'Use the opt-in CLI and --request-changes to reject an artifact under the exact preview.3 pin. Supply the same attempt-scoped inputs and, for technical review, the exact ontology approval event. The CLI verifies correspondence to the exact commits in the local Git repository before it signs either review outcome. The default CLI rejects --request-changes.';
 r:seeAlso :workflowArtifactReview, :workflowArtifactSubmission, :workflowReviewRoleLeasePreview,
   :verifyArtifactWithLocalGit.
 
@@ -1314,6 +1346,8 @@ c: 'The conformance tests require a named path and expected version and digest f
 c: 'The draft runtime has separate signed CLI tests on native SQLite and local workerd for artifact approval and receipt replay. The CLI checks the exact local Git commits and patch before it signs the review. W2c plans complete qualification of durable per-tix state, lease-generation checks for package transitions and replay with server receipts on both hosts. The planned suite covers fresh-process replay after interruption at commit, reply and notification boundaries. It covers disconnect, duplicate delivery, stale revisions, expired leases and both settings for optional gates. It compares authoritative state, exact revision, successor role, queue membership and counts of evidence records and receipts across Rust transitions and supported adapters. The W2b activation check for shipped and user-supplied packages and plugins remains planned. It requires declared states, roles and test fixtures for role boundaries. W5 plans the full qualification suite and a Lean pilot that compares model and Rust traces for a unique next role, exclusion of stale leases and idempotent replay under explicit assumptions.';
 i: <AGENTS.md#qualify-workflow-packages-and-harness-plugins>, <crates/workflow/README.md>, rc:, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot;
 t: <crates/workflow/tests/handoff_conformance.rs>, qa:agent_turn.py, q:repository_ontology.rs, w2Review:qa\/tests\/workflow_runtime.rs;
+c: 'The preview.3 harness uses signed HTTP requests on both host types and verifies review with the real CLI and local Git. It checks exact signed evidence across upgrades from schema 26 and schema 27. The signed profile checks the attempt limit, old receipt fences and recovery across six host restart boundaries.';
+t: q:workflow_role_preview.rs, qa:workflow_role_preview.py, qa:workflow_rework_profile.py;
 r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :hostTurnHooks, :supervisedWorkerLoop, :verification,
   :workflowHandoffConformanceChange, :usePrivateBindingFixturesInReleaseChecks, :cliWorkflowReview,
   :qualifyPluginsBeforeManagedActivation, :boundLeanWorkflowProofs,
@@ -1346,3 +1380,33 @@ r:seeAlso :authorizeReviewedPullRequestMerge.
 :migrations r:seeAlso :workflowBuilderRoleLeasePreview.
 
 :officialWorkflowSourceInventory r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:workflowRuntimePinning r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowReviewRoleLeasePreview r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowPackageValidation r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowPackageEvaluation r:seeAlso :workflowReworkRoleLeasePreview.
+
+:officialWorkflowSourceInventory r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowProjectActivation r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowProjectPackageAdmission r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowPinMigration r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowCredentialEnrollment r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowArtifactSubmission r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowArtifactReview r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowLegacyFencing r:seeAlso :workflowReworkRoleLeasePreview.
+
+:cliWorkflowReview r:seeAlso :workflowReworkRoleLeasePreview.
+
+:migrations r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowPluginQualification r:seeAlso :workflowReworkRoleLeasePreview.
