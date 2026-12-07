@@ -61,18 +61,23 @@ def check(cli, origin, state):
     assert [event.get("http_status") for event in zero_budget_requests] == [409]
     assert call(2, "approvals", "show", proposal)["outcome"] == "pending"
     timed = subprocess.run(
-        [cli, "approve", proposal], cwd=state,
+        argv, cwd=state,
         env={**env, "TIXOLOGY_RECOVERY_BUDGET_MS": "300"}, capture_output=True, timeout=5,
     )
     assert_pending(timed.returncode, timed.stdout, timed.stderr, proposal)
     assert b"HTTP 409" not in timed.stderr
+    assert post_statuses(timed.stderr) == [409]
     assert call(2, "approvals", "show", proposal)["outcome"] == "pending"
 
     with subprocess.Popen(argv, cwd=state, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as interrupted:
-        observed = wait_for_request(interrupted, "GET", "/nodes/{id}", 200)
+        observed = wait_for_request(interrupted, "GET", "/nodes/{id}", 200, count=5)
+        # Let the current backoff start after the already observed request.
+        time.sleep(0.1)
+        interrupted_at = time.monotonic()
         interrupted.send_signal(signal.SIGINT)
         stdout, stderr = interrupted.communicate(timeout=5)
+        assert time.monotonic() - interrupted_at < 0.5, "SIGINT waited for the backoff"
         assert_pending(interrupted.returncode, stdout, observed + stderr, proposal)
         assert post_statuses(observed + stderr) == [409]
     assert call(2, "approvals", "show", proposal)["outcome"] == "pending"
@@ -109,7 +114,7 @@ def assert_pending(code, stdout, stderr, proposal):
     assert f"tix approve {proposal}".encode() in stderr, stderr
 
 
-def wait_for_request(process, method, route, status):
+def wait_for_request(process, method, route, status, *, count=1):
     observed = b""
     deadline = time.monotonic() + 5
     with selectors.DefaultSelector() as selector:
@@ -121,10 +126,11 @@ def wait_for_request(process, method, route, status):
             if not chunk:
                 break
             observed += chunk
-            if any(event.get("kind") == "request"
+            matches = sum(event.get("kind") == "request"
                    and event.get("request_method") == method
                    and event.get("request_route") == route
-                   and event.get("http_status") == status for event in trace_events(observed)):
+                   and event.get("http_status") == status for event in trace_events(observed))
+            if matches >= count:
                 return observed
     raise AssertionError(f"reviewer did not observe {method} {route} {status}: {observed!r}")
 

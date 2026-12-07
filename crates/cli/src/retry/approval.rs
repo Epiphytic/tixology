@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -89,6 +92,17 @@ fn interrupted() -> bool {
     false
 }
 
+fn wait_for_approval(delay: Duration) {
+    let deadline = Instant::now() + delay;
+    while !interrupted() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
+}
+
 struct Approval<'a, 'transport> {
     request: &'a Request,
     url: &'a Url,
@@ -122,6 +136,7 @@ impl Approval<'_, '_> {
                 .as_str()
                 .is_none_or(|proposer| proposer.is_empty() || proposer == self.principal)
         {
+            self.waiting = false;
             return None;
         }
         Some(proposal)
@@ -155,37 +170,48 @@ impl Approval<'_, '_> {
                 || node["id"] != ticket.id
                 || node["version"] != ticket.base
             {
+                self.waiting = false;
                 return None;
             }
-            match status["status"].as_str()? {
-                "completed" => break,
-                "claimed" | "open" => {}
-                _ => return None,
+            match status["status"].as_str() {
+                Some("completed") => break,
+                Some("claimed" | "open") => {}
+                _ => {
+                    self.waiting = false;
+                    return None;
+                }
             }
-            if !self.recovery.pause(&Transient {
-                reason: "retained_work",
-                retry_after: Duration::ZERO,
-                not_sent: true,
-                error: unresolved(self.id),
-            }) || interrupted()
+            if !self.recovery.pause_with(
+                &Transient {
+                    reason: "retained_work",
+                    retry_after: Duration::ZERO,
+                    not_sent: true,
+                    error: unresolved(self.id),
+                },
+                wait_for_approval,
+            ) || interrupted()
             {
                 return None;
             }
             proposal = self.proposal()?;
-            if intent_digest(&proposal)? != digest {
+            if intent_digest(&proposal) != Some(digest) {
+                self.waiting = false;
                 return None;
             }
             if proposal["outcome"] != "pending" {
+                self.waiting = false;
                 return confirm(proposal, &self.principal, Some(&ticket));
             }
         }
         // Recheck the exact proposal and scope immediately before the sole
         // retry. The server atomically rechecks authorization and node version.
         proposal = self.proposal()?;
-        if intent_digest(&proposal)? != digest {
+        if intent_digest(&proposal) != Some(digest) {
+            self.waiting = false;
             return None;
         }
         if proposal["outcome"] != "pending" {
+            self.waiting = false;
             return confirm(proposal, &self.principal, Some(&ticket));
         }
         let deadline = self.recovery.deadline();

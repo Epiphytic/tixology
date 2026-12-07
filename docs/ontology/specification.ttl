@@ -803,10 +803,11 @@ c: 'For a bodyless approval POST within the recovery budget, the CLI uses the sa
 i: recoveryHead:crates\/cli\/src\/retry\/approval.rs, recoveryHead:crates\/cli\/src\/retry.rs,
   cliRecovery:crates\/cli\/src\/agent.rs, recoveryFollowup:integrations\/agent-turn\/scripts\/review-apply.py,
   recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
-  cl:retry\/approval.rs, cl:session.rs;
-c: 'If the recovery deadline expires or SIGINT, SIGTERM or SIGHUP stops the retained-work wait before the retry, the CLI returns exit 3 with empty stdout. Stderr reports that the last read showed a pending proposal. Use tix approvals show with the proposal ID to check the current decision. When retained work ends, run tix approve with the same ID only if the proposal is still pending and the reviewed version still matches.';
+  cl:retry.rs, cl:retry\/approval.rs, cl:session.rs;
+c: 'If the retained-work wait ends at the recovery deadline or because of SIGINT, SIGTERM or SIGHUP before the retry, the CLI returns exit 3 with empty stdout. If the last observations still support a pending proposal, stderr reports that the CLI last saw the proposal pending. Use tix approvals show with the proposal ID to check the current decision. When retained work ends, run tix approve with the same ID only if the proposal is still pending and the reviewed version still matches.';
+c: 'During the retained-work backoff, the CLI checks for a signal between sleeps of at most 50 milliseconds. If a later read shows a changed proposal intent, a different target or base version, or an invalid proposal identity, proposer or task status, the CLI gives the general instruction to inspect the proposal and target. If a later read shows that the proposal is no longer pending, the CLI gives the same instruction if it cannot confirm the outcome.';
 t: recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs, recoveryHead:qa\/approval_recovery.py,
-  recoveryFollowup:qa\/test_review_apply.py, qa:approval_recovery.py;
+  recoveryFollowup:qa\/test_review_apply.py, cl:retry\/approval\/tests.rs, qa:approval_recovery.py;
 r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange, :pendingApprovalWaitChange.
 
 :cliWatchRecovery a k:;
