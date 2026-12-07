@@ -2,7 +2,8 @@ use super::*;
 #[cfg(feature = "workflow-role-preview")]
 use crate::{
     workflow_build::DIGEST as BUILD_DISPATCH_PREVIEW_DIGEST,
-    workflow_hold::DIGEST as HOLD_PREVIEW_DIGEST, workflow_integration::INTEGRATION_PREVIEW_DIGEST,
+    workflow_hold::DIGEST as HOLD_PREVIEW_DIGEST,
+    workflow_integration::{INTEGRATION_PREVIEW_DIGEST, SINGLE_PARENT_PREVIEW_DIGEST},
     workflow_task_authorization::DIGEST as TASK_AUTHORIZATION_DIGEST,
 };
 use clap::{Args as ClapArgs, ValueEnum};
@@ -341,6 +342,12 @@ impl Args {
         if let Some(scope) = preview {
             let attempt_matches = artifact["attempt"] == scope.attempt;
             let workflow_digest = match (artifact["workflow_digest"].as_str(), attempt_matches) {
+                (Some(SINGLE_PARENT_PREVIEW_DIGEST), true) => SINGLE_PARENT_PREVIEW_DIGEST,
+                (Some(SINGLE_PARENT_PREVIEW_DIGEST), false) => {
+                    return Err(failure(
+                        "workflow artifact does not match the preview.8 attempt",
+                    ));
+                }
                 (Some(BUILD_DISPATCH_PREVIEW_DIGEST), true) => BUILD_DISPATCH_PREVIEW_DIGEST,
                 (Some(BUILD_DISPATCH_PREVIEW_DIGEST), false) => {
                     return Err(failure(
@@ -386,10 +393,11 @@ impl Args {
                         | HOLD_PREVIEW_DIGEST
                         | TASK_AUTHORIZATION_DIGEST
                         | BUILD_DISPATCH_PREVIEW_DIGEST
+                        | SINGLE_PARENT_PREVIEW_DIGEST
                 )
             {
                 return Err(input_error(
-                    "--request-changes requires preview.3 through preview.7",
+                    "--request-changes requires preview.3 through preview.8",
                 ));
             }
             let artifact_event_id = artifact["event_id"]
@@ -400,7 +408,10 @@ impl Args {
                 .as_i64()
                 .filter(|revision| *revision > 0)
                 .ok_or_else(|| failure("invalid preview artifact work revision"))?;
-            if workflow_digest == INTEGRATION_PREVIEW_DIGEST {
+            if matches!(
+                workflow_digest,
+                INTEGRATION_PREVIEW_DIGEST | SINGLE_PARENT_PREVIEW_DIGEST
+            ) {
                 crate::workflow_integration::verify_review_base(&self.repo, base, head)
                     .map_err(input_error)?;
             }
@@ -444,6 +455,7 @@ impl Args {
                     | HOLD_PREVIEW_DIGEST
                     | TASK_AUTHORIZATION_DIGEST
                     | BUILD_DISPATCH_PREVIEW_DIGEST
+                    | SINGLE_PARENT_PREVIEW_DIGEST
             )
         ) {
             return Err(input_error(
@@ -656,6 +668,12 @@ mod tests {
                 (REVIEWED_DIGEST, &[][..], approval),
                 (REWORK_DIGEST, &[][..], approval),
                 (REWORK_DIGEST, &["--request-changes"][..], changes),
+                (SINGLE_PARENT_PREVIEW_DIGEST, &[][..], approval),
+                (
+                    SINGLE_PARENT_PREVIEW_DIGEST,
+                    &["--request-changes"][..],
+                    changes,
+                ),
                 (BUILD_DISPATCH_PREVIEW_DIGEST, &[][..], approval),
                 (
                     BUILD_DISPATCH_PREVIEW_DIGEST,
@@ -776,6 +794,7 @@ mod tests {
             HOLD_PREVIEW_DIGEST,
             TASK_AUTHORIZATION_DIGEST,
             BUILD_DISPATCH_PREVIEW_DIGEST,
+            SINGLE_PARENT_PREVIEW_DIGEST,
         ] {
             artifact["workflow_digest"] = json!(digest);
             let sha = artifact["sha256"].as_str().unwrap();
@@ -841,6 +860,7 @@ mod tests {
             (HOLD_PREVIEW_DIGEST, "preview.5"),
             (TASK_AUTHORIZATION_DIGEST, "preview.6"),
             (BUILD_DISPATCH_PREVIEW_DIGEST, "preview.7"),
+            (SINGLE_PARENT_PREVIEW_DIGEST, "preview.8"),
         ] {
             artifact["workflow_digest"] = json!(digest);
             let error = options(&args)

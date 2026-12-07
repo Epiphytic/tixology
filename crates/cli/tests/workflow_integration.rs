@@ -35,6 +35,9 @@ mod preview {
     };
 
     const DIGEST: &str = "40930aaffd1e6581b77c3e8d1dc90795ff029de67830e57132f38de1e430f524";
+    const SINGLE_PARENT_DIGEST: &str =
+        "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
+    const SINGLE_PARENT_VERIFICATION: &str = "githubSingleParentReviewedTreeAttestation";
     const SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
     const REPO_ID: u64 = 9_007_199_254_740_993;
     const PR_ID: u64 = 9_007_199_254_740_995;
@@ -429,6 +432,274 @@ esac
                     "reported_merged_at":MERGED_SECOND,"verification":"githubMergeCommitAttestation"}
             })]
         );
+    }
+
+    fn squash_fixture() -> GitFixture {
+        let mut git = GitFixture::new();
+        let repo = git.root.path();
+        run_git(
+            repo,
+            &["switch", "--discard-changes", "--detach", &git.base],
+        );
+        run_git(repo, &["merge", "--squash", &git.head]);
+        run_git(repo, &["commit", "-m", "squash reviewed changes"]);
+        let squash = run_git(repo, &["rev-parse", "HEAD"]);
+        assert_ne!(squash, git.head);
+        assert_eq!(
+            run_git(repo, &["rev-list", "--parents", "-n", "1", &squash]),
+            format!("{squash} {}", git.base)
+        );
+        assert_eq!(run_git(repo, &["rev-parse", "HEAD^{tree}"]), git.tree);
+        run_git(repo, &["commit", "--allow-empty", "-m", "later target tip"]);
+        git.tip = run_git(repo, &["rev-parse", "HEAD"]);
+        git.merge = squash;
+        git
+    }
+
+    #[test]
+    fn classic_preview_refuses_a_real_squash_distinct_from_the_reviewed_head() {
+        let git = squash_fixture();
+        let github = Provider::new(&git, true);
+        let (output, sent) = github.exchange(
+            "record",
+            &git,
+            vec![miss("integrator"), context("integrator", &git)],
+        );
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("exactly two parents"));
+        assert!(sent.is_empty());
+    }
+
+    fn single_parent_context(kind: &'static str, git: &GitFixture) -> Step {
+        let mut step = context(kind, git);
+        step.value["workflow_digest"] = json!(SINGLE_PARENT_DIGEST);
+        step
+    }
+
+    #[test]
+    fn single_parent_cli_authorizes_and_records_the_exact_reviewed_tree() {
+        let git = squash_fixture();
+        let github = Provider::new(&git, false);
+        let (output, sent) = github.exchange(
+            "authorize",
+            &git,
+            vec![
+                miss("maintainer"),
+                single_parent_context("maintainer", &git),
+                Step {
+                    method: "POST",
+                    suffix: "integration-authorizations",
+                    status: 200,
+                    value: json!({"event_id":AUTH}),
+                },
+            ],
+        );
+        successful(&output);
+        assert_eq!(sent[0]["workflow_digest"], SINGLE_PARENT_DIGEST);
+        assert_eq!(sent[0]["pull_request"]["head"], git.head);
+        assert_eq!(sent[0]["pull_request"]["base"], git.base);
+
+        let github = Provider::new(&git, true);
+        let (output, sent) = github.exchange(
+            "record",
+            &git,
+            vec![
+                miss("integrator"),
+                single_parent_context("integrator", &git),
+                Step {
+                    method: "POST",
+                    suffix: "integrations",
+                    status: 200,
+                    value: json!({"event_id":AUTH}),
+                },
+            ],
+        );
+        successful(&output);
+        assert_eq!(
+            sent,
+            [json!({
+                "workflow_digest":SINGLE_PARENT_DIGEST,"expected_revision":9,"grant_id":"role-grant","idempotency_key":"operation",
+                "authorization_event_id":AUTH,"lease_generation":3,
+                "proof":{"pull_request_id":PR_ID.to_string(),"pull_request_number":"42",
+                    "base_repository_id":REPO_ID.to_string(),"head_repository_id":REPO_ID.to_string(),"target_ref":REF,
+                    "head":git.head,"merge_commit":git.merge,"first_parent":git.base,"merge_parent_count":1,
+                    "merge_tree":git.tree,"reviewed_head_tree":git.tree,"target_tip":git.tip,"target_contains_merge":true,
+                    "reported_merged_at":MERGED_SECOND,"verification":SINGLE_PARENT_VERIFICATION}
+            })]
+        );
+
+        let mut receipt = sent[0].clone();
+        receipt["event_id"] = json!(AUTH);
+        receipt["attempt"] = json!(2);
+        let github = Provider::new(&git, true);
+        let (output, sent) = github.exchange(
+            "record",
+            &git,
+            vec![Step {
+                status: 200,
+                value: receipt.clone(),
+                ..miss("integrator")
+            }],
+        );
+        successful(&output);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            receipt
+        );
+        assert!(sent.is_empty() && github.calls().is_empty());
+
+        for (field, value) in [
+            ("pull_request_number", json!("43")),
+            ("verification", json!("githubMergeCommitAttestation")),
+            ("merge_parent_count", json!(2)),
+            ("second_parent", json!(git.head)),
+        ] {
+            let mut wrong = receipt.clone();
+            wrong["proof"][field] = value;
+            let github = Provider::new(&git, true);
+            let (output, sent) = github.exchange(
+                "record",
+                &git,
+                vec![Step {
+                    status: 200,
+                    value: wrong,
+                    ..miss("integrator")
+                }],
+            );
+            assert!(
+                !output.status.success() && sent.is_empty() && github.calls().is_empty(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn single_parent_cli_refuses_inexact_git_objects_before_posting() {
+        for (scenario, expected) in [
+            ("classic", "exactly one parent"),
+            (
+                "fast-forward",
+                "must differ from the reviewed base and head",
+            ),
+            ("wrong-parent", "parent does not match the reviewed base"),
+            ("wrong-tree", "tree does not match"),
+            ("missing", "local Git"),
+            ("unreachable", "does not contain the exact merge commit"),
+        ] {
+            let mut git = squash_fixture();
+            let repo = git.root.path();
+            match scenario {
+                "classic" => {
+                    git.merge = run_git(
+                        repo,
+                        &[
+                            "commit-tree",
+                            &git.tree,
+                            "-p",
+                            &git.base,
+                            "-p",
+                            &git.head,
+                            "-m",
+                            "classic merge",
+                        ],
+                    );
+                    git.tip = git.merge.clone();
+                }
+                "fast-forward" => {
+                    git.merge = git.head.clone();
+                    git.tip = git.head.clone();
+                }
+                "wrong-parent" => {
+                    let other =
+                        run_git(repo, &["commit-tree", &git.tree, "-m", "different parent"]);
+                    git.merge = run_git(
+                        repo,
+                        &[
+                            "commit-tree",
+                            &git.tree,
+                            "-p",
+                            &other,
+                            "-m",
+                            "wrong parent result",
+                        ],
+                    );
+                    git.tip = git.merge.clone();
+                }
+                "wrong-tree" => {
+                    let base_tree =
+                        run_git(repo, &["rev-parse", &format!("{}^{{tree}}", git.base)]);
+                    git.merge = run_git(
+                        repo,
+                        &[
+                            "commit-tree",
+                            &base_tree,
+                            "-p",
+                            &git.base,
+                            "-m",
+                            "wrong tree result",
+                        ],
+                    );
+                    git.tip = git.merge.clone();
+                }
+                "missing" => git.merge = "f".repeat(40),
+                "unreachable" => git.tip = git.head.clone(),
+                _ => unreachable!(),
+            }
+            let github = Provider::new(&git, true);
+            let (output, sent) = github.exchange(
+                "record",
+                &git,
+                vec![
+                    miss("integrator"),
+                    single_parent_context("integrator", &git),
+                ],
+            );
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && sent.is_empty(),
+                "{scenario}: {error}"
+            );
+            assert!(error.contains(expected), "{scenario}: {error}");
+        }
+    }
+
+    #[test]
+    fn single_parent_cli_refuses_changed_provider_metadata_and_late_consent() {
+        let git = squash_fixture();
+        for (scenario, expected) in [
+            ("head", "merged with the reviewed head"),
+            ("target", "pinned repository, ref or number"),
+            ("repository", "repository identity changed"),
+            ("late-consent", "strictly after the authorization"),
+        ] {
+            let github = Provider::new(&git, true);
+            let mut context = single_parent_context("integrator", &git);
+            if scenario == "repository" {
+                github.write(
+                    "repo-after.json",
+                    &json!({"id":REPO_ID+1,"full_name":"Example/Project"}),
+                );
+            } else if scenario == "late-consent" {
+                context.value["authorization"]["recorded_at"] = json!(MERGED_SECOND * 1_000_000);
+            } else {
+                let mut pull: Value =
+                    serde_json::from_slice(&fs::read(github.0.path().join("pr.json")).unwrap())
+                        .unwrap();
+                match scenario {
+                    "head" => pull["head"]["sha"] = json!(git.base),
+                    "target" => pull["base"]["ref"] = json!("other-target"),
+                    _ => unreachable!(),
+                }
+                github.write("pr.json", &pull);
+            }
+            let (output, sent) = github.exchange("record", &git, vec![miss("integrator"), context]);
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && sent.is_empty(),
+                "{scenario}: {error}"
+            );
+            assert!(error.contains(expected), "{scenario}: {error}");
+        }
     }
 
     #[test]

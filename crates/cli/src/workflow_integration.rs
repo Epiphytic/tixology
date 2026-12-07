@@ -16,7 +16,49 @@ use std::{
 
 pub(super) const INTEGRATION_PREVIEW_DIGEST: &str =
     "40930aaffd1e6581b77c3e8d1dc90795ff029de67830e57132f38de1e430f524";
-const VERIFICATION: &str = "githubMergeCommitAttestation";
+pub(super) const SINGLE_PARENT_PREVIEW_DIGEST: &str =
+    "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
+
+#[derive(Clone, Copy)]
+enum IntegrationMethod {
+    Classic,
+    SingleParent,
+}
+
+impl IntegrationMethod {
+    fn for_digest(digest: &str) -> Option<Self> {
+        match digest {
+            INTEGRATION_PREVIEW_DIGEST => Some(Self::Classic),
+            SINGLE_PARENT_PREVIEW_DIGEST => Some(Self::SingleParent),
+            _ => None,
+        }
+    }
+
+    fn digest(self) -> &'static str {
+        match self {
+            Self::Classic => INTEGRATION_PREVIEW_DIGEST,
+            Self::SingleParent => SINGLE_PARENT_PREVIEW_DIGEST,
+        }
+    }
+
+    fn verification(self) -> &'static str {
+        match self {
+            Self::Classic => "githubMergeCommitAttestation",
+            Self::SingleParent => "githubSingleParentReviewedTreeAttestation",
+        }
+    }
+
+    fn matches_replayed_proof(self, proof: &Value) -> bool {
+        match self {
+            Self::Classic => true,
+            Self::SingleParent => {
+                proof["merge_parent_count"] == 1
+                    && proof["verification"] == self.verification()
+                    && proof.get("second_parent").is_none()
+            }
+        }
+    }
+}
 
 #[derive(Subcommand)]
 pub(super) enum IntegrationCommand {
@@ -73,6 +115,9 @@ impl Action {
     }
 
     fn check_replay(&self, scope: &Scope, receipt: &Value) -> std::result::Result<(), CliError> {
+        let method = receipt["workflow_digest"]
+            .as_str()
+            .and_then(IntegrationMethod::for_digest);
         let matched = match self {
             Self::Authorize => receipt["pull_request"]["number"] == scope.pr.as_str(),
             Self::Record {
@@ -83,10 +128,11 @@ impl Action {
                 receipt["proof"]["pull_request_number"] == scope.pr.as_str()
                     && receipt["authorization_event_id"] == *authorization_event
                     && receipt["lease_generation"] == *lease_generation
+                    && method.is_some_and(|method| method.matches_replayed_proof(&receipt["proof"]))
             }
         };
         if !matched
-            || receipt["workflow_digest"] != INTEGRATION_PREVIEW_DIGEST
+            || method.is_none()
             || receipt["attempt"] != scope.attempt
             || receipt["grant_id"] != scope.grant
             || receipt["idempotency_key"] != scope.operation_key
@@ -177,14 +223,15 @@ struct Authorization {
 }
 
 impl Context {
-    fn validate(&self, scope: &Scope) -> Result<()> {
-        if self.workflow_digest != INTEGRATION_PREVIEW_DIGEST
-            || self.attempt != scope.attempt
+    fn validate(&self, scope: &Scope) -> Result<IntegrationMethod> {
+        let method = IntegrationMethod::for_digest(&self.workflow_digest)
+            .ok_or("integration context does not match a supported preview digest")?;
+        if self.attempt != scope.attempt
             || self.work_revision <= 0
             || self.base == self.head
             || self.ontology_event_id == self.technical_event_id
         {
-            return Err("integration context does not match the exact preview.4 attempt".into());
+            return Err("integration context does not match the exact pinned attempt".into());
         }
         for id in [
             &self.artifact_event_id,
@@ -199,7 +246,7 @@ impl Context {
         checked_oid(&self.base)?;
         checked_oid(&self.head)?;
         self.integration_target.validate()?;
-        Ok(())
+        Ok(method)
     }
 
     fn authorization(&self, event: &str, pr: &Decimal) -> Result<&Authorization> {
@@ -262,7 +309,8 @@ struct Proof<'a> {
     head: &'a str,
     merge_commit: String,
     first_parent: String,
-    second_parent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    second_parent: Option<String>,
     merge_parent_count: u8,
     merge_tree: String,
     reviewed_head_tree: String,
@@ -312,10 +360,10 @@ impl IntegrationCommand {
         let context: Context =
             serde_json::from_value(query(Request::new(Method::GET, context_route, None))?)
                 .map_err(|_| failure("invalid integration context response"))?;
-        context.validate(&scope).map_err(failure)?;
+        let method = context.validate(&scope).map_err(failure)?;
         let target = &context.integration_target;
         let common = SignedScope {
-            workflow_digest: INTEGRATION_PREVIEW_DIGEST,
+            workflow_digest: method.digest(),
             expected_revision: context.work_revision,
             grant_id: &scope.grant,
             idempotency_key: &scope.operation_key,
@@ -357,7 +405,13 @@ impl IntegrationCommand {
                     .map_err(failure)?;
                 let local = git::LocalGit::open(&repo).map_err(input_error)?;
                 let merge = local
-                    .verify_merge(&context.base, &context.head, &merged.merge_commit, &tip)
+                    .verify_merge(
+                        method,
+                        &context.base,
+                        &context.head,
+                        &merged.merge_commit,
+                        &tip,
+                    )
                     .map_err(input_error)?;
                 let body = IntegrationBody {
                     scope: common,
@@ -372,14 +426,14 @@ impl IntegrationCommand {
                         head: &context.head,
                         merge_commit: merged.merge_commit,
                         first_parent: merge.first_parent,
+                        merge_parent_count: 1 + u8::from(merge.second_parent.is_some()),
                         second_parent: merge.second_parent,
-                        merge_parent_count: 2,
                         merge_tree: merge.merge_tree,
                         reviewed_head_tree: merge.reviewed_head_tree,
                         target_tip: tip,
                         target_contains_merge: true,
                         reported_merged_at: merged.reported_merged_at,
-                        verification: VERIFICATION,
+                        verification: method.verification(),
                     },
                 };
                 query(Request::new(

@@ -1,4 +1,4 @@
-use super::{checked_oid, process_output};
+use super::{IntegrationMethod, checked_oid, process_output};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -24,7 +24,7 @@ struct Commit {
 
 pub(super) struct MergeProof {
     pub(super) first_parent: String,
-    pub(super) second_parent: String,
+    pub(super) second_parent: Option<String>,
     pub(super) merge_tree: String,
     pub(super) reviewed_head_tree: String,
 }
@@ -189,6 +189,7 @@ impl<'a> LocalGit<'a> {
 
     pub(super) fn verify_merge(
         &self,
+        method: IntegrationMethod,
         base: &str,
         head: &str,
         merge: &str,
@@ -199,14 +200,36 @@ impl<'a> LocalGit<'a> {
         let merge_commit = self.commit(merge)?;
         let _tip = self.commit(tip)?;
         self.require_review_base(base, head)?;
-        let [first_parent, second_parent] = merge_commit.parents.as_slice() else {
-            return Err("integration requires a classic Git merge with exactly two parents".into());
+        let (first_parent, second_parent) = match (method, merge_commit.parents.as_slice()) {
+            (IntegrationMethod::Classic, [first_parent, second_parent]) => {
+                if first_parent != base || second_parent != head {
+                    return Err(
+                        "Git merge parents do not match the reviewed base and head in order".into(),
+                    );
+                }
+                (first_parent, Some(second_parent.clone()))
+            }
+            (IntegrationMethod::Classic, _) => {
+                return Err(
+                    "integration requires a classic Git merge with exactly two parents".into(),
+                );
+            }
+            (IntegrationMethod::SingleParent, [first_parent]) => {
+                if merge == base || merge == head {
+                    return Err("single-parent integration result must differ from the reviewed base and head".into());
+                }
+                if first_parent != base {
+                    return Err(
+                        "single-parent integration result parent does not match the reviewed base"
+                            .into(),
+                    );
+                }
+                (first_parent, None)
+            }
+            (IntegrationMethod::SingleParent, _) => {
+                return Err("integration requires a Git result with exactly one parent".into());
+            }
         };
-        if first_parent != base || second_parent != head {
-            return Err(
-                "Git merge parents do not match the reviewed base and head in order".into(),
-            );
-        }
         if merge_commit.tree != head_commit.tree
             || self.line(&["cat-file", "-t", &head_commit.tree])? != "tree"
         {
@@ -221,7 +244,7 @@ impl<'a> LocalGit<'a> {
         }
         Ok(MergeProof {
             first_parent: first_parent.clone(),
-            second_parent: second_parent.clone(),
+            second_parent,
             merge_tree: merge_commit.tree,
             reviewed_head_tree: head_commit.tree,
         })
