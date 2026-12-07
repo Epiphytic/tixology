@@ -1766,7 +1766,8 @@ ev: b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-t
 
 :boundGitActivityChange a pr:;
 l: 'feat(actions): record Git activity for bound host runs';
-no: 52; :url <pull/52>; s: 'open';
+no: 52; :url <pull/52>; s: 'merged';
+m: c:8b74606411de2fb2808deecb572e2db5408a2dab; at: '2026-12-06T08:24:03Z'^^dt:;
 f: :agentActivityPlan, :boundHostActivityChange;
 on: :boundGitActivity, :boundHostActivity, :taskActionEvidence, hooks:, rg:;
 n: 'Delivers Git evidence from phase 3 of the agent activity dashboard plan. Adds host-local command and ref observations under the existing A2 outbox binding. Extends the version 1 Git ref payload to distinguish repository and worktree scopes and to represent a symbolic HEAD change at the same object ID. Keeps separate author and commit timestamps. Twelve real Git fixtures exercise custom hooks, read and failure evidence, external changes, symbolic HEAD transitions, simultaneous linked worktrees, exclusion, batch receipts and unavailable storage. Independent Claude review identified two gaps. Follow-up regressions verify that a newly excluded ref produces a gap without exposing its name and that an unavailable collector import preserves Git output and exit status. A broader independent review reproduced cross-task shared-ref name exposure and false HEAD attribution after a transient nested run. The collector now fences snapshot comparisons with local run presence, suppresses ambiguous evidence and resets its baseline. A SQLite contention fixture verifies that successful collection resumes with a coverage gap before reporting further changes. A separate fixture verifies that a continuing observation failure records its closing interval when the checkout returns. The launcher fixture checks distinct signed runs across a supervised handoff. The eight signed HTTP action tests passed on native SQLite and local workerd, including round-trip and exact replay of real collector envelopes, acceptance of symbolic targets and rejection of invalid scope or unknown fields. Reconciles both repository ontologies and records the verified merge of PR 49.';
@@ -1802,7 +1803,8 @@ ev: c:9ed1dcbf485fc70812f1b7378ba5b1fde53dc40b, cs:agent.rs.
 
 :deterministicRdfUploadA2Change a pr:;
 l: 'feat(rdf): pack deterministic v1 publication manifests';
-no: 51; :url <pull/51>; s: 'open';
+no: 51; :url <pull/51>; s: 'merged';
+m: c:0fc81cf926675964c2089d46b78619fe128e9926; at: '2026-12-06T08:01:29Z'^^dt:;
 i: 'rdf-publication-a2';
 f: :deterministicRdfUploadA1Change, :linkedRdfPublicationPlan;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding, rg:;
@@ -1816,3 +1818,28 @@ in: :deterministicRdfUploadA2Change;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding;
 n: 'Add parts greedily in parser emission order within the v1 byte and statement bounds. The ordered manifest binds the supplied external base and each part length, statement count and SHA-256 digest independently of credentials and timestamps. Binary encoding keeps a maximum-length manifest under the existing raw request cap.';
 ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs.
+
+:history :includes :documentContinuousDeliveryPurposeChange.
+
+:documentContinuousDeliveryPurposeChange a pr:;
+l: 'docs: explain evolving intent at tix intake';
+no: 56; :url <pull/56>; s: 'open';
+i: 'document-continuous-delivery-purpose';
+on: sp:, :projectPurpose, :currentOntologyIntake, rg:;
+n: 'Expresses the project purpose in the README and assigns it a stable IRI in the repository specification. Assesses current scoped claim intake, records the gap in discovery of authorized intersecting active tix, and explains the project workflow for grounding agents in accepted intent. The documentation update applies ASD-STE100 to the landing pages and directs agents to the ontology README. The implementation plan covers discovery of related work, changes since the previous claim, and tests of the final agent prompt. Reconciles the confirmed merges of PRs 51 and 52.';
+ev: <pull/56>, <pull/56/files>, b:README.md, b:AGENTS.md, ontology:README.md, b:docs\/intent-at-intake.md,
+  <blob/main/docs/superpowers/plans/2026-12-06-current-intent-at-claim.md>, st:, ht:, ot:, <pull/51>, <pull/52>.
+
+:groundAgentsAtEachClaim a d:;
+l: 'Use each claim to ground agents in current authorized project intent';
+in: :documentContinuousDeliveryPurposeChange;
+on: :projectPurpose, :claimContext, :currentOntologyIntake;
+n: 'Current scoped intake lets a worker revisit accepted project knowledge with each claim while retaining pinned execution context. Use visibility checks when grounding agents in linked intent and when discovering intersecting work. Record active-tix intersection discovery as a product goal until intake implements it.';
+ev: b:docs\/intent-at-intake.md, test:agent_context.rs, st:.
+
+:documentPurposeForPeopleAndAgents a d:;
+l: 'Use separate entry points for people and agents';
+in: :documentContinuousDeliveryPurposeChange;
+on: :projectPurpose, rg:;
+n: 'Use the main landing pages to explain how changes during a build affect the next claim. Keep the graph specification and instructions for agents in the ontology README. Require ASD-STE100 for all project documentation.';
+ev: b:AGENTS.md, b:README.md, ontology:README.md, b:crates\/cli\/README.md, b:integrations\/agent-turn\/README.md, <pull/56/files>.
