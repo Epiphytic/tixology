@@ -1,6 +1,6 @@
 """Exercise ordinary agent-launch --loop with a real CLI, scoped signers and a disposable server.
 
-Run from qa/secret-service.sh or inside a private Linux Secret Service. Only the model
+Run from qa/ordinary-handoff.sh or inside a private Linux Secret Service. Only the model
 process is scripted. Every claim, hook, heartbeat and status check uses the real service.
 """
 import argparse
@@ -88,12 +88,16 @@ def main():
     parser.add_argument("--native-server", type=Path)
     options = parser.parse_args()
     if sys.platform != "linux" or os.environ.get("TIX_QA_PRIVATE_SESSION") != "1":
-        parser.error("use the disposable Secret Service in qa/secret-service.sh")
+        parser.error("use the disposable Secret Service in qa/ordinary-handoff.sh")
     host = native if options.host == "native" else worker
     kwargs = {"executable": options.native_server.resolve()} if options.host == "native" and options.native_server else {}
     with tempfile.TemporaryDirectory(prefix="tix-handoff-") as directory:
         root = Path(directory)
         with host(root / "server", **kwargs) as url:
+            subprocess.run(["cargo", "test", "--locked", "--manifest-path",
+                            str(PLUGIN.parents[1] / "qa/Cargo.toml"), "--test", "claim_review",
+                            "--test", "detached_claim_review"],
+                           env=dict(os.environ, TIXOLOGY_TEST_URL=url), check=True)
             for outcome in ("review", "hold", "crash"):
                 case = root / outcome
                 case.mkdir()
