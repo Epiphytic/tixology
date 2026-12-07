@@ -117,6 +117,9 @@ c: 'At preview.10 qualification, default builds on both hosts installed schema 3
 c: 'Version 36 records the owning phase and its acceptance with the frozen integration target for an explicitly accepted preview.11 child. Storage guards keep the containing phase membership and the recorded acceptance fixed. Phase progress can still change. Both hosts install schema 36 in default builds. The signed upgrade from version 35 preserves the exact preview.10 invalidation receipt and standalone target.';
 c: 'Signed upgrades to schema 36 preserve the exact preview.1 builder lease and artifact submission receipts from schema 26 and the exact preview.2 ontology and technical review receipts from schema 27. The saved artifacts and scoped workflow status also stay the same on both hosts.';
 c: 'Version 37 adds immutable phase progress epochs, coverage reviewer designations and coverage receipts. Both hosts install this schema in default builds. The upgrade starts each existing phase at epoch 1 and preserves its progress. The header and all child records of a coverage receipt commit together. The signed upgrade from schema 36 preserves the exact preview.11 closeout receipt and its use as coverage evidence.';
+c: 'Version 38 adds the partial grant index for scoped builder readiness. Version 39 adds an exact enrollment grant wake version, one current deadline ticket per builder attempt and an index for due tickets. Both hosts install the schema. The upgrade backfills outstanding preview.11 deadlines and leaves existing grant versions at zero. Opt-in host maintenance processes the deadlines.';
+i: m:0039_workflow_builder_direct_wake.sql;
+t: dt:workflow_builder_direct_wake_storage.rs, qa:workflow_builder_direct_wake_preview.py;
 i: w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql, w2PhaseCoverage:crates\/domain\/src\/lib.rs;
 t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
   w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py, w2PhaseCoverage:crates\/worker\/tests\/local.py,
@@ -1881,6 +1884,24 @@ t: w2BuilderReady:qa\/workflow_builder_ready_preview.py, <https://github.com/Epi
 r:seeAlso :workflowPhaseChildPreview, :workflowLegacyFencing, :workflowBuildDispatchPreview,
   :workflowPluginQualification, :w2dBuilderReadyPreviewChange, :migrations, :pr77,
   <https://github.com/Epiphytic/tixology/pull/77/files>.
+
+:workflowBuilderDirectWakePreview a k:;
+u: :workflowBuilderReadyPreview;
+l: 'Scoped direct builder wake state';
+c: 'The nondefault workflow-role-preview feature provides signed GET /workflow/builder-ready/changes?grant=ID for one exact enrollment grant on a frozen predetermined-tree preview.11 pin. The server checks current task read access with a read-only direct or pooled check and the caller’s exact live enrollment authority. Missing, hidden or stale grant scope returns 404. The query accepts one grant ID and at most 512 bytes. A malformed or repeated parameter returns 400. The route requires an opt-in host.';
+c: 'The response has profile builder-direct-v1, a nonnegative decimal string version and the Boolean lease_active. A grant without a version row reads as zero. Lease activity uses the latest immutable claim, its exclusive deadline and the absence of a committed artifact receipt for that attempt. This read leaves wake versions and lease tickets untouched. A caller can reread readiness and use the existing explicit claim when it sees a change. Fresh claim eligibility continues to check the current revision and prerequisites.';
+c: 'Initial or replacement enrollment, a fresh builder claim and artifact commit increment the exact grant version in the state transaction. Artifact commit removes its deadline ticket. Exact replay returns the existing receipt without another increment. Committed deadlines remain tied to the frozen pin when the active project package changes.';
+c: 'Opt-in maintenance consumes at most 128 due tickets per pass in index order. It increments the version only for the exact current uncommitted lease and discards stale tickets without an increment. Native SQLite discovers backfilled deadlines after lazy migration and on restart. Local workerd arms persisted deadlines on cold activation and includes the deadline in the alarm transaction. Expiry can update the version without a further request. The ordinary queue and watch retain their behavior.';
+i: d:lib.rs, <crates/domain/src/workflow_role_preview/builder_wake.rs>,
+  <crates/domain/src/workflow_role_preview/builder_ready.rs>, n:store.rs, w:lib.rs,
+  m:0039_workflow_builder_direct_wake.sql;
+t: dt:workflow_builder_direct_wake_storage.rs, qa:workflow_builder_direct_wake_preview.py,
+  n:store.rs, wt:local.py;
+r:seeAlso :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview, :workflowLegacyFencing,
+  :migrations, :w2dBuilderDirectWakePreviewChange, :expireDirectBuilderWakeFromExactTicket.
+
+:workflowBuilderReadyPreview r:seeAlso :workflowBuilderDirectWakePreview.
+:migrations r:seeAlso :workflowBuilderDirectWakePreview.
 
 :workflowBuilderRoleLeasePreview r:seeAlso :workflowBuilderReadyPreview.
 :workflowPhaseChildPreview r:seeAlso :workflowBuilderReadyPreview.

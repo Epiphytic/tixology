@@ -3931,7 +3931,10 @@ ev: test:workflow_role_preview.rs, qa:workflow_role_preview.py.
 
 :w2cReviewRoleLeasePreviewChange a pr:;
 l: 'feat(workflow): require independent leases for preview artifact reviews';
-no: 66; :url <pull/66>; s: 'open';
+no: 66; :url <pull/66>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:11:49Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/66#issuecomment-7489936267>, c:024ef29bb270531292adae4ec55634f2b6ddba60, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cBuilderRoleLeasePreviewChange;
 on: :workflowReviewRoleLeasePreview, :workflowBuilderRoleLeasePreview, :workflowRuntimePinning,
   :workflowArtifactSubmission, :workflowArtifactReview, :cliWorkflowReview, :workflowPackageValidation,
@@ -3991,7 +3994,10 @@ ev: b:crates\/domain\/src\/workflow_role_preview.rs, b:crates\/domain\/src\/work
 
 :w2cReworkRoleLeasePreviewChange a pr:;
 l: 'feat(workflow): reenroll preview work after requested changes';
-no: 67; :url <pull/67>; s: 'open';
+no: 67; :url <pull/67>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:11:54Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/67#issuecomment-7489939082>, c:dc77ad5813a58294f3faec070c50848d659f1d10, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cReviewRoleLeasePreviewChange;
 on: :workflowReworkRoleLeasePreview, :workflowRuntimePinning, :workflowPackageValidation,
   :workflowPackageEvaluation, :officialWorkflowSourceInventory, :workflowProjectActivation,
@@ -4064,7 +4070,10 @@ ev: w2Rework:crates\/cli\/src\/workflow_review.rs,
 
 :w2cTaskIntegrationPreviewChange a pr:;
 l: 'feat(workflow): record scoped classic GitHub merge evidence';
-no: 68; :url <pull/68>; s: 'open';
+no: 68; :url <pull/68>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:11:56Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/68#issuecomment-7489940496>, c:0fa062518ac8d676d178a1fcb9cb24fabb612360, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cReworkRoleLeasePreviewChange;
 on: :workflowTaskIntegrationPreview, :cliWorkflowIntegrationPreview, :workflowRuntimePinning,
   :workflowPackageValidation, :workflowPackageEvaluation, :workflowArtifactReview, mg:, rg:;
@@ -4112,7 +4121,10 @@ ev: b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0029_workflow_tas
 
 :w2cBuilderHoldPreviewChange a pr:;
 l: 'feat(workflow): persist scoped builder holds and checkpoint recovery';
-no: 69; :url <pull/69>; s: 'open';
+no: 69; :url <pull/69>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:12:00Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/69#issuecomment-7489942104>, c:3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cTaskIntegrationPreviewChange;
 on: :workflowBuilderHoldPreview, :cliWorkflowBuilderHoldPreview, :workflowRuntimePinning,
   :workflowPackageValidation, :workflowPackageEvaluation, mg:, rg:;
@@ -4147,7 +4159,10 @@ ev: b:crates\/domain\/fixtures\/role-lease-hold-predetermined-tree.ttl,
 
 :w2cTaskAuthorizationPreviewChange a pr:;
 l: 'feat(workflow): authorize optional tasks before independent phase intake';
-no: 70; :url <pull/70>; s: 'open';
+no: 70; :url <pull/70>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:12:03Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/70#issuecomment-7489943704>, c:ddfce2fbfd86b952a4e1b56c5a594460a735d757, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cBuilderHoldPreviewChange;
 on: :workflowTaskAuthorizationPreview, :cliWorkflowTaskAuthorizationPreview, :workflowRuntimePinning,
   :workflowPhaseIntake, :cliWorkflowReview, :workflowPackageValidation, :workflowPackageEvaluation, mg:, rg:;
@@ -4191,7 +4206,10 @@ ev: b:crates\/domain\/src\/workflow_task_authorization_preview.rs, b:crates\/dom
 
 :w2cBuildDispatchPreviewChange a pr:;
 l: 'feat(workflow): record builder start and explicit artifact dispatch';
-no: 71; :url <pull/71>; s: 'open';
+no: 71; :url <pull/71>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:12:07Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/71#issuecomment-7489944982>, c:2fb32cf9c20dca49bd5200e6080efde95dd2af88, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cTaskAuthorizationPreviewChange;
 on: :workflowBuildDispatchPreview, :cliWorkflowBuildDispatchPreview, :workflowRuntimePinning,
   :workflowPackageValidation, :workflowPackageEvaluation, :workflowPluginQualification,
@@ -4236,7 +4254,10 @@ ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
 
 :w2cSingleParentIntegrationPreviewChange a pr:;
 l: 'feat(workflow): attest reviewed single-parent integration';
-no: 72; :url <pull/72>; s: 'open';
+no: 72; :url <pull/72>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:12:13Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/72#issuecomment-7489948172>, c:f899494f7522312a67a108dc55c7946ab8bd412b, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cBuildDispatchPreviewChange;
 on: :workflowSingleParentIntegrationPreview, :cliWorkflowSingleParentIntegrationPreview,
   :workflowTaskIntegrationPreview, :workflowRuntimePinning, :workflowBuildDispatchPreview,
@@ -4273,7 +4294,10 @@ ev: b:crates\/cli\/src\/workflow_integration\/git.rs,
 
 :w2cTerminalCloseoutPreviewChange a pr:;
 l: 'feat(workflow): apply signed terminal closeout';
-no: 73; :url <pull/73>; s: 'open';
+no: 73; :url <pull/73>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:12:16Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/73#issuecomment-7489949714>, c:c7dd8a8017551953ab57e718dc47d1270312f07a, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cSingleParentIntegrationPreviewChange;
 on: :workflowTerminalCloseoutPreview, :cliWorkflowTerminalCloseoutPreview, :workflowRuntimePinning,
   :workflowSingleParentIntegrationPreview, :workflowPackageValidation, :workflowPackageEvaluation,
@@ -4327,7 +4351,10 @@ ev: ms:0034_workflow_terminal_closeout.sql, b:crates\/domain\/src\/task_revision
 
 :w2cChangedHeadPreviewChange a pr:;
 l: 'feat(workflow): require fresh review after integration head changes';
-no: 74; :url <pull/74>; s: 'open';
+no: 74; :url <pull/74>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:12:19Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/74#issuecomment-7489951297>, c:d584247017de0f552a8bd6f6bc99d01bd3ef359e, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cTerminalCloseoutPreviewChange;
 on: :workflowChangedHeadPreview, :cliWorkflowChangedHeadPreview, :workflowRuntimePinning,
   :workflowPackageValidation, :workflowPackageEvaluation, :workflowReworkRoleLeasePreview,
@@ -4404,7 +4431,10 @@ ev: w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
 
 :w2cPhaseChildPreviewChange a pr:;
 l: 'feat(workflow): bind reviewed child tix to accepted phases';
-no: 75; :url <pull/75>; s: 'open';
+no: 75; :url <pull/75>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:12:23Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/75#issuecomment-7489952864>, c:25474ee5aa240786b1f19035cdb0c513d148cf65, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cChangedHeadPreviewChange;
 on: :workflowPhaseChildPreview, :cliWorkflowPhaseChildPreview, :workflowRuntimePinning, :phaseAcceptanceGates,
   :workflowPackageEvaluation, :workflowProjectActivation, :cliWorkflowIntegrationPreview, mg:, rg:;
@@ -4461,7 +4491,10 @@ ev: w2PhaseChild:crates\/domain\/src\/workflow_integration_preview.rs,
 
 :pr76 a pr:;
 l: 'feat(workflow): attest declared phase child closeouts';
-no: 76; :url <pull/76>; s: 'open';
+no: 76; :url <pull/76>; s: 'closed';
+n: 'GitHub closed this draft as superseded at 2026-12-07T17:12:26Z. Its reviewed head is in main through PR 77.';
+r:seeAlso :pr77;
+ev: <pull/76#issuecomment-7489954361>, c:a6beb316482d6a31489f63870dd4868a6d09467e, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :w2cPhaseChildPreviewChange;
 on: :workflowPhaseCoveragePreview, :cliWorkflowPhaseCoveragePreview, :workflowRuntimePinning, :workflowPhaseChildPreview,
   :phaseAcceptanceGates, mg:, rg:;
@@ -4523,7 +4556,10 @@ ev: c:6fe68a076fc17296601fd67de0817699b98cec2a, c:3d45a6ea9cd9316c08a2804919844a
 
 :pr77 a pr:;
 l: 'feat(workflow): integrate managed handoff lifecycle, recovery and readiness previews';
-no: 77; :url <pull/77>; s: 'open';
+no: 77; :url <pull/77>; s: 'merged';
+m: c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e; at: '2026-12-07T17:11:08Z'^^dt:;
+n: 'GitHub merged the reviewed cumulative head 1e0e1f9 into main at eb7aa4b. Main includes the original reviewed heads of PRs 66 through 76. GitHub closed those individual drafts as superseded.';
+ev: <pull/77>, c:1e0e1f9fa0d145fdfec3996ab4825feb913cf9ec, c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e;
 f: :pr76, :w2bInitialSourceInventoryChange, :workflowRuntimePinningChange;
 on: :cliWorkflowCatalog, :workflowRuntimePinning, :workflowBuilderRoleLeasePreview, :workflowReviewRoleLeasePreview,
   :workflowReworkRoleLeasePreview, :workflowTaskIntegrationPreview, :workflowBuilderHoldPreview,
@@ -4610,3 +4646,40 @@ ev: w2BuilderReady:migrations\/0038_workflow_builder_ready_index.sql,
   w2BuilderReady:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
   w2BuilderReady:crates\/domain\/tests\/workflow_builder_ready_index.rs,
   w2BuilderReady:qa\/workflow_builder_ready_preview.py.
+
+
+:history :includes :w2dBuilderDirectWakePreviewChange.
+
+:w2dBuilderDirectWakePreviewChange a :Change;
+l: 'Persist direct wake state for the managed builder';
+f: :w2dBuilderReadyPreviewChange;
+i: 'workflow-w2d-direct-builder-wake';
+on: :workflowBuilderDirectWakePreview, :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview,
+  :workflowPhaseChildPreview, :workflowLegacyFencing, mg:, rg:;
+n: 'The reviewed work at 465baac was reconciled at b435331 with main at eb7aa4b, the actual consolidated merge of PR 77. Schema 39 adds a per-grant wake version and durable lease deadline tickets for the frozen exact preview.11 pin. The project can deactivate or change its active package without replacing that pin or its wake identity.';
+n: 'The signed poll resolves one exact live enrollment grant. It reports a version and a lease status, so the caller can recheck readiness and use the existing explicit claim. The host owns expiry maintenance. Inherited phase wake sources, release and covered-by remain outside this direct wake increment.';
+n: 'Schema 39 carries the public frozen pin digest in both build modes. Package inventory checks use the authored preview Turtle and executable readiness and wake diagnostics to verify feature isolation.';
+v: 'The reconciled native SQLite and local workerd hosts passed signed enrollment, claim, quiet expiry, artifact commit and replay checks. A changed project activation left the old frozen pin eligible for the direct wake. The restart fixture checked expiry without polling. The schema 38 upgrade preserved exact lease replay and made its deadline visible to maintenance on the first signed read. A separate fixture on each host installed schema 39 in a default build before a cold preview read armed the existing deadline.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_builder_direct_wake_preview.py HOST SIGNER HOST_CONFIG, with native or worker as HOST and the matching executable or local Wrangler configuration. Use --expect-default for signed and unsigned route denial, --restart-active for a persisted active lease, or --previous-config with the schema 38 opt-in host. Add --previous-default-config to install schema 39 using a default host before the preview restart.';
+v: 'cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_builder_direct_wake_storage passed ten raw SQLite cases. The indexed due workload put 129 tickets on the same microsecond deadline. The query selected 128 in index order without a temporary sort. Removing that batch left the last ticket due. The tests check failed-write rollback, stale generations, submitted lease exclusion and backfill with no synthetic version.';
+v: 'After one warm read, an inline sampler sent 30 signed Native requests for the same enrollment grant under parallel qualification load. It used builder actor 3 and the signed wake fixture target. The p95 was 18.325 ms.';
+v: 'Local workerd drained 129 tied deadline tickets in two passes. The 128 stale tickets produced no grant version and the one live ticket produced one increment. The committed artifact case removed its ticket before restart. A quiet wait produced no later increment.';
+v: 'The signed local Workerd storage-probe fixture forces an alarm failure on claim and artifact commit. The failed claim returns 500 and leaves generation zero and version one. Its retry reaches generation one and version two. The failed commit returns 500, leaves that lease active and keeps version two. Its retry commits the artifact and advances to version three. Run the direct wake harness with --fail-alarm on the storage-probe build.';
+v: 'The local Workerd sampler queried one grant per request. After five warm-up requests, the nearest-rank p95 across 30 signed reads was 7.284 ms.';
+ev: c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e, c:465baac466fd987219f60802f4110a0d80892c9f,
+  c:b4353319120817a6ac9e93b1da4658bd6b0bfd13, c:9922c7f7a38353ba1c48221977d76e238513055d,
+  c:9b4a15d7bb0b48d3659ff7cd523e91d76a8d4788, c:1e53ab127348791f90d8e77e5efa5f4848e208fa,
+  b:crates\/domain\/src\/workflow_role_preview\/builder_wake.rs,
+  b:crates\/domain\/tests\/workflow_builder_direct_wake_storage.rs,
+  b:crates\/native\/src\/store.rs, b:crates\/worker\/src\/lib.rs,
+  b:migrations\/0039_workflow_builder_direct_wake.sql,
+  qa:workflow_builder_direct_wake_preview.py, qa:workflow_role_preview.py, st:, ht:, ot:.
+
+:expireDirectBuilderWakeFromExactTicket a d:;
+l: 'Consume current builder deadlines under the exact lease identity';
+in: :w2dBuilderDirectWakePreviewChange;
+on: :workflowBuilderDirectWakePreview, :workflowBuilderRoleLeasePreview, mg:;
+n: 'Backfill outstanding preview.11 deadlines without changing the starting wake version or existing signed receipts. Process due tickets in indexed batches. Check the current attempt, generation, grant, deadline, pin and receipt before incrementing the version. Retire stale tickets without incrementing the wake. The recorded lease supplies the current activity flag even while the maintenance pass is pending.';
+ev: c:465baac466fd987219f60802f4110a0d80892c9f,
+  b:migrations\/0039_workflow_builder_direct_wake.sql,
+  b:crates\/domain\/src\/workflow_role_preview\/builder_wake.rs, qa:workflow_builder_direct_wake_preview.py.
