@@ -824,6 +824,13 @@ impl Operation<'_> {
             json!(self.req.now),
         ]);
         if let Some(ready) = input.review_ready {
+            self.check_readiness_successor(
+                id,
+                &input.claim,
+                &ready.generation,
+                input.revision.ok_or_else(Failure::internal)?,
+                &ready.artifact_head,
+            )?;
             params.extend([
                 json!(ready.generation),
                 json!(ready.artifact_head),
