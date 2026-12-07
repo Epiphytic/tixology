@@ -5,9 +5,10 @@ from contextlib import closing
 import http.client
 import json
 import math
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic, perf_counter_ns, sleep, time
+from time import monotonic, perf_counter_ns, sleep, time, time_ns
 from urllib.parse import urlencode, urlsplit
 
 from run import native, worker
@@ -96,7 +97,9 @@ def exercise(host, options, signer):
             assert send("GET", path, actor=4)["work_revision"] == revision
             assert ready(send, actor=4) == {"tasks": [], "next_cursor": None}
             assert unsigned_status(origin) in (401, 403)
-            send("GET", READY + "?limit=1&limit=1", actor=3, expect=400)
+            for invalid in ("limit=1&limit=1", "limit=0", "limit=65", "limit=01", "cursor=",
+                            "unknown=1", "cursor=" + "a" * 512):
+                send("GET", READY + "?" + invalid, actor=3, expect=400)
 
             first_claim = from_ready(first, "short-builder-lease", seconds=3)
             send("POST", path + "/leases", first_claim, actor=4, expect=403)
@@ -216,6 +219,8 @@ def cursor_scope(host, options, signer):
         send("GET", other_project + "/workflow/builder-ready" + query, actor=3, expect=400)
         for invalid in ("x" + cursor[1:], cursor[:-1] + ("a" if cursor[-1] != "a" else "b")):
             send("GET", READY + "?" + urlencode({"cursor": invalid}), actor=3, expect=400)
+        send("POST", PROJECT + f"/keys/{BUILDER}/revoke")
+        send("GET", READY + query, actor=3, expect=403)
     print("Builder-ready cursor seeks by exact grant and rejects changed version, scope and binding")
 
 
@@ -225,6 +230,68 @@ def default_denial(host, options, signer):
         signed(origin, signer, "GET", READY, expect=404)
         assert unsigned_status(origin) in (401, 403, 404)
     print("Default host refused signed and unsigned managed builder-ready requests")
+
+
+def pending_revision(host, options, signer):
+    task = "ready-pending-revision"
+    with TemporaryDirectory(prefix="workflow-builder-ready-pending-") as state:
+        with host(state, crash_on_exit=True, **options) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            bootstrap(send, digest=DIGEST, phase=False)
+            prefix = node(send, task)
+            send("POST", prefix + "/accept", {
+                "workflow_digest": DIGEST, "enrollment_issuer": ISSUER, "integration_target": TARGET,
+            })
+            path, revision, grant, _ = enroll_initial_attempt(send, task, digest=DIGEST)
+            expected = ready_row(task, revision, grant, 0)
+            assert ready(send) == {"tasks": [expected], "next_cursor": None}
+
+        # Model a stored pending revision. Ordinary claims cannot create
+        # this state on an already pinned builder ticket through HTTP.
+        root = Path(state)
+        for database in sorted(set(root.rglob("*.sqlite")) | set(root.rglob("*.sqlite3"))):
+            with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as db, db:
+                if db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'task_work_state'").fetchone() is None:
+                    continue
+                if db.execute("SELECT 1 FROM nodes WHERE id = ?", (task,)).fetchone() is None:
+                    continue
+                db.execute("PRAGMA foreign_keys = ON")
+                recorded_at = time_ns() // 1000
+                generation = "stored-proposal-acquisition"
+                db.execute(
+                    "INSERT INTO task_claim_acquisitions "
+                    "(generation,task_id,owner,acquired_at,forced) VALUES (?,?,?,?,0)",
+                    (generation, task, BUILDER, recorded_at),
+                )
+                db.execute(
+                    "INSERT OR IGNORE INTO task_work_revisions "
+                    "(task_id,revision,author,recorded_at,content) VALUES (?,?,?,?,?)",
+                    (task, revision, OPERATOR, recorded_at, "{}"),
+                )
+                db.execute(
+                    "INSERT INTO task_work_revisions "
+                    "(task_id,revision,author,recorded_at,content,proposal_generation,proposal_write_grant_id) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (task, revision + 1, OPERATOR, recorded_at, "{}", generation, "root-task"),
+                )
+                db.execute(
+                    "INSERT INTO task_work_state VALUES (?,?,?) "
+                    "ON CONFLICT(task_id) DO UPDATE SET pending_revision = excluded.pending_revision",
+                    (task, revision, revision + 1),
+                )
+                break
+        else:
+            raise AssertionError("did not locate the persisted workflow task")
+
+        with host(state, **options) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            assert ready(send) == {"tasks": [], "next_cursor": None}
+            send("POST", path + "/leases", from_ready(expected, "pending-revision-claim"), actor=3, expect=409)
+    print("A persisted pending revision refused fresh builder readiness and exact claim")
 
 
 def p95(values):
@@ -278,6 +345,56 @@ def profile(host, options, signer, *, own=192, other=256, times=16):
     }))
 
 
+def late_profile(host, options, signer, *, count=130, samples=8):
+    first_ms, tail_ms = [], []
+    with TemporaryDirectory(prefix="workflow-builder-ready-late-profile-") as state, host(state, **options) as origin:
+        def send(*parts, **kwargs):
+            return signed(origin, signer, *parts, **kwargs)
+
+        bootstrap(send, digest=DIGEST, phase=False)
+        owner = phase(send, "release", BRANCH)
+        producer = phase(send, "provider", "/task/provider/")
+        progress = set_prerequisite(send, owner, producer)
+        progress(approved=True)
+        prepared = []
+        for index in range(count):
+            task = f"late-ready-{index:03}"
+            prefix = node(send, task)
+            send("POST", prefix + "/accept", {
+                "workflow_digest": DIGEST, "enrollment_issuer": ISSUER, "integration_target": TARGET,
+                "owning_phase_id": "release",
+            })
+            path, revision, grant, _ = enroll_initial_attempt(send, task, digest=DIGEST)
+            prepared.append((path, ready_row(task, revision, grant, 0)))
+        expected = sorted((row for _, row in prepared), key=lambda row: row["enrollment_grant_id"])
+        full = ready(send, limit=64)
+        assert full["tasks"] == expected[:64] and full["next_cursor"], full
+        second = ready(send, limit=64, cursor=full["next_cursor"])
+        assert second["tasks"] == expected[64:128] and second["next_cursor"], second
+        assert ready(send, limit=64, cursor=second["next_cursor"]) == {
+            "tasks": expected[128:], "next_cursor": None,
+        }
+
+        progress(approved=False)
+        path, formerly_ready = prepared[0]
+        send("POST", path + "/leases", from_ready(formerly_ready, "late-profile-blocked"), actor=3, expect=409)
+        for _ in range(samples):
+            start = perf_counter_ns()
+            page = ready(send, limit=64)
+            first_ms.append((perf_counter_ns() - start) / 1_000_000)
+            assert page["tasks"] == [] and page["next_cursor"], page
+            start = perf_counter_ns()
+            tail = ready(send, limit=64, cursor=page["next_cursor"])
+            tail_ms.append((perf_counter_ns() - start) / 1_000_000)
+            assert tail == {"tasks": [], "next_cursor": None}, tail
+        progress(approved=True)
+        assert ready(send, limit=64) == full
+    print(json.dumps({
+        "blocked_enrolled_children": count, "timed_requests_per_page": samples,
+        "first_page_p95_ms": p95(first_ms), "continuation_p95_ms": p95(tail_ms),
+    }))
+
+
 def upgrade(host, old, new, signer):
     with TemporaryDirectory(prefix="builder-ready-v37-lease-upgrade-") as state:
         task = "v37-builder-lease"
@@ -320,6 +437,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--expect-default", action="store_true")
     mode.add_argument("--profile", action="store_true")
+    mode.add_argument("--late-profile", action="store_true")
     mode.add_argument("--previous-config", type=Path)
     args = parser.parse_args()
     config = args.host_config.resolve()
@@ -330,6 +448,8 @@ if __name__ == "__main__":
         default_denial(host, options, signer)
     elif args.profile:
         profile(host, options, signer)
+    elif args.late_profile:
+        late_profile(host, options, signer)
     elif args.previous_config:
         (option,) = options
         upgrade(host, {option: args.previous_config.resolve()}, options, signer)
@@ -338,3 +458,4 @@ if __name__ == "__main__":
         archived_preview_claim(host, options, signer)
         phase_blockers(host, options, signer)
         cursor_scope(host, options, signer)
+        pending_revision(host, options, signer)
