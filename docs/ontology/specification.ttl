@@ -128,8 +128,9 @@ c: 'Version 36 records the owning phase and its acceptance with the frozen integ
 c: 'Signed upgrades to schema 36 preserve the exact preview.1 builder lease and artifact submission receipts from schema 26 and the exact preview.2 ontology and technical review receipts from schema 27. The saved artifacts and scoped workflow status also stay the same on both hosts.';
 c: 'Version 37 adds immutable phase progress epochs, coverage reviewer designations and coverage receipts. Both hosts install this schema in default builds. The upgrade starts each existing phase at epoch 1 and preserves its progress. The header and all child records of a coverage receipt commit together. The signed upgrade from schema 36 preserves the exact preview.11 closeout receipt and its use as coverage evidence.';
 c: 'Version 38 adds the partial grant index for scoped builder readiness. Version 39 adds an exact enrollment grant wake version, one current deadline ticket per builder attempt and an index for due tickets. Both hosts install the schema. The upgrade backfills outstanding preview.11 deadlines and leaves existing grant versions at zero. Opt-in host maintenance processes the deadlines.';
-c: 'Version 40 adds reviewed task coverage designations, decisions and settlements. Both hosts apply the storage schema. The signed coverage routes require the workflow preview build.';
-i: m:0039_workflow_builder_direct_wake.sql, m:0040_workflow_task_coverage.sql;
+c: 'Version 40 adds structured review readiness fields and indexes to the existing task turn update ledger. Historical turn updates keep their prior public shape. Version 41 stores one independent review disposition and at most one completion consumption for each readiness receipt. Version 42 stores time-limited reviewer acquisitions and binds decisions to the reviewer generation.';
+c: 'Version 43 adds reviewed task coverage designations, decisions and settlements. Both hosts apply the storage schema. The signed coverage routes require the workflow preview build.';
+i: m:0039_workflow_builder_direct_wake.sql, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql, m:0043_workflow_task_coverage.sql;
 t: dt:workflow_builder_direct_wake_storage.rs, qa:workflow_builder_direct_wake_preview.py;
 i: w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql, w2PhaseCoverage:crates\/domain\/src\/lib.rs;
 t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
@@ -1195,7 +1196,7 @@ c: 'POST /tasks/{id}/coverage-authority designates one live exact approval leaf 
 c: 'Current approval requires satisfied covered-task prerequisites and no active builder lease at approval. Coverage cannot chain or introduce a dependency cycle. Current approval suppresses ordinary builder eligibility for the covered task and notifies its exact grant when eligibility changes. A changed effective revision invalidates the old approval. A pending revision suspends it until the revision is resolved.';
 c: 'The covering task must complete through its own exact signed workflow closeout. If coverage still applies, the same transaction records a settlement referencing the coverage decision and covering closeout event. It records ordinary completion of the covered task and releases direct dependents. It keeps the original covered task pin and workflow evidence. Replay returns the same saved evidence. Phase coverage attestations and phase verification remain distinct.';
 c: 'GET /tasks/{id}/coverage returns current status, settlement and a bounded 32-decision page. The cursor and returned decisions require readable covering task scope. Default hosts deny the task coverage routes.';
-i: d:task_coverage_preview.rs, d:workflow_role_preview.rs, d:phase_acceptance.rs, m:0040_workflow_task_coverage.sql;
+i: d:task_coverage_preview.rs, d:workflow_role_preview.rs, d:phase_acceptance.rs, m:0043_workflow_task_coverage.sql;
 t: qa:workflow_covered_by_preview.py, qa:workflow_phase_coverage_preview.py, qa:workflow_builder_direct_wake_preview.py, <qa/fixtures/restore_workflow_schema_25.sql>;
 r:seeAlso :workflowPhaseChildPreview, :workflowPhaseCoveragePreview, :workflowTerminalCloseoutPreview,
   :workflowBuilderScopeWakePreview, :w2dReviewedCoveredBySettlementChange.
@@ -1465,12 +1466,12 @@ r:seeAlso :agentActivityDashboardActionApiPlan, :boundHostActivity, :boundGitAct
 :observeScopedBuildActivity a k:;
 u: :continuousOntologyReview;
 l: 'Observe live build work and review handoffs';
-c: 'A read-only scoped observer compares registered local process births, current tix status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting tix or graph revisions. It deduplicates evidenced tix creations, claims, completions and informational comments while reporting scope and telemetry gaps. Tix IDs in resulting revisions, creation receipts and lifecycle traces follow the server grammar of 1 to 128 ASCII letters, digits, hyphens or underscores, including leading hyphens and underscores. Validate the revisions of a recorded outcome before adding its ledger entry or counting its created tix. When an entry fails validation during a proposal scan, skip it, report the invalid entry count and incomplete coverage, and continue through later entries and pages within the configured limit. Tix probes share their wall-clock timeout with the native recovery budget and allow one initial read at zero.';
+c: 'A read-only scoped observer compares registered local process births, current tix status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting tix or graph revisions. It deduplicates evidenced tix creations, claims, completions and informational comments while reporting scope and telemetry gaps. Its progress count also includes nonempty in-progress turn updates with the requested tix and well-formed claim and signer references. Tix IDs in resulting revisions, creation receipts and lifecycle traces follow the server grammar of 1 to 128 ASCII letters, digits, hyphens or underscores, including leading hyphens and underscores. Validate the revisions of a recorded outcome before adding its ledger entry or counting its created tix. When an entry fails validation during a proposal scan, skip it, report the invalid entry count and incomplete coverage, and continue through later entries and pages within the configured limit. Tix probes share their wall-clock timeout with the native recovery budget and allow one initial read at zero.';
 i: recoveryFollowup:integrations\/agent-turn\/scripts\/build-observer.py,
   recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
-t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, recoveryFollowup:qa\/test_build_observer.py;
+t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, recoveryFollowup:qa\/test_build_observer.py, qa:test_build_observer.py;
 r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes.
 
 
@@ -1549,6 +1550,17 @@ i: <AGENTS.md>, h:README.md, recoveryFollowup:integrations\/agent-turn\/scripts\
   recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
   d:tasks.rs, cl:agent.rs;
 t: qa:worktree_identities.py, qa:plugin_discovery.py, qa:agent_turn.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:, cl:agent.rs, qa:credential_gc.py, rc:.
+
+:hostTurnHooks r:seeAlso :claimantArtifactReviewReadiness.
+
+:claimantArtifactReviewReadiness a k:;
+u: :hostTurnHooks;
+l: 'Send exact build evidence from a current claim';
+c: 'The review-ready command takes a full Git commit ID and verification text under a private turn binding. It checks the local context and compares a signed status and intake with the signer, project, claim, generation and acknowledged tix revision. The command sends a signed in-progress turn update containing the commit and verification text. An identical request derives the same turn ID. The command succeeds only when the returned receipt matches the current claim and requested turn. The relay admits new structured readiness in the same statement that checks the lease owner, lease token, expiry, claim generation and effective revision. A task reserves each structured turn ID for one such update. The signed turn list returns the artifact head, generation and revision for structured readiness. Ordinary turn updates keep their existing response. The review-status command makes a signed read for the readiness turn ID. It verifies the returned signer, task, claim, generation and current status before returning the disposition.';
+c: 'A signer with task read and approve authority, distinct from the claimant, can acquire the exact current artifact, claimant, generation and revision for review for up to 900 seconds. The acquisition is exclusive while current. The signer records a disposition with that acquisition generation before expiry. Acceptance includes an attested merge commit and verification evidence. An exact repeat returns the saved decision. After changes requested, a successor must use a new artifact head. A deferred artifact can be submitted again with fresh readiness evidence and a new turn ID. Completion of a tix with structured readiness requires a current, accepted, unconsumed decision. A different generation cannot use a prior claim decision. Successful completion records consumption.';
+i: h:scripts\/turn-update.py, d:tasks.rs, d:task_claim_review.rs, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql;
+t: qa:test_claim_review_ready.py, qa:claim_review_hook.py, q:agent_context.rs, q:claim_review.rs;
+r:seeAlso :boundHostIntake, :continuousOntologyReview, :poolClaimantHandoffChange, <https://github.com/Epiphytic/tixology/pull/84/files>.
 
 :boundHostActivity a k:;
 u: :hostTurnHooks;

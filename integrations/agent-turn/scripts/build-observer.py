@@ -408,7 +408,18 @@ def record_comments(ledger, ticket, read, max_pages):
                 if type(sequence) is not int or not previous < sequence <= cursor or type(recorded_at) is not int:
                     raise ProbeError("invalid_response")
                 previous = sequence
-                count += update.get("kind") == "comment" and recorded_at >= ledger["since"]
+                kind = update.get("kind")
+                comment = update.get("comment")
+                claim = update.get("claim_id")
+                owner = update.get("owner")
+                claimant_progress = (
+                    kind == "turn_update" and update.get("state") == "in_progress"
+                    and update.get("task_id") == ticket
+                    and isinstance(claim, str) and HEAD.fullmatch(claim) is not None
+                    and isinstance(owner, str) and HEAD.fullmatch(owner) is not None
+                    and isinstance(comment, str) and bool(comment.strip())
+                )
+                count += recorded_at >= ledger["since"] and (kind == "comment" or claimant_progress)
             if cursor != previous or page["next_cursor"] not in (None, cursor):
                 raise ProbeError("invalid_response")
             state["count"] += count

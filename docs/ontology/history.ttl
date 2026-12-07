@@ -4824,6 +4824,25 @@ on: :privateRunnerFleetRecovery, :release;
 n: 'Confirm that the repaired fleet accepts and finishes jobs. Record the cause, tests and recovery result on the affected tix.';
 ev: <blob/main/AGENTS.md#trigger-a-cli-release>.
 
+:history :includes :poolClaimantHandoffChange.
+
+:poolClaimantHandoffChange a pr:;
+l: "feat(tasks): lease independent review of claim readiness";
+no: 84; :url <pull/84>; s: "merged";
+m: c:7575a02996045798cd12669df475e1678e544396; at: "2026-12-07T20:12:20Z"^^dt:;
+ev: c:d758945c0fc22979c5ff7930d645c07b9545dcac, <pull/84>;
+ev: <pull/84/files>, c:274e01fdbd3038ae98744fc5981d91a1343ce94f;
+f: :poolWorkerdInspectorIsolationChange;
+on: :hostTurnHooks, :claimantArtifactReviewReadiness, :observeScopedBuildActivity, mg:, rg:;
+n: 'A claimant can send signed readiness for an exact artifact after checking current status and intake. An identical payload derives the same turn ID. The receipt must match the requested task, claim and turn. The claimant can read back a disposition for the current binding. The observer counts well-formed claim-bound progress alongside ordinary comments. Schema 40 adds structured readiness with a single insert fenced by the current lease and effective revision. Schemas 41 and 42 store independent review, exclusive timed reviewer acquisitions and one-use completion evidence. The signer attests the merge commit from outside the relay.';
+v: 'Run python3 -m unittest discover -s qa -p test_claim_review_ready.py. The command fixture checks exact replay from a new process, stale generation and signed readback for the bound claim. Run python3 qa/test_build_observer.py to check the progress count and pagination. The signed agent context fixture checks generation, revision, readback, retry and outdated readiness. The claim review fixture checks independent acquisition, expiry, decision replay, exact completion and refusal of a new claimant or a later claim of the same signer using a prior claim decision. The signed hook fixture checks a lost response, retry and review readback through acceptance on disposable hosts. The workflow qualification uses the current migration inventory when exercising restoration and upgrade of older packages.';
+ev: <blob/main/integrations/agent-turn/scripts/turn-update.py>, <blob/main/integrations/agent-turn/scripts/build-observer.py>,
+  qa:test_claim_review_ready.py, qa:test_build_observer.py, <blob/main/qa/tests/agent_context.rs>,
+  b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/task_claim_review.rs,
+  qa:claim_review_hook.py, <blob/main/qa/tests/claim_review.rs>, qa:workflow_role_preview.py,
+  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+  ms:0040_pool_review_readiness.sql, ms:0041_task_claim_review.sql, ms:0042_task_claim_review_acquisitions.sql, st:, ht:, ot:.
+
 :history :includes :w2dReviewedCoveredBySettlementChange.
 
 :w2dReviewedCoveredBySettlementChange a :Change;
@@ -4832,10 +4851,10 @@ f: :w2dBuilderScopeWakePreviewChange, :poolConcurrentOntologyChange;
 on: :workflowReviewedCoveredBySettlementPreview, :workflowRuntimePinning, :workflowBuilderScopeWakePreview,
   :workflowPhaseChildPreview, mg:, rg:;
 n: 'A signed reviewer binds the exact covered and covering revisions to the complete requirements manifest. The covering closeout applies ordinary completion and saves a coverage-specific settlement witness. The existing pin remains available as review evidence.';
-v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_covered_by_preview.py HOST SIGNER HOST_CONFIG for native or worker. Add --manifest-size 64 for the upper-limit case and --disabled for the default-host route checks.';
-v: 'Signed native SQLite and local workerd fixtures cover full manifests of 2 and 64 requirements, concurrent claim and decision, current scope, blocked and stale settlement, watch completion, and exact replay after a lost closeout response and restart. The separate phase-coverage fixture preserves the existing phase tracker behavior. Native fixture runtimes were 12.75 and 12.89 seconds. Local workerd runtimes were 7.71 and 8.09 seconds. The candidate also passed default-host route checks and native schema 25 restoration.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_covered_by_preview.py HOST SIGNER HOST_CONFIG for native or worker. Add --manifest-size 64 for the upper-limit case and --disabled for the default-host route checks. Add --previous-config and --previous-schema together to verify upgrade from an earlier preview host.';
+v: 'On the initial coverage revision, signed native SQLite and local workerd fixtures covered full manifests of 2 and 64 requirements, concurrent claim and decision, current scope, blocked and stale settlement, watch completion, and exact replay after a lost closeout response and restart. The separate phase-coverage fixture preserves the existing phase tracker behavior. Native fixture runtimes were 12.75 and 12.89 seconds. Local workerd runtimes were 7.71 and 8.09 seconds. That revision also passed default-host route checks and native schema 25 restoration. The follow-up fixture can start an earlier preview host, save a pinned task and verify the same task and builder grant after storage upgrade.';
 ev: b:crates\/domain\/src\/task_coverage_preview.rs, b:crates\/domain\/src\/phase_acceptance.rs,
-  b:crates\/domain\/src\/workflow_role_preview.rs, ms:0040_workflow_task_coverage.sql,
+  b:crates\/domain\/src\/workflow_role_preview.rs, ms:0043_workflow_task_coverage.sql,
   qa:workflow_covered_by_preview.py, qa:workflow_phase_coverage_preview.py,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2d-reviewed-covered-by-settlement/turns?after=513>,
   st:, ht:, ot:;
@@ -4846,4 +4865,4 @@ l: 'Apply reviewed coverage only from a verified covering closeout';
 in: :w2dReviewedCoveredBySettlementChange;
 on: :workflowReviewedCoveredBySettlementPreview, :workflowTerminalCloseoutPreview;
 n: 'Treat the reviewed coverage relation as a direct dependency for cycle checks. Record the original coverage event and covering closeout event in a settlement when the exact covering revision closes and the coverage can still apply. Do not require an unused covered draft to submit its own artifact.';
-ev: ms:0040_workflow_task_coverage.sql, qa:workflow_covered_by_preview.py.
+ev: ms:0043_workflow_task_coverage.sql, qa:workflow_covered_by_preview.py.

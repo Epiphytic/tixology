@@ -152,6 +152,33 @@ class BuildObserverTest(unittest.TestCase):
         self.assertEqual(self.observer.activity_counts(ledger)["informational_comments"], 1)
         self.assertNotIn("secret", json.dumps(ledger))
 
+    def test_claimant_progress_is_visible_once_without_retaining_comment_text(self):
+        ledger = self.observer.new_ledger(100)
+        claim = "a" * 64
+        owner = "b" * 64
+        progress = {
+            "kind": "turn_update", "task_id": "ticket", "owner": owner,
+            "claim_id": claim, "turn_id": "progress", "state": "in_progress",
+            "recorded_at": 101, "comment": "private worktree path",
+        }
+        updates = [
+            dict(progress, sequence=1, recorded_at=99),
+            dict(progress, sequence=2),
+            dict(progress, sequence=3, state="completed"),
+            dict(progress, sequence=4, claim_id=""),
+            dict(progress, sequence=5, comment=" "),
+            dict(progress, sequence=6, task_id="different"),
+        ]
+
+        def read(_command, _ticket, _after, cursor):
+            return {"updates": updates if cursor == "0" else [], "cursor": 6,
+                    "next_cursor": None}
+
+        for _ in range(2):
+            self.assertEqual(self.observer.record_comments(ledger, "ticket", read, 2), "complete")
+        self.assertEqual(self.observer.activity_counts(ledger)["informational_comments"], 1)
+        self.assertNotIn("private worktree path", json.dumps(ledger))
+
     def test_accepts_only_in_phase_receipts_and_deduplicates_created_ticket(self):
         ledger = self.observer.new_ledger(100)
         receipts = [

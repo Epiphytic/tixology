@@ -35,7 +35,9 @@ PHASE_CHILD_PREVIEW_RULE = b'w:version "2.0.0-role-lease-preview.11"'
 PHASE_COVERAGE_MARKER = b"invalid phase coverage child evidence"
 BUILDER_READY_MARKER = b"invalid builder-ready pagination query"
 BUILDER_WAKE_MARKER = b"invalid builder wake query"
-CURRENT_PREVIEW_SCHEMA = 40
+CURRENT_PREVIEW_SCHEMA = max(
+    int(path.name[:4]) for path in (ROOT / "migrations").glob("[0-9][0-9][0-9][0-9]_*.sql")
+)
 PREVIEW_RULE = b"w:requireTrue w:currentRevision, w:activeRoleLease"
 WORKER = ROOT / "crates/worker"
 PREVIEW_OUTPUT = "target/role-preview-dist"

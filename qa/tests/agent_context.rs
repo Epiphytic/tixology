@@ -192,6 +192,84 @@ fn turn_updates_deduplicate_completed_delivery_and_bind_to_the_lease() {
 }
 
 #[test]
+fn review_readiness_requires_current_generation_and_effective_revision() {
+    let p = Project::new();
+    p.bootstrap();
+    create(&p, "review", "/task/review/");
+    let lease = p.check(
+        1,
+        "POST",
+        "/tasks/review/claim",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    let turn = "/tasks/review/turn";
+    let mut readiness = json!({
+        "claim":lease["claim_id"], "token":lease["token"],
+        "turn_id":"review-ready:1", "comment":"Verification passed",
+        "state":"in_progress", "revision":lease["revision"],
+        "review_ready":{"generation":lease["generation"], "artifact_head":"a".repeat(40)}
+    });
+
+    let edited = p.check(
+        1,
+        "PATCH",
+        "/nodes/review",
+        Some(json!({
+            "revision":lease["revision"], "title":"New revision", "lease_token":lease["token"]
+        })),
+        200,
+    );
+    let revision = &edited["revision"];
+    p.check(1, "POST", turn, Some(readiness.clone()), 409);
+
+    readiness["revision"] = revision.clone();
+    let mut wrong_generation = readiness.clone();
+    wrong_generation["review_ready"]["generation"] = json!("0".repeat(64));
+    p.check(1, "POST", turn, Some(wrong_generation), 409);
+    let barrier = std::sync::Barrier::new(2);
+    let receipt = std::thread::scope(|scope| {
+        let deliver = || {
+            barrier.wait();
+            p.check(1, "POST", turn, Some(readiness.clone()), 200)
+        };
+        let first = scope.spawn(deliver);
+        let second = scope.spawn(deliver);
+        let receipt = first.join().unwrap();
+        assert_eq!(receipt, second.join().unwrap());
+        receipt
+    });
+    let replacement = p.check(
+        1,
+        "POST",
+        "/tasks/review/force",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    assert_ne!(replacement["generation"], lease["generation"]);
+    assert_eq!(
+        p.check(1, "POST", turn, Some(readiness.clone()), 200),
+        receipt
+    );
+    let mut changed = readiness.clone();
+    changed["review_ready"]["artifact_head"] = json!("b".repeat(40));
+    p.check(1, "POST", turn, Some(changed), 409);
+    readiness["turn_id"] = json!("review-ready:2");
+    p.check(1, "POST", turn, Some(readiness), 409);
+    let updates = p.check(1, "GET", "/tasks/review/turns", None, 200);
+    assert_eq!(updates["updates"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        updates["updates"][0]["review_ready"]["generation"],
+        lease["generation"]
+    );
+    assert_eq!(
+        updates["updates"][0]["review_ready"]["artifact_head"],
+        "a".repeat(40)
+    );
+    assert_eq!(updates["updates"][0]["revision"], *revision);
+}
+
+#[test]
 fn context_pages_are_bound_to_the_claim_and_graph_snapshot() {
     let p = Project::new();
     p.bootstrap();
