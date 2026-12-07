@@ -1,4 +1,7 @@
 mod http;
+mod local;
+#[cfg(test)]
+mod native_tests;
 
 use std::{
     io::{Read, Write},
@@ -13,7 +16,10 @@ use super::{
 use clap::Args as ClapArgs;
 use zeroize::Zeroizing;
 
-use self::http::{Reply, Session};
+use self::{
+    http::{Reply, Session},
+    projection::Projection,
+};
 
 type Result<T> = std::result::Result<T, super::CliError>;
 const IO_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -25,6 +31,9 @@ pub(super) struct Args {
     /// Dedicated OIDC bearer profile with a task-subtree read grant
     #[arg(long)]
     viewer_profile: String,
+    /// Absolute path to activity.py from a trusted agent-turn plugin
+    #[arg(long)]
+    activity_reader: Option<std::path::PathBuf>,
 }
 
 pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
@@ -46,6 +55,16 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         .map(scope_config::Checkout::trace_binding)
         .transpose()?
         .flatten();
+    let local = args
+        .activity_reader
+        .as_deref()
+        .map(|script| {
+            let checkout = checkout
+                .as_ref()
+                .ok_or_else(|| input_error("start in the activity reader's Git repository"))?;
+            local::LocalReader::new(checkout.worktree_root(), script)
+        })
+        .transpose()?;
     let Some(crate::federation::Profile::Oidc(viewer)) =
         crate::federation::Profile::load(&args.viewer_profile)?
     else {
@@ -63,7 +82,7 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         .as_deref()
         .or_else(|| binding.as_ref().map(|binding| binding.project.as_str()))
         .ok_or_else(|| input_error("the dashboard requires --project or an enrolled checkout"))?;
-    canonical_origin(origin).map_err(input_error)?;
+    let (origin, _) = canonical_origin(origin).map_err(input_error)?;
     validate_id(project).map_err(input_error)?;
     let credentials = viewer.bearer_credentials(&args.viewer_profile, origin)?;
     let root = signed_read(
@@ -71,14 +90,13 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         origin,
         project,
         &credentials,
-    )?;
+    )
+    .map_err(|status| failure(format!("dashboard read returned HTTP {status}")))?;
     if root["tree"] != "task" || root["id"] != args.root {
         return Err(input_error(
             "the dashboard requires a readable task subtree",
         ));
     }
-
-    drop(credentials);
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failure)?;
     let mut browser_session = Session {
@@ -95,13 +113,27 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
     ));
     open_browser(&launch_url)?;
     drop(launch_url);
+    let mut projection = Projection::new(project, &args.root);
     for stream in listener.incoming() {
         let mut stream = stream.map_err(failure)?;
         let mut stream = DeadlineStream {
             stream: &mut stream,
             deadline: Instant::now() + IO_LIMIT,
         };
-        let _ = browser_session.exchange(&mut stream, |_| Reply::empty("404 Not Found"));
+        let _ = browser_session.exchange(&mut stream, |path| {
+            let Some(target) = path.strip_prefix("api/") else {
+                return Reply::empty("404 Not Found");
+            };
+            match projection.view_with_pending(
+                target,
+                |request| signed_read(request, origin, project, &credentials),
+                |run| local.as_ref()?.pending(origin, project, run),
+            ) {
+                Ok(value) => Reply::new("200 OK", "application/json", value.to_string()),
+                Err(404) => Reply::empty("404 Not Found"),
+                Err(_) => Reply::empty("503 Service Unavailable"),
+            }
+        });
     }
     Ok(())
 }
@@ -111,8 +143,8 @@ fn signed_read(
     origin: &str,
     project: &str,
     credentials: &Credentials,
-) -> Result<serde_json::Value> {
-    let url = read_url(&request, origin, project)?;
+) -> std::result::Result<serde_json::Value, u16> {
+    let url = read_url(&request, origin, project).map_err(|_| 400u16)?;
     let mut reply = super::http_exchange(
         &request,
         &url,
@@ -120,12 +152,13 @@ fn signed_read(
         Some(Instant::now() + READ_LIMIT),
         false,
     )
-    .map_err(|_| failure("dashboard read service unavailable"))?;
+    .map_err(|_| 503u16)?;
     if !reply.status().is_success() {
-        return Err(failure(format!(
-            "dashboard read returned HTTP {}",
-            reply.status().as_u16()
-        )));
+        return Err(match reply.status().as_u16() {
+            401 | 403 | 404 => 404,
+            409 => 409,
+            _ => 503,
+        });
     }
     let mut bytes = Vec::new();
     reply
@@ -133,11 +166,11 @@ fn signed_read(
         .as_reader()
         .take(MAX_REPLY + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| failure("dashboard read service unavailable"))?;
+        .map_err(|_| 503u16)?;
     if bytes.len() as u64 > MAX_REPLY {
-        return Err(failure("dashboard response exceeds the local read limit"));
+        return Err(503);
     }
-    serde_json::from_slice(&bytes).map_err(|_| failure("invalid dashboard read response"))
+    serde_json::from_slice(&bytes).map_err(|_| 503)
 }
 
 const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -230,9 +263,8 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
-        let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 3)));
         let request = Request::new(Method::POST, "/tasks/fixture/claim", None);
-        let error = signed_read(request, &origin, "project", &credentials).unwrap_err();
+        let error = read_url(&request, &origin, "project").unwrap_err();
         assert_eq!(error.0, 2);
         assert!(error.1.to_string().contains("read-only"));
         assert!(
@@ -240,3 +272,4 @@ mod tests {
         );
     }
 }
+mod projection;
