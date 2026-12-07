@@ -68,6 +68,9 @@ pub struct Facts {
     /// The caller verified a separate authorization for this integration.
     #[cfg(feature = "workflow-role-preview")]
     pub integration_authorized: bool,
+    /// The caller verified that the hold controller is independent.
+    #[cfg(feature = "workflow-role-preview")]
+    pub independent_hold_controller: bool,
 }
 
 impl Facts {
@@ -88,6 +91,8 @@ impl Facts {
             independent_integrator: false,
             #[cfg(feature = "workflow-role-preview")]
             integration_authorized: false,
+            #[cfg(feature = "workflow-role-preview")]
+            independent_hold_controller: false,
         }
     }
 }
@@ -106,6 +111,12 @@ pub enum Evidence {
     Integration,
     #[cfg(feature = "workflow-role-preview")]
     VerifiedTaskIntegration,
+    #[cfg(feature = "workflow-role-preview")]
+    HoldRequest,
+    #[cfg(feature = "workflow-role-preview")]
+    HoldCheckpoint,
+    #[cfg(feature = "workflow-role-preview")]
+    ResolvedHold,
 }
 
 impl Evidence {
@@ -123,6 +134,12 @@ impl Evidence {
             Self::Integration => "integration",
             #[cfg(feature = "workflow-role-preview")]
             Self::VerifiedTaskIntegration => "verifiedTaskIntegration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::HoldRequest => "holdRequest",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::HoldCheckpoint => "holdCheckpoint",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ResolvedHold => "resolvedHold",
         }
     }
 
@@ -140,6 +157,12 @@ impl Evidence {
             Some("integration") => Ok(Self::Integration),
             #[cfg(feature = "workflow-role-preview")]
             Some("verifiedTaskIntegration") => Ok(Self::VerifiedTaskIntegration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("holdRequest") => Ok(Self::HoldRequest),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("holdCheckpoint") => Ok(Self::HoldCheckpoint),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("resolvedHold") => Ok(Self::ResolvedHold),
             _ => Err(ValidationError::Schema),
         }
     }
@@ -161,6 +184,12 @@ pub enum AdapterOperation {
     Integrate,
     #[cfg(feature = "workflow-role-preview")]
     RecordTaskIntegration,
+    #[cfg(feature = "workflow-role-preview")]
+    RequestBuilderHold,
+    #[cfg(feature = "workflow-role-preview")]
+    AcknowledgeBuilderHold,
+    #[cfg(feature = "workflow-role-preview")]
+    ResumeBuilderHold,
     Closeout,
 }
 
@@ -181,6 +210,12 @@ impl AdapterOperation {
             Self::Integrate => "integrate",
             #[cfg(feature = "workflow-role-preview")]
             Self::RecordTaskIntegration => "recordTaskIntegration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RequestBuilderHold => "requestBuilderHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::AcknowledgeBuilderHold => "acknowledgeBuilderHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ResumeBuilderHold => "resumeBuilderHold",
             Self::Closeout => "closeout",
         }
     }
@@ -201,6 +236,12 @@ impl AdapterOperation {
             Some("integrate") => Ok(Self::Integrate),
             #[cfg(feature = "workflow-role-preview")]
             Some("recordTaskIntegration") => Ok(Self::RecordTaskIntegration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("requestBuilderHold") => Ok(Self::RequestBuilderHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("acknowledgeBuilderHold") => Ok(Self::AcknowledgeBuilderHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("resumeBuilderHold") => Ok(Self::ResumeBuilderHold),
             Some("closeout") => Ok(Self::Closeout),
             _ => Err(ValidationError::Schema),
         }
@@ -232,6 +273,8 @@ const REWORK_AVAILABLE: u8 = 16;
 const INDEPENDENT_INTEGRATOR: u8 = 32;
 #[cfg(feature = "workflow-role-preview")]
 const INTEGRATION_AUTHORIZED: u8 = 64;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_HOLD_CONTROLLER: u8 = 128;
 
 fn guard(iri: &str) -> Result<u8, ValidationError> {
     match iri.strip_prefix(WORKFLOW_VOCABULARY) {
@@ -246,6 +289,8 @@ fn guard(iri: &str) -> Result<u8, ValidationError> {
         Some("independentIntegrator") => Ok(INDEPENDENT_INTEGRATOR),
         #[cfg(feature = "workflow-role-preview")]
         Some("integrationAuthorized") => Ok(INTEGRATION_AUTHORIZED),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("independentHoldController") => Ok(INDEPENDENT_HOLD_CONTROLLER),
         _ => Err(ValidationError::Schema),
     }
 }
@@ -480,7 +525,8 @@ impl Package {
             | (u8::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE)
             | (u8::from(facts.rework_available) * REWORK_AVAILABLE)
             | (u8::from(facts.independent_integrator) * INDEPENDENT_INTEGRATOR)
-            | (u8::from(facts.integration_authorized) * INTEGRATION_AUTHORIZED);
+            | (u8::from(facts.integration_authorized) * INTEGRATION_AUTHORIZED)
+            | (u8::from(facts.independent_hold_controller) * INDEPENDENT_HOLD_CONTROLLER);
         let rule = rules
             .iter()
             .find(|rule| {

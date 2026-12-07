@@ -377,3 +377,245 @@ fn integration_independence_and_authorization_are_distinct_guard_facts() {
         );
     }
 }
+
+#[test]
+fn automatic_self_edges_remain_outside_the_workflow_graph() {
+    let clock = "
+        p:clock a w:AutomaticEvent .
+        p:expiry a w:Transition ; w:from p:ready ; w:role p:builder ; w:event p:clock ;
+            w:to p:ready ; w:requireTrue w:currentRevision ; w:requireEvidence w:artifact .
+    ";
+    assert_eq!(
+        validate(&format!("{GRAPH}{clock}")).err(),
+        Some(ValidationError::AutomaticCycle)
+    );
+    let with_adapter = clock.replace(
+        "w:to p:ready",
+        "w:to p:ready ; w:operation w:submitArtifact",
+    );
+    assert_eq!(
+        validate(&format!("{GRAPH}{with_adapter}")).err(),
+        Some(ValidationError::Schema)
+    );
+}
+
+#[cfg(not(feature = "workflow-role-preview"))]
+#[test]
+fn default_grammar_rejects_each_builder_hold_term() {
+    for graph in [
+        GRAPH.replace("w:phaseReady", "w:independentHoldController"),
+        GRAPH.replace("w:artifact", "w:holdRequest"),
+        GRAPH.replace("w:artifact", "w:holdCheckpoint"),
+        GRAPH.replace("w:artifact", "w:resolvedHold"),
+        GRAPH.replace("w:submitArtifact", "w:requestBuilderHold"),
+        GRAPH.replace("w:submitArtifact", "w:acknowledgeBuilderHold"),
+        GRAPH.replace("w:submitArtifact", "w:resumeBuilderHold"),
+    ] {
+        assert_eq!(validate(&graph).err(), Some(ValidationError::Schema));
+    }
+}
+
+#[cfg(feature = "workflow-role-preview")]
+const HOLD_GRAPH: &str = "
+p:hold-controller a w:Role .
+p:request-builder-hold a w:SignedEvent .
+p:acknowledge-builder-hold a w:SignedEvent .
+p:resume-builder-hold a w:SignedEvent .
+p:request-builder-hold-transition a w:Transition ; w:from p:ready ; w:role p:hold-controller ;
+    w:event p:request-builder-hold ; w:to p:ready ; w:requireEvidence w:holdRequest ;
+    w:operation w:requestBuilderHold ; w:requireTrue w:currentRevision, w:independentHoldController .
+p:acknowledge-builder-hold-transition a w:Transition ; w:from p:ready ; w:role p:builder ;
+    w:event p:acknowledge-builder-hold ; w:to p:ready ; w:requireEvidence w:holdCheckpoint ;
+    w:operation w:acknowledgeBuilderHold ; w:requireTrue w:currentRevision, w:activeRoleLease .
+p:resume-builder-hold-transition a w:Transition ; w:from p:ready ; w:role p:hold-controller ;
+    w:event p:resume-builder-hold ; w:to p:ready ; w:requireEvidence w:resolvedHold ;
+    w:operation w:resumeBuilderHold ;
+    w:requireTrue w:currentRevision, w:phaseReady, w:independentHoldController ;
+    w:requireFalse w:activeRoleLease .
+";
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn preview_grammar_accepts_the_signed_builder_hold_self_edges() {
+    let package = validate(&format!("{GRAPH}{HOLD_GRAPH}")).unwrap();
+    assert_eq!(package.steps_at(package.initial()).count(), 4);
+}
+
+#[cfg(feature = "workflow-role-preview")]
+const HOLD_STATE: &str = "https://tixology.dev/workflows/reviewed-build#artifact-ready";
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn signed_hold_acknowledgment_requires_current_live_lease_and_checkpoint() {
+    let package = validate(include_str!(
+        "../../domain/fixtures/role-lease-hold-predetermined-tree.ttl"
+    ))
+    .unwrap();
+    let event = "https://tixology.dev/workflows/reviewed-build#acknowledge-builder-hold";
+    let role = "https://tixology.dev/workflows/reviewed-build#builder";
+    let step = package
+        .steps_at(HOLD_STATE)
+        .find(|(candidate_role, candidate_event, _)| {
+            *candidate_role == role && *candidate_event == event
+        })
+        .unwrap()
+        .2;
+    assert_eq!(
+        step.evidence()
+            .iter()
+            .map(|item| item.name())
+            .collect::<Vec<_>>(),
+        ["holdCheckpoint"]
+    );
+    let live = Facts {
+        active_role_lease: true,
+        ..Facts::new(false, true, false)
+    };
+    let evaluate = |kind, facts, evidence: &_| {
+        package.evaluate(HOLD_STATE, role, event, kind, facts, evidence)
+    };
+    for facts in [
+        Facts {
+            active_role_lease: false,
+            ..live
+        },
+        Facts {
+            current_revision: false,
+            ..live
+        },
+    ] {
+        assert_eq!(
+            evaluate(EventKind::Signed, facts, step.evidence()).unwrap_err(),
+            Denied::Guard
+        );
+    }
+    assert_eq!(
+        evaluate(EventKind::Signed, live, &Default::default()).unwrap_err(),
+        Denied::Evidence
+    );
+    assert_eq!(
+        evaluate(EventKind::Automatic, live, step.evidence()).unwrap_err(),
+        Denied::EventKind
+    );
+    let accepted = evaluate(EventKind::Signed, live, step.evidence()).unwrap();
+    assert_eq!(accepted.next_state(), HOLD_STATE);
+    assert_eq!(
+        accepted.operation().unwrap().name(),
+        "acknowledgeBuilderHold"
+    );
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn signed_controller_hold_edges_require_independence_and_resume_requires_a_retired_lease() {
+    let package = validate(include_str!(
+        "../../domain/fixtures/role-lease-hold-predetermined-tree.ttl"
+    ))
+    .unwrap();
+    let controller = "https://tixology.dev/workflows/reviewed-build#hold-controller";
+    let current = Facts::new(true, true, false);
+    assert!(!current.independent_hold_controller);
+    let independent = Facts {
+        independent_hold_controller: true,
+        ..current
+    };
+    for (event, operation, evidence) in [
+        (
+            "https://tixology.dev/workflows/reviewed-build#request-builder-hold",
+            "requestBuilderHold",
+            "holdRequest",
+        ),
+        (
+            "https://tixology.dev/workflows/reviewed-build#resume-builder-hold",
+            "resumeBuilderHold",
+            "resolvedHold",
+        ),
+    ] {
+        let step = package
+            .steps_at(HOLD_STATE)
+            .find(|(role, candidate_event, _)| *role == controller && *candidate_event == event)
+            .unwrap()
+            .2;
+        let proofs = step.evidence();
+        assert_eq!(
+            proofs.iter().map(|item| item.name()).collect::<Vec<_>>(),
+            [evidence]
+        );
+        let evaluate = |role, kind, facts, proofs: &_| {
+            package.evaluate(HOLD_STATE, role, event, kind, facts, proofs)
+        };
+        let accepted = evaluate(controller, EventKind::Signed, independent, proofs).unwrap();
+        assert_eq!(accepted.next_state(), HOLD_STATE);
+        assert_eq!(accepted.operation().unwrap().name(), operation);
+        for facts in [
+            current,
+            Facts {
+                current_revision: false,
+                ..independent
+            },
+        ] {
+            assert_eq!(
+                evaluate(controller, EventKind::Signed, facts, proofs).unwrap_err(),
+                Denied::Guard
+            );
+        }
+        assert_eq!(
+            evaluate(
+                controller,
+                EventKind::Signed,
+                independent,
+                &Default::default()
+            )
+            .unwrap_err(),
+            Denied::Evidence
+        );
+        assert_eq!(
+            evaluate(controller, EventKind::Automatic, independent, proofs).unwrap_err(),
+            Denied::EventKind
+        );
+        assert_eq!(
+            evaluate(
+                "https://tixology.dev/workflows/reviewed-build#builder",
+                EventKind::Signed,
+                independent,
+                proofs
+            )
+            .unwrap_err(),
+            Denied::Unavailable
+        );
+        let live_lease = Facts {
+            active_role_lease: true,
+            ..independent
+        };
+        assert_eq!(
+            package
+                .evaluate(
+                    package.initial(),
+                    controller,
+                    event,
+                    EventKind::Signed,
+                    independent,
+                    proofs
+                )
+                .unwrap_err(),
+            Denied::Unavailable
+        );
+        if operation == "requestBuilderHold" {
+            assert!(evaluate(controller, EventKind::Signed, live_lease, proofs).is_ok());
+        }
+        if operation == "resumeBuilderHold" {
+            for facts in [
+                live_lease,
+                Facts {
+                    phase_ready: false,
+                    ..independent
+                },
+            ] {
+                assert_eq!(
+                    evaluate(controller, EventKind::Signed, facts, proofs).unwrap_err(),
+                    Denied::Guard
+                );
+            }
+        }
+    }
+}
