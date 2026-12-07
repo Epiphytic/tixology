@@ -21,12 +21,11 @@ from workflow_rework_profile import (
     BRANCH, BUILD, BUILDER, ISSUER, PROJECT, WORKFLOW, bootstrap, enroll_initial_attempt,
     enrollment_request, grant_request, review_request, signed,
 )
-from workflow_role_preview import check_schema_version
+from workflow_role_preview import CURRENT_PREVIEW_SCHEMA, check_schema_version
 
 CHANGES = PROJECT + "/workflow/builder-ready/changes"
 PROFILE = "builder-direct-v1"
 SCOPE_PROFILE = "builder-scope-v2"
-SCHEMA = 39
 
 
 def target(grant):
@@ -180,7 +179,7 @@ def exercise(host, options, signer):
             assert send("GET", target(grant), actor=3, expect=404) == absent
             send("POST", PROJECT + f"/grants/{replacement}/revoke")
             assert send("GET", target(replacement), actor=3, expect=404) == absent
-        check_schema_version(state, SCHEMA)
+        check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
     print("Builder wake versions covered enrollment, fresh claim, quiet expiry and commit before dispatch")
     print("Exact claim and artifact replays did not change the counter after process death")
 
@@ -230,7 +229,7 @@ def upgrade(host, previous, current, signer, *, previous_default=None):
         if previous_default:
             with host(state, crash_on_exit=True, **previous_default) as origin:
                 signed(origin, signer, "GET", PROJECT + f"/tasks/{task}/status")
-            check_schema_version(state, SCHEMA)
+            check_schema_version(state, 39)
 
         with host(state, **current) as origin:
             def send(*parts, **kwargs):
@@ -244,7 +243,7 @@ def upgrade(host, previous, current, signer, *, previous_default=None):
             assert send("POST", path + "/leases", claim, actor=3) == lease
             wake(send, grant, 1)
             assert ready(send) == {"tasks": [ready_row(task, revision, grant, 1)], "next_cursor": None}
-        check_schema_version(state, SCHEMA)
+        check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
     if previous_default:
         print("A cold preview read armed an existing deadline after a default host upgraded the schema")
     else:

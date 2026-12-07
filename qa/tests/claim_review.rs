@@ -1,0 +1,383 @@
+mod common;
+
+use common::{Project, pubkey};
+use serde_json::{Value, json};
+
+const TASK: &str = "/tasks/reviewed";
+const OLD_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const MERGE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+fn setup() -> Project {
+    let project = Project::new();
+    project.bootstrap();
+    project.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"reviewed","path":"/task/reviewed/","title":"Reviewed work"})),
+        201,
+    );
+    for (key, actions) in [
+        (2, vec!["read", "claim", "approve"]),
+        (3, vec!["read", "approve"]),
+        (4, vec!["read"]),
+        (5, vec!["read", "approve"]),
+    ] {
+        project.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("worker-{key}"),"parent_id":"root-task","recipient":pubkey(key),
+                "branch":"/task/reviewed/","actions":actions
+            })),
+            201,
+        );
+    }
+    project
+}
+
+fn claim(project: &Project, key: u8, op: &str) -> Value {
+    project.check(
+        key,
+        "POST",
+        &format!("{TASK}/{op}"),
+        Some(json!({"lease_seconds":900})),
+        200,
+    )
+}
+
+fn readiness(project: &Project, lease: &Value, turn: &str, head: &str, status: u16) -> Value {
+    project.check(
+        2,
+        "POST",
+        &format!("{TASK}/turn"),
+        Some(json!({
+            "token":lease["token"], "claim":lease["claim_id"], "turn_id":turn,
+            "comment":"Local verification passed", "state":"in_progress", "revision":lease["revision"],
+            "review_ready":{"generation":lease["generation"], "artifact_head":head}
+        })),
+        status,
+    )
+}
+
+fn review_path(turn: &str) -> String {
+    format!("{TASK}/review-readiness/{turn}")
+}
+
+fn review(lease: &Value, head: &str, decision: &str) -> Value {
+    json!({
+        "claim_id":lease["claim_id"], "owner":pubkey(2), "generation":lease["generation"],
+        "revision":lease["revision"], "artifact_head":head,
+        "decision":decision, "evidence":"Independent review completed"
+    })
+}
+
+fn acquire_input(lease: &Value, head: &str, operation: &str, seconds: i64) -> Value {
+    json!({
+        "claim_id":lease["claim_id"], "owner":pubkey(2), "generation":lease["generation"],
+        "revision":lease["revision"], "artifact_head":head, "operation_id":operation,
+        "lease_seconds":seconds
+    })
+}
+
+fn acquire(p: &Project, reviewer: u8, path: &str, input: Value, status: u16) -> Value {
+    p.check(
+        reviewer,
+        "POST",
+        &format!("{path}/acquire"),
+        Some(input),
+        status,
+    )
+}
+
+#[test]
+fn reviewer_acquisition_is_exclusive_replayable_and_recoverable_after_expiry() {
+    let p = setup();
+    let lease = claim(&p, 2, "claim");
+    readiness(&p, &lease, "acquire", OLD_HEAD, 200);
+    let path = review_path("acquire");
+    let initial = acquire_input(&lease, OLD_HEAD, "race", 2);
+    acquire(&p, 2, &path, initial.clone(), 403);
+    acquire(&p, 4, &path, initial.clone(), 403);
+    let mut wrong_binding = initial.clone();
+    wrong_binding["artifact_head"] = json!(HEAD);
+    acquire(&p, 3, &path, wrong_binding, 409);
+
+    let mut unassigned = review(&lease, OLD_HEAD, "changes_requested");
+    unassigned["review_generation"] = json!("0".repeat(64));
+    p.check(3, "POST", &path, Some(unassigned), 409);
+
+    let barrier = std::sync::Barrier::new(2);
+    let ((first_status, first), (second_status, second)) = std::thread::scope(|scope| {
+        let deliver = |reviewer| {
+            let route = format!("{path}/acquire");
+            let body = initial.to_string();
+            let auth = p.signed(reviewer, "POST", &route, body.as_bytes());
+            barrier.wait();
+            let (status, body) = p.send("POST", &route, body.as_bytes(), Some(&auth));
+            (status, serde_json::from_str::<Value>(&body).unwrap())
+        };
+        let a = scope.spawn(move || deliver(3));
+        let b = scope.spawn(move || deliver(5));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let (winner, loser, receipt) = match (first_status, second_status) {
+        (200, 409) => (3, 5, first),
+        (409, 200) => (5, 3, second),
+        outcomes => panic!("expected one acquisition, observed {outcomes:?}: {first}, {second}"),
+    };
+    assert_eq!(receipt["reviewer"], pubkey(winner));
+    assert_eq!(receipt["generation"], lease["generation"]);
+    assert_eq!(receipt["artifact_head"], OLD_HEAD);
+    assert_eq!(acquire(&p, winner, &path, initial.clone(), 200), receipt);
+    let mut conflict = initial.clone();
+    conflict["lease_seconds"] = json!(900);
+    acquire(&p, winner, &path, conflict, 409);
+
+    let mut old_review = review(&lease, OLD_HEAD, "changes_requested");
+    old_review["review_generation"] = receipt["review_generation"].clone();
+    p.check(loser, "POST", &path, Some(old_review.clone()), 409);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    p.check(winner, "POST", &path, Some(old_review.clone()), 409);
+    let replacement = acquire(
+        &p,
+        loser,
+        &path,
+        acquire_input(&lease, OLD_HEAD, "retry", 60),
+        200,
+    );
+    assert_ne!(
+        replacement["review_generation"],
+        receipt["review_generation"]
+    );
+    assert_eq!(acquire(&p, winner, &path, initial, 200), receipt);
+    p.check(winner, "POST", &path, Some(old_review), 409);
+
+    let mut new_review = review(&lease, OLD_HEAD, "changes_requested");
+    new_review["review_generation"] = replacement["review_generation"].clone();
+    let recorded = p.check(loser, "POST", &path, Some(new_review.clone()), 200);
+    assert_eq!(
+        recorded["disposition"]["review_generation"],
+        replacement["review_generation"]
+    );
+    assert_eq!(
+        p.check(loser, "POST", &path, Some(new_review), 200),
+        recorded
+    );
+    acquire(
+        &p,
+        winner,
+        &path,
+        acquire_input(&lease, OLD_HEAD, "after-disposition", 60),
+        409,
+    );
+}
+
+fn complete(project: &Project, key: u8, lease: &Value, status: u16) {
+    project.check(
+        key,
+        "POST",
+        &format!("{TASK}/complete"),
+        Some(json!({"token":lease["token"],"revision":lease["revision"]})),
+        status,
+    );
+}
+
+fn complete_turn(project: &Project, lease: &Value, status: u16) {
+    project.check(
+        2,
+        "POST",
+        &format!("{TASK}/turn"),
+        Some(json!({
+            "token":lease["token"], "claim":lease["claim_id"], "turn_id":"complete",
+            "comment":"Work completed", "state":"completed", "revision":lease["revision"]
+        })),
+        status,
+    );
+}
+
+#[test]
+fn reviews_are_independent_immutable_and_consumed_by_exact_completion() {
+    let p = setup();
+    let lease = claim(&p, 2, "claim");
+    let first = review_path("first");
+    let mut rejected = review(&lease, OLD_HEAD, "changes_requested");
+    rejected["review_generation"] = json!("0".repeat(64));
+
+    p.check(4, "POST", &first, Some(rejected.clone()), 403);
+    readiness(&p, &lease, "first", OLD_HEAD, 200);
+    p.check(2, "POST", &first, Some(rejected.clone()), 403);
+    assert!(p.check(2, "GET", &first, None, 200)["disposition"].is_null());
+    readiness(&p, &lease, "premature", HEAD, 409);
+    complete(&p, 2, &lease, 409);
+    complete_turn(&p, &lease, 409);
+
+    let acquisition = acquire(
+        &p,
+        3,
+        &first,
+        acquire_input(&lease, OLD_HEAD, "first-review", 60),
+        200,
+    );
+    rejected["review_generation"] = acquisition["review_generation"].clone();
+    let mut wrong_head = review(&lease, HEAD, "changes_requested");
+    wrong_head["review_generation"] = acquisition["review_generation"].clone();
+    p.check(3, "POST", &first, Some(wrong_head), 409);
+    let disposition = p.check(3, "POST", &first, Some(rejected.clone()), 200);
+    assert_eq!(disposition["disposition"]["decision"], "changes_requested");
+    assert_eq!(disposition["disposition"]["reviewer"], pubkey(3));
+    assert_eq!(p.check(3, "POST", &first, Some(rejected), 200), disposition);
+    let mut changed = review(&lease, OLD_HEAD, "deferred");
+    changed["review_generation"] = acquisition["review_generation"].clone();
+    p.check(3, "POST", &first, Some(changed), 409);
+    complete(&p, 2, &lease, 409);
+    readiness(&p, &lease, "same-head", OLD_HEAD, 409);
+    readiness(&p, &lease, "second", HEAD, 200);
+    let second = review_path("second");
+    assert_eq!(p.check(2, "GET", &first, None, 200)["current"], false);
+
+    let acquisition = acquire(
+        &p,
+        3,
+        &second,
+        acquire_input(&lease, HEAD, "second-review", 60),
+        200,
+    );
+    let mut accepted = review(&lease, HEAD, "accepted");
+    accepted["review_generation"] = acquisition["review_generation"].clone();
+    p.check(3, "POST", &second, Some(accepted.clone()), 400);
+    accepted["merge_commit"] = json!(MERGE);
+    let disposition = p.check(3, "POST", &second, Some(accepted.clone()), 200);
+    assert_eq!(disposition["disposition"]["merge_commit"], MERGE);
+    assert!(disposition["consumed_at"].is_null());
+    complete_turn(&p, &lease, 200);
+    complete_turn(&p, &lease, 200);
+    let consumed = p.check(2, "GET", &second, None, 200);
+    assert_eq!(consumed["current"], false);
+    assert!(consumed["consumed_at"].is_number());
+    assert_eq!(p.check(3, "POST", &second, Some(accepted), 200), consumed);
+}
+
+#[test]
+fn a_forced_successor_cannot_consume_the_old_claim_review() {
+    let p = setup();
+    let lease = claim(&p, 2, "claim");
+    readiness(&p, &lease, "first", OLD_HEAD, 200);
+    let first = review_path("first");
+    let acquisition = acquire(
+        &p,
+        3,
+        &first,
+        acquire_input(&lease, OLD_HEAD, "first-review", 60),
+        200,
+    );
+    let mut accepted = review(&lease, OLD_HEAD, "accepted");
+    accepted["review_generation"] = acquisition["review_generation"].clone();
+    accepted["merge_commit"] = json!(MERGE);
+    p.check(3, "POST", &first, Some(accepted), 200);
+
+    let successor = claim(&p, 1, "force");
+    complete(&p, 2, &lease, 409);
+    complete(&p, 1, &successor, 409);
+    let prior = p.check(1, "GET", &first, None, 200);
+    assert!(prior["consumed_at"].is_null());
+    assert_eq!(prior["current"], false);
+}
+
+#[test]
+fn deferred_review_allows_same_head_with_a_new_turn() {
+    let p = setup();
+    let lease = claim(&p, 2, "claim");
+    readiness(&p, &lease, "first", OLD_HEAD, 200);
+    let first = review_path("first");
+    let acquisition = acquire(
+        &p,
+        3,
+        &first,
+        acquire_input(&lease, OLD_HEAD, "defer", 60),
+        200,
+    );
+    let mut deferred = review(&lease, OLD_HEAD, "deferred");
+    deferred["review_generation"] = acquisition["review_generation"].clone();
+    let original = p.check(3, "POST", &first, Some(deferred.clone()), 200);
+    assert_eq!(original["disposition"]["decision"], "deferred");
+    let replay = readiness(&p, &lease, "first", OLD_HEAD, 200);
+    assert_eq!(replay["turn_id"], "first");
+
+    readiness(&p, &lease, "retry", OLD_HEAD, 200);
+    assert!(p.check(2, "GET", &review_path("retry"), None, 200)["disposition"].is_null());
+    let prior = p.check(3, "POST", &first, Some(deferred), 200);
+    assert_eq!(prior["disposition"], original["disposition"]);
+    assert_eq!(prior["current"], false);
+    complete(&p, 2, &lease, 409);
+}
+
+#[test]
+fn same_key_reclaim_after_expiry_requires_fresh_review_of_the_same_head() {
+    let p = setup();
+    let predecessor = p.check(
+        2,
+        "POST",
+        &format!("{TASK}/claim"),
+        Some(json!({"lease_seconds":2})),
+        200,
+    );
+    let old_path = review_path("old-generation");
+    let old_receipt = readiness(&p, &predecessor, "old-generation", HEAD, 200);
+    let old_acquisition = acquire(
+        &p,
+        3,
+        &old_path,
+        acquire_input(&predecessor, HEAD, "before-expiry", 60),
+        200,
+    );
+    let mut delayed = review(&predecessor, HEAD, "accepted");
+    delayed["merge_commit"] = json!(MERGE);
+    delayed["review_generation"] = old_acquisition["review_generation"].clone();
+
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(p.check(2, "GET", &old_path, None, 200)["current"], false);
+    let successor = claim(&p, 2, "claim");
+    assert_ne!(successor["generation"], predecessor["generation"]);
+    assert_ne!(successor["claim_id"], predecessor["claim_id"]);
+    assert_eq!(successor["revision"], predecessor["revision"]);
+    p.check(3, "POST", &old_path, Some(delayed.clone()), 409);
+    complete(&p, 2, &predecessor, 409);
+    complete(&p, 2, &successor, 409);
+
+    let new_path = review_path("new-generation");
+    readiness(&p, &successor, "new-generation", HEAD, 200);
+    assert_eq!(
+        readiness(&p, &predecessor, "old-generation", HEAD, 200),
+        old_receipt
+    );
+    p.check(3, "POST", &old_path, Some(delayed.clone()), 409);
+    p.check(3, "POST", &new_path, Some(delayed), 409);
+    complete(&p, 2, &successor, 409);
+
+    let new_acquisition = acquire(
+        &p,
+        3,
+        &new_path,
+        acquire_input(&successor, HEAD, "after-reclaim", 60),
+        200,
+    );
+    assert_ne!(
+        new_acquisition["review_generation"],
+        old_acquisition["review_generation"]
+    );
+    let mut accepted = review(&successor, HEAD, "accepted");
+    accepted["merge_commit"] = json!(MERGE);
+    accepted["review_generation"] = old_acquisition["review_generation"].clone();
+    p.check(3, "POST", &new_path, Some(accepted.clone()), 409);
+    accepted["review_generation"] = new_acquisition["review_generation"].clone();
+    p.check(3, "POST", &new_path, Some(accepted), 200);
+    complete(&p, 2, &predecessor, 409);
+    complete(&p, 2, &successor, 200);
+    assert!(p.check(2, "GET", &new_path, None, 200)["consumed_at"].is_number());
+    let old = p.check(2, "GET", &old_path, None, 200);
+    assert!(old["disposition"].is_null());
+    assert!(old["consumed_at"].is_null());
+}

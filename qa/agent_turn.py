@@ -184,7 +184,10 @@ class AgentTurn(unittest.TestCase):
             "    else:\n"
             "        profile = os.environ.get('TIXOLOGY_PROFILE') or json.loads(os.environ['TEST_WORKSPACE'])['profile']\n"
             "        if os.getcwd() == os.environ.get('TEST_OTHER_WORKSPACE'): profile = 'different-worktree'\n"
-            "    print(json.dumps([profile, json.load(sys.stdin)]), file=output)\n"
+            "    update = json.load(sys.stdin)\n"
+            "    if update.get('state') == 'completed' and os.environ.get('TEST_REVIEW_STATE') in ('deferred', 'pre_merge'):\n"
+            "        sys.exit(1)\n"
+            "    print(json.dumps([profile, update]), file=output)\n"
             "if os.environ.get('TEST_KILL_DELIVERY_HOOK'): os.kill(os.getppid(), signal.SIGKILL)\n"
             "time.sleep(float(os.environ.get('TEST_DELAY', '0')))\n"
             "sys.exit(int(os.environ.get('TEST_EXIT_STATUS', '0')))\n"
@@ -899,6 +902,19 @@ if death == "after-stop":
         ])
         self.assertNotEqual(payloads[0]["turn_id"], payloads[1]["turn_id"])
         self.assertEqual(list(state_dir.iterdir()), [])
+
+    def test_worker_loop_keeps_claim_when_review_blocks_completion(self):
+        for review_state in ("deferred", "pre_merge"):
+            with self.subTest(review_state=review_state):
+                self.env["TEST_REVIEW_STATE"] = review_state
+                claims = self.binary_log.with_suffix(".claims")
+                claims.unlink(missing_ok=True)
+                result, state = self.worker_loop(complete=True)
+                self.assertNotEqual(result.returncode, 0)
+                [binding] = state.glob("*/binding.json")
+                self.assertEqual(json.loads(binding.read_text())["ticket"], "ticket-1")
+                self.assertEqual(claims.read_text().splitlines(), [str(binding)])
+                self.assertEqual(self.deliveries(), [])
 
     def test_worker_loop_stops_with_original_binding_if_turn_does_not_complete(self):
         result, state_dir = self.worker_loop(complete=False)

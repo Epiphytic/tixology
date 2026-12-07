@@ -1,4 +1,12 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TABLE task_claim_review_consumptions;
+DROP TABLE task_claim_review_dispositions;
+DROP TABLE task_claim_review_acquisitions;
+DROP INDEX task_turn_updates_readiness_turn;
+DROP INDEX task_turn_updates_readiness;
+ALTER TABLE task_turn_updates DROP COLUMN revision;
+ALTER TABLE task_turn_updates DROP COLUMN artifact_head;
+ALTER TABLE task_turn_updates DROP COLUMN generation;
 DROP TRIGGER IF EXISTS workflow_attempts_builder_wake;
 DROP TRIGGER IF EXISTS workflow_role_lease_claims_builder_wake;
 DROP TRIGGER IF EXISTS workflow_attempt_receipts_builder_wake;
