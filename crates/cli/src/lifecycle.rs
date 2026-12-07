@@ -321,7 +321,7 @@ fn process_start(pid: u32) -> Result<Option<String>> {
     let output = std::process::Command::new(bin)
         .env("LC_ALL", "C")
         .env("TZ", "UTC")
-        .args(["-p", &pid.to_string(), "-o", "uid=,lstart="])
+        .args(["-p", &pid.to_string(), "-o", "stat=,uid=,lstart="])
         .output()
         .map_err(failure)?;
     if !output.status.success() {
@@ -330,8 +330,16 @@ fn process_start(pid: u32) -> Result<Option<String>> {
         }
         return Err(failure("could not inspect worker process"));
     }
-    let stamp = String::from_utf8(output.stdout).map_err(failure)?;
-    Ok(Some(stamp.trim().to_owned()).filter(|s| !s.is_empty()))
+    let row = String::from_utf8(output.stdout).map_err(failure)?;
+    let (state, stamp) = row
+        .trim()
+        .split_once(char::is_whitespace)
+        .ok_or_else(|| failure("could not inspect worker process"))?;
+    // An unreaped process retains its PID and start time but cannot sign.
+    if state.starts_with('Z') {
+        return Ok(None);
+    }
+    Ok(Some(stamp.trim_start().to_owned()))
 }
 
 pub(crate) fn project_target(profile: &str) -> Result<Option<(String, String)>> {
@@ -802,6 +810,45 @@ mod worktree_tests {
         ] {
             assert!(!is_worktree_profile(profile));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_start_ignores_zombies_and_preserves_existing_stamps() {
+        use std::process::{Command, Stdio};
+
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let previous = Command::new("/bin/ps")
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .args(["-p", &pid.to_string(), "-o", "uid=,lstart="])
+            .output()
+            .unwrap();
+        let live_stamp = process_start(pid);
+        drop(child.stdin.take());
+
+        // SAFETY: pid identifies our child, and siginfo has space for waitid's output.
+        let wait = unsafe {
+            let mut siginfo = std::mem::zeroed::<libc::siginfo_t>();
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                &mut siginfo,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        let zombie_stamp = process_start(pid);
+        assert!(child.wait().unwrap().success());
+
+        assert!(previous.status.success());
+        let previous = std::str::from_utf8(&previous.stdout).unwrap().trim();
+        assert_eq!(live_stamp.unwrap().as_deref(), Some(previous));
+        assert_eq!(wait, 0);
+        assert_eq!(zombie_stamp.unwrap(), None);
     }
 
     #[test]

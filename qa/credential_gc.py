@@ -15,6 +15,31 @@ from live_agent_turn import fixture
 from macos_keychain import contains_keychain_item
 
 
+def assert_broker_collected(outcome, identity, inventory, initial_claim_deadline):
+    worker = inventory["workers"].get(identity["profile"])
+    leases = inventory["leases"].values()
+    deadlines = [lease["expires"] for lease in leases
+                 if lease["owner"] == identity["public_key"]]
+    if worker is None and not deadlines:
+        return
+
+    states = {}
+    for pid in (worker or {}).get("processes", {}):
+        result = subprocess.run(["ps", "-p", pid, "-o", "stat="],
+                                capture_output=True, text=True, timeout=5)
+        if result.returncode == 0:
+            states[pid] = result.stdout.strip()
+        else:
+            states[pid] = "absent" if result.returncode == 1 and not result.stderr else "unavailable"
+    raise AssertionError(
+        f"{outcome}: expected worker_present=False, worker_leases=0; "
+        f"worker_present={worker is not None}, worker_leases={len(deadlines)}, "
+        f"unrelated_leases={len(leases) - len(deadlines)}, "
+        f"attached_pid_states={states}, initial_claim_deadline={initial_claim_deadline}, "
+        f"worker_lease_deadlines={deadlines}"
+    )
+
+
 def verify_broker_recovery(tix, root, env, call, inventory):
     no_prompt = ["--no-prompt"] if sys.platform == "darwin" else []
     broker = [tix, "session", "run", *no_prompt, "--"]
@@ -26,10 +51,11 @@ def verify_broker_recovery(tix, root, env, call, inventory):
         call("request", "POST", "/nodes", "--json", "-", data={
             "id": outcome, "title": outcome, "path": path,
         })
-        worker = json.loads(call(
+        identity = json.loads(call(
             "subagent", "new", "--operation", outcome,
             "--grant", f"read:{path}", "--grant", f"claim:{path}",
-        ))["identity"]["profile"]
+        ))["identity"]
+        worker = identity["profile"]
         binding = root / f"{outcome}.json"
         worker_env = {**env, "TIXOLOGY_PROFILE": worker}
         wait_for_expiry = outcome in ("lease-expiry", "lost-key")
@@ -92,7 +118,7 @@ def verify_broker_recovery(tix, root, env, call, inventory):
         if wait_for_expiry:
             time.sleep(max(0, status["expires_at"] - time.time()) + .1)
             call("credentials", "gc")
-            assert worker not in inventory()["workers"] and not inventory()["leases"]
+            assert_broker_collected(outcome, identity, inventory(), status["expires_at"])
             assert json.loads(call("status", outcome))["status"] == "open"
             continue
         for command in (["heartbeat", outcome, "--lease-seconds", "60"], ["complete", outcome]):
@@ -100,7 +126,7 @@ def verify_broker_recovery(tix, root, env, call, inventory):
                            stdout=subprocess.DEVNULL, check=True, timeout=15)
         assert json.loads(call("status", outcome))["status"] == "completed"
         call("credentials", "gc")
-        assert worker not in inventory()["workers"] and not inventory()["leases"]
+        assert_broker_collected(outcome, identity, inventory(), status["expires_at"])
     print("Verified broker recovery after host exit, host death and broker death, and GC after completion and expiry.")
     if "lost-key" in outcomes:
         print("Verified lost-key startup fails before the host runs and preserves the live server claim.")
