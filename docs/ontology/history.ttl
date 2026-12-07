@@ -1,6 +1,6 @@
 BASE <https://github.com/Epiphytic/tixology/>
 PREFIX c: <commit/>
-PREFIX w2PhaseChild: <blob/e0aafbd169877f10527aa7877201cbaa25417c74/>
+PREFIX w2PhaseChild: <blob/276fca8e9b87303fb1459aef7439835cb60da64c/>
 PREFIX w2ChangedHead: <blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/>
 PREFIX w2Rework: <blob/7bb239c5949c1ad16a6ff13e2674f57571b78d4a/>
 PREFIX w2AdmissionServer: <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/>
@@ -4267,25 +4267,34 @@ ev: w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
 
 :history :includes :w2cPhaseChildPreviewChange.
 
-:w2cPhaseChildPreviewChange a :Change;
-l: 'Accept and integrate a reviewed child tix of an accepted phase';
+:w2cPhaseChildPreviewChange a pr:;
+l: 'feat(workflow): bind reviewed child tix to accepted phases';
+no: 75; :url <pull/75>; s: 'open';
 f: :w2cChangedHeadPreviewChange;
 on: :workflowPhaseChildPreview, :cliWorkflowPhaseChildPreview, :workflowRuntimePinning, :phaseAcceptanceGates,
   :workflowPackageEvaluation, :workflowProjectActivation, :cliWorkflowIntegrationPreview, mg:, rg:;
-n: 'The preview.11 candidate at e0aafbd169877f10527aa7877201cbaa25417c74 follows draft PR 74 at d584247017de0f552a8bd6f6bc99d01bd3ef359e. It adds explicit phase child binding and schema 36 with the preview.10 transition contract. This change also records the specification and history updates and corrects the PR 74 conformance count description.';
-n: 'On 2026-12-07 GitHub reported PRs 50, 63 and 65 through 74 as open, unmerged drafts. Each draft after PR 50 had the preceding draft head as its base. GitHub main matched local origin/main at e69c420774ff637d53623176003d2943a13eead2. All twelve draft heads were outside that ancestry.';
-ev: <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>, <pull/70>,
+n: 'On 2026-12-07 GitHub published PR 75 as an open draft on feat/workflow-accepted-phase-child-preview at 276fca8e9b87303fb1459aef7439835cb60da64c. Its base was feat/workflow-integration-head-rework-preview at PR 74 head d584247017de0f552a8bd6f6bc99d01bd3ef359e. The implementation and test files match the reviewed candidate e0aafbd169877f10527aa7877201cbaa25417c74.';
+n: 'Preview.11 retains the preview.10 transition contract. This change adds schema 36 to store the explicit binding between a child tix and its owning phase. It also updates both repository graphs and corrects the PR 74 conformance count description.';
+n: 'On 2026-12-07 GitHub reported PRs 50, 63 and 65 through 75 as open, unmerged drafts. Each draft after PR 50 had the preceding draft head as its base. GitHub main matched local origin/main at e69c420774ff637d53623176003d2943a13eead2. All thirteen draft heads were outside that ancestry.';
+ev: <pull/75>, <pull/75/files>, <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>, <pull/70>,
   <pull/71>, <pull/72>, <pull/73>, <pull/74>, c:e69c420774ff637d53623176003d2943a13eead2,
-  c:d584247017de0f552a8bd6f6bc99d01bd3ef359e, c:e0aafbd169877f10527aa7877201cbaa25417c74,
-  <compare/d584247017de0f552a8bd6f6bc99d01bd3ef359e...e0aafbd169877f10527aa7877201cbaa25417c74>,
+  c:d584247017de0f552a8bd6f6bc99d01bd3ef359e, c:e0aafbd169877f10527aa7877201cbaa25417c74, c:276fca8e9b87303fb1459aef7439835cb60da64c,
+  <compare/d584247017de0f552a8bd6f6bc99d01bd3ef359e...276fca8e9b87303fb1459aef7439835cb60da64c>,
+  w2PhaseChild:crates\/cli\/src\/main.rs, w2PhaseChild:crates\/cli\/src\/workflow_integration.rs,
+  w2PhaseChild:crates\/cli\/tests\/http.rs, w2PhaseChild:crates\/cli\/tests\/workflow_integration.rs,
   w2PhaseChild:crates\/domain\/fixtures\/role-lease-phase-child-predetermined-tree.ttl,
   w2PhaseChild:crates\/workflow\/tests\/phase_child_conformance.rs,
   w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql,
   w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
+  w2PhaseChild:crates\/worker\/tests\/local.py, w2PhaseChild:qa\/workflow_role_preview.py,
+  w2PhaseChild:qa\/tests\/workflow_role_preview.rs, w2PhaseChild:qa\/tests\/repository_ontology.rs,
   w2PhaseChild:qa\/fixtures\/restore_workflow_schema_25.sql, w2PhaseChild:qa\/workflow_phase_child_preview.py,
-  st:, ht:, ot:;
-v: 'Native SQLite and local Workerd passed signed acceptance for the nearest accepted phase, narrow task readback and standalone acceptance. The real opt-in CLI signed acceptance, build start, artifact dispatch, integration authorization, verified single-parent integration and terminal closeout. It verified real local Git objects with simulated read-only GitHub responses. After restart it recovered the exact integration and closeout receipts. The direct dependent became ready once. Asynchronous phase coverage is outside this qualification. See /tmp/tix-w2c-phase-child-native-exact-cli.log and /tmp/tix-w2c-phase-child-worker-exact-cli.log.';
+  w2PhaseChild:docs\/ontology\/specification.ttl, w2PhaseChild:docs\/ontology\/history.ttl;
+v: 'Native SQLite and local Workerd passed signed acceptance for a child whose nearest containing phase was accepted. The tests also checked narrow task readback and standalone acceptance. The real opt-in CLI signed acceptance, build start, artifact dispatch, integration authorization, verified single-parent integration and terminal closeout. It verified real local Git objects with simulated read-only GitHub responses. After restart it recovered the exact integration and closeout receipts. The direct dependent became ready once. Asynchronous phase coverage is outside this qualification. See /tmp/tix-w2c-phase-child-native-exact-cli.log and /tmp/tix-w2c-phase-child-worker-exact-cli.log.';
 v: 'Both hosts refused signed phase intake, fresh integration authorization, lease acquisition, result and closeout while the producer prerequisite was blocked. The fixture changed the producer revision and renewed the approval exception for the current revision to permit each advance. Separate signed runs preserved explicit changed-head invalidation and replay while the prerequisite was blocked. The signed schema 35 to 36 upgrades preserved the exact preview.10 invalidation receipt and standalone ownership.';
+v: 'On both hosts, separate signed upgrades from schema 26 to 36 preserved the exact preview.1 builder lease and artifact submission receipts. Signed upgrades from schema 27 to 36 preserved the exact preview.2 ontology and technical review receipts. Both tests also checked the saved artifact and scoped workflow status. See /tmp/tix-w2c-phase-child-native-older-upgrades.log and /tmp/tix-w2c-phase-child-worker-older-upgrades.log.';
+v: 'The default HTTP conformance run passed 147 tests per host, including the offline repository ontology test. Separate signed probes returned HTTP 400 for preview.11 activation and HTTP 400 for phase-owned acceptance on each default host. See /tmp/tix-w2c-phase-child-native-default-http.log and /tmp/tix-w2c-phase-child-worker-default-http.log.';
+v: 'The separate full native run passed 48 tests. The full local Workerd run passed authenticated HTTP persistence, project isolation, lease alarms, watch hibernation and storage checks on SQLite 3.54.1. See /tmp/tix-w2c-phase-child-native-full.log and /tmp/tix-w2c-phase-child-worker-full.log.';
 v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_phase_child_preview.py HOST SIGNER HOST_CONFIG DIGEST with native or worker, the signing helper, the opt-in native executable or local Wrangler configuration, and the exact preview.11 digest. Add --cli CLI for the actual CLI checks and --previous-config CONFIG for the schema 35 upgrade. Add --profile 16 to time 16 signed acceptances under four nested phases. Native SQLite p95 was 21.491958 ms. Local Workerd p95 was 22.248209 ms. See /tmp/tix-w2c-phase-child-native-profile-exact.log and /tmp/tix-w2c-phase-child-worker-profile-exact.log.';
 v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. The final raw SQLite run passed 54 tests with a compound SELECT limit of five, including 13 new phase child tests. See /tmp/tix-w2c-phase-child-storage-final.log.';
 v: 'A separate raw SQLite 3.51.0 check exercised 128 children with 32768-byte artifacts and three enclosing phases each, with a compound SELECT limit of five. Authorization and lease acquisition together measured 0.2567 ms at p95. The producer revision change blocked all 128 children and preserved all 128 revocation candidates. The scratch schema 36 to 25 to 36 check completed with foreign keys enabled and the same compound SELECT limit. See /tmp/tix-w2c-phase-child-schema-profile.log.';
@@ -4295,7 +4304,7 @@ v: 'Run CARGO_TARGET_DIR=/tmp/tix-w2c-role-qa-target cargo test --locked --manif
 l: 'Store the accepted phase with the child integration target';
 in: :w2cPhaseChildPreviewChange;
 on: :workflowPhaseChildPreview, :phaseAcceptanceGates, :workflowRuntimePinning, mg:;
-n: 'Require explicit signed child acceptance under the nearest accepted phase. Store the acceptance, target and exact pin together. Preserve the recorded ownership and containing phases. Report the phase acceptance actor and time only to readers with read authority on the phase.';
+n: 'Require explicit signed child acceptance under the nearest containing phase. Require prior acceptance of that phase. Store the acceptance, target and exact pin together. Preserve the recorded ownership and containing phases. Report the phase acceptance actor and time only to readers with read authority on the phase.';
 ev: w2PhaseChild:crates\/domain\/src\/workflow_integration_target.rs,
   w2PhaseChild:crates\/domain\/src\/phase_acceptance.rs,
   w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql,
