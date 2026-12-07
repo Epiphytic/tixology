@@ -76,7 +76,7 @@ The index is built on first run and cached automatically. If `semble` is not on 
 After successful verification, always push the feature branch and create a
 pull request against its base branch. Do not present the integration-options
 menu unless pushing or creating the pull request is impossible, or the user
-explicitly requests another outcome. Never merge automatically.
+explicitly requests another outcome. For this repository, the maintainer authorizes merging a PR once Claude has reviewed the current changes, blocking findings are resolved, and required tests pass. Verify the PR head and use a head-conditional merge. Respect branch protection and explicit holds.
 
 ## Build and review preferences
 
@@ -86,7 +86,15 @@ Run credential integration tests in a disposable Linux Secret Service or an isol
 
 Use test-driven development. Run each new behavior test and observe the expected failure before implementing it. Verify observable claims with reproducible tests on SQLite and local workerd when both hosts are affected. Profile representative workloads and configured limits, and record commands, workload sizes, and measured results.
 
-Have Claude review the plan and each implementation phase in auto mode with access to run tests. Verify findings against the implementation, apply relevant fixes, and rerun the affected checks before continuing. Push validated work and open a pull request promptly. Merge to main when the user explicitly authorizes that merge.
+Have Claude review the plan and each implementation phase in auto mode with access to run tests. Verify findings against the implementation, apply relevant fixes, and rerun the affected checks before continuing. Push validated work and open a pull request promptly. Apply the merge authorization in the branch finishing preference above.
+
+## Qualify workflow packages and harness plugins
+
+Ship a reproducible handoff suite with every workflow package and its harness plugins. Exercise every role boundary on its happy path and after a worker dies before or after committing the handoff. Include disconnect and replay, duplicate delivery, stale revision, expired lease and loss of the response after a successful write. Start a replacement worker with fresh context. Assert the expected state, role, artifact revision, queue membership and evidence and receipt counts. Test optional gates both enabled and disabled. Apply these checks to shared and user-supplied packages before enabling them in a managed project.
+
+Keep transition selection, eligibility, retries and evidence checks in deterministic code. Give tests an explicit clock and event sequence. Harness plugins translate host events into typed inputs and render the authorized next action. Require independent scoped decisions where the workflow calls for judgment.
+
+For critical transition invariants, consider a Lean model with a checked refinement boundary. Identify the property, assumptions, model-to-Rust mapping and executable conformance fixtures. Describe precisely what each proof covers. Continue host and crash-recovery tests for I/O behavior outside the model.
 
 ## Trigger a CLI release
 
@@ -100,6 +108,6 @@ Open a pull request targeting `main`. Write Angular-style commit messages and us
 
 A merge produces a release when its net diff changes a build input for the shipped `tix` binary. Documentation, repository ontologies, installer, plugin, host-only and publication-only changes alone skip the build, publication and version increment. Maintain `RELEASE_INPUTS` in `.github/scripts/release.py` when the CLI gains a local dependency, embedded file or build configuration. Changes to the compiler setup or binary build recipe also qualify. Unpublished qualifying merges retain their version increment. Rerun their original workflow to publish them. The selector compares files, so edits inside a compiled source file qualify even when confined to an inline test or comment. The highest increment in its merged commit messages wins. The initial version calculation starts at the existing Cargo version, `0.1.0`. The workflow supplies the release version to the binary at build time. Agents should leave tag creation and GitHub Release publication to the workflow.
 
-Merge through GitHub when authorized. The main ruleset requires a pull request. After merging, check the release run for that merge SHA. For a qualifying merge, verify the published `vMAJOR.MINOR.PATCH` tag, and all four attested binaries. If publication fails, correct the cause and rerun the failed workflow for the original merge. Preserve the original tag and asset bytes on retry.
+Merge through GitHub under the branch finishing preference above. The main ruleset requires a pull request. After merging, check the release run for that merge SHA. For a qualifying merge, verify the published `vMAJOR.MINOR.PATCH` tag, and all four attested binaries. If publication fails, correct the cause and rerun the failed workflow for the original merge. Preserve the original tag and asset bytes on retry.
 
 Run release and installer checks on the Epiphytic self-hosted fleet defined in [Epiphytic/.github](https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml). Use the `epiphytic-ci` runner group with the appropriate platform labels. The release workflow builds both macOS architectures on Apple Silicon. Keep the installer's signed provenance checks aligned with the release workflow and runner policy.
