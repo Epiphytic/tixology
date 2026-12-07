@@ -129,7 +129,8 @@ c: 'Signed upgrades to schema 36 preserve the exact preview.1 builder lease and 
 c: 'Version 37 adds immutable phase progress epochs, coverage reviewer designations and coverage receipts. Both hosts install this schema in default builds. The upgrade starts each existing phase at epoch 1 and preserves its progress. The header and all child records of a coverage receipt commit together. The signed upgrade from schema 36 preserves the exact preview.11 closeout receipt and its use as coverage evidence.';
 c: 'Version 38 adds the partial grant index for scoped builder readiness. Version 39 adds an exact enrollment grant wake version, one current deadline ticket per builder attempt and an index for due tickets. Both hosts install the schema. The upgrade backfills outstanding preview.11 deadlines and leaves existing grant versions at zero. Opt-in host maintenance processes the deadlines.';
 c: 'Version 40 adds structured review readiness fields and indexes to the existing task turn update ledger. Historical turn updates keep their prior public shape. Version 41 stores one independent review disposition and at most one completion consumption for each readiness receipt. Version 42 stores time-limited reviewer acquisitions and binds decisions to the reviewer generation.';
-i: m:0039_workflow_builder_direct_wake.sql, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql;
+c: 'Version 43 adds reviewed task coverage designations, decisions and settlements. Both hosts apply the storage schema. The signed coverage routes require the workflow preview build.';
+i: m:0039_workflow_builder_direct_wake.sql, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql, m:0043_workflow_task_coverage.sql;
 t: dt:workflow_builder_direct_wake_storage.rs, qa:workflow_builder_direct_wake_preview.py;
 i: w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql, w2PhaseCoverage:crates\/domain\/src\/lib.rs;
 t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
@@ -1193,6 +1194,22 @@ t: w2PhaseChild:crates\/cli\/tests\/http.rs, w2PhaseChild:crates\/cli\/tests\/wo
 r:seeAlso :workflowPhaseChildPreview, :cliWorkflowSingleParentIntegrationPreview,
   :cliWorkflowChangedHeadPreview, :cliWorkflowTerminalCloseoutPreview, :w2cPhaseChildPreviewChange,
   <https://github.com/Epiphytic/tixology/pull/75/files>.
+
+:workflowRuntimePinning r:seeAlso :workflowReviewedCoveredBySettlementPreview.
+
+:workflowReviewedCoveredBySettlementPreview a k:;
+u: :workflowRuntimePinning;
+l: 'Settle a reviewed task through a covering child closeout';
+c: 'The opt-in host supports reviewed coverage for two children owned by the same accepted phase on the exact predetermined-tree preview.11 pin. The covered child names a sorted, unique coverage_requirements manifest in its effective work revision. A decision binds the complete manifest of 1 to 64 requirements and both effective revisions. The covered child must be open at artifact-ready. The covering child must also be open when the decision is recorded.';
+c: 'POST /tasks/{id}/coverage-authority designates one live exact approval leaf for the covered task. A signed POST /tasks/{id}/coverage requires current read scope on both tasks and a designated reviewer independent of the authors, acceptance actors, enrollment issuers and recorded participants for both tasks. Decisions are append-only, with approve, reject and reopen checked against the predecessor. An exact signed-body replay with the same actor and current scope returns the original receipt. A conflicting operation key is rejected.';
+c: 'Current approval requires satisfied covered-task prerequisites and no active builder lease at approval. Coverage cannot chain or introduce a dependency cycle. Current approval suppresses ordinary builder eligibility for the covered task and notifies its exact grant when eligibility changes. A changed effective revision invalidates the old approval. A pending revision suspends it until the revision is resolved.';
+c: 'The covering task must complete through its own exact signed workflow closeout. If coverage still applies, the same transaction records a settlement referencing the coverage decision and covering closeout event. It records ordinary completion of the covered task and releases direct dependents. It keeps the original covered task pin and workflow evidence. Replay returns the same saved evidence. Phase coverage attestations and phase verification remain distinct.';
+c: 'GET /tasks/{id}/coverage returns current status, settlement and a bounded 32-decision page. The cursor and returned decisions require readable covering task scope. Default hosts deny the task coverage routes.';
+i: d:task_coverage_preview.rs, d:workflow_role_preview.rs, d:phase_acceptance.rs, m:0043_workflow_task_coverage.sql;
+t: qa:workflow_covered_by_preview.py, qa:workflow_phase_coverage_preview.py, qa:workflow_builder_direct_wake_preview.py, <qa/fixtures/restore_workflow_schema_25.sql>;
+r:seeAlso :workflowPhaseChildPreview, :workflowPhaseCoveragePreview, :workflowTerminalCloseoutPreview,
+  :workflowBuilderScopeWakePreview, :w2dReviewedCoveredBySettlementChange,
+  <https://github.com/Epiphytic/tixology/pull/86/files>.
 
 :workflowPhaseCoveragePreview a k:;
 u: :workflowRuntimePinning;

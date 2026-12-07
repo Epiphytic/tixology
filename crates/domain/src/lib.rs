@@ -23,6 +23,8 @@ mod imports;
 mod phase_acceptance;
 #[cfg(feature = "workflow-role-preview")]
 mod phase_coverage_preview;
+#[cfg(feature = "workflow-role-preview")]
+mod task_coverage_preview;
 pub use phase_acceptance::{VerifiedPhaseIntegration, record_verified_phase_integration};
 mod pools;
 pub use pools::PoolEvidence;
@@ -152,6 +154,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0040_pool_review_readiness.sql"),
     include_str!("../../../migrations/0041_task_claim_review.sql"),
     include_str!("../../../migrations/0042_task_claim_review_acquisitions.sql"),
+    include_str!("../../../migrations/0043_workflow_task_coverage.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -585,6 +588,14 @@ fn dispatch_with_context(
                 .read_workflow(id)
                 .map(|body| Reply { status: 200, body });
         }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["tasks", id, "coverage"]) => {
+            return operation
+                .read_task_coverage(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("POST", ["tasks", _, "coverage" | "coverage-authority"]) if req.route == path => false,
         ("GET", ["tasks", id, "status"]) => {
             return operation
                 .get_task_status(id)
@@ -710,6 +721,10 @@ fn dispatch_with_context(
         ["phases", phase, "coverage"] => operation.attest_phase_coverage(phase),
         #[cfg(feature = "workflow-role-preview")]
         ["phases", phase, "coverage-authority"] => operation.designate_phase_coverage(phase),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "coverage"] => operation.record_task_coverage(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "coverage-authority"] => operation.designate_task_coverage(id),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),
         ["phases", id, "prerequisites"] => operation.add_phase_prerequisite(id),

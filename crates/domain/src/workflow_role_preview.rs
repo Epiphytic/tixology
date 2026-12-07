@@ -341,6 +341,11 @@ impl Operation<'_> {
         {
             return Err(stale());
         }
+        if binding.digest == crate::workflow_registry::PHASE_CHILD_PREVIEW_DIGEST
+            && self.task_coverage_blocks_builder(&node.id)?
+        {
+            return Err(conflict("approved task coverage blocks the builder claim"));
+        }
         if let Some(reason) = self.hold_blocks_builder(&node.id, attempt, &binding.digest)? {
             return Err(conflict(reason));
         }
