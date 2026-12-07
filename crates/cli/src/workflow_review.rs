@@ -11,6 +11,9 @@ const WORKFLOW: &str = "https://tixology.dev/workflows/reviewed-build#";
 #[cfg(feature = "workflow-role-preview")]
 const REVIEWED_PREVIEW_DIGEST: &str =
     "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79";
+#[cfg(feature = "workflow-role-preview")]
+const REWORK_PREVIEW_DIGEST: &str =
+    "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8";
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Stage {
@@ -27,15 +30,26 @@ impl Stage {
     }
 
     #[cfg(feature = "workflow-role-preview")]
-    fn preview_transition(self) -> (&'static str, &'static str, &'static str) {
+    fn preview_transition(
+        self,
+        request_changes: bool,
+    ) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Ontology => (
-                "approve-ontology-transition",
+                if request_changes {
+                    "request-ontology-changes-transition"
+                } else {
+                    "approve-ontology-transition"
+                },
                 "ontology-ready",
                 "ontology-reviewer",
             ),
             Self::Technical => (
-                "approve-technical-transition",
+                if request_changes {
+                    "request-technical-changes-transition"
+                } else {
+                    "approve-technical-transition"
+                },
                 "technical-review-ready",
                 "technical-reviewer",
             ),
@@ -70,7 +84,7 @@ pub(super) struct Args {
 #[cfg(feature = "workflow-role-preview")]
 #[derive(ClapArgs)]
 struct PreviewArgs {
-    /// Attempt number from the preview.2 review lease
+    /// Attempt number from the preview review lease
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
     attempt: Option<i64>,
     /// Enrollment receipt event ID bound to the review lease
@@ -82,6 +96,9 @@ struct PreviewArgs {
     /// Generation from a previously claimed review lease
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
     lease_generation: Option<i64>,
+    /// Request changes in the selected stage of a preview.3 review
+    #[arg(long)]
+    request_changes: bool,
 }
 
 #[cfg(feature = "workflow-role-preview")]
@@ -101,7 +118,7 @@ impl PreviewArgs {
             self.review_grant.as_deref(),
             self.lease_generation,
         ) {
-            (None, None, None, None) => Ok(None),
+            (None, None, None, None) if !self.request_changes => Ok(None),
             (Some(attempt), Some(enrollment_event), Some(review_grant), Some(lease_generation)) => {
                 if !lower_hex(enrollment_event, 64) {
                     return Err(input_error("expected a lowercase enrollment event ID"));
@@ -316,12 +333,23 @@ impl Args {
             .ok_or_else(|| failure("missing artifact head"))?;
         #[cfg(feature = "workflow-role-preview")]
         if let Some(scope) = preview {
-            if artifact["workflow_digest"] != REVIEWED_PREVIEW_DIGEST
-                || artifact["attempt"] != scope.attempt
-            {
-                return Err(failure(
-                    "workflow artifact does not match the preview.2 attempt",
-                ));
+            let attempt_matches = artifact["attempt"] == scope.attempt;
+            let workflow_digest = match (artifact["workflow_digest"].as_str(), attempt_matches) {
+                (Some(REWORK_PREVIEW_DIGEST), true) => REWORK_PREVIEW_DIGEST,
+                (Some(REVIEWED_PREVIEW_DIGEST), true) => REVIEWED_PREVIEW_DIGEST,
+                (Some(REWORK_PREVIEW_DIGEST), false) => {
+                    return Err(failure(
+                        "workflow artifact does not match the preview.3 attempt",
+                    ));
+                }
+                _ => {
+                    return Err(failure(
+                        "workflow artifact does not match the preview.2 attempt",
+                    ));
+                }
+            };
+            if self.preview.request_changes && workflow_digest != REWORK_PREVIEW_DIGEST {
+                return Err(input_error("--request-changes requires preview.3"));
             }
             let artifact_event_id = artifact["event_id"]
                 .as_str()
@@ -333,10 +361,11 @@ impl Args {
                 .ok_or_else(|| failure("invalid preview artifact work revision"))?;
             verify_patch(&self.repo, base, head, patch.as_bytes()).map_err(input_error)?;
 
-            let (transition, state, role) = self.stage.preview_transition();
+            let (transition, state, role) =
+                self.stage.preview_transition(self.preview.request_changes);
             let body = PreviewReviewRequest {
                 idempotency_key: &self.operation_key,
-                workflow_digest: REVIEWED_PREVIEW_DIGEST,
+                workflow_digest,
                 transition: format!("{WORKFLOW}{transition}"),
                 expected_state: format!("{WORKFLOW}{state}"),
                 role: format!("{WORKFLOW}{role}"),
@@ -361,7 +390,10 @@ impl Args {
             ));
         }
         #[cfg(feature = "workflow-role-preview")]
-        if artifact["workflow_digest"] == REVIEWED_PREVIEW_DIGEST {
+        if matches!(
+            artifact["workflow_digest"].as_str(),
+            Some(REVIEWED_PREVIEW_DIGEST | REWORK_PREVIEW_DIGEST)
+        ) {
             return Err(input_error(
                 "preview review requires explicit attempt and lease input",
             ));
@@ -400,6 +432,8 @@ mod tests {
     #[cfg(feature = "workflow-role-preview")]
     const REVIEWED_DIGEST: &str =
         "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79";
+    #[cfg(feature = "workflow-role-preview")]
+    const REWORK_DIGEST: &str = "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8";
     const ARTIFACT_EVENT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const ENROLLMENT_EVENT: &str =
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -534,59 +568,75 @@ mod tests {
                 clap::error::ErrorKind::UnknownArgument
             );
         }
+        let mut args = review_args("ontology", ARTIFACT_EVENT, Path::new("."));
+        args.push("--request-changes");
+        assert_eq!(
+            options(&args).err().unwrap().kind(),
+            clap::error::ErrorKind::UnknownArgument
+        );
     }
 
     #[cfg(feature = "workflow-role-preview")]
     #[test]
-    fn preview_review_binds_the_exact_attempt_artifact_lease_and_explicit_stage() {
+    fn preview_review_binds_the_exact_attempt_artifact_lease_and_explicit_stage_outcome() {
         let (repo, mut artifact) = repository();
         artifact["attempt"] = json!(2);
-        artifact["workflow_digest"] = json!(REVIEWED_DIGEST);
         // Current server state is deliberately irrelevant when retrying a stage.
         artifact["state"] = json!(format!("{WORKFLOW}integration-ready"));
-        let sha = artifact["sha256"].as_str().unwrap();
-        for (stage, role, state, transition) in [
+        let sha = artifact["sha256"].as_str().unwrap().to_owned();
+        for (stage, role, state, approval, changes) in [
             (
                 "ontology",
                 "ontology-reviewer",
                 "ontology-ready",
                 "approve-ontology-transition",
+                "request-ontology-changes-transition",
             ),
             (
                 "technical",
                 "technical-reviewer",
                 "technical-review-ready",
                 "approve-technical-transition",
+                "request-technical-changes-transition",
             ),
         ] {
-            let req = options(&preview_args(stage, sha, repo.path()))
-                .unwrap()
-                .request(|fetch| {
-                    assert_eq!(fetch.method, Method::GET);
-                    assert_eq!(
-                        fetch.route,
-                        format!("/tasks/ticket/workflow/attempts/2/artifact/{sha}")
-                    );
-                    Ok(artifact.clone())
-                })
-                .unwrap();
-            assert_eq!(req.method, Method::POST);
-            assert_eq!(req.route, "/tasks/ticket/workflow/attempts/2/reviews");
-            let body: Value = serde_json::from_slice(req.body.as_deref().unwrap()).unwrap();
-            let mut expected = json!({
-                "idempotency_key":"approve", "workflow_digest":REVIEWED_DIGEST,
-                "transition":format!("{WORKFLOW}{transition}"), "role":format!("{WORKFLOW}{role}"),
-                "expected_state":format!("{WORKFLOW}{state}"), "expected_revision":7,
-                "enrollment_event_id":ENROLLMENT_EVENT,"review_grant_id":"reviewer-grant",
-                "lease_generation":3,
-                "review":{"artifact_event_id":ARTIFACT_EVENT, "base":artifact["base"],
-                    "head":artifact["head"], "sha256":sha, "verification":"localGitDiff",
-                    "findings":"Verified the commit diff."}
-            });
-            if stage == "technical" {
-                expected["review"]["ontology_event_id"] = json!(ONTOLOGY_EVENT);
+            for (digest, extra_flags, transition) in [
+                (REVIEWED_DIGEST, &[][..], approval),
+                (REWORK_DIGEST, &[][..], approval),
+                (REWORK_DIGEST, &["--request-changes"][..], changes),
+            ] {
+                artifact["workflow_digest"] = json!(digest);
+                let mut args = preview_args(stage, &sha, repo.path());
+                args.extend_from_slice(extra_flags);
+                let req = options(&args)
+                    .unwrap()
+                    .request(|fetch| {
+                        assert_eq!(fetch.method, Method::GET);
+                        assert_eq!(
+                            fetch.route,
+                            format!("/tasks/ticket/workflow/attempts/2/artifact/{sha}")
+                        );
+                        Ok(artifact.clone())
+                    })
+                    .unwrap();
+                assert_eq!(req.method, Method::POST);
+                assert_eq!(req.route, "/tasks/ticket/workflow/attempts/2/reviews");
+                let body: Value = serde_json::from_slice(req.body.as_deref().unwrap()).unwrap();
+                let mut expected = json!({
+                    "idempotency_key":"approve", "workflow_digest":digest,
+                    "transition":format!("{WORKFLOW}{transition}"), "role":format!("{WORKFLOW}{role}"),
+                    "expected_state":format!("{WORKFLOW}{state}"), "expected_revision":7,
+                    "enrollment_event_id":ENROLLMENT_EVENT,"review_grant_id":"reviewer-grant",
+                    "lease_generation":3,
+                    "review":{"artifact_event_id":ARTIFACT_EVENT, "base":artifact["base"],
+                        "head":artifact["head"], "sha256":sha, "verification":"localGitDiff",
+                        "findings":"Verified the commit diff."}
+                });
+                if stage == "technical" {
+                    expected["review"]["ontology_event_id"] = json!(ONTOLOGY_EVENT);
+                }
+                assert_eq!(body, expected);
             }
-            assert_eq!(body, expected);
         }
     }
 
@@ -647,15 +697,90 @@ mod tests {
     #[test]
     fn preview_review_refuses_legacy_event_route_for_preview_artifacts() {
         let (repo, mut artifact) = repository();
-        artifact["workflow_digest"] = json!(REVIEWED_DIGEST);
-        let sha = artifact["sha256"].as_str().unwrap();
-        let review = options(&review_args("ontology", sha, repo.path())).unwrap();
-        match review.request(|_| Ok(artifact.clone())) {
-            Ok(request) => panic!("preview artifact would be signed for {}", request.route),
-            Err(error) => {
-                assert_eq!(error.0, 2);
-                assert!(error.1.to_string().contains("preview review requires"));
+        for digest in [REVIEWED_DIGEST, REWORK_DIGEST] {
+            artifact["workflow_digest"] = json!(digest);
+            let sha = artifact["sha256"].as_str().unwrap();
+            let review = options(&review_args("ontology", sha, repo.path())).unwrap();
+            match review.request(|_| Ok(artifact.clone())) {
+                Ok(request) => panic!("preview artifact would be signed for {}", request.route),
+                Err(error) => {
+                    assert_eq!(error.0, 2);
+                    assert!(error.1.to_string().contains("preview review requires"));
+                }
             }
+        }
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn preview3_request_changes_rejects_invalid_artifact_bindings() {
+        let (repo, mut artifact) = repository();
+        artifact["attempt"] = json!(2);
+        artifact["workflow_digest"] = json!(REWORK_DIGEST);
+        let sha = artifact["sha256"].as_str().unwrap();
+        let mut args = preview_args("ontology", sha, repo.path());
+        args.push("--request-changes");
+        for (field, wrong, code, message) in [
+            (
+                "workflow_digest",
+                json!(REVIEWED_DIGEST),
+                2,
+                "requires preview.3",
+            ),
+            ("workflow_digest", json!(LEGACY_DIGEST), 1, "does not match"),
+            ("attempt", json!(1), 1, "does not match"),
+            (
+                "head",
+                json!("0".repeat(40)),
+                2,
+                "is not a local Git commit",
+            ),
+            (
+                "base",
+                artifact["head"].clone(),
+                2,
+                "does not match the local Git commit diff",
+            ),
+        ] {
+            let mut changed = artifact.clone();
+            changed[field] = wrong;
+            let error = options(&args)
+                .unwrap()
+                .request(|_| Ok(changed))
+                .err()
+                .expect(field);
+            assert_eq!(error.0, code, "{field}: {}", error.1);
+            assert!(
+                error.1.to_string().contains(message),
+                "{field}: {}",
+                error.1
+            );
+        }
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn preview3_request_changes_requires_lease_and_technical_ontology_event() {
+        let mut no_lease = review_args("ontology", ARTIFACT_EVENT, Path::new("."));
+        no_lease.push("--request-changes");
+        let mut no_ontology = preview_args("technical", ARTIFACT_EVENT, Path::new("."));
+        let index = no_ontology
+            .iter()
+            .position(|arg| *arg == "--ontology-event")
+            .unwrap();
+        no_ontology.drain(index..index + 2);
+        no_ontology.push("--request-changes");
+        for (args, message) in [
+            (no_lease, "preview review requires"),
+            (no_ontology, "--ontology-event"),
+        ] {
+            let error = options(&args)
+                .unwrap()
+                .request(|_| panic!("unexpected artifact fetch"))
+                .err()
+                .unwrap();
+            assert_eq!(error.0, 2);
+            assert!(error.1.to_string().contains(message), "{}", error.1);
         }
     }
 
