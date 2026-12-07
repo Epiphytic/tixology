@@ -6,7 +6,8 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/turn-update.py\" stop",
-            "timeout": 45
+            "timeout": 45,
+            "statusMessage": "Tix: Record the turn outcome"
           }
         ]
       }
@@ -17,7 +18,8 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/turn-update.py\" comments",
-            "timeout": 8
+            "timeout": 8,
+            "statusMessage": "Tix: Check for new tix comments"
           }
         ]
       }
@@ -28,13 +30,15 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\"",
-            "timeout": 8
+            "timeout": 8,
+            "statusMessage": "Tix: Record the session start"
           },
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/intake-hook.py\"",
             "timeout": 8,
-            "additionalContextLimit": 0
+            "additionalContextLimit": 0,
+            "statusMessage": "Tix: Load the claimed tix context"
           }
         ]
       }
@@ -45,7 +49,8 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\"",
-            "timeout": 8
+            "timeout": 8,
+            "statusMessage": "Tix: Record prompt activity"
           }
         ]
       }
@@ -56,7 +61,8 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\"",
-            "timeout": 8
+            "timeout": 8,
+            "statusMessage": "Tix: Record the subagent start"
           }
         ]
       }
