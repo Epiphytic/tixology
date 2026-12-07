@@ -1,5 +1,5 @@
 use tixology_workflow::{
-    ArchivedPackage, Denied, EventKind, Evidence, Facts, Package, ValidationError,
+    ArchivedPackage, BoundaryFixture, Denied, EventKind, Evidence, Facts, Package, ValidationError,
 };
 
 #[test]
@@ -28,6 +28,62 @@ p:publish a w:Transition ; w:from p:ready ; w:role p:builder ; w:event p:submit 
 
 fn validate(graph: &str) -> Result<Package, ValidationError> {
     Package::parse_turtle(&format!("{PREFIX}{graph}"))
+}
+
+#[test]
+fn accepts_allowlisted_boundary_fixtures_in_the_workflow_digest() {
+    let fixtures = "p:publish w:boundaryFixture w:handoffSuccess, w:workerDeathBeforeCommit,
+        w:workerDeathAfterCommitBeforeReply, w:workerDeathAfterNotificationBeforeClaim,
+        w:disconnectAndReplay, w:duplicateDelivery, w:staleRevision, w:expiredLease,
+        w:approvalGateEnabled, w:approvalGateDisabled .";
+    let graph = format!("{GRAPH}\n{fixtures}");
+    let package = validate(&graph).unwrap();
+    assert_eq!(
+        package.transitions().next().unwrap().boundary_fixtures(),
+        &[
+            BoundaryFixture::HandoffSuccess,
+            BoundaryFixture::WorkerDeathBeforeCommit,
+            BoundaryFixture::WorkerDeathAfterCommitBeforeReply,
+            BoundaryFixture::WorkerDeathAfterNotificationBeforeClaim,
+            BoundaryFixture::DisconnectAndReplay,
+            BoundaryFixture::DuplicateDelivery,
+            BoundaryFixture::StaleRevision,
+            BoundaryFixture::ExpiredLease,
+            BoundaryFixture::ApprovalGateEnabled,
+            BoundaryFixture::ApprovalGateDisabled,
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert_ne!(package.digest(), validate(GRAPH).unwrap().digest());
+    assert_ne!(
+        package.contract_digest(),
+        validate(GRAPH).unwrap().contract_digest()
+    );
+    let equivalent = validate(&format!(
+        "{fixtures}\n{GRAPH}\np:publish w:boundaryFixture w:handoffSuccess ."
+    ))
+    .unwrap();
+    assert_eq!(equivalent.digest(), package.digest());
+    let archive = ArchivedPackage::parse_turtle(&format!("{PREFIX}{graph}")).unwrap();
+    assert_eq!(&archive.digest, package.digest());
+}
+
+#[test]
+fn rejects_unknown_boundary_fixtures_and_fixtures_outside_transitions() {
+    for declaration in [
+        "p:publish w:boundaryFixture <urn:external:execute> .",
+        "p:publish w:boundaryFixture w:unknownFixture .",
+        "p:publish w:boundaryFixture \"1.0.0\" .",
+        "p:ready w:boundaryFixture w:handoffSuccess .",
+        "p:package w:boundaryFixture w:handoffSuccess .",
+    ] {
+        assert_eq!(
+            validate(&format!("{GRAPH}\n{declaration}")).unwrap_err(),
+            ValidationError::Schema,
+            "{declaration}"
+        );
+    }
 }
 
 fn role_lease_graph() -> String {
