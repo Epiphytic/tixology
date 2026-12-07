@@ -412,7 +412,8 @@ def run(mode, comment, evidence=None):
             if os.environ.get(ENABLED) != "1":
                 raise ValueError("detached handoff requires a supervised worker")
             context = json.loads(Path(os.environ[CONTEXT]).read_text(encoding="utf-8"))
-            operation = prepare_handoff(path, read_binding(path, activity=True), context, mode, comment, evidence)
+            operation = prepare_handoff(path, read_binding(path, activity=True), context, mode,
+                                        comment, evidence, workspace_directory())
             print(json.dumps({"prepared": True, "operation_id": operation}))
             return 0
         if mode == "prepare-completion":

@@ -931,6 +931,37 @@ if death == "after-stop":
         self.assertNotEqual(payloads[0]["turn_id"], payloads[1]["turn_id"])
         self.assertEqual(list(state_dir.iterdir()), [])
 
+    def test_detached_checkpoint_contains_only_exact_head_and_can_be_imported(self):
+        sys.path.insert(0, str(HOOK.parent))
+        from detached_handoff import checkpoint
+
+        work = self.directory / "artifact"
+        archive = self.directory / "archive"
+        target = self.directory / "reviewer"
+        for directory in (work, target):
+            directory.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=directory, check=True)
+        archive.mkdir(mode=0o700)
+        (work / "tracked").write_text("exact reviewed change")
+        subprocess.run(["git", "add", "tracked"], cwd=work, check=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "-qm", "checkpoint"], cwd=work, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+        locator = checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+        bundle = archive / "t" / ("a" * 64) / f"{head}.bundle"
+        self.assertIn(str(bundle), locator)
+        subprocess.run(["git", "bundle", "unbundle", str(bundle)], cwd=target, check=True, capture_output=True)
+        self.assertEqual(subprocess.check_output(["git", "cat-file", "-t", head], cwd=target, text=True).strip(), "commit")
+        self.assertEqual(checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head), locator)
+        content = bundle.read_bytes()
+        bundle.write_bytes(content[:-12])
+        with self.assertRaisesRegex(ValueError, "could not create or verify"):
+            checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+        bundle.write_bytes(content)
+        (work / "uncommitted").write_text("excluded private work")
+        with self.assertRaisesRegex(ValueError, "clean"):
+            checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+
     def detached_handoff(self, mode="review"):
         self.env.update(TEST_DETACHED_HANDOFF=mode, TEST_ACTIONS_LOG=str(self.directory / "actions.jsonl"),
                         XDG_STATE_HOME=str(self.directory / "local-state"))

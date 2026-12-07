@@ -428,6 +428,15 @@ Choose the operation that applies. In a negotiated ordinary worker session,
 non-supervised hosts retain the existing signed readiness route. Use
 `prepare-completion` only when completing the tix.
 
+An operator can set `TIXOLOGY_HANDOFF_CHECKPOINTS` to a private shared archive
+that the independent reviewing host can access. Preparing a handoff then
+requires a clean checkout and stores a self-contained bundle for the selected
+commit and its reachable history. The hook verifies the bundle in an empty
+Git repository and includes its locator and SHA-256 in signed evidence.
+`TIXOLOGY_HANDOFF_CHECKPOINT_MAX_BYTES` sets the per-bundle maximum, which
+defaults to 256 MiB. Use a dedicated, access-controlled archive and retain
+bundles until the independent reviewer and any successor no longer need them.
+
 The worker submits a prepared handoff after the host exits successfully and
 the activity and Stop deliveries are acknowledged. It starts a fresh host
 only after the signed service receipt confirms release of the exact prior
