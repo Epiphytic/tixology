@@ -13,7 +13,9 @@ use tixology_workflow::{
     WORKFLOW_VOCABULARY,
 };
 
-use crate::{CliError, failure, init, input_error, read_workflow_source, setup::config};
+use crate::{CliError, Options, failure, init, input_error, read_workflow_source, setup::config};
+
+mod preferences;
 
 const NAME: &str = "workflow-catalog.json";
 const LOCK_NAME: &str = "workflow-catalog.json.lock";
@@ -43,6 +45,10 @@ pub(crate) enum Command {
     Add { file: PathBuf },
     /// Show the metadata of installed workflow packages
     Inspect,
+    /// Select an installed workflow version as a local project preference
+    Select { iri: String, version: String },
+    /// Show the local workflow preferences for the project
+    Selected,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -147,36 +153,64 @@ fn check_path(path: &Path, directory: bool) -> Result<bool> {
     }
 }
 
+fn read_bounded(path: &Path, limit: usize, label: &str) -> Result<Option<Vec<u8>>> {
+    if !check_path(path, false)? {
+        return Ok(None);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(failure)?;
+    let metadata = file.metadata().map_err(failure)?;
+    if !metadata.is_file() {
+        return Err(invalid(format!("expected a regular {label} file")));
+    }
+    if metadata.len() > limit as u64 {
+        return Err(invalid("file exceeds the size limit"));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failure)?;
+    if bytes.len() > limit {
+        return Err(invalid("file exceeds the size limit"));
+    }
+    Ok(Some(bytes))
+}
+
+fn save_atomic(directory: &Path, path: &Path, prefix: &str, bytes: &[u8]) -> Result<()> {
+    let mut staged = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempfile_in(directory)
+        .map_err(failure)?;
+    staged.write_all(bytes).map_err(failure)?;
+    staged.as_file().sync_all().map_err(failure)?;
+    check_path(directory, true)?;
+    check_path(path, false)?;
+    staged.persist(path).map_err(failure)?;
+    #[cfg(unix)]
+    fs::File::open(directory)
+        .and_then(|dir| dir.sync_all())
+        .map_err(failure)?;
+    Ok(())
+}
+
 impl Catalog {
     fn read(path: &Path, official: &[Entry]) -> Result<Self> {
-        if !check_path(path, false)? {
-            return Ok(Self {
-                format_version: FORMAT_VERSION,
-                entries: Vec::new(),
-            });
-        }
-        let mut options = OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        let file = options.open(path).map_err(failure)?;
-        let metadata = file.metadata().map_err(failure)?;
-        if !metadata.is_file() {
-            return Err(invalid("expected a regular catalog file"));
-        }
-        if metadata.len() > MAX_CATALOG_BYTES as u64 {
-            return Err(invalid("file exceeds the size limit"));
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_CATALOG_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(failure)?;
-        if bytes.len() > MAX_CATALOG_BYTES {
-            return Err(invalid("file exceeds the size limit"));
-        }
+        Ok(Self::read_file(path, official)?.unwrap_or_else(|| Self {
+            format_version: FORMAT_VERSION,
+            entries: Vec::new(),
+        }))
+    }
+
+    fn read_file(path: &Path, official: &[Entry]) -> Result<Option<Self>> {
+        let Some(bytes) = read_bounded(path, MAX_CATALOG_BYTES, "catalog")? else {
+            return Ok(None);
+        };
         let catalog: Self = serde_json::from_slice(&bytes)
             .map_err(|_| invalid("malformed catalog or unsupported format"))?;
         if catalog.format_version != FORMAT_VERSION {
@@ -192,7 +226,7 @@ impl Catalog {
                 return Err(invalid("duplicate workflow IRI and version"));
             }
         }
-        Ok(catalog)
+        Ok(Some(catalog))
     }
 
     fn save(&self, directory: &Path, path: &Path) -> Result<()> {
@@ -203,20 +237,7 @@ impl Catalog {
         if bytes.len() > MAX_CATALOG_BYTES {
             return Err(invalid("file exceeds the size limit"));
         }
-        let mut staged = tempfile::Builder::new()
-            .prefix(".workflow-catalog.stage-")
-            .tempfile_in(directory)
-            .map_err(failure)?;
-        staged.write_all(&bytes).map_err(failure)?;
-        staged.as_file().sync_all().map_err(failure)?;
-        check_path(directory, true)?;
-        check_path(path, false)?;
-        staged.persist(path).map_err(failure)?;
-        #[cfg(unix)]
-        fs::File::open(directory)
-            .and_then(|dir| dir.sync_all())
-            .map_err(failure)?;
-        Ok(())
+        save_atomic(directory, path, ".workflow-catalog.stage-", &bytes)
     }
 
     fn print(&self) -> Result<()> {
@@ -269,7 +290,7 @@ pub(crate) fn bootstrap(directory: &Path) -> Result<()> {
     .save(directory, &path)
 }
 
-pub(crate) fn run(command: &Command) -> Result<()> {
+pub(crate) fn run(command: &Command, options: &Options) -> Result<()> {
     let local = if let Command::Add { file } = command {
         let entry = Entry::parse(read_workflow_source(file)?, LOCAL)?;
         entry.validate_local_id()?;
@@ -286,8 +307,20 @@ pub(crate) fn run(command: &Command) -> Result<()> {
     check_path(&lock_path, false)?;
 
     let official = bundled_entries()?;
-    if matches!(command, Command::Inspect) {
-        return Catalog::read(&path, &official)?.print();
+    match command {
+        Command::Inspect => return Catalog::read(&path, &official)?.print(),
+        Command::Select { .. } | Command::Selected => {
+            let target = preferences::Target::resolve(options)?;
+            let choice = match command {
+                Command::Select { iri, version } => Some((iri.as_str(), version.as_str())),
+                _ => None,
+            };
+            return preferences::run(directory, target, choice, || {
+                Catalog::read_file(&path, &official)?
+                    .ok_or_else(|| invalid("catalog is not installed"))
+            });
+        }
+        Command::Install | Command::Add { .. } => {}
     }
 
     if !exists {

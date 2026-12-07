@@ -1049,7 +1049,7 @@ fn run(
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
     if let Command::Workflow(WorkflowCommand::Catalog(command)) = &options.command {
-        return workflow_catalog::run(command);
+        return workflow_catalog::run(command, &options);
     }
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);

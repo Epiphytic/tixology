@@ -41,6 +41,30 @@ metadata prevents installation. The catalog holds up to 32 versions and
 16 MiB of serialized data. A local install creates catalog entries only.
 Project activation and existing tix pins are governed by the server.
 
+## Select a version for a project
+
+Choose an installed workflow version for one project and display its local
+selections.
+
+```sh
+tix workflow catalog select https://tixology.dev/workflows/predetermined-tree 1.0.0
+tix workflow catalog selected
+```
+
+In an enrolled Git checkout, both commands use its user-managed project
+binding. An unenrolled linked worktree uses the primary repository's binding.
+Outside an enrolled checkout, supply `--origin` and `--project`. The commands
+use the same project scope for equivalent origins and refuse a target that
+conflicts with an existing binding. Use the direct origin and project options
+instead of a named site.
+
+Selections are stored in `tixology/workflow-preferences.json` under the user's
+configuration directory. Each preference records the project's canonical
+origin and ID, workflow IRI, version, and digest. Each workflow can have a
+selection in each project. Selecting a previous installed version restores
+that local preference. Installing new versions preserves existing choices.
+Project authority and existing tix pins are governed by the server.
+
 ## Author a package
 
 Add a package to the local catalog after authoring it.

@@ -291,7 +291,7 @@ impl Binding {
         Ok(())
     }
 
-    fn check_target(&self, options: &Options) -> Result<()> {
+    pub(crate) fn check_target(&self, options: &Options) -> Result<()> {
         if let Some(origin) = &options.origin
             && canonical_origin(origin).map_err(input_error)?.0 != self.origin
         {
