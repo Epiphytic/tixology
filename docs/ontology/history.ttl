@@ -4759,7 +4759,9 @@ ev: c:42c57452bb692093d1980c0c51005ac03f150cff, <blob/main/crates/worker/tests/l
 
 :poolConcurrentOntologyChange a pr:;
 l: "fix(agent-turn): preview concurrent ontology integration";
-no: 83; :url <pull/83>; s: "open";
+no: 83; :url <pull/83>; s: "merged";
+m: c:122ea381ca983cda8ebd102da5d9af4d0fc43d74; at: "2026-12-07T19:02:36Z"^^dt:;
+ev: c:3d6bc6121893cd29ea7fcf354391c11998771606, <pull/83>;
 ev: <pull/83/files>, c:037fc3e13d333374510a24f1880d54d3f90326b3;
 f: :poolWorkerdInspectorIsolationChange;
 on: :concurrentOntologyMergePreview, rg:;
@@ -4767,3 +4769,34 @@ n: 'Compare both reviewed Turtle graphs to the expected three-way result. A hist
 v: 'Run the test_ontology_merge_preview fixture with the declared RDFLib interpreter. Local Git fixtures check disjoint records, conflicting values even after a clean text merge and duplicate pull request numbers.';
 ev: <blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py>,
   <blob/main/integrations/agent-turn/README.md>, qa:test_ontology_merge_preview.py, st:, ht:, ot:.
+
+:history :includes :poolLeaseKeyLifetimeChange.
+
+:poolLeaseKeyLifetimeChange a pr:;
+l: "fix(cli): preserve managed signing leases across broker exits";
+no: 82; :url <pull/82>; s: "open";
+ev: <pull/82/files>, c:86ae65a6fa70328169f20985f9e1cbd00277758b;
+f: :w2dBuilderScopeWakePreviewChange;
+on: :signingProfiles, :signingSession, :workerCredentialLifecycle, rg:;
+n: 'A signing session journals the expiry and saves the bound token in the OS credential store for a matching managed identity. This protects the signing key from collection while the recorded lease is live. A fresh session can recover the persisted claim without a new claim request. Completion and expiry allow cleanup.';
+v: 'The base failed the credential collection fixture after a host exit removed the signer for a live claim. The revised disposable Linux Secret Service fixture passed recovery after host exit, host death and broker death. The fixture also checks expiry and loss of the signing key. CLI session tests and the mocked macOS credential fixture passed. The builder did not run a macOS VM credential test.';
+ev: c:d1d5496773c792a832077609d56fb58bbda935d8, cs:lifecycle.rs, cs:session.rs, cs:keystore.rs,
+  <blob/main/crates/cli/src/session/tests.rs>, <blob/main/crates/cli/README.md>,
+  qa:credential_gc.py, st:, ht:, ot:;
+v: 'Hosted run 47890957792 failed at line 103 of qa/credential_gc.py on head 33ff207. A local Podman run used the same fixture with a PID 1 that did not reap child processes. After signed completion in the broker-death case, the inventory still showed the worker and an attached process with state Z. It showed zero leases for that worker and zero unrelated leases. At code revision 0273d81, qa/secret-service.sh passed in 30.711 seconds in the same container. The Linux lifecycle tests passed seven of seven. They include a test that keeps an exited child unreaped and compares the live process stamp with the earlier format. The signing session tests passed twelve of twelve.';
+ev: c:0273d8183eceea69959d6656acb8bd0b7555187a, <actions/runs/47890957792>.
+
+:storeManagedSessionLeasesInCredentialStore a d:;
+l: 'Store bound tokens for matching managed profiles';
+in: :poolLeaseKeyLifetimeChange;
+on: :signingSession, :workerCredentialLifecycle;
+n: 'Use the existing inventory, expiry and OS credential store for bound tokens. Record the expiry under the inventory lock before saving the token. Check the signer and claim reference before restoring it. The recovery fixture covers process loss after successful persistence.';
+ev: cs:session.rs, cs:lifecycle.rs, qa:credential_gc.py.
+
+:ignoreExitedWorkerProcessesForCredentialCollection a d:;
+l: 'Ignore exited processes during credential collection';
+in: :poolLeaseKeyLifetimeChange;
+on: :workerCredentialLifecycle;
+n: 'Treat process state Z as an exited process. Keep the user ID and start time format for live process records. A live bound lease still protects the signer. Check collection of the selected worker and its own lease records in the broker recovery fixture.';
+ev: c:0273d8183eceea69959d6656acb8bd0b7555187a, <https://github.com/Epiphytic/tixology/blob/0273d8183eceea69959d6656acb8bd0b7555187a/crates/cli/src/lifecycle.rs>,
+  <https://github.com/Epiphytic/tixology/blob/0273d8183eceea69959d6656acb8bd0b7555187a/qa/credential_gc.py>, <actions/runs/47890957792>.
