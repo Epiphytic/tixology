@@ -1231,9 +1231,9 @@ l: 'fix(agent-turn): keep bound leases alive while workers run';
 no: 54; :url <pull/54>; s: 'open';
 f: :boundHostActivityChange;
 on: :boundHostLeaseRenewal, hooks:, :supervisedWorkerLoop, :signingSession, rg:;
-n: 'Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. A follow-up places the heartbeat subprocess in a separate session so a terminal interrupt during the attached host run does not prematurely kill that subprocess. This change reconciles both repository ontologies and the confirmed merges of PRs 51, 52 and 56.';
+n: 'Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. A follow-up places the heartbeat subprocess in a separate session so a terminal interrupt during the attached host run does not prematurely kill that subprocess. This change reconciles both repository ontologies and the confirmed merges of PRs 51, 52, 56 and 57.';
 ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
-  qa:agent_turn.py, st:, ht:, ot:, <pull/51>, <pull/52>, <pull/54>, <pull/54/files>, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef.
+  qa:agent_turn.py, st:, ht:, ot:, <pull/51>, <pull/52>, <pull/54>, <pull/54/files>, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/57>, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63.
 
 :renewOnlyOriginalAttachedClaim a d:;
 l: 'Keep lease renewal tied to the attached child and its original claim';
@@ -1843,7 +1843,8 @@ ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs
 
 :reviewedWorkflowQueueRecoveryChange a pr:;
 l: 'docs(workflow): recover the queue and qualify durable handoffs';
-no: 57; :url <pull/57>; s: 'open';
+no: 57; :url <pull/57>; s: 'merged';
+m: c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63; at: '2026-12-07T05:50:21Z'^^dt:;
 f: :workflowHandoffPlan, :workflowOntologyHandoffsPlan;
 on: :queueRecoveryGuidance, :workflowPluginQualification, :reviewedPullRequestIntegration, wf:, :phaseAcceptanceGates, :workflowPackageEvaluation,
   :handoff, :queue, lr:, :workflowQueueWatches, :phasedCoordinatorGuidance, :recoveryReports, v:, rg:;
