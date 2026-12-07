@@ -23,6 +23,8 @@ pub(super) const CLOSEOUT_PREVIEW_DIGEST: &str =
     "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311";
 pub(super) const CHANGED_HEAD_PREVIEW_DIGEST: &str =
     "70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39ed82835f4cb90a0c";
+pub(super) const PHASE_CHILD_PREVIEW_DIGEST: &str =
+    "cae5404122cbd5068d9b217a0d1261594109dfeb644721d2029f8211cf94e984";
 
 const INTEGRATION_RECEIPT_MISSING: &str = "integration receipt does not exist";
 const INVALIDATION_RECEIPT_MISSING: &str = "integration invalidation receipt does not exist";
@@ -40,6 +42,7 @@ impl IntegrationMethod {
             SINGLE_PARENT_PREVIEW_DIGEST => Some(Self::SingleParent(SINGLE_PARENT_PREVIEW_DIGEST)),
             CLOSEOUT_PREVIEW_DIGEST => Some(Self::SingleParent(CLOSEOUT_PREVIEW_DIGEST)),
             CHANGED_HEAD_PREVIEW_DIGEST => Some(Self::SingleParent(CHANGED_HEAD_PREVIEW_DIGEST)),
+            PHASE_CHILD_PREVIEW_DIGEST => Some(Self::SingleParent(PHASE_CHILD_PREVIEW_DIGEST)),
             _ => None,
         }
     }
@@ -117,7 +120,7 @@ pub(super) struct Scope {
 pub(super) struct CloseoutScope {
     task: String,
     /// Exact pinned workflow digest. Defaults to preview.9.
-    #[arg(long, default_value = CLOSEOUT_PREVIEW_DIGEST, value_parser = [CLOSEOUT_PREVIEW_DIGEST, CHANGED_HEAD_PREVIEW_DIGEST])]
+    #[arg(long, default_value = CLOSEOUT_PREVIEW_DIGEST, value_parser = [CLOSEOUT_PREVIEW_DIGEST, CHANGED_HEAD_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST])]
     workflow_digest: String,
     /// Exact attempt of the applied integration
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
@@ -211,8 +214,73 @@ impl Action {
     }
 }
 
-#[derive(Deserialize)]
-struct Target {
+#[derive(ClapArgs)]
+pub(super) struct AcceptTarget {
+    /// GitHub repository as OWNER/REPO for preview.11
+    #[arg(long)]
+    github_repository: Option<String>,
+    /// Immutable numeric GitHub repository ID
+    #[arg(long, value_parser = Decimal::parse)]
+    github_repository_id: Option<Decimal>,
+    /// Full GitHub target branch reference, such as refs/heads/main
+    #[arg(long)]
+    target_ref: Option<String>,
+    /// Explicitly bind the accepted task to this owning phase
+    #[arg(long)]
+    owning_phase: Option<String>,
+}
+
+impl AcceptTarget {
+    pub(super) fn into_target(
+        self,
+        digest: &str,
+        issuer: Option<&str>,
+    ) -> Result<(Option<Target>, Option<String>)> {
+        let Self {
+            github_repository,
+            github_repository_id,
+            target_ref,
+            owning_phase,
+        } = self;
+        if digest != PHASE_CHILD_PREVIEW_DIGEST {
+            if github_repository.is_some()
+                || github_repository_id.is_some()
+                || target_ref.is_some()
+                || owning_phase.is_some()
+            {
+                return Err("GitHub target and owning phase flags require the exact preview.11 workflow digest".into());
+            }
+            return Ok((None, None));
+        }
+        let (Some(repository), Some(repository_id), Some(target_ref)) =
+            (github_repository, github_repository_id, target_ref)
+        else {
+            return Err("preview.11 acceptance requires --github-repository, --github-repository-id and --target-ref".into());
+        };
+        if issuer.is_none() {
+            return Err("preview.11 acceptance requires --enrollment-issuer".into());
+        }
+        if let Some(phase) = &owning_phase {
+            validate_id(phase)?;
+        }
+        let (owner, repository) = repository
+            .split_once('/')
+            .ok_or("expected GitHub repository as OWNER/REPO")?;
+        let target = Target {
+            provider: "github".into(),
+            host: "github.com".into(),
+            owner: owner.into(),
+            repository: repository.into(),
+            repository_id,
+            target_ref,
+        };
+        target.validate_acceptance()?;
+        Ok((Some(target), owning_phase))
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct Target {
     provider: String,
     host: String,
     owner: String,
@@ -257,6 +325,30 @@ impl Target {
             return Err("invalid immutable GitHub integration target".into());
         }
         self.repository_id.validate()
+    }
+
+    fn validate_acceptance(&self) -> Result<()> {
+        self.validate()?;
+        let valid_owner = self.owner.len() <= 39
+            && !self.owner.starts_with('-')
+            && !self.owner.ends_with('-')
+            && self
+                .owner
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        let valid_repository = !self
+            .repository
+            .bytes()
+            .any(|byte| byte.is_ascii_uppercase());
+        let valid_ref = self.target_ref.len() <= 255
+            && self
+                .branch()
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.".contains(&byte));
+        if !valid_owner || !valid_repository || !valid_ref {
+            return Err("invalid immutable GitHub integration target".into());
+        }
+        Ok(())
     }
 
     fn branch(&self) -> &str {

@@ -74,6 +74,8 @@ mod preview {
     const CHANGED_HEAD_DIGEST: &str =
         "70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39ed82835f4cb90a0c";
     const CHANGED_HEAD: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    const PHASE_CHILD_DIGEST: &str =
+        "cae5404122cbd5068d9b217a0d1261594109dfeb644721d2029f8211cf94e984";
     const SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
     const REPO_ID: u64 = 9_007_199_254_740_993;
     const PR_ID: u64 = 9_007_199_254_740_995;
@@ -331,7 +333,7 @@ esac
                 .args([
                     "workflow",
                     "integration",
-                    if action == "closeout-changed-head" {
+                    if matches!(action, "closeout-changed-head" | "closeout-phase-child") {
                         "closeout"
                     } else {
                         action
@@ -345,7 +347,10 @@ esac
             if action != "inspect" {
                 command.args(["--operation-key", "operation"]);
             }
-            if action == "closeout" || action == "closeout-changed-head" {
+            if matches!(
+                action,
+                "closeout" | "closeout-changed-head" | "closeout-phase-child"
+            ) {
                 command.args([
                     "--work-revision",
                     "9",
@@ -359,6 +364,8 @@ esac
             }
             if action == "closeout-changed-head" {
                 command.args(["--workflow-digest", CHANGED_HEAD_DIGEST]);
+            } else if action == "closeout-phase-child" {
+                command.args(["--workflow-digest", PHASE_CHILD_DIGEST]);
             } else if action == "inspect" {
                 command.args(["--authorization-event", AUTH]);
             } else if action == "invalidate-head" {
@@ -719,10 +726,18 @@ esac
 
     #[test]
     fn changed_head_invalidation_signs_open_pr_after_lookup_and_replays_without_gh() {
+        for digest in [CHANGED_HEAD_DIGEST, PHASE_CHILD_DIGEST] {
+            check_invalidation(digest);
+        }
+    }
+
+    fn check_invalidation(digest: &str) {
         let git = squash_fixture();
+        let mut context = changed_head_context("maintainer", &git);
+        context.value["workflow_digest"] = json!(digest);
         let github = Provider::new(&git, false);
         change_provider_head(&github);
-        let receipt = json!({"task":"ticket","attempt":2,"workflow_digest":CHANGED_HEAD_DIGEST,
+        let receipt = json!({"task":"ticket","attempt":2,"workflow_digest":digest,
             "grant_id":"role-grant","idempotency_key":"operation","authorization_event_id":AUTH,
             "pull_request_number":"42","observed_head":CHANGED_HEAD,"event_id":ARTIFACT});
         let (output, sent) = github.exchange(
@@ -733,7 +748,7 @@ esac
                     404,
                     json!({"error":"integration invalidation receipt does not exist"}),
                 ),
-                changed_head_context("maintainer", &git),
+                context,
                 Step {
                     method: "POST",
                     suffix: "integration-invalidations",
@@ -745,13 +760,11 @@ esac
         successful(&output);
         assert_eq!(
             sent,
-            [
-                json!({"workflow_digest":CHANGED_HEAD_DIGEST,"expected_revision":9,
+            [json!({"workflow_digest":digest,"expected_revision":9,
             "grant_id":"role-grant","idempotency_key":"operation","authorization_event_id":AUTH,
             "pull_request":{"id":PR_ID.to_string(),"number":"42","base_repository_id":REPO_ID.to_string(),
             "head_repository_id":REPO_ID.to_string(),"target_ref":REF,"base":git.base,"head":CHANGED_HEAD,
-            "state":"open","draft":false,"merged":false}})
-            ]
+            "state":"open","draft":false,"merged":false}})]
         );
         let github = Provider::new(&git, true);
         let (output, sent) = github.exchange(
@@ -873,6 +886,35 @@ esac
     }
 
     #[test]
+    fn phase_child_closeout_and_changed_head_scope_preserve_the_exact_digest() {
+        let git = squash_fixture();
+        let github = Provider::new(&git, false);
+        let (output, sent) = github.exchange(
+            "closeout-phase-child",
+            &git,
+            vec![Step {
+                method: "POST",
+                suffix: "closeout",
+                status: 200,
+                value: json!({"event_id":AUTH}),
+            }],
+        );
+        successful(&output);
+        assert_eq!(sent[0]["workflow_digest"], PHASE_CHILD_DIGEST);
+        assert!(github.calls().is_empty());
+
+        let github = Provider::new(&git, false);
+        let mut scoped = changed_head_context("integrator", &git);
+        scoped.value["workflow_digest"] = json!(PHASE_CHILD_DIGEST);
+        let (output, sent) = github.exchange("inspect", &git, vec![scoped]);
+        successful(&output);
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["workflow_digest"], PHASE_CHILD_DIGEST);
+        assert_eq!(report["status"], "open_unchanged");
+        assert!(sent.is_empty());
+    }
+
+    #[test]
     fn changed_head_closeout_signs_the_explicit_digest() {
         let git = squash_fixture();
         let github = Provider::new(&git, false);
@@ -893,7 +935,12 @@ esac
 
     #[test]
     fn single_parent_cli_authorizes_and_records_the_exact_reviewed_tree() {
-        for digest in [SINGLE_PARENT_DIGEST, CLOSEOUT_DIGEST, CHANGED_HEAD_DIGEST] {
+        for digest in [
+            SINGLE_PARENT_DIGEST,
+            CLOSEOUT_DIGEST,
+            CHANGED_HEAD_DIGEST,
+            PHASE_CHILD_DIGEST,
+        ] {
             check_single_parent_cli(digest);
         }
     }

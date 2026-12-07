@@ -1,5 +1,6 @@
 use super::{
     CHANGED_HEAD_PREVIEW_DIGEST, Context, GitHub, INVALIDATION_RECEIPT_MISSING,
+    PHASE_CHILD_PREVIEW_DIGEST,
     github::{AuthorizedPull, Decimal, PullObservation},
 };
 use crate::{
@@ -10,6 +11,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 type Output<T> = std::result::Result<T, CliError>;
+
+fn supports_observation(digest: &str) -> bool {
+    matches!(
+        digest,
+        CHANGED_HEAD_PREVIEW_DIGEST | PHASE_CHILD_PREVIEW_DIGEST
+    )
+}
 
 #[derive(Args)]
 pub(crate) struct Scope {
@@ -44,14 +52,10 @@ impl Scope {
         query: &impl Fn(Request) -> Output<Value>,
     ) -> Output<(Context, PullObservation)> {
         let context = Context::read(route, kind, &self.grant, query)?;
-        if context
-            .validate_attempt(self.attempt)
-            .map_err(failure)?
-            .digest()
-            != CHANGED_HEAD_PREVIEW_DIGEST
-        {
+        let method = context.validate_attempt(self.attempt).map_err(failure)?;
+        if !supports_observation(method.digest()) {
             return Err(failure(
-                "changed-head observation requires a preview.10 workflow",
+                "changed-head observation requires a preview.10 or preview.11 workflow",
             ));
         }
         let target = &context.integration_target;
@@ -76,7 +80,7 @@ impl Scope {
         let mut report = json!({
             "task": self.task,
             "attempt": self.attempt,
-            "workflow_digest": CHANGED_HEAD_PREVIEW_DIGEST,
+            "workflow_digest": context.workflow_digest,
             "work_revision": context.work_revision,
             "authorization_event_id": self.authorization_event,
             "pull_request_number": self.pr,
@@ -138,7 +142,9 @@ impl Invalidation {
             INVALIDATION_RECEIPT_MISSING,
         )? {
             if receipt["task"] != self.scope.task
-                || receipt["workflow_digest"] != CHANGED_HEAD_PREVIEW_DIGEST
+                || !receipt["workflow_digest"]
+                    .as_str()
+                    .is_some_and(supports_observation)
                 || receipt["attempt"] != self.scope.attempt
                 || receipt["grant_id"] != self.scope.grant
                 || receipt["idempotency_key"] != self.operation_key
@@ -163,7 +169,7 @@ impl Invalidation {
             ));
         }
         let body = json!({
-            "workflow_digest": CHANGED_HEAD_PREVIEW_DIGEST,
+            "workflow_digest": context.workflow_digest,
             "expected_revision": context.work_revision,
             "grant_id": self.scope.grant,
             "authorization_event_id": self.scope.authorization_event,

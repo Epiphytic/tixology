@@ -186,6 +186,9 @@ enum WorkflowCommand {
         digest: String,
         #[arg(long)]
         enrollment_issuer: Option<String>,
+        #[cfg(feature = "workflow-role-preview")]
+        #[command(flatten)]
+        target: workflow_integration::AcceptTarget,
     },
     /// Migrate a task to the active workflow package. The server checks stage eligibility.
     ///
@@ -689,21 +692,36 @@ impl Command {
                 task,
                 digest,
                 enrollment_issuer,
+                #[cfg(feature = "workflow-role-preview")]
+                target,
             }) => {
                 #[derive(Serialize)]
                 struct AcceptBody<'a> {
                     workflow_digest: &'a str,
                     #[serde(skip_serializing_if = "Option::is_none")]
                     enrollment_issuer: Option<&'a str>,
+                    #[cfg(feature = "workflow-role-preview")]
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    integration_target: Option<workflow_integration::Target>,
+                    #[cfg(feature = "workflow-role-preview")]
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    owning_phase_id: Option<&'a str>,
                 }
 
                 validate_id(&task)?;
                 if let Some(issuer) = &enrollment_issuer {
                     check_principal(issuer)?;
                 }
+                #[cfg(feature = "workflow-role-preview")]
+                let (integration_target, owning_phase_id) =
+                    target.into_target(&digest, enrollment_issuer.as_deref())?;
                 let body = serde_json::to_vec(&AcceptBody {
                     workflow_digest: &digest,
                     enrollment_issuer: enrollment_issuer.as_deref(),
+                    #[cfg(feature = "workflow-role-preview")]
+                    integration_target,
+                    #[cfg(feature = "workflow-role-preview")]
+                    owning_phase_id: owning_phase_id.as_deref(),
                 })?;
                 Request::new(Method::POST, format!("/tasks/{task}/accept"), Some(body))
             }
