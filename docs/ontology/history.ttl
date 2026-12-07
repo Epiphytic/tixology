@@ -1228,7 +1228,8 @@ ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-
 
 :boundHostLeaseRenewalChange a pr:;
 l: 'fix(agent-turn): keep bound leases alive while workers run';
-no: 54; :url <pull/54>; s: 'open';
+no: 54; :url <pull/54>; s: 'merged';
+m: c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032; at: '2026-12-07T05:54:39Z'^^dt:;
 f: :boundHostActivityChange;
 on: :boundHostLeaseRenewal, hooks:, :supervisedWorkerLoop, :signingSession, rg:;
 n: 'Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. A follow-up places the heartbeat subprocess in a separate session so a terminal interrupt during the attached host run does not prematurely kill that subprocess. This change reconciles both repository ontologies and the confirmed merges of PRs 51, 52, 56 and 57.';
@@ -1946,3 +1947,19 @@ in: :reviewedWorkflowQueueRecoveryChange;
 on: :reviewedPullRequestIntegration, v:;
 n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
 ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.
+
+:history :includes :devTestDeploymentChange.
+
+:devTestDeploymentChange a pr:;
+l: 'docs(agents): authorize dev deployments for testing';
+no: 59; :url <pull/59>; s: 'open';
+on: :devTestDeployment, cfsite:, rg:;
+n: 'Records standing authorization for dev test deployments and scoped canaries. Updates both repository ontologies and records the merge of PR 54.';
+ev: <pull/59/files>, c:6d5668b3a3727f262b7f120cf16030d51471dcac, <pull/54>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032, st:, ht:, ot:.
+
+:authorizeDevTestDeployments a d:;
+l: 'Authorize dev test deployments and scoped canaries';
+in: :devTestDeploymentChange;
+on: :devTestDeployment, cfsite:;
+n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
+ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.
