@@ -18,7 +18,7 @@ from workflow_builder_ready_preview import DIGEST, ready, ready_row
 from workflow_integration_preview import TARGET
 from workflow_phase_child_preview import node
 from workflow_rework_profile import (
-    BRANCH, BUILD, ISSUER, PROJECT, WORKFLOW, bootstrap, enroll_initial_attempt,
+    BRANCH, BUILD, BUILDER, ISSUER, PROJECT, WORKFLOW, bootstrap, enroll_initial_attempt,
     enrollment_request, grant_request, review_request, signed,
 )
 from workflow_role_preview import check_schema_version
@@ -285,27 +285,36 @@ def fail_alarm_request(origin, signer, resource, payload):
 
 def alarm_rollback(host, options, signer):
     task = "wake-alarm-rollback"
-    with TemporaryDirectory(prefix="workflow-builder-wake-rollback-") as state, host(state, **options) as origin:
-        def send(*parts, **kwargs):
-            return signed(origin, signer, *parts, **kwargs)
+    with TemporaryDirectory(prefix="workflow-builder-wake-rollback-") as state:
+        with host(state, crash_on_exit=True, **options) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
 
-        path, revision, grant, _ = fixture(send, task)
-        wake(send, grant, 1)
-        claim = claim_body(DIGEST, revision, grant, 1, 0, "rejected-alarm-claim")
-        fail_alarm_request(origin, signer, path + "/leases", claim)
-        wake(send, grant, 1)
-        assert ready(send) == {"tasks": [ready_row(task, revision, grant, 0)], "next_cursor": None}
-        lease = send("POST", path + "/leases", claim, actor=3)
-        assert lease["generation"] == 1
-        wake(send, grant, 2, active=True)
-        attempt = path + "/attempts/1"
-        send("POST", attempt + "/start", start_body(DIGEST, revision, grant, lease, "alarm-worker-start"),
-             actor=3)
-        commit = commit_body(DIGEST, revision, grant, lease, artifact(1), "rejected-alarm-commit")
-        fail_alarm_request(origin, signer, attempt + "/events", commit)
-        wake(send, grant, 2, active=True)
-        send("POST", attempt + "/events", commit, actor=3)
-        wake(send, grant, 3)
+            path, revision, grant, _ = fixture(send, task)
+            wake(send, grant, 1)
+
+        # The loopback storage probe accepts alarm fault injection only from
+        # the configured test operator. Keep the builder's original scoped grant.
+        with host(state, operator=BUILDER, **options) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            wake(send, grant, 1)
+            claim = claim_body(DIGEST, revision, grant, 1, 0, "rejected-alarm-claim")
+            fail_alarm_request(origin, signer, path + "/leases", claim)
+            wake(send, grant, 1)
+            assert ready(send) == {"tasks": [ready_row(task, revision, grant, 0)], "next_cursor": None}
+            lease = send("POST", path + "/leases", claim, actor=3)
+            assert lease["generation"] == 1
+            wake(send, grant, 2, active=True)
+            attempt = path + "/attempts/1"
+            send("POST", attempt + "/start", start_body(DIGEST, revision, grant, lease, "alarm-worker-start"),
+                 actor=3)
+            commit = commit_body(DIGEST, revision, grant, lease, artifact(1), "rejected-alarm-commit")
+            fail_alarm_request(origin, signer, attempt + "/events", commit)
+            wake(send, grant, 2, active=True)
+            send("POST", attempt + "/events", commit, actor=3)
+            wake(send, grant, 3)
     print("Injected Workerd alarm failures rolled back wake bumps, lease claims and artifact commits")
 
 
