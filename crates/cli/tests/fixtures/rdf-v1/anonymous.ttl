@@ -1,0 +1,6 @@
+@prefix v: <urn:old:> .
+<start> v:link _:shared .
+_:shared v:list ( [ v:label "caf\u00E9\n\"\\\u0001"@EN ] "é" ) .
+@prefix v: <urn:new:> .
+_:shared v:again "plain" .
+_:shared v:again "plain" .

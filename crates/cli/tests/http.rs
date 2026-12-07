@@ -1862,7 +1862,11 @@ fn turtle_import_resolves_external_base_before_sending_to_legacy_route() {
         "source": "sample",
         "content": "_:b0 <https://example.org/base/p> _:b1 .\n_:b1 <https://example.org/new/p> \"café\"@en-us .\n",
     });
-    let output = exchange(
+    let temp = tempfile::tempdir().unwrap();
+    let mut command = cli();
+    command.env("TMPDIR", temp.path().join("missing"));
+    let output = exchange_with(
+        command,
         &[
             "import",
             "turtle",

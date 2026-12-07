@@ -1690,7 +1690,8 @@ m: c:94417c5d5cae18a999ad21f3bf573f25f01f8011; at: '2026-12-07T06:38:15Z'^^dt:;
 f: :reviewedWorkflowQueueRecoveryChange, :workflowPackageValidatorChange, :boundHostLeaseRenewalChange;
 on: wf:, :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:, rg:;
 n: 'Adds conformance tests for the two shipped workflow packages and recovery tests for the agent-turn launcher and Stop hook with a controlled CLI. Changes to the plugin or its test file can start release checks. Release checks run the agent-turn suite with umask 0002. At ce4def8, the Codex and Claude trace fixture cases fail with umask 0002 because the launcher rejects the group-writable files. At aa8d5e1, the binding fixtures set file mode 0600 explicitly. The PR reports 15 workflow tests, including seven conformance tests, and two CLI workflow tests. The local run at aa8d5e1 passed all 67 agent-turn tests with umask 0002. Durable per-tix state, lease-generation checks for package transitions and replay with server receipts on native SQLite and local workerd remain pending in W2c. This PR updates both repository graphs and records the merges of PRs 54, 55, 59 and 60.';
-ev: c:aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22, c:472a3e08ff58e02e0ef3eecc64659cb4a667d264, <pull/58>, <pull/58/files>, c:75c6a17ce3e35626d322df736797d2407be43dda,
+ev: c:94417c5d5cae18a999ad21f3bf573f25f01f8011, c:d06ff0200e6cb844323709a50958f2237e12df13,
+  c:aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22, c:472a3e08ff58e02e0ef3eecc64659cb4a667d264, <pull/58>, <pull/58/files>, c:75c6a17ce3e35626d322df736797d2407be43dda,
   handoffTests:crates\/workflow\/README.md,
   <blob/472a3e08ff58e02e0ef3eecc64659cb4a667d264/crates/workflow/tests/handoff_conformance.rs>,
   handoffTests:crates\/cli\/tests\/workflow.rs, <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/qa/agent_turn.py>,
@@ -1714,6 +1715,41 @@ n: 'Set file mode 0600 on the controlled CLI binding files and the test bindings
 ev: c:ce4def8ef6731fc689277935e54fcb13a995d4da, c:aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22,
   b:integrations\/agent-turn\/scripts\/turn_binding.py, <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/qa/agent_turn.py>,
   <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/.github/workflows/release-checks.yml>.
+
+:history :includes :deterministicRdfUploadA3Change.
+
+:deterministicRdfUploadA3Change a pr:;
+l: 'feat(rdf): preflight Turtle publication inputs';
+no: 53; :url <pull/53>; s: 'merged';
+m: c:ca17de6609e014413f0023609cb1d6aeec80fa0e; at: '2026-12-07T20:30:11Z'^^dt:;
+ev: c:8af382052b85ed334a8d8914d145cf1ce92723de, <pull/53>;
+i: 'rdf-publication-a3';
+f: :deterministicRdfUploadA2Change, :linkedRdfPublicationPlan;
+on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:, v:;
+n: 'Adds offline preflight for Turtle files and stdin. A new process reproduces the manifest and packed bytes from the same input and base. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. The readback checks cover changed bytes, the part count limit and cleanup after an interrupted spool write. Phase C1 covers scoped server lookup by manifest. Phase C4 covers resuming a server upload from a new CLI process. On head 858b57c, the second release check passed the Linux x86-64 vectors and the install job. The three laptop-ci jobs did not reach checkout.';
+n: 'On head 4d63283, release checks passed the install job and the Linux x86-64 preflight vectors. Three laptop-ci jobs stopped at runner setup before tests.';
+n: 'At head 0be6e0d7, the local signed RDF cases passed on native SQLite and local workerd. Both hosts checked the malformed tail, the absence of an import source after rejection, exact-fit import and replay, and compatibility with a legacy statement above the part limit. The local RDF unit and integration tests passed on Apple Silicon, Intel macOS under Rosetta, and an ARM64 Debian Bookworm container.';
+n: 'For the same head, GitHub release checks passed install and the Linux x86-64 RDF vectors. The other three jobs stopped at runner setup before checkout and tests. Fleet verification remains pending.';
+ev: <pull/53>, <pull/53/files>, c:0be6e0d7ec93f8cb08f9d4fc7490162773a42e38, <actions/runs/47806587323>,
+  c:4d6328332b8522710b314b85c999026e2c554f90, <actions/runs/47777719223>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
+  <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
+  c:858b57caf27f0ed550120867fe05c4422c0aeddd, <actions/runs/47759348613/attempts/2>, rc:,
+  cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs,
+  c:f583631c561ae7fe3923e2dbd87f3ccd34585a3a, st:, ht:, ot:.
+
+:preflightCompleteRdfInputLocally a d:;
+l: 'Validate complete bounded Turtle input before remote submission';
+in: :deterministicRdfUploadA3Change;
+on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding;
+n: 'Use the same input snapshot for the original-byte SHA-256 and ordered v1 packing. For offline preflight, spool only complete encoded parts in a bounded anonymous file and retain their lengths in the manifest so a part can be read by index. Bound legacy request preparation in memory so an ordinary import needs no writable temporary directory. Recreate the manifest and parts from identical input in a new process. Report parser or packing failures before selecting credentials or submitting an import. Keep legacy validation available for ordinary imports inside the raw request limit when the external base or a statement exceeds a v1-only packing limit.';
+ev: cs:main.rs, cs:rdf_preflight.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_preflight.rs, b:crates\/cli\/tests\/http.rs, test:cli.rs.
+
+:verifyRdfSpoolAgainstManifest a d:;
+l: 'Verify the manifest digest on every packed-part read';
+in: :deterministicRdfUploadA3Change;
+on: :rdfPublicationPreflightV1, :orderedRdfPackingV1;
+n: 'Use the manifest length to read each part and check its digest before returning bytes, including on retry. Verify every part before emitting the offline result. Exercise altered spool bytes, the exact part-count ceiling, rejection of an extra part and anonymous spool cleanup after a write signal.';
+ev: cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs.
 
 :history :includes :linkedRdfPublicationPlan.
 
