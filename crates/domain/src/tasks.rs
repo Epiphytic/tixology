@@ -6,8 +6,9 @@ use crate::{
     Db, Failure, Operation,
     authority::{CLAIM, Grant, GrantRequest, READ, WRITE, validate_principal},
     forest::{CreateNode, StoredNode, not_found, tree},
-    phase_acceptance::accepted_phase_gate,
+    phase_acceptance::{accepted_phase_gate, validate_revision},
     validate_id,
+    workflow_artifacts::valid_sha256,
     workflow_packages::legacy_workflow_gate,
 };
 
@@ -654,7 +655,8 @@ impl Operation<'_> {
                 .ok_or_else(|| Failure::bad_request("turns accepts a numeric after cursor"))?,
         };
         let mut updates = self.query(
-            "SELECT rowid AS sequence, kind, task_id, owner, claim_id, turn_id, comment, state, recorded_at
+            "SELECT rowid AS sequence, kind, task_id, owner, claim_id, turn_id, comment, state, recorded_at,
+                    generation, artifact_head, revision
              FROM task_turn_updates WHERE task_id = ?1 AND rowid > ?2
              ORDER BY rowid LIMIT ?3",
             &[json!(id), json!(after), json!(PAGE_SIZE + 1)],
@@ -668,6 +670,19 @@ impl Operation<'_> {
         let cursor = updates
             .last()
             .map_or(json!(after), |last| last["sequence"].clone());
+        for update in &mut updates {
+            let fields = update.as_object_mut().ok_or_else(Failure::internal)?;
+            let generation = fields.remove("generation");
+            let artifact_head = fields.remove("artifact_head");
+            if generation.as_ref().is_some_and(Value::is_string) {
+                fields.insert(
+                    "review_ready".into(),
+                    json!({"generation":generation, "artifact_head":artifact_head}),
+                );
+            } else {
+                fields.remove("revision");
+            }
+        }
         Ok(json!({"updates":updates, "cursor":cursor, "next_cursor":next}))
     }
 
@@ -708,6 +723,13 @@ impl Operation<'_> {
     pub(super) fn update_turn(&self, id: &str) -> Result<Value, Failure> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        struct ReviewReady {
+            generation: String,
+            artifact_head: String,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct TurnUpdate {
             token: Option<String>,
             claim: String,
@@ -715,6 +737,7 @@ impl Operation<'_> {
             comment: String,
             state: Option<String>,
             revision: Option<i64>,
+            review_ready: Option<ReviewReady>,
         }
 
         validate_id(id)?;
@@ -737,9 +760,27 @@ impl Operation<'_> {
         }
         // Bind idempotency to the immutable update, not its credential. A
         // completed turn may be retried after the caller retires its token.
-        let content = match input.revision {
-            Some(revision) => json!([input.comment, input.state, revision]),
-            None => json!([input.comment, input.state]),
+        let content = match (&input.review_ready, input.revision) {
+            (Some(ready), Some(revision))
+                if input.state.as_deref() == Some("in_progress")
+                    && (1..=MAX_SAFE_INTEGER).contains(&revision)
+                    && valid_sha256(&ready.generation)
+                    && input.turn_id.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'-')
+                    }) =>
+            {
+                validate_revision(&ready.artifact_head)?;
+                json!([
+                    input.comment,
+                    input.state,
+                    revision,
+                    ready.generation,
+                    ready.artifact_head
+                ])
+            }
+            (Some(_), _) => return Err(Failure::bad_request("invalid review readiness")),
+            (None, Some(revision)) => json!([input.comment, input.state, revision]),
+            (None, None) => json!([input.comment, input.state]),
         };
         let digest = format!("{:x}", Sha256::digest(content.to_string()));
         let key = [
@@ -770,10 +811,7 @@ impl Operation<'_> {
         if !self.permitted("task", &node.path, READ)? {
             return Err(not_found());
         }
-        self.check_lease(
-            id,
-            token.ok_or_else(|| Failure::new(409, "lease is no longer current"))?,
-        )?;
+        let token = token.ok_or_else(|| Failure::new(409, "lease is no longer current"))?;
         let mut params = key.to_vec();
         params.extend([
             json!(digest),
@@ -781,6 +819,36 @@ impl Operation<'_> {
             json!(input.state),
             json!(self.req.now),
         ]);
+        if let Some(ready) = input.review_ready {
+            params.extend([
+                json!(ready.generation),
+                json!(ready.artifact_head),
+                json!(input.revision),
+                json!(token),
+            ]);
+            self.query(
+                "INSERT INTO task_turn_updates
+                 (task_id, owner, claim_id, turn_id, request_digest, comment, state, recorded_at,
+                  generation, artifact_head, revision)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+                 FROM task_leases lease
+                 JOIN task_work_state work ON work.task_id = lease.task_id
+                 WHERE lease.task_id = ?1 AND lease.owner = ?2 AND lease.expires_at > ?8
+                   AND lease.generation = ?9 AND lease.token = ?12 AND work.effective_revision = ?11
+                 ON CONFLICT (task_id, turn_id) WHERE generation IS NOT NULL DO NOTHING
+                 RETURNING turn_id",
+                &params,
+            )?
+            .pop()
+            .ok_or_else(|| {
+                Failure::new(
+                    409,
+                    "review readiness conflicts with the current claim, revision, or turn ID",
+                )
+            })?;
+            return Ok(response);
+        }
+        self.check_lease(id, token)?;
         self.query(
             "INSERT INTO task_turn_updates (task_id, owner, claim_id, turn_id, request_digest, comment, state, recorded_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
