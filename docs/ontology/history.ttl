@@ -4922,10 +4922,10 @@ no: 88; :url <pull/88>; s: 'open';
 f: :workflowPackageValidatorChange, :reviewedWorkflowQueueRecoveryChange;
 on: :workflowBoundaryFixtureDeclarations, :workflowPackageValidation, :workflowPluginQualification, rg:;
 n: 'Add a closed list of fixture types to the Turtle workflow vocabulary. Store fixture types on each transition. Include the fixture declarations in both digests. Existing package declarations and digests stay the same. The fixture declarations identify tests for a handoff suite.';
-n: 'This record covers the two ontology updates and the merge details for PR 86.';
+n: 'This record covers the two ontology updates and the merge details for PR 87.';
 ev: <pull/88>, <pull/88/files>, c:d83e1e5b32305ebc862e2d7a7207db34d950be13, c:367734a947a3f6391895d0fe08c3aa3b5ba300e2,
   <blob/main/crates/workflow/src/lib.rs>, <blob/main/crates/workflow/README.md#boundary-fixture-declarations>,
-  <blob/main/crates/workflow/tests/workflow_package.rs>, <pull/86>, c:a23120b3f41cc676a400da9cc0892790abccda0f, st:, ht:;
+  <blob/main/crates/workflow/tests/workflow_package.rs>, <pull/87>, c:94f7cbe2cb5d4454b81088385f118e8bb3532e48, st:, ht:;
 v: 'Run cargo test --locked --manifest-path crates/workflow/Cargo.toml --test workflow_package boundary_fixture. The test for a valid fixture failed with Schema before the change. Both tests pass with the change.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the ontology files.'.
 
