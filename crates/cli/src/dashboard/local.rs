@@ -105,28 +105,29 @@ activity.private_file(path, create=False)
 import sqlite3
 with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
     db.execute("BEGIN")
-    row = db.execute("""
-        SELECT COUNT(*) FROM runs
-        JOIN queue ON queue.run = runs.id
-        WHERE runs.id = ? AND runs.origin = ? AND runs.project = ?
-          AND runs.task = ? AND runs.signer = ? AND queue.delivery = 'pending'
-        HAVING COUNT(*) > 0
-    """, (run, origin, project, task, reporter)).fetchone()
-    if row is None:
-        sys.exit(1)
-    # The accepted binding fixes the generation for this run. Local evidence
-    # must also have been queued for that generation.
     saved = db.execute("""
-        SELECT body FROM queue
-        WHERE run = ? AND kind = 'registration'
-        ORDER BY sequence LIMIT 1
-    """, (run,)).fetchone()
+        SELECT queue.body FROM runs
+        JOIN queue ON queue.run = runs.id AND queue.kind = 'registration'
+        WHERE runs.id = ? AND runs.origin = ? AND runs.project = ?
+          AND runs.task = ? AND runs.signer = ?
+        ORDER BY queue.sequence LIMIT 1
+    """, (run, origin, project, task, reporter)).fetchone()
     if saved is None:
         sys.exit(1)
     import json
     if json.loads(saved[0]).get("generation") != generation:
         sys.exit(1)
-    print(row[0])
+status = activity.local_status(worktree)
+if status.get("worktree_id") != worktree:
+    sys.exit(1)
+reports = [
+    sum(delivery.get("delivery") == "pending" for delivery in entry["deliveries"])
+    for entry in status["runs"]
+    if entry.get("run_id") == run and entry.get("project") == project and entry.get("task") == task
+]
+if len(reports) != 1 or reports[0] == 0:
+    sys.exit(1)
+print(reports[0])
 "#;
 
 #[cfg(test)]

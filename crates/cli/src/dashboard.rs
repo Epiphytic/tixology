@@ -7,12 +7,13 @@ mod native_tests;
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
+    path::Path,
     time::Instant,
 };
 
 use super::{
-    Credentials, Method, Options, Request, canonical_origin, env, failure, input_error, keystore,
-    scope_config, session, validate_id,
+    Credentials, Method, Options, Request, agent, canonical_origin, env, failure, federation,
+    input_error, lifecycle, oidc, scope_config, session, validate_id,
 };
 use clap::Args as ClapArgs;
 use zeroize::Zeroizing;
@@ -31,8 +32,11 @@ pub(super) struct Args {
     /// ID of a readable phase or task subtree
     root: String,
     /// Dedicated OIDC bearer profile with a task-subtree read grant
-    #[arg(long)]
-    viewer_profile: String,
+    #[arg(long, required_unless_present = "viewer_identity")]
+    viewer_profile: Option<String>,
+    /// Public identity file from a nondelegable task-read subagent provision
+    #[arg(long, conflicts_with = "viewer_profile")]
+    viewer_identity: Option<std::path::PathBuf>,
     /// Absolute path to activity.py from a trusted agent-turn plugin
     #[arg(long)]
     activity_reader: Option<std::path::PathBuf>,
@@ -46,11 +50,10 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
     }
     if options.site.is_some() || options.identity_file.is_some() || options.profile.is_some() {
         return Err(input_error(
-            "select the dashboard signer with --viewer-profile",
+            "select the dashboard signer with --viewer-identity or --viewer-profile",
         ));
     }
     validate_id(&args.root).map_err(input_error)?;
-    keystore::profile_name(&args.viewer_profile)?;
     let checkout = scope_config::Checkout::discover(&env::current_dir().map_err(failure)?)?;
     let binding = checkout
         .as_ref()
@@ -67,26 +70,18 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
             local::LocalReader::new(checkout.worktree_root(), script)
         })
         .transpose()?;
-    let Some(crate::federation::Profile::Oidc(viewer)) =
-        crate::federation::Profile::load(&args.viewer_profile)?
-    else {
-        return Err(input_error(
-            "the dashboard requires a dedicated OIDC bearer profile",
-        ));
-    };
-    let origin = options
-        .origin
-        .as_deref()
-        .or_else(|| binding.as_ref().map(|binding| binding.origin.as_str()))
-        .unwrap_or(&viewer.origin);
+    let viewer = Viewer::select(args, binding.as_ref())?;
+    let origin = options.origin.as_deref().unwrap_or(viewer.target().0);
     let project = options
         .project
         .as_deref()
+        .or_else(|| viewer.target().1)
         .or_else(|| binding.as_ref().map(|binding| binding.project.as_str()))
         .ok_or_else(|| input_error("the dashboard requires --project or an enrolled checkout"))?;
     let (origin, _) = canonical_origin(origin).map_err(input_error)?;
     validate_id(project).map_err(input_error)?;
-    let credentials = viewer.bearer_credentials(&args.viewer_profile, origin)?;
+    viewer.check_target(origin, project)?;
+    let credentials = viewer.credentials(origin)?;
     let root = signed_read(
         Request::new(Method::GET, format!("/nodes/{}", args.root), None),
         origin,
@@ -100,18 +95,100 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         ));
     }
 
+    let root_path = root["path"]
+        .as_str()
+        .filter(|path| path.starts_with("/task/") && crate::validate_path(path).is_ok())
+        .ok_or_else(|| input_error("dashboard root path is unavailable"))?;
+    viewer.check_path(root_path)?;
     drop(credentials);
+    if let Viewer::Delegated(pointer, _) = &viewer {
+        lifecycle::attach(Some(&pointer.profile), std::process::id())?;
+    }
 
     let (listener, browser_session, launch_url) = bind()?;
     open_browser(&launch_url)?;
     drop(launch_url);
     let mut state = View::new(origin, project, &args.root, local.as_ref());
+    state.projection.pin_root(root_path);
     serve(listener, browser_session, |path| {
         let credentials = (path.starts_with("api/") && path != "api/pause")
-            .then(|| viewer.bearer_credentials(&args.viewer_profile, origin).ok())
+            .then(|| viewer.credentials(origin).ok())
             .flatten();
         state.reply(path, credentials.as_ref())
     })
+}
+
+enum Viewer {
+    Delegated(agent::Pointer, lifecycle::DashboardReader),
+    Oidc(String, oidc::Config),
+}
+
+impl Viewer {
+    fn select(args: &Args, binding: Option<&scope_config::Binding>) -> Result<Self> {
+        if let Some(path) = args.viewer_identity.as_deref() {
+            if path == Path::new("-") {
+                return Err(input_error(
+                    "select a provisioned dashboard reader identity file",
+                ));
+            }
+            let pointer = agent::read_pointer(path)?;
+            if binding.is_some_and(|binding| {
+                binding.profile == pointer.profile || binding.public_key == pointer.public_key
+            }) {
+                return Err(input_error(
+                    "use a dashboard reader separate from the worktree writer",
+                ));
+            }
+            let scope = lifecycle::dashboard_reader(&pointer)?;
+            return Ok(Self::Delegated(pointer, scope));
+        }
+        let name = args
+            .viewer_profile
+            .as_deref()
+            .ok_or_else(|| input_error("select a dashboard viewer"))?;
+        let Some(federation::Profile::Oidc(profile)) = federation::Profile::load(name)? else {
+            return Err(input_error(
+                "the dashboard requires a dedicated OIDC bearer profile",
+            ));
+        };
+        Ok(Self::Oidc(name.into(), profile))
+    }
+
+    fn target(&self) -> (&str, Option<&str>) {
+        match self {
+            Self::Delegated(_, scope) => (&scope.origin, Some(&scope.project)),
+            Self::Oidc(_, profile) => (&profile.origin, None),
+        }
+    }
+
+    fn check_target(&self, origin: &str, project: &str) -> Result<()> {
+        if let Self::Delegated(_, scope) = self
+            && (scope.origin.trim_end_matches('/') != origin || scope.project != project)
+        {
+            return Err(input_error(
+                "dashboard target differs from the reader's provisioned project",
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_path(&self, path: &str) -> Result<()> {
+        if let Self::Delegated(_, scope) = self
+            && !scope.branches.iter().any(|branch| path.starts_with(branch))
+        {
+            return Err(input_error(
+                "dashboard root is outside the reader's provisioned task scopes",
+            ));
+        }
+        Ok(())
+    }
+
+    fn credentials(&self, origin: &str) -> Result<Credentials> {
+        match self {
+            Self::Delegated(pointer, _) => agent::pointer_credentials(pointer),
+            Self::Oidc(name, profile) => profile.bearer_credentials(name, origin),
+        }
+    }
 }
 
 fn bind() -> Result<(TcpListener, Session, Zeroizing<String>)> {
@@ -282,8 +359,23 @@ const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 const MAX_REPLY: u64 = 2 * 1024 * 1024;
 
 fn read_url(request: &Request, origin: &str, project: &str) -> Result<url::Url> {
-    if !tixology::is_read_only(request.method.as_str(), &request.route) {
-        return Err(input_error("dashboard requires a read-only request"));
+    let route = request.route.split('?').next().unwrap_or_default();
+    let parts = route
+        .strip_prefix('/')
+        .unwrap_or_default()
+        .split('/')
+        .collect::<Vec<_>>();
+    let allowed = match (request.method.as_str(), parts.as_slice()) {
+        ("GET", ["nodes", id] | ["tasks", id, "status" | "turns" | "actions"]) => {
+            validate_id(id).is_ok()
+        }
+        ("GET", ["watch"]) | ("POST", ["exports", "jsonld"]) => true,
+        _ => false,
+    };
+    if !allowed || !tixology::is_read_only(request.method.as_str(), &request.route) {
+        return Err(input_error(
+            "dashboard requires an allowed read-only request",
+        ));
     }
     request.url(origin, project).map_err(input_error)
 }
@@ -362,6 +454,51 @@ impl Write for DeadlineStream<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_rejects_the_enrolled_writer_before_consulting_the_inventory() {
+        let location = tempfile::tempdir().unwrap();
+        let identity_path = location.path().join("viewer.json");
+        let public = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        std::fs::write(
+            &identity_path,
+            serde_json::json!({"profile":"viewer","public_key":public}).to_string(),
+        )
+        .unwrap();
+        let args = Args {
+            root: "phase".into(),
+            viewer_profile: None,
+            viewer_identity: Some(identity_path),
+            activity_reader: None,
+        };
+        let binding = scope_config::Binding {
+            origin: "http://127.0.0.1:1".into(),
+            project: "project".into(),
+            profile: "writer".into(),
+            public_key: public.into(),
+            checkout_root: None,
+        };
+        let error = Viewer::select(&args, Some(&binding)).err().unwrap();
+        assert!(
+            error
+                .1
+                .to_string()
+                .contains("separate from the worktree writer")
+        );
+    }
+
+    #[test]
+    fn the_dashboard_transport_excludes_unrelated_read_endpoints() {
+        for route in [
+            "/tasks/t/context",
+            "/history/t",
+            "/proposals",
+            "/secrets/t/status",
+        ] {
+            let request = Request::new(Method::GET, route, None);
+            assert!(read_url(&request, "http://127.0.0.1:1", "project").is_err());
+        }
+    }
 
     #[test]
     fn outbound_requests_refuse_writes_before_connecting() {

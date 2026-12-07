@@ -18,6 +18,7 @@ const RUN_PATH_LIMIT: usize = 24;
 pub(super) struct Projection {
     project: String,
     root: String,
+    root_path: Option<String>,
     active: Option<Timeline>,
 }
 
@@ -74,8 +75,13 @@ impl Projection {
         Self {
             project: project.into(),
             root: root.into(),
+            root_path: None,
             active: None,
         }
+    }
+
+    pub(super) fn pin_root(&mut self, path: &str) {
+        self.root_path = Some(path.into());
     }
 
     pub(super) fn clear(&mut self) {
@@ -108,7 +114,13 @@ impl Projection {
         };
         let raw_root = read_node(&mut read, &self.root)?;
         let root = Node::read(&raw_root)
-            .filter(|node| node.id == self.root)
+            .filter(|node| {
+                node.id == self.root
+                    && self
+                        .root_path
+                        .as_deref()
+                        .is_none_or(|path| path == node.path)
+            })
             .ok_or(404u16)?;
         let Some(task) = task else {
             return phase(&mut read, root);
@@ -266,7 +278,7 @@ fn verified_claim(status: &Value) -> Value {
         && let (Some(claimant), Some(generation)) =
             (status["claimant"].as_str(), status["generation"].as_str())
     {
-        return json!({"claimant":claimant,"generation":generation});
+        return json!({"claimant":claimant,"generation":generation,"expires_at":status["expires_at"].as_i64()});
     }
     Value::Null
 }

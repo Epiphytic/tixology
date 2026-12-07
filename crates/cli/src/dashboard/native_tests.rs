@@ -141,17 +141,18 @@ impl Fixture {
 
     fn runs(&self) {
         let task = "before";
-        let lease = self.admin(
-            &format!("/tasks/{task}/claim"),
-            json!({"lease_seconds":150}),
-            200,
-        );
-        let generation = lease["generation"].as_str().unwrap();
         let ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_millis();
         for index in 0..2 {
+            let operation = if index == 0 { "claim" } else { "force" };
+            let lease = self.admin(
+                &format!("/tasks/{task}/{operation}"),
+                json!({"lease_seconds":150}),
+                200,
+            );
+            let generation = lease["generation"].as_str().unwrap();
             let run = format!("{ms:012x}7000800000000000000{index}");
             let tree = format!("{index:032x}");
             self.admin(
@@ -233,7 +234,13 @@ fn dashboard_native_reader_cannot_infer_a_hidden_sibling_and_loses_revoked_evide
     let historic = viewer.view("task/before", read).unwrap();
     assert_eq!(historic["runs"].as_array().unwrap().len(), 2);
     assert_eq!(historic["actions"].as_array().unwrap().len(), 4);
-    assert!(historic["claim"].is_null());
+    assert!(historic["claim"]["expires_at"].as_i64().is_some());
+    assert_eq!(historic["runs"][0]["current_claim"], false);
+    assert_eq!(historic["runs"][1]["current_claim"], true);
+    assert_eq!(
+        historic["claim"]["generation"],
+        historic["runs"][1]["generation"]
+    );
     fixture.request(
         Request::post("/tasks/inside/comment", json!({"comment":"must fail"})),
         &fixture.viewer,

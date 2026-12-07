@@ -126,6 +126,7 @@ try {
         'document.querySelectorAll(".run").length === 2',
     );
     assert.equal(await evaluate('document.body.innerText.includes("Accepted run history")'),true);
+    assert.equal(await evaluate('document.body.innerText.includes("Verified current claim")'),true);
     if (process.env.A5_SCREENSHOT) {
         const shot = await call("Page.captureScreenshot", { format: "png" });
         await writeFile(process.env.A5_SCREENSHOT, Buffer.from(shot.data, "base64"));

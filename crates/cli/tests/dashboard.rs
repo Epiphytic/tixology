@@ -87,3 +87,32 @@ fn dashboard_rejects_dpop_profiles_before_loading_the_session() {
             .contains("OIDC bearer")
     );
 }
+
+#[test]
+fn dashboard_rejects_a_writer_or_unregistered_pointer_before_loading_a_signer() {
+    let fixture = tempfile::tempdir().unwrap();
+    let pointer = fixture.path().join("viewer.json");
+    std::fs::write(
+        &pointer,
+        serde_json::json!({
+            "profile":"agent-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "public_key":"79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tixology"))
+        .env_clear()
+        .env("XDG_STATE_HOME", fixture.path())
+        .current_dir(fixture.path())
+        .args(["dashboard", "phase", "--viewer-identity"])
+        .arg(pointer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        str::from_utf8(&output.stderr)
+            .unwrap()
+            .contains("provisioned dashboard reader")
+    );
+}

@@ -153,6 +153,7 @@ function task(data) {
         ["Status", data.task.status],
         ["Claimant", data.claim?.claimant],
         ["Generation", data.claim?.generation],
+        ["Lease expiry", time(data.claim?.expires_at)],
         ["Last activity", time(data.last_activity)],
     ]));
     if (data.instrumentation === "unavailable") state.append(el("p", "No accepted activity instrumentation.", "note"));
