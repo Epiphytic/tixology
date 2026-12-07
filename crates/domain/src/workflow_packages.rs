@@ -403,6 +403,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_bundled_source_has_a_qualified_adapter_registration() {
+        for source in OFFICIAL_PACKAGE_SOURCES {
+            let package = Package::parse_turtle(source).unwrap();
+            assert!(
+                qualified_builtin_digest(&package).is_some(),
+                "{} {} is bundled without a qualified adapter registration",
+                package.id(),
+                package.version()
+            );
+        }
+        assert_eq!(builtins().unwrap().len(), OFFICIAL_PACKAGE_SOURCES.len());
+    }
+
+    #[test]
     fn bundled_source_requires_an_exact_qualified_identity() {
         let source = OFFICIAL_PACKAGE_SOURCES[0];
         let approved = Package::parse_turtle(source).unwrap();
