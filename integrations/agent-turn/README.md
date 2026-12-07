@@ -6,6 +6,10 @@ At the end of a turn, the plugin records a comment on the tix. It works with Cod
 
 The hook sends the turn ID and a short comment through `tix turn-update --stdin`. These are the only fields in the signed tix update. If you enable the local trace, it can also record text from the user. Antigravity uses local transcript data to identify separate turns that have the same prompt.
 
+## Phased build pool
+
+From the configured operator checkout, run `"$plugin/scripts/phased-worker.sh" OPERATION IDENTITY_FILE` once per slot. Use one unique operation and absolute pointer path per worker. Pass the pointer to the slot launcher with `TIXOLOGY_IDENTITY_FILE`. The worker can claim across the project and propose changes to tix and specifications. Independent reviewers approve proposed changes. [Phase setup and dispatch](skills/phase-dependency-review/SKILL.md#enroll-phased-builders)
+
 ## Install
 
 Use a POSIX host with Python 3. Install a Tixology CLI that supports `claim-next --turn-binding`, `heartbeat`, `turn-update`, `credentials`, and `session run`. Sign in to the agent host. Use an authenticated Tixology keychain profile.

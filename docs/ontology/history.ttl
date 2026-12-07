@@ -4884,7 +4884,8 @@ ev: <blob/main/integrations/agent-turn/scripts/turn-update.py>, <blob/main/integ
 :w2dReviewedCoveredBySettlementChange a pr:;
 l: "feat(workflow): settle reviewed task coverage";
 no: 86; :url <pull/86>; s: "merged";
-m: c:a23120b3f41cc676a400da9cc0892790abccda0f; at: "2026-12-07T21:01:36Z"^^dt:;
+m: c:a23120b3f41cc676a400da9cc0892790abccda0f; at: '2026-12-07T21:01:36Z'^^dt:;
+ev: c:23d329fb9e2b9470b39d37ecff57a1d530e9816e, <pull/86>;
 ev: <pull/86/files>, c:e1ff9d4eceff9db6debdfb96787074e4d2f13d80, c:e4f3aa78a73c47453e0729b10866ecb0e2953c4e, c:cfd6da183a704b561a707ee1b800a647395f11f6;
 f: :w2dBuilderScopeWakePreviewChange, :poolConcurrentOntologyChange;
 on: :workflowReviewedCoveredBySettlementPreview, :workflowRuntimePinning, :workflowBuilderScopeWakePreview,
@@ -4922,8 +4923,21 @@ f: :workflowPackageValidatorChange, :reviewedWorkflowQueueRecoveryChange;
 on: :workflowBoundaryFixtureDeclarations, :workflowPackageValidation, :workflowPluginQualification, rg:;
 n: 'Add a closed list of fixture types to the Turtle workflow vocabulary. Store fixture types on each transition. Include the fixture declarations in both digests. Existing package declarations and digests stay the same. The fixture declarations identify tests for a handoff suite.';
 n: 'This record covers the two ontology updates and the merge details for PR 86.';
-ev: <pull/88>, <pull/88/files>, c:d83e1e5b32305ebc862e2d7a7207db34d950be13,
+ev: <pull/88>, <pull/88/files>, c:d83e1e5b32305ebc862e2d7a7207db34d950be13, c:367734a947a3f6391895d0fe08c3aa3b5ba300e2,
   <blob/main/crates/workflow/src/lib.rs>, <blob/main/crates/workflow/README.md#boundary-fixture-declarations>,
   <blob/main/crates/workflow/tests/workflow_package.rs>, <pull/86>, c:a23120b3f41cc676a400da9cc0892790abccda0f, st:, ht:;
 v: 'Run cargo test --locked --manifest-path crates/workflow/Cargo.toml --test workflow_package boundary_fixture. The test for a valid fixture failed with Schema before the change. Both tests pass with the change.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the ontology files.'.
+
+:history :includes :phasedProjectWorkerDefaultChange.
+
+:phasedProjectWorkerDefaultChange a pr:;
+l: 'feat(agent-turn): default phased builders to scoped project workers';
+no: 87; :url <pull/87>; s: 'merged';
+m: c:94f7cbe2cb5d4454b81088385f118e8bb3532e48; at: '2026-12-07T21:11:54Z'^^dt:;
+on: :phasedCoordinatorGuidance, :agentWorkflows, rg:;
+n: 'Use a shared project builder pool as the default in the phased coordinator guide. Give each slot a stable provisioning operation and a private identity pointer. Keep dedicated subtree placement for isolation and preserve independent review and integration roles.';
+v: 'Run python3 -m unittest discover -s qa -p test_phased_worker.py. The recording CLI fixture checks exact grant arguments, retry of the same operation, propagation of the CLI exit status and rejection of invalid invocation arguments, a relative pointer path, explicit worker identity selections and a relative CLI override. It checks use of the absolute CLI override. The Makefile unit target runs the fixture.';
+ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
+  b:integrations\/agent-turn\/scripts\/phased-worker.sh, b:docs\/task-loop.md,
+  qa:test_phased_worker.py, b:Makefile, st:, ht:, ot:.
