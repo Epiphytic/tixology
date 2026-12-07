@@ -18,18 +18,21 @@ pub(super) const INTEGRATION_PREVIEW_DIGEST: &str =
     "40930aaffd1e6581b77c3e8d1dc90795ff029de67830e57132f38de1e430f524";
 pub(super) const SINGLE_PARENT_PREVIEW_DIGEST: &str =
     "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
+pub(super) const CLOSEOUT_PREVIEW_DIGEST: &str =
+    "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311";
 
 #[derive(Clone, Copy)]
 enum IntegrationMethod {
     Classic,
-    SingleParent,
+    SingleParent(&'static str),
 }
 
 impl IntegrationMethod {
     fn for_digest(digest: &str) -> Option<Self> {
         match digest {
             INTEGRATION_PREVIEW_DIGEST => Some(Self::Classic),
-            SINGLE_PARENT_PREVIEW_DIGEST => Some(Self::SingleParent),
+            SINGLE_PARENT_PREVIEW_DIGEST => Some(Self::SingleParent(SINGLE_PARENT_PREVIEW_DIGEST)),
+            CLOSEOUT_PREVIEW_DIGEST => Some(Self::SingleParent(CLOSEOUT_PREVIEW_DIGEST)),
             _ => None,
         }
     }
@@ -37,21 +40,21 @@ impl IntegrationMethod {
     fn digest(self) -> &'static str {
         match self {
             Self::Classic => INTEGRATION_PREVIEW_DIGEST,
-            Self::SingleParent => SINGLE_PARENT_PREVIEW_DIGEST,
+            Self::SingleParent(digest) => digest,
         }
     }
 
     fn verification(self) -> &'static str {
         match self {
             Self::Classic => "githubMergeCommitAttestation",
-            Self::SingleParent => "githubSingleParentReviewedTreeAttestation",
+            Self::SingleParent(_) => "githubSingleParentReviewedTreeAttestation",
         }
     }
 
     fn matches_replayed_proof(self, proof: &Value) -> bool {
         match self {
             Self::Classic => true,
-            Self::SingleParent => {
+            Self::SingleParent(_) => {
                 proof["merge_parent_count"] == 1
                     && proof["verification"] == self.verification()
                     && proof.get("second_parent").is_none()
@@ -64,6 +67,8 @@ impl IntegrationMethod {
 pub(super) enum IntegrationCommand {
     /// Authorize an observed open pull request for the exact reviewed attempt
     Authorize(Scope),
+    /// Close an exact attempt using its applied integration receipt
+    Closeout(CloseoutScope),
     /// Record an already merged pull request after verifying local Git commits
     ///
     /// The receipt records the signer's GitHub observations and local verification.
@@ -95,6 +100,53 @@ pub(super) struct Scope {
     /// Display number on the pinned GitHub repository
     #[arg(long, value_parser = Decimal::parse)]
     pr: Decimal,
+}
+
+#[derive(ClapArgs)]
+pub(super) struct CloseoutScope {
+    task: String,
+    /// Exact attempt of the applied integration
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    attempt: i64,
+    /// Current designated integrator grant
+    #[arg(long)]
+    grant: String,
+    /// Reuse this key with identical arguments to recover the original receipt
+    #[arg(long)]
+    operation_key: String,
+    /// Current effective work revision
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    work_revision: i64,
+    /// Event ID of the applied integration receipt
+    #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+    integration_event: String,
+    /// Merge commit from the applied integration receipt
+    #[arg(long, value_parser = execution_trace::hex_id::<40>)]
+    merge_commit: String,
+}
+
+impl CloseoutScope {
+    fn request(&self) -> std::result::Result<Request, CliError> {
+        for value in [&self.task, &self.grant, &self.operation_key] {
+            validate_id(value).map_err(input_error)?;
+        }
+        let body = json!({
+            "workflow_digest": CLOSEOUT_PREVIEW_DIGEST,
+            "expected_revision": self.work_revision,
+            "grant_id": self.grant,
+            "integration_event_id": self.integration_event,
+            "merge_commit": self.merge_commit,
+            "idempotency_key": self.operation_key,
+        });
+        Ok(Request::new(
+            Method::POST,
+            format!(
+                "/tasks/{}/workflow/attempts/{}/closeout",
+                self.task, self.attempt
+            ),
+            Some(serde_json::to_vec(&body).map_err(failure)?),
+        ))
+    }
 }
 
 enum Action {
@@ -328,6 +380,7 @@ impl IntegrationCommand {
     ) -> std::result::Result<Value, CliError> {
         let (scope, action) = match self {
             Self::Authorize(scope) => (scope, Action::Authorize),
+            Self::Closeout(scope) => return query(scope.request()?),
             Self::Record {
                 scope,
                 authorization_event,

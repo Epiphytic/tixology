@@ -130,12 +130,15 @@ mod preview {
     fn build_start_and_dispatch_sign_exact_routes_and_bodies() {
         const SINGLE_PARENT_DIGEST: &str =
             "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
+        const CLOSEOUT_DIGEST: &str =
+            "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311";
         for (digest, digest_args) in [
             (DIGEST, &[][..]),
             (
                 SINGLE_PARENT_DIGEST,
                 &["--workflow-digest", SINGLE_PARENT_DIGEST][..],
             ),
+            (CLOSEOUT_DIGEST, &["--workflow-digest", CLOSEOUT_DIGEST][..]),
         ] {
             let mut start = vec![
                 "start",

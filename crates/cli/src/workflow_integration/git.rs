@@ -214,7 +214,7 @@ impl<'a> LocalGit<'a> {
                     "integration requires a classic Git merge with exactly two parents".into(),
                 );
             }
-            (IntegrationMethod::SingleParent, [first_parent]) => {
+            (IntegrationMethod::SingleParent(_), [first_parent]) => {
                 if merge == base || merge == head {
                     return Err("single-parent integration result must differ from the reviewed base and head".into());
                 }
@@ -226,7 +226,7 @@ impl<'a> LocalGit<'a> {
                 }
                 (first_parent, None)
             }
-            (IntegrationMethod::SingleParent, _) => {
+            (IntegrationMethod::SingleParent(_), _) => {
                 return Err("integration requires a Git result with exactly one parent".into());
             }
         };

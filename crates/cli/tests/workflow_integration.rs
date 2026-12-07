@@ -20,6 +20,29 @@ fn integration_command_is_only_available_with_the_preview_feature() {
     }
 }
 
+#[test]
+fn closeout_is_preview_only_and_requires_explicit_receipt_evidence() {
+    let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .args(["workflow", "integration", "closeout", "--help"])
+        .output()
+        .unwrap();
+    if cfg!(feature = "workflow-role-preview") {
+        assert!(output.status.success());
+        let help = String::from_utf8(output.stdout).unwrap();
+        for flag in ["--work-revision", "--integration-event", "--merge-commit"] {
+            assert!(help.contains(flag));
+        }
+        assert!(
+            !help
+                .split_whitespace()
+                .any(|word| matches!(word, "--pr" | "--repo"))
+        );
+    } else {
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unrecognized subcommand"));
+    }
+}
+
 #[cfg(feature = "workflow-role-preview")]
 mod preview {
     use serde_json::{Value, json};
@@ -38,6 +61,8 @@ mod preview {
     const SINGLE_PARENT_DIGEST: &str =
         "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
     const SINGLE_PARENT_VERIFICATION: &str = "githubSingleParentReviewedTreeAttestation";
+    const CLOSEOUT_DIGEST: &str =
+        "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311";
     const SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
     const REPO_ID: u64 = 9_007_199_254_740_993;
     const PR_ID: u64 = 9_007_199_254_740_995;
@@ -303,9 +328,19 @@ esac
                     "role-grant",
                     "--operation-key",
                     "operation",
-                    "--pr",
-                    "42",
                 ]);
+            if action == "closeout" {
+                command.args([
+                    "--work-revision",
+                    "9",
+                    "--integration-event",
+                    AUTH,
+                    "--merge-commit",
+                    &git.merge,
+                ]);
+            } else {
+                command.args(["--pr", "42"]);
+            }
             if action == "record" {
                 command
                     .args([
@@ -361,6 +396,36 @@ esac
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn closeout_signs_one_exact_post_without_observing_the_provider() {
+        let git = GitFixture::new();
+        let github = Provider::new(&git, false);
+        let receipt = json!({"event_id":ARTIFACT,"to_state":"https://tixology.dev/workflows/reviewed-build#done"});
+        let (output, sent) = github.exchange(
+            "closeout",
+            &git,
+            vec![Step {
+                method: "POST",
+                suffix: "closeout",
+                status: 200,
+                value: receipt.clone(),
+            }],
+        );
+        successful(&output);
+        assert_eq!(
+            sent,
+            [
+                json!({"workflow_digest":CLOSEOUT_DIGEST,"expected_revision":9,"grant_id":"role-grant",
+            "integration_event_id":AUTH,"merge_commit":git.merge,"idempotency_key":"operation"})
+            ]
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            receipt
+        );
+        assert!(github.calls().is_empty());
     }
 
     #[test]
@@ -478,14 +543,25 @@ esac
 
     #[test]
     fn single_parent_cli_authorizes_and_records_the_exact_reviewed_tree() {
+        for digest in [SINGLE_PARENT_DIGEST, CLOSEOUT_DIGEST] {
+            check_single_parent_cli(digest);
+        }
+    }
+
+    fn check_single_parent_cli(digest: &str) {
         let git = squash_fixture();
+        let context = |kind| {
+            let mut step = single_parent_context(kind, &git);
+            step.value["workflow_digest"] = json!(digest);
+            step
+        };
         let github = Provider::new(&git, false);
         let (output, sent) = github.exchange(
             "authorize",
             &git,
             vec![
                 miss("maintainer"),
-                single_parent_context("maintainer", &git),
+                context("maintainer"),
                 Step {
                     method: "POST",
                     suffix: "integration-authorizations",
@@ -495,7 +571,7 @@ esac
             ],
         );
         successful(&output);
-        assert_eq!(sent[0]["workflow_digest"], SINGLE_PARENT_DIGEST);
+        assert_eq!(sent[0]["workflow_digest"], digest);
         assert_eq!(sent[0]["pull_request"]["head"], git.head);
         assert_eq!(sent[0]["pull_request"]["base"], git.base);
 
@@ -505,7 +581,7 @@ esac
             &git,
             vec![
                 miss("integrator"),
-                single_parent_context("integrator", &git),
+                context("integrator"),
                 Step {
                     method: "POST",
                     suffix: "integrations",
@@ -518,7 +594,7 @@ esac
         assert_eq!(
             sent,
             [json!({
-                "workflow_digest":SINGLE_PARENT_DIGEST,"expected_revision":9,"grant_id":"role-grant","idempotency_key":"operation",
+                "workflow_digest":digest,"expected_revision":9,"grant_id":"role-grant","idempotency_key":"operation",
                 "authorization_event_id":AUTH,"lease_generation":3,
                 "proof":{"pull_request_id":PR_ID.to_string(),"pull_request_number":"42",
                     "base_repository_id":REPO_ID.to_string(),"head_repository_id":REPO_ID.to_string(),"target_ref":REF,
