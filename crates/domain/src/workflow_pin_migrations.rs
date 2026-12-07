@@ -169,7 +169,8 @@ impl Operation<'_> {
             input.expected_workflow_digest.as_str(),
             input.target_workflow_digest.as_str(),
         ]
-        .contains(&crate::workflow_registry::PREVIEW_DIGEST)
+        .into_iter()
+        .any(crate::workflow_registry::is_role_preview_digest)
         {
             return Err(Failure::new(
                 409,

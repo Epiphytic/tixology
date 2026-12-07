@@ -63,6 +63,13 @@ impl Operation<'_> {
                         if crate::workflow_registry::preview_attempt_adapter(family, id) {
                             return false;
                         }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family == Some(crate::workflow_registry::AdapterFamily::ReviewedRolePreview)
+                            && crate::workflow_review_role_preview::PreviewReviewStage::for_transition(id)
+                                .is_some()
+                        {
+                            return false;
+                        }
                         family.and_then(|family| family.adapter(id)).is_none()
                     })
                     .collect();

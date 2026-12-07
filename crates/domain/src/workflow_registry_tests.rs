@@ -87,3 +87,44 @@ fn project_versions_reserve_a_single_marker_and_label() {
         assert!(!official.version().contains("+project."));
     }
 }
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn reviewed_preview_registers_only_the_exact_builtin() {
+    use crate::workflow_packages::builtin;
+
+    let source = include_str!("../fixtures/role-lease-reviewed-predetermined-tree.ttl");
+    let digest = "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79";
+    let parsed = Package::parse_turtle(source).unwrap();
+    assert_eq!(hex_digest(parsed.digest()), digest);
+    assert_eq!(
+        hex_digest(parsed.contract_digest()),
+        "105591b5fb72efa093b36bc1d1a941fb89087f2137efbeb6ea16e07bb768dd1d"
+    );
+
+    let registered = builtin(digest).unwrap().expect("reviewed preview builtin");
+    assert_eq!(registered.package.digest(), parsed.digest());
+    let family = qualified_family(&parsed).expect("reviewed preview adapter family");
+    assert_ne!(family, AdapterFamily::RolePreview);
+    assert!(family.adapter(PHASE_INTAKE).is_some());
+    assert!(family.adapter(ENROLL_TRANSITION).is_some());
+    assert!(preview_attempt_adapter(Some(family), SUBMIT_TRANSITION));
+    assert!(family.adapter(SUBMIT_TRANSITION).is_none());
+    for transition in parsed.transitions() {
+        let id = transition.id();
+        if ![PHASE_INTAKE, ENROLL_TRANSITION, SUBMIT_TRANSITION].contains(&id) {
+            assert!(family.adapter(id).is_none(), "{id}");
+            assert!(!preview_attempt_adapter(Some(family), id), "{id}");
+        }
+    }
+    let version = parsed.version();
+    for variant in [
+        source.replace(version, &format!("{version}+project.canary")),
+        source.replace("w:activeRoleLease", "w:phaseReady"),
+    ] {
+        let edited = Package::parse_turtle(&variant).unwrap();
+        assert_ne!(edited.digest(), parsed.digest());
+        assert!(qualified_family(&edited).is_none());
+        assert!(builtin(&hex_digest(edited.digest())).unwrap().is_none());
+    }
+}

@@ -11,8 +11,8 @@ use crate::{
     workflow_artifacts::{Artifact, valid_sha256},
     workflow_enrollment::EnrollmentBinding,
     workflow_events::{ARTIFACT_READY, SUBMIT_TRANSITION, digest_json},
-    workflow_packages::preview_builtin,
-    workflow_registry::PREVIEW_DIGEST,
+    workflow_packages::builtin,
+    workflow_registry::{ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST, is_role_preview_digest},
 };
 
 const BUILDER: &str = "https://tixology.dev/workflows/reviewed-build#builder";
@@ -83,14 +83,19 @@ fn replay(mut row: Value, request_digest: &str) -> Result<Value, Failure> {
 }
 
 impl Operation<'_> {
-    pub(super) fn open_preview_attempt(&self, id: &str, revision: i64) -> Result<(), Failure> {
+    pub(super) fn open_preview_attempt(
+        &self,
+        id: &str,
+        digest: &str,
+        revision: i64,
+    ) -> Result<(), Failure> {
         self.query(
             "INSERT INTO workflow_attempts
              (task_id, attempt, digest, work_revision, enrollment_event, opened_at)
              VALUES (?1, 1, ?2, ?3, ?4, ?5)",
             &[
                 json!(id),
-                json!(PREVIEW_DIGEST),
+                json!(digest),
                 json!(revision),
                 json!(self.req.event_id),
                 json!(self.now_micros),
@@ -116,6 +121,20 @@ impl Operation<'_> {
         Ok(node)
     }
 
+    fn preview_pin_digest(&self, id: &str) -> Result<Option<String>, Failure> {
+        let Some(pin) = self.workflow_pin(id)? else {
+            return Ok(None);
+        };
+        let digest = pin["digest"].as_str().ok_or_else(Failure::internal)?;
+        if !is_role_preview_digest(digest) {
+            return Ok(None);
+        }
+        if digest == REVIEWED_PREVIEW_DIGEST {
+            self.pinned_workflow_package(digest)?;
+        }
+        Ok(Some(digest.to_owned()))
+    }
+
     fn preview_binding(
         &self,
         id: &str,
@@ -129,10 +148,8 @@ impl Operation<'_> {
         if !valid_sha256(&digest) || revision <= 0 {
             return Err(Failure::bad_request("invalid workflow digest or revision"));
         }
-        if digest != PREVIEW_DIGEST
-            || !self
-                .workflow_pin(id)?
-                .is_some_and(|pin| pin["digest"] == PREVIEW_DIGEST)
+        if !is_role_preview_digest(&digest)
+            || self.preview_pin_digest(id)?.as_deref() != Some(digest.as_str())
         {
             return Err(stale());
         }
@@ -193,22 +210,12 @@ impl Operation<'_> {
         Ok(())
     }
 
-    // Replay uses the original receipt table only. Check the other new table
-    // alongside legacy receipts before attempting any write.
-    fn require_unused_preview_key(&self, args: &[Value], claiming: bool) -> Result<(), Failure> {
-        let other = if claiming {
-            "SELECT 1 AS used FROM workflow_attempt_receipts
-             WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3"
-        } else {
-            "SELECT 1 AS used FROM workflow_role_lease_claims
-             WHERE task_id = ?1 AND holder = ?2 AND idempotency_key = ?3"
-        };
+    // A receipt is replayed only by its original route. Every route shares
+    // one operation key namespace for subsequent writes.
+    pub(super) fn require_unused_preview_key(&self, args: &[Value]) -> Result<(), Failure> {
         let used = self.query(
-            &format!(
-                "SELECT 1 AS used FROM workflow_transition_receipts
-                      WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3
-                      UNION ALL {other} LIMIT 1"
-            ),
+            "SELECT 1 AS used FROM workflow_attempt_operation_keys
+             WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3 LIMIT 1",
             args,
         )?;
         if !used.is_empty() {
@@ -254,7 +261,7 @@ impl Operation<'_> {
         {
             return replay(prior, &request_digest);
         }
-        self.require_unused_preview_key(&key, true)?;
+        self.require_unused_preview_key(&key)?;
         self.require_preview_attempt(
             &node,
             &binding,
@@ -388,7 +395,7 @@ impl Operation<'_> {
         {
             return replay(prior, &request_digest);
         }
-        self.require_unused_preview_key(&key, false)?;
+        self.require_unused_preview_key(&key)?;
         self.require_preview_attempt(&node, &binding, attempt, &enrollment, &input.expected_state)?;
         let lease = self
             .query(
@@ -415,7 +422,9 @@ impl Operation<'_> {
             .pop()
             .ok_or_else(|| conflict("workflow builder lease is stale or expired"))?;
 
-        let package = &preview_builtin()?.package;
+        let package = &builtin(&binding.digest)?
+            .ok_or_else(Failure::internal)?
+            .package;
         let (_, event, _) = package
             .steps_at(ARTIFACT_READY)
             .find(|(role, _, rule)| {
@@ -452,6 +461,41 @@ impl Operation<'_> {
                 json!(artifact.base), json!(artifact.head), json!(artifact.patch.len()), json!(artifact.patch),
             ],
         )?;
+        if binding.digest == REVIEWED_PREVIEW_DIGEST {
+            let lineage = self.claim_lineage(&grant.id)?;
+            let staged = self.query(
+                "INSERT INTO workflow_attempt_builder_evidence
+                 (task_id, attempt, digest, work_revision, generation, actor, grant_id, event_id,
+                  enrollment_event, intake_event, acceptance_actor, enrollment_issuer,
+                  authority_lineage, recorded_at)
+                 SELECT e.task_id, ?2, e.digest, e.work_revision, ?5, e.actor, e.authority_grant, ?8,
+                        e.event_id, i.event_id, i.acceptance_actor, p.enrollment_issuer, ?10, ?11
+                 FROM workflow_transition_receipts e
+                 JOIN task_workflow_pins p ON p.task_id = e.task_id AND p.digest = e.digest
+                 JOIN workflow_transition_receipts i
+                   ON i.task_id = e.task_id AND i.digest = e.digest
+                  AND i.work_revision = e.work_revision AND i.transition = ?12 AND i.to_state = e.from_state
+                  AND i.event_id = json_extract(e.evidence, '$.intake_event_id')
+                 WHERE e.task_id = ?1 AND e.digest = ?3 AND e.work_revision = ?4
+                   AND e.transition = ?13 AND e.event_id = ?9 AND e.actor = ?6
+                   AND e.authority_grant = ?7 AND e.acceptance_actor = i.acceptance_actor
+                   AND p.enrollment_issuer = json_extract(e.evidence, '$.issuer')
+                 RETURNING task_id",
+                &[
+                    json!(id), json!(attempt), json!(binding.digest), json!(binding.revision),
+                    json!(input.lease_generation), json!(self.req.principal), json!(grant.id),
+                    json!(self.req.event_id), enrollment["event_id"].clone(),
+                    json!(lineage.to_string()), json!(self.now_micros),
+                    json!(crate::workflow_registry::AdapterFamily::ReviewedRolePreview.intake_transition()),
+                    json!(ENROLL_TRANSITION),
+                ],
+            )?;
+            if staged.is_empty() {
+                return Err(conflict(
+                    "workflow builder evidence requires the exact enrollment and intake",
+                ));
+            }
+        }
         // This insert applies the state change through the receipt trigger.
         self.query(
             &format!(
@@ -488,9 +532,10 @@ impl Operation<'_> {
     pub(super) fn preview_submit_blocker(
         &self,
         node: &StoredNode,
+        digest: &str,
         revision: i64,
     ) -> Result<Option<&'static str>, Failure> {
-        let blocker = self.artifact_blocker(node, PREVIEW_DIGEST, revision)?;
+        let blocker = self.artifact_blocker(node, digest, revision)?;
         if blocker != Some("artifact_evidence_required") {
             return Ok(blocker);
         }
@@ -501,6 +546,7 @@ impl Operation<'_> {
                ON enrollment.task_id = a.task_id AND enrollment.event_id = a.enrollment_event
              WHERE l.task_id = ?1 AND l.role = ?2 AND l.holder = ?3 AND l.recorded_at <= ?4 AND l.expires_at > ?4
                AND l.work_revision = ?5 AND l.grant_id = enrollment.authority_grant
+               AND l.digest = ?7 AND a.digest = l.digest
                AND NOT EXISTS (SELECT 1 FROM workflow_attempt_receipts receipt
                                WHERE receipt.task_id = l.task_id AND receipt.attempt = l.attempt
                                  AND receipt.transition = ?6)
@@ -516,6 +562,7 @@ impl Operation<'_> {
                 json!(self.now_micros),
                 json!(revision),
                 json!(SUBMIT_TRANSITION),
+                json!(digest),
             ],
         )?;
         if live.is_empty() {
@@ -559,6 +606,7 @@ impl Operation<'_> {
         if !valid_sha256(sha) {
             return Err(not_found());
         }
+        let digest = self.preview_pin_digest(id)?.ok_or_else(not_found)?;
         self.query(
             "SELECT a.task_id, a.attempt, a.event_id, a.sha256, a.base, a.head, a.bytes, a.patch,
                     r.digest AS workflow_digest, r.work_revision
@@ -571,7 +619,7 @@ impl Operation<'_> {
                 json!(id),
                 json!(attempt),
                 json!(sha),
-                json!(PREVIEW_DIGEST),
+                json!(digest),
                 json!(SUBMIT_TRANSITION),
             ],
         )?

@@ -250,7 +250,7 @@ impl Operation<'_> {
             return Err(Failure::new(409, "workflow state or digest is stale"));
         }
         #[cfg(feature = "workflow-role-preview")]
-        if family == Some(AdapterFamily::RolePreview) && self.preview_attempt_exists(id)? {
+        if family.is_some_and(AdapterFamily::is_role_preview) && self.preview_attempt_exists(id)? {
             return Err(Failure::new(
                 409,
                 "workflow attempt requires the preview event route",
@@ -376,10 +376,10 @@ impl Operation<'_> {
             ],
         )?.pop().ok_or_else(Failure::internal)?;
         #[cfg(feature = "workflow-role-preview")]
-        if family == Some(AdapterFamily::RolePreview)
+        if family.is_some_and(AdapterFamily::is_role_preview)
             && matches!(adapter, WorkflowAdapter::Enrollment)
         {
-            self.open_preview_attempt(id, revision)?;
+            self.open_preview_attempt(id, &step.workflow_digest, revision)?;
         }
         if let Some(artifact) = &step.artifact {
             self.record_workflow_artifact(id, artifact)?;

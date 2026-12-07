@@ -1044,7 +1044,10 @@ mod scheduler_tests {
 
         migrate(&mut connection).unwrap();
 
-        assert_eq!(schema_version(&connection).unwrap(), 26);
+        assert_eq!(
+            schema_version(&connection).unwrap() as usize,
+            MIGRATIONS.len()
+        );
         assert_eq!(legacy_rows(&connection), before);
         connection
             .execute(
@@ -1310,10 +1313,22 @@ mod scheduler_tests {
             assert!(connection.execute_batch(sql).is_err(), "{sql}");
         }
 
-        // Remove the additive v26 schema before restoring the v24 table shape.
+        // Remove the v26 and v27 role schema before restoring the v24 table shape.
         connection
             .execute_batch(
                 "DROP TRIGGER task_workflow_pins_attempt_state_guard;
+                 DROP TRIGGER task_workflow_pins_review_activation_guard;
+                 DROP TRIGGER workflow_transition_receipts_review_key_guard;
+                 DROP TRIGGER workflow_role_lease_claims_review_key_guard;
+                 DROP TRIGGER workflow_attempt_receipts_review_key_guard;
+                 DROP VIEW workflow_attempt_operation_keys;
+                 DROP VIEW workflow_attempt_review_keys;
+                 DROP VIEW workflow_current_review_lease;
+                 DROP VIEW workflow_attempt_review_authority;
+                 DROP VIEW workflow_attempt_review_edges;
+                 DROP TABLE workflow_attempt_review_receipts;
+                 DROP TABLE workflow_attempt_review_claims;
+                 DROP TABLE workflow_attempt_builder_evidence;
                  DROP TRIGGER workflow_transition_receipts_attempt_guard;
                  DROP TRIGGER workflow_pin_migrations_attempt_guard;
                  DROP TRIGGER workflow_role_lease_claims_guard;
