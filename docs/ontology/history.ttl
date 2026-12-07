@@ -4755,6 +4755,21 @@ v: 'The overlapping fixture reproduced an inspector socket collision twice in th
 ev: c:42c57452bb692093d1980c0c51005ac03f150cff, <blob/main/crates/worker/tests/local.py>,
   <blob/main/crates/worker/tests/fixture_overlap.py>, <blob/main/Makefile>, st:, ht:, ot:.
 
+:history :includes :poolConcurrentOntologyChange.
+
+:poolConcurrentOntologyChange a pr:;
+l: "fix(agent-turn): preview concurrent ontology integration";
+no: 83; :url <pull/83>; s: "merged";
+m: c:122ea381ca983cda8ebd102da5d9af4d0fc43d74; at: "2026-12-07T19:02:36Z"^^dt:;
+ev: c:3d6bc6121893cd29ea7fcf354391c11998771606, <pull/83>;
+ev: <pull/83/files>, c:037fc3e13d333374510a24f1880d54d3f90326b3;
+f: :poolWorkerdInspectorIsolationChange;
+on: :concurrentOntologyMergePreview, rg:;
+n: 'Compare both reviewed Turtle graphs to the expected three-way result. A history-only line conflict can use a temporary Git index when its graph has the expected meaning. The resulting tree requires fresh review and integration authorization.';
+v: 'Run the test_ontology_merge_preview fixture with the declared RDFLib interpreter. Local Git fixtures check disjoint records, conflicting values even after a clean text merge and duplicate pull request numbers.';
+ev: <blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py>,
+  <blob/main/integrations/agent-turn/README.md>, qa:test_ontology_merge_preview.py, st:, ht:, ot:.
+
 :history :includes :poolLeaseKeyLifetimeChange.
 
 :poolLeaseKeyLifetimeChange a pr:;
