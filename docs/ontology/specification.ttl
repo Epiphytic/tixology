@@ -1898,7 +1898,8 @@ i: d:lib.rs, <crates/domain/src/workflow_role_preview/builder_wake.rs>,
 t: dt:workflow_builder_direct_wake_storage.rs, qa:workflow_builder_direct_wake_preview.py,
   n:store.rs, wt:local.py;
 r:seeAlso :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview, :workflowLegacyFencing,
-  :migrations, :w2dBuilderDirectWakePreviewChange, :expireDirectBuilderWakeFromExactTicket.
+  :migrations, :w2dBuilderDirectWakePreviewChange, :expireDirectBuilderWakeFromExactTicket,
+  <https://github.com/Epiphytic/tixology/pull/78>.
 
 :workflowBuilderReadyPreview r:seeAlso :workflowBuilderDirectWakePreview.
 :migrations r:seeAlso :workflowBuilderDirectWakePreview.
