@@ -132,6 +132,8 @@ mod preview {
             "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
         const CLOSEOUT_DIGEST: &str =
             "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311";
+        const CHANGED_HEAD_DIGEST: &str =
+            "70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39ed82835f4cb90a0c";
         for (digest, digest_args) in [
             (DIGEST, &[][..]),
             (
@@ -139,6 +141,10 @@ mod preview {
                 &["--workflow-digest", SINGLE_PARENT_DIGEST][..],
             ),
             (CLOSEOUT_DIGEST, &["--workflow-digest", CLOSEOUT_DIGEST][..]),
+            (
+                CHANGED_HEAD_DIGEST,
+                &["--workflow-digest", CHANGED_HEAD_DIGEST][..],
+            ),
         ] {
             let mut start = vec![
                 "start",

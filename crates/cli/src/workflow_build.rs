@@ -4,7 +4,9 @@ use crate::{
     Method, Request, Result,
     execution_trace::hex_id,
     json, validate_id,
-    workflow_integration::{CLOSEOUT_PREVIEW_DIGEST, SINGLE_PARENT_PREVIEW_DIGEST},
+    workflow_integration::{
+        CHANGED_HEAD_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST, SINGLE_PARENT_PREVIEW_DIGEST,
+    },
 };
 
 pub(super) const DIGEST: &str = "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9476ad0254";
@@ -26,7 +28,7 @@ pub(super) struct Scope {
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
     work_revision: i64,
     /// Exact pinned workflow digest. Defaults to preview.7.
-    #[arg(long, default_value = DIGEST, value_parser = [DIGEST, SINGLE_PARENT_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST])]
+    #[arg(long, default_value = DIGEST, value_parser = [DIGEST, SINGLE_PARENT_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST, CHANGED_HEAD_PREVIEW_DIGEST])]
     workflow_digest: String,
     /// Reuse this key with identical arguments to recover a lost reply
     #[arg(long)]

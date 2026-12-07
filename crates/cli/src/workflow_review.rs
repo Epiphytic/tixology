@@ -4,7 +4,8 @@ use crate::{
     workflow_build::DIGEST as BUILD_DISPATCH_PREVIEW_DIGEST,
     workflow_hold::DIGEST as HOLD_PREVIEW_DIGEST,
     workflow_integration::{
-        CLOSEOUT_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST, SINGLE_PARENT_PREVIEW_DIGEST,
+        CHANGED_HEAD_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST,
+        SINGLE_PARENT_PREVIEW_DIGEST,
     },
     workflow_task_authorization::DIGEST as TASK_AUTHORIZATION_DIGEST,
 };
@@ -344,6 +345,12 @@ impl Args {
         if let Some(scope) = preview {
             let attempt_matches = artifact["attempt"] == scope.attempt;
             let workflow_digest = match (artifact["workflow_digest"].as_str(), attempt_matches) {
+                (Some(CHANGED_HEAD_PREVIEW_DIGEST), true) => CHANGED_HEAD_PREVIEW_DIGEST,
+                (Some(CHANGED_HEAD_PREVIEW_DIGEST), false) => {
+                    return Err(failure(
+                        "workflow artifact does not match the preview.10 attempt",
+                    ));
+                }
                 (Some(CLOSEOUT_PREVIEW_DIGEST), true) => CLOSEOUT_PREVIEW_DIGEST,
                 (Some(CLOSEOUT_PREVIEW_DIGEST), false) => {
                     return Err(failure(
@@ -403,10 +410,11 @@ impl Args {
                         | BUILD_DISPATCH_PREVIEW_DIGEST
                         | SINGLE_PARENT_PREVIEW_DIGEST
                         | CLOSEOUT_PREVIEW_DIGEST
+                        | CHANGED_HEAD_PREVIEW_DIGEST
                 )
             {
                 return Err(input_error(
-                    "--request-changes requires preview.3 through preview.9",
+                    "--request-changes requires preview.3 through preview.10",
                 ));
             }
             let artifact_event_id = artifact["event_id"]
@@ -419,7 +427,10 @@ impl Args {
                 .ok_or_else(|| failure("invalid preview artifact work revision"))?;
             if matches!(
                 workflow_digest,
-                INTEGRATION_PREVIEW_DIGEST | SINGLE_PARENT_PREVIEW_DIGEST | CLOSEOUT_PREVIEW_DIGEST
+                INTEGRATION_PREVIEW_DIGEST
+                    | SINGLE_PARENT_PREVIEW_DIGEST
+                    | CLOSEOUT_PREVIEW_DIGEST
+                    | CHANGED_HEAD_PREVIEW_DIGEST
             ) {
                 crate::workflow_integration::verify_review_base(&self.repo, base, head)
                     .map_err(input_error)?;
@@ -466,6 +477,7 @@ impl Args {
                     | BUILD_DISPATCH_PREVIEW_DIGEST
                     | SINGLE_PARENT_PREVIEW_DIGEST
                     | CLOSEOUT_PREVIEW_DIGEST
+                    | CHANGED_HEAD_PREVIEW_DIGEST
             )
         ) {
             return Err(input_error(
@@ -678,6 +690,12 @@ mod tests {
                 (REVIEWED_DIGEST, &[][..], approval),
                 (REWORK_DIGEST, &[][..], approval),
                 (REWORK_DIGEST, &["--request-changes"][..], changes),
+                (CHANGED_HEAD_PREVIEW_DIGEST, &[][..], approval),
+                (
+                    CHANGED_HEAD_PREVIEW_DIGEST,
+                    &["--request-changes"][..],
+                    changes,
+                ),
                 (CLOSEOUT_PREVIEW_DIGEST, &[][..], approval),
                 (CLOSEOUT_PREVIEW_DIGEST, &["--request-changes"][..], changes),
                 (SINGLE_PARENT_PREVIEW_DIGEST, &[][..], approval),
@@ -808,6 +826,7 @@ mod tests {
             BUILD_DISPATCH_PREVIEW_DIGEST,
             SINGLE_PARENT_PREVIEW_DIGEST,
             CLOSEOUT_PREVIEW_DIGEST,
+            CHANGED_HEAD_PREVIEW_DIGEST,
         ] {
             artifact["workflow_digest"] = json!(digest);
             let sha = artifact["sha256"].as_str().unwrap();
@@ -875,6 +894,7 @@ mod tests {
             (BUILD_DISPATCH_PREVIEW_DIGEST, "preview.7"),
             (SINGLE_PARENT_PREVIEW_DIGEST, "preview.8"),
             (CLOSEOUT_PREVIEW_DIGEST, "preview.9"),
+            (CHANGED_HEAD_PREVIEW_DIGEST, "preview.10"),
         ] {
             artifact["workflow_digest"] = json!(digest);
             let error = options(&args)

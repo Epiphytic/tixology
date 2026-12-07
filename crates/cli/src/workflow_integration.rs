@@ -1,5 +1,6 @@
 mod git;
 mod github;
+mod observation;
 
 use super::*;
 use clap::{Args as ClapArgs, Subcommand};
@@ -20,6 +21,11 @@ pub(super) const SINGLE_PARENT_PREVIEW_DIGEST: &str =
     "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
 pub(super) const CLOSEOUT_PREVIEW_DIGEST: &str =
     "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311";
+pub(super) const CHANGED_HEAD_PREVIEW_DIGEST: &str =
+    "70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39ed82835f4cb90a0c";
+
+const INTEGRATION_RECEIPT_MISSING: &str = "integration receipt does not exist";
+const INVALIDATION_RECEIPT_MISSING: &str = "integration invalidation receipt does not exist";
 
 #[derive(Clone, Copy)]
 enum IntegrationMethod {
@@ -33,6 +39,7 @@ impl IntegrationMethod {
             INTEGRATION_PREVIEW_DIGEST => Some(Self::Classic),
             SINGLE_PARENT_PREVIEW_DIGEST => Some(Self::SingleParent(SINGLE_PARENT_PREVIEW_DIGEST)),
             CLOSEOUT_PREVIEW_DIGEST => Some(Self::SingleParent(CLOSEOUT_PREVIEW_DIGEST)),
+            CHANGED_HEAD_PREVIEW_DIGEST => Some(Self::SingleParent(CHANGED_HEAD_PREVIEW_DIGEST)),
             _ => None,
         }
     }
@@ -69,6 +76,10 @@ pub(super) enum IntegrationCommand {
     Authorize(Scope),
     /// Close an exact attempt using its applied integration receipt
     Closeout(CloseoutScope),
+    /// Inspect the authorized pull request without writing evidence
+    Inspect(observation::Scope),
+    /// Invalidate an authorization after witnessing its exact changed open pull request head
+    InvalidateHead(observation::Invalidation),
     /// Record an already merged pull request after verifying local Git commits
     ///
     /// The receipt records the signer's GitHub observations and local verification.
@@ -105,6 +116,9 @@ pub(super) struct Scope {
 #[derive(ClapArgs)]
 pub(super) struct CloseoutScope {
     task: String,
+    /// Exact pinned workflow digest. Defaults to preview.9.
+    #[arg(long, default_value = CLOSEOUT_PREVIEW_DIGEST, value_parser = [CLOSEOUT_PREVIEW_DIGEST, CHANGED_HEAD_PREVIEW_DIGEST])]
+    workflow_digest: String,
     /// Exact attempt of the applied integration
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
     attempt: i64,
@@ -131,7 +145,7 @@ impl CloseoutScope {
             validate_id(value).map_err(input_error)?;
         }
         let body = json!({
-            "workflow_digest": CLOSEOUT_PREVIEW_DIGEST,
+            "workflow_digest": self.workflow_digest,
             "expected_revision": self.work_revision,
             "grant_id": self.grant,
             "integration_event_id": self.integration_event,
@@ -275,10 +289,21 @@ struct Authorization {
 }
 
 impl Context {
-    fn validate(&self, scope: &Scope) -> Result<IntegrationMethod> {
+    fn read(
+        route: &str,
+        kind: &str,
+        grant: &str,
+        query: &impl Fn(Request) -> std::result::Result<Value, CliError>,
+    ) -> std::result::Result<Self, CliError> {
+        let context_route = format!("{route}/integration-context/{kind}/{grant}");
+        serde_json::from_value(query(Request::new(Method::GET, context_route, None))?)
+            .map_err(|_| failure("invalid integration context response"))
+    }
+
+    fn validate_attempt(&self, attempt: i64) -> Result<IntegrationMethod> {
         let method = IntegrationMethod::for_digest(&self.workflow_digest)
             .ok_or("integration context does not match a supported preview digest")?;
-        if self.attempt != scope.attempt
+        if self.attempt != attempt
             || self.work_revision <= 0
             || self.base == self.head
             || self.ontology_event_id == self.technical_event_id
@@ -375,12 +400,17 @@ struct Proof<'a> {
 impl IntegrationCommand {
     pub(super) fn run(
         self,
-        receipt_lookup: impl FnOnce(Request) -> std::result::Result<Option<Value>, CliError>,
+        receipt_lookup: impl FnOnce(
+            Request,
+            &'static str,
+        ) -> std::result::Result<Option<Value>, CliError>,
         query: impl Fn(Request) -> std::result::Result<Value, CliError>,
     ) -> std::result::Result<Value, CliError> {
         let (scope, action) = match self {
             Self::Authorize(scope) => (scope, Action::Authorize),
             Self::Closeout(scope) => return query(scope.request()?),
+            Self::Inspect(scope) => return scope.inspect(query),
+            Self::InvalidateHead(scope) => return scope.run(receipt_lookup, query),
             Self::Record {
                 scope,
                 authorization_event,
@@ -404,16 +434,16 @@ impl IntegrationCommand {
             "{route}/integration-receipts/{kind}/{}/{}",
             scope.grant, scope.operation_key
         );
-        if let Some(receipt) = receipt_lookup(Request::new(Method::GET, lookup, None))? {
+        if let Some(receipt) = receipt_lookup(
+            Request::new(Method::GET, lookup, None),
+            INTEGRATION_RECEIPT_MISSING,
+        )? {
             action.check_replay(&scope, &receipt)?;
             return Ok(receipt);
         }
 
-        let context_route = format!("{route}/integration-context/{kind}/{}", scope.grant);
-        let context: Context =
-            serde_json::from_value(query(Request::new(Method::GET, context_route, None))?)
-                .map_err(|_| failure("invalid integration context response"))?;
-        let method = context.validate(&scope).map_err(failure)?;
+        let context = Context::read(&route, kind, &scope.grant, &query)?;
+        let method = context.validate_attempt(scope.attempt).map_err(failure)?;
         let target = &context.integration_target;
         let common = SignedScope {
             workflow_digest: method.digest(),
@@ -502,6 +532,7 @@ impl IntegrationCommand {
 pub(super) fn parse_receipt_lookup(
     status: http::StatusCode,
     body: &[u8],
+    missing: &str,
 ) -> std::result::Result<Option<Value>, CliError> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -515,7 +546,7 @@ pub(super) fn parse_receipt_lookup(
             .map_err(|_| failure("invalid integration receipt response")),
         http::StatusCode::NOT_FOUND
             if serde_json::from_slice::<MissingReceipt>(body)
-                .is_ok_and(|response| response.error == "integration receipt does not exist") =>
+                .is_ok_and(|response| response.error == missing) =>
         {
             Ok(None)
         }
@@ -597,17 +628,35 @@ mod tests {
     fn only_an_exact_authenticated_not_found_is_a_receipt_miss() {
         let miss = br#"{"error":"integration receipt does not exist"}"#;
         assert!(
-            parse_receipt_lookup(http::StatusCode::NOT_FOUND, miss)
-                .unwrap()
-                .is_none()
+            parse_receipt_lookup(
+                http::StatusCode::NOT_FOUND,
+                miss,
+                INTEGRATION_RECEIPT_MISSING
+            )
+            .unwrap()
+            .is_none()
         );
-        assert!(parse_receipt_lookup(http::StatusCode::FORBIDDEN, miss).is_err());
+        assert!(
+            parse_receipt_lookup(
+                http::StatusCode::FORBIDDEN,
+                miss,
+                INTEGRATION_RECEIPT_MISSING
+            )
+            .is_err()
+        );
         for body in [
             br#"{"error":"not found"}"#.as_slice(),
             br#"{"error":"permission denied","error":"integration receipt does not exist"}"#,
             br#"{"error":"integration receipt does not exist","other":null}"#,
         ] {
-            assert!(parse_receipt_lookup(http::StatusCode::NOT_FOUND, body).is_err());
+            assert!(
+                parse_receipt_lookup(
+                    http::StatusCode::NOT_FOUND,
+                    body,
+                    INTEGRATION_RECEIPT_MISSING
+                )
+                .is_err()
+            );
         }
     }
 

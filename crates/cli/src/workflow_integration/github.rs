@@ -63,6 +63,7 @@ pub(super) struct Pull {
     number: u64,
     state: String,
     merged: bool,
+    draft: Option<bool>,
     merged_at: Option<String>,
     merge_commit_sha: Option<String>,
     base: Branch,
@@ -85,6 +86,11 @@ pub(super) struct MergedPull {
     pub(super) id: Decimal,
     pub(super) merge_commit: String,
     pub(super) reported_merged_at: i64,
+}
+
+pub(super) enum PullObservation {
+    Open(AuthorizedPull),
+    Merged(MergedPull),
 }
 
 impl Pull {
@@ -113,6 +119,40 @@ impl Pull {
         {
             return Err("authorization requires the open GitHub pull request with the reviewed base and head".into());
         }
+        self.open_details(target)
+    }
+
+    pub(super) fn inspect(
+        self,
+        target: &Target,
+        authorized: &AuthorizedPull,
+        recorded_at: i64,
+    ) -> Result<PullObservation> {
+        if self.draft != Some(false) {
+            return Err(
+                "changed-head observation requires an explicitly non-draft pull request".into(),
+            );
+        }
+        if self.state != "open" {
+            let merged = self.merged(authorized, recorded_at)?;
+            if merged.merge_commit == authorized.base || merged.merge_commit == authorized.head {
+                return Err(
+                    "reported merge result must differ from the reviewed base and head".into(),
+                );
+            }
+            return Ok(PullObservation::Merged(merged));
+        }
+        if self.merged
+            || self.merged_at.is_some()
+            || self.base.sha != authorized.base
+            || Decimal::from_number(self.id)? != authorized.id
+        {
+            return Err("observation does not match the exact authorized open pull request".into());
+        }
+        self.open_details(target).map(PullObservation::Open)
+    }
+
+    fn open_details(self, target: &Target) -> Result<AuthorizedPull> {
         Ok(AuthorizedPull {
             id: Decimal::from_number(self.id)?,
             number: Decimal::from_number(self.number)?,

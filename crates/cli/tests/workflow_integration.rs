@@ -13,7 +13,15 @@ fn integration_command_is_only_available_with_the_preview_feature() {
             String::from_utf8_lossy(&output.stderr)
         );
         let help = String::from_utf8(output.stdout).unwrap();
-        assert!(help.contains("authorize") && help.contains("record"));
+        for subcommand in [
+            "authorize",
+            "record",
+            "closeout",
+            "inspect",
+            "invalidate-head",
+        ] {
+            assert!(help.contains(subcommand));
+        }
     } else {
         assert!(!output.status.success());
         assert!(String::from_utf8_lossy(&output.stderr).contains("unrecognized subcommand"));
@@ -63,6 +71,9 @@ mod preview {
     const SINGLE_PARENT_VERIFICATION: &str = "githubSingleParentReviewedTreeAttestation";
     const CLOSEOUT_DIGEST: &str =
         "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311";
+    const CHANGED_HEAD_DIGEST: &str =
+        "70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39ed82835f4cb90a0c";
+    const CHANGED_HEAD: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     const SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
     const REPO_ID: u64 = 9_007_199_254_740_993;
     const PR_ID: u64 = 9_007_199_254_740_995;
@@ -195,7 +206,7 @@ esac
             fixture.write("repo.json", &repo);
             fixture.write("repo-after.json", &repo);
             fixture.write("pr.json", &json!({
-                "id":PR_ID, "number":42, "state":if merged {"closed"} else {"open"},
+                "id":PR_ID, "number":42, "state":if merged {"closed"} else {"open"}, "draft":false,
                 "merged":merged, "merged_at":merged.then_some("2026-01-01T00:00:01Z"),
                 "merge_commit_sha":git.merge,
                 "base":{"ref":"topic/final","sha":if merged {&git.tip} else {&git.base},"repo":repo},
@@ -320,16 +331,21 @@ esac
                 .args([
                     "workflow",
                     "integration",
-                    action,
+                    if action == "closeout-changed-head" {
+                        "closeout"
+                    } else {
+                        action
+                    },
                     "ticket",
                     "--attempt",
                     "2",
                     "--grant",
                     "role-grant",
-                    "--operation-key",
-                    "operation",
                 ]);
-            if action == "closeout" {
+            if action != "inspect" {
+                command.args(["--operation-key", "operation"]);
+            }
+            if action == "closeout" || action == "closeout-changed-head" {
                 command.args([
                     "--work-revision",
                     "9",
@@ -340,6 +356,18 @@ esac
                 ]);
             } else {
                 command.args(["--pr", "42"]);
+            }
+            if action == "closeout-changed-head" {
+                command.args(["--workflow-digest", CHANGED_HEAD_DIGEST]);
+            } else if action == "inspect" {
+                command.args(["--authorization-event", AUTH]);
+            } else if action == "invalidate-head" {
+                command.args([
+                    "--authorization-event",
+                    AUTH,
+                    "--observed-head",
+                    CHANGED_HEAD,
+                ]);
             }
             if action == "record" {
                 command
@@ -590,9 +618,282 @@ esac
         step
     }
 
+    fn changed_head_context(kind: &'static str, git: &GitFixture) -> Step {
+        let mut step = context(kind, git);
+        step.value["workflow_digest"] = json!(CHANGED_HEAD_DIGEST);
+        step
+    }
+
+    fn invalidation_lookup(status: u16, value: Value) -> Step {
+        Step {
+            method: "GET",
+            suffix: "integration-invalidation-receipts/role-grant/operation",
+            status,
+            value,
+        }
+    }
+
+    fn change_provider_head(github: &Provider) {
+        let mut pull: Value =
+            serde_json::from_slice(&fs::read(github.0.path().join("pr.json")).unwrap()).unwrap();
+        pull["head"]["sha"] = json!(CHANGED_HEAD);
+        github.write("pr.json", &pull);
+    }
+
+    #[test]
+    fn inspect_reports_open_or_merged_without_submitting_evidence() {
+        let git = squash_fixture();
+        for (merged, changed, status) in [
+            (false, false, "open_unchanged"),
+            (false, true, "open_changed"),
+            (true, false, "merged_record_required"),
+        ] {
+            let github = Provider::new(&git, merged);
+            if changed {
+                change_provider_head(&github);
+            }
+            let (output, sent) = github.exchange(
+                "inspect",
+                &git,
+                vec![changed_head_context("integrator", &git)],
+            );
+            successful(&output);
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["status"], status);
+            assert_eq!(
+                report["observed_head"],
+                if changed { CHANGED_HEAD } else { &git.head }
+            );
+            if merged {
+                assert_eq!(report["merge_commit"], git.merge);
+            }
+            assert!(report.get("verification").is_none() && sent.is_empty());
+        }
+    }
+
+    #[test]
+    fn inspection_refuses_draft_closed_unmerged_and_merged_with_a_changed_head() {
+        let git = squash_fixture();
+        for (scenario, state, merged) in [
+            ("draft", "open", false),
+            ("closed-unmerged", "closed", false),
+            ("merged-changed-head", "closed", true),
+        ] {
+            let github = Provider::new(&git, merged);
+            let mut pull: Value =
+                serde_json::from_slice(&fs::read(github.0.path().join("pr.json")).unwrap())
+                    .unwrap();
+            pull["state"] = json!(state);
+            pull["draft"] = json!(scenario == "draft");
+            if merged {
+                pull["head"]["sha"] = json!(CHANGED_HEAD);
+            }
+            github.write("pr.json", &pull);
+            let (output, sent) = github.exchange(
+                "inspect",
+                &git,
+                vec![changed_head_context("integrator", &git)],
+            );
+            assert!(!output.status.success() && sent.is_empty(), "{scenario}");
+        }
+    }
+
+    #[test]
+    fn inspection_refuses_a_merged_result_equal_to_the_authorized_base_or_head() {
+        let git = squash_fixture();
+        for invalid in [&git.base, &git.head] {
+            let github = Provider::new(&git, true);
+            let mut pull: Value =
+                serde_json::from_slice(&fs::read(github.0.path().join("pr.json")).unwrap())
+                    .unwrap();
+            pull["merge_commit_sha"] = json!(invalid);
+            github.write("pr.json", &pull);
+            let (output, sent) = github.exchange(
+                "inspect",
+                &git,
+                vec![changed_head_context("integrator", &git)],
+            );
+            assert!(!output.status.success() && sent.is_empty());
+        }
+    }
+
+    #[test]
+    fn changed_head_invalidation_signs_open_pr_after_lookup_and_replays_without_gh() {
+        let git = squash_fixture();
+        let github = Provider::new(&git, false);
+        change_provider_head(&github);
+        let receipt = json!({"task":"ticket","attempt":2,"workflow_digest":CHANGED_HEAD_DIGEST,
+            "grant_id":"role-grant","idempotency_key":"operation","authorization_event_id":AUTH,
+            "pull_request_number":"42","observed_head":CHANGED_HEAD,"event_id":ARTIFACT});
+        let (output, sent) = github.exchange(
+            "invalidate-head",
+            &git,
+            vec![
+                invalidation_lookup(
+                    404,
+                    json!({"error":"integration invalidation receipt does not exist"}),
+                ),
+                changed_head_context("maintainer", &git),
+                Step {
+                    method: "POST",
+                    suffix: "integration-invalidations",
+                    status: 200,
+                    value: receipt.clone(),
+                },
+            ],
+        );
+        successful(&output);
+        assert_eq!(
+            sent,
+            [
+                json!({"workflow_digest":CHANGED_HEAD_DIGEST,"expected_revision":9,
+            "grant_id":"role-grant","idempotency_key":"operation","authorization_event_id":AUTH,
+            "pull_request":{"id":PR_ID.to_string(),"number":"42","base_repository_id":REPO_ID.to_string(),
+            "head_repository_id":REPO_ID.to_string(),"target_ref":REF,"base":git.base,"head":CHANGED_HEAD,
+            "state":"open","draft":false,"merged":false}})
+            ]
+        );
+        let github = Provider::new(&git, true);
+        let (output, sent) = github.exchange(
+            "invalidate-head",
+            &git,
+            vec![invalidation_lookup(200, receipt.clone())],
+        );
+        successful(&output);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            receipt
+        );
+        assert!(sent.is_empty() && github.calls().is_empty());
+    }
+
+    #[test]
+    fn invalidation_refuses_unqualified_provider_observations_before_posting() {
+        let git = squash_fixture();
+        for scenario in [
+            "unchanged",
+            "different-observation",
+            "closed",
+            "merged",
+            "draft",
+            "missing-draft",
+            "retargeted",
+            "moved-base",
+            "different-repo",
+            "different-pr-id",
+            "different-number",
+        ] {
+            let github = Provider::new(&git, false);
+            let mut pull: Value =
+                serde_json::from_slice(&fs::read(github.0.path().join("pr.json")).unwrap())
+                    .unwrap();
+            pull["head"]["sha"] = json!(CHANGED_HEAD);
+            match scenario {
+                "unchanged" => pull["head"]["sha"] = json!(git.head),
+                "different-observation" => pull["head"]["sha"] = json!(git.merge),
+                "closed" => pull["state"] = json!("closed"),
+                "merged" => {
+                    pull["state"] = json!("closed");
+                    pull["merged"] = json!(true);
+                    pull["merged_at"] = json!("2026-01-01T00:00:01Z");
+                }
+                "draft" => pull["draft"] = json!(true),
+                "missing-draft" => {
+                    pull.as_object_mut().unwrap().remove("draft");
+                }
+                "retargeted" => pull["base"]["ref"] = json!("another-branch"),
+                "moved-base" => pull["base"]["sha"] = json!(git.merge),
+                "different-repo" => pull["head"]["repo"]["id"] = json!(REPO_ID + 1),
+                "different-pr-id" => pull["id"] = json!(PR_ID + 1),
+                "different-number" => pull["number"] = json!(43),
+                _ => unreachable!(),
+            }
+            github.write("pr.json", &pull);
+            let (output, sent) = github.exchange(
+                "invalidate-head",
+                &git,
+                vec![
+                    invalidation_lookup(
+                        404,
+                        json!({"error":"integration invalidation receipt does not exist"}),
+                    ),
+                    changed_head_context("maintainer", &git),
+                ],
+            );
+            assert!(!output.status.success() && sent.is_empty(), "{scenario}");
+        }
+    }
+
+    #[test]
+    fn scope_mismatches_and_wrong_receipt_misses_never_read_the_provider() {
+        let git = squash_fixture();
+        let exact = json!({"task":"ticket","attempt":2,"workflow_digest":CHANGED_HEAD_DIGEST,
+            "grant_id":"role-grant","idempotency_key":"operation","authorization_event_id":AUTH,
+            "pull_request_number":"42","observed_head":CHANGED_HEAD,"event_id":ARTIFACT});
+        for (field, value) in [
+            ("task", json!("other-task")),
+            ("attempt", json!(1)),
+            ("workflow_digest", json!(CLOSEOUT_DIGEST)),
+            ("grant_id", json!("other-grant")),
+            ("idempotency_key", json!("different-operation")),
+            ("authorization_event_id", json!(ARTIFACT)),
+            ("pull_request_number", json!("43")),
+            ("observed_head", json!(git.head)),
+        ] {
+            let github = Provider::new(&git, true);
+            let mut altered = exact.clone();
+            altered[field] = value;
+            let (output, sent) = github.exchange(
+                "invalidate-head",
+                &git,
+                vec![invalidation_lookup(200, altered)],
+            );
+            assert!(
+                !output.status.success() && sent.is_empty() && github.calls().is_empty(),
+                "{field}"
+            );
+        }
+
+        let github = Provider::new(&git, true);
+        let (output, sent) = github.exchange(
+            "invalidate-head",
+            &git,
+            vec![invalidation_lookup(
+                404,
+                json!({"error":"integration receipt does not exist"}),
+            )],
+        );
+        assert!(!output.status.success() && sent.is_empty() && github.calls().is_empty());
+
+        let github = Provider::new(&git, true);
+        let mut older = changed_head_context("integrator", &git);
+        older.value["workflow_digest"] = json!(CLOSEOUT_DIGEST);
+        let (output, sent) = github.exchange("inspect", &git, vec![older]);
+        assert!(!output.status.success() && sent.is_empty() && github.calls().is_empty());
+    }
+
+    #[test]
+    fn changed_head_closeout_signs_the_explicit_digest() {
+        let git = squash_fixture();
+        let github = Provider::new(&git, false);
+        let (output, sent) = github.exchange(
+            "closeout-changed-head",
+            &git,
+            vec![Step {
+                method: "POST",
+                suffix: "closeout",
+                status: 200,
+                value: json!({"event_id":AUTH}),
+            }],
+        );
+        successful(&output);
+        assert_eq!(sent[0]["workflow_digest"], CHANGED_HEAD_DIGEST);
+        assert!(github.calls().is_empty());
+    }
+
     #[test]
     fn single_parent_cli_authorizes_and_records_the_exact_reviewed_tree() {
-        for digest in [SINGLE_PARENT_DIGEST, CLOSEOUT_DIGEST] {
+        for digest in [SINGLE_PARENT_DIGEST, CLOSEOUT_DIGEST, CHANGED_HEAD_DIGEST] {
             check_single_parent_cli(digest);
         }
     }

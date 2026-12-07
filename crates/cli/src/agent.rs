@@ -100,7 +100,7 @@ impl Client<'_> {
     }
 
     #[cfg(feature = "workflow-role-preview")]
-    fn integration_receipt(&self, request: Request) -> Output<Option<Value>> {
+    fn integration_receipt(&self, request: Request, missing: &str) -> Output<Option<Value>> {
         let url = request
             .url(self.origin, self.project)
             .map_err(input_error)?;
@@ -118,7 +118,7 @@ impl Client<'_> {
         .map_err(as_cli_error)?;
         let status = response.status();
         let body = http_bytes(&mut response).map_err(as_cli_error)?;
-        workflow_integration::parse_receipt_lookup(status, &body)
+        workflow_integration::parse_receipt_lookup(status, &body, missing)
     }
 
     fn query_until(
@@ -514,7 +514,7 @@ pub(crate) fn dispatch(
         #[cfg(feature = "workflow-role-preview")]
         Command::Workflow(WorkflowCommand::Integration(integration)) => {
             let result = integration.run(
-                |lookup| c.integration_receipt(lookup),
+                |lookup, missing| c.integration_receipt(lookup, missing),
                 |request| c.query(request),
             )?;
             print_json(&result)?;
