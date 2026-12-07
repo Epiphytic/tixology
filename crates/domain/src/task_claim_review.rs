@@ -8,15 +8,28 @@ use crate::{
     phase_acceptance::validate_revision,
     tasks::claim_id,
     validate_id,
+    workflow_artifacts::valid_sha256,
 };
 
 const READINESS: &str = "SELECT r.rowid AS sequence, r.task_id, r.owner, r.claim_id, r.turn_id,
         r.generation, r.revision, r.artifact_head, d.reviewer, d.decision, d.merge_commit,
-        d.evidence, d.recorded_at, c.consumed_at
+        d.evidence, d.recorded_at, d.review_generation, c.consumed_at
     FROM task_turn_updates r
     LEFT JOIN task_claim_review_dispositions d USING (task_id, owner, claim_id, turn_id)
     LEFT JOIN task_claim_review_consumptions c USING (task_id, owner, claim_id, turn_id)
     WHERE r.task_id = ?1 AND r.generation IS NOT NULL";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Acquire {
+    claim_id: String,
+    owner: String,
+    generation: String,
+    revision: i64,
+    artifact_head: String,
+    operation_id: String,
+    lease_seconds: i64,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +39,7 @@ struct Disposition {
     generation: String,
     revision: i64,
     artifact_head: String,
+    review_generation: String,
     decision: Decision,
     merge_commit: Option<String>,
     evidence: String,
@@ -121,6 +135,7 @@ impl Operation<'_> {
             json!({
                 "decision": ready["decision"],
                 "reviewer": ready["reviewer"],
+                "review_generation": ready["review_generation"],
                 "merge_commit": ready["merge_commit"],
                 "evidence": ready["evidence"],
                 "recorded_at": ready["recorded_at"],
@@ -145,12 +160,109 @@ impl Operation<'_> {
         self.readiness_response(id, &self.readiness(id, turn_id)?)
     }
 
+    pub(super) fn acquire_claim_review(&self, id: &str, turn_id: &str) -> Result<Value, Failure> {
+        let node = self.readable_review_task(id, turn_id)?;
+        if !self.permitted("task", &node.path, APPROVE)? {
+            return Err(Failure::forbidden());
+        }
+        let input: Acquire = self.parse()?;
+        if !(1..=900).contains(&input.lease_seconds)
+            || input.operation_id.is_empty()
+            || input.operation_id.len() > 128
+            || !input
+                .operation_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':'))
+        {
+            return Err(Failure::bad_request(
+                "invalid review operation ID or lease duration",
+            ));
+        }
+        let ready = self.readiness(id, turn_id)?;
+        if ready["owner"] == self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        if ready["claim_id"] != input.claim_id
+            || ready["owner"] != input.owner
+            || ready["generation"] != input.generation
+            || ready["revision"] != input.revision
+            || ready["artifact_head"] != input.artifact_head
+        {
+            return Err(Failure::new(
+                409,
+                "review names different readiness evidence",
+            ));
+        }
+        let mut params = vec![
+            json!(id),
+            json!(turn_id),
+            json!(self.req.principal),
+            json!(input.operation_id),
+        ];
+        let previous = self.query(
+            "SELECT review_generation, expires_at, lease_seconds FROM task_claim_review_acquisitions
+             WHERE task_id = ?1 AND turn_id = ?2 AND reviewer = ?3 AND operation_id = ?4",
+            &params,
+        )?.pop();
+        let acquisition = if let Some(previous) = previous {
+            if previous["lease_seconds"] != input.lease_seconds {
+                return Err(Failure::new(
+                    409,
+                    "review operation already recorded with a different duration",
+                ));
+            }
+            previous
+        } else {
+            if !ready["decision"].is_null() || !self.readiness_is_current(id, &ready)? {
+                return Err(Failure::new(409, "review readiness is no longer available"));
+            }
+            let expires_at = self
+                .req
+                .now
+                .checked_add(input.lease_seconds)
+                .ok_or_else(Failure::internal)?;
+            params.extend([
+                json!(input.lease_seconds),
+                json!(self.req.now),
+                json!(expires_at),
+                ready["owner"].clone(),
+                ready["claim_id"].clone(),
+            ]);
+            self.query(
+                "INSERT INTO task_claim_review_acquisitions
+                 (task_id, turn_id, reviewer, operation_id, lease_seconds, acquired_at, expires_at,
+                  owner, claim_id, review_generation)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, lower(hex(randomblob(32)))
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM task_claim_review_acquisitions
+                     WHERE task_id = ?1 AND turn_id = ?2 AND expires_at > ?6
+                 )
+                 RETURNING review_generation, expires_at",
+                &params,
+            )?
+            .pop()
+            .ok_or_else(|| Failure::new(409, "review readiness is already acquired"))?
+        };
+        Ok(json!({
+            "task_id": id, "turn_id": turn_id, "owner": ready["owner"],
+            "claim_id": ready["claim_id"], "generation": ready["generation"],
+            "revision": ready["revision"], "artifact_head": ready["artifact_head"],
+            "reviewer": self.req.principal, "review_generation": acquisition["review_generation"],
+            "expires_at": acquisition["expires_at"],
+        }))
+    }
+
     pub(super) fn record_claim_review(&self, id: &str, turn_id: &str) -> Result<Value, Failure> {
         let node = self.readable_review_task(id, turn_id)?;
         if !self.permitted("task", &node.path, APPROVE)? {
             return Err(Failure::forbidden());
         }
         let input: Disposition = self.parse()?;
+        if !valid_sha256(&input.review_generation) {
+            return Err(Failure::bad_request(
+                "invalid review acquisition generation",
+            ));
+        }
         if input.evidence.trim().is_empty() || input.evidence.len() > 4096 {
             return Err(Failure::bad_request(
                 "review evidence must contain 1 to 4096 bytes",
@@ -183,6 +295,7 @@ impl Operation<'_> {
         }
         if !ready["decision"].is_null() {
             if ready["reviewer"] == self.req.principal
+                && ready["review_generation"] == input.review_generation
                 && ready["decision"] == input.decision.name()
                 && ready["merge_commit"] == json!(input.merge_commit)
                 && ready["evidence"] == input.evidence
@@ -197,14 +310,28 @@ impl Operation<'_> {
 
         self.query(
             "INSERT INTO task_claim_review_dispositions
-             (task_id, owner, claim_id, turn_id, reviewer, decision, merge_commit, evidence, recorded_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             (task_id, owner, claim_id, turn_id, reviewer, decision, merge_commit, evidence,
+              recorded_at, review_generation)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+             FROM task_claim_review_acquisitions
+             WHERE task_id = ?1 AND owner = ?2 AND claim_id = ?3 AND turn_id = ?4
+               AND reviewer = ?5 AND expires_at > ?9 AND review_generation = ?10
+             RETURNING review_generation",
             &[
-                json!(id), ready["owner"].clone(), ready["claim_id"].clone(), json!(turn_id),
-                json!(self.req.principal), json!(input.decision.name()), json!(input.merge_commit),
-                json!(input.evidence), json!(self.req.now),
+                json!(id),
+                ready["owner"].clone(),
+                ready["claim_id"].clone(),
+                json!(turn_id),
+                json!(self.req.principal),
+                json!(input.decision.name()),
+                json!(input.merge_commit),
+                json!(input.evidence),
+                json!(self.req.now),
+                json!(input.review_generation),
             ],
-        )?;
+        )?
+        .pop()
+        .ok_or_else(|| Failure::new(409, "review acquisition is no longer current"))?;
         self.readiness_response(id, &self.readiness(id, turn_id)?)
     }
 

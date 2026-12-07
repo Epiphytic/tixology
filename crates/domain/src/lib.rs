@@ -151,6 +151,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0039_workflow_builder_direct_wake.sql"),
     include_str!("../../../migrations/0040_pool_review_readiness.sql"),
     include_str!("../../../migrations/0041_task_claim_review.sql"),
+    include_str!("../../../migrations/0042_task_claim_review_acquisitions.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -594,7 +595,10 @@ fn dispatch_with_context(
                 .read_claim_review(id, turn_id)
                 .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["tasks", _, "review-readiness", _]) if req.route == path => false,
+        (
+            "POST",
+            ["tasks", _, "review-readiness", _] | ["tasks", _, "review-readiness", _, "acquire"],
+        ) if req.route == path => false,
         ("GET", ["tasks", id, "turns"]) => {
             return operation
                 .list_turn_updates(id)
@@ -824,6 +828,9 @@ fn dispatch_with_context(
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),
         ["tasks", id, "actions", "purge"] => operation.purge_actions(id),
         ["tasks", id, "turn"] => operation.update_turn(id),
+        ["tasks", id, "review-readiness", turn_id, "acquire"] => {
+            operation.acquire_claim_review(id, turn_id)
+        }
         ["tasks", id, "review-readiness", turn_id] => operation.record_claim_review(id, turn_id),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),
