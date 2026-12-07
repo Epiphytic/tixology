@@ -57,9 +57,10 @@ u: :specification;
 l: 'Continuous software delivery through evolving project intent';
 c: 'Tixology records what the software is meant to do, why decisions were made and how features and work relate. Each claim is an opportunity to ground the agent in the latest accepted project intent relevant to the tix and visible under current grants. The current intake contract supplies scoped ontology, specifications, rules and relevant decisions alongside pinned execution context. A product goal is to identify other authorized active tix that share a dependency, feature or interface during intake.';
 c: 'At each claim, read the authorized intent and decisions linked to the tix. Check available evidence of active tix that share a dependency, feature or interface and use those relationships to identify changes and coordinate. Record decisions and submit ontology changes through the scoped project workflow so later agents can see accepted intent.';
-i: <README.md>, doc:intent-at-intake.md;
+c: 'Tix stands for tickets. Its sound also refers to the ticks of a clock. Teams can change an interface or a decision in the time between two claims. Each claim lets the worker read the current project information. The plan calls for tests with 2, 20, 200 and 2,000 agents.';
+i: <README.md>, <docs/ontology/README.md>, doc:intent-at-intake.md;
 t: q:repository_ontology.rs;
-r:seeAlso :repositoryOntologies, :claimContext, :currentOntologyIntake, :reviewedProposals.
+r:seeAlso :repositoryOntologies, :claimContext, :currentOntologyIntake, :reviewedProposals, <docs/superpowers/plans/2026-12-06-current-intent-at-claim.md>.
 
 :runtime a k:;
 u: :specification;
@@ -445,7 +446,8 @@ t: ct:rdf_packing.rs.
 u: :specification;
 l: 'Repository specification and history ontologies';
 c: 'The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tix and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. Compare exported and checked-in graphs. During parallel delivery, an independent reviewer resolves worker proposals for the main project ontology and reports their dispositions to the coordinator.';
-i: <AGENTS.md>, doc:ontology\/vocabulary.ttl, h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase;
+c: 'Use ASD-STE100 for project documentation. The main README introduces Tixology to people. The ontology README describes how agents use the project graphs.';
+i: <AGENTS.md>, <docs/ontology/README.md>, doc:ontology\/vocabulary.ttl, h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase;
 t: q:repository_ontology.rs, q:imports.rs.
 
 :continuousOntologyReview a k:;
