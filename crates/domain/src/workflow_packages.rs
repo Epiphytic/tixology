@@ -150,6 +150,11 @@ impl Operation<'_> {
                 .collect::<Result<Vec<_>, Failure>>()?;
             result["steps"] = json!(steps);
             result["receipts"] = json!(self.workflow_receipts(id)?);
+            let migrations = self.workflow_pin_migrations(id)?;
+            if let Some(latest) = migrations.last() {
+                result["pin_migration_generation"] = latest["generation"].clone();
+                result["pin_migrations"] = json!(migrations);
+            }
             if let Some(artifact) = self.workflow_artifact_metadata(id)? {
                 result["artifact"] = artifact;
                 result["artifact_reviews"] = json!(self.workflow_artifact_reviews(id)?);

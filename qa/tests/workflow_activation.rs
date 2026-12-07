@@ -851,3 +851,436 @@ fn admitted_phase_package_exposes_the_same_artifact_review_stage_as_the_builtin(
     }
     assert_eq!(stages[0], stages[1]);
 }
+
+const MIGRATE: &str = "/tasks/managed/workflow/migrate";
+
+fn migration_project() -> (Project, Value, Value) {
+    let p = project();
+    phase(&p);
+    task(&p, "managed", "/task/release/managed/");
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({"id":"migration-phase-reviewer","parent_id":"root-task","recipient":pubkey(2),
+               "branch":"/task/release/","actions":["read","approve"]}),
+        201,
+    );
+    post(
+        &p,
+        1,
+        "/phases/authority",
+        json!({"grant":"migration-phase-reviewer"}),
+        201,
+    );
+    let accepted = accept(
+        &p,
+        "managed",
+        json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(6)}),
+        200,
+    );
+    let admission = post(&p, 1, PACKAGES, canary(TREE_SOURCE), 200);
+    (p, accepted, admission)
+}
+
+fn migration_request(
+    before: &Value,
+    target: &str,
+    migration_generation: u64,
+    activation_generation: u64,
+    key: &str,
+) -> Value {
+    json!({
+        "expected_workflow_digest":before["workflow"]["digest"],
+        "expected_work_revision":before["work_revision"],
+        "expected_state":before["workflow"]["state"],
+        "expected_migration_generation":migration_generation,
+        "expected_activation_generation":activation_generation,
+        "target_workflow_digest":target,
+        "target_state":before["workflow"]["state"],
+        "idempotency_key":key,
+    })
+}
+
+#[test]
+fn pin_migration_preserves_unstarted_work_and_fences_old_signed_actions() {
+    let (p, accepted, admission) = migration_project();
+    let target = admission["digest"].as_str().unwrap();
+    let before = workflow(&p, "managed");
+    let initial_state = format!("{BUILD}phase-dependency-review");
+    assert_eq!(before["workflow"]["state"], initial_state);
+    assert_eq!(before["receipts"], json!([]));
+    assert_eq!(before["workflow"]["enrollment_issuer"], pubkey(6));
+
+    task(&p, "legacy", "/task/release/legacy/");
+    accept(&p, "legacy", json!({}), 200);
+    let ready = p.check(1, "GET", "/tasks/ready", None, 200);
+    let ready_ids: Vec<_> = ready
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["id"])
+        .collect();
+    assert_eq!(ready_ids, [&json!("legacy")]);
+    let node = p.check(1, "GET", "/nodes/managed", None, 200);
+
+    let events = "/tasks/managed/workflow/events";
+    let old_step = phase_review_request(&before, TREE).to_string();
+    let old_step_auth = p.signed(2, "POST", events, old_step.as_bytes());
+
+    write(&p, request(TREE_IRI, Some(target), 0, "select-canary"), 200);
+    let policy = current(&p, TREE_IRI);
+    let body = migration_request(&before, target, 0, 1, "migrate");
+    let bytes = body.to_string();
+    let auth = p.signed(1, "POST", MIGRATE, bytes.as_bytes());
+    let signed_event: Value = serde_json::from_slice(
+        &STANDARD
+            .decode(auth.strip_prefix("Nostr ").unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    let (status, response) = p.send("POST", MIGRATE, bytes.as_bytes(), Some(&auth));
+    assert_eq!(status, 200, "POST {MIGRATE} returned {status}: {response}");
+    let receipt: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(receipt["task_id"], "managed");
+    assert_eq!(receipt["workflow_id"], TREE_IRI);
+    assert_eq!(receipt["old_digest"], TREE);
+    assert_eq!(receipt["new_digest"], target);
+    assert_eq!(receipt["state"], initial_state);
+    assert_eq!(receipt["work_revision"], before["work_revision"]);
+    assert_eq!(receipt["activation_generation"], 1);
+    assert_eq!(receipt["generation"], 1);
+    assert_eq!(receipt["actor"], pubkey(1));
+    assert_eq!(receipt["event_id"], signed_event["id"]);
+    assert!(receipt["recorded_at"].as_i64().unwrap() > 0);
+
+    let after = workflow(&p, "managed");
+    let mut pin = before["workflow"].clone();
+    pin["digest"] = json!(target);
+    pin["version"] = json!(CANARY_VERSION);
+    for (name, value) in pin.as_object().unwrap() {
+        assert_eq!(&after["workflow"][name], value, "pin field {name}");
+    }
+    assert_eq!(after["work_revision"], before["work_revision"]);
+    assert_eq!(after["steps"], before["steps"]);
+    assert_eq!(after["receipts"], json!([]));
+    assert_eq!(after["pin_migration_generation"], 1);
+    assert_eq!(after["pin_migrations"], json!([receipt]));
+    let reader = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
+    assert_eq!(reader["pin_migration_generation"], 1);
+    assert_eq!(reader["pin_migrations"], after["pin_migrations"]);
+    p.check(3, "GET", "/tasks/managed/workflow", None, 404);
+    assert_eq!(p.check(1, "GET", "/nodes/managed", None, 200), node);
+    assert_eq!(p.check(1, "GET", "/tasks/ready", None, 200), ready);
+    assert_eq!(current(&p, TREE_IRI), policy);
+    assert_eq!(post(&p, 1, PACKAGES, canary(TREE_SOURCE), 200), admission);
+
+    let accepted_again = accept(&p, "managed", json!({"workflow_digest":target}), 200);
+    for field in ["accepted_at", "accepted_by"] {
+        assert!(!accepted[field].is_null());
+        assert_eq!(accepted_again[field], accepted[field]);
+    }
+    accept(&p, "managed", json!({"workflow_digest":TREE}), 409);
+    let (status, response) = p.send("POST", events, old_step.as_bytes(), Some(&old_step_auth));
+    assert_eq!(status, 409, "old signed step returned {status}: {response}");
+    assert_eq!(workflow(&p, "managed"), after);
+
+    let new_step = phase_review_request(&after, target);
+    let review = post(&p, 2, events, new_step, 200);
+    assert_eq!(review["workflow_digest"], target);
+    assert_eq!(review["to_state"], format!("{BUILD}enrollment"));
+    let progressed = workflow(&p, "managed");
+    assert_eq!(progressed["workflow"]["state"], review["to_state"]);
+    assert_eq!(progressed["receipts"], json!([review]));
+    assert_eq!(progressed["pin_migrations"], after["pin_migrations"]);
+}
+
+#[test]
+fn pin_migration_supports_the_suggestion_pool_initial_state() {
+    let p = project();
+    phase(&p);
+    task(&p, "managed", "/task/release/managed/");
+    accept(&p, "managed", json!({"workflow_digest":POOL}), 200);
+    let before = workflow(&p, "managed");
+    let admission = post(&p, 1, PACKAGES, canary(POOL_SOURCE), 200);
+    let target = admission["digest"].as_str().unwrap();
+    write(&p, request(POOL_IRI, Some(target), 0, "select-pool"), 200);
+
+    let receipt = post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&before, target, 0, 1, "migrate-pool"),
+        200,
+    );
+    let after = workflow(&p, "managed");
+    assert_eq!(receipt["workflow_id"], POOL_IRI);
+    assert_eq!(receipt["old_digest"], POOL);
+    assert_eq!(receipt["state"], before["workflow"]["state"]);
+    assert_eq!(after["workflow"]["digest"], target);
+    assert_eq!(after["steps"], before["steps"]);
+    assert_eq!(after["receipts"], json!([]));
+    assert_eq!(after["pin_migrations"], json!([receipt]));
+}
+
+#[test]
+fn pin_migration_requires_admin_and_an_exact_request() {
+    let (p, _, admission) = migration_project();
+    let target = admission["digest"].as_str().unwrap();
+    write(&p, request(TREE_IRI, Some(target), 0, "select-canary"), 200);
+    let before = workflow(&p, "managed");
+    let body = migration_request(&before, target, 0, 1, "migrate");
+
+    post(&p, 2, MIGRATE, body.clone(), 403);
+    assert_eq!(
+        p.send("POST", MIGRATE, body.to_string().as_bytes(), None).0,
+        401
+    );
+    let malformed = br#"{"expected_workflow_digest":"incomplete","#;
+    let auth = p.signed(1, "POST", MIGRATE, malformed);
+    let (status, response) = p.send("POST", MIGRATE, malformed, Some(&auth));
+    assert_eq!(
+        status, 400,
+        "malformed request returned {status}: {response}"
+    );
+    for field in body.as_object().unwrap().keys() {
+        let mut missing = body.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        let (status, response) = signed_post(&p, 1, MIGRATE, &missing);
+        assert_eq!(status, 400, "missing {field} returned {status}: {response}");
+    }
+    for (field, value) in [
+        ("unexpected", json!(true)),
+        ("expected_work_revision", json!("1")),
+        ("target_workflow_digest", json!(false)),
+    ] {
+        let mut invalid = body.clone();
+        invalid[field] = value;
+        post(&p, 1, MIGRATE, invalid, 400);
+    }
+    assert_eq!(workflow(&p, "managed"), before);
+}
+
+#[test]
+fn pin_migration_requires_current_explicit_activation_and_fresh_pin_guards() {
+    let (p, _, admission) = migration_project();
+    let target = admission["digest"].as_str().unwrap();
+    let before = workflow(&p, "managed");
+    assert_eq!(p.check(1, "GET", ACTIVATIONS, None, 200), json!([]));
+    post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&before, target, 0, 0, "migrate"),
+        409,
+    );
+    write(&p, request(TREE_IRI, Some(target), 0, "select-canary"), 200);
+    task(&p, "canary", "/task/release/canary/");
+    accept(&p, "canary", json!({"workflow_digest":target}), 200);
+    let canary_before = workflow(&p, "canary");
+    write(&p, request(TREE_IRI, None, 1, "disable-canary"), 200);
+    let canary_route = "/tasks/canary/workflow/migrate";
+    post(
+        &p,
+        1,
+        canary_route,
+        migration_request(&canary_before, TREE, 0, 2, "migrate-to-builtin"),
+        409,
+    );
+    assert_eq!(workflow(&p, "canary"), canary_before);
+    post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&before, target, 0, 1, "migrate"),
+        409,
+    );
+    post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&before, target, 0, 2, "migrate"),
+        409,
+    );
+    write(&p, request(TREE_IRI, Some(TREE), 2, "select-builtin"), 200);
+    let builtin_receipt = post(
+        &p,
+        1,
+        canary_route,
+        migration_request(&canary_before, TREE, 0, 3, "migrate-to-builtin"),
+        200,
+    );
+    assert_eq!(builtin_receipt["new_digest"], TREE);
+    post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&before, target, 0, 3, "migrate"),
+        409,
+    );
+    write(
+        &p,
+        request(TREE_IRI, Some(target), 3, "restore-canary"),
+        200,
+    );
+
+    let body = migration_request(&before, target, 0, 4, "migrate");
+    for (field, value) in [
+        ("expected_workflow_digest", json!(target)),
+        (
+            "expected_work_revision",
+            json!(before["work_revision"].as_u64().unwrap() + 1),
+        ),
+        ("expected_state", json!(format!("{BUILD}enrollment"))),
+        ("expected_migration_generation", json!(1)),
+        ("expected_activation_generation", json!(1)),
+        ("target_state", json!(format!("{BUILD}enrollment"))),
+    ] {
+        let mut stale = body.clone();
+        stale[field] = value;
+        let (status, response) = signed_post(&p, 1, MIGRATE, &stale);
+        assert_eq!(status, 409, "{field} returned {status}: {response}");
+        assert_eq!(workflow(&p, "managed"), before);
+    }
+    post(&p, 1, MIGRATE, body, 200);
+}
+
+#[test]
+fn pin_migration_replays_exact_signed_body_and_rejects_return_to_an_archived_digest() {
+    let (p, _, admission) = migration_project();
+    let target = admission["digest"].as_str().unwrap();
+    write(&p, request(TREE_IRI, Some(target), 0, "select-canary"), 200);
+    let body = migration_request(&workflow(&p, "managed"), target, 0, 1, "migrate");
+    let original = post(&p, 1, MIGRATE, body.clone(), 200);
+    let after = workflow(&p, "managed");
+
+    // Even with a fresh activation and current pin guards, the archived digest cannot return.
+    write(&p, request(TREE_IRI, Some(TREE), 1, "restore-builtin"), 200);
+    post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&after, TREE, 1, 2, "return"),
+        409,
+    );
+
+    // Each post signs a fresh event. Replay still returns the original event and timestamp.
+    assert_eq!(post(&p, 1, MIGRATE, body.clone(), 200), original);
+    post(&p, 2, MIGRATE, body.clone(), 403);
+    let mut changed = body.clone();
+    changed["expected_activation_generation"] = json!(2);
+    post(&p, 1, MIGRATE, changed, 409);
+
+    let pretty = serde_json::to_string_pretty(&body).unwrap();
+    let auth = p.signed(1, "POST", MIGRATE, pretty.as_bytes());
+    let (status, response) = p.send("POST", MIGRATE, pretty.as_bytes(), Some(&auth));
+    assert_eq!(
+        status, 409,
+        "changed request bytes returned {status}: {response}"
+    );
+    assert_eq!(workflow(&p, "managed"), after);
+
+    let second_graph = versioned(TREE_SOURCE, "1.0.2+project.second");
+    let second_digest = canonical_digest(&second_graph);
+    post(
+        &p,
+        1,
+        PACKAGES,
+        json!({"digest":second_digest,"turtle":second_graph}),
+        200,
+    );
+    write(
+        &p,
+        request(TREE_IRI, Some(&second_digest), 2, "second"),
+        200,
+    );
+    let second = post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&after, &second_digest, 1, 3, "move-second"),
+        200,
+    );
+    let twice_migrated = workflow(&p, "managed");
+    assert_eq!(twice_migrated["pin_migrations"], json!([original, second]));
+    write(&p, request(TREE_IRI, Some(target), 3, "restore-first"), 200);
+    post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&twice_migrated, target, 2, 4, "return-first"),
+        409,
+    );
+    assert_eq!(workflow(&p, "managed"), twice_migrated);
+}
+
+#[test]
+fn pin_migration_replay_is_bound_to_the_signed_task_route() {
+    let (p, _, admission) = migration_project();
+    let target = admission["digest"].as_str().unwrap();
+    task(&p, "other", "/task/release/other/");
+    accept(&p, "other", json!({"workflow_digest":TREE}), 200);
+    let other = workflow(&p, "other");
+    write(&p, request(TREE_IRI, Some(target), 0, "select-canary"), 200);
+    let body = migration_request(&workflow(&p, "managed"), target, 0, 1, "migrate");
+    let receipt = post(&p, 1, MIGRATE, body.clone(), 200);
+
+    post(&p, 1, "/tasks/other/workflow/migrate", body.clone(), 409);
+    assert_eq!(workflow(&p, "other"), other);
+    assert_eq!(post(&p, 1, MIGRATE, body, 200), receipt);
+}
+
+#[test]
+fn pin_migration_refuses_a_reviewed_task_and_preserves_its_signed_receipt() {
+    let (p, _, admission) = migration_project();
+    let target = admission["digest"].as_str().unwrap();
+    let review = phase_review_request(&workflow(&p, "managed"), TREE);
+    let events = "/tasks/managed/workflow/events";
+    let receipt = post(&p, 2, events, review.clone(), 200);
+    let before = workflow(&p, "managed");
+    assert_eq!(before["workflow"]["state"], format!("{BUILD}enrollment"));
+    assert_eq!(before["receipts"], json!([receipt]));
+    write(&p, request(TREE_IRI, Some(target), 0, "select-canary"), 200);
+
+    post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&before, target, 0, 1, "migrate"),
+        409,
+    );
+    assert_eq!(workflow(&p, "managed"), before);
+    assert_eq!(post(&p, 2, events, review, 200), receipt);
+}
+
+#[test]
+fn concurrent_pin_migrations_have_one_winner() {
+    let (p, _, admission) = migration_project();
+    let target = admission["digest"].as_str().unwrap();
+    write(&p, request(TREE_IRI, Some(target), 0, "select-canary"), 200);
+    let before = workflow(&p, "managed");
+    let gate = std::sync::Barrier::new(2);
+    let mut results = std::thread::scope(|threads| {
+        let callers = ["first", "second"].map(|key| {
+            let body = migration_request(&before, target, 0, 1, key);
+            let p = &p;
+            let gate = &gate;
+            threads.spawn(move || {
+                gate.wait();
+                signed_post(p, 1, MIGRATE, &body)
+            })
+        });
+        callers.map(|caller| caller.join().unwrap())
+    });
+    results.sort_by_key(|(status, _)| *status);
+    assert_eq!(
+        results.each_ref().map(|(status, _)| *status),
+        [200, 409],
+        "{results:?}"
+    );
+    let winner: Value = serde_json::from_str(&results[0].1).unwrap();
+    let after = workflow(&p, "managed");
+    assert_eq!(after["workflow"]["digest"], target);
+    assert_eq!(after["pin_migration_generation"], 1);
+    assert_eq!(after["pin_migrations"], json!([winner]));
+}

@@ -37,6 +37,7 @@ mod workflow_artifacts;
 mod workflow_enrollment;
 mod workflow_events;
 mod workflow_packages;
+mod workflow_pin_migrations;
 mod workflow_registry;
 mod workflow_reviews;
 
@@ -108,6 +109,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0021_workflow_review_authority.sql"),
     include_str!("../../../migrations/0022_workflow_activations.sql"),
     include_str!("../../../migrations/0023_workflow_package_admissions.sql"),
+    include_str!("../../../migrations/0024_workflow_pin_migrations.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -370,7 +372,10 @@ fn dispatch_with_context(
                 .register_action_run(id)
                 .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events"]) => false,
+        (
+            "POST",
+            ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events" | "migrate"],
+        ) => false,
         ("GET", ["workflow", "activations"]) => {
             return operation
                 .read_workflow_activations()
@@ -482,6 +487,7 @@ fn dispatch_with_context(
         }
         ["tasks", id, "accept"] => operation.accept_workflow_task(id),
         ["tasks", id, "workflow", "events"] => operation.apply_workflow_event(id),
+        ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),

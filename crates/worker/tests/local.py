@@ -486,6 +486,7 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TABLE workflow_pin_migrations;
             DROP TABLE workflow_package_admissions;
             DROP INDEX workflow_packages_identity;
             DROP TABLE workflow_activations;
@@ -588,7 +589,7 @@ def check_upgrade(config, state, database, signer):
         columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
         assert columns.isdisjoint({"task_open", "accepted_at", "accepted_by", "accepted_implicitly", "priority"})
         assert not db.execute(
-            "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases', 'task_actions', 'task_workflow_pins', 'workflow_review_authority', 'workflow_activations', 'workflow_package_admissions')"
+            "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases', 'task_actions', 'task_workflow_pins', 'workflow_review_authority', 'workflow_activations', 'workflow_package_admissions', 'workflow_pin_migrations')"
         ).fetchall()
         db.execute("DROP TABLE task_handoffs")
         db.commit()
@@ -599,10 +600,11 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (23,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (24,)
         assert db.execute("SELECT count(*) FROM workflow_review_authority").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM workflow_activations").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM workflow_package_admissions").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM workflow_pin_migrations").fetchone() == (0,)
         assert db.execute("SELECT priority FROM nodes WHERE id = 'alarm-task'").fetchone() == (100,)
         assert db.execute("SELECT count(*) FROM workflow_artifacts").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM workflow_transition_receipts").fetchone() == (0,)
@@ -616,10 +618,26 @@ def check_upgrade(config, state, database, signer):
         assert db.execute("SELECT count(*) FROM task_action_runs").fetchone() == (0,)
 
 
+def remove_pin_migration_schema(db):
+    # Restore the v23 pin shape before simulating older schema versions.
+    db.executescript("""
+        DROP TABLE workflow_pin_migrations;
+        DROP TRIGGER task_workflow_pins_no_replace;
+        DROP TRIGGER task_workflow_pins_no_rebind;
+        ALTER TABLE task_workflow_pins DROP COLUMN migration_generation;
+        CREATE TRIGGER task_workflow_pins_no_rebind
+        BEFORE UPDATE OF task_id, digest ON task_workflow_pins
+        BEGIN
+            SELECT RAISE(ABORT, 'workflow digest pins are immutable');
+        END;
+    """)
+
+
 def check_workflow_and_priority_upgrades(config, state, database, signer):
     # Model a persisted priority-only project. The upgrades run on the next signed read.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TABLE workflow_pin_migrations;
             DROP TABLE workflow_package_admissions;
             DROP INDEX workflow_packages_identity;
             DROP TABLE workflow_activations;
@@ -650,6 +668,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
     # Keep the immutable pin through the workflow-only drafts and integrated schemas.
     for version in (18, 19, 20, 21):
         with closing(sqlite3.connect(database)) as db:
+            remove_pin_migration_schema(db)
             db.execute("DROP TABLE workflow_package_admissions")
             db.execute("DROP INDEX workflow_packages_identity")
             db.execute("DROP TABLE workflow_activations")
@@ -673,7 +692,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
                   response_node={"priority": 100}, signer=signer)
             check(port, "POST", f"{pin}/claim", 409, {"lease_seconds": 30}, signer=signer)
         with closing(sqlite3.connect(database)) as db:
-            assert db.execute("SELECT version FROM tixology_schema").fetchone() == (23,)
+            assert db.execute("SELECT version FROM tixology_schema").fetchone() == (24,)
             assert db.execute("SELECT count(*) FROM workflow_review_authority").fetchone() == (0,)
             assert db.execute("SELECT count(*) FROM workflow_activations").fetchone() == (0,)
 
@@ -687,6 +706,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
             "idempotency_key": "upgrade-selection",
         }, signer=signer))
     with closing(sqlite3.connect(database)) as db:
+        remove_pin_migration_schema(db)
         db.executescript("""
             DROP TABLE workflow_package_admissions;
             DROP INDEX workflow_packages_identity;
@@ -713,9 +733,58 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
                        signer=signer)
         assert json.loads(replay) == json.loads(receipt)
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (23,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (24,)
         assert db.execute("SELECT count(*) FROM workflow_package_admissions").fetchone() == (1,)
         assert db.execute("SELECT turtle FROM workflow_packages WHERE digest = ?", (alternate,)).fetchone() == (turtle,)
+
+
+    # Upgrade v23 with an existing admission, activation and pin. Retry after restart.
+    with running(config, state, enabled=True) as port:
+        before = json.loads(check(port, "GET", f"{pin}/workflow", 200, signer=signer))
+        check(port, "POST", f"{project}/workflow/activations", 200, {
+            "workflow": workflow, "digest": alternate, "expected_generation": 1,
+            "idempotency_key": "upgrade-canary",
+        }, signer=signer)
+    with closing(sqlite3.connect(database)) as db:
+        remove_pin_migration_schema(db)
+        db.execute("UPDATE tixology_schema SET version = 23")
+        db.commit()
+
+    body = {
+        "expected_workflow_digest": digest,
+        "expected_work_revision": before["work_revision"],
+        "expected_state": before["workflow"]["state"],
+        "expected_migration_generation": 0,
+        "expected_activation_generation": 2,
+        "target_workflow_digest": alternate,
+        "target_state": before["workflow"]["state"],
+        "idempotency_key": "upgrade-migration",
+    }
+    with running(config, state, enabled=True) as port:
+        preserved = json.loads(check(port, "GET", f"{pin}/workflow", 200, signer=signer))
+        assert preserved == before
+        with watch_socket(port, f"{project}/watch?branch=/task/upgrade/", signer) as (sock, _):
+            status, response = request(port, "POST", f"{pin}/workflow/migrate", body, signer,
+                                       fail_alarm=True)
+            assert status == 500, response
+            assert json.loads(check(port, "GET", f"{pin}/workflow", 200, signer=signer)) == before
+            with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as db:
+                assert db.execute("SELECT count(*) FROM workflow_pin_migrations").fetchone() == (0,)
+            migrated = json.loads(check(port, "POST", f"{pin}/workflow/migrate", 200, body, signer=signer))
+            assert migrated["old_digest"] == digest and migrated["new_digest"] == alternate
+            assert not select.select([sock], [], [], 0.2)[0], "Migration sent a queue watch frame"
+    with running(config, state, enabled=True) as port:
+        replay = json.loads(check(port, "POST", f"{pin}/workflow/migrate", 200, body, signer=signer))
+        assert replay == migrated
+        after = json.loads(check(port, "GET", f"{pin}/workflow", 200, signer=signer))
+        assert after["workflow"]["digest"] == alternate
+        assert after["pin_migration_generation"] == 1
+        assert after["pin_migrations"] == [migrated]
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (24,)
+        assert db.execute("SELECT count(*) FROM workflow_pin_migrations").fetchone() == (1,)
+        assert db.execute("SELECT count(*) FROM workflow_package_admissions").fetchone() == (1,)
+        assert db.execute("SELECT count(*) FROM workflow_activations").fetchone() == (2,)
 
 
 def assert_task_reaped(databases):

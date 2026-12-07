@@ -812,7 +812,7 @@ mod scheduler_tests {
         connection.pragma_update(None, "user_version", 21).unwrap();
 
         migrate(&mut connection).unwrap();
-        assert_eq!(schema_version(&connection).unwrap(), 23);
+        assert_eq!(schema_version(&connection).unwrap(), 24);
         assert_eq!(
             connection
                 .query_row(
@@ -879,7 +879,7 @@ mod scheduler_tests {
             .unwrap();
         connection.pragma_update(None, "user_version", 22).unwrap();
         migrate(&mut connection).unwrap();
-        assert_eq!(schema_version(&connection).unwrap(), 23);
+        assert_eq!(schema_version(&connection).unwrap(), 24);
         let db = Sqlite(&connection);
         assert_eq!(
             db.query(
@@ -982,6 +982,192 @@ mod scheduler_tests {
         ] {
             assert!(connection.execute_batch(sql).is_err(), "{sql}");
         }
+    }
+
+    #[test]
+    fn schema_23_pin_migration_is_atomic_and_preserves_existing_rows() {
+        const TREE: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+        const TARGET: &str = "4af68221cc3e4da2662abbd3118d70281055568c4d410989fd8cbd196e7d91a1";
+        const WORKFLOW: &str = "https://tixology.dev/workflows/predetermined-tree";
+        const ROUTE: &str = "/tasks/work/workflow/migrate";
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        // SQLite REPLACE can skip delete triggers when recursive triggers are off.
+        connection
+            .pragma_update(None, "recursive_triggers", false)
+            .unwrap();
+        for migration in &MIGRATIONS[..23] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 23).unwrap();
+
+        let operator = "a".repeat(64);
+        let dispatch = |db: &dyn Db, method: &str, route: &str, body: Value, event: u8| {
+            tixology_domain::dispatch_project(
+                db,
+                &Request {
+                    method: method.into(),
+                    route: route.into(),
+                    body: body.to_string().into_bytes(),
+                    principal: operator.clone(),
+                    event_id: format!("{event:064x}"),
+                    operator: operator.clone(),
+                    valid_until: i64::MAX,
+                    now: 0,
+                },
+                "fixture",
+                i64::from(event),
+            )
+        };
+        let db = Sqlite(&connection);
+        dispatch(&db, "POST", "/bootstrap", json!({"recipient":operator}), 1).unwrap();
+        dispatch(
+            &db,
+            "POST",
+            "/phases",
+            json!({"id":"phase","path":"/task/phase/"}),
+            2,
+        )
+        .unwrap();
+        let mut accepted_pins = Vec::new();
+        for (id, create_event) in [("work", 3), ("other", 5)] {
+            dispatch(
+                &db,
+                "POST",
+                "/nodes",
+                json!({"id":id,"path":format!("/task/phase/{id}/"),"title":id}),
+                create_event,
+            )
+            .unwrap();
+            let accepted = dispatch(
+                &db,
+                "POST",
+                &format!("/tasks/{id}/accept"),
+                json!({"workflow_digest":TREE,"enrollment_issuer":"b".repeat(64)}),
+                create_event + 1,
+            )
+            .unwrap();
+            accepted_pins.push(accepted.body["workflow"].clone());
+        }
+        let turtle = include_str!("../../workflow/packages/predetermined-tree.ttl")
+            .replace("1.0.0", "1.0.1+project.canary");
+        let admission = dispatch(
+            &db,
+            "POST",
+            "/workflow/packages",
+            json!({"digest":TARGET,"turtle":turtle}),
+            7,
+        )
+        .unwrap()
+        .body;
+        dispatch(&db, "POST", "/workflow/activations",
+                 json!({"workflow":WORKFLOW,"digest":TARGET,"expected_generation":0,"idempotency_key":"select"}), 8)
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+        let db = Sqlite(&connection);
+        assert_eq!(schema_version(&connection).unwrap(), 24);
+        let before = dispatch(&db, "GET", "/tasks/work/workflow", Value::Null, 0)
+            .unwrap()
+            .body;
+        assert_eq!(before["workflow"], accepted_pins[0]);
+        assert!(before.get("pin_migrations").is_none());
+        assert!(before.get("pin_migration_generation").is_none());
+        assert!(
+            db.query("SELECT * FROM workflow_pin_migrations", &[])
+                .unwrap()
+                .is_empty()
+        );
+        for sql in [
+            "UPDATE task_workflow_pins SET migration_generation = 1 WHERE task_id = 'work'",
+            "UPDATE task_workflow_pins SET digest = (SELECT digest FROM workflow_activations) WHERE task_id = 'work'",
+            "INSERT OR REPLACE INTO task_workflow_pins SELECT * FROM task_workflow_pins WHERE task_id = 'work'",
+        ] {
+            assert!(connection.execute_batch(sql).is_err(), "{sql}");
+        }
+
+        let body = json!({
+            "expected_workflow_digest":TREE,"expected_work_revision":before["work_revision"],
+            "expected_state":before["workflow"]["state"],"expected_migration_generation":0,
+            "expected_activation_generation":1,"target_workflow_digest":TARGET,
+            "target_state":before["workflow"]["state"],"idempotency_key":"migrate"
+        });
+        let transaction = connection.transaction().unwrap();
+        let rolled_back = dispatch(&Sqlite(&transaction), "POST", ROUTE, body.clone(), 9)
+            .unwrap()
+            .body;
+        assert_eq!(rolled_back["generation"], 1);
+        transaction.rollback().unwrap();
+        let db = Sqlite(&connection);
+        assert_eq!(
+            dispatch(&db, "GET", "/tasks/work/workflow", Value::Null, 0)
+                .unwrap()
+                .body,
+            before
+        );
+        assert!(
+            db.query("SELECT * FROM workflow_pin_migrations", &[])
+                .unwrap()
+                .is_empty()
+        );
+
+        let receipt = dispatch(&db, "POST", ROUTE, body.clone(), 10).unwrap().body;
+        assert_ne!(receipt["event_id"], rolled_back["event_id"]);
+        assert_eq!(
+            dispatch(&db, "POST", ROUTE, body.clone(), 11).unwrap().body,
+            receipt
+        );
+        let other = dispatch(&db, "POST", "/tasks/other/workflow/migrate", body, 12);
+        assert_eq!(other.err().unwrap().status, 409);
+        assert_eq!(
+            dispatch(
+                &db,
+                "POST",
+                "/workflow/packages",
+                json!({"digest":TARGET,"turtle":turtle}),
+                13
+            )
+            .unwrap()
+            .body,
+            admission
+        );
+
+        for sql in [
+            "UPDATE workflow_pin_migrations SET actor = 'other'",
+            "DELETE FROM workflow_pin_migrations",
+            // Collide with the actor/key using an otherwise valid migration of another pin.
+            "INSERT OR REPLACE INTO workflow_pin_migrations
+             SELECT 'other', generation, workflow_id, old_digest, new_digest, state, work_revision,
+                    activation_generation, actor, event_id, idempotency_key, request_digest, recorded_at
+             FROM workflow_pin_migrations",
+            // Collide with the task/generation using a distinct actor and key.
+            "INSERT OR REPLACE INTO workflow_pin_migrations
+             SELECT task_id, generation, workflow_id, old_digest, new_digest, state, work_revision,
+                    activation_generation, 'other', event_id, 'other', request_digest, recorded_at
+             FROM workflow_pin_migrations",
+        ] {
+            assert!(connection.execute_batch(sql).is_err(), "{sql}");
+        }
+
+        migrate(&mut connection).unwrap();
+        let db = Sqlite(&connection);
+        let after = dispatch(&db, "GET", "/tasks/work/workflow", Value::Null, 0)
+            .unwrap()
+            .body;
+        assert_eq!(after["workflow"]["digest"], TARGET);
+        assert_eq!(
+            after["workflow"]["enrollment_issuer"],
+            before["workflow"]["enrollment_issuer"]
+        );
+        assert_eq!(after["pin_migration_generation"], 1);
+        assert_eq!(after["pin_migrations"], json!([receipt]));
+        assert_eq!(
+            db.query("SELECT COUNT(*) AS count FROM workflow_packages", &[])
+                .unwrap(),
+            [json!({"count":2})]
+        );
     }
 
     #[test]
