@@ -105,6 +105,9 @@ c: 'Version 29 adds immutable integration targets, role designations, maintainer
 c: 'Version 30 adds independent hold designations, immutable builder holds, checkpoints, resolutions and resumes, and an indexed current hold projection. Both hosts install the schema in default builds. Opt-in maintenance writes due expiry resolutions in bounded batches. The signed schema 29 upgrade fixture preserves the exact preview.4 integration receipt and pin.';
 c: 'Version 31 adds immutable task authorization designations, requests and decisions. Both hosts install the schema in default builds. An intake receipt applies the exact preview.6 pin change in the same SQL statement. The signed upgrade from version 30 preserves the exact preview.5 pin and its hold receipt.';
 c: 'Version 32 adds immutable build starts and artifact dispatch receipts. Both hosts install the schema in default builds. For the exact preview.7 pin, commit requires the matching start and applies the artifact-committed pin change. Dispatch records the next stage and its one-shot application in the same transaction. The signed upgrade from version 31 preserves preview.6 authorization evidence.';
+c: 'Version 33 stores typed single-parent integration evidence and applies its one-shot closeout-ready pin move in the same statement. Both hosts install the schema in default builds. Upgrades from schema 32 preserve classic receipts and active builder attempts.';
+i: m:0033_workflow_single_parent_integration.sql;
+t: dt:workflow_integration_storage.rs, qa:workflow_squash_integration_preview.py;
 i: m:0032_workflow_build_dispatch.sql;
 t: dt:workflow_build_dispatch_storage.rs, qa:workflow_build_dispatch_preview.py;
 i: m:0031_workflow_task_authorization.sql;
@@ -559,6 +562,7 @@ t: w2a:crates\/workflow\/tests\/workflow_package.rs, w2Consent:crates\/workflow\
 c: 'The nondefault workflow-role-preview feature adds the preview.3 rework vocabulary and the preview.4 operation recordTaskIntegration, evidence verifiedTaskIntegration, and facts independentIntegrator and integrationAuthorized. The same feature adds the preview.5 operations requestBuilderHold, acknowledgeBuilderHold and resumeBuilderHold, their hold evidence types, and independentHoldController. The default validator rejects the preview terms.';
 c: 'The same feature adds requestTaskAuthorization, approveTaskAuthorization and rejectTaskAuthorization operations and taskAuthorizationRequest, taskAuthorizationDecision and approvedTaskAuthorization evidence for preview.6.';
 c: 'The nondefault workflow-role-preview feature adds startBuildExecution and dispatchCommittedArtifact operations and builderStart and committedArtifact evidence for preview.7.';
+c: 'The same feature registers verifiedTaskSingleParentIntegration evidence for preview.8.';
 t: <crates/workflow/tests/build_dispatch_conformance.rs>;
 i: <crates/workflow/src/lib.rs>;
 t: <crates/workflow/tests/workflow_package.rs>, <crates/workflow/tests/rework_conformance.rs>,
@@ -585,7 +589,10 @@ t: <crates/workflow/tests/task_authorization_conformance.rs>;
 c: 'Preview.7 adds a signed builder start self-edge at artifact-ready requiring builderStart evidence, currentRevision, phaseReady and activeRoleLease. The builder submit transition additionally requires builderStart evidence and moves to artifact-committed. A signed phase-reviewer dispatch moves artifact-committed to ontology-ready using committedArtifact evidence, currentRevision, phaseReady and independentReviewer.';
 i: <crates/domain/fixtures/role-lease-build-dispatch-predetermined-tree.ttl>;
 t: <crates/workflow/tests/build_dispatch_conformance.rs>;
-r:seeAlso :workflowBuildDispatchPreview;
+c: 'Preview.8 keeps those build and dispatch transitions and requires verifiedTaskSingleParentIntegration evidence for the signed integrator transition to closeout-ready. The five preview.4 integration facts still apply.';
+i: <crates/domain/fixtures/role-lease-squash-integration-predetermined-tree.ttl>;
+t: <crates/workflow/tests/integration_conformance.rs>;
+r:seeAlso :workflowBuildDispatchPreview, :workflowSingleParentIntegrationPreview;
 r:seeAlso :workflowTaskAuthorizationPreview, :workflowBuilderHoldPreview, :workflowTaskIntegrationPreview, :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
 :officialWorkflowSourceInventory a k:;
@@ -728,7 +735,10 @@ t: dt:workflow_task_authorization_storage.rs, qa:workflow_task_authorization_pre
 c: 'Preview.7 records build start, artifact commit and explicit review dispatch on the same exact pin and work revision. Scoped status exposes execution, build starts and dispatch receipts.';
 i: <crates/domain/src/workflow_role_preview/build_dispatch.rs>, m:0032_workflow_build_dispatch.sql;
 t: dt:workflow_build_dispatch_storage.rs, qa:workflow_build_dispatch_preview.py;
-r:seeAlso :workflowBuildDispatchPreview;
+c: 'Preview.8 inherits build start and dispatch and adds exact single-parent integration evidence. Its scoped receipt applies the closeout-ready pin state.';
+i: d:workflow_integration_preview.rs, m:0033_workflow_single_parent_integration.sql;
+t: dt:workflow_integration_storage.rs, qa:workflow_squash_integration_preview.py;
+r:seeAlso :workflowBuildDispatchPreview, :workflowSingleParentIntegrationPreview;
 r:seeAlso :workflowTaskAuthorizationPreview, :workflowBuilderHoldPreview, :workflowTaskIntegrationPreview, :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowLegacyFencing, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowCredentialEnrollment, :workflowArtifactSubmission,
   :workflowArtifactReview, :workflowReviewRoleLeasePreview, :workflowProjectActivation,
@@ -811,7 +821,7 @@ i: <crates/domain/fixtures/role-lease-integration-predetermined-tree.ttl>, <crat
   m:0029_workflow_task_integration.sql;
 t: <crates/workflow/tests/integration_conformance.rs>, dt:workflow_integration_storage.rs, qa:workflow_integration_preview.py;
 r:seeAlso :workflowReworkRoleLeasePreview, :workflowProjectActivation, :workflowArtifactReview,
-  :cliWorkflowIntegrationPreview, :migrations, :w2cTaskIntegrationPreviewChange.
+  :workflowSingleParentIntegrationPreview, :cliWorkflowIntegrationPreview, :migrations, :w2cTaskIntegrationPreviewChange.
 
 :workflowBuilderHoldPreview a k:;
 u: :workflowRuntimePinning;
@@ -897,6 +907,30 @@ i: cl:workflow_integration.rs, <crates/cli/src/workflow_integration/github.rs>,
   <crates/cli/src/workflow_integration/git.rs>, cl:workflow_review.rs, cl:main.rs;
 t: <crates/cli/tests/workflow_integration.rs>, qa:workflow_integration_preview.py;
 r:seeAlso :cliWorkflowReview, :workflowTaskIntegrationPreview, :w2cTaskIntegrationPreviewChange.
+
+:workflowSingleParentIntegrationPreview a k:;
+u: :workflowRuntimePinning;
+l: 'Record scoped single-parent Git integration evidence for a standalone tix';
+c: 'The nondefault workflow-role-preview feature supports predetermined-tree 2.0.0-role-lease-preview.8. Its canonical package SHA-256 is c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32 and its contract SHA-256 is e19db3c2e3a2d8effae248af8905cbdc070a6084ae57d64f78cf75110b5ee039. The embedded Turtle file SHA-256 is 941296477bad20605f36487a71c13abe1be4cfd6f3f183f6109d15260effa744. A project administrator activates the digest and binds the standalone tix to the exact GitHub repository and target ref at acceptance. Acceptance requires an enrollment issuer. Default hosts reject activation of this digest. Preview.4 retains its original classic integration contract.';
+c: 'Preview.8 uses zero ordinary task authorization gates. It requires a signed builder start, committed artifact, applied dispatch, separate ontology and technical reviews, and fresh evidence for rework. A maintainer signs authorization for the exact observed open PR, artifact and reviews. A separately scoped signed integrator lease binds that authorization. Both roles must be independent of the dispatcher, including non-root grant ancestry. Scoped context identifies the applied dispatch event.';
+c: 'A live integrator signs githubSingleParentReviewedTreeAttestation under the current lease generation. It binds the observed merged PR, target ref and reviewed revision to the exact result. The result commit is distinct from the base and reviewed head, has the reviewed base as its sole parent and has the same tree as the reviewed head. The observed target tip contains the result. The typed request and receipt omit second_parent. The reported merge must follow authorization, and recording rechecks current prerequisites. An unmet dependency returns 409 and the same request can succeed once it is satisfied.';
+c: 'The immutable result receipt and its one-shot pin application advance the exact attempt to closeout-ready. Current scoped authority can recover the original receipt after a lost reply. Task completion remains a separate transition. The relay validates the signed claims against local workflow and authorization records.';
+i: <crates/domain/fixtures/role-lease-squash-integration-predetermined-tree.ttl>, <crates/workflow/src/lib.rs>,
+  d:workflow_registry.rs, d:workflow_integration_preview.rs, d:workflow_integration_target.rs,
+  m:0033_workflow_single_parent_integration.sql;
+t: <crates/workflow/tests/integration_conformance.rs>, dt:workflow_integration_storage.rs,
+  <crates/domain/tests/workflow_integration_storage/single_parent.rs>, qa:workflow_squash_integration_preview.py;
+r:seeAlso :workflowBuildDispatchPreview, :workflowTaskIntegrationPreview, :cliWorkflowSingleParentIntegrationPreview,
+  :migrations, :w2cSingleParentIntegrationPreviewChange.
+
+:cliWorkflowSingleParentIntegrationPreview a k:;
+u: :cliWorkflowIntegrationPreview;
+l: 'Verify GitHub observations and the reviewed single-parent tree before signing';
+c: 'On the preview.8 pin, the existing authorize and record commands use the single-parent evidence contract. The CLI looks up the exact scoped receipt before seeking new provider observations. For a new result it reads GitHub PR and ref metadata, checks the pinned repository identity and verifies local SHA-1 objects. It establishes the sole parent, matching reviewed tree and target ancestry before signing. This verifies a result shape compatible with squash. GitHub’s historical merge control, branch protection and merge actor remain unverified.';
+c: 'The build start and dispatch commands accept the exact preview.8 pin through --workflow-digest and retain preview.7 as the default. Artifact review supports the exact preview.8 digest. The integration commands read provider metadata and Git objects and post signed workflow requests to the relay.';
+i: cl:workflow_integration.rs, <crates/cli/src/workflow_integration/git.rs>, cl:workflow_build.rs, cl:workflow_review.rs;
+t: ct:workflow_integration.rs, ct:workflow_build.rs, qa:workflow_squash_integration_preview.py;
+r:seeAlso :workflowSingleParentIntegrationPreview, :cliWorkflowBuildDispatchPreview, :w2cSingleParentIntegrationPreviewChange.
 
 :workflowProjectActivation a k:;
 u: :workflowRuntimePinning;

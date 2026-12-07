@@ -4094,3 +4094,37 @@ n: 'Apply one signed artifact dispatch with a live phase approval scope and an i
 ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
   b:crates\/domain\/src\/workflow_review_role_preview.rs, ms:0032_workflow_build_dispatch.sql,
   cs:workflow_build.rs, qa:workflow_build_dispatch_preview.py.
+
+:history :includes :w2cSingleParentIntegrationPreviewChange.
+
+:w2cSingleParentIntegrationPreviewChange a :Change;
+l: 'Record reviewed single-parent integration evidence';
+f: :w2cBuildDispatchPreviewChange;
+on: :workflowSingleParentIntegrationPreview, :cliWorkflowSingleParentIntegrationPreview,
+  :workflowTaskIntegrationPreview, :workflowRuntimePinning, :workflowBuildDispatchPreview,
+  :cliWorkflowBuildDispatchPreview, :cliWorkflowReview, :workflowPackageEvaluation, mg:, rg:;
+n: 'This change follows draft PR 71 at 2fb32cf9c20dca49bd5200e6080efde95dd2af88. The GitHub snapshot for 2026-12-07 keeps PRs 50, 63 and 65 through 71 open as drafts without merge metadata. Their heads are outside origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+n: 'Preview.8 composes build start, dispatch, independent artifact review and scoped integration under a zero-ordinary-gate pin. It adds a typed single-parent result receipt while preserving the classic proof on preview.4. Both repository graphs record this change.';
+n: 'Follow-up 7ba688477c6176a094971c659e26b37d15ea49e6 makes each integration result application abort on a mismatched method and uses narrow key and event projections with grouped application sources under the five-term compound SELECT limit.';
+ev: <pull/71>, c:2fb32cf9c20dca49bd5200e6080efde95dd2af88,
+  c:01dc441ce45e542e89f45699b590ae0ac9ba4d69, c:7ba688477c6176a094971c659e26b37d15ea49e6,
+  c:e69c420774ff637d53623176003d2943a13eead2,
+  b:crates\/domain\/fixtures\/role-lease-squash-integration-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0033_workflow_single_parent_integration.sql,
+  cs:workflow_integration.rs, cs:workflow_build.rs, b:crates\/cli\/src\/workflow_integration\/git.rs,
+  b:crates\/workflow\/tests\/integration_conformance.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage\/single_parent.rs,
+  qa:workflow_squash_integration_preview.py, qa:workflow_integration_preview.py, st:, ht:, ot:;
+v: 'The signed schema 32 hosts refused the exact new digest. Native SQLite and local workerd at schema 33 passed signed build dispatch, independent review and integration, one-winner claim and result contention, dependency denial and exact retry. The CLI used real local Git objects and a simulated read-only GitHub provider. It replayed authorization and merge receipts after host shutdowns. The upgrade retained the exact classic receipt and an active preview.7 builder. The prior classic signed and CLI suites also passed on both hosts. Each default host passed 147 conformance tests. Both hosts passed the signed preview.8 and classic receipt upgrade checks again at 7ba688477c6176a094971c659e26b37d15ea49e6.';
+v: 'The SQLite integration storage suite passed 18 cases under the compound SELECT limit of five. Coverage includes exact parent and tree assertions, dispatcher exclusion, cross-method rejection, prerequisite denial, old-schema upgrades and rollback after an ignored pin or marker write.';
+v: 'The follow-up passed 19 storage cases, including the new regression for a wrong-method receipt that would otherwise survive without application.';
+v: 'Run qa/workflow_squash_integration_preview.py with the host, signer, host configuration and digest. Use --cli for the CLI checks, --previous-host-config for the upgrade and --profile for measurements. At tested revision 01dc441ce45e542e89f45699b590ae0ac9ba4d69, each host timed 48 signed operations across 16 tix with 300-second leases. Authorization, claim and recording p95 were 22.708667, 25.655542 and 148.897875 ms on native and 8.829375, 8.895542 and 78.068666 ms on local workerd. At final revision 7ba688477c6176a094971c659e26b37d15ea49e6, the same workload measured 28.009375, 27.708209 and 155.573041 ms on native and 9.822375, 9.33325 and 85.374542 ms on local workerd.'.
+
+:attestExactSingleParentReviewedTree a d:;
+l: 'Bind the observed result to the authorized reviewed tree';
+in: :w2cSingleParentIntegrationPreviewChange;
+on: :workflowSingleParentIntegrationPreview, :cliWorkflowSingleParentIntegrationPreview, mg:;
+n: 'Use the pinned digest to select the classic or single-parent schema and receipt lookup. For a single-parent result require the exact authorized base as sole parent, the exact reviewed tree and ancestry to the observed target tip. The CLI verifies Git objects and attests read-only provider observations. The relay verifies the signed workflow evidence and atomically applies the receipt to closeout-ready. These observations leave the historical GitHub merge control, branch protection and merge actor unverified.';
+ev: b:crates\/cli\/src\/workflow_integration\/git.rs,
+  b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0033_workflow_single_parent_integration.sql,
+  qa:workflow_squash_integration_preview.py.
