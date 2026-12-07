@@ -11,7 +11,7 @@ use crate::{
     workflow_artifacts::{Artifact, valid_sha256},
     workflow_enrollment::EnrollmentBinding,
     workflow_events::{ARTIFACT_READY, SUBMIT_TRANSITION, digest_json},
-    workflow_packages::builtin,
+    workflow_packages::{CLAIM_RECEIPT, SUBMIT_RECEIPT, builtin},
     workflow_registry::{
         AdapterFamily, ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST, build_dispatch_preview_digest,
         integration_preview_digest, qualified_family, rework_preview_digest, role_preview_family,
@@ -28,11 +28,6 @@ const ONTOLOGY_READY: &str = "https://tixology.dev/workflows/reviewed-build#onto
 const MICROS_PER_SECOND: i64 = 1_000_000;
 const MAX_REWORK_ATTEMPTS: i64 = 8;
 const MAX_ATTEMPT_PATCH_BYTES: i64 = 256 * 1024;
-const CLAIM_RECEIPT: &str = "task_id, attempt, role, generation, digest AS workflow_digest,
-    work_revision, state, holder, grant_id, expires_at, event_id, recorded_at";
-const SUBMIT_RECEIPT: &str = "task_id, attempt, transition, digest AS workflow_digest,
-    work_revision, from_state, to_state, role, generation, actor, grant_id,
-    event_id, artifact_event, evidence_digest, recorded_at";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -977,30 +972,6 @@ impl Operation<'_> {
             return Ok(Some("role_lease_required"));
         }
         Ok(blocker)
-    }
-
-    pub(super) fn add_preview_readback(&self, id: &str, result: &mut Value) -> Result<(), Failure> {
-        let args = [json!(id)];
-        result["attempts"] = json!(self.query(
-            "SELECT task_id, attempt, digest AS workflow_digest, work_revision, enrollment_event, opened_at
-             FROM workflow_attempts WHERE task_id = ?1 ORDER BY attempt",
-            &args,
-        )?);
-        result["role_leases"] = json!(self.query(
-            &format!(
-                "SELECT {CLAIM_RECEIPT} FROM workflow_role_lease_claims
-                      WHERE task_id = ?1 ORDER BY attempt, role, generation"
-            ),
-            &args,
-        )?);
-        result["attempt_receipts"] = json!(self.query(
-            &format!(
-                "SELECT {SUBMIT_RECEIPT} FROM workflow_attempt_receipts
-                      WHERE task_id = ?1 ORDER BY attempt, transition"
-            ),
-            &args,
-        )?);
-        Ok(())
     }
 
     pub(super) fn read_preview_artifact(

@@ -13,6 +13,7 @@ use crate::{
     validate_id,
     workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
+    workflow_packages::{StoredWorkflowPackage, preview_host_required},
     workflow_registry::{AdapterFamily, family_for_digest, qualified_family},
     workflow_reviews::Review,
 };
@@ -89,15 +90,24 @@ impl Operation<'_> {
             )?
             .pop();
         let mut alternate_package = None;
+        let mut archived_package = None;
         let mut historical_replay = false;
         let family = if let Some(family) = family_for_digest(&step.workflow_digest) {
             Some(family)
         } else if let Some(package) =
             self.task_pinned_workflow_package(id, &step.workflow_digest)?
         {
-            let family = qualified_family(&package);
-            alternate_package = Some(package);
-            family
+            match package {
+                StoredWorkflowPackage::Executable(package) => {
+                    let family = qualified_family(&package);
+                    alternate_package = Some(package);
+                    family
+                }
+                StoredWorkflowPackage::Archived(package) => {
+                    archived_package = Some(package);
+                    None
+                }
+            }
         } else if let Some(receipt) = previous.as_ref().filter(|receipt| {
             receipt["workflow_digest"] == step.workflow_digest
                 && receipt["transition"] == step.transition
@@ -112,9 +122,32 @@ impl Operation<'_> {
         if family.is_some_and(AdapterFamily::is_review_role_preview) {
             self.require_preview_signed_body()?;
         }
-        let adapter = family
-            .and_then(|family| family.adapter(&step.transition))
-            .ok_or_else(|| Failure::new(409, "workflow transition has no installed adapter"))?;
+        let adapter = if let Some(archive) = &archived_package {
+            // Archived graphs can authorize replay of their original shared
+            // intake and enrollment receipts through the same live checks.
+            if !matches!(self.mechanism, Some("nostr" | "jwt_dpop" | "oidc_dpop")) {
+                return Err(Failure::forbidden());
+            }
+            if previous.is_none()
+                || !archive
+                    .steps
+                    .iter()
+                    .any(|edge| edge.id == step.transition && edge.from == step.expected_state)
+            {
+                return Err(preview_host_required());
+            }
+            match step.transition.as_str() {
+                transition if transition == AdapterFamily::Phase.intake_transition() => {
+                    WorkflowAdapter::Phase
+                }
+                ENROLL_TRANSITION => WorkflowAdapter::Enrollment,
+                _ => return Err(preview_host_required()),
+            }
+        } else {
+            family
+                .and_then(|family| family.adapter(&step.transition))
+                .ok_or_else(|| Failure::new(409, "workflow transition has no installed adapter"))?
+        };
         if matches!(adapter, WorkflowAdapter::Suggestion) != step.proposal_id.is_some() {
             return Err(Failure::bad_request(
                 "only suggestion review requires a proposal ID",

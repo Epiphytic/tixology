@@ -538,7 +538,13 @@ impl Operation<'_> {
             ));
         }
         #[cfg(not(feature = "workflow-role-preview"))]
-        if integration_target.is_some() || owning_phase_id.is_some() {
+        if integration_target.is_some()
+            || owning_phase_id.is_some()
+            || (self
+                .workflow_pin(id)?
+                .is_some_and(|pin| crate::workflow_packages::parked_preview(&pin, "id"))
+                && self.integration_target(id)?.is_some())
+        {
             return Err(Failure::bad_request(
                 "integration acceptance requires the exact digest and target",
             ));
