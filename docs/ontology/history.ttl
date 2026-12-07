@@ -4918,10 +4918,32 @@ ev: ms:0043_workflow_task_coverage.sql, qa:workflow_covered_by_preview.py.
 
 :phasedProjectWorkerDefaultChange a pr:;
 l: 'feat(agent-turn): default phased builders to scoped project workers';
-no: 87; :url <pull/87>; s: 'open';
+no: 87; :url <pull/87>; s: 'merged';
+m: c:94f7cbe2cb5d4454b81088385f118e8bb3532e48; at: '2026-12-07T21:11:54Z'^^dt:;
+ev: c:63480f17ac6b81a4c176cc9b3c32efc43996b941, <pull/87>;
 on: :phasedCoordinatorGuidance, :agentWorkflows, rg:;
 n: 'Use a shared project builder pool as the default in the phased coordinator guide. Give each slot a stable provisioning operation and a private identity pointer. Keep dedicated subtree placement for isolation and preserve independent review and integration roles.';
 v: 'Run python3 -m unittest discover -s qa -p test_phased_worker.py. The recording CLI fixture checks exact grant arguments, retry of the same operation, propagation of the CLI exit status and rejection of invalid invocation arguments, a relative pointer path, explicit worker identity selections and a relative CLI override. It checks use of the absolute CLI override. The Makefile unit target runs the fixture.';
 ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
   b:integrations\/agent-turn\/scripts\/phased-worker.sh, b:docs\/task-loop.md,
   qa:test_phased_worker.py, b:Makefile, st:, ht:, ot:.
+
+:history :includes :ordinaryWorkerHandoffReleaseChange.
+
+:ordinaryWorkerHandoffReleaseChange a pr:;
+l: 'fix(workflow): release ordinary builders on acknowledged role handoff';
+no: 89; :url <pull/89>; s: 'open';
+f: :poolClaimantHandoffChange, :phasedProjectWorkerDefaultChange;
+on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :supervisedWorkerLoop, :hostTurnHooks, :queue, mg:, rg:;
+n: 'The retained-claim review path records readiness for the exact artifact but leaves the original builder claim active. The new ordinary handoff gives the supervisor a separate release condition for review or an evidenced hold.';
+v: 'Before the fix, the real CLI and native host accepted review-ready, yet agent-launch retained the binding and stopped because it had no acknowledged completion. No second host started in that sequence.';
+n: 'The new handoff path separates preparation from release. The supervisor arms the exact release after clean exit and acknowledged delivery. The service records the checkpoint, lease release and replay while retaining separate independent review and merge closeout authority. A private shared bundle can make the exact Git evidence available on another host.';
+v: 'Run bash qa/ordinary-handoff.sh CLI NATIVE_SERVER in a disposable Linux Secret Service. The fixture uses the real CLI, scoped signer, hook, launcher and both disposable hosts. It exercises review, hold, unclean exit and restart after a committed response was lost. The signed API fixture also checks old lease rejection, independent closeout, review expiry, role queue scope, a second page retrieved using the returned canonical cursor, legacy readiness and revoked hold recovery.';
+v: 'The integrated Linux regression passed five legacy cases and six detached cases on both native SQLite and local workerd. On each host, clean review and hold advanced to the second task, process death before release retained the first claim and left the second open, and restart after a committed response was lost recovered the receipt and completed the second task.';
+v: 'The Codex discovery fixture found six missing handler status messages before the label change. The updated fixture passed both tests and verifies a distinct Tix label on each handler.';
+ev: <pull/89/files>, c:3211c37a17005fdd6b6401d5e93f3dd228c24337,
+  qa:ordinary_handoff.py, qa:ordinary-handoff.sh, qa:agent_turn.py, qa:plugin_discovery.py,
+  b:integrations\/agent-turn\/hooks\/hooks.json,
+  b:qa\/tests\/detached_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
+  b:integrations\/agent-turn\/scripts\/detached_handoff.py, ms:0044_detached_claim_review.sql,
+  <blob/main/.github/workflows/workflow-handoffs.yml>, st:, ht:, ot:.

@@ -130,7 +130,8 @@ c: 'Version 37 adds immutable phase progress epochs, coverage reviewer designati
 c: 'Version 38 adds the partial grant index for scoped builder readiness. Version 39 adds an exact enrollment grant wake version, one current deadline ticket per builder attempt and an index for due tickets. Both hosts install the schema. The upgrade backfills outstanding preview.11 deadlines and leaves existing grant versions at zero. Opt-in host maintenance processes the deadlines.';
 c: 'Version 40 adds structured review readiness fields and indexes to the existing task turn update ledger. Historical turn updates keep their prior public shape. Version 41 stores one independent review disposition and at most one completion consumption for each readiness receipt. Version 42 stores time-limited reviewer acquisitions and binds decisions to the reviewer generation.';
 c: 'Version 43 adds reviewed task coverage designations, decisions and settlements. Both hosts apply the storage schema. The signed coverage routes require the workflow preview build.';
-i: m:0039_workflow_builder_direct_wake.sql, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql, m:0043_workflow_task_coverage.sql;
+c: 'Version 44 adds ordinary detached review checkpoints and operation receipts. Both hosts install the schema and project the checkpoint in signed task status and watch.';
+i: m:0039_workflow_builder_direct_wake.sql, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql, m:0043_workflow_task_coverage.sql, m:0044_detached_claim_review.sql;
 t: dt:workflow_builder_direct_wake_storage.rs, qa:workflow_builder_direct_wake_preview.py;
 i: w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql, w2PhaseCoverage:crates\/domain\/src\/lib.rs;
 t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
@@ -1558,8 +1559,9 @@ l: 'Claim-bound turn updates from agent host hooks';
 c: 'POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.';
 c: 'Before signing POST /tasks/{id}/turn, the CLI removes the local project, ticket, generation, origin and signer fields. It preserves the claim reference and turn update fields and inserts the lease token from the local keystore.';
 c: 'If delivery stops before local acknowledgement, explicit retry sends the same pending payload. Explicit retry skips a locally acknowledged delivery.';
+c: 'The six Codex hook handlers use distinct Tix status messages for turn outcome, comments, session start, claimed context, prompt activity and subagent start.';
   r:seeAlso :verification, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
-i: <AGENTS.md>, h:README.md, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+i: <AGENTS.md>, h:README.md, h:hooks\/hooks.json, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
   recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
   d:tasks.rs, cl:agent.rs;
 t: qa:worktree_identities.py, qa:plugin_discovery.py, qa:agent_turn.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:, cl:agent.rs, qa:credential_gc.py, rc:.
@@ -1652,6 +1654,22 @@ i: h:scripts\/worker_loop.py,
   h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
   h:README.md\#run-a-headless-worker;
 t: qa:agent_turn.py, qa:live_agent_turn.py.
+
+:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff.
+
+:ordinaryDetachedWorkerHandoff a k:;
+u: :agentWorkflows;
+l: 'Release the ordinary builder after an acknowledged handoff';
+c: 'For a supported ordinary claim, the supervised launcher negotiates detached-review-v1 with the signed service. The worker can prepare review with an exact artifact head or prepare a hold with a named successor and evidence. Under this capability, review-ready prepares a release for the supervisor. Preparation stores a stable operation ID under the private bound generation and work revision. Hosts without the capability retain the established claim review path.';
+c: 'The supervisor requires a clean host exit and acknowledged informational Stop and activity delivery before arming the stored release. It submits the exact operation and verifies a durable receipt for the same task, claim, generation and revision. The slot starts a fresh host only after that acknowledgement. A crash before arming retains the binding. On restart, the same signer recovers an armed operation by signed receipt lookup or exact replay before the next claim.';
+c: 'For fresh submission, the service checks the signed ordinary task lease, exact token, claim generation, current work revision and handoff selector. It records the role checkpoint and receipt, releases the old lease and projects the new status in the same operation. Signed receipt lookup and exact replay use the stable operation ID. Awaiting review, reviewing, held and accepted tasks stay outside builder claims. Work under an existing managed workflow pin retains its separate lifecycle.';
+c: 'An independent scoped approver can acquire a review lease for the exact checkpoint. The reviewer uses its current review generation to accept or request changes. Changes requested restore builder eligibility through a new claim. Review expiry restores review eligibility. A named successor with scoped read and write authority can resume an evidenced hold. An authorized coordinator can recover a hold if the named authority was revoked. Accepted review awaits an independent scoped integrator. Closeout binds the exact artifact, work revision and signed merge evidence. The integrator verifies the repository evidence outside the service. The signed role queue returns pages in task path order within current read and role scopes.';
+c: 'A configured private shared checkpoint directory enables a self-contained Git bundle for the selected commit from a clean worktree. The default cap is 256 MiB. A configured cap must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository, then adds the bundle location and SHA-256 to the signed evidence. Keep that directory available to the authorized reviewer and integrator.';
+i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_loop.py, h:scripts\/agent-launch.py,
+  h:README.md, cl:agent.rs, d:task_detached_review.rs, m:0044_detached_claim_review.sql;
+t: qa:agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, <.github/workflows/workflow-handoffs.yml>;
+r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
+  <https://github.com/Epiphytic/tixology/pull/89/files>.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
