@@ -79,6 +79,7 @@ PREFIX er: <urn:tixology:repo:externalReferencePlan>
 PREFIX git: <urn:tixology:repo:gitScopedIdentityPr>
 PREFIX rr: <urn:tixology:repo:attestedCliReleases>
 PREFIX wf: <urn:tixology:repo:agentWorkflows>
+PREFIX queueRecoveryPlan: <blob/main/docs/superpowers/plans/2026-12-06-queue-recovery.md>
 PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX w2Plan: <blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX w2Tracking: <blob/94e7bb68abaee7a8d0fc05464617fd5c40700925/.beads/issues.jsonl>
@@ -1819,11 +1820,41 @@ on: :orderedRdfPackingV1, :deterministicTurtleEncoding;
 n: 'Add parts greedily in parser emission order within the v1 byte and statement bounds. The ordered manifest binds the supplied external base and each part length, statement count and SHA-256 digest independently of credentials and timestamps. Binary encoding keeps a maximum-length manifest under the existing raw request cap.';
 ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs.
 
+
+:history :includes :reviewedWorkflowQueueRecoveryChange.
+
+:reviewedWorkflowQueueRecoveryChange a pr:;
+l: 'docs(workflow): recover the queue and qualify durable handoffs';
+no: 57; :url <pull/57>; s: 'open';
+f: :workflowHandoffPlan, :workflowOntologyHandoffsPlan;
+on: :queueRecoveryGuidance, :workflowPluginQualification, :reviewedPullRequestIntegration, wf:, :phaseAcceptanceGates, :workflowPackageEvaluation,
+  :handoff, :queue, lr:, :workflowQueueWatches, :phasedCoordinatorGuidance, :recoveryReports, v:, rg:;
+n: 'Documents manual queue recovery, proposed role transitions, qualification on SQLite and local workerd, and a controlled restart. Records the planned package conformance gate and Lean pilot and updates the repository merge authorization. Runtime work, proofs and trial results are pending. Reconciles both ontology graphs and records the verified merge of PR 56.';
+ev: <pull/57>, <pull/57/files>, queueRecoveryPlan:, <pull/50>, <pull/51>, <pull/52>, <pull/53>, <pull/54>,
+  <pull/55>, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, b:AGENTS.md, st:, ht:, ot:.
+
+:reconcileQueueWithScopedEvidence a d:;
+l: 'Propose evidence-based reconciliation while automatic consumers are stopped';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :queueRecoveryGuidance, :queue, :handoff, :phasedCoordinatorGuidance, :recoveryReports;
+n: 'Match work to its recorded artifact, branch or explicit tix reference. Keep proposed queue moves in an operator ledger until the service supports a dry run, scoped authorization and revision-checked repair. Keep one responsible role and retain ambiguous items for investigation. Correlate recovery reports by run and match uncertain writes to receipts before retrying.';
+ev: queueRecoveryPlan:\#1-recover-existing-work.
+
+:qualifyReviewedRoleTransitionsBeforeRestart a d:;
+l: 'Propose qualifying the reviewed project workflow before restart';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :queueRecoveryGuidance, :phaseAcceptanceGates, :workflowPackageEvaluation, :handoff,
+  :queue, lr:, :workflowQueueWatches, v:;
+n: 'Pin packages across catalog upgrades and route exact revisions through independent review and verified integration. Keep tix approval gates optional and separate from suggestion approval. Retain the active lease and slot pending hold acknowledgment or expiry. Test interruption, repeat requests, same-role recovery, phase capacity and notification replay on SQLite and local workerd. Account for the recovery snapshot before a controlled trial with reviewers and integrators first.';
+ev: queueRecoveryPlan:\#2-implement-role-transitions, queueRecoveryPlan:\#3-deliver-in-dependency-order,
+  queueRecoveryPlan:\#4-controlled-restart.
+
 :history :includes :documentContinuousDeliveryPurposeChange.
 
 :documentContinuousDeliveryPurposeChange a pr:;
 l: 'docs: explain evolving intent at tix intake';
-no: 56; :url <pull/56>; s: 'open';
+no: 56; :url <pull/56>; s: 'merged';
+m: c:bd738168d8e03eeaddd7aa78012aa574efbe2cef; at: '2026-12-07T05:46:27Z'^^dt:;
 i: 'document-continuous-delivery-purpose';
 on: sp:, :projectPurpose, :currentOntologyIntake, rg:;
 n: 'Expresses the project purpose in the README and assigns it a stable IRI in the repository specification. Assesses current scoped claim intake, records the gap in discovery of authorized intersecting active tix, and explains the project workflow for grounding agents in accepted intent. The documentation update applies ASD-STE100 to the landing pages and directs agents to the ontology README. The implementation plan covers discovery of related work, changes since the previous claim, and tests of the final agent prompt. Reconciles the confirmed merges of PRs 51 and 52.';
@@ -1843,3 +1874,24 @@ in: :documentContinuousDeliveryPurposeChange;
 on: :projectPurpose, rg:;
 n: 'Use the main landing pages to explain how changes during a build affect the next claim. Keep the graph specification and instructions for agents in the ontology README. Require ASD-STE100 for all project documentation.';
 ev: b:AGENTS.md, b:README.md, ontology:README.md, b:crates\/cli\/README.md, b:integrations\/agent-turn\/README.md, <pull/56/files>.
+
+:qualifyPluginsBeforeManagedActivation a d:;
+l: 'Require deterministic conformance before managed activation';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :workflowPluginQualification, :workflowPackageEvaluation, :handoff, v:;
+n: 'Exercise every role boundary on its happy path and with interrupted workers, replay and stale evidence. Compare authoritative state, exact revision, role, queue membership, evidence and receipt counts on the transition core and each supported adapter. Run the same fixtures for shipped and user-supplied packages and plugins. Keep transition decisions in deterministic code and adapt typed inputs and authorized outputs at the harness boundary.';
+ev: b:AGENTS.md\#qualify-workflow-packages-and-harness-plugins, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot.
+
+:boundLeanWorkflowProofs a d:;
+l: 'Propose bounded Lean proofs and executable refinement checks';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :workflowPluginQualification, :workflowPackageEvaluation, v:;
+n: 'Model logical time, lease generation and request identity and try proofs of unique next role, exclusion of stale leases and idempotent replay. Compare model and Rust traces from the same package. Record the mapping and authentication, durability and remote-artifact assumptions. Keep host and crash tests for behavior outside the kernel.';
+ev: b:AGENTS.md\#qualify-workflow-packages-and-harness-plugins, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot.
+
+:authorizeReviewedPullRequestMerge a d:;
+l: 'Authorize head-conditional merges after review and required tests';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :reviewedPullRequestIntegration, v:;
+n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
+ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.
