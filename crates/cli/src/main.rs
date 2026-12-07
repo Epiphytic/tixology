@@ -20,6 +20,7 @@ mod setup;
 mod trace_report;
 mod trace_store;
 mod watch_runtime;
+mod workflow_review;
 mod workload_tls;
 
 use std::{
@@ -142,6 +143,10 @@ struct Options {
 enum WorkflowCommand {
     /// Validate a Turtle package locally (- for standard input)
     Validate { file: std::path::PathBuf },
+    /// Read the task's pinned workflow from the project
+    Status { id: String },
+    /// Approve an explicitly identified Git artifact after verifying its local commits
+    Review(workflow_review::Args),
 }
 
 #[derive(Subcommand)]
@@ -158,7 +163,7 @@ enum Command {
     /// Collect, inspect or delete checkout-scoped execution traces
     #[command(subcommand)]
     Trace(execution_trace::Control),
-    /// Inspect a declarative workflow package
+    /// Inspect workflows and review artifacts
     #[command(subcommand)]
     Workflow(WorkflowCommand),
     /// View a task subtree in a local browser
@@ -458,8 +463,12 @@ impl Command {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
             Self::Secrets(cmd) => cmd.request()?,
+            Self::Workflow(WorkflowCommand::Status { id }) => {
+                validate_id(&id)?;
+                Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)
+            }
             Self::Trace(_)
-            | Self::Workflow(_)
+            | Self::Workflow(WorkflowCommand::Validate { .. } | WorkflowCommand::Review(_))
             | Self::Dashboard(_)
             | Self::ActivityWatchFiles { .. }
             | Self::Session(_)

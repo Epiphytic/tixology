@@ -54,7 +54,7 @@ def check(port, method, path, status, node=None, response_node=None, signer=None
 
 
 @contextmanager
-def running(config, state, enabled, jwt_config=None, cold_root=None, federated_config=None):
+def running(config, state, enabled, jwt_config=None, cold_root=None, federated_config=None, *, crash_on_exit=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -102,7 +102,7 @@ def running(config, state, enabled, jwt_config=None, cold_root=None, federated_c
             raise
         finally:
             try:
-                os.killpg(runtime.pid, signal.SIGTERM)
+                os.killpg(runtime.pid, signal.SIGKILL if crash_on_exit else signal.SIGTERM)
             except ProcessLookupError:
                 pass
             runtime.wait(timeout=15)
@@ -201,6 +201,7 @@ def main():
             check(port, "GET", "/projects/demo/nodes/worker-1", 200, response_node=NODE, signer=signer)
             check(port, "GET", "/projects/demo/nodes/rolled-back", 404, signer=signer)
         check_upgrade(test_config.name, state, task_database, signer)
+        check_workflow_and_priority_upgrades(test_config.name, state, task_database, signer)
         databases = list(Path(state).rglob("*.sqlite"))
         versions = set()
         for database in databases:
@@ -485,6 +486,13 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP TABLE workflow_review_authority;
+            DROP TABLE workflow_artifacts;
+            DROP TABLE workflow_enrollment_grants;
+            DROP TABLE workflow_transition_receipts;
+            DROP TABLE task_workflow_pins;
+            DROP TABLE workflow_packages;
+            DROP INDEX task_workflow_prior_claim;
             DROP INDEX open_task_priorities;
             ALTER TABLE nodes DROP COLUMN priority;
             DROP TABLE task_actions;
@@ -577,7 +585,7 @@ def check_upgrade(config, state, database, signer):
         columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
         assert columns.isdisjoint({"task_open", "accepted_at", "accepted_by", "accepted_implicitly", "priority"})
         assert not db.execute(
-            "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases', 'task_actions')"
+            "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases', 'task_actions', 'task_workflow_pins', 'workflow_review_authority')"
         ).fetchall()
         db.execute("DROP TABLE task_handoffs")
         db.commit()
@@ -588,14 +596,94 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (16,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (21,)
+        assert db.execute("SELECT count(*) FROM workflow_review_authority").fetchone() == (0,)
         assert db.execute("SELECT priority FROM nodes WHERE id = 'alarm-task'").fetchone() == (100,)
+        assert db.execute("SELECT count(*) FROM workflow_artifacts").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM workflow_transition_receipts").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM task_workflow_pins").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM workflow_packages").fetchone() == (0,)
         accepted_at, accepted_by, implicit = db.execute(
             "SELECT accepted_at, accepted_by, accepted_implicitly FROM nodes WHERE id = 'alarm-task'"
         ).fetchone()
         assert accepted_at > 0 and accepted_by is None and implicit == 0
         assert db.execute("SELECT count(*) FROM task_actions").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM task_action_runs").fetchone() == (0,)
+
+
+def check_workflow_and_priority_upgrades(config, state, database, signer):
+    # Model a persisted priority-only project. The upgrades run on the next signed read.
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            DROP TABLE workflow_review_authority;
+            DROP TABLE workflow_artifacts;
+            DROP TABLE workflow_enrollment_grants;
+            DROP TABLE workflow_transition_receipts;
+            DROP TABLE task_workflow_pins;
+            DROP TABLE workflow_packages;
+            DROP INDEX task_workflow_prior_claim;
+            UPDATE nodes SET priority = 222 WHERE id = 'alarm-task';
+            UPDATE tixology_schema SET version = 16;
+        """)
+    task = "/projects/demo/tasks/alarm-task"
+    with running(config, state, enabled=True) as port:
+        check(port, "GET", "/projects/demo/nodes/alarm-task", 200,
+              response_node={"priority": 222}, signer=signer)
+        check(port, "GET", f"{task}/workflow", 200, response_node={"workflow": None}, signer=signer)
+        check(port, "POST", "/projects/demo/phases", 201,
+              {"id": "upgrade-phase", "path": "/task/upgrade/"}, signer=signer)
+        check(port, "POST", "/projects/demo/nodes", 201,
+              {"id": "upgrade-pin", "path": "/task/upgrade/pin/", "title": "Stored pin"}, signer=signer)
+        pin = "/projects/demo/tasks/upgrade-pin"
+        digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c"
+        check(port, "POST", f"{pin}/accept", 409, {"workflow_digest": digest}, signer=signer)
+        check(port, "GET", f"{pin}/workflow", 200, response_node={"workflow": None}, signer=signer)
+        check(port, "POST", f"{pin}/accept", 200, {}, signer=signer)
+
+    # Seed a historical pin without enabling new admission on this Worker.
+    workflow = {
+        "id": "https://tixology.dev/workflows/predetermined-tree",
+        "version": "1.0.0",
+        "digest": digest,
+        "state": "https://tixology.dev/workflows/reviewed-build#phase-dependency-review",
+        "enrollment_issuer": None,
+    }
+    turtle = (ROOT.parent / "workflow/packages/predetermined-tree.ttl").read_text()
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            "INSERT INTO workflow_packages (digest, workflow_id, version, turtle) VALUES (?, ?, ?, ?)",
+            (digest, workflow["id"], workflow["version"], turtle),
+        )
+        db.execute(
+            "INSERT INTO task_workflow_pins (task_id, digest, state) VALUES (?, ?, ?)",
+            ("upgrade-pin", digest, workflow["state"]),
+        )
+    # Keep the immutable pin through both workflow-only drafts and integrated schema 20.
+    for version in (18, 19, 20):
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("DROP TABLE workflow_review_authority")
+            if version == 18:
+                db.execute("DROP TABLE workflow_artifacts")
+            if version < 20:
+                db.executescript("""
+                    DROP INDEX open_task_priorities;
+                    ALTER TABLE nodes DROP COLUMN priority;
+                    CREATE INDEX open_task_paths ON nodes(path)
+                        WHERE task_open = 1 AND substr(path, 1, 6) = '/task/';
+                """)
+            db.execute("UPDATE tixology_schema SET version = ?", (version,))
+            db.commit()
+        with running(config, state, enabled=True) as port:
+            check(port, "GET", f"{pin}/workflow", 200,
+                  response_node={"workflow": workflow}, signer=signer)
+            check(port, "POST", f"{pin}/accept", 200, {"workflow_digest": digest},
+                  response_node={"workflow": workflow}, signer=signer)
+            check(port, "GET", "/projects/demo/nodes/upgrade-pin", 200,
+                  response_node={"priority": 100}, signer=signer)
+            check(port, "POST", f"{pin}/claim", 409, {"lease_seconds": 30}, signer=signer)
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute("SELECT version FROM tixology_schema").fetchone() == (21,)
+            assert db.execute("SELECT count(*) FROM workflow_review_authority").fetchone() == (0,)
 
 
 def assert_task_reaped(databases):

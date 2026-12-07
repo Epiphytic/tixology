@@ -32,6 +32,11 @@ mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
+mod workflow_artifacts;
+mod workflow_enrollment;
+mod workflow_events;
+mod workflow_packages;
+mod workflow_reviews;
 
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{
@@ -75,8 +80,7 @@ pub const MIGRATION_PHASE_ACCEPTANCE: &str =
 pub const ACTION_SCHEMA_VERSION: u32 = 15;
 pub const MIGRATION_ACTIONS: &str = include_str!("../../../migrations/0015_task_actions.sql");
 
-pub const MIGRATION_TASK_PRIORITY: &str =
-    include_str!("../../../migrations/0016_task_priority.sql");
+const MIGRATION_TASK_PRIORITY: &str = include_str!("../../../migrations/0016_task_priority.sql");
 
 pub const MIGRATIONS: &[&str] = &[
     tixology::MIGRATION_V1,
@@ -95,12 +99,46 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_PHASE_ACCEPTANCE,
     MIGRATION_ACTIONS,
     MIGRATION_TASK_PRIORITY,
+    include_str!("../../../migrations/0017_workflow_packages.sql"),
+    include_str!("../../../migrations/0018_workflow_transition_receipts.sql"),
+    include_str!("../../../migrations/0019_workflow_enrollment.sql"),
+    include_str!("../../../migrations/0020_workflow_artifacts.sql"),
+    include_str!("../../../migrations/0021_workflow_review_authority.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
 /// objects with SQL column names as keys and SQL integers as JSON numbers.
 pub trait Db {
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String>;
+}
+
+/// Resolve the migrations against the schema inside the host's write transaction.
+pub fn pending_project_migrations(
+    db: &dyn Db,
+    version: usize,
+) -> Result<impl Iterator<Item = &'static str> + use<>, String> {
+    // The prerelease workflow branch used versions 16–19 before priority
+    // claimed slot 16. Its workflow migrations have identical SQL at 17–20.
+    let prerelease_workflow = (16..=19).contains(&version)
+        && !db
+            .query(
+                "SELECT 1 AS workflow_only FROM sqlite_schema
+                 WHERE type = 'table' AND name = 'task_workflow_pins'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM sqlite_schema
+                       WHERE type = 'index' AND name = 'open_task_priorities'
+                   )",
+                &[],
+            )?
+            .is_empty();
+    let installed = version + usize::from(prerelease_workflow);
+    let pending = MIGRATIONS
+        .get(installed..)
+        .ok_or_else(|| format!("unsupported project schema version {version}"))?;
+    Ok(prerelease_workflow
+        .then_some(MIGRATION_TASK_PRIORITY)
+        .into_iter()
+        .chain(pending.iter().copied()))
 }
 
 /// Hosts populate the principal, replay ID, and inclusive replay deadline
@@ -328,7 +366,18 @@ fn dispatch_with_context(
                 .register_action_run(id)
                 .map(|body| Reply { status: 200, body });
         }
-        ("POST", ["tasks", _, "actions", "purge"]) => false,
+        ("POST", ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events"]) => false,
+        ("POST", ["workflow", "review-authority"]) => true,
+        ("GET", ["tasks", id, "workflow", "artifacts", sha256]) => {
+            return operation
+                .read_workflow_artifact(id, sha256)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "workflow"]) => {
+            return operation
+                .read_workflow(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "status"]) => {
             return operation
                 .get_task_status(id)
@@ -412,6 +461,7 @@ fn dispatch_with_context(
         ["search", "rebuild"] => operation.rebuild_search(),
         ["phases"] => operation.create_workflow_phase(),
         ["phases", "authority"] => operation.designate_phase_authority(),
+        ["workflow", "review-authority"] => operation.designate_workflow_reviewer(),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),
         ["phases", id, "prerequisites"] => operation.add_phase_prerequisite(id),
@@ -419,6 +469,7 @@ fn dispatch_with_context(
             operation.override_phase_prerequisite(id, producer)
         }
         ["tasks", id, "accept"] => operation.accept_workflow_task(id),
+        ["tasks", id, "workflow", "events"] => operation.apply_workflow_event(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),

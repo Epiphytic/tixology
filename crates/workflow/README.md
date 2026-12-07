@@ -102,3 +102,182 @@ consumes caller-supplied state, facts, and evidence. Durable per-tix state,
 lease-generation checks for package transitions, and server replay belong to
 [W2c](../../docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence).
 [Current task loop](../../docs/task-loop.md).
+
+## Phase intake in the runtime draft
+
+The preproduction server can pin a built-in digest at first acceptance and
+record an independent phase dependency review for the predetermined-tree
+package. A project coordinator uses the existing workflow approval authority
+to accept a newly scoped task. Supply `workflow_digest` on the signed
+`POST /tasks/ID/accept` request. A separate authorized reviewer can inspect
+the pinned state, current work revision, and each step's availability:
+
+```sh
+tix workflow status ID
+```
+
+For the supported phase review step, submit the following fields to
+`tix request POST /tasks/ID/workflow/events --json FILE`. Use the digest,
+state, transition, and revision from the task's current response.
+
+```json
+{
+  "idempotency_key": "approve-phase-dependencies",
+  "workflow_digest": "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c",
+  "transition": "https://tixology.dev/workflows/reviewed-build#accept-phase-transition",
+  "expected_state": "https://tixology.dev/workflows/reviewed-build#phase-dependency-review",
+  "expected_revision": 1
+}
+```
+
+The server checks the signer's live workflow approval grant and independence
+from the acceptor and assigned builder. Assign the builder before pinning. It checks the work revision and live
+prerequisites, then saves the resulting state and receipt in one transaction.
+An equivalent retry with the same operation key returns the receipt while its
+signer retains review scope. Readers of the task can inspect receipt metadata. The evidence digest and
+full grant and prerequisite snapshots stay in server storage. The review
+snapshot allows up to 256 task and phase prerequisite entries combined.
+
+The phase decision advances the package to enrollment. Managed work stays
+out of the legacy builder queue. Use a disposable server for this development
+runtime.
+
+### Trusted enrollment on the development runtime
+
+For either built-in workflow, the caller that pins a tix may designate an
+enrollment issuer in the signed acceptance request using `enrollment_issuer`
+with `workflow_digest`. The designation is immutable once set. The original
+acceptor can supply a missing issuer on an existing open pin using the same
+workflow digest.
+
+The designated issuer uses signed `POST /tasks/provision` with
+`workflow_enrollment` containing `task`, `digest`, and `revision`. The request
+must set `nogrants: true` and include nondelegable read and claim grants rooted
+at the tix path. It may include a write grant rooted at the same path. The
+server checks that independent intake reviewed this revision, its prerequisites
+are ready, and the provisioned identity matches any preassigned builder. The
+issuer and builder must be distinct from the intake reviewer and outside its
+delegation lineage. The issuer also needs delegation authority independent of
+the builder for each grant in the provision. A replacement provision requires the previous scope to be
+inactive. The
+claim grant becomes evidence linked to this tix, package digest, and revision
+in the provisioning transaction.
+
+The builder proves possession of the provisioned key by signing
+`POST /tasks/ID/workflow/events` for the `enroll-transition`, with the
+`enrollment_grant_id` from provisioning. The server checks live delegated
+authority, separation from the intake reviewer, and the same pin and
+revision before atomically advancing to `artifact-ready`. Exact retries
+return the recorded receipt while the applicable authority remains live, even
+if a prerequisite later becomes stale.
+The receipt exposes the state change and actor. The grant, lineage, and
+proof remain private workflow evidence.
+
+This evidence establishes project-scoped credential provisioning and
+possession. Physical checkout state requires a separately trusted host
+signal. The development runtime still fences managed tix from the legacy
+ready, watch, and claim paths.
+
+### Builder artifact handoff
+
+For either built-in workflow, the enrolled builder signs
+`POST /tasks/ID/workflow/events` with the full
+`https://tixology.dev/workflows/reviewed-build#submit-transition` IRI, the
+`artifact-ready` state IRI, the pinned workflow digest, the effective work
+revision, an idempotency key, and the same `enrollment_grant_id` recorded at
+enrollment. Include an `artifact` object with `base` and `head` Git commit
+hashes, the lowercase `sha256` of the patch bytes, and the UTF-8 `patch`.
+Generate the same byte representation that the reviewer CLI checks:
+
+```sh
+git --no-pager --no-replace-objects -c core.quotePath=true \
+  -c diff.suppressBlankEmpty=false diff \
+  --binary --full-index --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ \
+  --diff-algorithm=myers --indent-heuristic --find-renames=50% --no-relative \
+  -U3 --inter-hunk-context=0 -O/dev/null --submodule=short --ignore-submodules=none \
+  BASE HEAD --
+```
+
+Use matching Git versions and patch-affecting repository settings for build and
+review. For an earlier artifact with abbreviated index lines, the CLI also checks
+the exact historical format. Its index abbreviations can vary by repository.
+The patch limit is 32 KiB and the signed JSON envelope limit is 64 KiB,
+including any JSON escaping.
+
+The server hashes the supplied bytes and commits the immutable patch,
+transition receipt, and `ontology-ready` state together. Sign a new request
+with the same input and operation key to retrieve the original receipt while
+the enrollment grant remains live. A changed request using that key
+conflicts. If the grant is revoked before submission, the builder loses the
+ability to advance. Recovery with a new builder requires a role reassignment
+transition.
+
+Readers with task read authority can discover the digest and other artifact
+metadata at `GET /tasks/ID/workflow` and retrieve the bytes at
+`GET /tasks/ID/workflow/artifacts/SHA256`. The server validates the byte
+digest and records the builder's signed commit IDs.
+
+### Approval of an exact artifact
+
+Both built-in workflow digests support ontology approval followed by technical
+approval. The immutable 1.0 packages name the technical step
+`approve-tix-transition` and its state `tix-ready`. In these pins the second
+approval is the required technical review. The optional tix-authorization
+gate and integration adapter are unavailable. Status exposes the installed
+`review_stage` as `ontology` or `technical`.
+
+The project workflow root designates a live task APPROVE grant using
+`POST /workflow/review-authority` with
+`{"grant":"GRANT_ID","stage":"ontology"}` or
+`{"grant":"GRANT_ID","stage":"technical"}`. Use a distinct grant for each
+stage. Ordinary phase approval does not confer artifact review authority.
+The server requires task read authority and the live designated review
+grant on the task path. It checks the reviewer and grant ancestry against
+the builder and enrollment issuer, and requires that the technical reviewer
+be independent of the ontology reviewer and their approval lineage.
+
+After inspecting the artifact and the Git objects in a trusted reviewer
+repository, run the applicable approval command with the review findings:
+
+```sh
+tix workflow review TASK ontology --artifact PATCH_SHA256 --repo /path/to/repo \
+  --operation-key ONTOLOGY_OPERATION --findings 'Ontology review findings'
+tix workflow review TASK technical --artifact PATCH_SHA256 --repo /path/to/repo \
+  --ontology-event ONTOLOGY_EVENT_ID --operation-key TECHNICAL_OPERATION \
+  --findings 'Technical review findings'
+```
+
+Use `event_id` from the ontology approval receipt for the technical command.
+The CLI retrieves the named artifact, checks the patch byte length and SHA-256,
+requires both declared objects to be local Git commits, and byte-compares
+the stored patch to the diff of those commits. Git replacement objects,
+external diff, text conversion and lazy fetching are disabled. The command
+uses a trusted local Git executable and repository without checking out,
+applying, building, pushing or fetching the patch. Separate reviewer OS
+custody protects the signer, executable and Git repository from the builder.
+
+The CLI then signs the task URL, exact pin, state and effective work revision
+with an attestation naming the artifact event, patch SHA-256, base, head and
+findings. The technical attestation also names the ontology approval event.
+The server accepts body-bound Nostr and JWT/OIDC DPoP review requests. It
+authenticates the independent scoped reviewer and checks the attestation
+against the stored artifact and prior approval. The reviewer is trusted
+to use the CLI verification or independently perform the same Git check.
+Neither host accesses a Git repository or treats findings as executable.
+The workflow transaction records the decision and advances the pinned
+state together. Status exposes the recorded attestation under
+`artifact_reviews`. Repeating the same command and operation key with live
+review authority returns the original receipt.
+
+The 1.0 pins support one artifact and one approval per stage. A reviewer
+with changes to request withholds approval. A changed work revision
+blocks review of the original artifact. These pins remain at their current
+state in either case. Rework needs a versioned package with a
+review-to-rework transition, generation-scoped artifact and review receipts,
+a new submission transition, and invalidation of all approvals on the
+superseded artifact. Existing pins require an authorized migration before
+entering that path. Integration-ready records completion of review only.
+
+Run `python3 qa/workflow_artifact_recovery.py` from the repository root to
+verify retrieval and review replay across abrupt host restarts on SQLite
+and local workerd. Add `--patch-bytes 32768` to exercise the patch size limit.

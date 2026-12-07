@@ -20,8 +20,8 @@ use tixology_domain::{
     authorize_deployment_bootstrap, authorize_federated_watch, authorize_federated_watch_event,
     deployment_projection_pending, deployment_snapshot_page, deployment_version,
     dispatch_authenticated_project, dispatch_deployment, drain_watch_events, next_action_deadline,
-    next_deadline, parse_root_recipient, reap_action_evidence, reap_expired,
-    require_legacy_authority,
+    next_deadline, parse_root_recipient, pending_project_migrations, reap_action_evidence,
+    reap_expired, require_legacy_authority,
 };
 
 use crate::watch::{Subscription, WatchHub};
@@ -577,10 +577,7 @@ fn migrate(connection: &mut Connection) -> Result<(), Box<dyn Error + Send + Syn
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Re-read after obtaining the write lock in case another request migrated first.
     let version = schema_version(&transaction)?;
-    let pending = MIGRATIONS
-        .get(version as usize..)
-        .ok_or_else(|| format!("unsupported schema version {version}"))?;
-    for migration in pending {
+    for migration in pending_project_migrations(&Sqlite(&transaction), version as usize)? {
         transaction.execute_batch(migration)?;
     }
     transaction.pragma_update(None, "user_version", MIGRATIONS.len() as u32)?;
@@ -692,6 +689,106 @@ mod scheduler_tests {
                 .status,
             200
         );
+    }
+
+    #[test]
+    fn migration_adds_priority_to_prerelease_workflow_pins() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        for migration in &MIGRATIONS[..15] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection
+            .execute_batch(include_str!(
+                "../../../migrations/0017_workflow_packages.sql"
+            ))
+            .unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO nodes (id, path, title) VALUES ('work', '/task/work/', 'Work');
+                 INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+                 VALUES ('digest', 'urn:workflow', '1', 'fixture');
+                 INSERT INTO task_workflow_pins (task_id, digest, state)
+                 VALUES ('work', 'digest', 'urn:state:pending');",
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 16).unwrap();
+
+        migrate(&mut connection).unwrap();
+        let pin = connection
+            .query_row(
+                "SELECT priority, digest, state, enrollment_issuer FROM nodes
+                 JOIN task_workflow_pins ON task_id = nodes.id WHERE nodes.id = 'work'",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, u8>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            pin,
+            (100, "digest".into(), "urn:state:pending".into(), None)
+        );
+    }
+
+    #[test]
+    fn migration_preserves_prerelease_workflow_artifact() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        for migration in MIGRATIONS[..15].iter().chain(&MIGRATIONS[16..20]) {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO nodes (id, path, title) VALUES ('work', '/task/work/', 'Work');
+                 INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+                 VALUES ('digest', 'urn:workflow', '1', 'fixture');
+                 INSERT INTO task_workflow_pins (task_id, digest, state)
+                 VALUES ('work', 'digest', 'urn:state:submitting');
+                 INSERT INTO workflow_transition_receipts
+                 (task_id, transition, digest, from_state, to_state, actor, event_id, idempotency_key,
+                  request_digest, work_revision, acceptance_actor, authority_grant, authority_lineage,
+                  evidence, evidence_digest, recorded_at)
+                 VALUES ('work', 'urn:submit', 'digest', 'urn:state:submitting', 'urn:state:review',
+                         'actor', 'event', 'key', 'request', 1, 'acceptor', 'grant', '[]', '{}',
+                         'evidence', 2);
+                 INSERT INTO workflow_artifacts (task_id, transition, sha256, base, head, bytes, patch)
+                 VALUES ('work', 'urn:submit', 'sha', 'base', 'head', 4, 'diff');",
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 19).unwrap();
+
+        migrate(&mut connection).unwrap();
+        assert_eq!(
+            schema_version(&connection).unwrap() as usize,
+            MIGRATIONS.len()
+        );
+        let review_grants: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM workflow_review_authority",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(review_grants, 0);
+        let upgraded = connection
+            .query_row(
+                "SELECT n.priority, a.patch FROM nodes n
+                 JOIN workflow_artifacts a ON a.task_id = n.id WHERE n.id = 'work'",
+                [],
+                |row| Ok((row.get::<_, u8>(0)?, row.get::<_, String>(1)?)),
+            )
+            .unwrap();
+        assert_eq!(upgraded, (100, "diff".to_owned()));
     }
 
     #[test]
