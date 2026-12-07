@@ -298,10 +298,12 @@ t: dt:authority\/export_history.rs, q:memory.rs.
 u: :specification;
 l: 'Filtered WebSocket watches';
 c: 'GET /watch authenticates the HTTP upgrade and selects one scope, either a tix ID, a canonical tix branch, the tix queue or the approvals queue. Tix and branch subscriptions support open, claimed and completed status filters. Branch subscriptions require read authority over the entire branch. The live stream sends ID, path and status for matching committed changes. A failed transaction publishes no event. Creation emits open and lease expiry can emit open without incoming traffic.';
+c: 'GET /tasks/{id}/status requires read access to the tix. The response includes the claimant, claim generation and lease expiry only when the lease has not expired and the claimant still has claim authority. The response omits lease secrets.';
 i: d:watch.rs, m:0005_watch.sql, n:watch.rs,
   w:lib.rs;
-t: pp:, wp:, q:watch.rs,
-  dt:authority\/watch.rs.
+t: pp:, wp:, q:watch.rs, dt:actions.rs,
+  dt:authority\/watch.rs;
+r:seeAlso :localAgentActivityDashboard.
 
 :watchRecovery a k:;
 u: :watches;
@@ -501,8 +503,23 @@ i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
   cl:agent.rs, recoveryLockCounters:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md;
 t: qa:live_agent_workflow.py, ac:, pp:,
   wp:, <crates/workflow/tests/handoff_conformance.rs>;
+c: 'The local agent activity dashboard shows readable phase and tix status and accepted activity. It uses a separate read-scoped viewer.';
+i: cl:dashboard.rs;
+t: ct:dashboard.rs;
 r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning,
-  :phasedCoordinatorGuidance.
+  :phasedCoordinatorGuidance, :localAgentActivityDashboard.
+
+:localAgentActivityDashboard a k:;
+u: :agentWorkflows;
+l: 'Local agent activity dashboard';
+c: 'Run tix dashboard with a readable phase or tix ID and a separate viewer. Use a provisioned viewer identity with a read grant for the task subtree or a dedicated OIDC bearer profile. The CLI rejects the enrolled working identity and limits service requests to dashboard reads. The CLI listens on 127.0.0.1 and opens the browser with a single-use launch link. The local server exchanges the launch secret for an HttpOnly session cookie and redirects to a clean URL. It checks the Host header and rejects foreign origins.';
+c: 'The phase view shows up to 128 readable tix. It counts the displayed tix by status. It shows a prerequisite only when both tix are visible and marks incomplete prerequisites. The tix view shows status and last activity. It shows the latest accepted comment with its author and time. The timeline has filters for comments, Git activity and file changes. The run view shows accepted histories with host, task, worktree, branch, HEAD, paths and commits when the evidence supplies them. It marks detached HEAD. The viewer shows current claimant, claim generation and lease expiry when the service confirms them. The optional local reader shows a pending report count for an accepted run only when the current claim, project, tix, run and enrolled worktree match. When the worktree is absent or the claim changes, the count becomes unavailable. Accepted history remains visible while the service permits the tix read.';
+c: 'A watch signals status changes. The dashboard also polls while the page is visible. It bounds refresh work and the number of retained rows. When the service requires action cursor resync, the dashboard clears the cached actions and starts again with a fresh cursor. When the service cannot confirm access, the dashboard clears the view. It shows when accepted activity instrumentation is unavailable.';
+i: cl:dashboard.rs, cl:dashboard\/http.rs, cl:dashboard\/projection.rs, cl:dashboard\/local.rs, cl:dashboard\/invalidation.rs,
+  cl:dashboard\/dashboard.js, cl:agent.rs, cl:lifecycle.rs, <crates/cli/README.md#open-the-local-dashboard>;
+t: ct:dashboard.rs, cl:dashboard\/http\/tests.rs, cl:dashboard\/projection\/tests.rs, cl:dashboard\/native_tests.rs,
+  qa:dashboard_browser.mjs, q:watch.rs;
+r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity.
 
 :phasedCoordinatorGuidance a k:;
 u: :agentWorkflows;
@@ -728,9 +745,10 @@ u: :memory;
 l: 'Scoped suggestions, approvals and decision audit';
 c: 'Authenticated callers may suggest a tix title or description edit, a direct follow-up, or scoped RDF edits with base revisions. Suggestion requires read and suggest on affected scopes. Review requires read and either write or independent approve on those scopes. A signer cannot approve their own proposal. Approval rechecks the proposer and reviewer privileges and the current mutation constraints, including active claim guards. A stale or ineligible proposal records its outcome without applying the change. The transaction records the actor, outcome and resulting revisions with any applied change. A follow-up approval creates an unassigned tix. GET /proposals lists only pending proposals from other signers that the caller may review. GET /history/proposals/outcomes lists settled, immutable review outcomes within the caller’s current scope. The CLI supports signed suggestion submission, inspection, approval and rejection and an interactive approvals view.';
 i: d:proposals.rs, d:authority.rs,
-  d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs;
-t: qa:live_agent_workflow.py, qa:approval_tui.py, pp:,
+  d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs, cl:retry\/approval.rs;
+t: qa:live_agent_workflow.py, qa:approval_tui.py, qa:approval_recovery.py, pp:,
   wp:;
+c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
 r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake.
 
 :recoverReviewedTicketEdit a k:;
@@ -914,7 +932,16 @@ l: 'Synthetic qualification of ordered host request inputs';
 c: 'The in-memory QA fixture projects decoded synthetic request events in system and message order, associates child attempts with an explicit handoff map, preserves separate request attempt IDs, and retains only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps. Phase P still requires an authentic Claude child join and pre-persistence redaction evidence from a first receiver, plus qualifying assembled delivery evidence for Codex.';
 i: qa:host_delivery_contract.py;
 t: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md;
-r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery.
+r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery,:claudeOtlpMetadataPreflight.
+
+:claudeOtlpMetadataPreflight a k:;
+u: :hostDeliveryQualification;
+l: 'Claude Code metadata-only OTLP preflight';
+c: 'The QA preflight starts a disposable Claude Code session and sets its launcher content logging flags to off. Managed settings can override launcher flags. A receiver on 127.0.0.1 processes OTLP logs in memory. The preflight requires a successful session and a user_prompt event with the random probe marker. It rejects recognized body events and unredacted content attributes in matching records. It rejects unknown attributes on the matching user_prompt event. It discards session output and received event data.';
+c: 'Keep inline request bodies disabled until an authorized disposable profile or host permits loopback export and the metadata preflight succeeds. Phase P requires Claude parent and child request evidence with a verified handoff and redaction before persistence. Codex requires evidence of assembled requests before raw persistence. The Phase P exit gate also requires completion, retry, timing, and profiling overhead evidence from real host runs. Phase 0 starts after the Phase P exit gate passes.';
+i: qa:claude_delivery_preflight.py;
+t: qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md;
+r:seeAlso :requireClaudeOtlpMetadataPreflight.
 
 :executionTraceReports a k:;
 u: :verification;
@@ -940,10 +967,13 @@ l: 'Reconcile a native CLI approval and retry a retained-work rejection once';
 c: 'For a bodyless approval POST within the recovery budget, the CLI uses the same principal to read the exact proposal under current review authority and excludes self-review. After a retained-work HTTP 409, a pending tix edit is eligible for one retry. Signed reads must show the same proposal intent, completed tix status and the unchanged target base version. The service rechecks review authority and mutation constraints on the retry. Recovery returns an approved, stale or ineligible disposition confirmed by signed proposal readback for the same reviewer. An approved tix edit must name the target and exact successor revision in the receipt. A lost reply permits receipt reconciliation only. An unconfirmed recovery returns exit 3 and directs the reviewer to inspect the proposal and target before another approval. The PR 39 helper disables native recovery in its approval child to preserve the attempt count in its own receipt. Its read probes inherit the bounded caller budget and still allow one initial read at zero.';
 i: recoveryHead:crates\/cli\/src\/retry\/approval.rs, recoveryHead:crates\/cli\/src\/retry.rs,
   cliRecovery:crates\/cli\/src\/agent.rs, recoveryFollowup:integrations\/agent-turn\/scripts\/review-apply.py,
-  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py;
+  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+  cl:retry.rs, cl:retry\/approval.rs, cl:session.rs;
+c: 'If the retained-work wait ends at the recovery deadline or because of SIGINT, SIGTERM or SIGHUP before the retry, the CLI returns exit 3 with empty stdout. If the last observations still support a pending proposal, stderr reports that the CLI last saw the proposal pending. Use tix approvals show with the proposal ID to check the current decision. When retained work ends, run tix approve with the same ID only if the proposal is still pending and the reviewed version still matches.';
+c: 'During the retained-work backoff, the CLI checks for a signal between sleeps of at most 50 milliseconds. If a later read shows a changed proposal intent, a different target or base version, or an invalid proposal identity, proposer or task status, the CLI gives the general instruction to inspect the proposal and target. If a later read shows that the proposal is no longer pending, the CLI gives the same instruction if it cannot confirm the outcome.';
 t: recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs, recoveryHead:qa\/approval_recovery.py,
-  recoveryFollowup:qa\/test_review_apply.py;
-r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange.
+  recoveryFollowup:qa\/test_review_apply.py, cl:retry\/approval\/tests.rs, qa:approval_recovery.py;
+r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange, :pendingApprovalWaitChange.
 
 :cliWatchRecovery a k:;
 u: :cli;

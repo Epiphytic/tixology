@@ -248,7 +248,48 @@ tixology status review
 
 A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. It accepts exactly one scope, `--task` or `--branch`. Use `--status open`, `claimed`, or `completed` to filter events. A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin without using HTTP proxy settings. HTTPS origins use certificate-verified WebSockets.
 
+The status response includes `claimant`, `generation`, and `expires_at` for a current claim with valid authority.
+These fields are absent when the status read cannot confirm an active claim.
+The status response does not contain the lease token.
+
 Watches start with future changes and do not replay missed events. TCP keepalive probes an idle connection after 30 seconds without sending WebSocket messages. Transient disconnects, including close code 1001, start bounded reconnection. A healthy idle watch can wait longer than 15 seconds. After an interruption, use `tixology status ID` to refresh a tix snapshot. The claim and approval queue waiters automatically recheck the queue after subscribing.
+
+## Open the local dashboard
+
+Make a separate viewer identity with a read grant for the task subtree.
+Use a signing identity with permission to delegate a read grant for that subtree.
+For example, run this command for the `/task/review/` subtree.
+
+```sh
+tix subagent new --nogrants --grant read:/task/review/ --identity-out viewer.json
+```
+
+Start the dashboard outside an agent signing session.
+
+```sh
+tix dashboard review --viewer-identity viewer.json
+```
+
+You can also use a separate [OIDC bearer profile](../../docs/federated-auth.md#sign-in-through-an-openid-provider).
+Set `dpop` to `false`.
+Give the profile's principal a `read` grant for the task subtree.
+Select the profile with `--viewer-profile`.
+
+Replace `review` with the ID of a readable phase or task.
+The CLI opens the dashboard in the system browser on `127.0.0.1`.
+Stop the CLI to close the dashboard session.
+
+The phase view shows up to 128 readable tix and their visible prerequisites.
+Open a tix to see its status, accepted comments and timeline.
+Select **Agent runs** to see the accepted run history.
+The viewer shows the current claimant, claim generation and lease expiry when the status response supplies these values.
+The service supplies these values only for an active claim with valid authority.
+
+For local report counts, use `--activity-reader` with the absolute path to `activity.py` from a trusted agent-turn plugin.
+Start the dashboard in the same Git repository.
+With a verified current claim, the reader can show a pending report count for a matching run in an enrolled worktree.
+The dashboard shows accepted run history while the service permits reads of the task.
+The dashboard clears the view when it cannot confirm access.
 
 ## Review transient recovery after a run
 
