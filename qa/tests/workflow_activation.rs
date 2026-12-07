@@ -738,23 +738,45 @@ fn activation_of_either_admitted_version_fences_only_future_explicit_pins() {
     }
 }
 
+fn provision_enrollment(
+    p: &Project,
+    id: &str,
+    digest: &str,
+    revision: &Value,
+    issuer: u8,
+    builder: u8,
+    key: &str,
+    status: u16,
+) -> Value {
+    let node = p.check(1, "GET", &format!("/nodes/{id}"), None, 200);
+    let branch = &node["path"];
+    post(
+        p,
+        issuer,
+        "/tasks/provision",
+        json!({
+            "idempotency_key":key,"assignee":pubkey(builder),"nogrants":true,
+            "grants":[{"action":"claim","branch":branch},{"action":"read","branch":branch}],
+            "workflow_enrollment":{"task":id,"digest":digest,"revision":revision}
+        }),
+        status,
+    )
+}
+
 fn ontology_review_step(p: &Project, id: &str, digest: &str) -> Value {
     use sha2::{Digest, Sha256};
 
     let state = workflow(p, id);
     let revision = &state["work_revision"];
     let route = format!("/tasks/{id}/workflow/events");
-    let branch = format!("/task/release/{id}/");
-    let provision = post(
+    let provision = provision_enrollment(
         p,
+        id,
+        digest,
+        revision,
         6,
-        "/tasks/provision",
-        json!({
-            "idempotency_key":format!("worktree-{id}"),
-            "assignee":pubkey(4),"nogrants":true,
-            "grants":[{"action":"claim","branch":branch},{"action":"read","branch":branch}],
-            "workflow_enrollment":{"task":id,"digest":digest,"revision":revision}
-        }),
+        4,
+        &format!("worktree-{id}"),
         201,
     );
     let grant = &provision["grants"][0]["id"];
@@ -794,14 +816,7 @@ fn ontology_review_step(p: &Project, id: &str, digest: &str) -> Value {
     step.clone()
 }
 
-#[test]
-fn admitted_phase_package_exposes_the_same_artifact_review_stage_as_the_builtin() {
-    let p = project();
-    let body = canary(TREE_SOURCE);
-    let digest = body["digest"].as_str().unwrap();
-    post(&p, 1, PACKAGES, body.clone(), 200);
-
-    phase(&p);
+fn review_and_issuer_grants(p: &Project) {
     for (grant, recipient, actions, delegable) in [
         ("phase-reviewer", 2, json!(["read", "approve"]), false),
         (
@@ -812,7 +827,7 @@ fn admitted_phase_package_exposes_the_same_artifact_review_stage_as_the_builtin(
         ),
     ] {
         post(
-            &p,
+            p,
             1,
             "/grants",
             json!({"id":grant,"parent_id":"root-task","recipient":pubkey(recipient),
@@ -821,12 +836,23 @@ fn admitted_phase_package_exposes_the_same_artifact_review_stage_as_the_builtin(
         );
     }
     post(
-        &p,
+        p,
         1,
         "/phases/authority",
         json!({"grant":"phase-reviewer"}),
         201,
     );
+}
+
+#[test]
+fn admitted_phase_package_exposes_the_same_artifact_review_stage_as_the_builtin() {
+    let p = project();
+    let body = canary(TREE_SOURCE);
+    let digest = body["digest"].as_str().unwrap();
+    post(&p, 1, PACKAGES, body.clone(), 200);
+
+    phase(&p);
+    review_and_issuer_grants(&p);
 
     let mut stages = Vec::new();
     for (id, digest) in [("old", TREE), ("alternate", digest)] {
@@ -858,21 +884,7 @@ fn migration_project() -> (Project, Value, Value) {
     let p = project();
     phase(&p);
     task(&p, "managed", "/task/release/managed/");
-    post(
-        &p,
-        1,
-        "/grants",
-        json!({"id":"migration-phase-reviewer","parent_id":"root-task","recipient":pubkey(2),
-               "branch":"/task/release/","actions":["read","approve"]}),
-        201,
-    );
-    post(
-        &p,
-        1,
-        "/phases/authority",
-        json!({"grant":"migration-phase-reviewer"}),
-        201,
-    );
+    review_and_issuer_grants(&p);
     let accepted = accept(
         &p,
         "managed",
@@ -949,6 +961,13 @@ fn pin_migration_preserves_unstarted_work_and_fences_old_signed_actions() {
     assert_eq!(receipt["state"], initial_state);
     assert_eq!(receipt["work_revision"], before["work_revision"]);
     assert_eq!(receipt["activation_generation"], 1);
+    for field in [
+        "source_transition",
+        "source_event_id",
+        "source_workflow_digest",
+    ] {
+        assert!(receipt.get(field).is_none(), "{field}: {receipt}");
+    }
     assert_eq!(receipt["generation"], 1);
     assert_eq!(receipt["actor"], pubkey(1));
     assert_eq!(receipt["event_id"], signed_event["id"]);
@@ -1231,15 +1250,18 @@ fn pin_migration_replay_is_bound_to_the_signed_task_route() {
 }
 
 #[test]
-fn pin_migration_refuses_a_reviewed_task_and_preserves_its_signed_receipt() {
+fn pin_migration_refuses_a_task_with_a_submitted_artifact() {
     let (p, _, admission) = migration_project();
     let target = admission["digest"].as_str().unwrap();
     let review = phase_review_request(&workflow(&p, "managed"), TREE);
     let events = "/tasks/managed/workflow/events";
     let receipt = post(&p, 2, events, review.clone(), 200);
+    ontology_review_step(&p, "managed", TREE);
     let before = workflow(&p, "managed");
-    assert_eq!(before["workflow"]["state"], format!("{BUILD}enrollment"));
-    assert_eq!(before["receipts"], json!([receipt]));
+    assert_eq!(
+        before["workflow"]["state"],
+        format!("{BUILD}ontology-ready")
+    );
     write(&p, request(TREE_IRI, Some(target), 0, "select-canary"), 200);
 
     post(
@@ -1283,4 +1305,462 @@ fn concurrent_pin_migrations_have_one_winner() {
     assert_eq!(after["workflow"]["digest"], target);
     assert_eq!(after["pin_migration_generation"], 1);
     assert_eq!(after["pin_migrations"], json!([winner]));
+}
+
+const EVENTS: &str = "/tasks/managed/workflow/events";
+
+fn select_version(p: &Project, source: &str, iri: &str, generation: u64) -> String {
+    let version = format!("1.0.{generation}+project.reviewed");
+    let admitted = post(
+        p,
+        1,
+        PACKAGES,
+        package_request(&versioned(source, &version)),
+        200,
+    );
+    let digest = admitted["digest"].as_str().unwrap();
+    write(
+        p,
+        request(
+            iri,
+            Some(digest),
+            generation - 1,
+            &format!("select-{generation}"),
+        ),
+        200,
+    );
+    digest.to_owned()
+}
+
+fn assert_reviewed_migration(p: &Project, target: &str, generation: u64, intake: &Value) -> Value {
+    let before = workflow(p, "managed");
+    let body = migration_request(
+        &before,
+        target,
+        generation - 1,
+        generation,
+        &format!("relabel-{generation}"),
+    );
+    let bytes = body.to_string();
+    let auth = p.signed(1, "POST", MIGRATE, bytes.as_bytes());
+    let event: Value = serde_json::from_slice(
+        &STANDARD
+            .decode(auth.strip_prefix("Nostr ").unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    let (status, raw) = p.send("POST", MIGRATE, bytes.as_bytes(), Some(&auth));
+    assert_eq!(
+        status, 200,
+        "reviewed migration generation {generation}: {raw}"
+    );
+    let receipt: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(receipt["generation"], generation);
+    assert_eq!(receipt["event_id"], event["id"]);
+    assert_eq!(receipt["actor"], pubkey(1));
+    assert_eq!(receipt["activation_generation"], generation);
+    assert_eq!(receipt["old_digest"], before["workflow"]["digest"]);
+    assert_eq!(receipt["new_digest"], target);
+    assert_eq!(receipt["state"], intake["to_state"]);
+    assert_eq!(receipt["work_revision"], intake["work_revision"]);
+    assert_eq!(receipt["source_transition"], intake["transition"]);
+    assert_eq!(receipt["source_event_id"], intake["event_id"]);
+    assert_eq!(receipt["source_workflow_digest"], intake["workflow_digest"]);
+    assert_eq!(signed_post(p, 1, MIGRATE, &body), (200, raw));
+    let after = workflow(p, "managed");
+    assert_eq!(after["workflow"]["digest"], target);
+    assert_eq!(after["workflow"]["state"], intake["to_state"]);
+    assert_eq!(after["receipts"], json!([intake]));
+    assert_eq!(after["pin_migration_generation"], generation);
+    assert_eq!(
+        after["pin_migrations"].as_array().unwrap().len(),
+        generation as usize
+    );
+    assert_eq!(after["pin_migrations"][generation as usize - 1], receipt);
+    assert_eq!(
+        p.check(2, "GET", "/tasks/managed/workflow", None, 200)["pin_migrations"],
+        after["pin_migrations"]
+    );
+    p.check(3, "GET", "/tasks/managed/workflow", None, 404);
+    receipt
+}
+
+#[test]
+fn phase_reviewed_pin_migrates_and_enrolls_with_the_original_independent_reviewer() {
+    let (p, _, _) = migration_project();
+    let intake = post(
+        &p,
+        2,
+        EVENTS,
+        phase_review_request(&workflow(&p, "managed"), TREE),
+        200,
+    );
+    let target = select_version(&p, TREE_SOURCE, TREE_IRI, 1);
+    let before = workflow(&p, "managed");
+    let mut stale = migration_request(&before, &target, 0, 1, "stale-reviewed-revision");
+    stale["expected_work_revision"] = json!(before["work_revision"].as_i64().unwrap() + 1);
+    post(&p, 1, MIGRATE, stale, 409);
+    assert_eq!(workflow(&p, "managed"), before);
+    assert_reviewed_migration(&p, &target, 1, &intake);
+    let target = select_version(&p, TREE_SOURCE, TREE_IRI, 2);
+    let before = workflow(&p, "managed");
+    post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&before, &target, 0, 2, "stale-reviewed-generation"),
+        409,
+    );
+    assert_eq!(workflow(&p, "managed"), before);
+    assert_reviewed_migration(&p, &target, 2, &intake);
+    provision_enrollment(
+        &p,
+        "managed",
+        &target,
+        &intake["work_revision"],
+        6,
+        2,
+        "reviewer-is-builder",
+        403,
+    );
+    provision_enrollment(
+        &p,
+        "managed",
+        &target,
+        &intake["work_revision"],
+        2,
+        4,
+        "wrong-issuer",
+        403,
+    );
+    ontology_review_step(&p, "managed", &target);
+    let after = workflow(&p, "managed");
+    assert_eq!(after["receipts"][0], intake);
+    assert_eq!(after["artifact"]["workflow_digest"], target);
+}
+
+#[test]
+fn phase_reviewed_pin_refuses_historical_enrollment_authority() {
+    let (p, _, _) = migration_project();
+    let intake = post(
+        &p,
+        2,
+        EVENTS,
+        phase_review_request(&workflow(&p, "managed"), TREE),
+        200,
+    );
+    let provision = provision_enrollment(
+        &p,
+        "managed",
+        TREE,
+        &intake["work_revision"],
+        6,
+        4,
+        "old-authority",
+        201,
+    );
+    for grant in provision["grants"].as_array().unwrap() {
+        post(
+            &p,
+            6,
+            &format!("/grants/{}/revoke", grant["id"].as_str().unwrap()),
+            json!({}),
+            200,
+        );
+    }
+    let target = select_version(&p, TREE_SOURCE, TREE_IRI, 1);
+    let before = workflow(&p, "managed");
+    assert_eq!(before["workflow"]["state"], format!("{BUILD}enrollment"));
+    post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&before, &target, 0, 1, "after-enrollment-grant"),
+        409,
+    );
+    assert_eq!(workflow(&p, "managed"), before);
+}
+
+#[test]
+fn phase_reviewed_pin_refuses_the_original_reviewer_as_designated_issuer() {
+    let p = project();
+    phase(&p);
+    review_and_issuer_grants(&p);
+    task(&p, "managed", "/task/release/managed/");
+    accept(
+        &p,
+        "managed",
+        json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(2)}),
+        200,
+    );
+    let intake = post(
+        &p,
+        2,
+        EVENTS,
+        phase_review_request(&workflow(&p, "managed"), TREE),
+        200,
+    );
+    let target = select_version(&p, TREE_SOURCE, TREE_IRI, 1);
+    assert_reviewed_migration(&p, &target, 1, &intake);
+    provision_enrollment(
+        &p,
+        "managed",
+        &target,
+        &intake["work_revision"],
+        2,
+        4,
+        "reviewer-is-issuer",
+        403,
+    );
+    assert_eq!(workflow(&p, "managed")["receipts"], json!([intake]));
+}
+
+fn suggestion_for_migration() -> (Project, Value) {
+    let p = project();
+    phase(&p);
+    review_and_issuer_grants(&p);
+    task(&p, "parent", "/task/release/parent/");
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({
+            "id":"proposer","parent_id":"root-task","recipient":pubkey(5),
+            "branch":"/task/release/","actions":["read","suggest"]
+        }),
+        201,
+    );
+    let proposal_id = approve_suggestion(&p, "managed");
+    (p, proposal_id)
+}
+
+fn approve_suggestion(p: &Project, id: &str) -> Value {
+    let proposal = post(
+        p,
+        5,
+        "/proposals",
+        json!({"kind":"follow_up","parent_id":"parent","expected_version":1,"id":id,"title":"Approved follow-up"}),
+        201,
+    );
+    let proposal_id = proposal["id"].as_str().unwrap();
+    post(
+        p,
+        2,
+        &format!("/proposals/{proposal_id}/approve"),
+        json!({}),
+        200,
+    );
+    accept(
+        p,
+        id,
+        json!({"workflow_digest":POOL,"enrollment_issuer":pubkey(6)}),
+        200,
+    );
+    proposal["id"].clone()
+}
+
+fn suggestion_intake(before: &Value, digest: &str, proposal_id: &Value) -> Value {
+    json!({
+        "idempotency_key":"suggestion-intake","workflow_digest":digest,
+        "transition":format!("{BUILD}accept-suggestion-transition"),
+        "expected_state":format!("{BUILD}suggestion-review"),
+        "expected_revision":before["work_revision"],"proposal_id":proposal_id
+    })
+}
+
+#[test]
+fn suggestion_reviewed_pin_forwards_the_exact_archived_alternate_intake() {
+    let (p, proposal_id) = suggestion_for_migration();
+    let source = select_version(&p, POOL_SOURCE, POOL_IRI, 1);
+    let before = workflow(&p, "managed");
+    let initial_migration = post(
+        &p,
+        1,
+        MIGRATE,
+        migration_request(&before, &source, 0, 1, "pre-intake"),
+        200,
+    );
+    for field in [
+        "source_transition",
+        "source_event_id",
+        "source_workflow_digest",
+    ] {
+        assert!(
+            initial_migration.get(field).is_none(),
+            "{initial_migration}"
+        );
+    }
+    let step = suggestion_intake(&before, &source, &proposal_id);
+    let bytes = step.to_string();
+    let auth = p.signed(2, "POST", EVENTS, bytes.as_bytes());
+    let (status, original) = p.send("POST", EVENTS, bytes.as_bytes(), Some(&auth));
+    assert_eq!(status, 200, "{original}");
+    let intake: Value = serde_json::from_str(&original).unwrap();
+    assert_eq!(intake["actor"], pubkey(2));
+    assert_eq!(intake["workflow_digest"], source);
+    assert_eq!(intake["to_state"], format!("{BUILD}enrollment"));
+
+    let mut target = select_version(&p, POOL_SOURCE, POOL_IRI, 2);
+    assert_reviewed_migration(&p, &target, 2, &intake);
+    target = select_version(&p, POOL_SOURCE, POOL_IRI, 3);
+    assert_reviewed_migration(&p, &target, 3, &intake);
+    let after = workflow(&p, "managed");
+    let replay_auth = p.signed(2, "POST", EVENTS, bytes.as_bytes());
+    assert_ne!(replay_auth, auth);
+    assert_eq!(
+        p.send("POST", EVENTS, bytes.as_bytes(), Some(&replay_auth)),
+        (200, original.clone())
+    );
+
+    task(&p, "other", "/task/release/other/");
+    accept(&p, "other", json!({"workflow_digest":target}), 200);
+    let other = workflow(&p, "other");
+    post(&p, 2, "/tasks/other/workflow/events", step.clone(), 409);
+    assert_eq!(workflow(&p, "other"), other);
+    post(&p, 3, EVENTS, step.clone(), 404);
+    assert_eq!(workflow(&p, "managed"), after);
+
+    for (field, changed) in [
+        ("idempotency_key", json!("new-intake-key")),
+        ("workflow_digest", json!(POOL)),
+        (
+            "transition",
+            json!(format!("{BUILD}accept-phase-transition")),
+        ),
+        ("expected_state", json!(format!("{BUILD}enrollment"))),
+        ("expected_revision", json!(2)),
+        ("proposal_id", json!("another-proposal")),
+    ] {
+        let mut mutated = step.clone();
+        mutated[field] = changed;
+        post(&p, 2, EVENTS, mutated, 409);
+        assert_eq!(
+            workflow(&p, "managed"),
+            after,
+            "changed signed field {field}"
+        );
+    }
+    let equivalent = format!(" {bytes}");
+    let auth = p.signed(2, "POST", EVENTS, equivalent.as_bytes());
+    assert_eq!(
+        p.send("POST", EVENTS, equivalent.as_bytes(), Some(&auth)),
+        (200, original)
+    );
+
+    // The original fingerprint stores optional fields positionally. The
+    // adapter must validate the input shape before that hash can authorize replay.
+    let mut wrong_role = step.clone();
+    wrong_role["enrollment_grant_id"] = wrong_role
+        .as_object_mut()
+        .unwrap()
+        .remove("proposal_id")
+        .unwrap();
+    post(&p, 2, EVENTS, wrong_role, 400);
+    assert_eq!(workflow(&p, "managed"), after);
+
+    post(&p, 1, "/grants/phase-reviewer/revoke", json!({}), 200);
+    p.check(2, "GET", "/tasks/managed/workflow", None, 404);
+    post(&p, 2, EVENTS, step.clone(), 404);
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({
+            "id":"retained-read","parent_id":"root-task","recipient":pubkey(2),
+            "branch":"/task/release/","actions":["read"]
+        }),
+        201,
+    );
+    post(&p, 2, EVENTS, step, 403);
+    ontology_review_step(&p, "managed", &target);
+    assert_eq!(workflow(&p, "managed")["receipts"][0], intake);
+}
+
+#[test]
+#[ignore = "run in two phases against a disposable host with persistent storage"]
+fn reviewed_migration_and_original_intake_replay_after_restart() {
+    let checkpoint =
+        std::path::PathBuf::from(std::env::var_os("TIXOLOGY_MIGRATION_CHECKPOINT").unwrap());
+    match std::env::var("TIXOLOGY_MIGRATION_PHASE").unwrap().as_str() {
+        "write" => {
+            let (p, proposal_id) = suggestion_for_migration();
+            let direct = approve_suggestion(&p, "direct");
+            let relabel = approve_suggestion(&p, "relabel");
+            let direct_intake = post(
+                &p,
+                2,
+                "/tasks/direct/workflow/events",
+                suggestion_intake(&workflow(&p, "direct"), POOL, &direct),
+                200,
+            );
+            ontology_review_step(&p, "direct", POOL);
+            let source = select_version(&p, POOL_SOURCE, POOL_IRI, 1);
+            let before = workflow(&p, "managed");
+            post(
+                &p,
+                1,
+                MIGRATE,
+                migration_request(&before, &source, 0, 1, "initial"),
+                200,
+            );
+            let relabel_before = workflow(&p, "relabel");
+            post(
+                &p,
+                1,
+                "/tasks/relabel/workflow/migrate",
+                migration_request(&relabel_before, &source, 0, 1, "initial-relabel"),
+                200,
+            );
+            let relabel_intake = post(
+                &p,
+                2,
+                "/tasks/relabel/workflow/events",
+                suggestion_intake(&relabel_before, &source, &relabel),
+                200,
+            );
+            ontology_review_step(&p, "relabel", &source);
+
+            let step = suggestion_intake(&before, &source, &proposal_id);
+            let (status, original) = signed_post(&p, 2, EVENTS, &step);
+            assert_eq!(status, 200, "{original}");
+            let intake: Value = serde_json::from_str(&original).unwrap();
+            let target = select_version(&p, POOL_SOURCE, POOL_IRI, 2);
+            assert_reviewed_migration(&p, &target, 2, &intake);
+            let target = select_version(&p, POOL_SOURCE, POOL_IRI, 3);
+            let body =
+                migration_request(&workflow(&p, "managed"), &target, 2, 3, "recover-reviewed");
+            let (status, migrated) = signed_post(&p, 1, MIGRATE, &body);
+            assert_eq!(status, 200, "{migrated}");
+            let (_, project) = p.0.rsplit_once('/').unwrap();
+            std::fs::write(checkpoint, json!({
+                "project":project,"step":step,"original":original,"body":body,"migrated":migrated,
+                    "direct_event":direct_intake["event_id"],"relabel_event":relabel_intake["event_id"],"issuer":pubkey(6)
+            }).to_string()).unwrap();
+        }
+        "replay" => {
+            let saved: Value = serde_json::from_slice(&std::fs::read(checkpoint).unwrap()).unwrap();
+            let host = std::env::var("TIXOLOGY_TEST_URL").unwrap();
+            let p = Project(format!(
+                "{host}/projects/{}",
+                saved["project"].as_str().unwrap()
+            ));
+            for (actor, route, request, response) in [
+                (1, MIGRATE, "body", "migrated"),
+                (2, EVENTS, "step", "original"),
+            ] {
+                let (status, result) = signed_post(&p, actor, route, &saved[request]);
+                assert_eq!(status, 200, "{result}");
+                assert_eq!(result, saved[response]);
+            }
+            let migration: Value =
+                serde_json::from_str(saved["migrated"].as_str().unwrap()).unwrap();
+            let intake: Value = serde_json::from_str(saved["original"].as_str().unwrap()).unwrap();
+            let after = workflow(&p, "managed");
+            assert_eq!(after["receipts"], json!([intake]));
+            assert_eq!(after["pin_migrations"].as_array().unwrap().len(), 3);
+            assert_eq!(after["pin_migrations"][2], migration);
+            ontology_review_step(&p, "managed", migration["new_digest"].as_str().unwrap());
+        }
+        phase => panic!("unknown migration test phase {phase}"),
+    }
 }

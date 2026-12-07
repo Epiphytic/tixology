@@ -13,7 +13,7 @@ use crate::{
     validate_id,
     workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
-    workflow_registry::{family_for_digest, qualified_family},
+    workflow_registry::{AdapterFamily, family_for_digest, qualified_family},
     workflow_reviews::Review,
 };
 
@@ -75,7 +75,21 @@ impl Operation<'_> {
         }
         let step: SignedStep = self.parse()?;
         validate_id(&step.idempotency_key)?;
+        let previous = self
+            .query(
+                &format!(
+                    "SELECT {PUBLIC_RECEIPT}, request_digest FROM workflow_transition_receipts
+                     WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3"
+                ),
+                &[
+                    json!(id),
+                    json!(self.req.principal),
+                    json!(step.idempotency_key),
+                ],
+            )?
+            .pop();
         let mut alternate_package = None;
+        let mut historical_replay = false;
         let family = if let Some(family) = family_for_digest(&step.workflow_digest) {
             Some(family)
         } else if let Some(package) =
@@ -84,6 +98,13 @@ impl Operation<'_> {
             let family = qualified_family(&package);
             alternate_package = Some(package);
             family
+        } else if let Some(receipt) = previous.as_ref().filter(|receipt| {
+            receipt["workflow_digest"] == step.workflow_digest
+                && receipt["transition"] == step.transition
+                && receipt["to_state"] == ENROLLMENT
+        }) {
+            historical_replay = true;
+            self.historical_intake_replay_family(id, receipt)?
         } else {
             None
         };
@@ -199,20 +220,7 @@ impl Operation<'_> {
             b"tixology-workflow-request-v1\0",
             &json!(fingerprint_fields),
         );
-        if let Some(previous) = self
-            .query(
-                &format!(
-                    "SELECT {PUBLIC_RECEIPT}, request_digest FROM workflow_transition_receipts
-                 WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3"
-                ),
-                &[
-                    json!(id),
-                    json!(self.req.principal),
-                    json!(step.idempotency_key),
-                ],
-            )?
-            .pop()
-        {
+        if let Some(previous) = previous {
             if previous["request_digest"] != fingerprint {
                 return Err(Failure::new(
                     409,
@@ -225,6 +233,14 @@ impl Operation<'_> {
                 .ok_or_else(Failure::internal)?
                 .remove("request_digest");
             return Ok(receipt);
+        }
+
+        // The archived package is available only to validate and return a held receipt.
+        if historical_replay {
+            return Err(Failure::new(
+                409,
+                "historical intake requires an exact replay",
+            ));
         }
 
         let pin = self
@@ -356,6 +372,38 @@ impl Operation<'_> {
             self.record_workflow_artifact(id, artifact)?;
         }
         Ok(receipt)
+    }
+
+    fn historical_intake_replay_family(
+        &self,
+        id: &str,
+        receipt: &Value,
+    ) -> Result<Option<AdapterFamily>, Failure> {
+        let linked = self.query(
+            "SELECT 1 AS linked FROM task_workflow_pins pin
+             JOIN workflow_pin_migrations migration
+               ON migration.task_id = pin.task_id AND migration.generation = pin.migration_generation
+              AND migration.new_digest = pin.digest
+             WHERE pin.task_id = ?1 AND migration.source_transition = ?2
+               AND migration.state = ?3 AND migration.work_revision = ?4",
+            &[
+                json!(id),
+                receipt["transition"].clone(),
+                receipt["to_state"].clone(),
+                receipt["work_revision"].clone(),
+            ],
+        )?;
+        if linked.is_empty() {
+            return Ok(None);
+        }
+        let digest = receipt["workflow_digest"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
+        let package = self.pinned_workflow_package(digest)?;
+        Ok(qualified_family(&package).filter(|family| {
+            receipt["transition"] == family.intake_transition()
+                && receipt["from_state"] == package.initial()
+        }))
     }
 
     pub(super) fn load_workflow_intake(&self, id: &str) -> Result<Intake, Failure> {

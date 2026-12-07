@@ -35,6 +35,13 @@ impl WorkflowAdapter {
 }
 
 impl AdapterFamily {
+    pub(super) fn intake_transition(self) -> &'static str {
+        match self {
+            Self::Phase => PHASE_INTAKE,
+            Self::Suggestion => SUGGESTION_INTAKE,
+        }
+    }
+
     pub(super) fn adapter(self, transition: &str) -> Option<WorkflowAdapter> {
         match (self, transition) {
             (Self::Phase, PHASE_INTAKE) => Some(WorkflowAdapter::Phase),
