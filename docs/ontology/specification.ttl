@@ -647,10 +647,13 @@ r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActi
 :phasedCoordinatorGuidance a k:;
 u: :agentWorkflows;
 l: 'Operating guidance for phased coordination';
-c: 'Assign one coordinator to each authorized phase and record prerequisites, role assignments, review destinations, the worker limit and handoff evidence on the phase tix. For each eligible implementation tix, start a fresh bound session with a scoped signer and linked worktree. Check dependencies, active claims and available slots before dispatch. By default share suggestion approval and independent code review across phases and share integration per target branch. Scope each signer to its assigned work. Route suggestions by proposal ID and code review by exact commit SHA. Verify the reviewed revision and merge authorization before integration, then record the resulting commit and remaining rollout gates. On resume, reconcile ready work, live claims, pending proposals and open PRs alongside the phase status watch. The coordinator manages worker slots, dispatch and role routing using the current CLI and plugin.';
-i: doc:task-loop.md\#phased-coordinator-approach, <README.md>;
-t: q:repository_ontology.rs;
-r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches.
+c: 'Assign one coordinator to each authorized phase and record prerequisites, role assignments, review destinations, the worker limit and handoff evidence on the phase tix. For each eligible implementation tix, start a fresh bound session with a scoped signer and linked worktree. Check dependencies, active claims and available slots before dispatch. By default share suggestion approval and independent code review across phases and share integration per target branch. Use the scoped project builder pool by default. Use a dedicated subtree signer when isolation is required. Assign coordination-only tix before enabling shared claims. Route suggestions by proposal ID and code review by exact commit SHA. Verify the reviewed revision and merge authorization before integration, then record the resulting commit and remaining rollout gates. On resume, reconcile ready work, live claims, pending proposals and open PRs alongside the phase status watch. The coordinator manages worker slots, dispatch and role routing using the current CLI and plugin.';
+c: 'From the configured project, the repository supervisor runs scripts/phased-worker.sh with a unique stable operation ID and a private absolute identity pointer for each slot. The helper provisions read, claim and suggest under /task/ and read and suggest under /spec/ with no onward delegation. The worker launcher selects that pointer with TIXOLOGY_IDENTITY_FILE. Each claim starts its own fresh bound session. An active claim resumes under its original signer. Confirm dispatcher capacity and independent review and integration scope before enabling the pool.';
+i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased-worker.sh,
+  h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
+t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
+r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches,
+  :phasedProjectWorkerDefaultChange, <https://github.com/Epiphytic/tixology/pull/87/files>.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
