@@ -11,6 +11,7 @@ use crate::{
     workflow_enrollment::EnrollmentBinding,
     workflow_events::{ARTIFACT_READY, digest_json},
     workflow_integration_preview::{independent_of, lineage_mentions, stored_lineage},
+    workflow_packages::StoredWorkflowPackage,
     workflow_registry::{
         AdapterFamily, changed_head_preview_digest, qualified_family, rework_preview_digest,
     },
@@ -314,9 +315,14 @@ impl Operation<'_> {
         if !rework_preview_digest(digest) {
             return Err(stale());
         }
-        self.task_pinned_workflow_package(task, digest)?
-            .filter(|package| qualified_family(package).is_some_and(AdapterFamily::supports_rework))
-            .ok_or_else(stale)
+        match self.task_pinned_workflow_package(task, digest)? {
+            Some(StoredWorkflowPackage::Executable(package))
+                if qualified_family(&package).is_some_and(AdapterFamily::supports_rework) =>
+            {
+                Ok(package)
+            }
+            _ => Err(stale()),
+        }
     }
 
     fn current_rework_intake(

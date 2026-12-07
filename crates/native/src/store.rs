@@ -1233,14 +1233,14 @@ mod scheduler_tests {
         };
         let db = Sqlite(&connection);
         dispatch(&db, "POST", "/bootstrap", json!({"recipient":operator}), 1).unwrap();
-        dispatch(
-            &db,
-            "POST",
-            "/phases",
-            json!({"id":"phase","path":"/task/phase/"}),
-            2,
-        )
-        .unwrap();
+        // Recreate the old phase row before migration. Current preview hosts query
+        // the integration-target tables when creating phases.
+        connection
+            .execute(
+                "INSERT INTO workflow_phases (id, path) VALUES ('phase', '/task/phase/')",
+                [],
+            )
+            .unwrap();
         // Model pins written by the v23 preview without enabling new pins on the upgrading host.
         let source = include_str!("../../workflow/packages/predetermined-tree.ttl");
         connection

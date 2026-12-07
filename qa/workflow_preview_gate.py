@@ -112,9 +112,8 @@ def qualify_role_archives(open_preview, open_default, signer, revisions=(1, 11))
                     "branch": BRANCH, "actions": ["read", "approve"], "delegable": False,
                 }, expected=201)
                 send("POST", PROJECT + "/phases/authority", {"grant": "phase-reviewer"}, expected=201)
-                if revision == 1:
-                    send("POST", PROJECT + "/phases", {"id": "release", "path": BRANCH}, expected=201)
-                    send("POST", PROJECT + "/phases/release/accept", {"tasks": []})
+                send("POST", PROJECT + "/phases", {"id": "release", "path": BRANCH}, expected=201)
+                send("POST", PROJECT + "/phases/release/accept", {"tasks": []})
                 send("POST", PROJECT + "/nodes", {
                     "id": "archived-preview-pin", "path": BRANCH + "archived-preview-pin/",
                     "title": "Existing role-managed work",
@@ -128,6 +127,7 @@ def qualify_role_archives(open_preview, open_default, signer, revisions=(1, 11))
                 selection = {"workflow_digest": digest, "enrollment_issuer": ISSUER}
                 if revision == 11:
                     selection["integration_target"] = TARGET
+                    selection["owning_phase_id"] = "release"
                 send("POST", TASK + "/accept", selection)
                 archive = send("GET", WORKFLOW)
 
@@ -139,9 +139,13 @@ def qualify_role_archives(open_preview, open_default, signer, revisions=(1, 11))
                 assert replay["workflow"]["digest"] == digest
                 if revision == 11:
                     assert replay["workflow"]["integration_target"] == TARGET
+                    assert replay["workflow"]["owning_phase"] == archive["workflow"]["owning_phase"]
                     send("POST", TASK + "/accept", {
                         **selection, "integration_target": {**TARGET, "ref": "refs/heads/other"},
                     }, expected=409)
+                    send("POST", TASK + "/accept", {
+                        "workflow_digest": digest, "enrollment_issuer": ISSUER,
+                    }, expected=400)
                     send("POST", TASK + "/accept", selection, actor=2, expected=403)
                 row, = send("GET", activations)
                 assert row["digest"] == digest
@@ -152,18 +156,22 @@ def qualify_role_archives(open_preview, open_default, signer, revisions=(1, 11))
                     assert readback["workflow"][field] == archive["workflow"][field]
                 if revision == 11:
                     assert readback["workflow"]["integration_target"] == TARGET
+                    assert readback["workflow"]["owning_phase"] == archive["workflow"]["owning_phase"]
                 assert send("POST", activations, activation) == receipt
                 assert send("GET", WORKFLOW) == readback
                 send("GET", PROJECT + "/workflow/builder-ready", expected=404)
                 send("POST", TASK + "/claim", {"lease_seconds": 30}, expected=409)
                 if revision == 11:
-                    send("POST", PROJECT + "/phases", {"id": "release", "path": BRANCH}, expected=201)
-                    send("POST", PROJECT + "/phases/release/accept", {"tasks": []})
+                    send("POST", PROJECT + "/phases", {
+                        "id": "shadow", "path": BRANCH + "archived-preview-pin/",
+                    }, expected=409)
                 send("POST", PROJECT + "/nodes", {
                     "id": "ordinary-after-restart", "path": BRANCH + "ordinary-after-restart/",
                     "title": "Ordinary work after preview restart",
                 }, expected=201)
                 ordinary = PROJECT + "/tasks/ordinary-after-restart"
+                if revision == 11:
+                    send("POST", ordinary + "/accept", selection, expected=400)
                 send("POST", ordinary + "/accept", {"workflow_digest": digest}, expected=400)
                 send("POST", ordinary + "/accept", {})
                 assert [row["id"] for row in send("GET", PROJECT + "/tasks/ready")] == [

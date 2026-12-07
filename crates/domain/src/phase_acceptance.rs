@@ -403,7 +403,6 @@ impl Operation<'_> {
                 "phase cannot change a reviewed task's containing phases",
             ));
         }
-        #[cfg(feature = "workflow-role-preview")]
         if !self
             .query(
                 "SELECT 1 AS bound FROM workflow_integration_target_paths
