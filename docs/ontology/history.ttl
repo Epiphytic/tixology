@@ -4723,6 +4723,23 @@ n: 'Keep builder-direct-v1 as the default response. After the exact grant scope 
 ev: b:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
   b:crates\/domain\/src\/workflow_role_preview\/builder_wake.rs, qa:workflow_builder_direct_wake_preview.py.
 
+:history :includes :poolCloseoutPinChange.
+
+:poolCloseoutPinChange a pr:;
+l: "fix(cli): use the accepted workflow pin for closeout";
+no: 81; :url <pull/81>; s: "merged";
+m: c:ea91d26287ec498946306f501246665610d727bd; at: "2026-12-07T18:21:25Z"^^dt:;
+ev: c:2d04ef7e471fcc917da752a5288d346b22e0eea0, <pull/81>;
+ev: <pull/81/files>, c:800170ec2d8f95cff1c7dd5218f1887b53f3f806;
+f: :w2dBuilderScopeWakePreviewChange;
+on: :cliWorkflowTerminalCloseoutPreview, :cliWorkflowIntegrationPreview, :cliWorkflowChangedHeadPreview, rg:;
+n: 'The opt-in closeout command reads the exact accepted digest when the caller omits the digest. An explicit supported digest preserves the one-request path. The relay continues to determine whether the signed closeout can apply.';
+v: 'Run cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --test workflow_integration. The tests check the signed read and POST sequence for a supported digest, checked input, absent or unsupported pins and explicit digest selection.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_phase_child_preview.py HOST SIGNER HOST_CONFIG DIGEST --cli CLI for preview.11. Native SQLite and local Workerd pass signed closeout without an explicit digest, rejection of a stale revision or wrong digest, and exact replay after restart with or without an explicit digest. The native standalone preview.9 fixture also passes standby closeout replay.';
+ev: c:46e77b28b6b877b23fcce8e2198c16bbb81adfaf, cs:workflow_integration.rs,
+  <blob/main/crates/cli/tests/workflow_integration.rs>, qa:workflow_phase_child_preview.py,
+  qa:workflow_closeout_preview.py, st:, ht:, ot:.
+
 :history :includes :poolLeaseKeyLifetimeChange.
 
 :poolLeaseKeyLifetimeChange a pr:;

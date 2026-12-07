@@ -264,7 +264,11 @@ esac
                     let mut reader = BufReader::new(&mut stream);
                     let mut line = String::new();
                     reader.read_line(&mut line).unwrap();
-                    let path = format!("{ROUTE}/{}", step.suffix);
+                    let path = if step.suffix == "workflow" {
+                        "/projects/sample/tasks/ticket/workflow".to_owned()
+                    } else {
+                        format!("{ROUTE}/{}", step.suffix)
+                    };
                     assert_eq!(line.trim_end(), format!("{} {path} HTTP/1.1", step.method));
                     let mut auth = None;
                     let mut length = 0;
@@ -434,11 +438,11 @@ esac
     }
 
     #[test]
-    fn closeout_signs_one_exact_post_and_resends_the_same_scope_on_retry() {
+    fn closeout_reads_the_accepted_pin_and_resends_the_same_scope_on_retry() {
         let git = GitFixture::new();
         let github = Provider::new(&git, false);
         let receipt = json!({"event_id":ARTIFACT,"to_state":"https://tixology.dev/workflows/reviewed-build#done"});
-        let expected = json!({"workflow_digest":CLOSEOUT_DIGEST,"expected_revision":9,"grant_id":"role-grant",
+        let expected = json!({"workflow_digest":PHASE_CHILD_DIGEST,"expected_revision":9,"grant_id":"role-grant",
             "integration_event_id":AUTH,"merge_commit":git.merge,"idempotency_key":"operation"});
         for (status, value) in [
             (200, receipt.clone()),
@@ -449,12 +453,20 @@ esac
             let (output, sent) = github.exchange(
                 "closeout",
                 &git,
-                vec![Step {
-                    method: "POST",
-                    suffix: "closeout",
-                    status,
-                    value,
-                }],
+                vec![
+                    Step {
+                        method: "GET",
+                        suffix: "workflow",
+                        status: 200,
+                        value: json!({"workflow":{"digest":PHASE_CHILD_DIGEST}}),
+                    },
+                    Step {
+                        method: "POST",
+                        suffix: "closeout",
+                        status,
+                        value,
+                    },
+                ],
             );
             assert_eq!(sent.as_slice(), std::slice::from_ref(&expected));
             assert!(github.calls().is_empty());
@@ -467,6 +479,29 @@ esac
             } else {
                 assert!(!output.status.success());
             }
+        }
+    }
+
+    #[test]
+    fn implicit_closeout_refuses_an_absent_or_unsupported_pin_without_posting() {
+        let git = GitFixture::new();
+        let github = Provider::new(&git, false);
+        for workflow in [Value::Null, json!({"digest":SINGLE_PARENT_DIGEST})] {
+            let (output, sent) = github.exchange(
+                "closeout",
+                &git,
+                vec![Step {
+                    method: "GET",
+                    suffix: "workflow",
+                    status: 200,
+                    value: json!({"workflow":workflow}),
+                }],
+            );
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("supported closeout workflow pin")
+            );
+            assert!(sent.is_empty());
         }
     }
 
