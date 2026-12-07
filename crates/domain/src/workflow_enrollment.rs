@@ -142,7 +142,7 @@ impl Operation<'_> {
         binding: &EnrollmentBinding,
         node: &StoredNode,
         builder: &str,
-    ) -> Result<(), Failure> {
+    ) -> Result<String, Failure> {
         let (pin, review) = self.enrollment_review(binding, node, builder)?;
         if pin["state"] != ENROLLMENT {
             return Err(Failure::new(
@@ -152,14 +152,6 @@ impl Operation<'_> {
         }
         self.check_enrollment_independence(&review, &self.req.principal, builder)?;
         let reviewer = review["actor"].as_str().ok_or_else(Failure::internal)?;
-        let issuer_parent = self
-            .delegable_parent(&node.path, CLAIM)?
-            .ok_or_else(Failure::forbidden)?;
-        let lineage = self.claim_lineage(&issuer_parent)?;
-        let lineage = lineage_entries(&lineage)?;
-        if lineage_includes(lineage, reviewer) || lineage_includes(lineage, builder) {
-            return Err(Failure::forbidden());
-        }
         let latest = self
             .query(
                 "SELECT scoped_grants FROM workflow_enrollment_grants
@@ -186,6 +178,20 @@ impl Operation<'_> {
                     return Err(Failure::new(409, "an enrollment provision is already live"));
                 }
             }
+        }
+        Ok(reviewer.to_owned())
+    }
+
+    pub(super) fn require_independent_enrollment_parent(
+        &self,
+        parent: &str,
+        reviewer: &str,
+        builder: &str,
+    ) -> Result<(), Failure> {
+        let lineage = self.claim_lineage(parent)?;
+        let lineage = lineage_entries(&lineage)?;
+        if lineage_includes(lineage, reviewer) || lineage_includes(lineage, builder) {
+            return Err(Failure::forbidden());
         }
         Ok(())
     }

@@ -1173,3 +1173,39 @@ fn enrollment_rejects_an_issuer_whose_authority_came_from_the_builder() {
         403,
     );
 }
+
+#[test]
+fn enrollment_issuance_checks_the_ancestry_of_companion_grants() {
+    let p = setup();
+    install_phase_reviewer(&p, 2, "phase-reviewer");
+    for (issuer, recipient, id, parent, action) in [
+        (1, 2, "reviewer-read", "root-task", "read"),
+        (2, 6, "reviewer-appointed-read", "reviewer-read", "read"),
+        (1, 6, "independent-claim", "root-task", "claim"),
+    ] {
+        post(
+            &p,
+            issuer,
+            "/grants",
+            json!({"id":id,"parent_id":parent,"recipient":pubkey(recipient),
+                    "branch":"/task/release/","actions":[action],"delegable":true}),
+            201,
+        );
+    }
+    post(
+        &p,
+        1,
+        "/tasks/managed/accept",
+        json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(6)}),
+        200,
+    );
+    post(&p, 2, MANAGED_EVENTS, phase_event("review", 1), 200);
+    post(
+        &p,
+        6,
+        "/tasks/provision",
+        provision_body(3, "/task/release/managed/", 1),
+        403,
+    );
+    p.check(3, "GET", "/tasks/managed/workflow", None, 404);
+}

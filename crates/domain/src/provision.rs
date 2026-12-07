@@ -69,12 +69,12 @@ impl Operation<'_> {
             }
             return Ok(response);
         }
-        if let Some((binding, node)) = input
+        let enrollment_reviewer = if let Some((binding, node)) = input
             .workflow_enrollment
             .as_ref()
             .zip(enrollment_node.as_ref())
         {
-            self.authorize_enrollment_issuance(binding, node, &input.assignee)?;
+            let reviewer = self.authorize_enrollment_issuance(binding, node, &input.assignee)?;
             let mut actions = BTreeSet::new();
             if !input.nogrants
                 || input.task.is_some()
@@ -91,7 +91,10 @@ impl Operation<'_> {
                     "workflow enrollment requires nondelegable read and claim grants on the exact task with optional scoped write",
                 ));
             }
-        }
+            Some(reviewer)
+        } else {
+            None
+        };
         if input.grants.len() > 64 {
             return Err(Failure::bad_request(
                 "a provision request accepts at most 64 explicit grants",
@@ -143,6 +146,9 @@ impl Operation<'_> {
             let parent_id = self
                 .delegable_parent(&branch, mask)?
                 .ok_or_else(Failure::forbidden)?;
+            if let Some(reviewer) = enrollment_reviewer.as_deref() {
+                self.require_independent_enrollment_parent(&parent_id, reviewer, &input.assignee)?;
+            }
             let identity = json!([self.req.principal, input.idempotency_key, index]);
             let id = format!("subagent-{:x}", Sha256::digest(identity.to_string()));
             let grant = self.delegate_grant(
