@@ -1993,8 +1993,11 @@ ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-t
 
 :history :includes :pendingApprovalWaitChange.
 
-:pendingApprovalWaitChange a :Change;
-l: 'Report the last pending proposal after a CLI approval wait';
+:pendingApprovalWaitChange a pr:;
+l: 'fix(cli): explain how to resume a pending approval';
+no: 62; :url <pull/62>; s: 'open';
+n: 'PR 62 targets main.';
+ev: <pull/62>, c:1937db8f33879dc4fa22aac4906bdd3ee6c434bc;
 f: :cliTransientRecoveryChange;
 on: :cliApprovalRecovery, :reviewedProposals, rg:;
 n: 'On base 3056f78, changes the CLI response when a retained-work approval wait ends at the recovery deadline or because of a signal before the retry. Updates both repository ontologies and records the confirmed merges of PRs 55 and 60.';
@@ -2007,5 +2010,5 @@ l: 'Report a pending observation when the retained-work wait stops before the re
 in: :pendingApprovalWaitChange;
 f: :verifyNativeApprovalBeforeRetry;
 on: :cliApprovalRecovery, :reviewedProposals;
-n: 'Keep exit 3 because the last signed observation can become out of date. Give the reviewer the command to read the current decision. Allow a new approval only when retained work ends, the proposal is still pending and the reviewed version still matches. After a retry starts, use the signed receipt to confirm the outcome.';
+n: 'Keep exit 3 because the last signed observation can become out of date. Give the reviewer the command to read the current decision. Tell the reviewer to run a new approval only when retained work ends, the proposal is still pending and the reviewed version still matches. After a retry starts, confirm its outcome by signed proposal readback.';
 ev: cs:retry\/approval.rs, cs:session.rs, qa:approval_recovery.py.
