@@ -1155,6 +1155,29 @@ on: :hostDeliveryQualification,:agentTraceInputs,v:;
 n: 'Require explicit child identity and handoff evidence beyond a shared prompt ID. Preserve request attempt identity and ordered approved blocks. Redact other blocks before serialization and surface unsupported sources as coverage gaps. Live child correlation and retention behavior need authentic evidence from the host.';
 ev: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md, knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
 
+:history :includes :claudeOtlpMetadataPreflightChange.
+
+:claudeOtlpMetadataPreflightChange a pr:;
+l: 'test(profiling): check Claude loopback metadata routing';
+no: 61; :url <pull/61>; s: 'open';
+f: :hostDeliveryContractPr;
+i: 'phase-p-host-delivery-contract', 'phase-p-host', 'tixology-profile-first';
+on: :claudeOtlpMetadataPreflight, :hostDeliveryQualification, v:, rg:;
+n: 'Adds a QA preflight, four preflight tests and verification instructions. All four preflight tests and seven host delivery tests passed. The test with a substitute Claude process verifies the loopback route and the launcher flags. The change updates both repository graphs.';
+n: 'Claude Code 2.1.332 completed the synthetic metadata-only session. The loopback receiver received no matching prompt event. A separate debug run with raw body logging disabled showed that managed settings removed the local OTLP destination override.';
+n: 'Two earlier inline attempts used only disposable synthetic prompts. The managed collector may have received those events. The attempts used no operator transcripts or repository data. After the routing result, full body logging stayed disabled. The QA used the managed configuration and made no production code changes. The Phase P gate remains open.';
+ev: qa:claude_delivery_preflight.py, qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md,
+  qa:test_host_delivery_contract.py, <pull/61/files>, c:a50984d1ba43913da3cb614be68b72614c7084dc, st:, ht:, ot:.
+
+:requireClaudeOtlpMetadataPreflight a d:;
+l: 'Require verified loopback export before inline body collection';
+in: :claudeOtlpMetadataPreflightChange;
+on: :claudeOtlpMetadataPreflight, :hostDeliveryQualification, v:;
+n: 'Use an authorized disposable profile or host with an approved loopback OTLP destination. Require a matching synthetic user_prompt event at the loopback receiver with content logging disabled. Reject recognized body events and unredacted content attributes in matching records. A pass verifies metadata routing for that probe. The live gate requires a verified Claude child handoff and redaction before persistence, plus qualifying assembled delivery evidence for Codex. Phase P also requires completion, retry, timing, and overhead evidence.';
+ev: qa:claude_delivery_preflight.py, qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md,
+  <https://code.claude.com/docs/en/monitoring-usage#how-managed-settings-lock-the-otlp-destination>,
+  knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
+
 :agentActivityPlan a pr:;
 l: 'docs: plan the agent activity dashboard and worktree evidence';
 no: 30; :url <pull/30>; s: 'merged';
@@ -2061,7 +2084,8 @@ ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/
 
 :pendingApprovalWaitChange a pr:;
 l: 'fix(cli): explain how to resume a pending approval';
-no: 62; :url <pull/62>; s: 'open';
+no: 62; :url <pull/62>; s: 'merged';
+m: c:dd54f6ac172bfca98e21465dd2267ef5ac902f7b; at: '2026-12-07T12:05:09Z'^^dt:;
 n: 'PR 62 targets main.';
 ev: <pull/62>, c:1937db8f33879dc4fa22aac4906bdd3ee6c434bc;
 f: :cliTransientRecoveryChange;
