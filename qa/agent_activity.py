@@ -20,6 +20,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
 import activity
 from activity import Outbox, enroll, flush_bound, resolve, send_action
+from file_activity import Batches, PathPolicy
 
 
 class HostActivity(unittest.TestCase):
@@ -285,29 +286,53 @@ def live(binary, root, origin):
     before = invoke("status", "ticket")
     outbox = Outbox(root / "outbox", "a" * 32)
     run_id = outbox.begin(origin, principal, project, "ticket", claim["generation"], "codex")
+    repo = root / "checkout"
+    subprocess.run(["git", "init", "-q", repo], env=env, check=True)
+    files = Batches(10, PathPolicy(repo, "git", env))
+    files.observe(dict(op="create", path="visible.txt"))
+    files.observe(dict(op="modify", path="visible.txt"))
+    files.observe(dict(op="rename", path=".env.private", destination="saved.txt"))
+    now = int(time.time())
+    outbox.record(run_id, files.flush(now), now)
 
     def send(route, body):
         return send_action(binary, origin, project, reporter, time.monotonic() + 3, route, body)
 
+    missing_receipts = {"run_start", "file_batch"}
+
     def disconnect_after_commit(route, body):
         result = send(route, body)
         assert result == ("accepted", None), result
-        if "events" in body:
+        kind = body.get("events", [{}])[0].get("type")
+        if kind in missing_receipts:
+            missing_receipts.remove(kind)
             return "pending", "transport_unavailable"
         return result
 
     assert not outbox.flush(origin, principal, project, disconnect_after_commit)
+    assert not outbox.flush(origin, principal, project, disconnect_after_commit)
+    assert not missing_receipts
     assert invoke("status", "ticket") == before
+    page = invoke("actions", "list", "ticket")
+    accepted_files = [event["payload"] for event in page["actions"] if event["type"] == "file_batch"]
+    assert accepted_files == [{"changes": [
+        {"operation": "create", "path": "visible.txt"},
+        {"operation": "rename", "destination": "saved.txt"},
+    ]}], accepted_files
+    files.observe(dict(op="create", path="pending.txt"))
+    now = int(time.time())
+    outbox.record(run_id, files.flush(now), now)
     outbox.end(run_id, "success")
     invoke("request", "POST", "/tasks/ticket/force", body={"lease_seconds": 300})
     restarted = Outbox(outbox.path.parent, outbox.worktree)
     assert restarted.flush(origin, principal, project, send)
     assert restarted.deliveries(run_id) == [
         ("registration", "accepted", None), ("run_start", "accepted", None),
+        ("file_batch", "accepted", None), ("file_batch", "undelivered", "action_stale_claim"),
         ("run_end", "undelivered", "action_stale_claim"),
     ]
     page = invoke("actions", "list", "ticket")
-    assert [event["type"] for event in page["actions"]] == ["run_start"], page
+    assert [event["type"] for event in page["actions"]] == ["run_start", "file_batch"], page
     assert restarted.timeline(run_id)["outcome"] == "success"
 
 
@@ -359,7 +384,7 @@ if __name__ == "__main__":
                 started = time.perf_counter()
                 with host(root / "db", **options) as origin:
                     live(args.live.resolve(), root, origin)
-                    print(f"{name}: one accepted duplicate and one fenced exit in "
+                    print(f"{name}: one accepted file batch after replay, one fenced file batch and exit in "
                           f"{time.perf_counter() - started:.3f}s")
     else:
         unittest.main()

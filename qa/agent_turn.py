@@ -35,6 +35,15 @@ class AgentTurn(unittest.TestCase):
         binary.write_text(
             f"#!{sys.executable}\n"
             "import json, os, signal, sys, time\n"
+            "if sys.argv[1:2] == ['activity-watch-files']:\n"
+            "    print(json.dumps({'ready': True}), flush=True)\n"
+            "    emitted = False\n"
+            "    for request in sys.stdin:\n"
+            "        if not emitted and os.path.isfile('started'):\n"
+            "            print(json.dumps({'op': 'create', 'path': 'started'}), flush=True)\n"
+            "            emitted = True\n"
+            "        print(json.dumps({'flushed': True}), flush=True)\n"
+            "    sys.exit(0)\n"
             "with open(os.environ['TEST_BUDGET_LOG'], 'a') as output:\n"
             "    print(json.dumps([sys.argv[1:3], os.environ.get('TIXOLOGY_RECOVERY_BUDGET_MS')]), file=output)\n"
             "if sys.argv[1:] == ['session', 'check']:\n"
@@ -233,6 +242,8 @@ class AgentTurn(unittest.TestCase):
             "from pathlib import Path\n"
             "if os.environ.get('TEST_ACTIONS_WAIT_FOR_HOST'):\n"
             "    Path(os.environ['TEST_ACTIONS_WAIT_FOR_HOST']).touch()\n"
+            "if os.environ.get('TEST_ACTIONS_FILE'):\n"
+            "    Path('started').touch()\n"
             f"event = {event!r}\n"
             f"subprocess.run([sys.executable, {str(HOOK.with_name('intake-hook.py'))!r}], check=True, "
             "input=json.dumps(dict(hook_event_name='SessionStart', source='startup', "
@@ -298,6 +309,17 @@ class AgentTurn(unittest.TestCase):
             self.assertEqual(outbox.execute(
                 "SELECT delivery, reason FROM queue WHERE kind = 'run_end'"
             ).fetchone(), ("undelivered", "action_stale_claim"))
+
+    def test_file_batch_delivers_before_completion_inside_one_interval(self):
+        registration, start, files, complete, end = self.launch_activity_fixture(
+            TEST_ACTIONS_WAIT_FOR_HOST=str(self.directory / "started"),
+            TEST_ACTIONS_FILE="1", TEST_ACTIONS_COMPLETE="1", TIXOLOGY_TURN_STATE="completed",
+        )
+        self.assertEqual(files[1]["run_id"], registration[1]["run_id"])
+        self.assertEqual(files[1]["events"][0]["payload"], {"changes": [
+            {"operation": "create", "path": "started"},
+        ]})
+        self.assertEqual(complete[0], "complete")
 
     def test_trace_captures_only_observed_prompt_and_records_unknown_context(self):
         for host in ("codex", "claude"):

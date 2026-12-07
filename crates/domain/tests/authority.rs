@@ -204,7 +204,7 @@ fn bootstraps_only_once_and_migrates_legacy_nodes() {
     let node = host.invoke(ROOT, "GET", "/nodes/legacy", Value::Null, 200);
     assert_eq!(
         node,
-        json!({"id":"legacy","path":"/task/legacy/","tree":"task","title":"Legacy","version":1,"document":null})
+        json!({"id":"legacy","path":"/task/legacy/","tree":"task","title":"Legacy","version":1,"document":null,"priority":100})
     );
     host.invoke(CHILD, "GET", "/nodes/legacy", Value::Null, 404);
 }

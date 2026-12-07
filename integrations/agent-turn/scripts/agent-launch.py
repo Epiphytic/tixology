@@ -52,12 +52,13 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
         if read_binding(path, activity=True) != binding:
             raise ValueError("the launch binding changed after verified intake")
         activity = begin_host(binary, activity_host, binding, env)
-        heartbeat = LeaseHeartbeat(binary, env, binding)
-        read_fd, write_fd = os.pipe()
-        env = {**env, ATTACHED_FD: str(write_fd)}
-        env.pop("TIXOLOGY_LEASE_TOKEN", None)
-    fds = () if write_fd is None else (write_fd,)
     try:
+        if binding is not None:
+            heartbeat = LeaseHeartbeat(binary, env, binding)
+            read_fd, write_fd = os.pipe()
+            env = {**env, ATTACHED_FD: str(write_fd)}
+            env.pop("TIXOLOGY_LEASE_TOKEN", None)
+        fds = () if write_fd is None else (write_fd,)
         child = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), runner, *command],
             env=env, pass_fds=fds,
@@ -65,6 +66,8 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
     except BaseException:
         if read_fd is not None:
             os.close(read_fd)
+        if activity is not None:
+            activity.finish(None)
         raise
     finally:
         if write_fd is not None:

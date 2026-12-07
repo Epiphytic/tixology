@@ -333,7 +333,7 @@ impl Operation<'_> {
         let mut nodes = Nodes::new();
         for branch in branches {
             for row in self.query(
-                "SELECT id, path, title, document, version FROM nodes WHERE path >= ?1 AND path < ?2",
+                "SELECT id, path, title, document, version, priority FROM nodes WHERE path >= ?1 AND path < ?2",
                 &[json!(branch), json!(path_upper(branch))],
             )? {
                 let node: StoredNode = decode(row)?;
@@ -501,7 +501,7 @@ impl Operation<'_> {
         let mut nodes = Nodes::new();
         for batch in ids.chunks(BATCH_SIZE) {
             for row in self.query(
-                "SELECT n.id, n.path, n.title, n.document, n.version
+                "SELECT n.id, n.path, n.title, n.document, n.version, n.priority
                  FROM json_each(?1) AS selected CROSS JOIN nodes n ON n.id = selected.value",
                 &[json!(batch).to_string().into()],
             )? {

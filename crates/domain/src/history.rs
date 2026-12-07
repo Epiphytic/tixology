@@ -124,6 +124,7 @@ impl Operation<'_> {
             path: input.path,
             title: input.title,
             document,
+            priority: None,
             task_id: input.task_id,
             lease_token: input.lease_token,
         })?;
