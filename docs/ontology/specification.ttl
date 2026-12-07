@@ -1911,7 +1911,10 @@ i: <crates/domain/src/workflow_role_preview/builder_ready.rs>,
   <crates/domain/src/workflow_role_preview/builder_wake.rs>;
 t: qa:workflow_builder_direct_wake_preview.py;
 r:seeAlso :workflowBuilderReadyPreview, :workflowPhaseChildPreview, :w2dBuilderScopeWakePreviewChange,
-  :readBuilderScopeWakeFromCurrentEligibility.
+  :readBuilderScopeWakeFromCurrentEligibility, <https://github.com/Epiphytic/tixology/pull/79>;
+i: <../ef837ede240f33b8dff0d77acd5acf10961521ca/crates/domain/src/workflow_role_preview/builder_ready.rs>,
+  <../ef837ede240f33b8dff0d77acd5acf10961521ca/crates/domain/src/workflow_role_preview/builder_wake.rs>;
+t: <../ef837ede240f33b8dff0d77acd5acf10961521ca/qa/workflow_builder_direct_wake_preview.py>.
 
 :workflowBuilderReadyPreview r:seeAlso :workflowBuilderDirectWakePreview.
 :migrations r:seeAlso :workflowBuilderDirectWakePreview.

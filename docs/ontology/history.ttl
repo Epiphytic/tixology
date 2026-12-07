@@ -4692,8 +4692,15 @@ ev: c:465baac466fd987219f60802f4110a0d80892c9f,
 
 :history :includes :w2dBuilderScopeWakePreviewChange.
 
-:w2dBuilderScopeWakePreviewChange a :Change;
-l: 'Add a scoped builder wake readiness snapshot';
+:w2dBuilderScopeWakePreviewChange a pr:;
+l: "feat(workflow): report scoped phase eligibility in builder wake reads";
+no: 79; :url <pull/79>; s: "open";
+n: "PR 79 opened as a draft against main at ce2494b. The initial published head was ef837ed.";
+ev: <pull/79/files>, c:ef837ede240f33b8dff0d77acd5acf10961521ca,
+  <blob/ef837ede240f33b8dff0d77acd5acf10961521ca/crates/domain/src/workflow_role_preview/builder_ready.rs>,
+  <blob/ef837ede240f33b8dff0d77acd5acf10961521ca/crates/domain/src/workflow_role_preview/builder_wake.rs>,
+  <blob/ef837ede240f33b8dff0d77acd5acf10961521ca/qa/workflow_builder_direct_wake_preview.py>;
+v: "The initial qualification sampled 20 signed reads per host for each ready state. Each read used one grant with an inactive lease. On native SQLite, p95 was 15.373 ms when eligible and 15.860 ms when blocked. On local workerd, p95 was 7.180 ms when eligible and 8.924 ms when blocked.";
 f: :w2dBuilderDirectWakePreviewChange;
 on: :workflowBuilderScopeWakePreview, :workflowBuilderDirectWakePreview, :workflowBuilderReadyPreview,
   :workflowPhaseChildPreview, rg:;
