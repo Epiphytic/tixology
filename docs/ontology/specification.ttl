@@ -1,5 +1,6 @@
 BASE <https://github.com/Epiphytic/tixology/blob/main/>
 PREFIX cf: <deploy/cloudflare/>
+PREFIX queueRecoveryPlan: <docs/superpowers/plans/2026-12-06-queue-recovery.md>
 PREFIX doc: <docs/>
 PREFIX h: <integrations/agent-turn/>
 PREFIX : <urn:tixology:repo:>
@@ -814,3 +815,23 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :reviewedProposals r:seeAlso :planAtomicRdfPublication.
 :context r:seeAlso :planDepthLimitedRdfRetrieval.
 :currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval.
+
+
+:agentWorkflows r:seeAlso :queueRecoveryGuidance.
+:phaseAcceptanceGates r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
+:workflowPackageEvaluation r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
+:handoff r:seeAlso :queueRecoveryGuidance.
+:queue r:seeAlso :queueRecoveryGuidance.
+:leaseRecovery r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
+:workflowQueueWatches r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
+:phasedCoordinatorGuidance r:seeAlso :reconcileQueueWithScopedEvidence.
+:recoveryReports r:seeAlso :reconcileQueueWithScopedEvidence.
+:verification r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
+
+:queueRecoveryGuidance a k:;
+u: :agentWorkflows;
+l: 'Manual queue recovery and reviewed workflow qualification plan';
+c: 'The documented recovery procedure keeps automatic consumers off, matches each open tix against evidence, records proposed repairs in an operator ledger and accounts for the snapshot before a controlled restart. The proposed runtime workflow pins immutable packages and records exact revision handoffs through build, independent review and verified integration with hold/resume, optional approval, bounded phase capacity and replay. Qualification calls for interruption and retry tests on native SQLite and local workerd and measured handoff latency, notification losses and lease recoveries. Runtime implementation and trial verification remain planned.';
+i: queueRecoveryPlan:;
+t: q:repository_ontology.rs;
+r:seeAlso :phasedCoordinatorGuidance, :reviewedWorkflowQueueRecoveryChange.

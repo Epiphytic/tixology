@@ -79,6 +79,7 @@ PREFIX er: <urn:tixology:repo:externalReferencePlan>
 PREFIX git: <urn:tixology:repo:gitScopedIdentityPr>
 PREFIX rr: <urn:tixology:repo:attestedCliReleases>
 PREFIX wf: <urn:tixology:repo:agentWorkflows>
+PREFIX queueRecoveryPlan: <blob/main/docs/superpowers/plans/2026-12-06-queue-recovery.md>
 PREFIX handoffs: <blob/c9a0b6de899ef025c038512d8cf1289003aee89a/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX w2Plan: <blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md>
 PREFIX w2Tracking: <blob/94e7bb68abaee7a8d0fc05464617fd5c40700925/.beads/issues.jsonl>
@@ -1766,7 +1767,8 @@ ev: b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-t
 
 :boundGitActivityChange a pr:;
 l: 'feat(actions): record Git activity for bound host runs';
-no: 52; :url <pull/52>; s: 'open';
+no: 52; :url <pull/52>; s: 'merged';
+m: c:8b74606411de2fb2808deecb572e2db5408a2dab; at: '2026-12-06T08:24:03Z'^^dt:;
 f: :agentActivityPlan, :boundHostActivityChange;
 on: :boundGitActivity, :boundHostActivity, :taskActionEvidence, hooks:, rg:;
 n: 'Delivers Git evidence from phase 3 of the agent activity dashboard plan. Adds host-local command and ref observations under the existing A2 outbox binding. Extends the version 1 Git ref payload to distinguish repository and worktree scopes and to represent a symbolic HEAD change at the same object ID. Keeps separate author and commit timestamps. Twelve real Git fixtures exercise custom hooks, read and failure evidence, external changes, symbolic HEAD transitions, simultaneous linked worktrees, exclusion, batch receipts and unavailable storage. Independent Claude review identified two gaps. Follow-up regressions verify that a newly excluded ref produces a gap without exposing its name and that an unavailable collector import preserves Git output and exit status. A broader independent review reproduced cross-task shared-ref name exposure and false HEAD attribution after a transient nested run. The collector now fences snapshot comparisons with local run presence, suppresses ambiguous evidence and resets its baseline. A SQLite contention fixture verifies that successful collection resumes with a coverage gap before reporting further changes. A separate fixture verifies that a continuing observation failure records its closing interval when the checkout returns. The launcher fixture checks distinct signed runs across a supervised handoff. The eight signed HTTP action tests passed on native SQLite and local workerd, including round-trip and exact replay of real collector envelopes, acceptance of symbolic targets and rejection of invalid scope or unknown fields. Reconciles both repository ontologies and records the verified merge of PR 49.';
@@ -1802,7 +1804,8 @@ ev: c:9ed1dcbf485fc70812f1b7378ba5b1fde53dc40b, cs:agent.rs.
 
 :deterministicRdfUploadA2Change a pr:;
 l: 'feat(rdf): pack deterministic v1 publication manifests';
-no: 51; :url <pull/51>; s: 'open';
+no: 51; :url <pull/51>; s: 'merged';
+m: c:0fc81cf926675964c2089d46b78619fe128e9926; at: '2026-12-06T08:01:29Z'^^dt:;
 i: 'rdf-publication-a2';
 f: :deterministicRdfUploadA1Change, :linkedRdfPublicationPlan;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding, rg:;
@@ -1816,3 +1819,32 @@ in: :deterministicRdfUploadA2Change;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding;
 n: 'Add parts greedily in parser emission order within the v1 byte and statement bounds. The ordered manifest binds the supplied external base and each part length, statement count and SHA-256 digest independently of credentials and timestamps. Binary encoding keeps a maximum-length manifest under the existing raw request cap.';
 ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs.
+
+
+:history :includes :reviewedWorkflowQueueRecoveryChange.
+
+:reviewedWorkflowQueueRecoveryChange a pr:;
+l: 'docs(workflow): recover the queue and qualify durable handoffs';
+no: 57; :url <pull/57>; s: 'open';
+f: :workflowHandoffPlan, :workflowOntologyHandoffsPlan;
+on: :queueRecoveryGuidance, wf:, :phaseAcceptanceGates, :workflowPackageEvaluation,
+  :handoff, :queue, lr:, :workflowQueueWatches, :phasedCoordinatorGuidance, :recoveryReports, v:, rg:;
+n: 'Documents manual queue recovery, proposed role transitions, qualification on SQLite and local workerd, and a controlled restart. Runtime work and trial results are pending. Reconciles both ontology graphs and records the verified merges of PRs 51 and 52.';
+ev: <pull/57>, <pull/57/files>, queueRecoveryPlan:, <pull/50>, <pull/51>, <pull/52>, <pull/53>, <pull/54>,
+  <pull/55>, <pull/56>, st:, ht:, ot:.
+
+:reconcileQueueWithScopedEvidence a d:;
+l: 'Propose evidence-based reconciliation while automatic consumers are stopped';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :queueRecoveryGuidance, :queue, :handoff, :phasedCoordinatorGuidance, :recoveryReports;
+n: 'Match work to its recorded artifact, branch or explicit tix reference. Keep proposed queue moves in an operator ledger until the service supports a dry run, scoped authorization and revision-checked repair. Keep one responsible role and retain ambiguous items for investigation. Correlate recovery reports by run and match uncertain writes to receipts before retrying.';
+ev: queueRecoveryPlan:\#1-recover-existing-work.
+
+:qualifyReviewedRoleTransitionsBeforeRestart a d:;
+l: 'Propose qualifying the reviewed project workflow before restart';
+in: :reviewedWorkflowQueueRecoveryChange;
+on: :queueRecoveryGuidance, :phaseAcceptanceGates, :workflowPackageEvaluation, :handoff,
+  :queue, lr:, :workflowQueueWatches, v:;
+n: 'Pin packages across catalog upgrades and route exact revisions through independent review and verified integration. Keep tix approval gates optional and separate from suggestion approval. Retain the active lease and slot pending hold acknowledgment or expiry. Test interruption, repeat requests, same-role recovery, phase capacity and notification replay on SQLite and local workerd. Account for the recovery snapshot before a controlled trial with reviewers and integrators first.';
+ev: queueRecoveryPlan:\#2-implement-role-transitions, queueRecoveryPlan:\#3-deliver-in-dependency-order,
+  queueRecoveryPlan:\#4-controlled-restart.
