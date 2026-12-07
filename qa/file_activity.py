@@ -217,6 +217,14 @@ class FileActivity(unittest.TestCase):
         self.addCleanup(capture.close)
         return run, env[CONTROL]
 
+    def test_watcher_is_outside_the_host_signal_group(self):
+        helper = self.helper(['{"flushed":true}'])
+        outbox = Outbox(self.root.parent / "outbox", "a" * 32)
+        run = outbox.begin("https://example.invalid", "b" * 64, "p", "a", "c" * 64, "codex")
+        capture = Capture(helper, self.root, self.env.copy(), outbox, run)
+        self.addCleanup(capture.close)
+        self.assertEqual(os.getpgid(capture.process.pid), capture.process.pid)
+
     def test_control_fence_splits_frames_in_the_same_pipe_read(self):
         helper = self.helper(['{"op":"create","path":"before"}', '{"flushed":true}',
                               '{"op":"create","path":"after"}'])

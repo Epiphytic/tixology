@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from intake import CONTEXT, HOST, RESUME, DIGEST, read_context, read_result, save_payload, session_receipt, startup_marker
+from lease_heartbeat import exit_receipt
 from turn_binding import read_binding
 
 
@@ -47,7 +48,7 @@ def serve(binary, directory, max_tickets, preflight, launch):
             )
             if claim is None:
                 raise ValueError("claim-next --wait returned without claiming a ticket")
-            bound = read_binding(binding)
+            bound = read_binding(binding, activity=True)
             ticket = bound["ticket"]
             if claim["task"]["id"] != ticket or claim["claim_id"] != bound["claim"]:
                 raise ValueError("claimed task does not match its turn binding")
@@ -62,8 +63,10 @@ def serve(binary, directory, max_tickets, preflight, launch):
             })
             if type(revision) is int and revision > 0:
                 turn_env["TIXOLOGY_TRACE_REVISION"] = str(revision)
-            if launch(turn_env) != 0:
+            if launch(turn_env, bound) != 0:
                 raise ValueError("agent host failed")
+            if read_binding(binding, activity=True) != bound:
+                raise ValueError("the worker binding changed before handoff")
             updates = read_result([sys.executable, hook, "status"], env=turn_env)
             if (not updates or updates[-1]["state"] != "completed"
                     or any(update["delivery"] != "accepted" for update in updates)):
@@ -72,12 +75,12 @@ def serve(binary, directory, max_tickets, preflight, launch):
                 raise ValueError("the service did not confirm completion")
         except BaseException:
             if binding.exists():
-                print(f"Worker stopped. Retained binding {binding}. Resume its live claim with the same signer in a host that can sign.", file=sys.stderr)
+                print(f"Worker stopped. Retained binding {binding}. Review the exit receipt and signed tix status before resuming with the same signer.", file=sys.stderr)
             elif not any(state.iterdir()):
                 state.rmdir()
             raise
         for file in (context, context.with_suffix(".prompt"), startup_marker(context), session_receipt(binding), binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
-                     binding.with_suffix(".json.lock"), binding):
+                     binding.with_suffix(".json.lock"), exit_receipt(binding), binding):
             file.unlink(missing_ok=True)
         if not any(state.iterdir()):
             state.rmdir()

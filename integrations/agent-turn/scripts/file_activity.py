@@ -413,7 +413,7 @@ class Capture:
             raise OSError("enrolled worktree is unavailable")
         self.process = subprocess.Popen(
             self.command, cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, env={}, bufsize=0,
+            stderr=subprocess.DEVNULL, env={}, bufsize=0, start_new_session=True,
         )
         if self.read_until("ready", timeout=1) is None:
             self.retire_watcher()

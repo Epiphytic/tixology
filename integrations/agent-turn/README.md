@@ -8,7 +8,7 @@ The hook sends the turn ID and a short comment through `tix turn-update --stdin`
 
 ## Install
 
-Use a POSIX host with Python 3. Install a Tixology CLI that supports `claim-next --turn-binding`, `turn-update`, `credentials`, and `session run`. Sign in to the agent host. Use an authenticated Tixology keychain profile.
+Use a POSIX host with Python 3. Install a Tixology CLI that supports `claim-next --turn-binding`, `heartbeat`, `turn-update`, `credentials`, and `session run`. Sign in to the agent host. Use an authenticated Tixology keychain profile.
 
 Set `tix_repo` to the absolute path of a Tixology checkout that you control. Keep the launch settings under your control. Run the commands for your agent host.
 
@@ -117,6 +117,33 @@ For an explicitly selected standalone profile, set `TIXOLOGY_PROFILE=my-agent` b
 `TIXOLOGY_IDENTITY_FILE=/absolute/private/worker-identity.json` before claiming and launching. The CLI verifies the pointer's pinned public key.
 
 The launcher opens a [Nostr signing session](../../crates/cli/README.md#unattended-nostr-signing-sessions) before starting the host or verifies a session it inherits. Start the launcher while you can approve any OS credential-store prompt. If approval or key loading fails, the host never starts. The same session supports the host and its hooks. In a supervised loop it also signs claims and status checks across successive host processes. The launcher registers the host PID before it runs. OS credential collection is deferred during the signing session. Run `tix credentials gc` outside the session for immediate collection, including after a crash. For a dedicated executable, set `TIXOLOGY_TURN_BINARY` to the absolute path of a trusted `tix` binary. Otherwise the launcher resolves `tix` from its trusted `PATH` at startup. It pins that executable for the host and hooks. The hook stays idle when `TIXOLOGY_TURN_BINDING` is unset.
+
+### Keep a bound worker lease alive
+
+Launch the actual Codex, Claude Code or Antigravity executable through
+`agent-launch.py`. The launcher signs `tix heartbeat` for the original claim
+after the attached process starts, then every 60 seconds while it is alive.
+Each renewal requests a 900-second lease and has a five-second command budget.
+A quiet host continues to renew. A changed binding, a rejected renewal or
+process exit stops further requests. A transient failure can be retried
+within the last confirmed lease window. An in-flight request gets its
+remaining budget to settle, and the launcher records the outcome. The launcher supplies the private binding to the signer and does not
+pass a raw lease token to the host.
+
+The private `binding.json.exit.json` receipt records the original binding,
+the observed host exit status, and the last confirmed renewal time. If the
+launcher was killed before it recorded an exit, the receipt can still show
+`running`. Check the process and signed `tix status TICKET_ID` before relying
+on that record. An ordinary host exit calls for review. Completion still
+requires an explicit verified update and signed status. A managed worker
+keeps its binding and exit receipt when those checks fail.
+
+To recover an unfinished tix after the signing session ends, verify the
+original tix status and use the same scoped signer to obtain a new binding
+with `tix claim-next --turn-binding NEW_PRIVATE_PATH`. If the lease remains
+live, the service can resume it for the same signer. Confirm the returned tix
+and claim before resuming or launching a fresh conversation. Preserve the
+original receipt for review.
 
 ### Record host runs
 
@@ -356,7 +383,7 @@ each tix using the same signed intake reads as a manual launch. The agent explic
 binding after verifying the work. The Stop hook records the prepared result.
 The supervisor checks the local outbox and authoritative tix status before
 claiming a successor and starting a fresh host process. It retains an
-incomplete claim's binding and context path for resumption. After successful
+incomplete claim's binding, context and exit receipt for review. After successful
 delivery it removes its own state files for that tix. The signer stays attached
 to the supervisor across host sessions. Use `--max-tickets N` before `--` to
 stop after a finite number of accepted completions.
