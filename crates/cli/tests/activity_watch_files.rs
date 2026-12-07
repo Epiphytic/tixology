@@ -117,7 +117,7 @@ fn reports_when_the_directory_watch_budget_is_exhausted() {
         let event = events
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .expect("flush acknowledgment");
-        covered_gap |= event["gap"] == "unavailable";
+        covered_gap |= event["gap"] == "unavailable" && event["persistent"] == true;
         if event["flushed"] == true {
             assert_ne!(event["fenced"], false);
             assert!(

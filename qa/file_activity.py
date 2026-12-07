@@ -56,6 +56,12 @@ class FileActivity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1 through 300"):
             interval(self.root, "git", self.env)
 
+    def test_partial_native_coverage_remains_visible_in_later_windows(self):
+        self.batches.observe({"gap": "unavailable", "persistent": True})
+        self.assertEqual(self.flush()[0][1]["reason"], "unavailable")
+        self.clock.now += 10
+        self.assertEqual(self.flush()[0][1]["reason"], "unavailable")
+
     def test_fake_timer_coalesces_saves_and_suppresses_empty_batches(self):
         self.assertFalse(self.batches.due())
         self.event("create", "a")

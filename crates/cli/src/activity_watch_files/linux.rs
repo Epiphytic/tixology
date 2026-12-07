@@ -18,6 +18,8 @@ use notify::{
     event::{CreateKind, ModifyKind, RemoveKind, RenameMode},
 };
 
+use serde_json::json;
+
 use super::{MAX_PATH_BYTES, Queue, gap, metadata_path, observe};
 
 const MAX_DIRECTORIES: usize = 512;
@@ -58,6 +60,7 @@ struct Watches {
     paths: HashMap<WatchDescriptor, Directory>,
     marker: Option<(WatchDescriptor, Directory)>,
     queue: Arc<Queue>,
+    partial_coverage: bool,
 }
 
 pub(super) fn start_watch(
@@ -73,6 +76,7 @@ pub(super) fn start_watch(
         paths: HashMap::new(),
         marker: None,
         queue,
+        partial_coverage: false,
     };
     if let Some(path) = &marker_path {
         watcher.marker = open_directory(path).ok().and_then(|file| {
@@ -100,8 +104,22 @@ pub(super) fn start_watch(
 }
 
 impl Watches {
+    fn mark_partial_coverage(&mut self) {
+        if !self.partial_coverage {
+            self.partial_coverage = true;
+            // Reserve one record for the coverage state so a busy queue cannot
+            // hide the fact that future windows also have missing coverage.
+            let mut pending = self.queue.pending.lock().unwrap();
+            pending
+                .messages
+                .push(json!({"gap": "unavailable", "persistent": true}));
+            self.queue.changed.notify_one();
+        }
+    }
+
     fn register_tree(&mut self, path: PathBuf, file: File) -> io::Result<()> {
         if self.paths.len() >= MAX_DIRECTORIES || path.as_os_str().len() > MAX_PATH_BYTES {
+            self.mark_partial_coverage();
             return Err(io::Error::other("directory watch limit reached"));
         }
         let anchor = descriptor_path(&file);
@@ -350,6 +368,7 @@ mod tests {
             paths: HashMap::new(),
             marker: None,
             queue: Arc::new(Queue::default()),
+            partial_coverage: false,
         };
         assert!(open_directory_at(&root_file, OsStr::new("child")).is_err());
         assert!(watches.register_tree(child, child_file).is_err());
@@ -366,6 +385,7 @@ mod tests {
             paths: HashMap::new(),
             marker: None,
             queue: Arc::new(Queue::default()),
+            partial_coverage: false,
         };
         watches
             .register_tree(root.path().to_owned(), open_directory(root.path()).unwrap())

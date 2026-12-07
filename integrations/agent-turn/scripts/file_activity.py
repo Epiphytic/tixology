@@ -148,6 +148,7 @@ class Batches:
         self.last = {}
         self.pressure_checks = 0
         self.gaps = {}
+        self.partial_coverage = False
 
     def due(self):
         return self.clock() >= self.next_flush
@@ -158,6 +159,9 @@ class Batches:
     def observe(self, message):
         reason = message.get("gap")
         if reason in ("unavailable", "overflow", "excluded"):
+            if reason == "unavailable" and message.get("persistent") is True:
+                self.partial_coverage = True
+                return
             count = message.get("count", 1)
             self.gap(reason, count if type(count) is int and 1 <= count < 2**32 else 1)
             return
@@ -324,6 +328,8 @@ class Batches:
             size += weight
         if batch:
             events.append(("file_batch", {"changes": batch}))
+        if self.partial_coverage:
+            self.gaps.setdefault("unavailable", 1)
         for reason, count in self.gaps.items():
             events.append(("coverage_gap", {"count": count, "reason": reason,
                                             "from": min(now, since if since is not None else now),
@@ -415,6 +421,7 @@ class Capture:
             self.command, cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, env={}, bufsize=0, start_new_session=True,
         )
+        self.batches.partial_coverage = False
         if self.read_until("ready", timeout=1) is None:
             self.retire_watcher()
             raise OSError("native file watcher unavailable")
