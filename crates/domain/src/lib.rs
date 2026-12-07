@@ -602,6 +602,12 @@ fn dispatch_with_context(
                 .ready_tasks()
                 .map(|body| Reply { status: 200, body });
         }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["workflow", "builder-ready"]) => {
+            return operation
+                .ready_preview_builders()
+                .map(|body| Reply { status: 200, body });
+        }
         ("POST", ["exports", "jsonld" | "yaml" | "turtle"]) => {
             return operation.export().map(|body| Reply { status: 200, body });
         }
