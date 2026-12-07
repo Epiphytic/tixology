@@ -3852,18 +3852,20 @@ ev: b:crates\/domain\/src\/workflow_role_preview.rs, b:crates\/domain\/src\/work
 
 :history :includes :w2cReworkRoleLeasePreviewChange.
 
-:w2cReworkRoleLeasePreviewChange a :Change;
-l: 'Add signed review rejection and same-revision replacement attempts';
+:w2cReworkRoleLeasePreviewChange a pr:;
+l: 'feat(workflow): reenroll preview work after requested changes';
+no: 67; :url <pull/67>; s: 'open';
 f: :w2cReviewRoleLeasePreviewChange;
 on: :workflowReworkRoleLeasePreview, :workflowRuntimePinning, :workflowPackageValidation,
   :workflowPackageEvaluation, :officialWorkflowSourceInventory, :workflowProjectActivation,
   :workflowProjectPackageAdmission, :workflowPinMigration, :workflowCredentialEnrollment,
   :workflowArtifactSubmission, :workflowArtifactReview, :workflowLegacyFencing,
   :workflowPluginQualification, :cliWorkflowReview, mg:, rg:;
-n: 'The local code candidate is 7bb239c5949c1ad16a6ff13e2674f57571b78d4a. Its base is PR 66 head 024ef29bb270531292adae4ec55634f2b6ddba60. The change awaits a pull request.';
+n: 'GitHub records PR 67 as an open draft. The reviewed implementation was published at b946772606faedc28e0be8ecd2eef54ac9afaaa7 on feat/workflow-rework-attempts. Its base is feat/workflow-review-role-leases at the PR 66 head 024ef29bb270531292adae4ec55634f2b6ddba60. The implementation and test files match the earlier code candidate 7bb239c5949c1ad16a6ff13e2674f57571b78d4a.';
 n: 'On 2026-12-07 GitHub reported PRs 50, 63, 65 and 66 open and unmerged. The heads, in stack order, were 12aed68838df57cb65172e546431e8f2e1efa698, 09e8e9f10bff4d723d0e0d47752ce068b836dd1c, 1a73b2aa91333a111bab3b693fc43b9c2f337369 and 024ef29bb270531292adae4ec55634f2b6ddba60. Each preceding draft head matched the next draft base. GitHub main matched the local origin/main at 9e592d52769b7a58a651250b6defaf9375a493b8. The common ancestor of main and the stack was 94417c5d5cae18a999ad21f3bf573f25f01f8011. The draft heads were absent from main ancestry.';
 n: 'The phase-only preview adds ontology and technical requests for changes, a new grant and enrollment at the same approved effective revision, and fresh build and review leases. It preserves the prior attempts and their signed evidence. A pending or changed revision prevents replacement. Changed-revision rework, integration, closeout and managed role queues await later work. This change reconciles both repository graphs.';
-ev: c:7bb239c5949c1ad16a6ff13e2674f57571b78d4a, c:024ef29bb270531292adae4ec55634f2b6ddba60,
+ev: <pull/67>, <pull/67/files>, c:b946772606faedc28e0be8ecd2eef54ac9afaaa7,
+  c:7bb239c5949c1ad16a6ff13e2674f57571b78d4a, c:024ef29bb270531292adae4ec55634f2b6ddba60,
   <pull/50>, <pull/63>, <pull/65>, <pull/66>,
   <compare/9e592d52769b7a58a651250b6defaf9375a493b8...main>,
   w2Rework:crates\/domain\/fixtures\/role-lease-rework-predetermined-tree.ttl,
