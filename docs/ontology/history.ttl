@@ -4049,3 +4049,45 @@ n: 'Use a dedicated live authorizer grant and a signed decision for one request 
 ev: b:crates\/domain\/src\/workflow_task_authorization_preview.rs, b:crates\/domain\/src\/workflow_events.rs,
   ms:0031_workflow_task_authorization.sql, b:crates\/domain\/tests\/workflow_task_authorization_storage.rs,
   cs:workflow_task_authorization.rs, qa:workflow_task_authorization_preview.py.
+
+:history :includes :w2cBuildDispatchPreviewChange.
+
+:w2cBuildDispatchPreviewChange a :Change;
+l: 'Require signed builder start and explicit review dispatch';
+f: :w2cTaskAuthorizationPreviewChange;
+on: :workflowBuildDispatchPreview, :cliWorkflowBuildDispatchPreview, :workflowRuntimePinning,
+  :workflowPackageValidation, :workflowPackageEvaluation, :workflowPluginQualification,
+  :cliWorkflowReview, mg:, rg:;
+n: 'This change follows draft PR 70 at ddfce2fbfd86b952a4e1b56c5a594460a735d757. The GitHub snapshot for 2026-12-07 shows PRs 50, 63 and 65 through 70 as open drafts. None of their heads is in origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+n: 'Preview.7 supplies a zero-ordinary-gate fixture for explicit build execution. Earlier pins keep their original contracts, including preview.6 task authorization and the earlier direct artifact submission into ontology review. Both repository ontology graphs record this change.';
+ev: <pull/70>, c:ddfce2fbfd86b952a4e1b56c5a594460a735d757, c:d5de1a65ba870948cbedde1736c2a39c509bebec,
+  c:e69c420774ff637d53623176003d2943a13eead2,
+  b:crates\/domain\/fixtures\/role-lease-build-dispatch-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  b:crates\/domain\/src\/workflow_review_role_preview.rs,
+  ms:0032_workflow_build_dispatch.sql, cs:workflow_build.rs, cs:workflow_review.rs,
+  b:crates\/workflow\/tests\/build_dispatch_conformance.rs,
+  b:crates\/domain\/tests\/workflow_build_dispatch_storage.rs,
+  b:crates\/cli\/tests\/workflow_build.rs, qa:workflow_build_dispatch_preview.py, st:, ht:, ot:;
+v: 'The exact preview digest was refused by signed schema 31 hosts. The signed lifecycle passed with schema 32 on native SQLite and local workerd. It recovered the start, exact artifact commit and independent dispatch after four host deaths. Both hosts fenced expired generations, required a new start, retained the committed artifact after builder grant revocation, and required a new dispatch and independent reviews on the replacement attempt. The actual CLI recovered the original receipts. The schema 31 to 32 upgrade kept exact preview.6 authorization and restricted the new lifecycle to preview.7.';
+v: 'Ten storage cases verify the exact start and lease boundary, dispatch authority and ordering, rollback on a failed pin or marker update, pin immutability and prior direct ontology review handoff. The storage setup limits SQLite compound SELECT to five terms. The engine and CLI tests cover exact vocabulary and signed request bodies.';
+v: 'Run qa/workflow_build_dispatch_preview.py with the host, signer, host configuration and exact digest. Use --cli for actual CLI checks, --previous-host-config for the schema upgrade and --profile for measurements. At implementation commit d5de1a65ba870948cbedde1736c2a39c509bebec, each host timed 64 signed operations across 16 tix with 32768-byte patches and 300-second leases. Native request p95 for claim, start, commit and dispatch was 38.028375 ms, 34.611334 ms, 149.487584 ms and 144.329625 ms. Local workerd p95 was 8.959167 ms, 13.098125 ms, 62.3895 ms and 54.8775 ms.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and git diff --check for the graph changes.'.
+
+:fenceBuildStartByExactLeaseGeneration a d:;
+l: 'Fence builder start by its exact lease generation';
+in: :w2cBuildDispatchPreviewChange;
+on: :workflowBuildDispatchPreview, :workflowPackageEvaluation, mg:;
+n: 'Record one signed start without advancing artifact-ready. Bind submission to that start and the exact current lease at commit time. Keep the expiry boundary exclusive and never let a prior start authorize a replacement generation. Commit the patch and artifact-committed receipt together.';
+ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  ms:0032_workflow_build_dispatch.sql, b:crates\/domain\/tests\/workflow_build_dispatch_storage.rs,
+  qa:workflow_build_dispatch_preview.py.
+
+:recordIndependentDispatchBeforeReview a d:;
+l: 'Record independent dispatch before artifact review';
+in: :w2cBuildDispatchPreviewChange;
+on: :workflowBuildDispatchPreview, :workflowArtifactReview, :cliWorkflowBuildDispatchPreview, mg:;
+n: 'Apply one signed artifact dispatch with a live phase approval scope and an independent builder lineage check. The selected dispatch grant cannot also be designated to another workflow role for a fresh dispatch. The original receipt remains replayable under live phase approval scope after a later designation. Save the dispatch and pin application together. The applied dispatch establishes the earliest ontology review claim time for the exact artifact.';
+ev: b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
+  b:crates\/domain\/src\/workflow_review_role_preview.rs, ms:0032_workflow_build_dispatch.sql,
+  cs:workflow_build.rs, qa:workflow_build_dispatch_preview.py.
