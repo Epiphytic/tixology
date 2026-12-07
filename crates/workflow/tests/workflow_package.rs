@@ -333,3 +333,47 @@ fn default_grammar_rejects_each_rework_term() {
         assert_eq!(validate(&graph).err(), Some(ValidationError::Schema));
     }
 }
+
+#[cfg(not(feature = "workflow-role-preview"))]
+#[test]
+fn default_grammar_rejects_each_task_integration_term() {
+    for graph in [
+        GRAPH.replace("w:phaseReady", "w:independentIntegrator"),
+        GRAPH.replace("w:phaseReady", "w:integrationAuthorized"),
+        GRAPH.replace("w:artifact", "w:verifiedTaskIntegration"),
+        GRAPH.replace("w:submitArtifact", "w:recordTaskIntegration"),
+    ] {
+        assert_eq!(validate(&graph).err(), Some(ValidationError::Schema));
+    }
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn integration_independence_and_authorization_are_distinct_guard_facts() {
+    for (term, independently_verified) in [
+        ("w:independentIntegrator", true),
+        ("w:integrationAuthorized", false),
+    ] {
+        let package = validate(&GRAPH.replace("w:phaseReady", term)).unwrap();
+        let evaluate = |independent_integrator| {
+            package.evaluate(
+                package.initial(),
+                "urn:example:flow-package:builder",
+                "urn:example:flow-package:submit",
+                EventKind::Signed,
+                Facts {
+                    independent_integrator,
+                    integration_authorized: !independent_integrator,
+                    ..Facts::default()
+                },
+                &[Evidence::Artifact].into(),
+            )
+        };
+        assert!(evaluate(independently_verified).is_ok(), "{term}");
+        assert_eq!(
+            evaluate(!independently_verified).unwrap_err(),
+            Denied::Guard,
+            "{term}"
+        );
+    }
+}

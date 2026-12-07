@@ -277,7 +277,8 @@ fn handoff_guards_require_only_the_expected_facts() {
                             #[cfg(feature = "workflow-role-preview")]
                             AdapterOperation::ReviewTechnical
                             | AdapterOperation::RequestReviewChanges
-                            | AdapterOperation::EnrollRework => {
+                            | AdapterOperation::EnrollRework
+                            | AdapterOperation::RecordTaskIntegration => {
                                 panic!("preview operation in official path")
                             }
                         };

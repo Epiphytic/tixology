@@ -62,6 +62,12 @@ pub struct Facts {
     /// The caller verified that another attempt is available at the approved revision.
     #[cfg(feature = "workflow-role-preview")]
     pub rework_available: bool,
+    /// The caller verified that the integrator is independent.
+    #[cfg(feature = "workflow-role-preview")]
+    pub independent_integrator: bool,
+    /// The caller verified a separate authorization for this integration.
+    #[cfg(feature = "workflow-role-preview")]
+    pub integration_authorized: bool,
 }
 
 impl Facts {
@@ -78,6 +84,10 @@ impl Facts {
             active_role_lease: false,
             #[cfg(feature = "workflow-role-preview")]
             rework_available: false,
+            #[cfg(feature = "workflow-role-preview")]
+            independent_integrator: false,
+            #[cfg(feature = "workflow-role-preview")]
+            integration_authorized: false,
         }
     }
 }
@@ -94,6 +104,8 @@ pub enum Evidence {
     WorktreeEnrollment,
     TixReview,
     Integration,
+    #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskIntegration,
 }
 
 impl Evidence {
@@ -109,6 +121,8 @@ impl Evidence {
             Self::WorktreeEnrollment => "worktreeEnrollment",
             Self::TixReview => "tixReview",
             Self::Integration => "integration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskIntegration => "verifiedTaskIntegration",
         }
     }
 
@@ -124,6 +138,8 @@ impl Evidence {
             Some("worktreeEnrollment") => Ok(Self::WorktreeEnrollment),
             Some("tixReview") => Ok(Self::TixReview),
             Some("integration") => Ok(Self::Integration),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskIntegration") => Ok(Self::VerifiedTaskIntegration),
             _ => Err(ValidationError::Schema),
         }
     }
@@ -143,6 +159,8 @@ pub enum AdapterOperation {
     EnrollWorktree,
     ReviewTix,
     Integrate,
+    #[cfg(feature = "workflow-role-preview")]
+    RecordTaskIntegration,
     Closeout,
 }
 
@@ -161,6 +179,8 @@ impl AdapterOperation {
             Self::EnrollWorktree => "enrollWorktree",
             Self::ReviewTix => "reviewTix",
             Self::Integrate => "integrate",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RecordTaskIntegration => "recordTaskIntegration",
             Self::Closeout => "closeout",
         }
     }
@@ -179,6 +199,8 @@ impl AdapterOperation {
             Some("enrollWorktree") => Ok(Self::EnrollWorktree),
             Some("reviewTix") => Ok(Self::ReviewTix),
             Some("integrate") => Ok(Self::Integrate),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("recordTaskIntegration") => Ok(Self::RecordTaskIntegration),
             Some("closeout") => Ok(Self::Closeout),
             _ => Err(ValidationError::Schema),
         }
@@ -206,6 +228,10 @@ const INDEPENDENT_REVIEWER: u8 = 4;
 const ACTIVE_ROLE_LEASE: u8 = 8;
 #[cfg(feature = "workflow-role-preview")]
 const REWORK_AVAILABLE: u8 = 16;
+#[cfg(feature = "workflow-role-preview")]
+const INDEPENDENT_INTEGRATOR: u8 = 32;
+#[cfg(feature = "workflow-role-preview")]
+const INTEGRATION_AUTHORIZED: u8 = 64;
 
 fn guard(iri: &str) -> Result<u8, ValidationError> {
     match iri.strip_prefix(WORKFLOW_VOCABULARY) {
@@ -216,6 +242,10 @@ fn guard(iri: &str) -> Result<u8, ValidationError> {
         Some("activeRoleLease") => Ok(ACTIVE_ROLE_LEASE),
         #[cfg(feature = "workflow-role-preview")]
         Some("reworkAvailable") => Ok(REWORK_AVAILABLE),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("independentIntegrator") => Ok(INDEPENDENT_INTEGRATOR),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("integrationAuthorized") => Ok(INTEGRATION_AUTHORIZED),
         _ => Err(ValidationError::Schema),
     }
 }
@@ -448,7 +478,9 @@ impl Package {
         #[cfg(feature = "workflow-role-preview")]
         let fact_mask = fact_mask
             | (u8::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE)
-            | (u8::from(facts.rework_available) * REWORK_AVAILABLE);
+            | (u8::from(facts.rework_available) * REWORK_AVAILABLE)
+            | (u8::from(facts.independent_integrator) * INDEPENDENT_INTEGRATOR)
+            | (u8::from(facts.integration_authorized) * INTEGRATION_AUTHORIZED);
         let rule = rules
             .iter()
             .find(|rule| {
