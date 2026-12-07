@@ -990,6 +990,104 @@ mod scheduler_tests {
         }
     }
 
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn preview_two_builder_and_enrollment_refuse_transport_only_credentials() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection).unwrap();
+        let operator = "a".repeat(64);
+        let digest = "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79";
+        let workflow = "https://tixology.dev/workflows/predetermined-tree";
+        let namespace = "https://tixology.dev/workflows/reviewed-build#";
+        let source =
+            include_str!("../../domain/fixtures/role-lease-reviewed-predetermined-tree.ttl");
+        connection
+            .execute(
+                "INSERT INTO workflow_packages VALUES (?1, ?2, '2.0.0-role-lease-preview.2', ?3)",
+                rusqlite::params![digest, workflow, source],
+            )
+            .unwrap();
+        connection.execute(
+            "INSERT INTO workflow_activations VALUES (?1, 1, ?2, ?3, 'activate', 'request', 'activation', 1)",
+            rusqlite::params![workflow, digest, operator],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth)
+             VALUES ('read', ?1, ?1, 'task', '/task/', 1, 0, 1)",
+            [&operator],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO nodes (id, path, title, accepted_by) VALUES ('preview', '/task/preview/', 'Fixture', ?1)",
+            [&operator],
+        ).unwrap();
+        connection
+            .execute(
+                "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer)
+             VALUES ('preview', ?1, ?2, ?3)",
+                rusqlite::params![digest, format!("{namespace}artifact-ready"), operator],
+            )
+            .unwrap();
+
+        let submission = json!({
+            "workflow_digest":digest,"expected_revision":1,"expected_state":format!("{namespace}artifact-ready"),
+            "transition":format!("{namespace}submit-transition"),"role":format!("{namespace}builder"),
+            "lease_generation":1,"enrollment_grant_id":"absent","idempotency_key":"submit",
+            "artifact":{"base":"b".repeat(40),"head":"a".repeat(40),"sha256":"c".repeat(64),"patch":"fixture"}
+        });
+        let claim = json!({
+            "workflow_digest":digest,"expected_revision":1,"expected_state":format!("{namespace}artifact-ready"),
+            "attempt":1,"role":format!("{namespace}builder"),"enrollment_grant_id":"absent",
+            "expected_generation":0,"lease_seconds":60,"idempotency_key":"claim"
+        });
+        let mut enrollment = submission.clone();
+        enrollment["transition"] = json!(format!("{namespace}enroll-transition"));
+        enrollment["expected_state"] = json!(format!("{namespace}enrollment"));
+        enrollment["idempotency_key"] = json!("enroll");
+        for field in ["role", "lease_generation", "artifact"] {
+            enrollment.as_object_mut().unwrap().remove(field);
+        }
+        let cases = [
+            ("/tasks/preview/workflow/leases", claim, "claim"),
+            (
+                "/tasks/preview/workflow/attempts/1/events",
+                submission,
+                "artifact",
+            ),
+            ("/tasks/preview/workflow/events", enrollment, "enrollment"),
+        ];
+        for (index, (route, body, stage)) in cases.into_iter().enumerate() {
+            let send = |mechanism, sequence| {
+                let request = Request {
+                    method: "POST".into(),
+                    route: route.into(),
+                    body: body.to_string().into_bytes(),
+                    principal: operator.clone(),
+                    event_id: format!("{:064x}", index * 2 + sequence + 1),
+                    operator: operator.clone(),
+                    valid_until: i64::MAX,
+                    now: 0,
+                };
+                tixology_domain::dispatch_authenticated_project(
+                    &Sqlite(&connection),
+                    &request,
+                    "fixture",
+                    10,
+                    None,
+                    None,
+                    mechanism,
+                )
+                .unwrap_err()
+            };
+            let unsigned = send("x509_svid", 0);
+            assert_eq!(unsigned.status, 403, "{stage}");
+            assert_eq!(
+                unsigned.body["error"], "preview workflow requires a signed request body",
+                "{stage}"
+            );
+            assert_ne!(send("nostr", 1).body, unsigned.body, "{stage}");
+        }
+    }
+
     #[test]
     fn schema_25_upgrade_preserves_legacy_artifact_and_guards_attempt_state() {
         let mut connection = Connection::open_in_memory().unwrap();

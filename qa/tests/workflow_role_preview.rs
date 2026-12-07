@@ -623,6 +623,65 @@ fn reviewed_preview_uses_independent_leases_and_exact_attempt_evidence() {
     ] {
         designate(&p, actor, grant, stage, branch);
     }
+    assert_eq!(
+        workflow(&p, 2)["steps"][0]["unavailable"],
+        "permission_denied"
+    );
+    assert_eq!(
+        workflow(&p, 3)["steps"][0]["unavailable"],
+        "not_independent"
+    );
+    for (id, delegate, action) in [
+        ("reviewer-delegates-claim", 8, "claim"),
+        ("builder-delegates-review", 3, "approve"),
+    ] {
+        post(
+            &p,
+            1,
+            "/grants",
+            json!({
+                "id":id,"parent_id":"root-task","recipient":pubkey(delegate),
+                "branch":"/task/release/managed/","actions":["read",action],"delegable":true
+            }),
+            201,
+        );
+    }
+    post(
+        &p,
+        8,
+        "/grants",
+        json!({
+            "id":"secondary-builder-right","parent_id":"reviewer-delegates-claim",
+            "recipient":pubkey(3),"branch":"/task/release/managed/","actions":["claim"]
+        }),
+        201,
+    );
+    post(
+        &p,
+        3,
+        "/grants",
+        json!({
+            "id":"builder-derived-review","parent_id":"builder-delegates-review",
+            "recipient":pubkey(9),"branch":"/task/release/managed/","actions":["read","approve"]
+        }),
+        201,
+    );
+    designate(
+        &p,
+        8,
+        "reviewer-with-builder-delegation",
+        "ontology",
+        "/task/release/managed/",
+    );
+    post(
+        &p,
+        1,
+        "/workflow/review-authority",
+        json!({
+            "grant":"builder-derived-review","stage":"ontology"
+        }),
+        201,
+    );
     let evidence = json!({
         "artifact_event_id":submission["event_id"],"base":artifact["base"],
         "head":artifact["head"],"sha256":artifact["sha256"],"verification":"localGitDiff",
@@ -638,6 +697,8 @@ fn reviewed_preview_uses_independent_leases_and_exact_attempt_evidence() {
         (3, "builder-review"),
         (6, "issuer-review"),
         (1, "acceptor-review"),
+        (8, "reviewer-with-builder-delegation"),
+        (9, "builder-derived-review"),
     ] {
         let mut denied = ontology_lease.clone();
         denied["review_grant_id"] = json!(grant);
@@ -747,6 +808,7 @@ fn reviewed_preview_expires_lease_and_checks_reviewer_grant_before_approval() {
         ("lease-expiry", 409),
         ("grant-expiry", 403),
         ("grant-revocation", 403),
+        ("read-revocation", 404),
     ] {
         let p = setup();
         let artifact = artifact();
@@ -807,6 +869,8 @@ fn reviewed_preview_expires_lease_and_checks_reviewer_grant_before_approval() {
         );
         if operation == "grant-revocation" {
             post(&p, 1, "/grants/reviewer-deadline/revoke", json!({}), 200);
+        } else if operation == "read-revocation" {
+            post(&p, 1, "/grants/reviewer-read/revoke", json!({}), 200);
         } else {
             if let Some(expires) = grant_expiry {
                 assert_eq!(lease["expires_at"], expires * 1_000_000);
@@ -829,7 +893,7 @@ fn reviewed_preview_expires_lease_and_checks_reviewer_grant_before_approval() {
             }
         });
         post(&p, 4, ATTEMPT_REVIEWS, approval.clone(), status);
-        let current = workflow(&p, 4);
+        let current = workflow(&p, 1);
         assert_eq!(current["workflow"]["state"], ONTOLOGY_READY);
         assert_eq!(current["review_receipts"], json!([]));
         if operation == "lease-expiry" {
@@ -847,7 +911,7 @@ fn reviewed_preview_expires_lease_and_checks_reviewer_grant_before_approval() {
                 TECHNICAL_READY
             );
         } else {
-            post(&p, 4, REVIEW_LEASES, claim, 403);
+            post(&p, 4, REVIEW_LEASES, claim, status);
         }
     }
 }

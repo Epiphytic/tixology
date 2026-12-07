@@ -260,9 +260,7 @@ impl Operation<'_> {
 
     fn signed_preview_review_node(&self, id: &str) -> Result<StoredNode, Failure> {
         let node = self.preview_review_node(id)?;
-        if !matches!(self.mechanism, Some("nostr" | "jwt_dpop" | "oidc_dpop")) {
-            return Err(Failure::forbidden());
-        }
+        self.require_preview_signed_body()?;
         Ok(node)
     }
 

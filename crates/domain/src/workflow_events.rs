@@ -108,6 +108,10 @@ impl Operation<'_> {
         } else {
             None
         };
+        #[cfg(feature = "workflow-role-preview")]
+        if family == Some(AdapterFamily::ReviewedRolePreview) {
+            self.require_preview_signed_body()?;
+        }
         let adapter = family
             .and_then(|family| family.adapter(&step.transition))
             .ok_or_else(|| Failure::new(409, "workflow transition has no installed adapter"))?;

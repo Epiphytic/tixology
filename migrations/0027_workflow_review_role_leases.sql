@@ -309,7 +309,8 @@ CREATE VIEW workflow_attempt_review_authority AS
 SELECT attempt.task_id, attempt.attempt, attempt.digest, attempt.work_revision, stages.state,
        stages.role, stages.transition, stages.to_state, attempt.enrollment_event,
        artifact.event_id AS artifact_event, artifact.base, artifact.head, artifact.sha256,
-       previous.event_id AS ontology_event, build.recorded_at AS builder_recorded_at,
+       previous.event_id AS ontology_event,
+       COALESCE(previous.recorded_at, build.recorded_at) AS prior_recorded_at,
        grant.id AS grant_id, grant.recipient AS actor, grant.expires_at AS grant_expires_at
 FROM workflow_attempts attempt
 JOIN task_workflow_pins pin ON pin.task_id = attempt.task_id AND pin.digest = attempt.digest
@@ -381,7 +382,7 @@ WHEN NOT EXISTS (
       AND authority.state = NEW.state AND authority.actor = NEW.actor AND authority.grant_id = NEW.grant_id
       AND authority.enrollment_event = NEW.enrollment_event AND authority.artifact_event = NEW.artifact_event
       AND authority.base = NEW.base AND authority.head = NEW.head AND authority.sha256 = NEW.sha256
-      AND authority.ontology_event IS NEW.ontology_event AND authority.builder_recorded_at <= NEW.recorded_at
+      AND authority.ontology_event IS NEW.ontology_event AND authority.prior_recorded_at <= NEW.recorded_at
       AND (authority.grant_expires_at IS NULL OR NEW.authority_expires_at <= authority.grant_expires_at)
       -- Grant deadlines are in seconds. Divide the microsecond deadline to avoid overflow.
       AND (NEW.authority_expires_at IS NULL OR (NEW.expires_at - 1) / 1000000 < NEW.authority_expires_at)

@@ -135,6 +135,16 @@ impl Operation<'_> {
         Ok(Some(digest.to_owned()))
     }
 
+    pub(super) fn require_preview_signed_body(&self) -> Result<(), Failure> {
+        if !matches!(self.mechanism, Some("nostr" | "jwt_dpop" | "oidc_dpop")) {
+            return Err(Failure::new(
+                403,
+                "preview workflow requires a signed request body",
+            ));
+        }
+        Ok(())
+    }
+
     fn preview_binding(
         &self,
         id: &str,
@@ -152,6 +162,9 @@ impl Operation<'_> {
             || self.preview_pin_digest(id)?.as_deref() != Some(digest.as_str())
         {
             return Err(stale());
+        }
+        if digest == REVIEWED_PREVIEW_DIGEST {
+            self.require_preview_signed_body()?;
         }
         Ok(EnrollmentBinding {
             task: id.to_owned(),

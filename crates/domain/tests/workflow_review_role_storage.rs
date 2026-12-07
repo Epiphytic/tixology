@@ -590,6 +590,53 @@ fn review_receipt_refuses_revoked_designated_grant_while_lease_is_live() {
 }
 
 #[test]
+fn pending_revision_fences_a_new_claim_and_an_existing_review_lease() {
+    let conn = review_fixture();
+    ontology().claim(&conn).unwrap();
+    conn.execute_batch(
+        "INSERT INTO task_work_revisions (task_id, revision, author, recorded_at, content)
+         VALUES ('review', 7, 'fixture', 1, '{}'), ('review', 8, 'fixture', 2, '{}');
+         INSERT INTO task_work_state VALUES ('review', 7, 8);",
+    )
+    .unwrap();
+    refused(
+        Review {
+            event: "blocked-review",
+            key: "blocked-review-key",
+            ..ontology()
+        }
+        .approve(&conn),
+    );
+    refused(
+        Review {
+            event: "blocked-new-lease",
+            key: "blocked-new-lease-key",
+            generation: 2,
+            time: LEASE_END,
+            expires_at: LEASE_END + 1_000_000,
+            ..ontology()
+        }
+        .claim(&conn),
+    );
+    assert_eq!(pin_state(&conn), ONTOLOGY_READY);
+}
+
+#[test]
+fn technical_claim_cannot_predate_its_exact_ontology_approval() {
+    let conn = review_fixture();
+    approve_ontology(&conn);
+    refused(
+        Review {
+            time: NOW - 1,
+            expires_at: LEASE_END,
+            ..technical()
+        }
+        .claim(&conn),
+    );
+    technical().claim(&conn).unwrap();
+}
+
+#[test]
 fn only_receipts_for_exact_artifact_and_prior_event_advance_the_two_review_edges() {
     let conn = review_fixture();
     refused(advance_pin(&conn, TECHNICAL_READY));
