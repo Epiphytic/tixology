@@ -4652,12 +4652,14 @@ ev: w2BuilderReady:migrations\/0038_workflow_builder_ready_index.sql,
 
 :w2dBuilderDirectWakePreviewChange a pr:;
 l: 'feat(workflow): persist scoped direct builder wake tickets';
-no: 78; :url <pull/78>; s: 'open';
+no: 78; :url <pull/78>; s: 'merged';
+m: c:ce2494b297ddcee161e6a2169875200a7e8a8e6b; at: '2026-12-07T17:27:20Z'^^dt:;
 f: :w2dBuilderReadyPreviewChange, :pr77;
 i: 'workflow-w2d-direct-builder-wake';
 on: :workflowBuilderDirectWakePreview, :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview,
   :workflowPhaseChildPreview, :workflowLegacyFencing, mg:, rg:;
 n: 'GitHub opened PR 78 as a draft at f5260c3 against main at eb7aa4b.';
+n: 'GitHub merged the reviewed head 5525035 into main at ce2494b.';
 n: 'The reviewed work at 465baac was reconciled at b435331 with main at eb7aa4b, the actual consolidated merge of PR 77. Schema 39 adds a per-grant wake version and durable lease deadline tickets for the frozen exact preview.11 pin. The project can deactivate or change its active package without replacing that pin or its wake identity.';
 n: 'The signed poll resolves one exact live enrollment grant. It reports a version and a lease status, so the caller can recheck readiness and use the existing explicit claim. The host owns expiry maintenance. Inherited phase wake sources, release and covered-by remain outside this direct wake increment.';
 n: 'Schema 39 carries the public frozen pin digest in both build modes. Package inventory checks use the authored preview Turtle and executable readiness and wake diagnostics to verify feature isolation.';
@@ -4669,6 +4671,7 @@ v: 'Local workerd drained 129 tied deadline tickets in two passes. The 128 stale
 v: 'The signed local Workerd storage-probe fixture forces an alarm failure on claim and artifact commit. The failed claim returns 500 and leaves generation zero and version one. Its retry reaches generation one and version two. The failed commit returns 500, leaves that lease active and keeps version two. Its retry commits the artifact and advances to version three. Run the direct wake harness with --fail-alarm on the storage-probe build.';
 v: 'The local Workerd sampler queried one grant per request. After five warm-up requests, the nearest-rank p95 across 30 signed reads was 7.284 ms.';
 ev: <pull/78>, <pull/78/files>, c:f5260c3c8384a3ad2de7d15fb1e707fb750edfd9,
+  c:55250356f4f985ee0691bf415141ce4b20729080, c:ce2494b297ddcee161e6a2169875200a7e8a8e6b,
   c:eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e, c:465baac466fd987219f60802f4110a0d80892c9f,
   c:b4353319120817a6ac9e93b1da4658bd6b0bfd13, c:9922c7f7a38353ba1c48221977d76e238513055d,
   c:9b4a15d7bb0b48d3659ff7cd523e91d76a8d4788, c:1e53ab127348791f90d8e77e5efa5f4848e208fa,
@@ -4685,4 +4688,28 @@ on: :workflowBuilderDirectWakePreview, :workflowBuilderRoleLeasePreview, mg:;
 n: 'Backfill outstanding preview.11 deadlines without changing the starting wake version or existing signed receipts. Process due tickets in indexed batches. Check the current attempt, generation, grant, deadline, pin and receipt before incrementing the version. Retire stale tickets without incrementing the wake. The recorded lease supplies the current activity flag even while the maintenance pass is pending.';
 ev: c:465baac466fd987219f60802f4110a0d80892c9f,
   b:migrations\/0039_workflow_builder_direct_wake.sql,
+  b:crates\/domain\/src\/workflow_role_preview\/builder_wake.rs, qa:workflow_builder_direct_wake_preview.py.
+
+:history :includes :w2dBuilderScopeWakePreviewChange.
+
+:w2dBuilderScopeWakePreviewChange a :Change;
+l: 'Add a scoped builder wake readiness snapshot';
+f: :w2dBuilderDirectWakePreviewChange;
+on: :workflowBuilderScopeWakePreview, :workflowBuilderDirectWakePreview, :workflowBuilderReadyPreview,
+  :workflowPhaseChildPreview, rg:;
+n: 'The proposed change starts from main at ce2494b. The change adds a profile to the signed direct wake read. It also records the confirmed merge of PR 78 in the repository history.';
+v: 'The signed regression reproduced HTTP 400 for builder-scope-v2 on the base Native SQLite and local workerd hosts. The full phase fixture passed on both updated hosts. It verifies the same signed scope before and after a cold restart, rejects a claim when the phase is blocked, and permits one of two claims after the phase gate is restored. Exact replay keeps the version and active lease, and revoked scope returns the same status as a missing grant.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_builder_direct_wake_preview.py HOST SIGNER HOST_CONFIG --phase-wake. Use native or worker as HOST. Use the opt-in executable or local Wrangler configuration as HOST_CONFIG. The fixture checks the default response, scope denial and query validation. It checks readiness and fresh claim results with a blocked prerequisite, after restart and after the prerequisite is restored. It also checks the active lease, exact claim replay and grant revocation.';
+ev: c:ce2494b297ddcee161e6a2169875200a7e8a8e6b, <pull/78>,
+  b:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
+  b:crates\/domain\/src\/workflow_role_preview\/builder_wake.rs,
+  qa:workflow_builder_direct_wake_preview.py, st:, ht:, ot:.
+
+:readBuilderScopeWakeFromCurrentEligibility a d:;
+l: 'Read current eligibility with the optional builder wake profile';
+in: :w2dBuilderScopeWakePreviewChange;
+on: :workflowBuilderScopeWakePreview, :workflowBuilderDirectWakePreview, :workflowBuilderReadyPreview,
+  :workflowPhaseChildPreview;
+n: 'Keep builder-direct-v1 as the default response. After the exact grant scope check, use the ready list eligibility check to calculate ready for builder-scope-v2. Use the stored governing prerequisite state at the time of the read. Limit the response to the profile, direct wake version, lease activity and current eligibility. Limit the change to the existing signed read route.';
+ev: b:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
   b:crates\/domain\/src\/workflow_role_preview\/builder_wake.rs, qa:workflow_builder_direct_wake_preview.py.

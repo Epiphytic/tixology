@@ -1888,8 +1888,8 @@ r:seeAlso :workflowPhaseChildPreview, :workflowLegacyFencing, :workflowBuildDisp
 :workflowBuilderDirectWakePreview a k:;
 u: :workflowBuilderReadyPreview;
 l: 'Scoped direct builder wake state';
-c: 'The nondefault workflow-role-preview feature provides signed GET /workflow/builder-ready/changes?grant=ID for one exact enrollment grant on a frozen predetermined-tree preview.11 pin. The server checks current task read access with a read-only direct or pooled check and the caller’s exact live enrollment authority. Missing, hidden or stale grant scope returns 404. The query accepts one grant ID and at most 512 bytes. A malformed or repeated parameter returns 400. The route requires an opt-in host.';
-c: 'The response has profile builder-direct-v1, a nonnegative decimal string version and the Boolean lease_active. A grant without a version row reads as zero. Lease activity uses the latest immutable claim, its exclusive deadline and the absence of a committed artifact receipt for that attempt. This read leaves wake versions and lease tickets untouched. A caller can reread readiness and use the existing explicit claim when it sees a change. Fresh claim eligibility continues to check the current revision and prerequisites.';
+c: 'The nondefault workflow-role-preview feature provides signed GET /workflow/builder-ready/changes?grant=ID for one exact enrollment grant on a frozen predetermined-tree preview.11 pin. The server checks current task read access with a read-only direct or pooled check and the caller’s exact live enrollment authority. Missing, hidden or stale grant scope returns 404. The query accepts one grant ID and the optional suffix &profile=builder-scope-v2, up to 512 bytes in total. Invalid query parameters return 400. The route requires an opt-in host.';
+c: 'The default response has three fields. These fields are profile with value builder-direct-v1, a nonnegative decimal string version and the Boolean lease_active. A grant without a version row reads as zero. Lease activity uses the latest immutable claim, its exclusive deadline and the absence of a committed artifact receipt for that attempt. This read leaves wake versions and lease tickets untouched. A caller can reread readiness and use the existing explicit claim when it sees a change. Fresh claim eligibility continues to check the current revision and prerequisites.';
 c: 'Initial or replacement enrollment, a fresh builder claim and artifact commit increment the exact grant version in the state transaction. Artifact commit removes its deadline ticket. Exact replay returns the existing receipt without another increment. Committed deadlines remain tied to the frozen pin when the active project package changes.';
 c: 'Opt-in maintenance consumes at most 128 due tickets per pass in index order. It increments the version only for the exact current uncommitted lease and discards stale tickets without an increment. Native SQLite discovers backfilled deadlines after lazy migration and on restart. Local workerd arms persisted deadlines on cold activation and includes the deadline in the alarm transaction. Expiry can update the version without a further request. The ordinary queue and watch retain their behavior.';
 i: d:lib.rs, <crates/domain/src/workflow_role_preview/builder_wake.rs>,
@@ -1897,9 +1897,21 @@ i: d:lib.rs, <crates/domain/src/workflow_role_preview/builder_wake.rs>,
   m:0039_workflow_builder_direct_wake.sql;
 t: dt:workflow_builder_direct_wake_storage.rs, qa:workflow_builder_direct_wake_preview.py,
   n:store.rs, wt:local.py;
-r:seeAlso :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview, :workflowLegacyFencing,
+r:seeAlso :workflowBuilderScopeWakePreview, :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview, :workflowLegacyFencing,
   :migrations, :w2dBuilderDirectWakePreviewChange, :expireDirectBuilderWakeFromExactTicket,
   <https://github.com/Epiphytic/tixology/pull/78>.
+
+:workflowBuilderScopeWakePreview a k:;
+u: :workflowBuilderDirectWakePreview;
+l: 'Current readiness for one builder wake grant';
+c: 'To read the builder-scope-v2 snapshot, add &profile=builder-scope-v2 after the grant parameter in the signed GET. The same exact live enrollment grant and task read checks apply. The complete response has four fields. These fields are profile with value builder-scope-v2, version, lease_active and the Boolean ready. Version and lease_active use the direct wake rules.';
+c: 'The server uses the same eligibility check as the ready list for a fresh claim. This check reads the current work revision, attempt and lease and the stored prerequisites that govern the task. For a phase-owned task, the check includes the current state of the governing phase prerequisites. With authorized scope, ready is true if the check permits a fresh claim and false if current conditions prevent one. The claim checks current eligibility again.';
+c: 'A change to phase progress can change ready while the direct grant version stays the same. The read uses existing records and returns only the four response fields.';
+i: <crates/domain/src/workflow_role_preview/builder_ready.rs>,
+  <crates/domain/src/workflow_role_preview/builder_wake.rs>;
+t: qa:workflow_builder_direct_wake_preview.py;
+r:seeAlso :workflowBuilderReadyPreview, :workflowPhaseChildPreview, :w2dBuilderScopeWakePreviewChange,
+  :readBuilderScopeWakeFromCurrentEligibility.
 
 :workflowBuilderReadyPreview r:seeAlso :workflowBuilderDirectWakePreview.
 :migrations r:seeAlso :workflowBuilderDirectWakePreview.

@@ -38,7 +38,7 @@ def set_prerequisite(send, consumer, producer):
     send("POST", consumer + "/prerequisites", {"phase": producer.rsplit("/", 1)[-1]}, expect=201)
     revision = None
 
-    def progress(*, approved):
+    def progress(*, approved, override=True):
         nonlocal revision
         next_revision = (str(int(revision[0]) + 1) if revision is not None else "1") * 40
         send("POST", producer + "/progress", {
@@ -47,10 +47,11 @@ def set_prerequisite(send, consumer, producer):
             "evidence": "Revision-specific phase qualification",
         })
         revision = next_revision
-        if approved:
+        if approved and override:
             send("POST", consumer + "/prerequisites/" + producer.rsplit("/", 1)[-1] + "/override", {
                 "revision": revision, "reason": "Allow the current reviewed producer revision",
             })
+        return revision
 
     return progress
 

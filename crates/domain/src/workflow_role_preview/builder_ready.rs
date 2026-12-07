@@ -1,6 +1,6 @@
 use super::{
     ARTIFACT_READY, BUILDER, BuilderScope, EnrollmentBinding, Failure, FreshBuilderClaim,
-    Operation, READ, StoredNode, not_found, stale, tree,
+    FreshBuilderLease, Operation, READ, StoredNode, not_found, stale, tree,
 };
 use crate::{
     validate_id, workflow_events::digest_json, workflow_registry::PHASE_CHILD_PREVIEW_DIGEST,
@@ -172,17 +172,7 @@ impl Operation<'_> {
             return Ok(None);
         };
         let attempt = scope.rework.as_ref().ok_or_else(Failure::internal)?.attempt;
-        let lease = self.fresh_builder_lease(
-            &node,
-            &binding,
-            &scope,
-            FreshBuilderClaim {
-                attempt,
-                state: ARTIFACT_READY,
-                expected_generation: None,
-                lease_seconds: 1,
-            },
-        )?;
+        let lease = self.managed_builder_ready_lease(&node, &binding, &scope, attempt)?;
         Ok(Some(json!({
             "task_id": node.id,
             "path": node.path,
@@ -195,6 +185,26 @@ impl Operation<'_> {
             "enrollment_grant_id": grant_id,
             "expected_generation": lease.generation - 1,
         })))
+    }
+
+    pub(super) fn managed_builder_ready_lease(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        scope: &BuilderScope,
+        attempt: i64,
+    ) -> Result<FreshBuilderLease, Failure> {
+        self.fresh_builder_lease(
+            node,
+            binding,
+            scope,
+            FreshBuilderClaim {
+                attempt,
+                state: ARTIFACT_READY,
+                expected_generation: None,
+                lease_seconds: 1,
+            },
+        )
     }
 
     pub(crate) fn ready_preview_builders(&self) -> Result<Value, Failure> {
