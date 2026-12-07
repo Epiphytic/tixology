@@ -159,15 +159,20 @@ fn artifact(conn: &Connection, base: &str, head: &str) -> rusqlite::Result<usize
     )
 }
 
-fn submit(conn: &Connection, digest: &str) {
-    let lineage = lineage("builder-grant", "builder", "issuer", "issuer-root");
+fn builder_claim(conn: &Connection, digest: &str) {
     conn.execute_batch(&format!(
         "INSERT INTO workflow_role_lease_claims
          (task_id, attempt, role, generation, digest, work_revision, state, holder, grant_id,
           expires_at, event_id, idempotency_key, request_digest, recorded_at)
          VALUES ('work', 1, '{PREFIX}builder', 1, '{digest}', 7, '{PREFIX}artifact-ready',
-                 'builder', 'builder-grant', 4000000, 'builder-claim', 'builder-claim', 'request', 1000000);
-         INSERT INTO workflow_attempt_builder_evidence
+                 'builder', 'builder-grant', 4000000, 'builder-claim', 'builder-claim', 'request', 1000000);"
+    )).unwrap();
+}
+
+fn submit_record(conn: &Connection, digest: &str, to_state: &str) {
+    let lineage = lineage("builder-grant", "builder", "issuer", "issuer-root");
+    conn.execute_batch(&format!(
+        "INSERT INTO workflow_attempt_builder_evidence
          (task_id, attempt, digest, work_revision, generation, actor, grant_id, event_id,
           enrollment_event, intake_event, acceptance_actor, enrollment_issuer, authority_lineage, recorded_at)
          VALUES ('work', 1, '{digest}', 7, 1, 'builder', 'builder-grant', 'artifact',
@@ -177,9 +182,23 @@ fn submit(conn: &Connection, digest: &str) {
           generation, actor, grant_id, event_id, artifact_event, idempotency_key,
           request_digest, evidence_digest, recorded_at)
          VALUES ('work', 1, '{PREFIX}submit-transition', '{digest}', 7, '{PREFIX}artifact-ready',
-                 '{PREFIX}ontology-ready', '{PREFIX}builder', 1, 'builder', 'builder-grant',
+                 '{PREFIX}{to_state}', '{PREFIX}builder', 1, 'builder', 'builder-grant',
                  'artifact', 'artifact', 'submit', 'request', 'evidence', 2000000);"
     )).unwrap();
+}
+
+fn submit(conn: &Connection, digest: &str) {
+    builder_claim(conn, digest);
+    submit_record(conn, digest, "ontology-ready");
+}
+
+fn pin_digest(conn: &Connection) -> String {
+    conn.query_row(
+        "SELECT digest FROM task_workflow_pins WHERE task_id = 'work'",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
 }
 
 fn approve(conn: &Connection, digest: &str, technical: bool) {
@@ -271,7 +290,7 @@ fn authorize(
          VALUES ('work', 1, ?1, 7, 'artifact', ?2, ?3, ?4, ?5,
                  'technician-approved', ?6, ?7, ?6, ?8, ?9, '17', 'open', 0, 'maintainer',
                  'maintainer-grant', ?10, 'authorization', 'authorization', 'request', 'evidence', ?11)",
-        params![PREVIEW_4, BASE, HEAD, SHA, ontology_event, repo, REF, head_repo, pr,
+        params![pin_digest(conn), BASE, HEAD, SHA, ontology_event, repo, REF, head_repo, pr,
             lineage("maintainer-grant", "maintainer", "integration-admin", "integration-root"), AUTHORIZE_AT],
     )
 }
@@ -294,7 +313,7 @@ fn integration_claim(
         params![
             format!("{PREFIX}integrator"),
             generation,
-            PREVIEW_4,
+            pin_digest(conn),
             format!("{PREFIX}integration-ready"),
             actor,
             grant,
@@ -346,7 +365,7 @@ fn receipt_with_identity(
                  'authorization', 'integrator', 'integrator-grant', ?7, ?8, ?9, ?8, ?8, ?10, '17',
                  'closed', 1, ?11, ?12, ?13, ?14, 2, ?15, ?15, ?16, 1, ?17, 'githubMergeCommitAttestation',
                  ?19, ?20, 'request', 'evidence', ?18)",
-        params![format!("{PREFIX}integrate-transition"), PREVIEW_4, format!("{PREFIX}integration-ready"),
+        params![format!("{PREFIX}integrate-transition"), pin_digest(conn), format!("{PREFIX}integration-ready"),
             format!("{PREFIX}closeout-ready"), format!("{PREFIX}integrator"), generation,
             lineage("integrator-grant", "integrator", "integration-admin", "integration-root"),
             REPO, REF, pr, pull_head, MERGE, first_parent, HEAD, TREE, TIP, merged, time, event, key],
@@ -699,3 +718,6 @@ fn preview_four_uses_the_existing_rework_binding_and_one_shot_attempt_ladder() {
     assert_eq!(state(&conn), format!("{PREFIX}artifact-ready"));
     refused(pin_update(&conn, "ontology-ready"));
 }
+
+#[path = "workflow_integration_storage/single_parent.rs"]
+mod single_parent;
