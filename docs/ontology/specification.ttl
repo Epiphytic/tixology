@@ -49,6 +49,7 @@ PREFIX w2Runtime: <../ade887feaff38c0a1dc0c60ff4b9932e3b860b2e/>
 PREFIX w2RuntimeHardening: <../b40f4a7e8d4d34505e86d2116e78378c4527a80c/>
 PREFIX w2Intake: <https://github.com/Epiphytic/tixology/blob/0558f5e2f3c90127c6105fe1f43abb35879fd54b/>
 PREFIX w2Artifact: <https://github.com/Epiphytic/tixology/blob/a39cf669c16f163660912523e78578bdab42fe29/>
+PREFIX w2Review: <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/>
 PREFIX w2SuggestionFix: <https://github.com/Epiphytic/tixology/blob/dcc369a4d9367d652e072bc1be32188f66b89cec/>
 
 :specification a :Specification;
@@ -81,9 +82,10 @@ u: :runtime;
 l: 'Transactional schema migration';
 c: 'Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds tix state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Version 6 binds imported RDF graphs and Beads tix to sources, tracks revision times and the provenance of dependencies and native tix completion. Version 7 adds project deployment grant depth and projection state. Version 8 persists the project’s progress through outstanding deployment revocations and the affected grant recipients needed for lease reconciliation. Version 9 adds proposals and independent suggest and approve action bits while preserving existing explicit grants. Version 10 records claim order, turn updates and provisioned grants, and tracks changes that affect claim context and queue notifications. Versions 11 and 12 store claim revisions and scoped secret routing. Version 13 adds indexed pool bindings and audit records. Deployment authority uses its own ledger schema. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades.';
 c: 'Version 16 adds task priority with a default of 100 for existing nodes and a priority and path index for open tix.';
-c: 'The integrated draft uses version 17 for workflow packages and tix pins, version 18 for transition receipts and version 19 for the enrollment issuer and grant bindings. Version 20 stores immutable builder artifacts linked to transition receipts. If a workflow-only draft database at version 16 through 19 has the workflow pin table and has no priority index, migration adds priority and applies only the remaining migrations. The upgrade keeps existing pins and artifacts. An upgrade from the released priority schema keeps existing priority values.';
+c: 'The integrated draft uses version 17 for workflow packages and tix pins, version 18 for transition receipts and version 19 for the enrollment issuer and grant bindings. Version 20 stores immutable builder artifacts linked to transition receipts. If a workflow-only draft database at version 16 through 19 has the workflow pin table and has no priority index, migration adds priority and applies only the remaining migrations. The upgrade keeps existing pins and artifacts. An upgrade from the released priority schema keeps existing priority values. Version 21 adds the stage designation for each artifact review grant.';
 i: m:0016_task_priority.sql, m:0017_workflow_packages.sql, m:0018_workflow_transition_receipts.sql,
-  m:0019_workflow_enrollment.sql, m:0020_workflow_artifacts.sql, d:lib.rs, m:0009_proposals.sql, m:0010_agent_claims.sql,
+  m:0019_workflow_enrollment.sql, m:0020_workflow_artifacts.sql, w2Review:migrations\/0021_workflow_review_authority.sql,
+  d:lib.rs, m:0009_proposals.sql, m:0010_agent_claims.sql,
   m:0011_claim_revisions.sql, m:0012_secret_routing.sql,
   m:0013_federated_pools.sql,
   m:0007_deployment_projection.sql, m:0008_deployment_sync.sql,
@@ -93,8 +95,8 @@ i: m:0016_task_priority.sql, m:0017_workflow_packages.sql, m:0018_workflow_trans
   m:0006_imports.sql;
 t: ac:, pp:, de:,
   <tests/contract.rs>, nt:http.rs, wt:local.py,
-  at:, dt:phase_acceptance_upgrade.rs;
-r:seeAlso :orderPriorityAndWorkflowMigrations.
+  at:, dt:phase_acceptance_upgrade.rs, w2Review:qa\/tests\/workflow_runtime.rs;
+r:seeAlso :orderPriorityAndWorkflowMigrations, :workflowArtifactReview.
 
 :nodes a k:;
 u: :runtime;
@@ -451,7 +453,7 @@ l: 'Source-owned RDF assertions and scoped Turtle export';
 c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Graph matching allows up to 65,536 search steps. The CLI validates the document before submitting a signed Turtle import.";
 i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
-t: wt:local.py, q:imports.rs, q:cli.rs;
+t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>;
 r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding.
 
 :deterministicTurtleEncoding a k:;
@@ -477,7 +479,7 @@ l: 'Repository specification and history ontologies';
 c: 'The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tix and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. Compare exported and checked-in graphs. During parallel delivery, an independent reviewer resolves worker proposals for the main project ontology and reports their dispositions to the coordinator.';
 c: 'Use ASD-STE100 for project documentation. The main README introduces Tixology to people. The ontology README describes how agents use the project graphs.';
 i: <AGENTS.md>, <docs/ontology/README.md>, doc:ontology\/vocabulary.ttl, h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase;
-t: q:repository_ontology.rs, q:imports.rs.
+t: q:repository_ontology.rs, q:imports.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>.
 
 :continuousOntologyReview a k:;
 u: :repositoryOntologies;
@@ -537,16 +539,16 @@ r:seeAlso :workflowPackageValidation.
 :workflowRuntimePinning a k:;
 u: :agentWorkflows;
 l: 'Preproduction workflow pinning and scoped readback';
-c: 'In the preproduction runtime draft, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a validated built-in package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. Omitting the digest permits ordinary unpinned acceptance. New pins are rejected for tix with existing recorded acceptance, including migrated acceptance, and for tix with a recorded prior claim acquisition even if phase registration cleared implicit acceptance. An unknown digest returns 400 on an otherwise eligible tix and leaves it unaccepted. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. Version 17 keys workflow packages by digest and references that digest from each tix pin. Database triggers reject updates and deletes of package rows and reject deletion of pins or updates to their task ID or digest. Pin state can be updated independently. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and returns the effective work revision, or the node version before a work revision is created. The installed adapters handle predetermined-tree phase dependency review and suggestion-pool intake. Their availability reflects the current reader and tix. Phase intake checks and records prerequisites. Suggestion intake checks the exact approved proposal and reviewer and defers readiness to enrollment. Enrollment and builder artifact submission handle both built-in packages. At artifact-ready, preflight checks the enrollment receipt, the reader’s live grant, the current revision and readiness. It reports artifact_evidence_required when those checks pass. After a submission, the response includes artifact metadata alongside public transition receipts. Ontology review and later unwired steps report missing_adapter.';
+c: 'In the preproduction runtime draft, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a validated built-in package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. Omitting the digest permits ordinary unpinned acceptance. New pins are rejected for tix with existing recorded acceptance, including migrated acceptance, and for tix with a recorded prior claim acquisition even if phase registration cleared implicit acceptance. An unknown digest returns 400 on an otherwise eligible tix and leaves it unaccepted. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. Version 17 keys workflow packages by digest and references that digest from each tix pin. Database triggers reject updates and deletes of package rows and reject deletion of pins or updates to their task ID or digest. Pin state can be updated independently. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and returns the effective work revision, or the node version before a work revision is created. The installed adapters handle predetermined-tree phase dependency review and suggestion-pool intake. Their availability reflects the current reader and tix. Phase intake checks and records prerequisites. Suggestion intake checks the exact approved proposal and reviewer and defers readiness to enrollment. Enrollment and builder artifact submission handle both built-in packages. At artifact-ready, preflight checks the enrollment receipt, the reader’s live grant, the current revision and readiness. It reports artifact_evidence_required when those checks pass. After a submission, the response includes artifact metadata alongside public transition receipts. Ontology and technical review require separate scoped attestations for the current artifact. After submission, status includes artifact_reviews. Review steps expose review_stage. Integration reports missing_adapter.';
 i: w2Runtime:crates\/domain\/src\/workflow_packages.rs, w2Runtime:crates\/domain\/src\/phase_acceptance.rs,
   w2Runtime:crates\/domain\/src\/lib.rs, w2Runtime:crates\/workflow\/src\/lib.rs,
   m:0017_workflow_packages.sql, d:workflow_packages.rs, d:workflow_events.rs,
-  d:workflow_enrollment.rs, d:workflow_artifacts.rs;
+  d:workflow_enrollment.rs, d:workflow_artifacts.rs, w2Review:crates\/domain\/src\/workflow_packages.rs;
 t: q:workflow_runtime.rs, q:phase_acceptance.rs, q:imports.rs, qa:workflow_artifact_recovery.py,
-  dt:phase_acceptance_upgrade.rs, wt:local.py;
+  dt:phase_acceptance_upgrade.rs, wt:local.py, w2Review:qa\/tests\/workflow_runtime.rs;
 r:seeAlso :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
   :workflowPackageEvaluation, :workflowLegacyFencing, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowCredentialEnrollment, :workflowArtifactSubmission,
-  :workflowRuntimePinningChange,
+  :workflowArtifactReview, :workflowRuntimePinningChange,
   <https://github.com/Epiphytic/tixology/pull/50>.
 
 :workflowPhaseIntake a k:;
@@ -575,7 +577,7 @@ c: 'For a new event, the server reads the stored proposal under the signer’s c
 c: 'The reviewer needs live workflow approval on the child and must differ from any assigned builder. The qualifying approval lineage excludes the proposer and builder as recipients or issuers of grants with a parent. A reviewer whose approval grant was issued by the proposer receives 403 on intake. Proposal submission and the separate approval check scoped authority without selecting or storing the specific suggest or approval grant. The approval records the reviewer, outcome and resulting revision. Intake checks every stored suggest grant lineage for the proposer that covers the proposal parent path, including revoked grants. It rejects the reviewer if they appear in any of those lineages as a recipient or issuer of a grant with a parent. The builder claim check uses only live grants on the child path. Failure to establish independent approval returns 403.';
 c: 'The server advances the pin and writes one immutable receipt in the same transaction. Its private tixReview evidence consists of the proposal proof, which contains the proposal ID, review time, proposer, reviewer and approved child revision. The receipt also retains the selected live workflow approval grant and its lineage as private metadata. An exact retry under current tix read scope and live workflow approval returns the original public receipt, even after advancement. Changing the proposal ID under the same tix, signer and idempotency key returns 409.';
 c: 'Suggestion intake can advance a child with a blocked direct dependency or inherited phase prerequisite. Both built-in packages require readiness at enrollment.';
-c: 'Scoped workflow readback reports proposal_evidence_required when the suggestion step passes preflight checks that can run without a proposal ID, including when a direct dependency is blocked. The enrollment and artifact submission adapters enforce readiness for new events. Ontology review and later unwired operations report missing_adapter.';
+c: 'Scoped workflow readback reports proposal_evidence_required when the suggestion step passes preflight checks that can run without a proposal ID, including when a direct dependency is blocked. Enrollment, artifact submission and both artifact approvals check prerequisites for new events.';
 i: w2SuggestionFix:crates\/domain\/src\/workflow_events.rs, w2SuggestionFix:crates\/domain\/src\/workflow_packages.rs,
   w2SuggestionFix:crates\/domain\/src\/proposals.rs, w2a:crates\/workflow\/packages\/suggestion-pool.ttl,
   w2a:crates\/workflow\/packages\/predetermined-tree.ttl,
@@ -602,13 +604,29 @@ l: 'Preproduction signed builder artifact submission and readback';
 c: 'For either built-in package, the enrolled builder signs POST /tasks/{id}/workflow/events for submit-transition from artifact-ready, with the pinned workflow digest, effective work revision, idempotency key and the exact grant ID recorded at enrollment. The signer needs current tix read scope and the live nondelegable claim grant bound to that tix, digest and revision. For a new submission, the pin must still match, the revision must be current with no pending revision, and direct task dependencies and inherited phase prerequisites must be satisfied.';
 c: 'The signed artifact carries base and head as distinct lowercase Git commit hashes of the same length, either 40 or 64 characters, a lowercase SHA-256 digest and a nonblank UTF-8 patch. The server hashes the decoded patch bytes and rejects a mismatch. The patch limit is 32 KiB within the 64 KiB signed JSON limit, which includes JSON escaping. The transaction advances the pin to ontology-ready, records an immutable transition receipt and stores the patch in an immutable row keyed by tix and transition and linked to that receipt. The private receipt evidence contains the artifact metadata and enrollment event ID. Under current read scope and live enrollment grant authority, an exact retry by the same signer with the same key returns the original public receipt without another state advance or patch write. Reusing the key with different valid artifact inputs returns 409.';
 c: 'GET /tasks/{id}/workflow returns the artifact metadata after submission, including the declared base and head, SHA-256, byte count, pinned workflow digest, work revision and submission event ID. GET /tasks/{id}/workflow/artifacts/{sha256} returns that metadata and the exact patch in JSON to a reader with task read scope. The server resolves the digest within the requested project and tix. Only the artifact route supplies the patch bytes. Missing, mismatched and unauthorized artifacts return 404. An independent reviewer with read authority can still retrieve the patch after the builder grant is revoked.';
-c: 'Submission verifies byte integrity and records the signed base and head declarations. The future ontology-review adapter must verify that the retrieved patch matches the declared Git base and head before recording approval. Ontology review, technical review, role dispatch, integration and closeout require future adapters.';
+c: 'Submission verifies byte integrity and records the signed base and head declarations. Each independent reviewer attests to the exact submitted patch and its Git base and head before approval. The reviewer CLI checks the patch against the local Git commits.';
 i: w2Artifact:crates\/domain\/src\/workflow_artifacts.rs, w2Artifact:crates\/domain\/src\/workflow_events.rs,
   w2Artifact:crates\/domain\/src\/workflow_packages.rs, w2Artifact:crates\/domain\/src\/lib.rs,
   m:0020_workflow_artifacts.sql, <crates/workflow/README.md#builder-artifact-handoff>;
 t: q:workflow_runtime.rs, qa:workflow_artifact_recovery.py, <qa/fixtures/workflow-builder.patch>;
 r:seeAlso :workflowCredentialEnrollment, :workflowLegacyFencing, :migrations, :storeScopedBuilderArtifact,
-  :verifyBuilderArtifactGitCorrespondence.
+  :verifyBuilderArtifactGitCorrespondence, :workflowArtifactReview, :cliWorkflowReview.
+
+:workflowArtifactReview a k:;
+u: :workflowRuntimePinning;
+l: 'Preproduction independent approval of the current builder artifact';
+c: 'Both built-in 1.0 packages use approve-ontology-transition to move from ontology-ready to tix-ready. The next transition, approve-tix-transition, records technical approval and moves to integration-ready. A new approval requires an open, accepted tix with no lease or prior claim acquisition. The pinned digest and state must match the request. The effective work revision must match the artifact and request. A pending revision or an incomplete direct dependency or inherited phase prerequisite blocks approval.';
+c: 'The project workflow root uses POST /workflow/review-authority with grant and stage to designate a live task APPROVE grant for ontology or technical review. The designation keeps the grant path and actions. The same designation can be repeated. A request to change the stage of an existing designation returns 409. Each reviewer needs tix read scope and a live grant for the applicable stage and path. Ordinary phase approval alone gives no artifact review authority.';
+c: 'The reviewer must differ from the builder, the enrollment issuer and the acceptor. The server excludes reviewers in the recorded builder grant lineage or in a live claim grant lineage for the builder on that tix. It excludes grants whose lineage includes the builder or issuer. For technical approval, the reviewer must differ from the ontology reviewer and be absent from the recorded ontology approval lineage. The technical grant lineage must exclude the ontology reviewer. Lineage checks count grant recipients and issuers on grants with a parent.';
+c: 'POST /tasks/{id}/workflow/events accepts a body-bound Nostr, JWT DPoP or OIDC DPoP request with the idempotency key, pinned digest, transition, expected state and expected revision. The review object supplies artifact_event_id, base, head, sha256, verification set to localGitDiff, and nonblank findings of at most 4,096 bytes. Technical approval also requires ontology_event_id. The server matches the artifact fields to the stored submission for the same tix, digest and work revision. It matches the prior ontology approval event to the same artifact, digest and revision. The reviewer verifies Git correspondence under independent custody. The server checks the attestation against its records. It treats findings as text.';
+c: 'The transaction advances the pin and stores one immutable receipt per transition. The receipt binds the reviewer, event, attestation, credential mechanism and evidence digest. It retains the selected grant and lineage in private storage. An exact retry by the same reviewer with the same key returns the original receipt under current read scope, live stage authority and the same independence and evidence checks. A changed request using the same key returns 409. Out-of-scope tix return 404. Unsupported authentication or insufficient or nonindependent authority returns 403. Missing current evidence, a stale pin or revision, and blocked prerequisites return 409 for new events.';
+c: 'Scoped status exposes artifact_reviews with the transition, reviewer, event ID, work revision, evidence and evidence digest. A review step identifies review_stage and can report permission_denied, revision_pending, revision_stale, prerequisite_blocked, not_independent or review_evidence_required. The 1.0 pins allow one artifact and one approval per stage. Withholding approval or changing the revision prevents advancement on that artifact. Rework, optional tix authorization, automatic role dispatch, integration and closeout require further adapters or a new package. An existing pin needs authorized migration to enter a rework path.';
+i: w2Review:crates\/domain\/src\/workflow_reviews.rs, w2Review:crates\/domain\/src\/workflow_events.rs,
+  w2Review:crates\/domain\/src\/workflow_packages.rs, w2Review:crates\/domain\/src\/lib.rs,
+  w2Review:migrations\/0021_workflow_review_authority.sql, w2Review:crates\/workflow\/README.md\#approval-of-an-exact-artifact;
+t: w2Review:qa\/tests\/workflow_runtime.rs, w2Review:qa\/workflow_artifact_recovery.py;
+r:seeAlso :workflowArtifactSubmission, :workflowCredentialEnrollment, :migrations, :cliWorkflowReview,
+  :recordIndependentArtifactApprovals, :designateArtifactReviewGrants, :limitArtifactReviewToPinnedPackage.
 
 :workflowLegacyFencing a k:;
 u: :workflowRuntimePinning;
@@ -621,10 +639,24 @@ r:seeAlso :queue, :taskPriority, :leaseRecovery, :workflowQueueWatches, :beadsIm
 :cliWorkflowStatus a k:;
 u: :cli;
 l: 'Read the preproduction workflow pin from the project';
-c: 'In the preproduction runtime draft, tix workflow status ID uses the configured project authentication to request GET /tasks/{id}/workflow and emits the scoped server response, including the effective work revision, step availability, public receipts and any submitted artifact metadata for pinned tix.';
-i: w2Runtime:crates\/cli\/src\/main.rs, w2Artifact:crates\/domain\/src\/workflow_packages.rs;
-t: w2Runtime:crates\/cli\/tests\/http.rs, w2Artifact:qa\/tests\/workflow_runtime.rs;
-r:seeAlso :workflowRuntimePinning, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowArtifactSubmission, :workflowRuntimePinningChange.
+c: 'In the preproduction runtime draft, tix workflow status ID uses the configured project authentication to request GET /tasks/{id}/workflow and emits the scoped server response, including the effective work revision, step availability, public receipts and any submitted artifact metadata and recorded review evidence for pinned tix.';
+i: w2Runtime:crates\/cli\/src\/main.rs, w2Artifact:crates\/domain\/src\/workflow_packages.rs,
+  w2Review:crates\/domain\/src\/workflow_packages.rs;
+t: w2Runtime:crates\/cli\/tests\/http.rs, w2Artifact:qa\/tests\/workflow_runtime.rs,
+  w2Review:qa\/tests\/workflow_runtime.rs;
+r:seeAlso :workflowRuntimePinning, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowArtifactSubmission,
+  :workflowArtifactReview, :workflowRuntimePinningChange.
+
+:cliWorkflowReview a k:;
+u: :cli;
+l: 'Verify the local Git patch before signing artifact approval';
+c: 'Run tix workflow review TASK ontology or tix workflow review TASK technical with --artifact, --operation-key and --findings. Use --repo to specify a trusted local Git repository. The technical command also needs --ontology-event from the ontology approval receipt. The CLI retrieves the artifact by tix and digest under current read authority. It checks the tix, byte count, 32 KiB patch limit and SHA-256. It requires each full object ID to identify an exact local Git commit.';
+c: 'The CLI regenerates the binary Git diff with full index lines and compares the bytes. It also accepts an exact match with the earlier abbreviated index format. Use matching Git versions and patch-affecting repository settings. The command disables replacement objects, lazy fetch, external diff and text conversion. It bounds the comparison output to the retrieved patch length plus one byte. A failed comparison prevents signing. Verification reads the local Git objects without applying the patch or changing the checkout. Keep the reviewer signer, Git executable and repository under custody independent of the builder.';
+c: 'After verification, the CLI uses configured project authentication to submit the exact pinned digest, state, work revision and review attestation. A scoped server receipt records the result.';
+i: w2Review:crates\/cli\/src\/workflow_review.rs, w2Review:crates\/cli\/src\/main.rs,
+  w2Review:crates\/cli\/src\/agent.rs, w2Review:crates\/workflow\/README.md\#approval-of-an-exact-artifact;
+t: w2Review:qa\/tests\/workflow_runtime.rs;
+r:seeAlso :workflowArtifactReview, :workflowArtifactSubmission, :verifyArtifactWithLocalGit.
 
 :taskActionEvidence a k:;
 u: :agentWorkflows;
