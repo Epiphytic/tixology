@@ -53,6 +53,7 @@ PREFIX w2Review: <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382d
 PREFIX w2SuggestionFix: <https://github.com/Epiphytic/tixology/blob/dcc369a4d9367d652e072bc1be32188f66b89cec/>
 
 PREFIX w2Catalog: <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/>
+PREFIX w2Setup: <https://github.com/Epiphytic/tixology/blob/625abc829e52f9d5ab509d8c15fe6ca32e462ed5/>
 
 :specification a :Specification;
 l: 'Tixology as-built specification';
@@ -551,7 +552,8 @@ c: 'Both commands return JSON with format_version and entries. Each entry contai
 c: 'The CLI parses the bundled Turtle and uses its workflow IRIs as the list of known official identities. It parses each stored source again and checks the stored IRI, version and canonical digest against that source. For a version in the current bundle, the digest must also match the bundled digest for that IRI and version. The CLI retains older and newer versions of known workflows when their sources and metadata pass validation and their engine and vocabulary match the CLI. For these other versions, the official provenance field is a catalog label. Validation proves source consistency and membership in the known IRI list.';
 c: 'Installation takes the catalog write lock and adds missing bundled versions in one atomic file replacement. It writes and syncs a temporary file in the catalog directory before replacement. On Unix it also syncs the directory. A repeated install leaves the catalog file and its modification time unchanged when all bundled versions are present.';
 c: 'Both commands return a nonzero exit for a corrupt catalog, an unsupported format, engine or vocabulary, an unknown workflow IRI, a duplicate IRI and version or a bundled digest conflict. The CLI also rejects unexpected file types at the catalog directory, file and lock paths. Invalid catalog data stays intact. The format and engine versions are both 1. The catalog holds at most 32 entries and 16 MiB of serialized data. Each source is limited to 128 KiB.';
-c: 'Installation only adds local catalog entries. First-setup installation, project selection and activation, automatic updates, consent and pin migration are outside this capability. Existing project activations and tix pins keep their current state.';
+c: 'Local tix init and tix init --global install the bundled versions when the catalog file is absent. This step runs before keychain access and service requests. It gives no catalog output. The CLI takes the catalog write lock and checks again that the file is absent before it uses the atomic writer. If the catalog file already exists, setup leaves its bytes and modification time unchanged. This applies also to a catalog that contains only an older version. In this condition, setup can continue while another process holds the catalog write lock.';
+c: 'Catalog installation adds local entries only. Repository and worktree enrollment retain their usual behavior. To add bundled versions to an existing catalog, run tix workflow catalog install. Project activation and changes to tix pins require separate operations.';
 i: w2Catalog:crates\/cli\/src\/main.rs\#L142-L151,
   w2Catalog:crates\/cli\/src\/main.rs\#L469-L480,
   w2Catalog:crates\/cli\/src\/main.rs\#L1042-L1053,
@@ -564,13 +566,20 @@ i: w2Catalog:crates\/cli\/src\/main.rs\#L142-L151,
   w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L220-L266,
   w2Catalog:crates\/workflow\/src\/lib.rs\#L14-L23,
   w2Catalog:crates\/workflow\/src\/lib.rs\#L500-L504,
-  w2Catalog:crates\/workflow\/README.md\#workflow-catalog;
+  w2Catalog:crates\/workflow\/README.md\#workflow-catalog,
+  w2Setup:crates\/cli\/src\/init.rs\#L198-L232,
+  w2Setup:crates\/cli\/src\/scoped_init.rs\#L115-L155,
+  w2Setup:crates\/cli\/src\/workflow_catalog.rs\#L182-L204,
+  w2Setup:crates\/cli\/src\/workflow_catalog.rs\#L220-L254,
+  w2Setup:crates\/workflow\/README.md\#workflow-catalog;
 t: w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L10-L22,
   w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L38-L77,
   w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L79-L119,
   w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L121-L154,
   w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L156-L209,
-  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L211-L229;
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L211-L229,
+  w2Setup:crates\/cli\/tests\/workflow_catalog.rs\#L231-L292,
+  w2Setup:crates\/cli\/tests\/workflow_catalog.rs\#L294-L351;
 r:seeAlso :agentWorkflows, :officialWorkflowSourceInventory, :workflowPackageValidation,
   :workflowRuntimePinning, :w2bInitialSourceInventoryChange.
 
