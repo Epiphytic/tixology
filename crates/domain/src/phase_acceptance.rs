@@ -40,8 +40,16 @@ WITH RECURSIVE member_kinds(is_phase) AS (VALUES (0), (1)),
 reachable(id, is_phase) AS (
     SELECT ?2, ?3
     UNION
-    SELECT e.to_id, 0 FROM reachable r JOIN edges e ON e.from_id = r.id
-    WHERE r.is_phase = 0 AND e.kind = 'depends_on'
+    SELECT target.id, 0 FROM reachable r JOIN nodes target ON target.id IN (
+        SELECT edge.to_id FROM edges edge WHERE edge.from_id = r.id AND edge.kind = 'depends_on'
+        UNION ALL
+        SELECT (
+            SELECT coverage.covering_task_id FROM workflow_task_coverage_graph coverage
+            WHERE coverage.covered_task_id = saved.covered_task_id
+        ) FROM workflow_task_coverage_latest saved
+        WHERE saved.covered_task_id = r.id AND saved.decision = 'approve'
+    )
+    WHERE r.is_phase = 0
     UNION
     SELECT coalesce(member.task_id, child.id), kind.is_phase FROM reachable r
     JOIN workflow_phases phase ON phase.id = r.id

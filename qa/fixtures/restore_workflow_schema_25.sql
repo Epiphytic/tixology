@@ -1,4 +1,19 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TRIGGER IF EXISTS workflow_task_coverage_dependency_guard;
+DROP TRIGGER IF EXISTS workflow_builder_claim_task_coverage_guard;
+DROP TRIGGER IF EXISTS workflow_task_coverage_covering_closed;
+DROP TRIGGER IF EXISTS workflow_task_coverage_work_revision_wake;
+DROP VIEW IF EXISTS workflow_authorized_task_completion;
+DROP VIEW IF EXISTS workflow_task_coverage_settleable;
+DROP VIEW IF EXISTS workflow_task_coverage_participants;
+DROP VIEW IF EXISTS workflow_task_coverage_active;
+DROP VIEW IF EXISTS workflow_task_coverage_graph;
+DROP VIEW IF EXISTS workflow_task_coverage_current_approval;
+DROP VIEW IF EXISTS workflow_task_coverage_latest;
+DROP VIEW IF EXISTS workflow_task_coverage_scope;
+DROP TABLE IF EXISTS workflow_task_coverage_settlements;
+DROP TABLE IF EXISTS workflow_task_coverage_decisions;
+DROP TABLE IF EXISTS workflow_task_coverage_authority;
 DROP TRIGGER IF EXISTS workflow_attempts_builder_wake;
 DROP TRIGGER IF EXISTS workflow_role_lease_claims_builder_wake;
 DROP TRIGGER IF EXISTS workflow_attempt_receipts_builder_wake;
