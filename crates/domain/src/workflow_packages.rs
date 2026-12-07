@@ -7,7 +7,7 @@ use crate::{
     Failure, Operation,
     authority::READ,
     forest::{not_found, tree},
-    workflow_events::workflow_adapter,
+    workflow_events::{WorkflowAdapter, workflow_adapter},
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -85,12 +85,13 @@ impl Operation<'_> {
             let steps = package
                 .steps_at(state)
                 .map(|(role, event, transition)| {
-                    let unavailable =
-                        if let Some(adapter) = workflow_adapter(digest, transition.id()) {
-                            self.intake_blocker(id, &node.path, adapter)?
-                        } else {
-                            Some("missing_adapter")
-                        };
+                    let unavailable = match workflow_adapter(digest, transition.id()) {
+                        Some(WorkflowAdapter::Enrollment) => {
+                            self.enrollment_blocker(id, &node.path, &pin)?
+                        }
+                        Some(adapter) => self.intake_blocker(id, &node.path, adapter)?,
+                        None => Some("missing_adapter"),
+                    };
                     Ok(json!({
                         "transition": transition.id(),
                         "role": role,
@@ -128,7 +129,7 @@ impl Operation<'_> {
     pub(super) fn workflow_pin(&self, id: &str) -> Result<Option<Value>, Failure> {
         Ok(self
             .query(
-                "SELECT package.workflow_id AS id, package.version, pin.digest, pin.state
+                "SELECT package.workflow_id AS id, package.version, pin.digest, pin.state, pin.enrollment_issuer
                  FROM task_workflow_pins pin
                  JOIN workflow_packages package ON package.digest = pin.digest
                  WHERE pin.task_id = ?1",
@@ -137,13 +138,35 @@ impl Operation<'_> {
             .pop())
     }
 
-    pub(super) fn pin_new_workflow(&self, id: &str, digest: &str) -> Result<(), Failure> {
+    pub(super) fn pin_new_workflow(
+        &self,
+        id: &str,
+        digest: &str,
+        issuer: Option<&str>,
+    ) -> Result<(), Failure> {
         if let Some(current) = self.workflow_pin(id)? {
-            return if current["digest"] == digest {
-                Ok(())
-            } else {
-                Err(conflict("task already has a different pinned workflow"))
-            };
+            if current["digest"] != digest {
+                return Err(conflict("task already has a different pinned workflow"));
+            }
+            if let Some(issuer) = issuer
+                && current["enrollment_issuer"] != issuer
+            {
+                if !current["enrollment_issuer"].is_null() {
+                    return Err(conflict("task already has an enrollment issuer"));
+                }
+                let designated = self.query(
+                    "UPDATE task_workflow_pins SET enrollment_issuer = ?2
+                     WHERE task_id = ?1 AND enrollment_issuer IS NULL
+                       AND EXISTS (SELECT 1 FROM nodes
+                                   WHERE id = ?1 AND task_open = 1 AND accepted_by = ?3)
+                     RETURNING task_id",
+                    &[json!(id), json!(issuer), json!(self.req.principal)],
+                )?;
+                if designated.is_empty() {
+                    return Err(Failure::forbidden());
+                }
+            }
+            return Ok(());
         }
         let acceptance = self
             .query(
@@ -178,11 +201,12 @@ impl Operation<'_> {
             ],
         )?;
         self.query(
-            "INSERT INTO task_workflow_pins (task_id, digest, state) VALUES (?1, ?2, ?3)",
+            "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES (?1, ?2, ?3, ?4)",
             &[
                 json!(id),
                 json!(entry.digest),
                 json!(entry.package.initial()),
+                json!(issuer),
             ],
         )?;
         Ok(())

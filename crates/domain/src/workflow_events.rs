@@ -11,6 +11,7 @@ use crate::{
     forest::{not_found, tree},
     phase_acceptance::accepted_phase_gate,
     validate_id,
+    workflow_enrollment::EnrollmentBinding,
 };
 
 const PHASE_PACKAGE: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
@@ -18,6 +19,8 @@ const PHASE_INTAKE: &str = "https://tixology.dev/workflows/reviewed-build#accept
 const SUGGESTION_PACKAGE: &str = "f9752df057ff6eb1fe70015972269a9318abb5dd41117901364803cc04d54f36";
 const SUGGESTION_INTAKE: &str =
     "https://tixology.dev/workflows/reviewed-build#accept-suggestion-transition";
+pub(super) const ENROLLMENT: &str = "https://tixology.dev/workflows/reviewed-build#enrollment";
+const ENROLL_TRANSITION: &str = "https://tixology.dev/workflows/reviewed-build#enroll-transition";
 const SNAPSHOT_LIMIT: usize = 256;
 
 #[derive(Deserialize)]
@@ -29,12 +32,13 @@ struct SignedStep {
     expected_state: String,
     expected_revision: i64,
     proposal_id: Option<String>,
+    enrollment_grant_id: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct Intake {
-    accepted_by: String,
-    assignee: Option<String>,
+pub(super) struct Intake {
+    pub(super) accepted_by: String,
+    pub(super) assignee: Option<String>,
 }
 
 const PUBLIC_RECEIPT: &str = "task_id, transition, digest AS workflow_digest,
@@ -52,15 +56,19 @@ fn digest_json(domain: &[u8], value: &Value) -> String {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum IntakeAdapter {
+pub(super) enum WorkflowAdapter {
     Phase,
     Suggestion,
+    Enrollment,
 }
 
-pub(super) fn workflow_adapter(digest: &str, transition: &str) -> Option<IntakeAdapter> {
+pub(super) fn workflow_adapter(digest: &str, transition: &str) -> Option<WorkflowAdapter> {
     match (digest, transition) {
-        (PHASE_PACKAGE, PHASE_INTAKE) => Some(IntakeAdapter::Phase),
-        (SUGGESTION_PACKAGE, SUGGESTION_INTAKE) => Some(IntakeAdapter::Suggestion),
+        (PHASE_PACKAGE, PHASE_INTAKE) => Some(WorkflowAdapter::Phase),
+        (SUGGESTION_PACKAGE, SUGGESTION_INTAKE) => Some(WorkflowAdapter::Suggestion),
+        (PHASE_PACKAGE | SUGGESTION_PACKAGE, ENROLL_TRANSITION) => {
+            Some(WorkflowAdapter::Enrollment)
+        }
         _ => None,
     }
 }
@@ -81,29 +89,44 @@ impl Operation<'_> {
         if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
             return Err(not_found());
         }
-        let grants = self.workflow_approval_grants(&node.path)?;
-        if grants.is_empty() {
-            return Err(Failure::forbidden());
-        }
-
         let step: SignedStep = self.parse()?;
         validate_id(&step.idempotency_key)?;
         let adapter = workflow_adapter(&step.workflow_digest, &step.transition)
             .ok_or_else(|| Failure::new(409, "workflow transition has no installed adapter"))?;
-        match (adapter, &step.proposal_id) {
-            (IntakeAdapter::Phase, None) => {}
-            (IntakeAdapter::Suggestion, Some(_)) => {}
-            (IntakeAdapter::Phase, Some(_)) => {
-                return Err(Failure::bad_request(
-                    "phase review does not accept a proposal ID",
-                ));
-            }
-            (IntakeAdapter::Suggestion, None) => {
-                return Err(Failure::bad_request(
-                    "suggestion review requires a proposal ID",
-                ));
-            }
+        if matches!(adapter, WorkflowAdapter::Suggestion) != step.proposal_id.is_some() {
+            return Err(Failure::bad_request(
+                "only suggestion review requires a proposal ID",
+            ));
         }
+        let enrollment = if matches!(adapter, WorkflowAdapter::Enrollment) {
+            let grant = step.enrollment_grant_id.as_deref().ok_or_else(|| {
+                Failure::bad_request("enrollment requires an enrollment grant ID")
+            })?;
+            validate_id(grant)?;
+            let binding = EnrollmentBinding {
+                task: id.to_owned(),
+                digest: step.workflow_digest.clone(),
+                revision: step.expected_revision,
+            };
+            let grant = self.enrollment_grant(&binding, &node, grant)?;
+            Some((binding, grant))
+        } else {
+            if step.enrollment_grant_id.is_some() {
+                return Err(Failure::bad_request(
+                    "only enrollment accepts an enrollment grant ID",
+                ));
+            }
+            None
+        };
+        let grants = if enrollment.is_none() {
+            let grants = self.workflow_approval_grants(&node.path)?;
+            if grants.is_empty() {
+                return Err(Failure::forbidden());
+            }
+            grants
+        } else {
+            Vec::new()
+        };
         let mut fingerprint_fields = vec![
             json!(id),
             json!(self.req.principal),
@@ -114,6 +137,9 @@ impl Operation<'_> {
         ];
         if let Some(proposal_id) = &step.proposal_id {
             fingerprint_fields.push(json!(proposal_id));
+        }
+        if let Some(grant) = &step.enrollment_grant_id {
+            fingerprint_fields.push(json!(grant));
         }
         let fingerprint = digest_json(
             b"tixology-workflow-request-v1\0",
@@ -166,29 +192,47 @@ impl Operation<'_> {
                 "workflow work revision is stale or pending",
             ));
         }
-        let proposal = step
-            .proposal_id
-            .as_deref()
-            .map(|id_ref| self.approved_suggestion(id_ref, id, revision))
-            .transpose()?;
-        let excluded = match &proposal {
-            Some(proof) => proof["proposer"].as_str(),
-            None => Some(intake.accepted_by.as_str()),
-        };
-        let (grant, lineage) = self
-            .independent_intake_grant(&intake, &node.path, grants, excluded, proposal.is_some())?
-            .ok_or_else(Failure::forbidden)?;
-        let evidence = match proposal {
-            Some(proposal) => json!({"kind":"tixReview", "proposal":proposal}),
-            None => self.workflow_phase_evidence(id)?,
+        let (grant, lineage, evidence, builder) = if let Some((binding, grant)) = enrollment {
+            let enrollment = self.enrollment_evidence(&binding, &node, grant)?;
+            (
+                enrollment.grant,
+                enrollment.lineage,
+                enrollment.evidence,
+                Some(self.req.principal.clone()),
+            )
+        } else {
+            let proposal = step
+                .proposal_id
+                .as_deref()
+                .map(|id_ref| self.approved_suggestion(id_ref, id, revision))
+                .transpose()?;
+            let excluded = match &proposal {
+                Some(proof) => proof["proposer"].as_str(),
+                None => Some(intake.accepted_by.as_str()),
+            };
+            let (grant, lineage) = self
+                .independent_intake_grant(
+                    &intake,
+                    &node.path,
+                    grants,
+                    excluded,
+                    proposal.is_some(),
+                )?
+                .ok_or_else(Failure::forbidden)?;
+            let evidence = match proposal {
+                Some(proposal) => json!({"kind":"tixReview", "proposal":proposal}),
+                None => self.workflow_phase_evidence(id)?,
+            };
+            (grant, lineage, evidence, intake.assignee)
         };
         let evidence_domain: &[u8] = match adapter {
-            IntakeAdapter::Phase => b"tixology-workflow-phase-evidence-v1\0",
-            IntakeAdapter::Suggestion => b"tixology-workflow-suggestion-evidence-v1\0",
+            WorkflowAdapter::Phase => b"tixology-workflow-phase-evidence-v1\0",
+            WorkflowAdapter::Suggestion => b"tixology-workflow-suggestion-evidence-v1\0",
+            WorkflowAdapter::Enrollment => b"tixology-workflow-enrollment-evidence-v1\0",
         };
         let evidence_digest = digest_json(evidence_domain, &evidence);
         let package = self.pinned_workflow_package(&step.workflow_digest)?;
-        let next = self.evaluate_intake(&package, &step, adapter)?;
+        let next = self.evaluate_workflow_step(&package, &step, adapter)?;
 
         self.ensure_work_revision(&node)?;
         let moved = self.query(
@@ -213,14 +257,14 @@ impl Operation<'_> {
             &[
                 json!(id), json!(step.transition), json!(step.workflow_digest), json!(step.expected_state),
                 json!(next), json!(self.req.principal), json!(self.req.event_id), json!(step.idempotency_key),
-                json!(fingerprint), json!(revision), json!(intake.accepted_by), json!(intake.assignee),
+                json!(fingerprint), json!(revision), json!(intake.accepted_by), json!(builder),
                 json!(grant), json!(lineage.to_string()), json!(evidence.to_string()),
                 json!(evidence_digest), json!(self.now_micros),
             ],
         )?.pop().ok_or_else(Failure::internal)
     }
 
-    fn load_workflow_intake(&self, id: &str) -> Result<Intake, Failure> {
+    pub(super) fn load_workflow_intake(&self, id: &str) -> Result<Intake, Failure> {
         let row = self
             .query(
                 "SELECT n.accepted_by, task.assignee
@@ -310,7 +354,7 @@ impl Operation<'_> {
         &self,
         id: &str,
         path: &str,
-        adapter: IntakeAdapter,
+        adapter: WorkflowAdapter,
     ) -> Result<Option<&'static str>, Failure> {
         let grants = self.workflow_approval_grants(path)?;
         if grants.is_empty() {
@@ -322,8 +366,9 @@ impl Operation<'_> {
             Err(failure) => return Err(failure),
         };
         let excluded = match adapter {
-            IntakeAdapter::Phase => Some(intake.accepted_by.as_str()),
-            IntakeAdapter::Suggestion => None,
+            WorkflowAdapter::Phase => Some(intake.accepted_by.as_str()),
+            WorkflowAdapter::Suggestion => None,
+            WorkflowAdapter::Enrollment => return Err(Failure::internal()),
         };
         if self
             .independent_intake_grant(&intake, path, grants, excluded, false)?
@@ -337,7 +382,7 @@ impl Operation<'_> {
         {
             return Ok(Some("revision_pending"));
         }
-        if matches!(adapter, IntakeAdapter::Suggestion) {
+        if matches!(adapter, WorkflowAdapter::Suggestion) {
             return Ok(Some("proposal_evidence_required"));
         }
         match self.workflow_phase_evidence(id) {
@@ -388,18 +433,22 @@ impl Operation<'_> {
         }))
     }
 
-    fn evaluate_intake<'a>(
+    fn evaluate_workflow_step<'a>(
         &self,
         package: &'a Package,
         step: &SignedStep,
-        adapter: IntakeAdapter,
+        adapter: WorkflowAdapter,
     ) -> Result<&'a str, Failure> {
         let (operation, evidence) = match adapter {
-            IntakeAdapter::Phase => (
+            WorkflowAdapter::Phase => (
                 AdapterOperation::ReviewPhaseDependencies,
                 Evidence::PhaseReview,
             ),
-            IntakeAdapter::Suggestion => (AdapterOperation::ReviewTix, Evidence::TixReview),
+            WorkflowAdapter::Suggestion => (AdapterOperation::ReviewTix, Evidence::TixReview),
+            WorkflowAdapter::Enrollment => (
+                AdapterOperation::EnrollWorktree,
+                Evidence::WorktreeEnrollment,
+            ),
         };
         let (role, event, _) = package
             .steps_at(&step.expected_state)
@@ -408,7 +457,7 @@ impl Operation<'_> {
             })
             .ok_or_else(|| Failure::new(409, "workflow transition is unavailable in this state"))?;
         let facts = Facts {
-            phase_ready: matches!(adapter, IntakeAdapter::Phase),
+            phase_ready: !matches!(adapter, WorkflowAdapter::Suggestion),
             current_revision: true,
             independent_reviewer: true,
         };
@@ -421,7 +470,7 @@ impl Operation<'_> {
                 facts,
                 &[evidence].into_iter().collect(),
             )
-            .map_err(|_| Failure::new(409, "workflow intake guard did not match"))?;
+            .map_err(|_| Failure::new(409, "workflow transition guard did not match"))?;
         if transition.id() != step.transition {
             return Err(Failure::new(
                 409,
@@ -431,7 +480,7 @@ impl Operation<'_> {
         Ok(transition.next_state())
     }
 
-    fn workflow_phase_ready(&self, id: &str) -> Result<bool, Failure> {
+    pub(super) fn workflow_phase_ready(&self, id: &str) -> Result<bool, Failure> {
         let eligible = self.query(
             concat!("SELECT n.id FROM nodes n WHERE n.id = ?1 AND ",
                 accepted_phase_gate!(),

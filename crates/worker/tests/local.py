@@ -591,7 +591,7 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (17,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (18,)
         assert db.execute("SELECT count(*) FROM workflow_transition_receipts").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM task_workflow_pins").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM workflow_packages").fetchone() == (0,)

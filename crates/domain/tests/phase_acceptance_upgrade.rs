@@ -92,7 +92,7 @@ fn transition_storage_upgrade_preserves_existing_pins_and_makes_receipts_immutab
          VALUES ('task','digest','urn:initial');",
     )
     .unwrap();
-    for sql in &tixology_domain::MIGRATIONS[16..] {
+    for sql in &tixology_domain::MIGRATIONS[16..17] {
         conn.execute_batch(sql).unwrap();
     }
     assert_eq!(
@@ -109,6 +109,39 @@ fn transition_storage_upgrade_preserves_existing_pins_and_makes_receipts_immutab
                  1,'acceptor','grant','[]','{}','evidence',2);",
     )
     .unwrap();
+    for sql in &tixology_domain::MIGRATIONS[17..] {
+        conn.execute_batch(sql).unwrap();
+    }
+    assert_eq!(
+        conn.query_row(
+            "SELECT state, enrollment_issuer FROM task_workflow_pins",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .unwrap(),
+        ("urn:initial".to_owned(), None),
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT actor FROM workflow_transition_receipts",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "reviewer",
+    );
+    conn.execute(
+        "UPDATE task_workflow_pins SET enrollment_issuer = 'issuer'",
+        [],
+    )
+    .unwrap();
+    assert!(
+        conn.execute(
+            "UPDATE task_workflow_pins SET enrollment_issuer = 'replacement'",
+            []
+        )
+        .is_err()
+    );
     assert!(
         conn.execute(
             "UPDATE workflow_transition_receipts SET actor = 'different'",

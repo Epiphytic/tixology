@@ -341,7 +341,10 @@ fn phase_intake_records_independent_signed_review_and_fences_retries() {
     );
     let current = p.check(2, "GET", "/tasks/managed/workflow", None, 200);
     assert_eq!(current["workflow"]["state"], PHASE_ENROLLMENT);
-    assert_eq!(current["steps"][0]["unavailable"], "missing_adapter");
+    assert_eq!(
+        current["steps"][0]["unavailable"],
+        "enrollment_issuer_required"
+    );
     assert_eq!(current["receipts"], json!([receipt]));
     let mut replay_from_enrollment = phase_event("new-key", revision);
     replay_from_enrollment["expected_state"] = json!(PHASE_ENROLLMENT);
@@ -579,6 +582,7 @@ const SUGGESTION_INITIAL: &str = "https://tixology.dev/workflows/reviewed-build#
 #[test]
 fn suggestion_intake_requires_the_original_approved_followup_and_reviewer() {
     let p = setup();
+    install_enrollment_issuer(&p);
     post(
         &p,
         1,
@@ -615,7 +619,7 @@ fn suggestion_intake_requires_the_original_approved_followup_and_reviewer() {
         &p,
         1,
         "/tasks/approved/accept",
-        json!({"workflow_digest":POOL}),
+        json!({"workflow_digest":POOL,"enrollment_issuer":pubkey(6)}),
         200,
     );
     post(
@@ -651,6 +655,36 @@ fn suggestion_intake_requires_the_original_approved_followup_and_reviewer() {
         p.check(2, "GET", "/tasks/approved/workflow", None, 200)["receipts"],
         json!([receipt])
     );
+
+    let enrollment_body = json!({
+        "idempotency_key":"pool-enrollment",
+        "assignee":pubkey(5),"nogrants":true,
+        "grants":[
+            {"action":"read","branch":"/task/release/managed/approved/"},
+            {"action":"claim","branch":"/task/release/managed/approved/"}
+        ],
+        "workflow_enrollment":{"task":"approved","digest":POOL,"revision":1}
+    });
+    post(&p, 6, "/tasks/provision", enrollment_body.clone(), 409);
+    post(&p, 1, "/tasks/legacy/accept", json!({}), 200);
+    let lease = post(
+        &p,
+        1,
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":30}),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/tasks/legacy/complete",
+        json!({"token":lease["token"],"revision":lease["revision"]}),
+        200,
+    );
+    let provisioned = post(&p, 6, "/tasks/provision", enrollment_body, 201);
+    let mut event = enrollment_event(provisioned["grants"][0]["id"].as_str().unwrap());
+    event["workflow_digest"] = json!(POOL);
+    assert_eq!(post(&p, 5, route, event, 200)["to_state"], ARTIFACT_READY);
 
     post(
         &p,
@@ -799,4 +833,309 @@ fn suggestion_intake_rejects_a_review_lineage_that_includes_the_proposer() {
         }),
         403,
     );
+}
+
+const ENROLL_TRANSITION: &str = "https://tixology.dev/workflows/reviewed-build#enroll-transition";
+const ARTIFACT_READY: &str = "https://tixology.dev/workflows/reviewed-build#artifact-ready";
+const MANAGED_EVENTS: &str = "/tasks/managed/workflow/events";
+
+fn install_enrollment_issuer(p: &Project) {
+    post(
+        p,
+        1,
+        "/grants",
+        json!({
+            "id":"enrollment-issuer","parent_id":"root-task","recipient":pubkey(6),
+            "branch":"/task/release/","actions":["read","write","claim"],"delegable":true
+        }),
+        201,
+    );
+}
+
+fn setup_enrollment(issuer: u8, assigned: Option<u8>) -> Project {
+    let p = setup();
+    install_enrollment_issuer(&p);
+    install_phase_reviewer(&p, 2, "phase-reviewer");
+    if let Some(assigned) = assigned {
+        post(
+            &p,
+            1,
+            "/tasks/managed/reassign",
+            json!({"assignee":pubkey(assigned)}),
+            200,
+        );
+    }
+    post(
+        &p,
+        1,
+        "/tasks/managed/accept",
+        json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(issuer)}),
+        200,
+    );
+    let revision = p.check(1, "GET", "/nodes/managed", None, 200)["version"]
+        .as_i64()
+        .unwrap();
+    post(&p, 2, MANAGED_EVENTS, phase_event("review", revision), 200);
+    p
+}
+
+fn provision_body(signer: u8, branch: &str, revision: i64) -> Value {
+    json!({
+        "idempotency_key":format!("worktree-{signer}"),
+        "assignee":pubkey(signer),"nogrants":true,
+        "grants":[{"action":"claim","branch":branch},{"action":"read","branch":branch}],
+        "workflow_enrollment":{"task":"managed","digest":TREE,"revision":revision}
+    })
+}
+
+fn provision_enrollee(p: &Project, issuer: u8, signer: u8, branch: &str) -> String {
+    let revision = p.check(issuer, "GET", "/tasks/managed/workflow", None, 200)["work_revision"]
+        .as_i64()
+        .unwrap();
+    let body = provision_body(signer, branch, revision);
+    let reply = post(p, issuer, "/tasks/provision", body.clone(), 201);
+    assert_eq!(post(p, issuer, "/tasks/provision", body, 201), reply);
+    reply["grants"][0]["id"].as_str().unwrap().to_owned()
+}
+
+fn enrollment_event(grant: &str) -> Value {
+    json!({
+        "idempotency_key":"enroll-worktree","workflow_digest":TREE,
+        "transition":ENROLL_TRANSITION,"expected_state":PHASE_ENROLLMENT,
+        "expected_revision":1,"enrollment_grant_id":grant
+    })
+}
+
+#[test]
+fn enrollment_records_live_provisioned_scope_without_releasing_legacy_builders() {
+    let p = setup_enrollment(6, None);
+    let grant = provision_enrollee(&p, 6, 3, "/task/release/managed/");
+    let event = enrollment_event(&grant);
+    let receipt = post(&p, 3, MANAGED_EVENTS, event.clone(), 200);
+    assert_eq!(receipt["to_state"], ARTIFACT_READY);
+    assert_eq!(receipt["actor"], pubkey(3));
+    assert_eq!(receipt["work_revision"], 1);
+    assert!(receipt.get("evidence").is_none());
+    assert_eq!(post(&p, 3, MANAGED_EVENTS, event.clone(), 200), receipt);
+    let current = p.check(3, "GET", "/tasks/managed/workflow", None, 200);
+    assert_eq!(current["workflow"]["state"], ARTIFACT_READY);
+    assert_eq!(current["steps"][0]["unavailable"], "missing_adapter");
+    assert_eq!(current["receipts"].as_array().unwrap().len(), 2);
+    assert_eq!(p.check(3, "GET", "/tasks/ready", None, 200), json!([]));
+
+    assert_eq!(
+        post(&p, 3, "/tasks/claim-next", json!({"lease_seconds":30}), 200),
+        Value::Null,
+    );
+    post(
+        &p,
+        3,
+        "/tasks/managed/claim",
+        json!({"lease_seconds":30}),
+        409,
+    );
+    post(&p, 6, &format!("/grants/{grant}/revoke"), json!({}), 200);
+    post(&p, 3, MANAGED_EVENTS, event, 403);
+}
+
+#[test]
+fn enrollment_denies_unprovisioned_broad_wrong_signer_and_stale_evidence() {
+    let p = setup_enrollment(6, None);
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({
+            "id":"ordinary","parent_id":"root-task","recipient":pubkey(3),
+            "branch":"/task/release/managed/","actions":["read","claim"]
+        }),
+        201,
+    );
+    post(
+        &p,
+        6,
+        "/tasks/provision",
+        provision_body(4, "/task/release/", 1),
+        400,
+    );
+    let mut generic_body = provision_body(4, "/task/release/managed/", 1);
+    generic_body
+        .as_object_mut()
+        .unwrap()
+        .remove("workflow_enrollment");
+    let generic = post(&p, 1, "/tasks/provision", generic_body, 201);
+    let generic_grant = generic["grants"][0]["id"].as_str().unwrap();
+    let exact = provision_enrollee(&p, 6, 5, "/task/release/managed/");
+    post(&p, 3, MANAGED_EVENTS, enrollment_event("ordinary"), 403);
+    post(&p, 4, MANAGED_EVENTS, enrollment_event(generic_grant), 403);
+    post(&p, 3, MANAGED_EVENTS, enrollment_event(&exact), 403);
+    let mut stale = enrollment_event(&exact);
+    stale["expected_revision"] = json!(2);
+    post(&p, 5, MANAGED_EVENTS, stale, 409);
+    let current = p.check(5, "GET", "/tasks/managed/workflow", None, 200);
+    assert_eq!(current["workflow"]["state"], PHASE_ENROLLMENT);
+    assert_eq!(current["receipts"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn enrollment_issuance_respects_designation_and_assignee() {
+    let p = setup_enrollment(6, Some(3));
+    let path = "/task/release/managed/";
+    post(
+        &p,
+        1,
+        "/tasks/managed/accept",
+        json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(4)}),
+        409,
+    );
+    let revision = p.check(1, "GET", "/tasks/managed/workflow", None, 200)["work_revision"]
+        .as_i64()
+        .unwrap();
+    post(
+        &p,
+        2,
+        "/tasks/provision",
+        provision_body(3, path, revision),
+        403,
+    );
+    post(
+        &p,
+        6,
+        "/tasks/provision",
+        provision_body(4, path, revision),
+        403,
+    );
+    let mut wrong = provision_body(3, path, revision);
+    wrong["workflow_enrollment"]["digest"] = json!(POOL);
+    post(&p, 6, "/tasks/provision", wrong, 409);
+    let grant = provision_enrollee(&p, 6, 3, path);
+    let mut event = enrollment_event(&grant);
+    event["expected_revision"] = json!(revision);
+    post(&p, 3, MANAGED_EVENTS, event, 200);
+}
+
+#[test]
+fn enrollment_issuance_denies_the_reviewer_as_designee() {
+    let p = setup_enrollment(2, None);
+    let path = "/task/release/managed/";
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({
+            "id":"delegating-reviewer","parent_id":"root-task","recipient":pubkey(2),
+            "branch":"/task/release/","actions":["read","claim"],"delegable":true
+        }),
+        201,
+    );
+    post(&p, 2, "/tasks/provision", provision_body(3, path, 1), 403);
+}
+
+#[test]
+fn enrollment_rejects_the_ancestor_of_the_intake_reviewer_as_issuer() {
+    let p = setup_enrollment(1, None);
+    post(
+        &p,
+        1,
+        "/tasks/provision",
+        provision_body(3, "/task/release/managed/", 1),
+        403,
+    );
+}
+
+#[test]
+fn original_acceptor_can_supply_missing_issuer_on_existing_pin() {
+    let p = setup();
+    install_enrollment_issuer(&p);
+    let route = "/tasks/managed/accept";
+    post(&p, 1, route, json!({"workflow_digest":TREE}), 200);
+    install_phase_reviewer(&p, 2, "phase-reviewer");
+    post(&p, 2, MANAGED_EVENTS, phase_event("review", 1), 200);
+    let accepted = post(
+        &p,
+        1,
+        route,
+        json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(6)}),
+        200,
+    );
+    assert_eq!(accepted["workflow"]["enrollment_issuer"], pubkey(6));
+    let grant = provision_enrollee(&p, 6, 3, "/task/release/managed/");
+    post(&p, 3, MANAGED_EVENTS, enrollment_event(&grant), 200);
+}
+
+#[test]
+fn enrollment_allows_one_live_provision_and_replacement_after_revocation() {
+    let p = setup_enrollment(6, None);
+    let path = "/task/release/managed/";
+    let first = provision_enrollee(&p, 6, 3, path);
+    post(&p, 6, "/tasks/provision", provision_body(4, path, 1), 409);
+    post(
+        &p,
+        6,
+        &format!("/tasks/provision/{}/revoke", pubkey(3)),
+        json!({}),
+        200,
+    );
+    post(&p, 3, MANAGED_EVENTS, enrollment_event(&first), 404);
+    let replacement = provision_enrollee(&p, 6, 4, path);
+    post(&p, 4, MANAGED_EVENTS, enrollment_event(&replacement), 200);
+    post(&p, 6, "/tasks/provision", provision_body(5, path, 1), 409);
+}
+
+#[test]
+fn enrollment_exact_retry_survives_a_stale_phase_prerequisite() {
+    let p = setup();
+    install_enrollment_issuer(&p);
+    install_phase_reviewer(&p, 2, "phase-reviewer");
+    let first = "a".repeat(40);
+    post(
+        &p,
+        1,
+        "/phases",
+        json!({"id":"producer","path":"/task/producer/"}),
+        201,
+    );
+    post(
+        &p,
+        1,
+        "/phases/release/prerequisites",
+        json!({"phase":"producer"}),
+        201,
+    );
+    post(
+        &p,
+        1,
+        "/phases/producer/progress",
+        json!({"expected_revision":null,"revision":first,"stage":"review_approved","evidence":"fixture"}),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/phases/release/prerequisites/producer/override",
+        json!({"revision":first,"reason":"fixture"}),
+        200,
+    );
+    post(
+        &p,
+        1,
+        "/tasks/managed/accept",
+        json!({"workflow_digest":TREE,"enrollment_issuer":pubkey(6)}),
+        200,
+    );
+    post(&p, 2, MANAGED_EVENTS, phase_event("review", 1), 200);
+    let path = "/task/release/managed/";
+    let grant = provision_enrollee(&p, 6, 3, path);
+    let event = enrollment_event(&grant);
+    let receipt = post(&p, 3, MANAGED_EVENTS, event.clone(), 200);
+    post(
+        &p,
+        1,
+        "/phases/producer/progress",
+        json!({"expected_revision":first,"revision":"b".repeat(40),"stage":"building","evidence":"fixture"}),
+        200,
+    );
+    assert_eq!(post(&p, 3, MANAGED_EVENTS, event, 200), receipt);
+    let replay = post(&p, 6, "/tasks/provision", provision_body(3, path, 1), 201);
+    assert_eq!(replay["grants"][0]["id"], grant);
 }

@@ -32,6 +32,7 @@ mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
+mod workflow_enrollment;
 mod workflow_events;
 mod workflow_packages;
 
@@ -95,6 +96,7 @@ pub const MIGRATIONS: &[&str] = &[
     MIGRATION_ACTIONS,
     include_str!("../../../migrations/0016_workflow_packages.sql"),
     include_str!("../../../migrations/0017_workflow_transition_receipts.sql"),
+    include_str!("../../../migrations/0018_workflow_enrollment.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

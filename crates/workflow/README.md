@@ -122,6 +122,42 @@ signer retains review scope. Readers of the task can inspect receipt metadata. T
 full grant and prerequisite snapshots stay in server storage. The review
 snapshot allows up to 256 task and phase prerequisite entries combined.
 
-The phase decision advances the package to enrollment. The draft reports
-`missing_adapter` for enrollment and keeps managed work out of the legacy
-builder queue. Run this unfinished workflow on a disposable server.
+The phase decision advances the package to enrollment. Managed work stays
+out of the legacy builder queue. Use a disposable server for this development
+runtime.
+
+### Trusted enrollment on the development runtime
+
+For either built-in workflow, the caller that pins a tix may designate an
+enrollment issuer in the signed acceptance request using `enrollment_issuer`
+with `workflow_digest`. The designation is immutable once set. The original
+acceptor can supply a missing issuer on an existing open pin using the same
+workflow digest.
+
+The designated issuer uses signed `POST /tasks/provision` with
+`workflow_enrollment` containing `task`, `digest`, and `revision`. The request
+must set `nogrants: true` and include nondelegable read and claim grants rooted
+at the tix path. It may include a write grant rooted at the same path. The
+server checks that independent intake reviewed this revision, its prerequisites
+are ready, and the provisioned identity matches any preassigned builder. The
+issuer and builder must be distinct from the intake reviewer and outside its
+delegation lineage. A replacement provision requires the previous scope to
+be inactive. The
+claim grant becomes evidence linked to this tix, package digest, and revision
+in the provisioning transaction.
+
+The builder proves possession of the provisioned key by signing
+`POST /tasks/ID/workflow/events` for the `enroll-transition`, with the
+`enrollment_grant_id` from provisioning. The server checks live delegated
+authority, separation from the intake reviewer, and the same pin and
+revision before atomically advancing to `artifact-ready`. Exact retries
+return the recorded receipt while the applicable authority remains live, even
+if a prerequisite later becomes stale.
+The receipt exposes the state change and actor. The grant, lineage, and
+proof remain private workflow evidence.
+
+This evidence establishes project-scoped credential provisioning and
+possession. Physical checkout state requires a separately trusted host
+signal. The development runtime still fences managed tix from the legacy
+ready, watch, and claim paths. Artifact publication and role dispatch remain
+separate transitions.

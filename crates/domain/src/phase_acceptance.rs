@@ -400,15 +400,29 @@ impl Operation<'_> {
         #[serde(deny_unknown_fields)]
         struct AcceptTask {
             workflow_digest: Option<String>,
+            enrollment_issuer: Option<String>,
         }
-        let AcceptTask { workflow_digest } = self.parse()?;
+        let AcceptTask {
+            workflow_digest,
+            enrollment_issuer,
+        } = self.parse()?;
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" {
             return Err(not_found());
         }
         self.require_workflow_approval(&node.path)?;
         if let Some(digest) = workflow_digest {
-            self.pin_new_workflow(id, &digest)?;
+            if let Some(issuer) = enrollment_issuer.as_deref() {
+                crate::authority::validate_principal(issuer)?;
+                if self.key_revoked(issuer)? {
+                    return Err(Failure::forbidden());
+                }
+            }
+            self.pin_new_workflow(id, &digest, enrollment_issuer.as_deref())?;
+        } else if enrollment_issuer.is_some() {
+            return Err(Failure::bad_request(
+                "an enrollment issuer requires a workflow digest",
+            ));
         }
         let mut accepted = self.accept_task_node(id)?;
         if let Some(pin) = self.workflow_pin(id)? {
