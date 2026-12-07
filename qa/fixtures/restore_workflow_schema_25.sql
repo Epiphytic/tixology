@@ -1,4 +1,15 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TRIGGER IF EXISTS workflow_phase_members_integration_delete_guard;
+DROP TRIGGER IF EXISTS workflow_phases_integration_insert_guard;
+DROP TRIGGER IF EXISTS workflow_phases_integration_update_guard;
+DROP TRIGGER IF EXISTS workflow_phases_integration_delete_guard;
+DROP TRIGGER IF EXISTS nodes_phase_child_integration_update_guard;
+DROP TRIGGER IF EXISTS nodes_phase_child_integration_replace_guard;
+DROP VIEW IF EXISTS workflow_current_forward_integration_context;
+DROP VIEW IF EXISTS workflow_phase_child_integration_blockers;
+DROP VIEW IF EXISTS workflow_phase_child_integration_ownership;
+DROP VIEW IF EXISTS workflow_nearest_task_phase;
+DROP VIEW IF EXISTS workflow_integration_target_paths;
 DROP TRIGGER IF EXISTS workflow_rework_grant_bindings_changed_head_guard;
 DROP TRIGGER IF EXISTS workflow_attempt_artifacts_changed_head_guard;
 DROP VIEW IF EXISTS workflow_current_changed_head_context;

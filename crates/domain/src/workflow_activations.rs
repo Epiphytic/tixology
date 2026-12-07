@@ -107,7 +107,7 @@ impl Operation<'_> {
                             return false;
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        if family == Some(crate::workflow_registry::AdapterFamily::ChangedHeadRolePreview)
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::supports_changed_head)
                             && *id == crate::workflow_integration_preview::INVALIDATE_HEAD
                         {
                             return false;

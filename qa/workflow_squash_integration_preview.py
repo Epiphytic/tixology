@@ -66,6 +66,10 @@ def approved_attempt(send, task, digest, artifact, *, client=None):
     send("POST", base + "/accept", {"workflow_digest": digest, "integration_target": TARGET}, expect=400)
     accepted = send("POST", base + "/accept", {**accept, "integration_target": TARGET})
     assert accepted["workflow"]["integration_target"] == TARGET
+    return review_accepted_attempt(send, task, digest, artifact, client=client)
+
+
+def review_accepted_attempt(send, task, digest, artifact, *, client=None):
     path, revision, grant, enrolled = enroll_initial_attempt(send, task, digest=digest)
     claim = send("POST", path + "/leases", claim_body(digest, revision, grant, 1, 0, "build-lease"), actor=3)
     route = path + "/attempts/1"

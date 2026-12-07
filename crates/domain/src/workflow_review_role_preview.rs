@@ -13,7 +13,7 @@ use crate::{
         ARTIFACT_READY, ENROLL_TRANSITION, ENROLLMENT, SUBMIT_TRANSITION, digest_json,
     },
     workflow_registry::{
-        CHANGED_HEAD_PREVIEW_DIGEST, WorkflowAdapter, build_dispatch_preview_digest,
+        WorkflowAdapter, build_dispatch_preview_digest, changed_head_preview_digest,
         qualified_family, rework_preview_digest, role_preview_family,
     },
     workflow_reviews::{ONTOLOGY_APPROVE, Review, valid_event_id},
@@ -347,7 +347,10 @@ impl Operation<'_> {
             context.ontology.as_ref(),
             grant,
         )?;
-        if context.artifact["digest"] == CHANGED_HEAD_PREVIEW_DIGEST {
+        if context.artifact["digest"]
+            .as_str()
+            .is_some_and(changed_head_preview_digest)
+        {
             let attempt = context.artifact["attempt"]
                 .as_i64()
                 .ok_or_else(Failure::internal)?;

@@ -24,7 +24,7 @@ fn ready_at(conn: Connection, digest: &str) -> Connection {
     conn
 }
 
-struct Observation<'a> {
+pub(super) struct Observation<'a> {
     attempt: i64,
     expected_head: &'a str,
     authorization: &'a str,
@@ -74,7 +74,7 @@ impl Default for Observation<'_> {
     }
 }
 
-fn invalidate(conn: &Connection, input: Observation<'_>) -> rusqlite::Result<usize> {
+pub(super) fn invalidate(conn: &Connection, input: Observation<'_>) -> rusqlite::Result<usize> {
     conn.execute(
         "INSERT INTO workflow_attempt_changed_head_receipts
          (task_id,attempt,transition,digest,work_revision,from_state,to_state,role,

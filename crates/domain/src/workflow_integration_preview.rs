@@ -9,7 +9,7 @@ use crate::{
     validate_id,
     workflow_integration_target::decimal_id,
     workflow_registry::{
-        INTEGRATION_PREVIEW_DIGEST, integration_preview_digest,
+        INTEGRATION_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, integration_preview_digest,
         single_parent_integration_preview_digest,
     },
     workflow_role_preview::attempt_number,
@@ -455,11 +455,51 @@ impl Operation<'_> {
         )?.pop().ok_or_else(Failure::internal)
     }
 
+    fn phase_child_forward_blocked(&self, task: &str, digest: &str) -> Result<bool, Failure> {
+        if digest != PHASE_CHILD_PREVIEW_DIGEST {
+            return Ok(false);
+        }
+        Ok(!self
+            .query(
+                "SELECT 1 AS blocked FROM workflow_phase_child_integration_blockers
+             WHERE task_id = ?1 AND digest = ?2 LIMIT 1",
+                &[json!(task), json!(digest)],
+            )?
+            .is_empty())
+    }
+
+    fn require_phase_child_forward(&self, task: &str, digest: &str) -> Result<(), Failure> {
+        if self.phase_child_forward_blocked(task, digest)? {
+            return Err(conflict("workflow phase or task prerequisite is blocked"));
+        }
+        Ok(())
+    }
+
     fn fresh_integration_context(&self, task: &str, attempt: i64) -> Result<Value, Failure> {
         self.query(
             "SELECT * FROM workflow_current_integration_context WHERE task_id = ?1 AND attempt = ?2",
             &[json!(task), json!(attempt)],
         )?.pop().ok_or_else(stale)
+    }
+
+    fn fresh_forward_integration_context(
+        &self,
+        task: &str,
+        attempt: i64,
+        digest: &str,
+    ) -> Result<Value, Failure> {
+        if digest != PHASE_CHILD_PREVIEW_DIGEST {
+            return self.fresh_integration_context(task, attempt);
+        }
+        let context = self.query(
+            "SELECT * FROM workflow_current_forward_integration_context WHERE task_id = ?1 AND attempt = ?2",
+            &[json!(task), json!(attempt)],
+        )?.pop();
+        if let Some(context) = context {
+            return Ok(context);
+        }
+        self.require_phase_child_forward(task, digest)?;
+        Err(stale())
     }
 
     fn integration_authorization(
@@ -756,7 +796,7 @@ impl Operation<'_> {
                 "workflow attempt already has an integration authorization",
             ));
         }
-        let context = self.fresh_integration_context(task, attempt)?;
+        let context = self.fresh_forward_integration_context(task, attempt, &digest)?;
         let pr = input.pull_request;
         if pr.state != "open" || !decimal_id(&pr.id) || !decimal_id(&pr.number) {
             return Err(Failure::bad_request(
@@ -866,7 +906,8 @@ impl Operation<'_> {
             }
             return Ok(lease_receipt(row));
         }
-        let context = self.fresh_integration_context(task, attempt)?;
+        let context =
+            self.fresh_forward_integration_context(task, attempt, &input.workflow_digest)?;
         if context["work_revision"] != input.expected_revision {
             return Err(stale());
         }

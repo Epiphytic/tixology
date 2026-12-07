@@ -19,9 +19,9 @@ use crate::{
 use crate::workflow_registry::{
     AUTHORIZATION_PREVIEW_DIGEST, AdapterFamily, BUILD_DISPATCH_PREVIEW_DIGEST,
     CHANGED_HEAD_PREVIEW_DIGEST, CLOSEOUT_PREVIEW_DIGEST, HOLD_PREVIEW_DIGEST,
-    INTEGRATION_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST,
-    SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST, build_dispatch_preview_digest, rework_preview_digest,
-    role_preview_family,
+    INTEGRATION_PREVIEW_DIGEST, PHASE_CHILD_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST,
+    REWORK_PREVIEW_DIGEST, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST, build_dispatch_preview_digest,
+    rework_preview_digest, role_preview_family,
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -105,6 +105,7 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
     static SINGLE_PARENT_INTEGRATION: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static CLOSEOUT_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static CHANGED_HEAD_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static PHASE_CHILD_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     let (source, cache) = match digest {
         PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-predetermined-tree.ttl"),
@@ -145,6 +146,10 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
         CHANGED_HEAD_PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-changed-head-predetermined-tree.ttl"),
             &CHANGED_HEAD_PREVIEW,
+        ),
+        PHASE_CHILD_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-phase-child-predetermined-tree.ttl"),
+            &PHASE_CHILD_PREVIEW,
         ),
         _ => return Err(unknown_digest()),
     };
@@ -213,6 +218,10 @@ impl Operation<'_> {
                     self.integration_target(id)?.ok_or_else(Failure::internal)?;
             }
             #[cfg(feature = "workflow-role-preview")]
+            if digest == PHASE_CHILD_PREVIEW_DIGEST {
+                self.add_integration_owning_phase(id, &mut result["workflow"])?;
+            }
+            #[cfg(feature = "workflow-role-preview")]
             if family == Some(AdapterFamily::HoldRolePreview) {
                 result["hold"] = json!(self.current_builder_hold(id)?);
             }
@@ -223,8 +232,8 @@ impl Operation<'_> {
                 self.add_closeout_readback(id, digest, &mut result)?;
             }
             #[cfg(feature = "workflow-role-preview")]
-            if family == Some(AdapterFamily::ChangedHeadRolePreview) {
-                self.add_invalidation_readback(id, &mut result)?;
+            if family.is_some_and(AdapterFamily::supports_changed_head) {
+                self.add_invalidation_readback(id, digest, &mut result)?;
             }
 
             #[cfg(feature = "workflow-role-preview")]
@@ -338,11 +347,11 @@ impl Operation<'_> {
                             self.closeout_readiness(id, digest)?
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        None if family == Some(AdapterFamily::ChangedHeadRolePreview)
+                        None if family.is_some_and(AdapterFamily::supports_changed_head)
                             && transition.id()
                                 == crate::workflow_integration_preview::INVALIDATE_HEAD =>
                         {
-                            self.changed_head_readiness(id)?
+                            self.changed_head_readiness(id, digest)?
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None if family.is_some_and(AdapterFamily::supports_hosted_integration)
@@ -645,6 +654,7 @@ impl Operation<'_> {
                 | SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST
                 | CLOSEOUT_PREVIEW_DIGEST
                 | CHANGED_HEAD_PREVIEW_DIGEST
+                | PHASE_CHILD_PREVIEW_DIGEST
         ) && self
             .query(
                 "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",

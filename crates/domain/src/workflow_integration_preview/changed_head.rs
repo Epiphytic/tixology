@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     Failure, Operation, workflow_integration_target::decimal_id,
-    workflow_registry::CHANGED_HEAD_PREVIEW_DIGEST, workflow_role_preview::attempt_number,
+    workflow_registry::changed_head_preview_digest, workflow_role_preview::attempt_number,
 };
 
 pub(crate) const INVALIDATE_HEAD: &str =
@@ -75,18 +75,19 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn changed_head_context(&self, task: &str) -> Result<Option<Value>, Failure> {
+    fn changed_head_context(&self, task: &str, digest: &str) -> Result<Option<Value>, Failure> {
         Ok(self.query(
             "SELECT * FROM workflow_current_changed_head_context WHERE task_id = ?1 AND digest = ?2",
-            &[json!(task), json!(CHANGED_HEAD_PREVIEW_DIGEST)],
+            &[json!(task), json!(digest)],
         )?.pop())
     }
 
     pub(crate) fn changed_head_readiness(
         &self,
         task: &str,
+        digest: &str,
     ) -> Result<Option<&'static str>, Failure> {
-        let Some(context) = self.changed_head_context(task)? else {
+        let Some(context) = self.changed_head_context(task, digest)? else {
             return Ok(Some("integration_authorization_required"));
         };
         if query_i64(&context, "attempt")? >= 8 {
@@ -121,6 +122,7 @@ impl Operation<'_> {
     pub(crate) fn add_invalidation_readback(
         &self,
         task: &str,
+        digest: &str,
         result: &mut Value,
     ) -> Result<(), Failure> {
         result["integration_invalidations"] = json!(self.query(
@@ -128,7 +130,7 @@ impl Operation<'_> {
                 "SELECT {PUBLIC_RECEIPT} FROM {TABLE}
                       WHERE task_id = ?1 AND digest = ?2 ORDER BY attempt"
             ),
-            &[json!(task), json!(CHANGED_HEAD_PREVIEW_DIGEST)],
+            &[json!(task), json!(digest)],
         )?);
         Ok(())
     }
@@ -158,7 +160,10 @@ impl Operation<'_> {
         key: &str,
     ) -> Result<Value, Failure> {
         let attempt = attempt_number(attempt)?;
-        let (node, _) = self.integration_node(task, Some(CHANGED_HEAD_PREVIEW_DIGEST))?;
+        let (node, digest) = self.integration_node(task, None)?;
+        if !changed_head_preview_digest(&digest) {
+            return Err(stale());
+        }
         let grant = self.integration_grant(&node, Kind::Maintainer, grant, &self.req.principal)?;
         let receipt = self
             .prior_integration_operation(TABLE, &node, attempt, &grant, key)?
@@ -180,7 +185,8 @@ impl Operation<'_> {
             &input.grant_id,
             &input.idempotency_key,
         )?;
-        if input.workflow_digest != CHANGED_HEAD_PREVIEW_DIGEST {
+        let digest = &input.workflow_digest;
+        if !changed_head_preview_digest(digest) {
             return Err(stale());
         }
         let pull = &input.pull_request;
@@ -196,7 +202,7 @@ impl Operation<'_> {
             return Err(Failure::bad_request("invalid integration head observation"));
         }
 
-        let (node, _) = self.integration_node(task, Some(CHANGED_HEAD_PREVIEW_DIGEST))?;
+        let (node, _) = self.integration_node(task, Some(digest))?;
         let grant = self.integration_grant(
             &node,
             Kind::Maintainer,
@@ -216,7 +222,7 @@ impl Operation<'_> {
         if attempt >= 8 {
             return Err(conflict("workflow attempt limit reached"));
         }
-        let context = self.changed_head_context(task)?.ok_or_else(stale)?;
+        let context = self.changed_head_context(task, digest)?.ok_or_else(stale)?;
         if context["attempt"] != attempt
             || context["work_revision"] != input.expected_revision
             || context["authorization_event"] != input.authorization_event_id
@@ -255,7 +261,7 @@ impl Operation<'_> {
             return Err(stale());
         }
 
-        let package = self.pinned_workflow_package(CHANGED_HEAD_PREVIEW_DIGEST)?;
+        let package = self.pinned_workflow_package(digest)?;
         let edge = package
             .evaluate(
                 INTEGRATION_READY,
@@ -296,7 +302,7 @@ impl Operation<'_> {
               VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,
                       ?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)
               RETURNING {PUBLIC_RECEIPT}"),
-            &[json!(task), json!(attempt), json!(INVALIDATE_HEAD), json!(CHANGED_HEAD_PREVIEW_DIGEST),
+            &[json!(task), json!(attempt), json!(INVALIDATE_HEAD), json!(digest),
               json!(input.expected_revision), json!(INTEGRATION_READY), json!(REWORK), json!(MAINTAINER),
               json!(input.authorization_event_id), context["repository_id"].clone(), json!(pull.target_ref),
               json!(pull.base_repository_id), json!(pull.head_repository_id), json!(pull.id),

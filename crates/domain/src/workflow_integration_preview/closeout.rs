@@ -58,6 +58,9 @@ impl Operation<'_> {
         task: &str,
         digest: &str,
     ) -> Result<Option<&'static str>, Failure> {
+        if self.phase_child_forward_blocked(task, digest)? {
+            return Ok(Some("prerequisite_blocked"));
+        }
         let Some(context) = self.closeout_context(task, digest)? else {
             return Ok(Some("closeout_integration_evidence_required"));
         };
@@ -169,6 +172,7 @@ impl Operation<'_> {
                 &[json!(task), json!(attempt), row["event_id"].clone()],
             )?.pop().ok_or_else(Failure::internal);
         }
+        self.require_phase_child_forward(task, digest)?;
         let context = self.closeout_context(task, digest)?.ok_or_else(stale)?;
         if context["attempt"] != attempt
             || context["work_revision"] != input.expected_revision

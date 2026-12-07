@@ -12,7 +12,7 @@ use crate::{
     workflow_events::{ARTIFACT_READY, digest_json},
     workflow_integration_preview::{independent_of, lineage_mentions, stored_lineage},
     workflow_registry::{
-        AdapterFamily, CHANGED_HEAD_PREVIEW_DIGEST, qualified_family, rework_preview_digest,
+        AdapterFamily, changed_head_preview_digest, qualified_family, rework_preview_digest,
     },
 };
 
@@ -79,7 +79,7 @@ impl<'a> ReworkBasis<'a> {
                 event,
             }),
             ((None, None), (Some(prior_attempt), Some(event)))
-                if digest == CHANGED_HEAD_PREVIEW_DIGEST =>
+                if changed_head_preview_digest(digest) =>
             {
                 Ok(Self {
                     kind: ReworkKind::ChangedHead,
@@ -375,7 +375,7 @@ impl Operation<'_> {
             return Err(Failure::forbidden());
         }
         self.check_enrollment_independence(&intake.review, &intake.issuer, builder)?;
-        if binding.digest == CHANGED_HEAD_PREVIEW_DIGEST {
+        if changed_head_preview_digest(&binding.digest) {
             self.check_prospective_replacement_roles(&node.id, basis, &intake.issuer, builder)?;
         }
         let previous = self
@@ -570,7 +570,7 @@ impl Operation<'_> {
             return Err(Failure::forbidden());
         }
         let lineage = self.enrollment_lineage(&intake.review, &grant)?;
-        if binding.digest == CHANGED_HEAD_PREVIEW_DIGEST {
+        if changed_head_preview_digest(&binding.digest) {
             self.check_prospective_replacement_roles(task, basis, &grant.issuer, &grant.recipient)?;
             self.require_independent_replacement_role(
                 task,
@@ -579,7 +579,7 @@ impl Operation<'_> {
                 &lineage,
             )?;
         }
-        let basis_evidence = if binding.digest == CHANGED_HEAD_PREVIEW_DIGEST {
+        let basis_evidence = if changed_head_preview_digest(&binding.digest) {
             Evidence::ReworkBasis
         } else {
             Evidence::RejectedAttempt

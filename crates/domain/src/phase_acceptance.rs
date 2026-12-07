@@ -282,7 +282,7 @@ impl Operation<'_> {
         Ok(grant)
     }
 
-    fn require_workflow_approval(&self, path: &str) -> Result<(), Failure> {
+    pub(super) fn require_workflow_approval(&self, path: &str) -> Result<(), Failure> {
         if self.workflow_approval_grants(path)?.is_empty() {
             return Err(self.denied_node_mutation(path)?);
         }
@@ -383,6 +383,19 @@ impl Operation<'_> {
                 "phase cannot change a reviewed task's containing phases",
             ));
         }
+        #[cfg(feature = "workflow-role-preview")]
+        if !self
+            .query(
+                "SELECT 1 AS bound FROM workflow_integration_target_paths
+             WHERE path >= ?1 AND path < ?2 LIMIT 1",
+                &[json!(path), json!(upper)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict(
+                "phase cannot change the containing phases of a task with a frozen target",
+            ));
+        }
         let row = self
             .query(
                 "INSERT INTO workflow_phases (id, path) VALUES (?1, ?2)
@@ -453,12 +466,20 @@ impl Operation<'_> {
                 deserialize_with = "crate::workflow_integration_target::deserialize_target"
             )]
             integration_target: Option<crate::workflow_integration_target::IntegrationTarget>,
+            #[cfg(feature = "workflow-role-preview")]
+            #[serde(
+                default,
+                deserialize_with = "crate::workflow_integration_target::deserialize_owning_phase"
+            )]
+            owning_phase_id: Option<String>,
         }
         let AcceptTask {
             workflow_digest,
             enrollment_issuer,
             #[cfg(feature = "workflow-role-preview")]
             integration_target,
+            #[cfg(feature = "workflow-role-preview")]
+            owning_phase_id,
         } = self.parse()?;
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" {
@@ -482,12 +503,13 @@ impl Operation<'_> {
                     &digest,
                     enrollment_issuer.as_deref(),
                     target,
+                    owning_phase_id.as_deref(),
                 );
             }
             #[cfg(feature = "workflow-role-preview")]
-            if integration_target.is_some() {
+            if integration_target.is_some() || owning_phase_id.is_some() {
                 return Err(Failure::bad_request(
-                    "integration target requires the exact integration preview",
+                    "integration target or owning phase requires the exact integration preview",
                 ));
             }
             self.pin_new_workflow(id, &digest, enrollment_issuer.as_deref())?;
@@ -498,6 +520,7 @@ impl Operation<'_> {
         }
         #[cfg(feature = "workflow-role-preview")]
         if integration_target.is_some()
+            || owning_phase_id.is_some()
             || self.workflow_pin(id)?.is_some_and(|pin| {
                 pin["digest"]
                     .as_str()

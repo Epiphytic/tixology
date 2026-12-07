@@ -36,6 +36,8 @@ pub(super) enum AdapterFamily {
     CloseoutRolePreview,
     #[cfg(feature = "workflow-role-preview")]
     ChangedHeadRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    PhaseChildRolePreview,
 }
 
 #[derive(Clone, Copy)]
@@ -69,6 +71,7 @@ impl AdapterFamily {
                 | Self::SingleParentIntegrationRolePreview
                 | Self::CloseoutRolePreview
                 | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
         )
     }
 
@@ -85,6 +88,7 @@ impl AdapterFamily {
                 | Self::SingleParentIntegrationRolePreview
                 | Self::CloseoutRolePreview
                 | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
         )
     }
 
@@ -100,6 +104,7 @@ impl AdapterFamily {
                 | Self::SingleParentIntegrationRolePreview
                 | Self::CloseoutRolePreview
                 | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
         )
     }
 
@@ -111,6 +116,7 @@ impl AdapterFamily {
                 | Self::SingleParentIntegrationRolePreview
                 | Self::CloseoutRolePreview
                 | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
         )
     }
 
@@ -122,6 +128,7 @@ impl AdapterFamily {
                 | Self::SingleParentIntegrationRolePreview
                 | Self::CloseoutRolePreview
                 | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
         )
     }
 
@@ -132,6 +139,7 @@ impl AdapterFamily {
             Self::SingleParentIntegrationRolePreview
                 | Self::CloseoutRolePreview
                 | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview
         )
     }
 
@@ -139,7 +147,15 @@ impl AdapterFamily {
     pub(super) fn supports_closeout(self) -> bool {
         matches!(
             self,
-            Self::CloseoutRolePreview | Self::ChangedHeadRolePreview
+            Self::CloseoutRolePreview | Self::ChangedHeadRolePreview | Self::PhaseChildRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_changed_head(self) -> bool {
+        matches!(
+            self,
+            Self::ChangedHeadRolePreview | Self::PhaseChildRolePreview
         )
     }
 
@@ -157,7 +173,8 @@ impl AdapterFamily {
             | Self::BuildDispatchRolePreview
             | Self::SingleParentIntegrationRolePreview
             | Self::CloseoutRolePreview
-            | Self::ChangedHeadRolePreview => PHASE_INTAKE,
+            | Self::ChangedHeadRolePreview
+            | Self::PhaseChildRolePreview => PHASE_INTAKE,
         }
     }
 
@@ -176,7 +193,8 @@ impl AdapterFamily {
                 | Self::BuildDispatchRolePreview
                 | Self::SingleParentIntegrationRolePreview
                 | Self::CloseoutRolePreview
-                | Self::ChangedHeadRolePreview,
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview,
                 PHASE_INTAKE,
             ) => Some(WorkflowAdapter::Phase),
             #[cfg(feature = "workflow-role-preview")]
@@ -190,7 +208,8 @@ impl AdapterFamily {
                 | Self::BuildDispatchRolePreview
                 | Self::SingleParentIntegrationRolePreview
                 | Self::CloseoutRolePreview
-                | Self::ChangedHeadRolePreview,
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview,
                 ENROLL_TRANSITION,
             ) => Some(WorkflowAdapter::Enrollment),
             #[cfg(feature = "workflow-role-preview")]
@@ -204,7 +223,8 @@ impl AdapterFamily {
                 | Self::BuildDispatchRolePreview
                 | Self::SingleParentIntegrationRolePreview
                 | Self::CloseoutRolePreview
-                | Self::ChangedHeadRolePreview,
+                | Self::ChangedHeadRolePreview
+                | Self::PhaseChildRolePreview,
                 _,
             ) => None,
             (_, ENROLL_TRANSITION) => Some(WorkflowAdapter::Enrollment),
@@ -255,6 +275,15 @@ pub(super) const CLOSEOUT_PREVIEW_DIGEST: &str =
 #[cfg(feature = "workflow-role-preview")]
 pub(super) const CHANGED_HEAD_PREVIEW_DIGEST: &str =
     "70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39ed82835f4cb90a0c";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const PHASE_CHILD_PREVIEW_DIGEST: &str =
+    "cae5404122cbd5068d9b217a0d1261594109dfeb644721d2029f8211cf94e984";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn changed_head_preview_digest(digest: &str) -> bool {
+    role_preview_family(digest).is_some_and(AdapterFamily::supports_changed_head)
+}
 
 #[cfg(feature = "workflow-role-preview")]
 pub(super) fn closeout_preview_digest(digest: &str) -> bool {
@@ -391,6 +420,13 @@ const PREVIEWS: &[PackageIdentity] = &[
         digest: CHANGED_HEAD_PREVIEW_DIGEST,
         contract: "8ee7aa6baabb4a4a3aba1b7b589a334ff98ebb91c157d8a0f9ce33b5df5a6a3a",
         family: AdapterFamily::ChangedHeadRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.11",
+        digest: PHASE_CHILD_PREVIEW_DIGEST,
+        contract: "8ee7aa6baabb4a4a3aba1b7b589a334ff98ebb91c157d8a0f9ce33b5df5a6a3a",
+        family: AdapterFamily::PhaseChildRolePreview,
     },
 ];
 

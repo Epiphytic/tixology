@@ -61,9 +61,11 @@ fn dispatch_build(conn: &Connection, digest: &str) {
     );
     conn.execute_batch(
         "INSERT INTO grants (id,parent_id,issuer,recipient,tree,branch,actions,delegable,depth)
-         VALUES ('dispatch-grant','review-root','review-admin','dispatcher','task','/task/work/',33,0,2);
+         VALUES ('dispatch-grant','review-root','review-admin','dispatcher','task',
+                 (SELECT path FROM nodes WHERE id='work'),33,0,2);
          INSERT INTO workflow_phase_authority VALUES ('dispatch-grant','admin',3);",
-    ).unwrap();
+    )
+    .unwrap();
     conn.execute(
         "INSERT INTO workflow_attempt_dispatch_receipts
          (task_id,attempt,transition,digest,work_revision,from_state,to_state,role,destination_role,
@@ -455,3 +457,6 @@ fn ignored_pin_or_marker_write_leaves_no_single_parent_result() {
 
 #[path = "changed_head.rs"]
 mod changed_head;
+
+#[path = "phase_child.rs"]
+mod phase_child;
