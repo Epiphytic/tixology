@@ -1,4 +1,6 @@
 -- Test fixture for projects with no managed role attempts.
+DROP VIEW IF EXISTS workflow_attempt_integration_results;
+DROP TABLE IF EXISTS workflow_attempt_single_parent_integration_receipts;
 DROP TRIGGER IF EXISTS task_workflow_pins_build_dispatch_initial_guard;
 DROP TRIGGER IF EXISTS task_workflow_pins_build_dispatch_preattempt_guard;
 DROP TRIGGER IF EXISTS workflow_attempt_artifacts_build_start_guard;
