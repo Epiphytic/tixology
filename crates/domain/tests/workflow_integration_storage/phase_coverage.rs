@@ -360,16 +360,30 @@ fn an_old_child_or_phase_participant_cannot_record_coverage_under_another_leaf()
              FROM workflow_phase_coverage_terminal_chain
              WHERE phase_id = ?1 AND task_id = 'work' AND attempt = 1",
             [PHASE],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
-                       row.get::<_, String>(2)?, row.get::<_, String>(3)?,
-                       row.get::<_, String>(4)?)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
         )
         .unwrap();
     assert_eq!(issuer, "issuer");
     assert_eq!(technician, "technician");
     assert_eq!(integrator, "integrator");
-    assert!(serde_json::from_str::<serde_json::Value>(&technician_lineage).unwrap().is_array());
-    assert!(serde_json::from_str::<serde_json::Value>(&integration_lineage).unwrap().is_array());
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&technician_lineage)
+            .unwrap()
+            .is_array()
+    );
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&integration_lineage)
+            .unwrap()
+            .is_array()
+    );
 }
 
 #[test]

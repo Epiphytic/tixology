@@ -220,25 +220,38 @@ impl Operation<'_> {
         child: &Child,
         lineage: &Value,
     ) -> Result<Value, Failure> {
-        let node = self.query(
-            "SELECT node.path FROM nodes node
+        let node = self
+            .query(
+                "SELECT node.path FROM nodes node
              JOIN workflow_task_integration_targets target ON target.task_id = node.id
              JOIN workflow_phase_child_integration_ownership ownership USING (task_id, digest)
              WHERE node.id = ?1 AND target.owning_phase_id = ?2",
-            &[json!(child.task_id), json!(phase)],
-        )?.pop().ok_or_else(not_found)?;
+                &[json!(child.task_id), json!(phase)],
+            )?
+            .pop()
+            .ok_or_else(not_found)?;
         if !self.permitted("task", text(&node, "path")?, READ)? {
             return Err(not_found());
         }
-        let mut proof = self.query(
-            "SELECT * FROM workflow_phase_coverage_terminal_chain
+        let mut proof = self
+            .query(
+                "SELECT * FROM workflow_phase_coverage_terminal_chain
              WHERE phase_id = ?1 AND task_id = ?2 AND attempt = ?3 AND work_revision = ?4
                AND integration_event = ?5 AND closeout_event = ?6 AND closeout_recorded_at <= ?7",
-            &[
-                json!(phase), json!(child.task_id), json!(child.attempt), json!(child.work_revision),
-                json!(child.integration_event_id), json!(child.closeout_event_id), json!(self.now_micros),
-            ],
-        )?.pop().ok_or_else(|| conflict("child integration and closeout evidence is missing or stale"))?;
+                &[
+                    json!(phase),
+                    json!(child.task_id),
+                    json!(child.attempt),
+                    json!(child.work_revision),
+                    json!(child.integration_event_id),
+                    json!(child.closeout_event_id),
+                    json!(self.now_micros),
+                ],
+            )?
+            .pop()
+            .ok_or_else(|| {
+                conflict("child integration and closeout evidence is missing or stale")
+            })?;
 
         for (actor, prior_lineage) in [
             ("acceptance_actor", None),
@@ -267,20 +280,41 @@ impl Operation<'_> {
         }
 
         let evidence = proof.as_object_mut().ok_or_else(Failure::internal)?;
-        evidence.retain(|key, _| matches!(key.as_str(),
-            "task_id" | "attempt" | "digest" | "work_revision" | "integration_event"
-            | "closeout_event" | "repository_id" | "target_ref" | "merge_commit" | "closeout_recorded_at"));
+        evidence.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "task_id"
+                    | "attempt"
+                    | "digest"
+                    | "work_revision"
+                    | "integration_event"
+                    | "closeout_event"
+                    | "repository_id"
+                    | "target_ref"
+                    | "merge_commit"
+                    | "closeout_recorded_at"
+            )
+        });
         Ok(proof)
     }
 
     fn coverage_child_independence(
-        &self, lineage: &Value, evidence: &Value, actor: &str, lineage_column: Option<&str>,
+        &self,
+        lineage: &Value,
+        evidence: &Value,
+        actor: &str,
+        lineage_column: Option<&str>,
     ) -> Result<(), Failure> {
         let prior_lineage = lineage_column
             .map(|column| stored_lineage(evidence, column))
             .transpose()?
             .filter(|value| !value.as_array().is_some_and(Vec::is_empty));
-        independent_of(&self.req.principal, lineage, text(evidence, actor)?, prior_lineage)
+        independent_of(
+            &self.req.principal,
+            lineage,
+            text(evidence, actor)?,
+            prior_lineage,
+        )
     }
 
     pub(super) fn attest_phase_coverage(&self, phase: &str) -> Result<Value, Failure> {
