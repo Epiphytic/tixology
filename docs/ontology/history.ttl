@@ -1,4 +1,5 @@
 BASE <https://github.com/Epiphytic/tixology/>
+PREFIX w2BuilderReady: <https://github.com/Epiphytic/tixology/blob/2bbb565dc159d2a0d11ac33862a57562473c5504/>
 PREFIX c: <commit/>
 PREFIX w2PhaseCoverage: <blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/>
 PREFIX w2PhaseCoverageBase: <blob/25474ee5aa240786b1f19035cdb0c513d148cf65/>
@@ -4333,9 +4334,11 @@ f: :w2cPhaseChildPreviewChange;
 on: :workflowPhaseCoveragePreview, :cliWorkflowPhaseCoveragePreview, :workflowRuntimePinning, :workflowPhaseChildPreview,
   :phaseAcceptanceGates, mg:, rg:;
 n: 'GitHub opened PR 76 as a draft at 8d2bf21f1c60e5f57ac27bae13cf969669674af0. Its base was feat/workflow-accepted-phase-child-preview at PR 75 head 25474ee5aa240786b1f19035cdb0c513d148cf65.';
+n: 'On 2026-12-07 GitHub showed the draft at a6beb316482d6a31489f63870dd4868a6d09467e. The last commit formats the phase coverage checks.';
 ev: <pull/76>, <pull/76/files>, <pull/75>, c:8d2bf21f1c60e5f57ac27bae13cf969669674af0,
-  c:25474ee5aa240786b1f19035cdb0c513d148cf65,
-  <compare/25474ee5aa240786b1f19035cdb0c513d148cf65...8d2bf21f1c60e5f57ac27bae13cf969669674af0>.
+  c:25474ee5aa240786b1f19035cdb0c513d148cf65, c:a6beb316482d6a31489f63870dd4868a6d09467e,
+  <compare/25474ee5aa240786b1f19035cdb0c513d148cf65...8d2bf21f1c60e5f57ac27bae13cf969669674af0>,
+  <compare/25474ee5aa240786b1f19035cdb0c513d148cf65...a6beb316482d6a31489f63870dd4868a6d09467e>.
 
 :w2cDeclaredPhaseCoveragePreviewChange a :Change;
 l: 'feat(workflow): attest declared phase child closeouts';
@@ -4343,7 +4346,7 @@ in: :pr76;
 f: :w2cPhaseChildPreviewChange;
 on: :workflowPhaseCoveragePreview, :cliWorkflowPhaseCoveragePreview, :workflowRuntimePinning, :workflowPhaseChildPreview,
   :phaseAcceptanceGates, mg:, rg:;
-n: 'The implementation and test files at the published head match 3d45a6ea9cd9316c08a2804919844a8ec837c7ae. The later commit records the coverage contract and evidence in both repository graphs.';
+n: 'The implementation and test files at the initial published head match 3d45a6ea9cd9316c08a2804919844a8ec837c7ae. The later commit records the coverage contract and evidence in both repository graphs.';
 n: 'The cached GitHub records on 2026-12-07 list PRs 50, 63 and 65 through 76 as open drafts. All 14 draft heads are outside cached origin/main at e69c420774ff637d53623176003d2943a13eead2.';
 ev: <pull/76>, <pull/75>, c:25474ee5aa240786b1f19035cdb0c513d148cf65, c:3d45a6ea9cd9316c08a2804919844a8ec837c7ae,
   c:6fe68a076fc17296601fd67de0817699b98cec2a,
@@ -4383,3 +4386,56 @@ ev: c:6fe68a076fc17296601fd67de0817699b98cec2a, c:3d45a6ea9cd9316c08a2804919844a
   w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
   w2PhaseCoverage:crates\/cli\/tests\/http.rs, w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py,
   w2PhaseCoverage:qa\/workflow_role_preview.py.
+
+:history :includes :w2dBuilderReadyPreviewChange.
+
+:w2dBuilderReadyPreviewChange a :Change;
+l: 'Add scoped managed builder readiness';
+f: :w2cDeclaredPhaseCoveragePreviewChange;
+on: :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview,
+  :workflowRuntimePinning, :workflowLegacyFencing, :workflowPluginQualification, mg:, rg:;
+n: 'The implementation and test revision for these checks is 2bbb565dc159d2a0d11ac33862a57562473c5504. Its base is the open PR 76 draft at a6beb316482d6a31489f63870dd4868a6d09467e. Schema 38 adds a partial grant index for the ready list.';
+n: 'On 2026-12-07 GitHub showed PRs 50, 63 and 65 through 76 as open drafts. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. The 14 draft heads were outside that ancestry.';
+ev: c:2bbb565dc159d2a0d11ac33862a57562473c5504, c:a6beb316482d6a31489f63870dd4868a6d09467e,
+  c:e69c420774ff637d53623176003d2943a13eead2, c:631db373061d1569e9b9c2536b1c9a31640a9240,
+  c:85320e5c1214b2e2821eda3f0f6950341d433d7a, <pull/76>,
+  <compare/a6beb316482d6a31489f63870dd4868a6d09467e...2bbb565dc159d2a0d11ac33862a57562473c5504>,
+  w2BuilderReady:crates\/domain\/src\/lib.rs, w2BuilderReady:crates\/domain\/src\/workflow_role_preview.rs,
+  w2BuilderReady:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
+  w2BuilderReady:migrations\/0038_workflow_builder_ready_index.sql,
+  w2BuilderReady:crates\/domain\/tests\/workflow_builder_ready_index.rs,
+  w2BuilderReady:qa\/workflow_builder_ready_preview.py, <https://github.com/Epiphytic/tixology/blob/85320e5c1214b2e2821eda3f0f6950341d433d7a/qa/workflow_role_preview.py>,
+  w2BuilderReady:qa\/fixtures\/restore_workflow_schema_25.sql, w2BuilderReady:crates\/worker\/tests\/local.py, st:, ht:, ot:;
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_builder_ready_preview.py HOST SIGNER HOST_CONFIG. Use native or worker as HOST. Use the opt-in executable or local Wrangler configuration as HOST_CONFIG.';
+v: 'The signed suite passed on native SQLite and local Workerd. It checked ready results against fresh claims, active lease exclusion, expiry and the next generation. Commit removed the ready result before dispatch. Restart preserved exact lease and commit replay. Explicit builder claims stayed available for archived preview.10. Those tasks stayed outside the ready list.';
+v: 'Both hosts checked blocked and restored prerequisites for a phase-owned builder. Both checked grant revocation and another signer with read access. Both rejected malformed pagination and changes to the cursor version, scope and binding. A previously valid cursor returned 403 after signing key revocation.';
+v: 'The fixture stores a pending work revision while each host is stopped. After restart, the pending revision excludes the tix from the ready list. An exact fresh claim returns 409 on each host.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --features workflow-role-preview builder_ready_resolves_pool_read_without_writing_audit. The test resolves pooled read access and aborts if the ready read attempts a pool audit insert.';
+v: 'Add --previous-config PREVIOUS_CONFIG to check the schema 37 to 38 upgrade. On both hosts, exact replay kept the original lease. A fresh ready result matched the next signed lease generation after expiry.';
+v: 'Run with --expect-default and the corresponding default host configuration. Separate native and Workerd checks denied signed and unsigned managed builder-ready requests.';
+v: 'The default HTTP conformance at 631db373061d1569e9b9c2536b1c9a31640a9240 passed 147 tests and ignored 24 on each host. This count includes the offline ontology test. The default Workerd smoke suite also passed storage, persistence, lease alarms and watch hibernation checks.';
+v: 'The package inventory check uses diagnostic text to detect this route in native and Workerd packages. The check passed for both feature settings on both hosts. The inventory test is at 85320e5c1214b2e2821eda3f0f6950341d433d7a.';
+v: 'The default domain suite passed 252 tests. The preview domain suite passed 260 tests. Each suite ignored two tests. The existing signed workflow role suite passed eight tests in serial on each host.';
+v: 'Run the signed harness with --profile to time 16 requests per page. This fixture uses 192 unusable caller grant leaves and 256 unusable leaves for another principal. On native SQLite, p95 was 27.990375 ms for the first page and 15.775917 ms for the second page. On local Workerd, p95 was 15.237333 ms and 22.684584 ms.';
+v: 'Run the signed harness with --late-profile to enroll 130 phase-owned builders. Before the blocker, the fixture checks two full 64-row pages and a two-row tail. After prerequisite suspension, it checks an empty page with a cursor and an empty terminal page. These pages examine 128 and two candidates respectively. The test times eight requests per page. On native SQLite, p95 was 38.427791 ms for the first page and 15.890792 ms for the continuation. On local Workerd, p95 was 86.726416 ms and 10.584041 ms.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_builder_ready_index to check the query plan. The schema 37 test detected a temporary sort. Schema 38 uses a grant ID seek within the actor index. An unforced SQLite 3.51 profile used 100000 grant leaves and 1000 caller leaves, including 600 expired leaves. With a limit of 65, VM steps fell from 13075 to 459 and p95 fell from 0.08179 ms to 0.01950 ms. The schema 38 to 25 to 38 check rebuilt the index with foreign keys enabled.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.'.
+
+:shareFreshBuilderClaimWithReady a d:;
+l: 'Share fresh builder claim eligibility with the ready list';
+in: :w2dBuilderReadyPreviewChange;
+on: :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview;
+n: 'Use the current builder authority and the same fresh lease check for the ready list and the claim. Resolve direct and pooled read scope for the GET with a read-only pool check. Keep the existing audit behavior for the claim. Keep exact receipt replay on the existing claim and event routes. Use the exact preview.11 package for the list. Keep ordinary queue and watch behavior unchanged.';
+ev: w2BuilderReady:crates\/domain\/src\/workflow_role_preview.rs,
+  w2BuilderReady:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
+  w2BuilderReady:qa\/workflow_builder_ready_preview.py.
+
+:boundBuilderReadyByActorGrant a d:;
+l: 'Limit the ready scan to the caller grant order';
+in: :w2dBuilderReadyPreviewChange;
+on: :workflowBuilderReadyPreview, :workflowRuntimePinning, mg:;
+n: 'Use a partial index by recipient and grant ID for unrevoked, delegated, nondelegable task claim grants. Keep expiration checks inside the candidate budget. Continue from the last examined grant for the same project and principal. Keep task identity and path out of the cursor.';
+ev: w2BuilderReady:migrations\/0038_workflow_builder_ready_index.sql,
+  w2BuilderReady:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
+  w2BuilderReady:crates\/domain\/tests\/workflow_builder_ready_index.rs,
+  w2BuilderReady:qa\/workflow_builder_ready_preview.py.

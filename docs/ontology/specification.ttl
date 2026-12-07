@@ -1,4 +1,5 @@
 BASE <https://github.com/Epiphytic/tixology/blob/main/>
+PREFIX w2BuilderReady: <https://github.com/Epiphytic/tixology/blob/2bbb565dc159d2a0d11ac33862a57562473c5504/>
 PREFIX w2PhaseCoverage: <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/>
 PREFIX w2PhaseCoverageBase: <https://github.com/Epiphytic/tixology/blob/25474ee5aa240786b1f19035cdb0c513d148cf65/>
 PREFIX w2PhaseChild: <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/>
@@ -1820,3 +1821,25 @@ r:seeAlso :authorizeReviewedPullRequestMerge.
 :migrations r:seeAlso :workflowReworkRoleLeasePreview.
 
 :workflowPluginQualification r:seeAlso :workflowReworkRoleLeasePreview.
+
+:workflowBuilderReadyPreview a k:;
+u: :workflowBuilderRoleLeasePreview;
+l: 'Scoped ready list for managed builders';
+c: 'The nondefault workflow-role-preview feature provides the signed GET /workflow/builder-ready route. The route lists fresh builder claims for the exact built-in predetermined-tree preview.11 digest. It supports standalone and phase-owned tix. Default hosts refuse this route.';
+c: 'The server uses current task read access and the exact live enrollment grant. The ready list checks direct and pooled read access. The GET uses a read-only pool check. The claim keeps its existing audit behavior. Managed enrollment uses the exact local delegated grant recorded for the attempt.';
+c: 'The server checks the current pin, work revision, attempt, prerequisite state and builder lease. A pending work revision stops readiness and a fresh claim. The ready list and the fresh claim use the same eligibility check. The list tests a lease duration of one second. A claim supplies its own lease duration and operation key. It checks current state again.';
+c: 'A ready result contains task_id, path, priority, workflow_digest, expected_revision, expected_state, role, attempt, enrollment_grant_id and expected_generation. An active lease stops a fresh claim. After an uncommitted lease expires, the same attempt can appear with the current expected generation. Artifact commit removes the result before dispatch. Exact authorized claim and submission replay use the existing routes.';
+c: 'The list accepts limit from 1 to 64 and a cursor. The default limit is 32. The server orders candidate grants by ID for the signed principal. It examines at most 128 candidates per request. It reads up to 129 grant IDs to detect another page. Expired grants remain in the candidate budget and fail the current authority check. The cursor binds the project and principal to the last examined owned grant ID. It excludes task IDs and paths. Revocation of the signing key stops requests that supply a previously valid cursor. A short or empty page can have a next_cursor. A null next_cursor indicates the end of the list.';
+c: 'The ready list leaves the ordinary task queue and watch behavior unchanged. This slice adds a server read route for ready builders.';
+i: w2BuilderReady:crates\/domain\/src\/lib.rs, w2BuilderReady:crates\/domain\/src\/workflow_role_preview.rs,
+  w2BuilderReady:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
+  w2BuilderReady:migrations\/0038_workflow_builder_ready_index.sql;
+t: w2BuilderReady:qa\/workflow_builder_ready_preview.py, <https://github.com/Epiphytic/tixology/blob/85320e5c1214b2e2821eda3f0f6950341d433d7a/qa/workflow_role_preview.py>,
+  w2BuilderReady:crates\/worker\/tests\/local.py, w2BuilderReady:crates\/domain\/tests\/workflow_builder_ready_index.rs;
+r:seeAlso :workflowPhaseChildPreview, :workflowLegacyFencing, :workflowBuildDispatchPreview,
+  :workflowPluginQualification, :w2dBuilderReadyPreviewChange, :migrations.
+
+:workflowBuilderRoleLeasePreview r:seeAlso :workflowBuilderReadyPreview.
+:workflowPhaseChildPreview r:seeAlso :workflowBuilderReadyPreview.
+:workflowPluginQualification r:seeAlso :workflowBuilderReadyPreview.
+:migrations r:seeAlso :workflowBuilderReadyPreview.
