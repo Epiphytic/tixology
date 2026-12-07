@@ -15,6 +15,12 @@ For the current CLI, export the readable graph with `printf '%s' '{"mode":"fores
 
 While a hard prerequisite is awaiting acceptance, coordinate a pause of generic claimers for the affected queue. Dispatch confirmed independent tix by ID with `tix claim ID`. This is a coordinator convention until the server enforces phase gates. Send supported tix and specification proposals with `tix suggest` for independent approval. Record unsupported changes with the authorized coordinator.
 
+## Enroll phased builders
+
+Use a shared project pool by default for ordinary build tix. From the configured repository operator checkout, run the installed plugin's `scripts/phased-worker.sh OPERATION IDENTITY_FILE` for each slot. Use a unique stable operation per slot and a separate absolute pointer path in private state. Retry the same operation and path after an interrupted setup. The worker gets read, claim and suggest on the project's task tree and read and suggest on its specification tree. The five grants are non-delegable. Select the pointer with `TIXOLOGY_IDENTITY_FILE` in the slot launcher and run the signed preflight. Use a fresh host session per claimed tix. Keep existing claims on their current signer until closeout.
+
+Assign coordination-only tix to their coordinator. Verify reviewer and integrator coverage and phase capacity before allowing project-wide claims. Use a narrower signer when a phase requires isolation. Preserve the exact-tix enrollment required by managed workflow previews. Keep approval, write and delegation authority with their designated roles.
+
 ## Review ontology proposals throughout a phase
 
 Start a separate reviewer before dispatch. Give each worker `read` and `suggest` on the affected specification scope. Give the reviewer a different signer with `read` and `approve` there and read access to tix and evidence context. Choose a reviewer independent of the worker and the worker's delegates, with no authorship of the proposed change. Use the designated scoped reviewer even if a coordinator's write grant also permits approval. Use the narrowest scope and keep the reviewer's signer separate from workers' claim identities. If a worktree enrollment only grants spec read access, have an authorized delegator provision the additional rights explicitly.
