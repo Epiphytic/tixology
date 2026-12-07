@@ -1536,6 +1536,27 @@ r:seeAlso :proposeDurableRoleHandoffs, :enforceVerifiedPhaseRelease;
 ev: w2Plan:\#2c-persist-role-handoffs-and-evidence, w2Plan:\#2d-reconcile-merges-and-work-covered-by-another-ticket,
   w2Plan:\#5-qualify-and-roll-out, <pull/34>, <pull/35>, <pull/40>.
 
+:history :includes :taskPriorityChange.
+
+:taskPriorityChange a pr:;
+l: 'feat(tasks): prioritize eligible tix';
+no: 55; :url <pull/55>; s: 'open';
+ev: <pull/55>, <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff;
+on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
+n: 'Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. The task profiler checks rank order and ready pagination for representative workloads distributed across up to 256 priority levels, and reports ready, claim, heartbeat and complete latency. This change updates both repository ontologies and reconciles the confirmed merges of PRs 51, 52 and 56.';
+ev: c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/51>, <pull/52>,
+  ms:0016_task_priority.sql, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
+  b:crates\/domain\/src\/task_revisions.rs, test:tasks.rs, b:crates\/worker\/tests\/local.py,
+  b:docs\/task-loop.md, qa:profile.py, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, st:, ht:, ot:.
+
+:rankEligibleTixByNumericPriority a d:;
+l: 'Rank eligible new tix by priority and canonical path';
+in: :taskPriorityChange;
+on: :taskPriority, :queue, :claimResume;
+n: 'Use a separate bounded integer with a shared default of 100 for new and existing tix. Keep document metadata intact. Rank eligible new tix from highest priority to lowest and break ties by canonical path. Use the same order for ready paging and new claims, while resuming a current signer’s eligible live claim first. Use a node version to fence priority-only updates without altering the live lease or pinning the priority into a work revision.';
+ev: ms:0016_task_priority.sql, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
+  b:crates\/domain\/src\/task_revisions.rs, test:tasks.rs, b:docs\/task-loop.md.
+
 :history :includes :tixTerminologyChange.
 
 :tixTerminologyChange a pr:;

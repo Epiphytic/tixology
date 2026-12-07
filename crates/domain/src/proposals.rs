@@ -8,7 +8,7 @@ use tixology::Node;
 use crate::{
     Db, Failure, Operation,
     authority::{APPROVE, READ, SUGGEST, WRITE, scoped_actions},
-    forest::{StoredNode, UpdateNode, tree, validated},
+    forest::{DEFAULT_TASK_PRIORITY, StoredNode, UpdateNode, tree, validated},
     imports::{PreparedRdf, RdfEdit, validate_binding},
     validate_id,
 };
@@ -514,6 +514,7 @@ impl Operation<'_> {
                         revision: None,
                         title,
                         document,
+                        priority: None,
                         task_id: None,
                         lease_token: None,
                     },
@@ -553,7 +554,8 @@ impl Operation<'_> {
     fn apply_approval(&self, action: Approval) -> Result<Vec<Value>, Failure> {
         match action {
             Approval::Create(node, document) => {
-                let result = self.insert_validated_node(document, node, None, None)?;
+                let result =
+                    self.insert_validated_node(document, node, DEFAULT_TASK_PRIORITY, None, None)?;
                 Ok(vec![json!({"id":result["id"],"version":result["version"]})])
             }
             Approval::Edit(node, input) => {

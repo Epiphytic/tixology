@@ -485,6 +485,8 @@ def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
         db.executescript("""
+            DROP INDEX open_task_priorities;
+            ALTER TABLE nodes DROP COLUMN priority;
             DROP TABLE task_actions;
             DROP TABLE task_action_runs;
             DROP TABLE task_action_usage;
@@ -564,7 +566,6 @@ def check_upgrade(config, state, database, signer):
             DROP TABLE task_handoffs;
             DROP TABLE task_leases;
             DROP TABLE task_state;
-            DROP INDEX open_task_paths;
             ALTER TABLE nodes DROP COLUMN task_open;
             UPDATE tixology_schema SET version = 2;
             CREATE TABLE task_handoffs (conflict TEXT);
@@ -574,7 +575,7 @@ def check_upgrade(config, state, database, signer):
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT version FROM tixology_schema").fetchone() == (2,)
         columns = {row[1] for row in db.execute("PRAGMA table_info(nodes)")}
-        assert columns.isdisjoint({"task_open", "accepted_at", "accepted_by", "accepted_implicitly"})
+        assert columns.isdisjoint({"task_open", "accepted_at", "accepted_by", "accepted_implicitly", "priority"})
         assert not db.execute(
             "SELECT name FROM sqlite_schema WHERE name IN ('task_state', 'task_leases', 'task_actions')"
         ).fetchall()
@@ -587,7 +588,8 @@ def check_upgrade(config, state, database, signer):
               {"lease_seconds": 1}, signer=signer)
         assert_task_reaped([database])
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (15,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (16,)
+        assert db.execute("SELECT priority FROM nodes WHERE id = 'alarm-task'").fetchone() == (100,)
         accepted_at, accepted_by, implicit = db.execute(
             "SELECT accepted_at, accepted_by, accepted_implicitly FROM nodes WHERE id = 'alarm-task'"
         ).fetchone()
