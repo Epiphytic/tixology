@@ -752,6 +752,25 @@ impl Config {
         keystore::store_session(name, None)?;
         release_refresh(&lock)
     }
+    pub(crate) fn bearer_credentials(&self, name: &str, origin: &str) -> Result<Credentials> {
+        let forbidden =
+            || input_error("the dashboard requires an OIDC bearer profile with dpop disabled");
+        if self.dpop {
+            return Err(forbidden());
+        }
+        let credentials = self.credentials(name, Some(origin))?;
+        if !matches!(
+            &credentials,
+            Credentials::Oidc {
+                dpop_secret: None,
+                ..
+            }
+        ) {
+            return Err(forbidden());
+        }
+        Ok(credentials)
+    }
+
     pub(crate) fn credentials(&self, name: &str, origin: Option<&str>) -> Result<Credentials> {
         self.check(origin)?;
         let lock = super::federation::profile_lock(name)?;

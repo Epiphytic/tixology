@@ -22,7 +22,7 @@ const IO_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(super) struct Args {
     /// ID of a readable phase or task subtree
     root: String,
-    /// Dedicated native signing profile with a task-subtree read grant
+    /// Dedicated OIDC bearer profile with a task-subtree read grant
     #[arg(long)]
     viewer_profile: String,
 }
@@ -46,19 +46,18 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         .map(scope_config::Checkout::trace_binding)
         .transpose()?
         .flatten();
-    if args.viewer_profile == keystore::DEFAULT_PROFILE
-        || super::lifecycle::is_worktree_profile(&args.viewer_profile)
-        || binding
-            .as_ref()
-            .is_some_and(|binding| binding.profile == args.viewer_profile)
-    {
-        return Err(input_error("use a separate dashboard viewer profile"));
-    }
+    let Some(crate::federation::Profile::Oidc(viewer)) =
+        crate::federation::Profile::load(&args.viewer_profile)?
+    else {
+        return Err(input_error(
+            "the dashboard requires a dedicated OIDC bearer profile",
+        ));
+    };
     let origin = options
         .origin
         .as_deref()
         .or_else(|| binding.as_ref().map(|binding| binding.origin.as_str()))
-        .ok_or_else(|| input_error("the dashboard requires --origin or an enrolled checkout"))?;
+        .unwrap_or(&viewer.origin);
     let project = options
         .project
         .as_deref()
@@ -66,15 +65,7 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         .ok_or_else(|| input_error("the dashboard requires --project or an enrolled checkout"))?;
     canonical_origin(origin).map_err(input_error)?;
     validate_id(project).map_err(input_error)?;
-    let credentials = Credentials::Nostr(keystore::load(&args.viewer_profile)?);
-    let public = credentials.public_key().map_err(input_error)?;
-    if binding
-        .as_ref()
-        .is_some_and(|binding| binding.public_key == public)
-    {
-        return Err(input_error("use a separate dashboard viewer identity"));
-    }
-
+    let credentials = viewer.bearer_credentials(&args.viewer_profile, origin)?;
     let root = signed_read(
         Request::new(Method::GET, format!("/nodes/{}", args.root), None),
         origin,
@@ -86,6 +77,8 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
             "the dashboard requires a readable task subtree",
         ));
     }
+
+    drop(credentials);
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failure)?;
     let mut browser_session = Session {
