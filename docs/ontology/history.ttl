@@ -2377,9 +2377,11 @@ ev: cs:retry.rs, cs:retry\/approval.rs, cs:retry\/approval\/tests.rs, cs:session
 
 :w2bInitialSourceInventoryChange a pr:;
 l: 'feat(workflow): install the offline package catalog';
-no: 63; :url <pull/63>; s: 'open';
-n: 'Before the consolidated preview review, GitHub still recorded this PR as an open draft. Its head c20da28 incorporates the merged runtime and targets main.';
-ev: <pull/63>, c:c20da280b6c4dcc4dece9e12e62b0483f81c2084, c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574;
+no: 63; :url <pull/63>; s: 'merged';
+m: c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c; at: '2026-12-07T16:49:52Z'^^dt:;
+n: 'Before the consolidated preview review, GitHub recorded this PR as an open draft against main with head c20da28. The successor head b8e19a2 corrects the native migration fixture for archived pins under default-off admission. GitHub merged that exact head into main at 3b8ca4b.';
+ev: <pull/63>, c:c20da280b6c4dcc4dece9e12e62b0483f81c2084, c:b8e19a20d656d0b11f8a1865eaf941fea443762d,
+  c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574, c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c;
 n: 'GitHub confirms that PR 63 remains an open draft with head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c and base feat/workflow-runtime-w2a at 12aed68838df57cb65172e546431e8f2e1efa698. The local merge base of the two draft heads equals the PR 50 head. The local main first-parent history at 94417c5 contains no merge record for either draft.';
 n: 'At review lease preview reconciliation, GitHub still reports draft PR 63 as open at that head and base. The local origin/main first-parent history at 9e592d52769b7a58a651250b6defaf9375a493b8 has no merge record for PR 63.';
 ev: <pull/63>, c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:12aed68838df57cb65172e546431e8f2e1efa698,
@@ -4505,15 +4507,22 @@ ev: c:6fe68a076fc17296601fd67de0817699b98cec2a, c:3d45a6ea9cd9316c08a2804919844a
 :history :includes :w2dBuilderReadyPreviewChange, :pr77.
 
 :pr77 a pr:;
-l: 'feat(workflow): list scoped managed builder readiness';
+l: 'feat(workflow): integrate managed handoff lifecycle, recovery and readiness previews';
 no: 77; :url <pull/77>; s: 'open';
-f: :pr76;
-on: :workflowBuilderReadyPreview, :workflowBuilderRoleLeasePreview, :workflowPhaseChildPreview, mg:, rg:;
-n: 'GitHub opened PR 77 as a draft at f578c9f632f331c1e72803d5598f8671600c1034. Its base is PR 76 at a6beb316482d6a31489f63870dd4868a6d09467e.';
+f: :pr76, :w2bInitialSourceInventoryChange, :workflowRuntimePinningChange;
+on: :cliWorkflowCatalog, :workflowRuntimePinning, :workflowBuilderRoleLeasePreview, :workflowReviewRoleLeasePreview,
+  :workflowReworkRoleLeasePreview, :workflowTaskIntegrationPreview, :workflowBuilderHoldPreview,
+  :workflowTaskAuthorizationPreview, :workflowBuildDispatchPreview, :workflowSingleParentIntegrationPreview,
+  :workflowTerminalCloseoutPreview, :workflowChangedHeadPreview, :workflowPhaseChildPreview,
+  :workflowPhaseCoveragePreview, :workflowBuilderReadyPreview, mg:, rg:;
+n: 'GitHub opened PR 77 as the draft feat(workflow): list scoped managed builder readiness at f578c9f. The initial base was PR 76 at a6beb31. The original builder readiness change and its evidence remain in the same PR.';
+n: 'GitHub retargeted and retitled the existing draft for cumulative review against main at ed1c54d. Its initial cumulative head 4fd9edc preserves the published preview stack and the reconciled offline catalog. The catalog subsequently landed on main at 3b8ca4b. Project activation and deployment remain outside this review.';
 n: 'The consolidated review starts from the published PR 77 head 485e13a. Its ancestry contains the original catalog branch and every published draft head for PRs 65 through 77. The integration also includes the reconciled runtime and catalog ancestry. GitHub recorded PR 63 and PRs 65 through 77 as open drafts at this review point. Each earlier PR retains its own status and historical evidence.';
 n: 'The consolidated tree keeps workflow-role-preview off by default. Ordinary unpinned acceptance and supported operations on existing pins retain their scope. The eleven exact preview packages and their adapters remain behind the feature. Each preview package requires current explicit activation for a fresh pin. This includes the existing phase coverage and builder readiness scopes.';
+v: 'On the cumulative revision 4fd9edc, the default package checks and signed default-denial cases passed on native SQLite and local workerd. Separately built opt-in hosts each passed eight signed builder, reviewer and rework cases, then the integration, hold, task authorization, dispatch, single-parent integration, terminal closeout, changed-head recovery, phase child, declared coverage and builder readiness fixtures.';
 ev: c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574, c:b3f5e7c7fc0df7b25a39869e10f31c4484bf6467,
-  c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:c20da280b6c4dcc4dece9e12e62b0483f81c2084,
+  c:4fd9edcfc22877c5b99801fe7329aa60badcc24b, c:b8e19a20d656d0b11f8a1865eaf941fea443762d,
+  c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c, c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:c20da280b6c4dcc4dece9e12e62b0483f81c2084,
   c:1a73b2aa91333a111bab3b693fc43b9c2f337369, c:024ef29bb270531292adae4ec55634f2b6ddba60,
   c:dc77ad5813a58294f3faec070c50848d659f1d10, c:0fa062518ac8d676d178a1fcb9cb24fabb612360,
   c:3b13e5385b59f4a5c3f5ed255b4463dfb0e62d21, c:ddfce2fbfd86b952a4e1b56c5a594460a735d757,

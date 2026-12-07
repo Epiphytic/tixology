@@ -93,12 +93,92 @@ def qualify(open_preview, open_default, signer):
     print("Default restart preserved the exact pin and signed phase receipt without admitting a new pin")
 
 
+def qualify_role_archives(open_preview, open_default, signer, revisions=(1, 11)):
+    from workflow_integration_preview import TARGET
+    from workflow_rework_profile import ISSUER, WORKFLOW as TREE_WORKFLOW
+    from workflow_role_preview import PHASE_CHILD_PREVIEW_DIGEST, PREVIEW_DIGEST
+
+    digests = {1: PREVIEW_DIGEST, 11: PHASE_CHILD_PREVIEW_DIGEST}
+    for revision in revisions:
+        digest = digests[revision]
+        with TemporaryDirectory(prefix=f"workflow-role-archive-{revision}-") as state:
+            with open_preview(state) as origin:
+                def send(*parts, **kwargs):
+                    return signed(origin, signer, *parts, **kwargs)
+
+                send("POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expected=201)
+                send("POST", PROJECT + "/grants", {
+                    "id": "phase-reviewer", "parent_id": "root-task", "recipient": REVIEWER,
+                    "branch": BRANCH, "actions": ["read", "approve"], "delegable": False,
+                }, expected=201)
+                send("POST", PROJECT + "/phases/authority", {"grant": "phase-reviewer"}, expected=201)
+                if revision == 1:
+                    send("POST", PROJECT + "/phases", {"id": "release", "path": BRANCH}, expected=201)
+                    send("POST", PROJECT + "/phases/release/accept", {"tasks": []})
+                send("POST", PROJECT + "/nodes", {
+                    "id": "archived-preview-pin", "path": BRANCH + "archived-preview-pin/",
+                    "title": "Existing role-managed work",
+                }, expected=201)
+                activation = {
+                    "workflow": TREE_WORKFLOW, "digest": digest, "expected_generation": 0,
+                    "idempotency_key": "existing-role-activation",
+                }
+                activations = PROJECT + "/workflow/activations"
+                receipt = send("POST", activations, activation)
+                selection = {"workflow_digest": digest, "enrollment_issuer": ISSUER}
+                if revision == 11:
+                    selection["integration_target"] = TARGET
+                send("POST", TASK + "/accept", selection)
+                archive = send("GET", WORKFLOW)
+
+            with open_default(state) as origin:
+                def send(*parts, **kwargs):
+                    return signed(origin, signer, *parts, **kwargs)
+
+                replay = send("POST", TASK + "/accept", selection)
+                assert replay["workflow"]["digest"] == digest
+                if revision == 11:
+                    assert replay["workflow"]["integration_target"] == TARGET
+                    send("POST", TASK + "/accept", {
+                        **selection, "integration_target": {**TARGET, "ref": "refs/heads/other"},
+                    }, expected=409)
+                    send("POST", TASK + "/accept", selection, actor=2, expected=403)
+                row, = send("GET", activations)
+                assert row["digest"] == digest
+                assert row["version"] == archive["workflow"]["version"]
+                assert row["unadapted_transitions"]
+                readback = send("GET", WORKFLOW)
+                for field in ("digest", "version", "state", "enrollment_issuer"):
+                    assert readback["workflow"][field] == archive["workflow"][field]
+                if revision == 11:
+                    assert readback["workflow"]["integration_target"] == TARGET
+                assert send("POST", activations, activation) == receipt
+                assert send("GET", WORKFLOW) == readback
+                send("GET", PROJECT + "/workflow/builder-ready", expected=404)
+                send("POST", TASK + "/claim", {"lease_seconds": 30}, expected=409)
+                if revision == 11:
+                    send("POST", PROJECT + "/phases", {"id": "release", "path": BRANCH}, expected=201)
+                    send("POST", PROJECT + "/phases/release/accept", {"tasks": []})
+                send("POST", PROJECT + "/nodes", {
+                    "id": "ordinary-after-restart", "path": BRANCH + "ordinary-after-restart/",
+                    "title": "Ordinary work after preview restart",
+                }, expected=201)
+                ordinary = PROJECT + "/tasks/ordinary-after-restart"
+                send("POST", ordinary + "/accept", {"workflow_digest": digest}, expected=400)
+                send("POST", ordinary + "/accept", {})
+                assert [row["id"] for row in send("GET", PROJECT + "/tasks/ready")] == [
+                    "ordinary-after-restart",
+                ]
+        print(f"Default restart preserved role preview .{revision} readback and exact receipts")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=("native", "worker"))
     parser.add_argument("signer", type=Path)
     parser.add_argument("--native-default", type=Path)
     parser.add_argument("--native-preview", type=Path)
+    parser.add_argument("--role-archives", action="store_true")
     args = parser.parse_args()
     if args.host == "native":
         if not args.native_default or not args.native_preview:
@@ -113,3 +193,5 @@ if __name__ == "__main__":
         def default(state):
             return worker(state)
     qualify(preview, default, args.signer.resolve())
+    if args.role_archives:
+        qualify_role_archives(preview, default, args.signer.resolve())

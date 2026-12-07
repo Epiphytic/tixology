@@ -841,7 +841,7 @@ r:seeAlso :workflowTaskAuthorizationPreview, :workflowBuilderHoldPreview, :workf
   :workflowPackageEvaluation, :workflowLegacyFencing, :workflowPhaseIntake, :workflowSuggestionIntake, :workflowCredentialEnrollment, :workflowArtifactSubmission,
   :workflowArtifactReview, :workflowReviewRoleLeasePreview, :workflowProjectActivation,
   :workflowProjectPackageAdmission, :workflowPinMigration, :workflowRuntimePinningChange,
-  :requirePreviewHostForNewWorkflowPins,
+  :requirePreviewHostForNewWorkflowPins, :pr77,
   <https://github.com/Epiphytic/tixology/pull/50>.
 
 :workflowBuilderRoleLeasePreview a k:;

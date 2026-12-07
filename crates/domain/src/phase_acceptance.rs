@@ -480,13 +480,11 @@ impl Operation<'_> {
         struct AcceptTask {
             workflow_digest: Option<String>,
             enrollment_issuer: Option<String>,
-            #[cfg(feature = "workflow-role-preview")]
             #[serde(
                 default,
                 deserialize_with = "crate::workflow_integration_target::deserialize_target"
             )]
             integration_target: Option<crate::workflow_integration_target::IntegrationTarget>,
-            #[cfg(feature = "workflow-role-preview")]
             #[serde(
                 default,
                 deserialize_with = "crate::workflow_integration_target::deserialize_owning_phase"
@@ -496,9 +494,7 @@ impl Operation<'_> {
         let AcceptTask {
             workflow_digest,
             enrollment_issuer,
-            #[cfg(feature = "workflow-role-preview")]
             integration_target,
-            #[cfg(feature = "workflow-role-preview")]
             owning_phase_id,
         } = self.parse()?;
         let node = self.load_node(id)?;
@@ -513,6 +509,10 @@ impl Operation<'_> {
                     return Err(Failure::forbidden());
                 }
             }
+            #[cfg(not(feature = "workflow-role-preview"))]
+            if integration_target.is_some() {
+                return self.replay_archived_integration_acceptance(id, &digest);
+            }
             #[cfg(feature = "workflow-role-preview")]
             if crate::workflow_registry::integration_preview_digest(&digest) {
                 let target = integration_target.ok_or_else(|| {
@@ -526,7 +526,6 @@ impl Operation<'_> {
                     owning_phase_id.as_deref(),
                 );
             }
-            #[cfg(feature = "workflow-role-preview")]
             if integration_target.is_some() || owning_phase_id.is_some() {
                 return Err(Failure::bad_request(
                     "integration target or owning phase requires the exact integration preview",
@@ -536,6 +535,12 @@ impl Operation<'_> {
         } else if enrollment_issuer.is_some() {
             return Err(Failure::bad_request(
                 "an enrollment issuer requires a workflow digest",
+            ));
+        }
+        #[cfg(not(feature = "workflow-role-preview"))]
+        if integration_target.is_some() || owning_phase_id.is_some() {
+            return Err(Failure::bad_request(
+                "integration acceptance requires the exact digest and target",
             ));
         }
         #[cfg(feature = "workflow-role-preview")]
