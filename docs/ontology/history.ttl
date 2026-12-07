@@ -1824,13 +1824,13 @@ ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs
 :taskPriorityChange a pr:;
 l: 'feat(tasks): prioritize eligible tix';
 no: 55; :url <pull/55>; s: 'open';
-ev: <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff;
+ev: <pull/55>, <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff;
 on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
-n: 'Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. This change updates both repository ontologies and records the confirmed merges of PRs 51 and 52.';
+n: 'Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. The task profiler checks rank order and ready pagination for representative workloads distributed across up to 256 priority levels, and reports ready, claim, heartbeat and complete latency. This change updates both repository ontologies and reconciles the confirmed merges of PRs 51, 52 and 56.';
 ev: c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/51>, <pull/52>,
   ms:0016_task_priority.sql, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
   b:crates\/domain\/src\/task_revisions.rs, test:tasks.rs, b:crates\/worker\/tests\/local.py,
-  b:docs\/task-loop.md, st:, ht:, ot:.
+  b:docs\/task-loop.md, qa:profile.py, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, st:, ht:, ot:.
 
 :rankEligibleTixByNumericPriority a d:;
 l: 'Rank eligible new tix by priority and canonical path';
@@ -1844,7 +1844,8 @@ ev: ms:0016_task_priority.sql, b:crates\/domain\/src\/forest.rs, b:crates\/domai
 
 :documentContinuousDeliveryPurposeChange a pr:;
 l: 'docs: explain evolving intent at tix intake';
-no: 56; :url <pull/56>; s: 'open';
+no: 56; :url <pull/56>; s: 'merged';
+m: c:bd738168d8e03eeaddd7aa78012aa574efbe2cef; at: '2026-12-07T05:46:27Z'^^dt:;
 i: 'document-continuous-delivery-purpose';
 on: sp:, :projectPurpose, :currentOntologyIntake, rg:;
 n: 'Expresses the project purpose in the README and assigns it a stable IRI in the repository specification. Assesses current scoped claim intake, records the gap in discovery of authorized intersecting active tix, and explains the project workflow for grounding agents in accepted intent. The documentation update applies ASD-STE100 to the landing pages and directs agents to the ontology README. The implementation plan covers discovery of related work, changes since the previous claim, and tests of the final agent prompt. Reconciles the confirmed merges of PRs 51 and 52.';

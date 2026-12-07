@@ -208,7 +208,7 @@ u: :tasks;
 l: 'Numeric priority for tix scheduling';
 c: 'Task priority is a top-level integer from 0 through 255. New tix that omit priority and tix created before the upgrade default to 100. Priority is independent of opaque document metadata, including imported Beads priority. POST /nodes and the nested task in POST /tasks/handoff accept an explicit priority. Ready results and readable claim responses include current priority. An authorized PUT or PATCH /nodes/{id} containing only priority and the current expected_version can update priority while retaining any live lease and pinned work revision. An out-of-range or non-integer priority, including null, returns 400. A stale expected_version or a pending work revision returns 409.';
 i: d:forest.rs, d:tasks.rs, d:task_revisions.rs, d:lib.rs, m:0016_task_priority.sql;
-t: q:tasks.rs, d:tasks.rs, wt:local.py;
+t: q:tasks.rs, d:tasks.rs, wt:local.py, qa:profile.py;
 r:seeAlso :nodes, :queue, :claimResume, :migrations, doc:task-loop.md.
 
 :phaseAcceptanceGates a k:;
