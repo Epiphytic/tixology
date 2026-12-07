@@ -397,3 +397,173 @@ fn rejected_local_setup_leaves_catalog_absent() {
         assert!(!home.join("tixology/workflow-catalog.json").exists());
     }
 }
+
+const LOCAL_ID: &str = "https://example.test/workflows/tree";
+const OFFICIAL_ID: &str = "https://tixology.dev/workflows/predetermined-tree";
+
+fn local_source() -> String {
+    include_str!("../../workflow/packages/predetermined-tree.ttl").replace(OFFICIAL_ID, LOCAL_ID)
+}
+
+fn add(home: &Path, source: impl AsRef<[u8]>) -> Output {
+    fs::write(home.join("local.ttl"), source).unwrap();
+    tix(home, &["workflow", "catalog", "add", "local.ttl"])
+}
+
+fn add_stdin(home: &Path, source: &str) -> Output {
+    use std::{io::Write, process::Stdio};
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .env_clear()
+        .env("XDG_CONFIG_HOME", home)
+        .current_dir(home)
+        .args(["workflow", "catalog", "add", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let written = child.stdin.take().unwrap().write_all(source.as_bytes());
+    let output = child.wait_with_output().unwrap();
+    if output.status.success() {
+        written.unwrap();
+    }
+    output
+}
+
+fn rejected(output: Output, expected: &str) {
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(expected), "{stderr}");
+}
+
+#[test]
+fn local_add_preserves_version_identity_offline() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let source = local_source();
+    let first: Value = serde_json::from_slice(&success(add(home, &source))).unwrap();
+    let entry = &first["entries"][0];
+    assert_eq!(first["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(entry["id"], LOCAL_ID);
+    assert_eq!(entry["version"], "1.0.0");
+    assert_eq!(entry["provenance"], "local");
+    assert!(entry.get("source").is_none());
+
+    let path = home.join("tixology/workflow-catalog.json");
+    let before = fs::read(&path).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let equivalent = source.replace("build:", "renamed:");
+    let repeated: Value = serde_json::from_slice(&success(add_stdin(home, &equivalent))).unwrap();
+    assert_eq!(repeated, first);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    let mutation = source.replace("build:closeout-ready", "build:renamed-closeout-ready");
+    rejected(add(home, mutation), "digest conflicts");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+
+    let upgrade = source.replace("w:version \"1.0.0\"", "w:version \"1.1.0\"");
+    success(add(home, upgrade));
+    let summary: Value = serde_json::from_slice(&success(catalog(home, "inspect"))).unwrap();
+    let entries = summary["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.contains(entry));
+    assert!(entries.iter().any(|entry| entry["version"] == "1.1.0"));
+    assert_eq!(fs::read_dir(home.join("tixology")).unwrap().count(), 2);
+
+    let combined = install(home);
+    let entries = combined["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e["provenance"] == "local")
+            .count(),
+        2
+    );
+    let before = fs::read(&path).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    local_init(home);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+}
+
+#[test]
+fn local_add_rejects_invalid_sources_before_creating_catalog() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let source = local_source();
+    for (bytes, expected) in [
+        (
+            source.replace(LOCAL_ID, OFFICIAL_ID).into_bytes(),
+            "reserved",
+        ),
+        (
+            source
+                .replace(LOCAL_ID, "https://tixology.dev/workflows/unbundled")
+                .into_bytes(),
+            "reserved",
+        ),
+        (
+            source
+                .replace(LOCAL_ID, "https://tixology.dev/workflow/v1#local")
+                .into_bytes(),
+            "reserved",
+        ),
+        (
+            source
+                .replace(LOCAL_ID, "https://tixology.dev/workflow/v2#local")
+                .into_bytes(),
+            "reserved",
+        ),
+        (vec![b' '; 128 * 1024 + 1], "limit"),
+        (vec![0xff], "utf-8"),
+        (b"{".to_vec(), "Turtle"),
+    ] {
+        rejected(add(home, bytes), expected);
+        assert!(!home.join("tixology").exists());
+    }
+}
+
+#[test]
+fn local_catalog_records_validate_on_read() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    success(add(home, local_source()));
+    let path = home.join("tixology/workflow-catalog.json");
+    let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (field, value) in [
+        ("digest", json!("0".repeat(64))),
+        ("version", json!("1.2.0")),
+        ("source", json!("{")),
+        ("engine_version", json!(2)),
+        ("provenance", json!("official")),
+        ("provenance", json!("unknown")),
+    ] {
+        let mut changed = original.clone();
+        changed["entries"][0][field] = value;
+        let bytes = serde_json::to_vec(&changed).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        assert!(!catalog(home, "inspect").status.success());
+        assert!(!add(home, local_source()).status.success());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn local_add_respects_the_catalog_write_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    install(home);
+    let path = home.join("tixology/workflow-catalog.json");
+    let before = fs::read(&path).unwrap();
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(path.with_extension("json.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    rejected(add(home, local_source()), "lock");
+    assert_eq!(fs::read(&path).unwrap(), before);
+}

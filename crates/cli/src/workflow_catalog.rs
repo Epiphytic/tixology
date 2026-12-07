@@ -2,7 +2,7 @@ use std::{
     collections::BTreeSet,
     fs::{self, DirBuilder, OpenOptions},
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use clap::Subcommand;
@@ -13,12 +13,15 @@ use tixology_workflow::{
     WORKFLOW_VOCABULARY,
 };
 
-use crate::{CliError, failure, init, input_error, setup::config};
+use crate::{CliError, failure, init, input_error, read_workflow_source, setup::config};
 
 const NAME: &str = "workflow-catalog.json";
 const LOCK_NAME: &str = "workflow-catalog.json.lock";
 const FORMAT_VERSION: u32 = 1;
-const PROVENANCE: &str = "official";
+const OFFICIAL: &str = "official";
+const LOCAL: &str = "local";
+const OFFICIAL_WORKFLOW_PREFIX: &str = "https://tixology.dev/workflows/";
+const ENGINE_NAMESPACE_PREFIX: &str = "https://tixology.dev/workflow/";
 const MAX_ENTRIES: usize = 32;
 const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
@@ -32,10 +35,12 @@ fn parse_source(source: &str) -> Result<Package> {
         .map_err(|error| invalid(format!("invalid Turtle package: {error}")))
 }
 
-#[derive(Clone, Copy, Subcommand)]
+#[derive(Subcommand)]
 pub(crate) enum Command {
     /// Install the built-in workflow packages into the local catalog
     Install,
+    /// Add a local Turtle package (- for standard input)
+    Add { file: PathBuf },
     /// Show the metadata of installed workflow packages
     Inspect,
 }
@@ -60,7 +65,7 @@ struct Entry {
 }
 
 impl Entry {
-    fn parse(source: String) -> Result<Self> {
+    fn parse(source: String, provenance: &str) -> Result<Self> {
         let package = parse_source(&source)?;
         Ok(Self {
             id: package.id().to_owned(),
@@ -68,9 +73,18 @@ impl Entry {
             digest: hex::encode(package.digest()),
             engine_version: WORKFLOW_ENGINE_VERSION,
             vocabulary: WORKFLOW_VOCABULARY.to_owned(),
-            provenance: PROVENANCE.to_owned(),
+            provenance: provenance.to_owned(),
             source,
         })
+    }
+
+    fn validate_local_id(&self) -> Result<()> {
+        if self.id.starts_with(OFFICIAL_WORKFLOW_PREFIX)
+            || self.id.starts_with(ENGINE_NAMESPACE_PREFIX)
+        {
+            return Err(invalid("local workflow IRI uses a reserved namespace"));
+        }
+        Ok(())
     }
 
     fn metadata(&self) -> Value {
@@ -89,15 +103,17 @@ impl Entry {
         {
             return Err(invalid("unsupported workflow engine or vocabulary version"));
         }
-        if self.provenance != PROVENANCE {
-            return Err(invalid("unsupported package provenance"));
-        }
         let parsed = parse_source(&self.source)?;
         if self.id != parsed.id()
             || self.version != parsed.version()
             || self.digest != hex::encode(parsed.digest())
         {
             return Err(invalid("package metadata does not match its source"));
+        }
+        match self.provenance.as_str() {
+            LOCAL => return self.validate_local_id(),
+            OFFICIAL => {}
+            _ => return Err(invalid("unsupported package provenance")),
         }
         if !official.iter().any(|entry| entry.id == self.id) {
             return Err(invalid("unknown official workflow IRI"));
@@ -220,7 +236,7 @@ impl Catalog {
 fn bundled_entries() -> Result<Vec<Entry>> {
     OFFICIAL_PACKAGE_SOURCES
         .iter()
-        .map(|source| Entry::parse((*source).to_owned()))
+        .map(|source| Entry::parse((*source).to_owned(), OFFICIAL))
         .collect()
 }
 
@@ -253,7 +269,14 @@ pub(crate) fn bootstrap(directory: &Path) -> Result<()> {
     .save(directory, &path)
 }
 
-pub(crate) fn run(command: Command) -> Result<()> {
+pub(crate) fn run(command: &Command) -> Result<()> {
+    let local = if let Command::Add { file } = command {
+        let entry = Entry::parse(read_workflow_source(file)?, LOCAL)?;
+        entry.validate_local_id()?;
+        Some(entry)
+    } else {
+        None
+    };
     let client = init::client_path()
         .ok_or_else(|| input_error("set HOME or an absolute XDG_CONFIG_HOME"))?;
     let directory = client.parent().expect("client path has a directory");
@@ -281,12 +304,22 @@ pub(crate) fn run(command: Command) -> Result<()> {
     let _lock = lock_for_write(directory, &path, &lock_path)?;
     let mut catalog = Catalog::read(&path, &official)?;
     let before = catalog.entries.len();
-    for entry in official {
-        if !catalog
+    let entries = match local {
+        Some(entry) => vec![entry],
+        None => official,
+    };
+    for entry in entries {
+        if let Some(existing) = catalog
             .entries
             .iter()
-            .any(|existing| existing.id == entry.id && existing.version == entry.version)
+            .find(|existing| existing.id == entry.id && existing.version == entry.version)
         {
+            if existing.digest != entry.digest {
+                return Err(invalid(
+                    "package digest conflicts with the installed version",
+                ));
+            }
+        } else {
             catalog.entries.push(entry);
         }
     }

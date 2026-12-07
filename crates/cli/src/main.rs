@@ -141,7 +141,7 @@ struct Options {
 
 #[derive(Subcommand)]
 enum WorkflowCommand {
-    /// Manage the local catalog of built-in workflows
+    /// Manage the local workflow package catalog
     #[command(subcommand)]
     Catalog(workflow_catalog::Command),
     /// Validate a Turtle package locally (- for standard input)
@@ -1008,8 +1008,8 @@ fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
     }
 }
 
-fn validate_workflow(path: &Path) -> std::result::Result<(), CliError> {
-    use tixology_workflow::{MAX_SOURCE_BYTES, Package, ValidationError};
+fn read_workflow_source(path: &Path) -> std::result::Result<String, CliError> {
+    use tixology_workflow::{MAX_SOURCE_BYTES, ValidationError};
 
     let reader: Box<dyn Read> = if path == Path::new("-") {
         Box::new(io::stdin().lock())
@@ -1024,8 +1024,12 @@ fn validate_workflow(path: &Path) -> std::result::Result<(), CliError> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(input_error(ValidationError::Limit));
     }
-    let source = std::str::from_utf8(&source).map_err(input_error)?;
-    let package = Package::parse_turtle(source).map_err(input_error)?;
+    String::from_utf8(source).map_err(input_error)
+}
+
+fn validate_workflow(path: &Path) -> std::result::Result<(), CliError> {
+    let source = read_workflow_source(path)?;
+    let package = tixology_workflow::Package::parse_turtle(&source).map_err(input_error)?;
     writeln!(
         io::stdout().lock(),
         "{}",
@@ -1045,7 +1049,7 @@ fn run(
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
     if let Command::Workflow(WorkflowCommand::Catalog(command)) = &options.command {
-        return workflow_catalog::run(*command);
+        return workflow_catalog::run(command);
     }
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);

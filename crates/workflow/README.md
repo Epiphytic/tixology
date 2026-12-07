@@ -43,6 +43,19 @@ Project activation and existing tix pins are governed by the server.
 
 ## Author a package
 
+Add a package to the local catalog after authoring it.
+
+```sh
+tix workflow catalog add team-workflow.ttl
+```
+
+Use `-` to read the source from standard input. The workflow IRI must be
+outside the reserved `https://tixology.dev/workflows/` and
+`https://tixology.dev/workflow/` namespaces. Inspect reports these packages
+with local provenance. Repeating an import with the same canonical digest
+preserves the existing entry. Use a new version when a change produces a new
+digest. Older versions remain available in the local catalog.
+
 Use the vocabulary namespace `https://tixology.dev/workflow/v1#`. Give the
 package and each resource an absolute IRI, with one declared type per resource.
 The closed schema accepts these resource types:
