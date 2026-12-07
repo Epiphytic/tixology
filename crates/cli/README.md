@@ -1,32 +1,35 @@
 # Tixology CLI
 
-Install both command names from a source checkout.
+Use the command-line interface (CLI) to claim a tix and read the project information for that claim. The command names `tix` and `tixology` are equivalent.
+
+## Install from source
+
+Run these commands in a Tixology checkout.
 
 ```sh
 cargo install --locked --path crates/cli
 tix --version
 ```
 
-`tix` and `tixology` accept the same commands. To set up the local client, run
-`tix init` from any directory. It creates or reuses your native signing profile
-and saves the origin and project under `$XDG_CONFIG_HOME/tixology/client.env`
-or `$HOME/.config/tixology/client.env`. The defaults are
-`http://127.0.0.1:8787` and a project ID formed from the hostname and final two directory names (for example, `atlas-repos-tixology`). Pass `--origin`, `--project`, or
-`--profile` to select other settings. Environment credentials still take precedence
-over the saved profile. If you initialize with `TIXOLOGY_SECRET_KEY`, keep it
-available in the signing shell for later commands.
+## Connect to a local server
 
-Start [the native SQLite server](../native/README.md) with the
-`TIXOLOGY_OPERATOR` value printed by init. With the server running, run
-`tix bootstrap` to create the configured project.
+1. Run `tix init` from any directory. This command creates a signing profile or uses your existing profile.
+2. Start the [SQLite server](../native/README.md). Use the value of `TIXOLOGY_OPERATOR` from the output of `tix init`.
+3. Run `tix bootstrap` to create the project on the server.
 
-For Cloudflare, run `tix init deploy dev` from a Tixology source checkout,
-or use `tix init deploy dev --repo /path/to/tixology` from another directory.
-Deployment uses the checkout's build and infrastructure files and follows the
-same named-site workflow as `tixology setup dev`. Install that checkout's
-[deployment prerequisites](../../docs/operations.md#cloudflare-worker) before
-running the command. Run subsequent `tix --site dev` commands from the same
-checkout so they can read the site's pinned configuration.
+The default server address is `http://127.0.0.1:8787`. The default project ID uses the hostname and the last two directory names. For example, the directory `/repos/tixology` on host `atlas` gives the ID `atlas-repos-tixology`.
+
+Use `--origin`, `--project`, or `--profile` to change these settings. The CLI saves the server address and project in `$XDG_CONFIG_HOME/tixology/client.env`. If `XDG_CONFIG_HOME` is not set, the CLI uses `$HOME/.config/tixology/client.env`.
+
+Credentials in the environment take precedence over the saved profile. If you use `TIXOLOGY_SECRET_KEY` during setup, keep it available in the shell that signs later commands.
+
+## Connect to Cloudflare
+
+1. Install the [deployment prerequisites](../../docs/operations.md#cloudflare-worker).
+2. Run `tix init deploy dev` from the Tixology checkout. From another directory, run `tix init deploy dev --repo /path/to/tixology`.
+3. Run subsequent `tix --site dev` commands from the same checkout. The CLI reads the saved site configuration from that checkout.
+
+Deployment uses the checkout's build and infrastructure files. It follows the same procedure as `tixology setup dev`.
 
 ## Git worktrees
 
