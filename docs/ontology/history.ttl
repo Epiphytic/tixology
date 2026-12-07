@@ -1154,6 +1154,28 @@ on: :hostDeliveryQualification,:agentTraceInputs,v:;
 n: 'Require explicit child identity and handoff evidence beyond a shared prompt ID. Preserve request attempt identity and ordered approved blocks. Redact other blocks before serialization and surface unsupported sources as coverage gaps. Live child correlation and retention behavior need authentic evidence from the host.';
 ev: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md, knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
 
+:history :includes :claudeOtlpMetadataPreflightChange.
+
+:claudeOtlpMetadataPreflightChange a :Change;
+l: 'Add a metadata-only OTLP preflight for Claude Code';
+f: :hostDeliveryContractPr;
+i: 'phase-p-host-delivery-contract', 'phase-p-host', 'tixology-profile-first';
+on: :claudeOtlpMetadataPreflight, :hostDeliveryQualification, v:, rg:;
+n: 'Adds a QA preflight, four fixtures, and verification instructions. The QA run passed four preflight fixtures and seven existing host delivery tests. In the ontology review sandbox, ten tests passed. The sandbox denied the loopback bind for the end-to-end fixture. The change includes both repository graphs and adds the verified merge receipts for PRs 55 and 60.';
+n: 'Claude Code 2.1.332 completed the synthetic metadata-only session. The loopback receiver received no matching prompt event. A separate debug run with raw body logging disabled showed that managed settings removed the local OTLP destination override.';
+n: 'Two earlier inline attempts used only disposable synthetic prompts. The managed collector may have received those events. The attempts used no operator transcripts or repository data. After the routing result, full body logging stayed disabled. The QA used the managed configuration and made no production code changes. The Phase P gate remains open.';
+ev: qa:claude_delivery_preflight.py, qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md,
+  qa:test_host_delivery_contract.py, <pull/55>, <pull/60>, st:, ht:, ot:.
+
+:requireClaudeOtlpMetadataPreflight a d:;
+l: 'Require verified loopback export before inline body collection';
+in: :claudeOtlpMetadataPreflightChange;
+on: :claudeOtlpMetadataPreflight, :hostDeliveryQualification, v:;
+n: 'Use an authorized disposable profile or host with an approved loopback OTLP destination. Require a matching synthetic user_prompt event at the loopback receiver with content logging disabled. Reject matching events with body data or unredacted content attributes. A pass verifies metadata routing for that probe. The live gate requires a verified Claude child handoff and redaction before persistence, plus qualifying assembled delivery evidence for Codex. Phase P also requires completion, retry, timing, and overhead evidence.';
+ev: qa:claude_delivery_preflight.py, qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md,
+  <https://code.claude.com/docs/en/monitoring-usage#how-managed-settings-lock-the-otlp-destination>,
+  knowledgePlan:\#p-instrument-the-cli-and-activate-the-plugin-before-phase-0.
+
 :agentActivityPlan a pr:;
 l: 'docs: plan the agent activity dashboard and worktree evidence';
 no: 30; :url <pull/30>; s: 'merged';
@@ -1540,7 +1562,9 @@ ev: w2Plan:\#2c-persist-role-handoffs-and-evidence, w2Plan:\#2d-reconcile-merges
 
 :taskPriorityChange a pr:;
 l: 'feat(tasks): prioritize eligible tix';
-no: 55; :url <pull/55>; s: 'open';
+no: 55; :url <pull/55>; s: 'merged';
+m: c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0;
+at: '2026-12-07T06:11:25Z'^^dt:;
 ev: <pull/55>, <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff;
 on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
 n: 'Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. The task profiler checks rank order and ready pagination for representative workloads distributed across up to 256 priority levels, and reports ready, claim, heartbeat and complete latency. This change updates both repository ontologies and reconciles the confirmed merges of PRs 51, 52 and 56.';
@@ -1912,8 +1936,10 @@ ev: b:docs\/intent-at-intake.md, test:agent_context.rs, st:.
 :history :includes :boundFileActivityChange.
 
 :boundFileActivityChange a pr:;
-no: 60; :url <pull/60>; s: 'open';
-l: 'Batch worktree file activity for bound host runs';
+no: 60; :url <pull/60>; s: 'merged';
+m: c:3056f781d121789098a718f9028770c7f05f3820;
+at: '2026-12-07T06:25:09Z'^^dt:;
+l: 'feat(agent-turn): batch worktree file activity';
 i: 'agent-activity-dashboard-file-batches';
 f: :agentActivityPlan, :boundHostActivityChange, :taskActionEvidencePr;
 on: :boundFileActivity, :boundHostActivity, :taskActionEvidence, rg:;
