@@ -94,7 +94,7 @@ i: m:0016_task_priority.sql, m:0017_workflow_packages.sql, m:0018_workflow_trans
   m:0004_history.sql, m:0004_search.sql, m:0005_watch.sql,
   m:0006_imports.sql;
 t: ac:, pp:, de:,
-  <tests/contract.rs>, nt:http.rs, wt:local.py,
+  <tests/contract.rs>, nt:http.rs, n:store.rs, wt:local.py,
   at:, dt:phase_acceptance_upgrade.rs, w2Review:qa\/tests\/workflow_runtime.rs;
 r:seeAlso :orderPriorityAndWorkflowMigrations, :workflowArtifactReview.
 
@@ -624,7 +624,8 @@ c: 'Scoped status exposes artifact_reviews with the transition, reviewer, event 
 i: w2Review:crates\/domain\/src\/workflow_reviews.rs, w2Review:crates\/domain\/src\/workflow_events.rs,
   w2Review:crates\/domain\/src\/workflow_packages.rs, w2Review:crates\/domain\/src\/lib.rs,
   w2Review:migrations\/0021_workflow_review_authority.sql, w2Review:crates\/workflow\/README.md\#approval-of-an-exact-artifact;
-t: w2Review:qa\/tests\/workflow_runtime.rs, w2Review:qa\/workflow_artifact_recovery.py;
+t: w2Review:qa\/tests\/workflow_runtime.rs, w2Review:qa\/workflow_artifact_recovery.py,
+  n:store.rs, wt:local.py;
 r:seeAlso :workflowArtifactSubmission, :workflowCredentialEnrollment, :migrations, :cliWorkflowReview,
   :recordIndependentArtifactApprovals, :designateArtifactReviewGrants, :limitArtifactReviewToPinnedPackage.
 

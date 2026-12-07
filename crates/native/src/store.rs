@@ -768,7 +768,18 @@ mod scheduler_tests {
         connection.pragma_update(None, "user_version", 19).unwrap();
 
         migrate(&mut connection).unwrap();
-        assert_eq!(schema_version(&connection).unwrap(), 20);
+        assert_eq!(
+            schema_version(&connection).unwrap() as usize,
+            MIGRATIONS.len()
+        );
+        let review_grants: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM workflow_review_authority",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(review_grants, 0);
         let upgraded = connection
             .query_row(
                 "SELECT n.priority, a.patch FROM nodes n
