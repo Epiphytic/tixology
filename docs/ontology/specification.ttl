@@ -577,6 +577,17 @@ c: 'Use ASD-STE100 for project documentation. The main README introduces Tixolog
 i: <AGENTS.md>, <docs/ontology/README.md>, doc:ontology\/vocabulary.ttl, h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase;
 t: q:repository_ontology.rs, q:imports.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>.
 
+:repositoryOntologies r:seeAlso :concurrentOntologyMergePreview.
+
+:concurrentOntologyMergePreview a k:;
+u: :repositoryOntologies;
+l: 'Prepare a replacement tree for review after the target branch changes';
+c: 'Given the full target and reviewed-head commit IDs with one merge base, the preview compares the specification and history graphs by subject and predicate. It preserves disjoint edits and additive history inclusions. It can resolve a history-only textual conflict in a temporary index if the resulting Turtle assertions match the semantic merge. It refuses divergent values, duplicate pull request numbers, blank nodes and any outcome it cannot verify. It returns the exact resulting Git tree for fresh review or reports that rework is necessary.';
+c: 'Before integration, review the replacement commit with the exact reported tree, run the repository ontology test and obtain integration authorization for the replacement. Recheck the target commit, pull request and active lease generation before use.';
+i: h:scripts\/ontology-merge-preview.py, h:README.md;
+t: qa:test_ontology_merge_preview.py, q:repository_ontology.rs;
+r:seeAlso :continuousOntologyReview, :poolConcurrentOntologyChange.
+
 :continuousOntologyReview a k:;
 u: :repositoryOntologies;
 l: 'Continuously review worker proposals for the main project ontology';
