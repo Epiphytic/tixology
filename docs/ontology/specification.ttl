@@ -1011,7 +1011,7 @@ l: 'Verify hosted classic merge evidence and sign scoped integration requests';
 c: 'The opt-in tix workflow integration authorize and record commands use an exact tix, attempt, grant, operation key and pull request number. Record also takes the exact authorization event, lease generation and local repository. The CLI looks up the original scoped receipt before consulting mutable provider state. A genuine receipt miss permits new verification. Other lookup failures stop the command.';
 c: 'The CLI performs bounded read-only GitHub CLI GET requests using an explicitly selected github.com host and the pinned repository coordinates. It compares the repository numeric ID and name before and after observing the PR and exact branch ref. Authorize requires the observed PR to be open and unmerged. Record requires the exact merged PR from the authorization. Provider observations are made in separate requests and attest to the observed facts.';
 c: 'The CLI verifies local canonical SHA-1 objects, ordered parents, the reviewed base as an ancestor of the head, the equal head and merge trees, and ancestry from the provider-observed target tip to the merge. It rejects shallow and partial repositories, grafts, and alternate object stores, and disables replacement objects and lazy fetch. Only the authenticated CLI signer attests these checks to the relay. The relay validates the signed claims against local state. Hosted merge and other repository mutations are outside the command contract.';
-c: 'The preview.10 commands add read-only inspection under a designated integrator grant and a separate signed changed-head invalidation under a designated maintainer grant.';
+c: 'The preview.10 commands add read-only inspection under a designated integrator grant and a separate signed changed-head invalidation under a designated maintainer grant. Terminal closeout can read the accepted digest for preview.9 through preview.11.';
 i: w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs;
 t: w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/workflow_changed_head_preview.py;
 i: cl:workflow_integration.rs, <crates/cli/src/workflow_integration/github.rs>,
@@ -1062,13 +1062,15 @@ r:seeAlso :workflowSingleParentIntegrationPreview, :workflowPackageEvaluation, :
   :queue, :migrations, :claimedTicketRevisions, :w2cTerminalCloseoutPreviewChange, :workflowChangedHeadPreview,
   <https://github.com/Epiphytic/tixology/pull/73/files>.
 
+:cliWorkflowTerminalCloseoutPreview r:seeAlso :poolCloseoutPinChange.
+
 :cliWorkflowTerminalCloseoutPreview a k:;
 u: :cliWorkflowIntegrationPreview;
 l: 'Sign closeout for an exact attempt and integration result';
-c: 'The opt-in CLI accepts tix workflow integration closeout TASK with --attempt, --grant, --operation-key, --work-revision, --integration-event and --merge-commit. Before signing, it checks the identifiers, a positive attempt and revision, and lowercase hexadecimal event and commit IDs of 64 and 40 characters. The command sends one signed POST with the preview.9 digest and the supplied evidence. The relay checks the stored integration receipt. Repeat the same command with the same signing identity and live grant to recover the receipt.';
+c: 'The opt-in CLI accepts tix workflow integration closeout TASK with --attempt, --grant, --operation-key, --work-revision, --integration-event and --merge-commit. Before signing, it checks the identifiers, a positive attempt and revision, and lowercase hexadecimal event and commit IDs of 64 and 40 characters. When --workflow-digest is omitted, the command reads the accepted digest with signed GET /tasks/{id}/workflow. It sends no closeout request if this read fails or does not return the digest of preview.9, preview.10 or preview.11. An explicit supported digest skips discovery. The signed POST carries the selected digest and supplied evidence. The relay checks the exact pin, revision and stored integration receipt. Repeat the same command with the same signing identity and live grant to recover the receipt.';
 c: 'The authorize and record commands use the existing single-parent evidence contract for the preview.9 pin. The build start, dispatch and artifact review commands also accept the exact preview.9 digest. Artifact review supports approval and change requests for the exact attempt. The build commands still default to preview.7.';
 i: cl:workflow_integration.rs, <crates/cli/src/workflow_integration/git.rs>, cl:workflow_build.rs, cl:workflow_review.rs;
-t: ct:workflow_integration.rs, ct:workflow_build.rs, cl:workflow_review.rs, qa:workflow_closeout_preview.py;
+t: ct:workflow_integration.rs, ct:workflow_build.rs, cl:workflow_review.rs, qa:workflow_closeout_preview.py, qa:workflow_phase_child_preview.py;
 r:seeAlso :workflowTerminalCloseoutPreview, :cliWorkflowSingleParentIntegrationPreview, :w2cTerminalCloseoutPreviewChange,
   <https://github.com/Epiphytic/tixology/pull/73/files>.
 
@@ -1103,7 +1105,7 @@ u: :cliWorkflowIntegrationPreview;
 l: 'Inspect integration and sign an exact changed-head observation';
 c: 'The opt-in tix workflow integration inspect TASK command takes --attempt, --grant, --pr and --authorization-event. It uses the scoped integrator context for the exact preview.10 pin. It reads the authorized provider PR and reports open_unchanged, open_changed or merged_record_required. Inspection makes no relay writes and issues no receipt. If inspection reports a merge after the old lease expires, a designated independent integrator can claim the next generation and use the record command with the existing authorization. Record verifies the actual local Git objects, the single parent, the reviewed tree and target tip ancestry before signing the result.';
 c: 'The tix workflow integration invalidate-head TASK command uses the exact maintainer grant, attempt, PR and authorization event. It also takes --observed-head and --operation-key. On an exact receipt lookup hit it returns the saved receipt without a provider call. On a receipt miss it reads the provider, checks the exact changed head and sends one signed invalidation request. The CLI reads GitHub metadata and writes workflow evidence to the relay. It makes no hosted Git writes. External branch protection and historical merge controls are outside the attestation.';
-c: 'The build start, dispatch and artifact review commands accept the exact preview.10 digest. Authorize and record use the single-parent contract for that pin. Closeout accepts the exact preview.10 digest with --workflow-digest and defaults to preview.9.';
+c: 'The build start, dispatch and artifact review commands accept the exact preview.10 digest. Authorize and record use the single-parent contract for that pin. Closeout accepts the exact preview.10 digest with --workflow-digest or reads it from the accepted workflow pin.';
 i: w2ChangedHead:crates\/cli\/src\/agent.rs, w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
   w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs,
   w2ChangedHead:crates\/cli\/src\/workflow_integration\/github.rs,
