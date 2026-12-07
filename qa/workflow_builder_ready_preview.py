@@ -1,0 +1,191 @@
+"""Qualify signed managed builder readiness and its agreement with fresh claims."""
+
+import argparse
+from contextlib import closing
+import http.client
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep, time
+from urllib.parse import urlencode, urlsplit
+
+from run import native, worker
+from signing import OPERATOR
+from workflow_build_dispatch_preview import artifact, claim_body, commit_body, start_body
+from workflow_integration_preview import TARGET
+from workflow_phase_child_preview import node, phase, set_prerequisite
+from workflow_rework_profile import BRANCH, BUILD, ISSUER, PROJECT, bootstrap, enroll_initial_attempt, signed
+from workflow_role_preview import PHASE_CHILD_PREVIEW_DIGEST, check_schema_version
+
+DIGEST = PHASE_CHILD_PREVIEW_DIGEST
+READY = PROJECT + "/workflow/builder-ready"
+SCHEMA = 37
+
+
+def ready(send, *, actor=3, limit=1, cursor=None):
+    query = {"limit": limit}
+    if cursor is not None:
+        query["cursor"] = cursor
+    listing = send("GET", READY + "?" + urlencode(query), actor=actor)
+    assert set(listing) == {"tasks", "next_cursor"}, listing
+    assert len(listing["tasks"]) <= limit, listing
+    assert listing["next_cursor"] is None or isinstance(listing["next_cursor"], str), listing
+    return listing
+
+
+def unsigned_status(origin):
+    destination = urlsplit(origin)
+    with closing(http.client.HTTPConnection(destination.hostname, destination.port, timeout=10)) as conn:
+        conn.request("GET", READY)
+        response = conn.getresponse()
+        response.read()
+        return response.status
+
+
+def ready_row(task, revision, grant, generation, *, attempt=1, priority=100):
+    return {
+        "task_id": task, "path": f"{BRANCH}{task}/", "priority": priority,
+        "workflow_digest": DIGEST, "expected_revision": revision,
+        "expected_state": BUILD + "artifact-ready", "role": BUILD + "builder",
+        "attempt": attempt, "enrollment_grant_id": grant, "expected_generation": generation,
+    }
+
+
+def from_ready(row, key, *, seconds=300):
+    """Build the exact fresh-claim request from the returned scope and generation."""
+    return {
+        **{field: value for field, value in row.items() if field not in {"task_id", "path", "priority"}},
+        "idempotency_key": key,
+        "lease_seconds": seconds,
+    }
+
+
+def wait_for_expired_ready(send, expires_at):
+    sleep(max(0, expires_at / 1_000_000 - time() + 0.02))
+    deadline = monotonic() + 5
+    while True:
+        listing = ready(send)
+        if listing["tasks"]:
+            return listing
+        assert monotonic() < deadline, ("expired builder lease did not become ready", listing)
+        sleep(0.05)
+
+
+def exercise(host, options, signer):
+    task = "builder-ready"
+    with TemporaryDirectory(prefix="workflow-builder-ready-") as state:
+        with host(state, crash_on_exit=True, **options) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            bootstrap(send, digest=DIGEST, phase=False)
+            prefix = node(send, task)
+            send("POST", prefix + "/accept", {
+                "workflow_digest": DIGEST, "enrollment_issuer": ISSUER, "integration_target": TARGET,
+            })
+            path, revision, grant, _ = enroll_initial_attempt(send, task, digest=DIGEST)
+            attempt = path + "/attempts/1"
+
+            first = ready_row(task, revision, grant, 0)
+            assert ready(send) == {"tasks": [first], "next_cursor": None}
+            # Actor 4 has read permission through its review grant, but cannot claim this role.
+            assert send("GET", path, actor=4)["work_revision"] == revision
+            assert ready(send, actor=4) == {"tasks": [], "next_cursor": None}
+            assert unsigned_status(origin) in (401, 403)
+            send("GET", READY + "?limit=1&limit=1", actor=3, expect=400)
+
+            first_claim = from_ready(first, "short-builder-lease", seconds=3)
+            send("POST", path + "/leases", first_claim, actor=4, expect=403)
+            lease = send("POST", path + "/leases", first_claim, actor=3)
+            assert lease["generation"] == 1
+            assert ready(send) == {"tasks": [], "next_cursor": None}
+            send("POST", path + "/leases", {**first_claim, "idempotency_key": "competing-lease"},
+                 actor=3, expect=409)
+            assert send("POST", path + "/leases", first_claim, actor=3) == lease
+
+            second = ready_row(task, revision, grant, 1)
+            assert wait_for_expired_ready(send, lease["expires_at"]) == {"tasks": [second], "next_cursor": None}
+            send("POST", path + "/leases", {**first_claim, "idempotency_key": "stale-generation"},
+                 actor=3, expect=409)
+            next_claim = from_ready(second, "next-builder-lease")
+            fresh_lease = send("POST", path + "/leases", next_claim, actor=3)
+            assert fresh_lease["generation"] == 2
+            assert ready(send) == {"tasks": [], "next_cursor": None}
+
+            start = start_body(DIGEST, revision, grant, fresh_lease, "builder-start")
+            send("POST", attempt + "/start", start, actor=3)
+            commit = commit_body(DIGEST, revision, grant, fresh_lease, artifact(1), "builder-commit")
+            committed = send("POST", attempt + "/events", commit, actor=3)
+            assert committed["to_state"] == BUILD + "artifact-committed"
+            assert ready(send) == {"tasks": [], "next_cursor": None}
+
+        with host(state, **options) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            assert send("POST", path + "/leases", next_claim, actor=3) == fresh_lease
+            assert send("POST", attempt + "/events", commit, actor=3) == committed
+            assert ready(send) == {"tasks": [], "next_cursor": None}
+            send("POST", path + "/leases",
+                 claim_body(DIGEST, revision, grant, 1, 2, "no-fresh-after-commit"), actor=3, expect=409)
+        check_schema_version(state, SCHEMA)
+    print("Builder ready matched scoped claim, expiry, commit-before-dispatch and replay after restart")
+
+
+def phase_blockers(host, options, signer):
+    task = "phase-owned-builder"
+    with TemporaryDirectory(prefix="workflow-builder-ready-phase-") as state, host(state, **options) as origin:
+        def send(*parts, **kwargs):
+            return signed(origin, signer, *parts, **kwargs)
+
+        bootstrap(send, digest=DIGEST, phase=False)
+        owner = phase(send, "release", BRANCH)
+        producer = phase(send, "provider", "/task/provider/")
+        progress = set_prerequisite(send, owner, producer)
+        progress(approved=True)
+
+        prefix = node(send, task)
+        accepted = send("POST", prefix + "/accept", {
+            "workflow_digest": DIGEST, "enrollment_issuer": ISSUER, "integration_target": TARGET,
+            "owning_phase_id": "release",
+        })
+        assert accepted["workflow"]["owning_phase"]["id"] == "release"
+        path, revision, grant, _ = enroll_initial_attempt(send, task, digest=DIGEST)
+        row = ready_row(task, revision, grant, 0)
+        assert ready(send) == {"tasks": [row], "next_cursor": None}
+
+        progress(approved=False)
+        assert ready(send) == {"tasks": [], "next_cursor": None}
+        send("POST", path + "/leases", from_ready(row, "blocked-owned-builder"), actor=3, expect=409)
+        progress(approved=True)
+        assert ready(send) == {"tasks": [row], "next_cursor": None}
+
+        send("POST", PROJECT + f"/grants/{grant}/revoke")
+        assert ready(send) == {"tasks": [], "next_cursor": None}
+        send("POST", path + "/leases", from_ready(row, "revoked-owned-builder"), actor=3, expect=403)
+    print("Phase-owned builder readiness matched blocked, restored and revoked claim scope")
+
+
+def default_denial(host, options, signer):
+    with TemporaryDirectory(prefix="workflow-builder-ready-default-") as state, host(state, **options) as origin:
+        signed(origin, signer, "POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
+        signed(origin, signer, "GET", READY, expect=404)
+        assert unsigned_status(origin) in (401, 403, 404)
+    print("Default host refused signed and unsigned managed builder-ready requests")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("host", choices=("native", "worker"))
+    parser.add_argument("signer", type=Path)
+    parser.add_argument("host_config", type=Path)
+    parser.add_argument("--expect-default", action="store_true")
+    args = parser.parse_args()
+    config = args.host_config.resolve()
+    choices = {"native": (native, {"executable": config}), "worker": (worker, {"config": config})}
+    host, options = choices[args.host]
+    signer = args.signer.resolve()
+    if args.expect_default:
+        default_denial(host, options, signer)
+    else:
+        exercise(host, options, signer)
+        phase_blockers(host, options, signer)
