@@ -1859,9 +1859,15 @@ v: 'The six-stage restart fixture uses python3 qa/workflow_artifact_recovery.py 
 v: 'The locked CLI tests passed on the reviewed implementation. In the review before the Git compatibility fixes, Claude checked body binding, grant scope and independence, receipt replay and the disabled later transitions. It found that Git index abbreviation and diff.suppressBlankEmpty could cause a valid patch to fail review. The integrated change uses full index lines, accepts an exact legacy match and sets diff.suppressBlankEmpty to false. The signed CLI fixture covers full and abbreviated index lines and a conflicting local Git setting.';
 v: 'The QA fixture at 176da7a tests the vocabulary, specification and history graphs. For each graph, it sorts absolute Turtle statements and splits them into parts with at most 63 KiB of content after JSON escaping. It imports each part under a separate source and exports that source as Turtle. The union of the parsed exports must equal the complete graph from the repository file. The imports suite passed all 16 cases on native SQLite and local workerd, including this fixture.';
 n: 'Claude review of the draft head found that the persistence fixtures still expected schema version 20. The fixture update at 3354efa checks that upgrade creates an empty review authority table on both hosts. The native fixture checks that the stored artifact patch remains after upgrade. The Worker fixture adds an upgrade from integrated schema version 20 and checks that the existing workflow pin remains.';
-n: 'The main reconciliation preserves the separate read-scoped dashboard, pending-approval recovery and Claude metadata preflight. PR 50 remains the preproduction scope of the original runtime and does not add the later catalog or managed handoff adapters.';
+n: 'The main reconciliation preserves the separate read-scoped dashboard, pending-approval recovery and Claude metadata preflight. The integration checkpoint 792be86 preserves the original PR head 12aed68 and main e69c420 as its parents. At that checkpoint both default hosts created new pins on signed acceptance with a bundled digest. A pinned tix left the ordinary queue and could advance through independent review to integration-ready. Integration reported missing_adapter. PR 50 retains the preproduction scope of the original runtime.';
+n: 'The admission gate requires an explicitly compiled workflow-role-preview host for new built-in pins. The gate applies before the package and pin writes. Ordinary unpinned acceptance and scoped operations on existing pins retain their original rules.';
+v: 'At the integration checkpoint the signed default-mode test expected 409 before acceptance and received 200 with a newly pinned workflow on both native SQLite and local workerd. With the gate at 4b9f918, python3 qa/run.py passed 86 tests with 14 ignored on each default host. The signed admission case checks refusal of both built-in digests, unchanged scoped readback, later ordinary acceptance and claim-next, and 400 for an unknown digest.';
+v: 'python3 qa/run.py --workflow-role-preview passed 121 tests on each opt-in host, including 34 signed workflow cases. The suite reports 15 ignored cases per host. The workflow cases exercise independent authorization, intake, enrollment, artifact submission, review and legacy fences.';
+v: 'The retained pin fixture at 57a5556 records a signed phase intake receipt in a preview build, stops the host and opens the same project in a default build. Native SQLite and local workerd returned the same pin and receipt, accepted an exact replay and refused a new pin. The existing pinned task stayed outside the ordinary claim path.';
 ev: <pull/50>, <pull/50/files>, c:176da7a59423ae8864045f80f9297fbbefb59a53,
+  c:792be8654b6e44f302fb9725ac4e4855b50736ef, c:12aed68838df57cb65172e546431e8f2e1efa698,
   c:e69c420774ff637d53623176003d2943a13eead2,
+  c:4b9f918dfcf707a93a1556b303991e4ef120ea34, c:57a555647c83d6c75a01e9f9d28acb1772373f8e,
   c:70d8917a03d217290950f94e915d326043d72a98, c:3354efa6d1adbe3f0a2041870a14d695ce19f2ab,
   b:crates\/native\/src\/store.rs, b:crates\/worker\/tests\/local.py,
   <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>, c:552c0a2f9406a0816fcac4ef8f9e159686c6d48a,
@@ -2214,6 +2220,17 @@ in: :devTestDeploymentChange;
 on: :devTestDeployment, cfsite:;
 n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
 ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.
+
+:requirePreviewHostForNewWorkflowPins a d:;
+l: 'Require explicit preview support for new built-in workflow pins';
+in: :workflowRuntimePinningChange;
+on: :workflowRuntimePinning, :workflowLegacyFencing, :phaseAcceptanceGates;
+n: 'Keep creation of immutable workflow pins in preview builds while the integration adapter remains unavailable. Reject a known digest before writing the package or pin in a default build. Keep the existing validation for unknown digests, the ordinary unpinned admission path, and existing pins and receipts under current authority.';
+ev: c:792be8654b6e44f302fb9725ac4e4855b50736ef, c:4b9f918dfcf707a93a1556b303991e4ef120ea34,
+  c:57a555647c83d6c75a01e9f9d28acb1772373f8e, <pull/50/files>,
+  b:crates\/domain\/src\/workflow_packages.rs,
+  b:crates\/native\/Cargo.toml, b:crates\/worker\/Cargo.toml,
+  test:workflow_preview_default.rs, test:workflow_runtime.rs, qa:workflow_preview_gate.py, qa:run.py.
 
 :storeScopedBuilderArtifact a d:;
 l: 'Commit the signed artifact bytes, receipt and workflow state together';
