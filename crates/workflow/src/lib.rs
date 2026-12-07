@@ -129,6 +129,8 @@ pub enum Evidence {
     CommittedArtifact,
     #[cfg(feature = "workflow-role-preview")]
     VerifiedTaskSingleParentIntegration,
+    #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskCloseout,
 }
 
 impl Evidence {
@@ -164,6 +166,8 @@ impl Evidence {
             Self::CommittedArtifact => "committedArtifact",
             #[cfg(feature = "workflow-role-preview")]
             Self::VerifiedTaskSingleParentIntegration => "verifiedTaskSingleParentIntegration",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskCloseout => "verifiedTaskCloseout",
         }
     }
 
@@ -201,6 +205,8 @@ impl Evidence {
             Some("verifiedTaskSingleParentIntegration") => {
                 Ok(Self::VerifiedTaskSingleParentIntegration)
             }
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskCloseout") => Ok(Self::VerifiedTaskCloseout),
             _ => Err(ValidationError::Schema),
         }
     }

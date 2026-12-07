@@ -662,3 +662,12 @@ fn single_parent_integration_evidence_is_preview_only() {
     #[cfg(not(feature = "workflow-role-preview"))]
     assert_eq!(parsed.err(), Some(ValidationError::Schema));
 }
+
+#[test]
+fn verified_task_closeout_evidence_is_preview_only() {
+    let parsed = validate(&GRAPH.replace("w:artifact", "w:verifiedTaskCloseout"));
+    #[cfg(feature = "workflow-role-preview")]
+    assert!(parsed.is_ok(), "{:?}", parsed.err());
+    #[cfg(not(feature = "workflow-role-preview"))]
+    assert_eq!(parsed.err(), Some(ValidationError::Schema));
+}
