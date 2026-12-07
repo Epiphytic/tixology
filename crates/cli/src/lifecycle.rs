@@ -570,13 +570,13 @@ impl ManagedLeases {
             // Allow the server's one-hour lease plus the NIP-98 clock skew.
             // Also permit an exact retry after local clock rollback.
             if expires > time.saturating_add(MAX_MANAGED_LEASE_AHEAD)
-                && !previous.is_some_and(|lease| lease.expires == expires)
+                && previous.is_none_or(|lease| lease.expires != expires)
             {
                 return Err(input_error(
                     "signing session lease exceeds the server lifetime limit",
                 ));
             }
-            if !previous.is_some_and(|lease| lease.expires > time)
+            if previous.is_none_or(|lease| lease.expires <= time)
                 && inv
                     .leases
                     .values()
