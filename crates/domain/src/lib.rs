@@ -33,6 +33,7 @@ mod provision;
 mod search;
 mod secrets;
 mod task_claim_review;
+mod task_detached_review;
 mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
@@ -155,6 +156,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0041_task_claim_review.sql"),
     include_str!("../../../migrations/0042_task_claim_review_acquisitions.sql"),
     include_str!("../../../migrations/0043_workflow_task_coverage.sql"),
+    include_str!("../../../migrations/0044_detached_claim_review.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -596,6 +598,30 @@ fn dispatch_with_context(
         }
         #[cfg(feature = "workflow-role-preview")]
         ("POST", ["tasks", _, "coverage" | "coverage-authority"]) if req.route == path => false,
+        ("GET", ["tasks", "detached-review", "queue"]) => {
+            return operation
+                .detached_review_queue()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "detached-review"]) if req.route == path => {
+            return operation
+                .read_detached_review(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "detached-review", "receipts", op]) if req.route == path => {
+            return operation
+                .read_detached_review_receipt(id, op)
+                .map(|body| Reply { status: 200, body });
+        }
+        (
+            "POST",
+            [
+                "tasks",
+                _,
+                "detached-review",
+                "submit" | "hold" | "acquire" | "decision" | "resume" | "closeout",
+            ],
+        ) if req.route == path => false,
         ("GET", ["tasks", id, "status"]) => {
             return operation
                 .get_task_status(id)
@@ -842,6 +868,14 @@ fn dispatch_with_context(
         ["tasks", "provision"] => operation.provision(),
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),
         ["tasks", id, "actions", "purge"] => operation.purge_actions(id),
+        ["tasks", id, "detached-review", "submit"] => {
+            operation.release_for_detached_review(id, false)
+        }
+        ["tasks", id, "detached-review", "hold"] => operation.release_for_detached_review(id, true),
+        ["tasks", id, "detached-review", "acquire"] => operation.acquire_detached_review(id),
+        ["tasks", id, "detached-review", "decision"] => operation.decide_detached_review(id),
+        ["tasks", id, "detached-review", "resume"] => operation.resume_detached_review(id),
+        ["tasks", id, "detached-review", "closeout"] => operation.close_detached_review(id),
         ["tasks", id, "turn"] => operation.update_turn(id),
         ["tasks", id, "review-readiness", turn_id, "acquire"] => {
             operation.acquire_claim_review(id, turn_id)

@@ -558,6 +558,12 @@ impl Operation<'_> {
     }
 
     pub(super) fn reject_claimed_mutation(&self, node: &StoredNode) -> Result<(), Failure> {
+        if self.detached_review_blocks_claim(&node.id)? {
+            return Err(Failure::new(
+                409,
+                "task revision is held for detached review",
+            ));
+        }
         if tree(&node.path) == "task"
             && (self.active_work_lease(&node.id)?.is_some()
                 || (self.work_state(&node.id)?.is_some()

@@ -1,0 +1,316 @@
+mod common;
+
+use common::{Project, pubkey};
+use serde_json::{Value, json};
+
+const TASK: &str = "/tasks/reviewed";
+const REVIEW: &str = "/tasks/reviewed/detached-review";
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MERGE: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+fn request(p: &Project, who: u8, suffix: &str, input: Value, status: u16) -> Value {
+    p.check(
+        who,
+        "POST",
+        &format!("{REVIEW}/{suffix}"),
+        Some(input),
+        status,
+    )
+}
+
+fn setup() -> Project {
+    let p = Project::new();
+    p.bootstrap();
+    for ticket in ["reviewed", "successor"] {
+        p.check(
+            1,
+            "POST",
+            "/nodes",
+            Some(json!({
+                "id":ticket, "path":format!("/task/{ticket}/"), "title":ticket,
+            })),
+            201,
+        );
+    }
+    for (key, actions) in [
+        (2, vec!["read", "claim", "approve"]),
+        (3, vec!["read", "approve"]),
+        (4, vec!["read", "write"]),
+        (5, vec!["read", "approve"]),
+    ] {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("role-{key}"),"recipient":pubkey(key),"parent_id":"root-task",
+                "branch":"/task/reviewed/","actions":actions,"delegable":false,
+            })),
+            201,
+        );
+    }
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"successor","recipient":pubkey(2),"parent_id":"root-task",
+            "branch":"/task/successor/","actions":["read","claim"],"delegable":false,
+        })),
+        201,
+    );
+    p
+}
+
+fn claim(p: &Project) -> Value {
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/claim"),
+        Some(json!({"lease_seconds":900})),
+        200,
+    )
+}
+
+fn submit(lease: &Value, operation: &str) -> Value {
+    json!({
+        "token":lease["token"],"claim_id":lease["claim_id"],"generation":lease["generation"],
+        "revision":lease["revision"],"operation_id":operation,"artifact_head":HEAD,"evidence":"Verified local QA",
+    })
+}
+
+#[test]
+fn explicit_submission_releases_and_fences_claim_then_independent_closeout_completes() {
+    let p = setup();
+    let old = claim(&p);
+    let input = submit(&old, "submit-1");
+    let receipt = request(&p, 2, "submit", input.clone(), 200);
+    assert_eq!(receipt["released"], true);
+    assert_eq!(receipt["state"], "awaiting_review");
+    assert_eq!(receipt["claim_id"], old["claim_id"]);
+    assert_eq!(receipt["generation"], old["generation"]);
+    assert_eq!(receipt["artifact_head"], HEAD);
+    assert_eq!(request(&p, 2, "submit", input.clone(), 200), receipt);
+    let mut changed = input.clone();
+    changed["evidence"] = json!("conflicting replay");
+    request(&p, 2, "submit", changed, 409);
+    assert_eq!(
+        p.check(2, "GET", &format!("{REVIEW}/receipts/submit-1"), None, 200),
+        receipt
+    );
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/heartbeat"),
+        Some(json!({"token":old["token"],"lease_seconds":900})),
+        409,
+    );
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/claim"),
+        Some(json!({"lease_seconds":900})),
+        409,
+    );
+    assert_eq!(
+        p.check(
+            2,
+            "POST",
+            "/tasks/claim-next",
+            Some(json!({"lease_seconds":900})),
+            200
+        )["task"]["id"],
+        "successor"
+    );
+    let acquire =
+        json!({"handoff_operation_id":"submit-1","operation_id":"acq-1","lease_seconds":900});
+    request(&p, 2, "acquire", acquire.clone(), 403);
+    let review = request(&p, 3, "acquire", acquire.clone(), 200);
+    assert_eq!(review["artifact_head"], HEAD);
+    assert_eq!(request(&p, 3, "acquire", acquire.clone(), 200), review);
+    request(&p, 5, "acquire", acquire, 409);
+    let decision = json!({"handoff_operation_id":"submit-1","operation_id":"decision-1",
+                          "review_generation":review["review_generation"],"decision":"accepted","evidence":"Exact reviewed head passed"});
+    request(&p, 5, "decision", decision.clone(), 409);
+    assert_eq!(
+        request(&p, 3, "decision", decision, 200)["state"],
+        "accepted"
+    );
+    let closeout = json!({"handoff_operation_id":"submit-1","operation_id":"close-1",
+                          "artifact_head":HEAD,"merge_commit":MERGE,"evidence":"Verified merge tree and checks"});
+    request(&p, 3, "closeout", closeout.clone(), 403);
+    let completed = request(&p, 4, "closeout", closeout.clone(), 200);
+    assert_eq!(completed["state"], "completed");
+    assert_eq!(completed["merge_commit"], MERGE);
+    assert_eq!(request(&p, 4, "closeout", closeout, 200), completed);
+    assert_eq!(
+        p.check(2, "GET", &format!("{TASK}/status"), None, 200)["status"],
+        "completed"
+    );
+}
+
+#[test]
+fn hold_names_next_owner_and_changes_requeue_under_new_generation() {
+    let p = setup();
+    let old = claim(&p);
+    let held = request(
+        &p,
+        2,
+        "hold",
+        json!({
+            "token":old["token"],"generation":old["generation"],"claim_id":old["claim_id"],"revision":old["revision"],
+            "operation_id":"hold-1","next_owner":pubkey(4),"evidence":"Await owner decision",
+        }),
+        200,
+    );
+    assert_eq!(held["state"], "held");
+    assert_eq!(held["released"], true);
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/claim"),
+        Some(json!({"lease_seconds":900})),
+        409,
+    );
+    let resume = json!({"handoff_operation_id":"hold-1","operation_id":"resume-1","evidence":"Owner decision recorded"});
+    request(&p, 2, "resume", resume.clone(), 403);
+    assert_eq!(request(&p, 4, "resume", resume, 200)["state"], "requeued");
+    let fresh = claim(&p);
+    assert_ne!(fresh["generation"], old["generation"]);
+    request(&p, 2, "submit", submit(&old, "stale-1"), 409);
+    request(&p, 2, "submit", submit(&fresh, "submit-2"), 200);
+    let review = request(
+        &p,
+        3,
+        "acquire",
+        json!({
+        "handoff_operation_id":"submit-2","operation_id":"acq-2","lease_seconds":900}),
+        200,
+    );
+    assert_eq!(
+        request(
+            &p,
+            3,
+            "decision",
+            json!({
+        "handoff_operation_id":"submit-2","operation_id":"changes-2","review_generation":review["review_generation"],
+        "decision":"changes_requested","evidence":"Fix QA finding"}),
+            200
+        )["state"],
+        "requeued"
+    );
+    assert_ne!(claim(&p)["generation"], fresh["generation"]);
+}
+
+#[path = "common/socket.rs"]
+#[allow(dead_code)]
+mod socket;
+
+#[test]
+fn role_queue_and_background_detached_review_expiry_are_visible_without_build_requeue() {
+    let p = setup();
+    let mut watch = socket::Watch::connect(&p, 3, "/watch?task=reviewed&status=awaiting_review");
+    let old = claim(&p);
+    let state = p.check(2, "GET", REVIEW, None, 200);
+    assert_eq!(state["protocol"], "detached-review-v1");
+    assert_eq!(state["supported"], true);
+    assert!(state["state"].is_null());
+    request(&p, 2, "submit", submit(&old, "witness"), 200);
+    assert_eq!(watch.event()["status"], "awaiting_review");
+    assert_eq!(
+        p.check(2, "GET", &format!("{TASK}/status"), None, 200)["status"],
+        "awaiting_review"
+    );
+    let queue = "/tasks/detached-review/queue";
+    assert_eq!(
+        p.check(3, "GET", queue, None, 200)["reviews"][0]["task_id"],
+        "reviewed"
+    );
+    assert_eq!(p.check(2, "GET", queue, None, 200)["reviews"], json!([]));
+    assert_eq!(
+        p.check(
+            3,
+            "GET",
+            &format!("{queue}?after=/task/reviewed/"),
+            None,
+            200
+        )["reviews"],
+        json!([])
+    );
+    let first = request(
+        &p,
+        3,
+        "acquire",
+        json!({"handoff_operation_id":"witness",
+       "operation_id":"short-acquire","lease_seconds":2}),
+        200,
+    );
+    assert_eq!(
+        p.check(2, "GET", &format!("{TASK}/status"), None, 200)["status"],
+        "reviewing"
+    );
+    assert_eq!(watch.event()["status"], "awaiting_review");
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/claim"),
+        Some(json!({"lease_seconds":900})),
+        409,
+    );
+    let next = request(
+        &p,
+        5,
+        "acquire",
+        json!({"handoff_operation_id":"witness",
+       "operation_id":"new-acquire","lease_seconds":900}),
+        200,
+    );
+    assert_ne!(first["review_generation"], next["review_generation"]);
+    request(
+        &p,
+        3,
+        "decision",
+        json!({"handoff_operation_id":"witness","operation_id":"stale-decision",
+        "review_generation":first["review_generation"],"decision":"accepted","evidence":"Prior reviewer expired"}),
+        409,
+    );
+}
+
+#[test]
+fn legacy_readiness_prevents_detach_and_revoked_hold_owner_allows_coordinator_recovery() {
+    let p = setup();
+    let old = claim(&p);
+    p.check(2, "POST", &format!("{TASK}/turn"), Some(json!({
+        "token":old["token"], "claim":old["claim_id"], "revision":old["revision"],
+        "turn_id":"legacy-ready","state":"in_progress","comment":"Requires ordinary legacy review",
+        "review_ready":{"generation":old["generation"],"artifact_head":HEAD},
+    })),200);
+    request(&p, 2, "submit", submit(&old, "no-switch"), 409);
+    let current = p.check(
+        1,
+        "POST",
+        &format!("{TASK}/force"),
+        Some(json!({"lease_seconds":900})),
+        200,
+    );
+    let input = json!({"token":current["token"],"generation":current["generation"],
+        "claim_id":current["claim_id"],"revision":current["revision"],"operation_id":"hold-revocation",
+        "next_owner":pubkey(4),"evidence":"Await a named coordinator"});
+    let mut invalid = input.clone();
+    invalid["next_owner"] = json!(pubkey(3));
+    request(&p, 1, "hold", invalid, 409);
+    request(&p, 1, "hold", input, 200);
+    let resume = json!({"handoff_operation_id":"hold-revocation","operation_id":"recover-resume","evidence":"Coordinator recovered lost hold authority"});
+    request(&p, 1, "resume", resume.clone(), 403);
+    p.check(1, "POST", "/grants/role-4/revoke", None, 200);
+    p.check(
+        4,
+        "GET",
+        &format!("{REVIEW}/receipts/hold-revocation"),
+        None,
+        404,
+    );
+    let readback = request(&p, 1, "resume", resume, 200);
+    assert_eq!(readback["state"], "requeued");
+    assert_eq!(readback["coordinator_recovery"], true);
+}

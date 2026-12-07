@@ -380,7 +380,7 @@ enum Command {
         #[arg(long, required_unless_present = "task")]
         branch: Option<String>,
         /// Stream only events with this status
-        #[arg(long, value_parser = ["open", "claimed", "completed"])]
+        #[arg(long, value_parser = ["open", "claimed", "completed", "awaiting_review", "reviewing", "held", "accepted"])]
         status: Option<String>,
     },
     /// Claim the next available task
