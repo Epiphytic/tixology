@@ -82,7 +82,23 @@ existing reviewer workflow.
 | Tix revision commands and review recovery | Revision acknowledgement, proposal recovery and reviewer independence remain server and authorized reviewer responsibilities. |
 | Integration and closeout | Integration and closeout steps require evidence. An authorized integrator makes and verifies the repository change. |
 
-The shared engine tests walk each package through intake, enrollment, artifact
-submission, independent ontology and tix reviews, integration, and terminal
-closeout. Existing task-loop tooling remains the entry point for an agent
-working on a live tix. [Current task loop](../../docs/task-loop.md).
+The handoff conformance suite discovers the shipped Turtle files and requires a
+named test path for each. The suite checks the version and digest of each
+package. It checks both intake paths through terminal closeout. It also checks
+role, event kind, guards, and evidence. Rejection events remain in the existing
+reviewer workflow. The suite repeats an event with the same input state and
+with the next state supplied by the caller.
+
+```sh
+cargo test --locked --manifest-path crates/workflow/Cargo.toml --test handoff_conformance
+python3 qa/agent_turn.py -k death
+```
+
+The host tests run the production launcher and Stop hook against a controlled
+CLI process. They check that host death retains the original binding without
+starting a successor, that an interrupted delivery reuses the same payload, and
+that an explicit retry skips an acknowledged delivery. The workflow evaluator
+consumes caller-supplied state, facts, and evidence. Durable per-tix state,
+lease-generation checks for package transitions, and server replay belong to
+[W2c](../../docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence).
+[Current task loop](../../docs/task-loop.md).
