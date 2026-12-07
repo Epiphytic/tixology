@@ -13,8 +13,8 @@ use crate::{
     workflow_events::{ARTIFACT_READY, SUBMIT_TRANSITION, digest_json},
     workflow_packages::builtin,
     workflow_registry::{
-        AdapterFamily, BUILD_DISPATCH_PREVIEW_DIGEST, ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST,
-        qualified_family, rework_preview_digest, role_preview_family,
+        AdapterFamily, ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST, build_dispatch_preview_digest,
+        integration_preview_digest, qualified_family, rework_preview_digest, role_preview_family,
     },
 };
 
@@ -521,7 +521,7 @@ impl Operation<'_> {
             self.scoped_preview_builder(&binding, &node, attempt, &input.enrollment_grant_id)?;
         let grant = &scope.grant;
         input.artifact.validate()?;
-        if binding.digest == crate::workflow_registry::INTEGRATION_PREVIEW_DIGEST
+        if integration_preview_digest(&binding.digest)
             && (!crate::workflow_integration_preview::github_commit_id(&input.artifact.base)
                 || !crate::workflow_integration_preview::github_commit_id(&input.artifact.head))
         {
@@ -575,7 +575,7 @@ impl Operation<'_> {
             .active_builder_lease_event(&binding, attempt, Some(input.lease_generation), &grant.id)?
             .ok_or_else(|| conflict("workflow builder lease is stale or expired"))?;
 
-        let build_start = if binding.digest == BUILD_DISPATCH_PREVIEW_DIGEST {
+        let build_start = if build_dispatch_preview_digest(&binding.digest) {
             Some(
                 self.build_start_event(id, attempt, &lease_event)?
                     .ok_or_else(|| {
@@ -821,7 +821,7 @@ impl Operation<'_> {
         else {
             return Ok(Some("role_lease_required"));
         };
-        if digest == BUILD_DISPATCH_PREVIEW_DIGEST
+        if build_dispatch_preview_digest(digest)
             && self
                 .build_start_event(&node.id, enrollment.attempt, &lease)?
                 .is_none()

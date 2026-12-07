@@ -473,11 +473,16 @@ impl Operation<'_> {
                 }
             }
             #[cfg(feature = "workflow-role-preview")]
-            if digest == crate::workflow_registry::INTEGRATION_PREVIEW_DIGEST {
+            if crate::workflow_registry::integration_preview_digest(&digest) {
                 let target = integration_target.ok_or_else(|| {
                     Failure::bad_request("integration preview requires an integration target")
                 })?;
-                return self.accept_preview_integration(id, enrollment_issuer.as_deref(), target);
+                return self.accept_preview_integration(
+                    id,
+                    &digest,
+                    enrollment_issuer.as_deref(),
+                    target,
+                );
             }
             #[cfg(feature = "workflow-role-preview")]
             if integration_target.is_some() {
@@ -494,7 +499,9 @@ impl Operation<'_> {
         #[cfg(feature = "workflow-role-preview")]
         if integration_target.is_some()
             || self.workflow_pin(id)?.is_some_and(|pin| {
-                pin["digest"] == crate::workflow_registry::INTEGRATION_PREVIEW_DIGEST
+                pin["digest"]
+                    .as_str()
+                    .is_some_and(crate::workflow_registry::integration_preview_digest)
             })
         {
             return Err(Failure::bad_request(

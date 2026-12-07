@@ -77,7 +77,7 @@ impl Operation<'_> {
                             return false;
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        if family == Some(crate::workflow_registry::AdapterFamily::IntegrationRolePreview)
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::supports_hosted_integration)
                             && *id == crate::workflow_integration_preview::INTEGRATE
                         {
                             return false;
@@ -95,7 +95,7 @@ impl Operation<'_> {
                             return false;
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        if family == Some(crate::workflow_registry::AdapterFamily::BuildDispatchRolePreview)
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::supports_build_dispatch)
                             && crate::workflow_role_preview::build_dispatch_transition(id)
                         {
                             return false;

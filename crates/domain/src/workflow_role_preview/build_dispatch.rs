@@ -8,7 +8,7 @@ use super::{
 use crate::{
     authority::Grant,
     workflow_integration_preview::{independent_of, stored_lineage},
-    workflow_registry::BUILD_DISPATCH_PREVIEW_DIGEST,
+    workflow_registry::build_dispatch_preview_digest,
 };
 
 pub(crate) const ARTIFACT_COMMITTED: &str =
@@ -59,7 +59,7 @@ fn checked_text<'a>(row: &'a Value, key: &str) -> Result<&'a str, Failure> {
 }
 
 impl Operation<'_> {
-    fn evaluate_build_dispatch(&self, dispatch: bool) -> Result<(), Failure> {
+    fn evaluate_build_dispatch(&self, digest: &str, dispatch: bool) -> Result<(), Failure> {
         let (id, role, origin, target, operation, evidence) = if dispatch {
             (
                 DISPATCH_ARTIFACT,
@@ -79,7 +79,7 @@ impl Operation<'_> {
                 Evidence::BuilderStart,
             )
         };
-        let package = self.pinned_workflow_package(BUILD_DISPATCH_PREVIEW_DIGEST)?;
+        let package = self.pinned_workflow_package(digest)?;
         let (_, event, _) = package
             .steps_at(origin)
             .find(|(candidate, _, rule)| {
@@ -147,7 +147,7 @@ impl Operation<'_> {
                 "invalid workflow builder lease witness",
             ));
         }
-        if input.workflow_digest != BUILD_DISPATCH_PREVIEW_DIGEST {
+        if !build_dispatch_preview_digest(&input.workflow_digest) {
             return Err(stale());
         }
         let fingerprint = digest_json(
@@ -201,7 +201,7 @@ impl Operation<'_> {
         {
             return Err(conflict("this workflow builder lease has already started"));
         }
-        self.evaluate_build_dispatch(false)?;
+        self.evaluate_build_dispatch(&binding.digest, false)?;
         self.query(
             &format!("INSERT INTO workflow_attempt_build_starts
                  (task_id,attempt,role,generation,digest,work_revision,state,enrollment_event,
@@ -258,15 +258,11 @@ impl Operation<'_> {
             .is_empty())
     }
 
-    fn dispatch_context(&self, id: &str) -> Result<Value, Failure> {
+    fn dispatch_context(&self, id: &str, digest: &str) -> Result<Value, Failure> {
         self.query(
             "SELECT * FROM workflow_build_dispatch_context
              WHERE task_id = ?1 AND digest = ?2 AND committed_at <= ?3",
-            &[
-                json!(id),
-                json!(BUILD_DISPATCH_PREVIEW_DIGEST),
-                json!(self.now_micros),
-            ],
+            &[json!(id), json!(digest), json!(self.now_micros)],
         )?
         .pop()
         .ok_or_else(stale)
@@ -292,7 +288,7 @@ impl Operation<'_> {
         if !valid_sha256(&input.artifact_sha256) || input.artifact_event_id.is_empty() {
             return Err(Failure::bad_request("invalid workflow artifact evidence"));
         }
-        if input.workflow_digest != BUILD_DISPATCH_PREVIEW_DIGEST {
+        if !build_dispatch_preview_digest(&input.workflow_digest) {
             return Err(stale());
         }
         let fingerprint = digest_json(
@@ -315,7 +311,7 @@ impl Operation<'_> {
         if self.restricted_dispatch_grant(&grant)? {
             return Err(Failure::forbidden());
         }
-        let context = self.dispatch_context(id)?;
+        let context = self.dispatch_context(id, &binding.digest)?;
         if context["attempt"] != attempt
             || context["work_revision"] != binding.revision
             || context["state"] != input.expected_state
@@ -329,7 +325,7 @@ impl Operation<'_> {
         if !self.workflow_phase_ready(id)? {
             return Err(conflict("workflow phase or task prerequisite is blocked"));
         }
-        self.evaluate_build_dispatch(true)?;
+        self.evaluate_build_dispatch(&binding.digest, true)?;
         self.query(
             &format!("INSERT INTO workflow_attempt_dispatch_receipts
                  (task_id,attempt,transition,digest,work_revision,from_state,to_state,role,destination_role,
@@ -349,6 +345,7 @@ impl Operation<'_> {
     pub(crate) fn build_dispatch_step_blocker(
         &self,
         node: &StoredNode,
+        digest: &str,
         transition: &str,
     ) -> Result<Option<&'static str>, Failure> {
         if self
@@ -369,7 +366,7 @@ impl Operation<'_> {
                     &[
                         json!(node.id),
                         json!(self.req.principal),
-                        json!(BUILD_DISPATCH_PREVIEW_DIGEST),
+                        json!(digest),
                         json!(self.now_micros),
                     ],
                 )?
@@ -379,7 +376,7 @@ impl Operation<'_> {
             };
             let binding = crate::workflow_enrollment::EnrollmentBinding {
                 task: node.id.clone(),
-                digest: BUILD_DISPATCH_PREVIEW_DIGEST.to_owned(),
+                digest: digest.to_owned(),
                 revision: lease["work_revision"]
                     .as_i64()
                     .ok_or_else(Failure::internal)?,
@@ -420,7 +417,7 @@ impl Operation<'_> {
         if !self.workflow_phase_ready(&node.id)? {
             return Ok(Some("prerequisite_blocked"));
         }
-        let context = match self.dispatch_context(&node.id) {
+        let context = match self.dispatch_context(&node.id, digest) {
             Ok(context) => context,
             Err(failure) if failure.status == 409 => return Ok(Some("not_eligible")),
             Err(failure) => return Err(failure),
@@ -438,9 +435,10 @@ impl Operation<'_> {
     pub(crate) fn add_build_dispatch_readback(
         &self,
         id: &str,
+        digest: &str,
         result: &mut Value,
     ) -> Result<(), Failure> {
-        let args = &[json!(id), json!(BUILD_DISPATCH_PREVIEW_DIGEST)];
+        let args = &[json!(id), json!(digest)];
         let execution = self.query(
             "SELECT attempt, work_revision, generation, lease_event, lease_recorded_at, expires_at,
                     start_event, started_at, artifact_event, base, head, sha256, bytes, committed_at,

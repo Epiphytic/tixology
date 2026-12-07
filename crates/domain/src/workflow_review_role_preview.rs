@@ -13,7 +13,7 @@ use crate::{
         ARTIFACT_READY, ENROLL_TRANSITION, ENROLLMENT, SUBMIT_TRANSITION, digest_json,
     },
     workflow_registry::{
-        BUILD_DISPATCH_PREVIEW_DIGEST, WorkflowAdapter, qualified_family, rework_preview_digest,
+        WorkflowAdapter, build_dispatch_preview_digest, qualified_family, rework_preview_digest,
         role_preview_family,
     },
     workflow_reviews::{ONTOLOGY_APPROVE, Review, valid_event_id},
@@ -355,7 +355,7 @@ impl Operation<'_> {
 
         // Resolve the exact immutable builder submission, enrollment and intake.
         // No historical grant is reloaded from current authority.
-        let (build_destination, dispatch_witness) = if digest == BUILD_DISPATCH_PREVIEW_DIGEST {
+        let (build_destination, dispatch_witness) = if build_dispatch_preview_digest(digest) {
             (
                 ARTIFACT_COMMITTED,
                 "AND EXISTS (
@@ -408,7 +408,7 @@ impl Operation<'_> {
                 "AND i.to_state = e.from_state",
             )
         };
-        if digest == BUILD_DISPATCH_PREVIEW_DIGEST {
+        if build_dispatch_preview_digest(digest) {
             args.push(json!(self.now_micros));
         }
         let artifact = self.query(

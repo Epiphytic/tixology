@@ -19,7 +19,8 @@ use crate::{
 use crate::workflow_registry::{
     AUTHORIZATION_PREVIEW_DIGEST, AdapterFamily, BUILD_DISPATCH_PREVIEW_DIGEST,
     HOLD_PREVIEW_DIGEST, INTEGRATION_PREVIEW_DIGEST, REVIEWED_PREVIEW_DIGEST,
-    REWORK_PREVIEW_DIGEST, rework_preview_digest, role_preview_family,
+    REWORK_PREVIEW_DIGEST, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST, build_dispatch_preview_digest,
+    rework_preview_digest, role_preview_family,
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -100,6 +101,7 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
     static HOLD_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static AUTHORIZATION_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static BUILD_DISPATCH_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static SINGLE_PARENT_INTEGRATION: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     let (source, cache) = match digest {
         PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-predetermined-tree.ttl"),
@@ -128,6 +130,10 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
         BUILD_DISPATCH_PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-build-dispatch-predetermined-tree.ttl"),
             &BUILD_DISPATCH_PREVIEW,
+        ),
+        SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-squash-integration-predetermined-tree.ttl"),
+            &SINGLE_PARENT_INTEGRATION,
         ),
         _ => return Err(unknown_digest()),
     };
@@ -191,7 +197,7 @@ impl Operation<'_> {
             let package = self.pinned_workflow_package(digest)?;
             let family = qualified_family(&package);
             #[cfg(feature = "workflow-role-preview")]
-            if family == Some(AdapterFamily::IntegrationRolePreview) {
+            if family.is_some_and(AdapterFamily::supports_hosted_integration) {
                 result["workflow"]["integration_target"] =
                     self.integration_target(id)?.ok_or_else(Failure::internal)?;
             }
@@ -202,8 +208,8 @@ impl Operation<'_> {
             let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
             result["work_revision"] = json!(revision);
             #[cfg(feature = "workflow-role-preview")]
-            if family == Some(AdapterFamily::BuildDispatchRolePreview) {
-                self.add_build_dispatch_readback(id, &mut result)?;
+            if family.is_some_and(AdapterFamily::supports_build_dispatch) {
+                self.add_build_dispatch_readback(id, digest, &mut result)?;
             }
 
             #[cfg(feature = "workflow-role-preview")]
@@ -279,12 +285,12 @@ impl Operation<'_> {
                             )
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        None if family == Some(AdapterFamily::BuildDispatchRolePreview)
+                        None if family.is_some_and(AdapterFamily::supports_build_dispatch)
                             && crate::workflow_role_preview::build_dispatch_transition(
                                 transition.id(),
                             ) =>
                         {
-                            self.build_dispatch_step_blocker(&node, transition.id())?
+                            self.build_dispatch_step_blocker(&node, digest, transition.id())?
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None if preview_submit => {
@@ -306,7 +312,7 @@ impl Operation<'_> {
                             self.preview_hold_blocker(&node, transition.id())?
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        None if family == Some(AdapterFamily::IntegrationRolePreview)
+                        None if family.is_some_and(AdapterFamily::supports_hosted_integration)
                             && transition.id()
                                 == crate::workflow_integration_preview::INTEGRATE =>
                         {
@@ -524,7 +530,7 @@ impl Operation<'_> {
             ));
         }
         #[cfg(feature = "workflow-role-preview")]
-        if digest == BUILD_DISPATCH_PREVIEW_DIGEST && issuer.is_none() {
+        if build_dispatch_preview_digest(digest) && issuer.is_none() {
             return Err(Failure::bad_request(
                 "build dispatch preview requires an enrollment issuer",
             ));
@@ -603,6 +609,7 @@ impl Operation<'_> {
                 | HOLD_PREVIEW_DIGEST
                 | AUTHORIZATION_PREVIEW_DIGEST
                 | BUILD_DISPATCH_PREVIEW_DIGEST
+                | SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST
         ) && self
             .query(
                 "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",

@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Failure, Operation, workflow_packages::builtin, workflow_registry::INTEGRATION_PREVIEW_DIGEST,
+    Failure, Operation, workflow_packages::builtin,
+    workflow_registry::SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST,
 };
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -100,22 +101,28 @@ impl Operation<'_> {
     pub(super) fn accept_preview_integration(
         &self,
         id: &str,
+        digest: &str,
         issuer: Option<&str>,
         target: IntegrationTarget,
     ) -> Result<Value, Failure> {
         self.require_project_administrator()?;
         self.require_preview_signed_body()?;
         target.validate()?;
-        let entry = builtin(INTEGRATION_PREVIEW_DIGEST)?.ok_or_else(Failure::internal)?;
+        if digest == SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST && issuer.is_none() {
+            return Err(Failure::bad_request(
+                "integration preview requires an enrollment issuer",
+            ));
+        }
+        let entry = builtin(digest)?.ok_or_else(Failure::internal)?;
         if let Some(pin) = self.workflow_pin(id)? {
-            if pin["digest"] != INTEGRATION_PREVIEW_DIGEST
+            if pin["digest"] != digest
                 || self.integration_target(id)?.as_ref() != Some(&json!(target))
             {
                 return Err(conflict(
                     "task already has a different integration target or workflow",
                 ));
             }
-            self.pin_new_workflow(id, INTEGRATION_PREVIEW_DIGEST, issuer)?;
+            self.pin_new_workflow(id, digest, issuer)?;
         } else {
             let eligibility = self
                 .query(
@@ -140,7 +147,7 @@ impl Operation<'_> {
                 ));
             }
             let activation = self.current_workflow_activation(entry.package.id())?;
-            if !activation.is_some_and(|active| active["digest"] == INTEGRATION_PREVIEW_DIGEST) {
+            if !activation.is_some_and(|active| active["digest"] == digest) {
                 return Err(conflict(
                     "integration workflow digest is not active for this project",
                 ));
@@ -155,7 +162,7 @@ impl Operation<'_> {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 &[
                     json!(id),
-                    json!(INTEGRATION_PREVIEW_DIGEST),
+                    json!(digest),
                     json!(target.provider),
                     json!(target.host),
                     json!(target.repository_id),
