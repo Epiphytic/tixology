@@ -76,7 +76,7 @@ u: :runtime;
 l: 'Transactional schema migration';
 c: 'Both hosts apply the shared SQL in order and track the installed version in native PRAGMA user_version or the Durable Object tixology_schema table. Version 1 creates nodes and typed edges with foreign keys and a reverse-edge index. Version 2 adds documents, node versions and authority. Version 3 adds tix state, leases and handoff bookkeeping. Version 4 installs typed history and backfills the FTS5 index. Version 5 captures watch status changes. Version 6 binds imported RDF graphs and Beads tix to sources, tracks revision times and the provenance of dependencies and native tix completion. Version 7 adds project deployment grant depth and projection state. Version 8 persists the project’s progress through outstanding deployment revocations and the affected grant recipients needed for lease reconciliation. Version 9 adds proposals and independent suggest and approve action bits while preserving existing explicit grants. Version 10 records claim order, turn updates and provisioned grants, and tracks changes that affect claim context and queue notifications. Versions 11 and 12 store claim revisions and scoped secret routing. Version 13 adds indexed pool bindings and audit records. Deployment authority uses its own ledger schema. Failed schema changes roll back with their version update. Existing nodes and edges survive upgrades.';
 c: 'Version 16 adds task priority with a default of 100 for existing nodes and a priority and path index for open tix.';
-i: m:0016_task_priority.sql, m:0009_proposals.sql, m:0010_agent_claims.sql,
+i: <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>, m:0009_proposals.sql, m:0010_agent_claims.sql,
   m:0011_claim_revisions.sql, m:0012_secret_routing.sql,
   m:0013_federated_pools.sql,
   m:0007_deployment_projection.sql, m:0008_deployment_sync.sql,
@@ -200,7 +200,7 @@ u: :tasks;
 l: 'Ordered ready queue and atomic claims';
   r:seeAlso :acknowledgeClaimedTicketRevisions, :proposePoolReadGrants, :phaseAcceptanceGates, :taskPriority;
 c: 'GET /tasks/ready selects eligible tix by descending priority and ascending canonical path, with a page limit of 100. The optional after path cursor uses that task path and its current priority within the caller’s queue scope, or seeks after the path within each priority if the path is missing or outside the scope. Reprioritization between requests can move entries across the page boundary. New work requires recorded acceptance, satisfied inherited phase prerequisites, read and claim authority, a matching assignee when assigned, completed tix dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically in ready queue order. No work returns JSON null. POST /tasks/{id}/claim selects a specific tix. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease.';
-i: d:tasks.rs, m:0003_tasks.sql, m:0016_task_priority.sql;
+i: d:tasks.rs, m:0003_tasks.sql, <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>;
 t: ac:, wp:, q:tasks.rs,
   at:, q:cli.rs.
 
@@ -208,7 +208,7 @@ t: ac:, wp:, q:tasks.rs,
 u: :tasks;
 l: 'Numeric priority for tix scheduling';
 c: 'Task priority is a top-level integer from 0 through 255. New tix that omit priority and tix created before the upgrade default to 100. Priority is independent of opaque document metadata, including imported Beads priority. POST /nodes and the nested task in POST /tasks/handoff accept an explicit priority. Ready results and readable claim responses include current priority. An authorized PUT or PATCH /nodes/{id} containing only priority and the current expected_version can update priority while retaining any live lease and pinned work revision. An out-of-range or non-integer priority, including null, returns 400. A stale expected_version or a pending work revision returns 409.';
-i: d:forest.rs, d:tasks.rs, d:task_revisions.rs, d:lib.rs, m:0016_task_priority.sql;
+i: d:forest.rs, d:tasks.rs, d:task_revisions.rs, d:lib.rs, <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>;
 t: q:tasks.rs, d:tasks.rs, wt:local.py, qa:profile.py;
 r:seeAlso :nodes, :queue, :claimResume, :migrations, doc:task-loop.md.
 
@@ -288,10 +288,12 @@ t: dt:authority\/export_history.rs, q:memory.rs.
 u: :specification;
 l: 'Filtered WebSocket watches';
 c: 'GET /watch authenticates the HTTP upgrade and selects one scope, either a tix ID, a canonical tix branch, the tix queue or the approvals queue. Tix and branch subscriptions support open, claimed and completed status filters. Branch subscriptions require read authority over the entire branch. The live stream sends ID, path and status for matching committed changes. A failed transaction publishes no event. Creation emits open and lease expiry can emit open without incoming traffic.';
+c: 'GET /tasks/{id}/status requires read access to the tix. The response includes the claimant, claim generation and lease expiry only when the lease has not expired and the claimant still has claim authority. The response omits lease secrets.';
 i: d:watch.rs, m:0005_watch.sql, n:watch.rs,
   w:lib.rs;
-t: pp:, wp:, q:watch.rs,
-  dt:authority\/watch.rs.
+t: pp:, wp:, q:watch.rs, dt:actions.rs,
+  dt:authority\/watch.rs;
+r:seeAlso :localAgentActivityDashboard.
 
 :watchRecovery a k:;
 u: :watches;
@@ -403,6 +405,7 @@ t: recoveryProtocol:crates\/cli\/src\/setup.rs, ct:init.rs, ct:http.rs,
 u: :release;
 l: 'Reproducible verification and profiling';
 c: 'make check runs format checks, Rust tests and Clippy, then local Worker storage checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. Agent workflow cases exercise same-signer resume, concurrent worker contention, scoped provisioning and revocation, authorized context pagination, proposal review and watch-driven readiness. Release checks exercise disposable worker collection with Linux Secret Service on the Epiphytic runner fleet. Host tests cover hook parsing, retries, signing preflight and fresh launches. Keychain fixtures require explicit opt-in and a macOS VM. Reload and compare Codex plugin copies even for same-version edits. Test in a fresh host. Claude loads the plugin directory directly. make profile measures authenticated native and Worker requests, with a federated mode for warm verification, pinned-key rotation and artifact size. Fixtures also measure native and Workerd HTTPS refresh and native warm mTLS. The QA guide records release conditions and workloads, including separate tix, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The deployment fixture uses the CLI to issue working epochs and exercises signed cross-project grant ancestry, revocation, watch delivery and cold-root recovery across host restarts on native SQLite and local workerd. The local workerd fixture also checks three-page catch-up across restarts, including rejection of a divergent ledger revision. The separate capacity profile measures fresh project bootstrap and 32 signed reads at 128 and 2,048 live deployment grants. The Linux setup fixture uses a disposable credential store and Terraform stand-ins to verify named-site provisioning and retry behavior. It then uses the generated cold and working keys to sign epoch issuance, project bootstrap and reads, and revocation against a native SQLite server. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review. The release-check workflow uses pull_request for changes to selected paths targeting main. Its Epiphytic self-hosted job compares the head and base repository IDs. Checkout uses the exact head SHA, contents: read and disabled credential persistence. GitHub separately requires approval for workflows from all external contributors. Release checks exercise installer admission and failure paths, including missing, malformed or GitHub-hosted runner provenance, version selection and retry behavior, and source installation and version output for both CLI names. Linux release checks run init twice and compare both CLI names’ public keys under disposable Secret Service.';
+c: 'Changes to the agent-turn plugin or its test file can start release checks. Release checks run the agent-turn test suite with umask 0002. The binding fixtures set file mode 0600 explicitly.';
 i: rc:, gs:test_workflows.py,
   qa:deployment.py, <AGENTS.md>, <Makefile>, qa:run.py, qa:profile.py;
 t: qa:live_agent_workflow.py, qa:approval_tui.py, ac:,
@@ -411,7 +414,8 @@ t: qa:live_agent_workflow.py, qa:approval_tui.py, ac:,
   gs:test_publish.py, wt:local.py, de:,
   qa:setup-keyring.sh, q:http.rs, q:tasks.rs, q:export.rs, q:memory.rs,
   q:watch.rs, q:jwt.rs, q:release.rs, q:imports.rs,
-  qa:secret-service.sh, qa:README.md, nt:http.rs, n:federation.rs, doc:federated-auth-performance.md.
+  qa:secret-service.sh, qa:README.md, nt:http.rs, n:federation.rs, doc:federated-auth-performance.md,
+  <crates/workflow/tests/handoff_conformance.rs>.
 
 :imports a k:;
 u: :specification;
@@ -488,8 +492,23 @@ c: 'A lead can create tix dependencies before starting assigned workers or provi
 i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
   cl:agent.rs, recoveryLockCounters:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md;
 t: qa:live_agent_workflow.py, ac:, pp:,
-  wp:;
-r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :phasedCoordinatorGuidance.
+  wp:, <crates/workflow/tests/handoff_conformance.rs>;
+c: 'The local agent activity dashboard shows readable phase and tix status and accepted activity. It uses a separate read-scoped viewer.';
+i: cl:dashboard.rs;
+t: ct:dashboard.rs;
+r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :phasedCoordinatorGuidance, :localAgentActivityDashboard.
+
+:localAgentActivityDashboard a k:;
+u: :agentWorkflows;
+l: 'Local agent activity dashboard';
+c: 'Run tix dashboard with a readable phase or tix ID and a separate viewer. Use a provisioned viewer identity with a read grant for the task subtree or a dedicated OIDC bearer profile. The CLI rejects the enrolled working identity and limits service requests to dashboard reads. The CLI listens on 127.0.0.1 and opens the browser with a single-use launch link. The local server exchanges the launch secret for an HttpOnly session cookie and redirects to a clean URL. It checks the Host header and rejects foreign origins.';
+c: 'The phase view shows up to 128 readable tix. It counts the displayed tix by status. It shows a prerequisite only when both tix are visible and marks incomplete prerequisites. The tix view shows status and last activity. It shows the latest accepted comment with its author and time. The timeline has filters for comments, Git activity and file changes. The run view shows accepted histories with host, task, worktree, branch, HEAD, paths and commits when the evidence supplies them. It marks detached HEAD. The viewer shows current claimant, claim generation and lease expiry when the service confirms them. The optional local reader shows a pending report count for an accepted run only when the current claim, project, tix, run and enrolled worktree match. When the worktree is absent or the claim changes, the count becomes unavailable. Accepted history remains visible while the service permits the tix read.';
+c: 'A watch signals status changes. The dashboard also polls while the page is visible. It bounds refresh work and the number of retained rows. When the service requires action cursor resync, the dashboard clears the cached actions and starts again with a fresh cursor. When the service cannot confirm access, the dashboard clears the view. It shows when accepted activity instrumentation is unavailable.';
+i: cl:dashboard.rs, cl:dashboard\/http.rs, cl:dashboard\/projection.rs, cl:dashboard\/local.rs, cl:dashboard\/invalidation.rs,
+  cl:dashboard\/dashboard.js, cl:agent.rs, cl:lifecycle.rs, <crates/cli/README.md#open-the-local-dashboard>;
+t: ct:dashboard.rs, cl:dashboard\/http\/tests.rs, cl:dashboard\/projection\/tests.rs, cl:dashboard\/native_tests.rs,
+  qa:dashboard_browser.mjs, q:watch.rs;
+r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity.
 
 :phasedCoordinatorGuidance a k:;
 u: :agentWorkflows;
@@ -511,10 +530,11 @@ r:seeAlso :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workfl
 u: :agentWorkflows;
 l: 'Deterministic evaluation of signed and automatic workflow events';
 c: 'The evaluator looks up rules for the caller-supplied state, role and event, checks the event kind, selects the unique transition whose registered Boolean guards match, then checks that all required registered evidence kinds are present. It distinguishes unavailable events, wrong event kind, failed guards and missing evidence. The caller authenticates event origin and supplies trusted roles, facts and evidence. The result names the transition and next state and can describe a registered adapter operation for signed events. Automatic events cannot declare operations. The predetermined-tree and suggestion-pool source packages enter through phase dependency acceptance and suggestion acceptance respectively and share the enrollment, artifact, ontology review, tix review, integration and closeout steps.';
+c: 'The same input gives the same transition, next state and operation. In both shipped paths, the repeated event is unavailable when the caller supplies the next state. The shipped packages leave rejection events to the existing reviewer workflow.';
 i: w2a:crates\/workflow\/src\/lib.rs,
   w2a:crates\/workflow\/packages\/predetermined-tree.ttl,
   w2a:crates\/workflow\/packages\/suggestion-pool.ttl;
-t: w2a:crates\/workflow\/tests\/workflow_package.rs;
+t: <crates/workflow/tests/handoff_conformance.rs>, <crates/workflow/tests/workflow_package.rs>;
 r:seeAlso :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
 
 :cliWorkflowValidation a k:;
@@ -591,9 +611,10 @@ u: :memory;
 l: 'Scoped suggestions, approvals and decision audit';
 c: 'Authenticated callers may suggest a tix title or description edit, a direct follow-up, or scoped RDF edits with base revisions. Suggestion requires read and suggest on affected scopes. Review requires read and either write or independent approve on those scopes. A signer cannot approve their own proposal. Approval rechecks the proposer and reviewer privileges and the current mutation constraints, including active claim guards. A stale or ineligible proposal records its outcome without applying the change. The transaction records the actor, outcome and resulting revisions with any applied change. A follow-up approval creates an unassigned tix. GET /proposals lists only pending proposals from other signers that the caller may review. GET /history/proposals/outcomes lists settled, immutable review outcomes within the caller’s current scope. The CLI supports signed suggestion submission, inspection, approval and rejection and an interactive approvals view.';
 i: d:proposals.rs, d:authority.rs,
-  d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs;
-t: qa:live_agent_workflow.py, qa:approval_tui.py, pp:,
+  d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs, cl:retry\/approval.rs;
+t: qa:live_agent_workflow.py, qa:approval_tui.py, qa:approval_recovery.py, pp:,
   wp:;
+c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
 r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery.
 
 :recoverReviewedTicketEdit a k:;
@@ -619,11 +640,12 @@ u: :tasks;
 l: 'Claim-bound turn updates from agent host hooks';
 c: 'POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.';
 c: 'Before signing POST /tasks/{id}/turn, the CLI removes the local project, ticket, generation, origin and signer fields. It preserves the claim reference and turn update fields and inserts the lease token from the local keystore.';
+c: 'If delivery stops before local acknowledgement, explicit retry sends the same pending payload. Explicit retry skips a locally acknowledged delivery.';
   r:seeAlso :verification, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
 i: <AGENTS.md>, h:README.md, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
   recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
   d:tasks.rs, cl:agent.rs;
-t: qa:worktree_identities.py, qa:plugin_discovery.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:, cl:agent.rs, qa:credential_gc.py, rc:.
+t: qa:worktree_identities.py, qa:plugin_discovery.py, qa:agent_turn.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:, cl:agent.rs, qa:credential_gc.py, rc:.
 
 :boundHostActivity a k:;
 u: :hostTurnHooks;
@@ -655,10 +677,10 @@ c: 'The native helper queue holds up to 256 observations before it reports dropp
 c: 'On Linux, inotify uses open directory descriptors to register up to 512 worktree directories. The watcher opens each child directory relative to its parent descriptor without following symlinks. It checks the directory device and inode before and after registration and when it processes notifications. During traversal and directory event processing, it ignores child directory names on a fixed list of build and private directories, such as target, node_modules and .ssh. The name match ignores ASCII case. These directories and their descendants use no watch slots. The collector still applies the full path and Git ignore rules.';
 c: 'The Linux watcher removes watches for a moved or invalid directory and its descendants. Eligible directory arrivals and removals can cause an unavailable coverage gap for the current window. File changes can occur before the watcher registers a new directory. A NotFound or NotADirectory error when the watcher opens or registers a child also causes an unavailable gap for the current window. Other errors in that operation mark coverage incomplete. Loss of the worktree root watch, errors when checking a watched directory for Git metadata, and the directory count or path length limit also mark coverage incomplete. If the inotify queue overflows, the watcher reports overflow and removes the old worktree watches. It rebuilds from the open descriptor for the original root if the root still identifies the same directory at its path. A failed rebuild marks coverage incomplete. The collector reports an unavailable gap in each window after it receives the incomplete coverage signal. This continues until the watcher restarts.';
 c: 'Before hook-driven completion and at launcher exit, the collector requests a bounded native fence and flushes observations under their original run and claim generation. The signed outbox uses the existing action API for delivery and replay. A change in run presence or overlapping runs can cause an unattributed coverage gap in place of path operations. An incomplete fence, unmatched rename or worktree replacement can cause an unavailable coverage gap. The collector retains one pending flush in memory when an outbox write fails. It retries that write before it writes a subsequent flush. After a running watcher fails, the collector tries to start it again after five seconds under the same run. It records the unobserved interval when collection continues. A later launch can record a restart gap when the prior run has no observed exit.';
-i: cl:main.rs, cl:activity_watch_files.rs, cl:activity_watch_files\/linux.rs, h:scripts\/file_activity.py,
+i: cl:main.rs, <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>, <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>, <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/integrations/agent-turn/scripts/file_activity.py>,
   h:scripts\/activity.py, h:scripts\/agent-launch.py, h:README.md\#record-file-activity;
-t: ct:activity_watch_files.rs, cl:activity_watch_files.rs, cl:activity_watch_files\/linux.rs,
-  qa:file_activity.py, qa:agent_turn.py, qa:agent_activity.py;
+t: <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/tests/activity_watch_files.rs>, <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>, <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>,
+  <https://github.com/Epiphytic/tixology/blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>, qa:agent_turn.py, qa:agent_activity.py;
 r:seeAlso :taskActionEvidence, :boundFileActivityChange.
 
 :boundHostIntake a k:;
@@ -693,6 +715,7 @@ u: :agentWorkflows;
 l: 'Start a fresh headless session after acknowledged completion';
 c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed tix read checks before turn launch. Each claimed tix receives freshly assembled authorized intake and its public claim binding. Completion preparation applies to that binding. A successful exit, acknowledged outbox completion and completed service status gate removal of tix state and launch of a fresh process. Incomplete bindings, including after a failed intake, remain available for recovery. An optional count bounds the loop.';
 c: 'While a bound host is attached, the launcher renews its lease under the original signing session within bounded request deadlines. On an incomplete exit the supervisor retains the binding and available private exit record for review with signed tix status.';
+c: 'A host killed before or after Stop leaves its original binding and exit record. The supervisor makes no successor claim, even when Stop received acknowledgement for completion.';
 r:seeAlso :managedCodexSignerPreflight, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
 i: h:scripts\/worker_loop.py,
   h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
@@ -780,7 +803,7 @@ r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery,:claudeOtlpMetadataPre
 :claudeOtlpMetadataPreflight a k:;
 u: :hostDeliveryQualification;
 l: 'Claude Code metadata-only OTLP preflight';
-c: 'The QA preflight starts a disposable Claude Code session and sets its launcher content logging flags to off. Managed settings can override launcher flags. A receiver on 127.0.0.1 processes OTLP logs in memory. The preflight requires a successful session and a user_prompt event with the random probe marker. It rejects matching body events, unredacted content attributes, and unknown prompt attributes. It discards session output and received event data.';
+c: 'The QA preflight starts a disposable Claude Code session and sets its launcher content logging flags to off. Managed settings can override launcher flags. A receiver on 127.0.0.1 processes OTLP logs in memory. The preflight requires a successful session and a user_prompt event with the random probe marker. It rejects recognized body events and unredacted content attributes in matching records. It rejects unknown attributes on the matching user_prompt event. It discards session output and received event data.';
 c: 'Keep inline request bodies disabled until an authorized disposable profile or host permits loopback export and the metadata preflight succeeds. Phase P requires Claude parent and child request evidence with a verified handoff and redaction before persistence. Codex requires evidence of assembled requests before raw persistence. The Phase P exit gate also requires completion, retry, timing, and profiling overhead evidence from real host runs. Phase 0 starts after the Phase P exit gate passes.';
 i: qa:claude_delivery_preflight.py;
 t: qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md;
@@ -810,10 +833,13 @@ l: 'Reconcile a native CLI approval and retry a retained-work rejection once';
 c: 'For a bodyless approval POST within the recovery budget, the CLI uses the same principal to read the exact proposal under current review authority and excludes self-review. After a retained-work HTTP 409, a pending tix edit is eligible for one retry. Signed reads must show the same proposal intent, completed tix status and the unchanged target base version. The service rechecks review authority and mutation constraints on the retry. Recovery returns an approved, stale or ineligible disposition confirmed by signed proposal readback for the same reviewer. An approved tix edit must name the target and exact successor revision in the receipt. A lost reply permits receipt reconciliation only. An unconfirmed recovery returns exit 3 and directs the reviewer to inspect the proposal and target before another approval. The PR 39 helper disables native recovery in its approval child to preserve the attempt count in its own receipt. Its read probes inherit the bounded caller budget and still allow one initial read at zero.';
 i: recoveryHead:crates\/cli\/src\/retry\/approval.rs, recoveryHead:crates\/cli\/src\/retry.rs,
   cliRecovery:crates\/cli\/src\/agent.rs, recoveryFollowup:integrations\/agent-turn\/scripts\/review-apply.py,
-  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py;
+  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+  cl:retry.rs, cl:retry\/approval.rs, cl:session.rs;
+c: 'If the retained-work wait ends at the recovery deadline or because of SIGINT, SIGTERM or SIGHUP before the retry, the CLI returns exit 3 with empty stdout. If the last observations still support a pending proposal, stderr reports that the CLI last saw the proposal pending. Use tix approvals show with the proposal ID to check the current decision. When retained work ends, run tix approve with the same ID only if the proposal is still pending and the reviewed version still matches.';
+c: 'During the retained-work backoff, the CLI checks for a signal between sleeps of at most 50 milliseconds. If a later read shows a changed proposal intent, a different target or base version, or an invalid proposal identity, proposer or task status, the CLI gives the general instruction to inspect the proposal and target. If a later read shows that the proposal is no longer pending, the CLI gives the same instruction if it cannot confirm the outcome.';
 t: recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs, recoveryHead:qa\/approval_recovery.py,
-  recoveryFollowup:qa\/test_review_apply.py;
-r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange.
+  recoveryFollowup:qa\/test_review_apply.py, cl:retry\/approval\/tests.rs, qa:approval_recovery.py;
+r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange, :pendingApprovalWaitChange.
 
 :cliWatchRecovery a k:;
 u: :cli;
@@ -903,11 +929,14 @@ r:seeAlso :phasedCoordinatorGuidance, :reviewedWorkflowQueueRecoveryChange.
 
 :workflowPluginQualification a k:;
 u: :agentWorkflows;
-l: 'Planned conformance gate for workflow packages and harness plugins';
-c: 'Before managed activation, require every shipped and user-supplied package and its harness plugins to declare states, roles and boundary fixtures. Run each happy path and fresh-process replay after interruption at commit, reply and notification boundaries, including disconnect, duplicate delivery, stale revision, expired lease and optional gates in both settings. Compare state, exact revision, successor role, queue membership and evidence and receipt counts across deterministic Rust transitions and supported adapters. Keep the activation check and fixtures in W2b and W2c respectively and run the full conformance suite in W5. The proposed W5 Lean pilot compares model and Rust traces for unique next role, stale-lease exclusion and idempotent replay under explicit assumptions. Host and crash-recovery tests cover I/O beyond the model. The gate, fixtures and proofs remain planned.';
-i: <AGENTS.md#qualify-workflow-packages-and-harness-plugins>, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot;
-t: q:repository_ontology.rs;
-r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :verification, :qualifyPluginsBeforeManagedActivation, :boundLeanWorkflowProofs.
+l: 'Workflow package and harness plugin conformance';
+c: 'The conformance tests require a named path and expected version and digest for each shipped Turtle package. They check both intake paths through terminal closeout, including the next state, adapter operation and required evidence. They check each combination of the phase readiness, current revision and reviewer independence inputs for each transition. They check denial for an incorrect role, an out-of-order event, an automatic event or missing evidence. The host tests run the launcher and Stop hook with a controlled CLI. They check host death before and after Stop, retry of a pending payload and no repeat delivery after local acknowledgement. They use private binding files with mode 0600, including when release checks run with umask 0002.';
+c: 'W2c plans durable per-tix state, lease-generation checks for package transitions and replay with server receipts. Verification on native SQLite and local workerd remains pending. The planned suite covers fresh-process replay after interruption at commit, reply and notification boundaries. It covers disconnect, duplicate delivery, stale revisions, expired leases and both settings for optional gates. It compares authoritative state, exact revision, successor role, queue membership and counts of evidence records and receipts across Rust transitions and supported adapters. The W2b activation check for shipped and user-supplied packages and plugins remains planned. It requires declared states, roles and test fixtures for role boundaries. W5 plans the full qualification suite and a Lean pilot that compares model and Rust traces for a unique next role, exclusion of stale leases and idempotent replay under explicit assumptions.';
+i: <AGENTS.md#qualify-workflow-packages-and-harness-plugins>, <crates/workflow/README.md>, rc:, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot;
+t: <crates/workflow/tests/handoff_conformance.rs>, qa:agent_turn.py, q:repository_ontology.rs;
+r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :hostTurnHooks, :supervisedWorkerLoop, :verification,
+  :workflowHandoffConformanceChange, :usePrivateBindingFixturesInReleaseChecks, :qualifyPluginsBeforeManagedActivation, :boundLeanWorkflowProofs,
+  w2Plan:\#2c-persist-role-handoffs-and-evidence.
 
 :reviewedPullRequestIntegration a k:;
 u: :verification;

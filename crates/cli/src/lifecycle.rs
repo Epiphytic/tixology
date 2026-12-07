@@ -46,6 +46,8 @@ struct Worker {
     public_key: String,
     created: i64,
     processes: BTreeMap<u32, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    dashboard_branches: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worktree: Option<Worktree>,
 }
@@ -345,6 +347,51 @@ pub(crate) fn managed_worker_target(profile: &str) -> Result<Option<(String, Str
     .flatten())
 }
 
+pub(crate) struct DashboardReader {
+    pub(crate) origin: String,
+    pub(crate) project: String,
+    pub(crate) branches: BTreeSet<String>,
+}
+
+pub(crate) fn dashboard_reader(pointer: &crate::agent::Pointer) -> Result<DashboardReader> {
+    inventory(false, |inventory, _| {
+        Ok(inventory
+            .workers
+            .get(&pointer.profile)
+            .filter(|worker| {
+                worker.public_key == pointer.public_key
+                    && worker.worktree.is_none()
+                    && !worker.dashboard_branches.is_empty()
+            })
+            .map(|worker| DashboardReader {
+                origin: worker.origin.clone(),
+                project: worker.project.clone(),
+                branches: worker.dashboard_branches.clone(),
+            }))
+    })?
+    .flatten()
+    .ok_or_else(|| input_error("select a provisioned dashboard reader with --viewer-identity"))
+}
+
+pub(crate) fn record_dashboard_reader(
+    profile: &str,
+    public_key: &str,
+    branches: BTreeSet<String>,
+) -> Result<()> {
+    inventory(false, |inventory, _| {
+        let worker = inventory
+            .workers
+            .get_mut(profile)
+            .filter(|worker| worker.public_key == public_key && worker.worktree.is_none())
+            .ok_or_else(|| {
+                input_error("dashboard reader identity changed before its scope was saved")
+            })?;
+        worker.dashboard_branches = branches;
+        Ok(())
+    })?
+    .ok_or_else(|| input_error("dashboard reader inventory is unavailable"))
+}
+
 pub(crate) fn worker(
     profile: &str,
     origin: &str,
@@ -437,6 +484,7 @@ fn managed_key(
                     operation: operation.to_owned(),
                     created: now()?,
                     processes: BTreeMap::new(),
+                    dashboard_branches: BTreeSet::new(),
                     worktree,
                 },
             );
@@ -753,6 +801,7 @@ mod worktree_tests {
             public_key: "worker-pin".into(),
             created: 0,
             processes: BTreeMap::new(),
+            dashboard_branches: BTreeSet::new(),
             worktree,
         };
         inventory
