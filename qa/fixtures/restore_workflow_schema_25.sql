@@ -1,4 +1,17 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TRIGGER IF EXISTS task_workflow_pins_build_dispatch_initial_guard;
+DROP TRIGGER IF EXISTS task_workflow_pins_build_dispatch_preattempt_guard;
+DROP TRIGGER IF EXISTS workflow_attempt_artifacts_build_start_guard;
+DROP TRIGGER IF EXISTS workflow_attempt_builder_evidence_build_start_guard;
+DROP TRIGGER IF EXISTS workflow_transition_receipts_build_dispatch_key_guard;
+DROP TRIGGER IF EXISTS workflow_role_lease_claims_build_dispatch_key_guard;
+DROP TRIGGER IF EXISTS workflow_attempt_receipts_build_dispatch_key_guard;
+DROP VIEW IF EXISTS workflow_build_dispatch_context;
+DROP VIEW IF EXISTS workflow_build_start_context;
+DROP VIEW IF EXISTS workflow_current_build_execution;
+DROP VIEW IF EXISTS workflow_build_dispatch_operation_keys;
+DROP TABLE IF EXISTS workflow_attempt_dispatch_receipts;
+DROP TABLE IF EXISTS workflow_attempt_build_starts;
 DROP TRIGGER IF EXISTS workflow_phase_authority_task_authorization_guard;
 DROP TRIGGER IF EXISTS workflow_phase_authority_task_authorization_update_guard;
 DROP TRIGGER IF EXISTS workflow_review_authority_task_authorization_guard;
