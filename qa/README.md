@@ -8,6 +8,33 @@ Run `python3 qa/test_build_observer.py` for the plugin observer checks, includin
 
 To exercise an already-running disposable server, set `TIXOLOGY_TEST_URL` to its origin and run `cargo test --manifest-path qa/Cargo.toml --locked`. Each invocation writes new test projects.
 
+## Local dashboard
+
+Build the native service.
+Run the dashboard's local tests.
+Run the native dashboard tests for access scope, cursor resync, status watches and response times.
+
+```sh
+cargo build --locked --manifest-path crates/native/Cargo.toml
+cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tixology --test dashboard dashboard
+cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tixology dashboard_native -- --ignored --nocapture
+cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tixology dashboard_local_reader -- --ignored
+```
+
+Install Python 3 and Git for the local activity reader test.
+For the browser test, install Node.js 22 or later and Chrome.
+If the test cannot find Chrome, set `A5_CHROME` to its executable path.
+The test uses a temporary Chrome profile and a temporary native project.
+
+```sh
+cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tixology dashboard_browser_fixture -- --ignored --nocapture
+```
+
+The browser test measures the time to show each view for 51 readable tix, 101 comments, two runs and four actions.
+The native profile also checks a 131-tix subtree against the phase view limit.
+It reports the first sample, the median of the next six samples and the maximum of those six samples.
+Run these tests outside a bound agent signing session.
+
 The root schema tests require a sqlite3 executable with FTS5. Install the Rust wasm32-unknown-unknown target and worker-build 0.9.0, and provide Node.js with npx and Python 3. Run all phase 1 checks from the repository root:
 
 ```sh
