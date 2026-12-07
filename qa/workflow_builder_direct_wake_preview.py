@@ -13,10 +13,10 @@ from urllib.parse import urlencode, urlsplit
 
 from run import JWT_CONFIG, native, worker
 from signing import OPERATOR, authorize
-from workflow_build_dispatch_preview import artifact, claim_body, commit_body, dispatch_body, start_body
-from workflow_builder_ready_preview import DIGEST, ready, ready_row
+from workflow_build_dispatch_preview import actor_race, artifact, claim_body, commit_body, dispatch_body, start_body
+from workflow_builder_ready_preview import DIGEST, from_ready, ready, ready_row
 from workflow_integration_preview import TARGET
-from workflow_phase_child_preview import node
+from workflow_phase_child_preview import node, phase, set_prerequisite
 from workflow_rework_profile import (
     BRANCH, BUILD, BUILDER, ISSUER, PROJECT, WORKFLOW, bootstrap, enroll_initial_attempt,
     enrollment_request, grant_request, review_request, signed,
@@ -25,11 +25,16 @@ from workflow_role_preview import check_schema_version
 
 CHANGES = PROJECT + "/workflow/builder-ready/changes"
 PROFILE = "builder-direct-v1"
+SCOPE_PROFILE = "builder-scope-v2"
 SCHEMA = 39
 
 
 def target(grant):
     return CHANGES + "?" + urlencode({"grant": grant})
+
+
+def scope_target(grant):
+    return target(grant) + "&profile=" + SCOPE_PROFILE
 
 
 def wake(send, grant, version, *, active=False):
@@ -322,8 +327,82 @@ def default_denial(host, options, signer):
     with TemporaryDirectory(prefix="workflow-builder-direct-wake-default-") as state, host(state, **options) as origin:
         signed(origin, signer, "POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
         signed(origin, signer, "GET", target("unallocated-builder-grant"), actor=3, expect=404)
+        signed(origin, signer, "GET", scope_target("unallocated-builder-grant"), actor=3, expect=404)
         assert get_status(origin, target("unallocated-builder-grant")) in (401, 403, 404)
     print("Default host refused signed and unsigned builder wake requests")
+
+
+def phase_wake(host, options, signer):
+    task = "inherited-phase-wake"
+    with TemporaryDirectory(prefix="workflow-builder-phase-wake-") as state:
+        with host(state, crash_on_exit=True, **options) as origin:
+            def send(*parts, **kwargs):
+                return signed(origin, signer, *parts, **kwargs)
+
+            bootstrap(send, digest=DIGEST, phase=False)
+            owner = phase(send, "release", BRANCH)
+            producer = phase(send, "provider", "/task/provider/")
+            progress = set_prerequisite(send, owner, producer)
+            progress(approved=True)
+            prefix = node(send, task)
+            send("POST", prefix + "/accept", {
+                "workflow_digest": DIGEST, "enrollment_issuer": ISSUER,
+                "integration_target": TARGET, "owning_phase_id": "release",
+            })
+            path, revision, grant, _ = enroll_initial_attempt(send, task, digest=DIGEST)
+            row = ready_row(task, revision, grant, 0)
+
+            def check(version, *, claimable, active=False):
+                wake(send, grant, version, active=active)
+                assert send("GET", scope_target(grant), actor=3) == {
+                    "profile": SCOPE_PROFILE, "version": str(version),
+                    "lease_active": active, "ready": claimable,
+                }
+
+            check(1, claimable=True)
+            before_read = send("GET", path)
+            check(1, claimable=True)
+            assert send("GET", path) == before_read
+            assert ready(send) == {"tasks": [row], "next_cursor": None}
+            missing = send("GET", scope_target("unallocated-builder-grant"), actor=4, expect=404)
+            assert send("GET", scope_target(grant), actor=4, expect=404) == missing
+            assert get_status(origin, scope_target(grant)) in (401, 403)
+            send("GET", target(grant) + "&profile=unknown", actor=3, expect=400)
+            send("GET", scope_target(grant) + "&profile=" + SCOPE_PROFILE, actor=3, expect=400)
+            progress(approved=False)
+            check(1, claimable=False)
+            assert ready(send) == {"tasks": [], "next_cursor": None}
+            claim = from_ready(row, "claim-after-phase-restore", seconds=60)
+            send("POST", path + "/leases", claim, actor=3, expect=409)
+
+        with host(state, **options) as origin:
+            check(1, claimable=False)
+            restored_revision = progress(approved=True, override=False)
+            check(1, claimable=False)
+            send("POST", owner + "/prerequisites/provider/override", {
+                "revision": "1" * 40, "reason": "Stale producer review",
+            }, expect=409)
+            send("POST", owner + "/prerequisites/provider/override", {
+                "revision": restored_revision, "reason": "Restore current reviewed producer phase",
+            })
+            check(1, claimable=True)
+            assert ready(send) == {"tasks": [row], "next_cursor": None}
+            send("POST", path + "/leases", {
+                **claim, "expected_revision": revision + 1,
+            }, actor=3, expect=409)
+
+            def contend(key):
+                return send("POST", path + "/leases", {**claim, "idempotency_key": key},
+                            actor=3, expect=(200, 409))
+
+            winner, receipt = actor_race(contend)
+            claim["idempotency_key"] = winner
+            check(2, claimable=False, active=True)
+            assert send("POST", path + "/leases", claim, actor=3) == receipt
+            check(2, claimable=False, active=True)
+            send("POST", PROJECT + f"/grants/{grant}/revoke")
+            assert send("GET", scope_target(grant), actor=3, expect=404) == missing
+    print("Scoped builder changes matched phase-blocked, restored, claimed and revoked readiness after restart")
 
 
 if __name__ == "__main__":
@@ -336,6 +415,7 @@ if __name__ == "__main__":
     mode.add_argument("--fail-alarm", action="store_true", help="requires a Workerd storage-probe build")
     mode.add_argument("--previous-config", type=Path, help="schema-38 host with the workflow preview enabled")
     mode.add_argument("--restart-active", action="store_true")
+    mode.add_argument("--phase-wake", action="store_true")
     parser.add_argument(
         "--previous-default-config", type=Path,
         help="schema-39 default host used to upgrade persisted state before the preview restart",
@@ -355,6 +435,8 @@ if __name__ == "__main__":
         alarm_rollback(host, options, signer)
     elif args.restart_active:
         restart_active(host, options, signer)
+    elif args.phase_wake:
+        phase_wake(host, options, signer)
     elif args.previous_config:
         old_default = {option: args.previous_default_config.resolve()} if args.previous_default_config else None
         upgrade(host, {option: args.previous_config.resolve()}, options, signer, previous_default=old_default)
