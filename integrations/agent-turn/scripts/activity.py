@@ -18,6 +18,7 @@ import threading
 import time
 import uuid
 
+from file_activity import CONTROL, Capture as FileCapture, request_flush
 from tix_command import recovery_options, workspace_directory
 
 MARKER = "tixology-activity-worktree"
@@ -457,7 +458,13 @@ def flush_bound(binary, env, *, deadline):
                 "SELECT origin, signer, project FROM runs WHERE id = ?", (env[RUN],),
             ).fetchone()
         remaining = deadline - time.monotonic()
-        if target is not None and remaining > 0 and current_signer(binary, env, min(1, remaining)) == target[1]:
+        if target is not None and remaining > 0 and current_signer(binary, env, min(0.5, remaining)) == target[1]:
+            remaining = max(0, deadline - time.monotonic())
+            fence_deadline = deadline - min(0.5, remaining / 3)
+            if request_flush(env.get(CONTROL), fence_deadline) is None:
+                from git_activity_capture import gap
+                now = int(time.time())
+                outbox.record(env[RUN], [gap("unavailable", now, 1)], now)
             deliver_until(outbox, binary, target, env, deadline, run=env[RUN])
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
         print("Tixology activity delivery is pending.", file=sys.stderr)
@@ -482,12 +489,15 @@ class HostRun:
         self.env = env
         self.run = run
         self.capture = None
+        self.files = None
         self.stopped = threading.Event()
         self.thread = threading.Thread(target=self.deliver, daemon=True)
 
     def start(self):
         if self.capture is not None:
             self.capture.thread.start()
+        if self.files is not None:
+            self.files.thread.start()
         self.thread.start()
 
     def deliver(self):
@@ -523,6 +533,11 @@ class HostRun:
 
     def finish(self, status):
         self.stopped.set()
+        if self.files is not None:
+            try:
+                self.files.close()
+            except (OSError, sqlite3.Error):
+                print("Tixology file activity could not finish collection.", file=sys.stderr)
         if self.capture is not None:
             try:
                 self.capture.close(final=True)
@@ -547,6 +562,7 @@ def begin_host(binary, command, binding, env):
     """Prepare local evidence before spawn. The caller starts delivery after spawn."""
     parent = env.pop(RUN, None)
     old_worktree = env.pop(WORKTREE, None)
+    env.pop(CONTROL, None)
     from git_activity_capture import Capture, gap, restore
     restore(env)
     host = {"codex": "codex", "claude": "claude_code"}.get(Path(command[0]).name)
@@ -597,6 +613,19 @@ def begin_host(binary, command, binding, env):
                 outbox.record(run, [gap("unavailable", now, 1)], now)
             except (OSError, sqlite3.Error):
                 print("Tixology Git activity is unavailable.", file=sys.stderr)
+        try:
+            real_git = host_run.capture.real if host_run.capture is not None else None
+            host_run.files = FileCapture(binary, workspace, env, outbox, run, real_git=real_git)
+        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+            now = int(time.time())
+            message = str(error) if isinstance(error, ValueError) and str(error).startswith(
+                "tixology.fileBatchSeconds "
+            ) else "native watcher unavailable"
+            print(f"Tixology file activity: {message}.", file=sys.stderr)
+            try:
+                outbox.record(run, [gap("unavailable", now, 1)], now)
+            except (OSError, sqlite3.Error):
+                print("Tixology file activity could not record the coverage gap.", file=sys.stderr)
         return host_run
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
         print("Tixology activity could not record this host launch.", file=sys.stderr)

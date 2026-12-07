@@ -1,4 +1,6 @@
 mod action_commands;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod activity_watch_files;
 mod agent;
 mod auth;
 mod claim_commands;
@@ -147,6 +149,12 @@ enum WorkflowCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(hide = true)]
+    ActivityWatchFiles {
+        root: std::path::PathBuf,
+        #[arg(long)]
+        git_dir: Option<std::path::PathBuf>,
+    },
     /// Start a temporary signing session for a local command
     #[command(subcommand)]
     Session(session::Control),
@@ -234,7 +242,7 @@ enum Command {
         /// JSON file or standard input (-)
         file: std::path::PathBuf,
     },
-    /// List available tasks
+    /// List available tasks in priority order
     Ready {
         /// Resume after this task path
         #[arg(long)]
@@ -456,6 +464,7 @@ impl Command {
             Self::Secrets(cmd) => cmd.request()?,
             Self::Trace(_)
             | Self::Workflow(_)
+            | Self::ActivityWatchFiles { .. }
             | Self::Session(_)
             | Self::Ticket(_)
             | Self::Credentials(_)
@@ -942,6 +951,20 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::ActivityWatchFiles { root, git_dir } = &options.command {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let result = activity_watch_files::run(root, git_dir.as_deref());
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let result = {
+            let _ = (root, git_dir);
+            writeln!(io::stdout().lock(), "{}", json!({"gap": "unavailable"}))
+        };
+        return if result.is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     execution_trace::begin_recovery(command.clone(), options.debug);
     let is_trace_control = matches!(options.command, Command::Trace(_));
     #[cfg(target_os = "macos")]

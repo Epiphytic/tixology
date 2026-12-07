@@ -95,6 +95,7 @@ PREFIX freshIntake: <blob/b89aae704a39aa777e230c591d28181c53b3649d/>
 PREFIX linkedRdfPlan: <blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>
 PREFIX claimIntakePage: <blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/>
 PREFIX w2a: <blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
+PREFIX handoffTests: <blob/75c6a17ce3e35626d322df736797d2407be43dda/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1224,6 +1225,26 @@ on: wf:,:queue,wa:,:workflowQueueWatches,hooks:,:supervisedWorkerLoop,v:;
 n: 'Use a shared eligibility query and a scoped snapshot with replay and resync. Preserve valid claims on restart, report failures, and qualify recovery and phase limits on native SQLite and local workerd.';
 ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-roll-out.
 
+:history :includes :boundHostLeaseRenewalChange.
+
+:boundHostLeaseRenewalChange a pr:;
+l: 'fix(agent-turn): keep bound leases alive while workers run';
+no: 54; :url <pull/54>; s: 'merged';
+m: c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032; at: '2026-12-07T05:54:39Z'^^dt:;
+f: :boundHostActivityChange;
+on: :boundHostLeaseRenewal, hooks:, :supervisedWorkerLoop, :signingSession, rg:;
+n: 'Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. A follow-up places the heartbeat subprocess in a separate session so a terminal interrupt during the attached host run does not prematurely kill that subprocess. This change reconciles both repository ontologies and the confirmed merges of PRs 51, 52, 56 and 57.';
+ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
+  qa:agent_turn.py, st:, ht:, ot:, <pull/51>, <pull/52>, <pull/54>, <pull/54/files>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032,
+  <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/57>, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63.
+
+:renewOnlyOriginalAttachedClaim a d:;
+l: 'Keep lease renewal tied to the attached child and its original claim';
+in: :boundHostLeaseRenewalChange;
+on: :boundHostLeaseRenewal, :supervisedWorkerLoop, :signingSession;
+n: 'Use the existing signer session and a private snapshot of the launch binding for bounded heartbeat requests. Stop renewal on observed exit, binding mismatch or rejection. Retry transient failures within a bounded window. Share the Stop hook delivery lock and let an in-flight request settle within its budget. Isolate the heartbeat subprocess from attached terminal interrupts while preserving its time budget. Keep the renewal outcome and observed exit status for review with signed tix status. Keep explicit completion and acknowledgement as the gates for successful handoff.';
+ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py, qa:agent_turn.py.
+
 :history :includes :phaseAcceptanceGatesPr.
 
 :phaseAcceptanceGatesPr a pr:;
@@ -1517,6 +1538,28 @@ r:seeAlso :proposeDurableRoleHandoffs, :enforceVerifiedPhaseRelease;
 ev: w2Plan:\#2c-persist-role-handoffs-and-evidence, w2Plan:\#2d-reconcile-merges-and-work-covered-by-another-ticket,
   w2Plan:\#5-qualify-and-roll-out, <pull/34>, <pull/35>, <pull/40>.
 
+:history :includes :taskPriorityChange.
+
+:taskPriorityChange a pr:;
+l: 'feat(tasks): prioritize eligible tix';
+no: 55; :url <pull/55>; s: 'merged';
+m: c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0; at: '2026-12-07T06:11:25Z'^^dt:;
+ev: <pull/55>, <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff;
+on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
+n: 'Adds task priority in schema version 16 and a priority and path index for open tix. Signed HTTP regressions exercise default and invalid values, document preservation, optimistic updates, queue eligibility and paging, and resumption after reprioritization. The SQLite fixture checks query work across out-of-scope priority levels and many granted paths. The local workerd upgrade fixture checks the default for existing tasks. The task profiler checks rank order and ready pagination for representative workloads distributed across up to 256 priority levels, and reports ready, claim, heartbeat and complete latency. This change updates both repository ontologies and reconciles the confirmed merges of PRs 51, 52 and 56.';
+ev: c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/51>, <pull/52>,
+  <blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
+  b:crates\/domain\/src\/task_revisions.rs, test:tasks.rs, b:crates\/worker\/tests\/local.py,
+  b:docs\/task-loop.md, qa:profile.py, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, st:, ht:, ot:.
+
+:rankEligibleTixByNumericPriority a d:;
+l: 'Rank eligible new tix by priority and canonical path';
+in: :taskPriorityChange;
+on: :taskPriority, :queue, :claimResume;
+n: 'Use a separate bounded integer with a shared default of 100 for new and existing tix. Keep document metadata intact. Rank eligible new tix from highest priority to lowest and break ties by canonical path. Use the same order for ready paging and new claims, while resuming a current signer’s eligible live claim first. Use a node version to fence priority-only updates without altering the live lease or pinning the priority into a work revision.';
+ev: <blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>, b:crates\/domain\/src\/forest.rs, b:crates\/domain\/src\/tasks.rs,
+  b:crates\/domain\/src\/task_revisions.rs, test:tasks.rs, b:docs\/task-loop.md.
+
 :history :includes :tixTerminologyChange.
 
 :tixTerminologyChange a pr:;
@@ -1585,6 +1628,41 @@ ev: freshIntake:integrations\/agent-turn\/hooks.json, freshIntake:integrations\/
   b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/intake-hook.py,
   b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
 
+:history :includes :workflowHandoffConformanceChange.
+
+:workflowHandoffConformanceChange a pr:;
+l: 'test(workflow): exercise shipped package and worker handoffs';
+no: 58; :url <pull/58>; s: 'merged';
+m: c:94417c5d5cae18a999ad21f3bf573f25f01f8011; at: '2026-12-07T06:38:15Z'^^dt:;
+f: :reviewedWorkflowQueueRecoveryChange, :workflowPackageValidatorChange, :boundHostLeaseRenewalChange;
+on: wf:, :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:, rg:;
+n: 'Adds conformance tests for the two shipped workflow packages and recovery tests for the agent-turn launcher and Stop hook with a controlled CLI. Changes to the plugin or its test file can start release checks. Release checks run the agent-turn suite with umask 0002. At ce4def8, the Codex and Claude trace fixture cases fail with umask 0002 because the launcher rejects the group-writable files. At aa8d5e1, the binding fixtures set file mode 0600 explicitly. The PR reports 15 workflow tests, including seven conformance tests, and two CLI workflow tests. The local run at aa8d5e1 passed all 67 agent-turn tests with umask 0002. Durable per-tix state, lease-generation checks for package transitions and replay with server receipts on native SQLite and local workerd remain pending in W2c. This PR updates both repository graphs and records the merges of PRs 54, 55, 59 and 60.';
+ev: c:94417c5d5cae18a999ad21f3bf573f25f01f8011, c:d06ff0200e6cb844323709a50958f2237e12df13,
+  c:aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22, c:472a3e08ff58e02e0ef3eecc64659cb4a667d264, <pull/58>, <pull/58/files>, c:75c6a17ce3e35626d322df736797d2407be43dda,
+  handoffTests:crates\/workflow\/README.md,
+  <blob/472a3e08ff58e02e0ef3eecc64659cb4a667d264/crates/workflow/tests/handoff_conformance.rs>,
+  handoffTests:crates\/cli\/tests\/workflow.rs, <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/qa/agent_turn.py>,
+  <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/.github/workflows/release-checks.yml>,
+  <pull/55>, c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0, <pull/59>, <pull/60>, c:3056f781d121789098a718f9028770c7f05f3820,
+  <pull/50>, w2Plan:\#2c-persist-role-handoffs-and-evidence, st:, ht:, ot:.
+
+:testShippedHandoffsAndLocalRecovery a d:;
+l: 'Check shipped handoffs and local recovery';
+in: :workflowHandoffConformanceChange;
+on: :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:;
+n: 'Require a named path and expected version and digest for each shipped Turtle package. Check each signed transition from intake to terminal closeout. Check all combinations of the three guard inputs for each transition. Check denial for an incorrect role, an out-of-order event, an automatic event, missing evidence, an unready phase, a stale revision or a reviewer who is not independent. Leave rejection events to the existing reviewer workflow. Repeat the same evaluator input and check for the same transition. Supply the next state and check that the repeated event is unavailable. With a controlled CLI, kill the host before and after Stop. Check that the launcher keeps the original binding and exit record and makes no successor claim. Kill the delivery hook with a pending payload. Check that explicit retry sends the same payload and skips it after local acknowledgement.';
+ev: <blob/472a3e08ff58e02e0ef3eecc64659cb4a667d264/crates/workflow/tests/handoff_conformance.rs>,
+  <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/qa/agent_turn.py>.
+
+:usePrivateBindingFixturesInReleaseChecks a d:;
+l: 'Use private binding fixtures in release checks';
+in: :workflowHandoffConformanceChange;
+on: :hostTurnHooks, :workflowPluginQualification, :verification;
+n: 'Set file mode 0600 on the controlled CLI binding files and the test bindings. The launcher rejects binding files that permit group or other users to write. Run the suite with umask 0002 to reproduce the runner conditions that exposed the fixture failure.';
+ev: c:ce4def8ef6731fc689277935e54fcb13a995d4da, c:aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22,
+  b:integrations\/agent-turn\/scripts\/turn_binding.py, <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/qa/agent_turn.py>,
+  <blob/aa8d5e115afc79e41a08e2b6136c7e3d11ce8c22/.github/workflows/release-checks.yml>.
+
 :history :includes :deterministicRdfUploadA3Change.
 
 :deterministicRdfUploadA3Change a pr:;
@@ -1592,13 +1670,13 @@ l: 'feat(rdf): preflight Turtle publication inputs';
 no: 53; :url <pull/53>; s: 'open';
 i: 'rdf-publication-a3';
 f: :deterministicRdfUploadA2Change, :linkedRdfPublicationPlan;
-on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:;
-n: 'Implements section A preflight and reproducible manifests for file and stdin input. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. The follow-up verifies each spool read against its manifest digest and covers altered bytes, exact and over-limit part counts and cleanup after a spool write signal. Reconciles the recorded merges of PRs 51, 52 and 56.';
+on: :rdfPublicationPreflightV1, :deterministicTurtleEncoding, rf:, :cli, rg:, v:;
+n: 'Adds offline preflight for Turtle files and stdin. A new process reproduces the manifest and packed bytes from the same input and base. Cross-process golden fixtures cover blank nodes spanning parts, collections, duplicates, Unicode, escaping, prefix redefinition and exact-fit and one-byte-over statements. Signed CLI QA checks that a malformed tail leaves the source absent and that an exact-fit document can be imported and replayed. A separate signed regression covers a 55 KiB literal on the legacy route. The readback checks cover changed bytes, the part count limit and cleanup after an interrupted spool write. Phase C1 covers scoped server lookup by manifest. Phase C4 covers resuming a server upload from a new CLI process. On head 858b57c, the second release check passed the Linux x86-64 vectors and the install job. The three laptop-ci jobs did not reach checkout.';
 ev: <pull/53>, <pull/53/files>, c:a5e504dcef3389507937e5d8ce0e21714c5f3045,
   <blob/9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md#a-freeze-the-v1-upload-format-and-cli-splitter>,
-  c:0fc81cf926675964c2089d46b78619fe128e9926, <pull/51>, c:8b74606411de2fb2808deecb572e2db5408a2dab, <pull/52>,
+  c:858b57caf27f0ed550120867fe05c4422c0aeddd, <actions/runs/47759348613/attempts/2>, rc:,
   cs:main.rs, cs:rdf_preflight.rs, b:crates\/cli\/tests\/rdf_preflight.rs, test:cli.rs,
-  c:f583631c561ae7fe3923e2dbd87f3ccd34585a3a, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/56>, st:, ht:, ot:.
+  c:f583631c561ae7fe3923e2dbd87f3ccd34585a3a, st:, ht:, ot:.
 
 :preflightCompleteRdfInputLocally a d:;
 l: 'Validate complete bounded Turtle input before remote submission';
@@ -1623,7 +1701,7 @@ m: c:9d029c7f70c2fe336b60bbce3b32fc1bcf717ea9; at: '2026-12-06T06:28:32Z'^^dt:;
 f: :scopedKnowledgePlan, er:, :freshTixIntakeChange;
 i: 'verify-rdf-ingress-and-growth';
 on: :imports,rf:,cx:,:currentOntologyIntake,:reviewedProposals,:cli,v:,rg:;
-n: 'Extends the scoped knowledge graph plan with phased delivery of a deterministic upload format, indexed immutable source revisions, staged signed publication, depth-limited retrieval and cross-host qualification. Specifies how to evaluate the ingress changes from open PR 38 and qualify the checked-in history, specification and Geas fixtures. Reconciles the recorded merges of PRs 41 and 43.';
+n: 'Extends the scoped knowledge graph plan with phased delivery of a deterministic upload format, indexed immutable source revisions, staged signed publication, depth-limited retrieval and cross-host qualification. Specifies how to evaluate the ingress changes proposed in PR 38 and qualify the checked-in history, specification and Geas fixtures. PR 38 later closed without merging. Reconciles the recorded merges of PRs 41 and 43.';
 ev: <pull/44>, <pull/44/files>, linkedRdfPlan:, <pull/38>, <pull/41>, <pull/43>, st:, ht:, ot:.
 
 :planRepeatableRdfUpload a d:;
@@ -1801,7 +1879,7 @@ m: c:8b74606411de2fb2808deecb572e2db5408a2dab; at: '2026-12-06T08:24:03Z'^^dt:;
 f: :agentActivityPlan, :boundHostActivityChange;
 on: :boundGitActivity, :boundHostActivity, :taskActionEvidence, hooks:, rg:;
 n: 'Delivers Git evidence from phase 3 of the agent activity dashboard plan. Adds host-local command and ref observations under the existing A2 outbox binding. Extends the version 1 Git ref payload to distinguish repository and worktree scopes and to represent a symbolic HEAD change at the same object ID. Keeps separate author and commit timestamps. Twelve real Git fixtures exercise custom hooks, read and failure evidence, external changes, symbolic HEAD transitions, simultaneous linked worktrees, exclusion, batch receipts and unavailable storage. Independent Claude review identified two gaps. Follow-up regressions verify that a newly excluded ref produces a gap without exposing its name and that an unavailable collector import preserves Git output and exit status. A broader independent review reproduced cross-task shared-ref name exposure and false HEAD attribution after a transient nested run. The collector now fences snapshot comparisons with local run presence, suppresses ambiguous evidence and resets its baseline. A SQLite contention fixture verifies that successful collection resumes with a coverage gap before reporting further changes. A separate fixture verifies that a continuing observation failure records its closing interval when the checkout returns. The launcher fixture checks distinct signed runs across a supervised handoff. The eight signed HTTP action tests passed on native SQLite and local workerd, including round-trip and exact replay of real collector envelopes, acceptance of symbolic targets and rejection of invalid scope or unknown fields. Reconciles both repository ontologies and records the verified merge of PR 49.';
-ev: <pull/52>, <pull/52/files>, c:42ac9c5473184e868dacae59fd39d85c709fe1df,
+ev: <pull/52>, <pull/52/files>, c:8b74606411de2fb2808deecb572e2db5408a2dab, c:42ac9c5473184e868dacae59fd39d85c709fe1df,
   <blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#3-capture-git-evidence>,
   b:integrations\/agent-turn\/scripts\/git_activity_capture.py, b:integrations\/agent-turn\/scripts\/activity.py,
   b:integrations\/agent-turn\/scripts\/agent-launch.py, b:crates\/domain\/src\/actions\/input.rs,
@@ -1839,7 +1917,7 @@ i: 'rdf-publication-a2';
 f: :deterministicRdfUploadA1Change, :linkedRdfPublicationPlan;
 on: :orderedRdfPackingV1, :deterministicTurtleEncoding, rg:;
 n: 'Implements section A packing and manifest in the shared Rust RDF codec. Golden vectors fix manifest bytes and the digests for single-part and multipart inputs. A compile-time check keeps the maximum raw part and manifest sizes under 64 KiB. Regression tests cover repeated triples across the statement boundary, exact-fit and oversized statements, and manifest bounds. The release profiling test exercised the checked-in graphs before PR association (1,072 specification statements and 2,547 history statements), representative generated statement counts, and exact and over-limit inputs. Reconciles the recorded merge of PR 49.';
-ev: <pull/51>, <pull/51/files>, linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
+ev: <pull/51>, <pull/51/files>, c:0fc81cf926675964c2089d46b78619fe128e9926, linkedRdfPlan:, b:src\/rdf.rs, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs,
   <pull/49>, c:eda2748d2bd9072169c89a0e1c6d35c0a5f80452, st:, ht:, ot:.
 
 :bindOrderedRdfPartDigests a d:;
@@ -1854,7 +1932,8 @@ ev: linkedRdfPlan:, b:src\/rdf\/packing.rs, b:crates\/cli\/tests\/rdf_packing.rs
 
 :reviewedWorkflowQueueRecoveryChange a pr:;
 l: 'docs(workflow): recover the queue and qualify durable handoffs';
-no: 57; :url <pull/57>; s: 'open';
+no: 57; :url <pull/57>; s: 'merged';
+m: c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63; at: '2026-12-07T05:50:21Z'^^dt:;
 f: :workflowHandoffPlan, :workflowOntologyHandoffsPlan;
 on: :queueRecoveryGuidance, :workflowPluginQualification, :reviewedPullRequestIntegration, wf:, :phaseAcceptanceGates, :workflowPackageEvaluation,
   :handoff, :queue, lr:, :workflowQueueWatches, :phasedCoordinatorGuidance, :recoveryReports, v:, rg:;
@@ -1897,6 +1976,40 @@ on: :projectPurpose, :claimContext, :currentOntologyIntake;
 n: 'Current scoped intake lets a worker revisit accepted project knowledge with each claim while retaining pinned execution context. Use visibility checks when grounding agents in linked intent and when discovering intersecting work. Record active-tix intersection discovery as a product goal until intake implements it.';
 ev: b:docs\/intent-at-intake.md, test:agent_context.rs, st:.
 
+:history :includes :boundFileActivityChange.
+
+:boundFileActivityChange a pr:;
+no: 60; :url <pull/60>; s: 'merged';
+m: c:3056f781d121789098a718f9028770c7f05f3820; at: '2026-12-07T06:25:09Z'^^dt:;
+l: 'feat(agent-turn): batch worktree file activity';
+i: 'agent-activity-dashboard-file-batches';
+f: :agentActivityPlan, :boundHostActivityChange, :taskActionEvidencePr;
+on: :boundFileActivity, :boundHostActivity, :taskActionEvidence, rg:;
+n: 'Implements phase 4 of the agent activity dashboard plan on base e8ceffc. Adds a native watcher, bounded path batching and a flush before hook-driven completion and at launcher exit. Linux tests exercise directory replacement before registration, events from a directory moved outside the worktree, the directory watch limit and removal of stale watches after overflow. The shared native fixture exercises notification delivery, symlink exclusion and flush order on Linux and macOS. Python fixtures exercise path rules, batching, fences, overlap, restart and handoff. The signed activity fixture passed on native SQLite and local workerd. Each host returned the receipt for the accepted file batch on replay and rejected the pending file batch and exit under the superseded claim generation. The first append left the tix status unchanged. Updates both repository graphs and records the merge of PR 57.';
+n: 'The local-outbox profile in qa/file_activity.py used workloads of 0, 50 and 2,000 files on Linux and macOS. In those runs, each host kept 0, 50 and 496 changes, respectively. At 2,000 files, each host wrote four file batches. The overflow gaps counted 3,024 dropped observations on Linux and 2,058 on macOS.';
+n: 'At b1e5fd0, five Rust unit tests, five native integration tests and 21 Python fixtures with the native watcher passed on Linux. The native integration fixture and 21 Python fixtures with the native watcher passed on macOS. The new Linux integration tests check that moving the worktree root away and back reports persistent incomplete coverage. They also check that a mixed-case target directory with 600 child directories leaves enough watch slots to report a source file change. A Python fixture checks that the persistent gap is reported in later windows.';
+ev: <pull/60>, <pull/60/files>, c:862fccaea5e1e0eb8e42f1d2377900af62bc4321, c:b1e5fd02b93e01082c1f94f10ed80608ce5028c4, c:ca6381c17168ea3fe25262deb6bd0e0b462445cc, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63, <pull/57>,
+  <blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#4-batch-file-activity>,
+  <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/tests/activity_watch_files.rs>,
+  <blob/3056f781d121789098a718f9028770c7f05f3820/integrations/agent-turn/scripts/file_activity.py>, b:integrations\/agent-turn\/scripts\/activity.py,
+  b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/README.md\#record-file-activity,
+  <blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>, qa:agent_turn.py, qa:agent_activity.py, st:, ht:, ot:.
+
+:batchEligibleFileChangesWithinRun a d:;
+l: 'Apply path rules and batch eligible file changes within one run';
+in: :boundFileActivityChange;
+on: :boundFileActivity, :boundHostActivity, :taskActionEvidence;
+n: 'Check the endpoints of a rename separately so that an eligible endpoint can remain in the batch. Preserve path spelling and apply Git ignore and private path rules before delivery. Set limits on pending observations and outgoing batches. Cut the pending window before hook-driven completion and at launcher exit. Keep the original run and claim generation for delivery and replay. Retry one pending outbox write before later writes. Use coverage gaps for overlap, overflow, incomplete fences and loss of observations across a watcher restart or an unobserved exit.';
+ev: <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/integrations/agent-turn/scripts/file_activity.py>,
+  b:integrations\/agent-turn\/scripts\/activity.py, <blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>, qa:agent_turn.py, qa:agent_activity.py.
+
+:anchorLinuxFileActivityWatches a d:;
+l: 'Register Linux directory watches from open descriptors';
+in: :boundFileActivityChange;
+on: :boundFileActivity;
+n: 'Open child directories relative to their parent descriptors without following symlinks. Register each watch through its descriptor. Check that the path still identifies the same directory before and after registration and when processing an event. Remove moved or invalid watches to prevent reporting outside paths under their former worktree names. Skip a fixed list of build and private directory names during traversal and directory event processing to keep watch slots available. Match these names without regard to ASCII case. Report a gap for a child that disappears or becomes a non-directory during registration. Keep reporting unavailable coverage until the watcher restarts if the root watch is lost, registration reaches a limit, or an error prevents Git metadata checks on a watched directory. Other errors when opening or registering a child also cause persistent incomplete coverage. After inotify reports overflow, remove old worktree watches and rebuild from the original root descriptor if it is still available at the worktree path. A failed rebuild also causes persistent incomplete coverage.';
+ev: <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/src/activity_watch_files/linux.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/crates/cli/tests/activity_watch_files.rs>, <blob/3056f781d121789098a718f9028770c7f05f3820/qa/file_activity.py>.
+
 :documentPurposeForPeopleAndAgents a d:;
 l: 'Use separate entry points for people and agents';
 in: :documentContinuousDeliveryPurposeChange;
@@ -1924,3 +2037,20 @@ in: :reviewedWorkflowQueueRecoveryChange;
 on: :reviewedPullRequestIntegration, v:;
 n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
 ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.
+
+:history :includes :devTestDeploymentChange.
+
+:devTestDeploymentChange a pr:;
+l: 'docs(agents): authorize dev deployments for testing';
+no: 59; :url <pull/59>; s: 'merged';
+m: c:9d30b08c55f102311bc883c581a32c8f5bd09700; at: '2026-12-07T06:04:13Z'^^dt:;
+on: :devTestDeployment, cfsite:, rg:;
+n: 'Records standing authorization for dev test deployments and scoped canaries. Updates both repository ontologies and records the merge of PR 54.';
+ev: <pull/59/files>, c:6d5668b3a3727f262b7f120cf16030d51471dcac, <pull/54>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032, st:, ht:, ot:.
+
+:authorizeDevTestDeployments a d:;
+l: 'Authorize dev test deployments and scoped canaries';
+in: :devTestDeploymentChange;
+on: :devTestDeployment, cfsite:;
+n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
+ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.

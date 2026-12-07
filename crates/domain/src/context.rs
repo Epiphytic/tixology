@@ -59,7 +59,7 @@ entries(kind, id) AS (
     WHERE e.kind = 'records' AND substr(n.path, 1, 9) = '/history/'
       AND EXISTS (SELECT 1 FROM branches b WHERE substr(n.path, 1, length(b.path)) = b.path)
 )
-SELECT e.kind, e.id, n.path, n.title, n.document, n.version,
+SELECT e.kind, e.id, n.path, n.title, n.document, n.version, n.priority,
        (SELECT count(*) FROM specs) AS spec_count
 FROM entries e JOIN nodes n ON n.id = e.id
 ORDER BY e.kind, e.id";

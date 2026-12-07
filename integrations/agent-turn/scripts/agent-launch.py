@@ -15,6 +15,7 @@ from intake import (
     CONTEXT, HOSTS, launch_environment, prepare_command, read_context, read_result,
     require_startup, resume_target, save_payload,
 )
+from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
 from trace_context import configure, dropped
 from turn_binding import read_binding
@@ -38,17 +39,39 @@ def attached_host(binary, command):
     )
     if registered.returncode:
         return registered.returncode
+    exec_ready(env)
     os.execvpe(command[0], command, env)
 
 
-def launch(binary, runner, command, env=None, *, activity_host=None):
+def launch(binary, runner, command, env=None, *, activity_host=None, binding=None):
     activity = None
-    if env is not None and activity_host is not None:
-        binding = read_binding(Path(env["TIXOLOGY_TURN_BINDING"]), activity=True)
+    heartbeat = None
+    read_fd = write_fd = None
+    if binding is not None:
+        path = Path(env["TIXOLOGY_TURN_BINDING"])
+        if read_binding(path, activity=True) != binding:
+            raise ValueError("the launch binding changed after verified intake")
         activity = begin_host(binary, activity_host, binding, env)
-    child = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), runner, *command], env=env,
-    )
+    try:
+        if binding is not None:
+            heartbeat = LeaseHeartbeat(binary, env, binding)
+            read_fd, write_fd = os.pipe()
+            env = {**env, ATTACHED_FD: str(write_fd)}
+            env.pop("TIXOLOGY_LEASE_TOKEN", None)
+        fds = () if write_fd is None else (write_fd,)
+        child = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), runner, *command],
+            env=env, pass_fds=fds,
+        )
+    except BaseException:
+        if read_fd is not None:
+            os.close(read_fd)
+        if activity is not None:
+            activity.finish(None)
+        raise
+    finally:
+        if write_fd is not None:
+            os.close(write_fd)
 
     def forward(signum, _frame):
         if child.poll() is None:
@@ -60,8 +83,20 @@ def launch(binary, runner, command, env=None, *, activity_host=None):
     try:
         if activity is not None:
             activity.start()
-        status = child.wait()
+        if heartbeat is None:
+            status = child.wait()
+        else:
+            heartbeat.record("running", child.pid)
+            status = heartbeat.wait(child, read_fd)
+    except BaseException:
+        if child.poll() is None:
+            child.kill()
+        child.wait()
+        raise
     finally:
+        if heartbeat is not None:
+            os.close(read_fd)
+            heartbeat.record("review_required", child.pid, child.poll())
         if activity is not None:
             activity.finish(status)
         for signum, handler in handlers.items():
@@ -122,11 +157,11 @@ def main(arguments):
     if options.loop and host_name != "codex" and resume_target(host):
         raise ValueError("a managed tix worker requires a fresh host context")
     if supervised:
-        def launch_ticket(env):
+        def launch_ticket(env, binding):
             signing_preflight(binary, host, env)
             if host_name in HOSTS:
                 env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, env=env)
-            return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host)
+            return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host, binding=binding)
 
         return serve(binary, options.loop, options.max_tickets,
                      lambda: signing_preflight(binary, host), launch_ticket)
@@ -135,7 +170,7 @@ def main(arguments):
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
     if selected and host_name in HOSTS:
         path = Path(selected)
-        binding = read_binding(path)
+        binding = read_binding(path, activity=True)
         env = launch_environment(host, path, managed=False)
         pinned = read_context(binary, binding, env, view="context")
         revision = pinned["revision"]
@@ -152,7 +187,7 @@ def main(arguments):
                 "task": task, "revision": revision, "context": pinned, "intake": intake,
             })
             env.update({CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(Path(__file__).with_name("turn-update.py"))})
-            return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host)
+            return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host, binding=binding)
     return launch(binary, "--attached-host", host)
 
 

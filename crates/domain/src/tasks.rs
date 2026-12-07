@@ -33,11 +33,11 @@ WHERE l.parent_id IS NULL ORDER BY g.branch";
 
 const READY_TASKS: &str = concat!(
     "
-SELECT n.id, n.path, n.title, n.document, n.version, s.assignee
-FROM nodes n INDEXED BY open_task_paths
+SELECT n.id, n.path, n.title, n.document, n.version, n.priority, s.assignee
+FROM nodes n INDEXED BY open_task_priorities
 LEFT JOIN task_state s ON s.task_id = n.id
 WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
-  AND n.path >= ?3 AND n.path < ?4 AND n.path != ?5
+  AND n.priority = ?7 AND n.path >= ?3 AND n.path < ?4 AND n.path != ?5
   AND (s.assignee IS NULL OR s.assignee = ?2)
   AND ",
     accepted_phase_gate!(),
@@ -232,35 +232,94 @@ impl Operation<'_> {
     }
 
     fn ready_queue(&self, after: &str, limit: u16) -> Result<Vec<Value>, Failure> {
-        let mut tasks = Vec::new();
         let pool_reads = self.pool_reads(Some("task"), None)?;
-        for branch in
-            accessible_queue_branches(self.db, self.req.now, &self.req.principal, pool_reads)?
-        {
-            let branch = branch.as_str();
-            // '/' falls immediately before '0' in SQLite's BINARY collation.
-            // Therefore all paths below this grant fit in one range.
-            let upper = format!(
-                "{}0",
-                branch.strip_suffix('/').ok_or_else(Failure::internal)?
-            );
-            if after >= upper.as_str() {
-                continue;
-            }
-            tasks.extend(self.query(
-                READY_TASKS,
-                &[
-                    json!(self.req.now),
-                    json!(self.req.principal),
-                    json!(branch.max(after)),
-                    json!(upper),
-                    json!(after),
-                    json!(usize::from(limit) - tasks.len()),
-                ],
-            )?);
-            if tasks.len() == usize::from(limit) {
+        let branches =
+            accessible_queue_branches(self.db, self.req.now, &self.req.principal, pool_reads)?;
+        if branches.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let after_priority = if branches.iter().any(|branch| after.starts_with(branch)) {
+            self.query(
+                "SELECT priority FROM nodes WHERE path = ?1",
+                &[json!(after)],
+            )?
+            .pop()
+            .map(|row| row["priority"].as_i64().ok_or_else(Failure::internal))
+            .transpose()?
+        } else {
+            None
+        };
+        // '/' falls immediately before '0' in SQLite's BINARY collation, so
+        // descendants of each grant fit in one half-open path range.
+        let ranges = branches
+            .iter()
+            .map(|branch| {
+                let path = branch.strip_suffix('/').ok_or_else(Failure::internal)?;
+                Ok((branch.as_str(), format!("{path}0")))
+            })
+            .collect::<Result<Vec<_>, Failure>>()?;
+        let mut below = after_priority.unwrap_or(i64::from(u8::MAX)) + 1;
+        let mut tasks = Vec::new();
+        // Only visit occupied priority levels. The same index then seeks directly
+        // to the granted path range at each level.
+        loop {
+            let row = self
+                .query(
+                    "SELECT max(priority) AS priority FROM nodes
+                 WHERE task_open = 1 AND substr(path, 1, 6) = '/task/' AND priority < ?1",
+                    &[json!(below)],
+                )?
+                .pop()
+                .ok_or_else(Failure::internal)?;
+            let Some(priority) = row["priority"].as_i64() else {
                 break;
+            };
+            // A path with no accessible row keeps the legacy path seek.
+            let cursor = if after_priority.is_none_or(|rank| rank == priority) {
+                after
+            } else {
+                ""
+            };
+            let mut remaining =
+                &ranges[ranges.partition_point(|(_, upper)| upper.as_str() <= cursor)..];
+            while let Some(((lower, upper), rest)) = remaining.split_first() {
+                let page = self.query(
+                    READY_TASKS,
+                    &[
+                        json!(self.req.now),
+                        json!(self.req.principal),
+                        json!((*lower).max(cursor)),
+                        json!(upper),
+                        json!(cursor),
+                        json!(usize::from(limit) - tasks.len()),
+                        json!(priority),
+                    ],
+                )?;
+                remaining = rest;
+                if page.is_empty() && !remaining.is_empty() {
+                    // A separate index seek can skip all grant ranges before
+                    // the next occupied path, even if it is outside our grants.
+                    let next = self.query(
+                        "SELECT path FROM nodes INDEXED BY open_task_priorities
+                         WHERE task_open = 1 AND substr(path, 1, 6) = '/task/'
+                           AND priority = ?1 AND path >= ?2
+                         ORDER BY path LIMIT 1",
+                        &[json!(priority), json!(upper)],
+                    )?;
+                    let Some(row) = next.first() else {
+                        break;
+                    };
+                    let path = row["path"].as_str().ok_or_else(Failure::internal)?;
+                    remaining = &remaining
+                        [remaining.partition_point(|(_, upper)| upper.as_str() <= path)..];
+                }
+                tasks.extend(page);
+                if tasks.len() == usize::from(limit) {
+                    return Ok(tasks);
+                }
             }
+            below = priority;
         }
         Ok(tasks)
     }
@@ -1080,6 +1139,50 @@ mod tests {
         let baseline = queue_steps(&db);
         seed_tasks(&mut db, "/task/scope/a-done-", 10_000, false);
         assert!(queue_steps(&db) <= baseline + 20);
+    }
+
+    #[test]
+    fn claim_next_skips_out_of_scope_priorities_across_many_grants() {
+        let db = queue_fixture();
+        let baseline = queue_steps(&db);
+        db.conn.execute_batch(
+            "WITH RECURSIVE numbers(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 2000)
+             INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth)
+             SELECT printf('grant-%04d', i), 'operator', 'caller', 'task',
+                    printf('/task/empty-%04d/', i), 5, 1, 1 FROM numbers;
+             UPDATE nodes SET priority = 0 WHERE id = 'target';",
+        ).unwrap();
+        let grants_only = queue_steps(&db);
+        db.conn.execute_batch(
+            "WITH RECURSIVE priorities(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM priorities WHERE i < 255)
+             INSERT INTO nodes (id, path, title, priority, accepted_at)
+             SELECT printf('hidden-%03d', i), printf('/task/zz-hidden/%03d/', i), 'Fixture', i, 1
+             FROM priorities;",
+        ).unwrap();
+        let with_hidden_priorities = queue_steps(&db);
+        assert!(grants_only > baseline);
+        assert!(with_hidden_priorities < grants_only + 25_000);
+    }
+
+    #[test]
+    fn claim_next_bounds_probes_for_interleaved_hidden_tasks() {
+        let db = queue_fixture();
+        db.conn.execute_batch(
+            "WITH RECURSIVE numbers(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 64)
+             INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth)
+             SELECT printf('grant-%04d', i), 'operator', 'caller', 'task',
+                    printf('/task/g%04d-visible/', i), 5, 1, 1 FROM numbers;
+             UPDATE nodes SET priority = 0 WHERE id = 'target';",
+        ).unwrap();
+        let baseline = queue_steps(&db);
+        db.conn.execute_batch(
+            "WITH RECURSIVE ranges(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM ranges WHERE i < 64),
+             ranks(j) AS (VALUES (1) UNION ALL SELECT j + 1 FROM ranks WHERE j < 16)
+             INSERT INTO nodes (id, path, title, priority, accepted_at)
+             SELECT printf('hidden-%04d-%03d', i, j), printf('/task/g%04d-hidden/%03d/', i, j),
+                    'Fixture', j, 1 FROM ranges CROSS JOIN ranks;",
+        ).unwrap();
+        assert!(queue_steps(&db) < baseline + 75_000);
     }
 
     #[test]

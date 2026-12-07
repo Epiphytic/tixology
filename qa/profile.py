@@ -19,19 +19,36 @@ SECRET = f"{1:064x}"  # Disposable fixture operator, used only on loopback.
 
 
 def profile_tasks(call, count):
+    ranks = []
     for i in range(count + 1):
         node_id = f"task{i}"
-        call("POST", "/nodes", {"id": node_id, "path": f"/task/{i:08d}/", "title": node_id}, 201)
-    measurements = {"claim-next": [], "heartbeat": [], "complete": []}
-    for i in range(count + 1):
+        priority = i % 256
+        call("POST", "/nodes", {
+            "id": node_id, "path": f"/task/{i:08d}/", "title": node_id, "priority": priority,
+        }, 201)
+        ranks.append((-priority, i))
+    ordered = [f"task{i}" for _, i in sorted(ranks)]
+
+    _, first_page = call("GET", "/tasks/ready", None, 200)
+    assert [task["id"] for task in first_page] == ordered[:100]
+    if len(ordered) > 100:
+        _, second_page = call("GET", "/tasks/ready?after=" + first_page[-1]["path"], None, 200)
+        assert [task["id"] for task in second_page] == ordered[100:200]
+
+    print(f"task queue workload: {len(ordered)} tasks, {min(len(ordered), 256)} priority levels", flush=True)
+    measurements = {"ready page": [], "claim-next": [], "heartbeat": [], "complete": []}
+    for i, expected in enumerate(ordered):
+        ready_time, page = call("GET", "/tasks/ready", None, 200)
+        assert [task["id"] for task in page] == ordered[i:i + 100]
         claimed, lease = call("POST", "/tasks/claim-next", {"lease_seconds": 30}, 200)
         node_id = lease["task"]["id"]
-        if node_id != f"task{i}":
+        if node_id != expected:
             raise RuntimeError(f"unexpected claim order: {node_id}")
         task = f"/tasks/{node_id}"
         renewed, _ = call("POST", task + "/heartbeat", {"lease_seconds": 30, "token": lease["token"]}, 200)
         completed, _ = call("POST", task + "/complete", {"token": lease["token"]}, 200)
         if i:
+            measurements["ready page"].append(ready_time)
             measurements["claim-next"].append(claimed)
             measurements["heartbeat"].append(renewed)
             measurements["complete"].append(completed)

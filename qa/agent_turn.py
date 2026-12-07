@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import runpy
+import signal
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -26,13 +27,23 @@ class AgentTurn(unittest.TestCase):
         self.directory = Path(temporary.name).resolve()
         self.binding = self.directory / "binding.json"
         self.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": "c"}))
+        self.binding.chmod(0o600)
         self.lifecycle_log = self.directory / "lifecycle.jsonl"
         self.binary_log = self.directory / "deliveries.jsonl"
         self.trace_log = self.directory / "trace.jsonl"
         binary = self.directory / "tix"
         binary.write_text(
             f"#!{sys.executable}\n"
-            "import json, os, sys, time\n"
+            "import json, os, signal, sys, time\n"
+            "if sys.argv[1:2] == ['activity-watch-files']:\n"
+            "    print(json.dumps({'ready': True}), flush=True)\n"
+            "    emitted = False\n"
+            "    for request in sys.stdin:\n"
+            "        if not emitted and os.path.isfile('started'):\n"
+            "            print(json.dumps({'op': 'create', 'path': 'started'}), flush=True)\n"
+            "            emitted = True\n"
+            "        print(json.dumps({'flushed': True}), flush=True)\n"
+            "    sys.exit(0)\n"
             "with open(os.environ['TEST_BUDGET_LOG'], 'a') as output:\n"
             "    print(json.dumps([sys.argv[1:3], os.environ.get('TIXOLOGY_RECOVERY_BUDGET_MS')]), file=output)\n"
             "if sys.argv[1:] == ['session', 'check']:\n"
@@ -107,6 +118,7 @@ class AgentTurn(unittest.TestCase):
             "    if os.environ.get('TEST_ACTIONS_LOG'):\n"
             "        binding.update(origin='https://example.invalid', signer='a' * 64, generation='b' * 64)\n"
             "    path.write_text(json.dumps(binding))\n"
+            "    path.chmod(0o600)\n"
             "    print(json.dumps(dict(task=dict(id=ticket), claim_id=ticket, revision=1, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/revision/' in sys.argv[3]:\n"
@@ -141,6 +153,22 @@ class AgentTurn(unittest.TestCase):
             "    rows = [] if after >= 5 else [dict(sequence=5,kind='comment',comment='UNTRUSTED')]\n"
             "    print(json.dumps(dict(updates=rows,cursor=5,next_cursor=None)))\n"
             "    sys.exit(0)\n"
+            "if sys.argv[1] == 'heartbeat':\n"
+            "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
+            "    assert 'TIXOLOGY_LEASE_TOKEN' not in os.environ\n"
+            "    binding = json.loads(Path(os.environ['TIXOLOGY_TURN_BINDING']).read_text())\n"
+            "    assert sys.argv[2:] == [binding['ticket'], '--lease-seconds', '900']\n"
+            "    if os.environ.get('TEST_HEARTBEATS'):\n"
+            "        with open(os.environ['TEST_HEARTBEATS'], 'a') as output: print(json.dumps(binding), file=output)\n"
+            "    if os.environ.get('TEST_HEARTBEAT_TRANSIENT') and len(Path(os.environ['TEST_HEARTBEATS']).read_text().splitlines()) == 1:\n"
+            "        sys.exit(3)\n"
+            "    if os.environ.get('TEST_HEARTBEAT_FINISHED'):\n"
+            "        time.sleep(1.5)\n"
+            "        Path(os.environ['TEST_HEARTBEAT_FINISHED']).touch()\n"
+            "    if os.environ.get('TEST_HEARTBEAT_LOST'):\n"
+            "        print('private service diagnostic', file=sys.stderr)\n"
+            "        sys.exit(1)\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1] == 'status':\n"
             "    rows = [json.loads(row)[1] for row in Path(os.environ['TEST_BINARY_LOG']).read_text().splitlines()]\n"
             "    done = any(row['ticket'] == sys.argv[2] and row.get('state') == 'completed' for row in rows)\n"
@@ -157,6 +185,7 @@ class AgentTurn(unittest.TestCase):
             "        profile = os.environ.get('TIXOLOGY_PROFILE') or json.loads(os.environ['TEST_WORKSPACE'])['profile']\n"
             "        if os.getcwd() == os.environ.get('TEST_OTHER_WORKSPACE'): profile = 'different-worktree'\n"
             "    print(json.dumps([profile, json.load(sys.stdin)]), file=output)\n"
+            "if os.environ.get('TEST_KILL_DELIVERY_HOOK'): os.kill(os.getppid(), signal.SIGKILL)\n"
             "time.sleep(float(os.environ.get('TEST_DELAY', '0')))\n"
             "sys.exit(int(os.environ.get('TEST_EXIT_STATUS', '0')))\n"
         )
@@ -189,7 +218,7 @@ class AgentTurn(unittest.TestCase):
             [sys.executable, str(HOOK), mode],
             input=json.dumps(event or self.codex),
             env={**self.env, **overrides}, cwd=self.directory,
-            capture_output=True, text=True,
+            capture_output=True, text=True, timeout=30,
         )
 
     def deliveries(self):
@@ -213,6 +242,8 @@ class AgentTurn(unittest.TestCase):
             "from pathlib import Path\n"
             "if os.environ.get('TEST_ACTIONS_WAIT_FOR_HOST'):\n"
             "    Path(os.environ['TEST_ACTIONS_WAIT_FOR_HOST']).touch()\n"
+            "if os.environ.get('TEST_ACTIONS_FILE'):\n"
+            "    Path('started').touch()\n"
             f"event = {event!r}\n"
             f"subprocess.run([sys.executable, {str(HOOK.with_name('intake-hook.py'))!r}], check=True, "
             "input=json.dumps(dict(hook_event_name='SessionStart', source='startup', "
@@ -279,6 +310,17 @@ class AgentTurn(unittest.TestCase):
                 "SELECT delivery, reason FROM queue WHERE kind = 'run_end'"
             ).fetchone(), ("undelivered", "action_stale_claim"))
 
+    def test_file_batch_delivers_before_completion_inside_one_interval(self):
+        registration, start, files, complete, end = self.launch_activity_fixture(
+            TEST_ACTIONS_WAIT_FOR_HOST=str(self.directory / "started"),
+            TEST_ACTIONS_FILE="1", TEST_ACTIONS_COMPLETE="1", TIXOLOGY_TURN_STATE="completed",
+        )
+        self.assertEqual(files[1]["run_id"], registration[1]["run_id"])
+        self.assertEqual(files[1]["events"][0]["payload"], {"changes": [
+            {"operation": "create", "path": "started"},
+        ]})
+        self.assertEqual(complete[0], "complete")
+
     def test_trace_captures_only_observed_prompt_and_records_unknown_context(self):
         for host in ("codex", "claude"):
             with self.subTest(host=host):
@@ -302,6 +344,7 @@ class AgentTurn(unittest.TestCase):
                 self.assertNotIn("DO_NOT_OPEN", self.trace_log.read_text())
                 self.binding = self.directory / f"after-{host}.json"
                 self.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": host}))
+                self.binding.chmod(0o600)
                 self.env["TIXOLOGY_TURN_BINDING"] = str(self.binding)
 
     def test_claude_drops_followup_callback_with_same_prompt_id(self):
@@ -357,6 +400,7 @@ class AgentTurn(unittest.TestCase):
             if host == "antigravity":
                 self.binding = self.directory / "other.json"
                 self.binding.write_text(json.dumps(dict(project="p", ticket="t", claim="other")))
+                self.binding.chmod(0o600)
                 self.env["TIXOLOGY_TURN_BINDING"] = str(self.binding)
             result = self.invoke(event, mode="comments")
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -575,6 +619,24 @@ class AgentTurn(unittest.TestCase):
         self.assertEqual(deliveries[1][1]["comment"], "verified")
         self.assertNotIn("state", deliveries[2][1])
 
+    def test_delivery_hook_death_replays_unacknowledged_payload_after_restart(self):
+        first = self.invoke(TEST_KILL_DELIVERY_HOOK="1", TIXOLOGY_TURN_STATE="completed",
+                            TIXOLOGY_TURN_COMMENT="completion receipt lost")
+        self.assertEqual(first.returncode, -signal.SIGKILL, first.stderr)
+        [attempt] = self.deliveries()
+        self.assertEqual(attempt[1]["state"], "completed")
+        self.assertEqual(attempt[1]["comment"], "completion receipt lost")
+        [row] = json.loads(self.invoke(mode="status").stdout)
+        self.assertEqual(row["delivery"], "pending")
+
+        accepted = self.invoke(mode="retry", TIXOLOGY_TURN_COMMENT="replacement text")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(self.deliveries(), [attempt, attempt])
+        [row] = json.loads(self.invoke(mode="status").stdout)
+        self.assertEqual(row["delivery"], "accepted")
+        self.assertEqual(self.invoke(mode="retry").returncode, 0)
+        self.assertEqual(self.deliveries(), [attempt, attempt])
+
     def test_concurrent_stop_is_durable_while_another_delivery_runs(self):
         with ThreadPoolExecutor(max_workers=1) as executor:
             first = executor.submit(self.invoke, TEST_DELAY="1")
@@ -602,14 +664,15 @@ class AgentTurn(unittest.TestCase):
         lifecycle = [json.loads(line) for line in self.lifecycle_log.read_text().splitlines()]
         self.assertEqual(lifecycle, [["attach", "--pid", host_pid.read_text()], ["gc"]])
 
-    def worker_loop(self, complete, *, activity=False):
+    def worker_loop(self, complete, *, activity=False, fast_heartbeats=False, death=None):
         launcher = HOOK.with_name("agent-launch.py")
         state_dir = Path(tempfile.mkdtemp(prefix="worker-", dir=self.directory))
         fake_host = self.directory / ("claude" if activity else "fake-host.py")
         fake_host.write_text(f"#!{sys.executable}\n" + """
-import json, os, subprocess, sys
+import json, os, signal, subprocess, sys
 from pathlib import Path
 hook, action = sys.argv[-2:]
+death = os.environ.get('TEST_HOST_DEATH')
 if os.environ.get("TIXOLOGY_INTAKE_HOST") == "claude":
     event = dict(hook_event_name="SessionStart", source="startup",
                  session_id="f21af5df-2222-4444-aaaa-202020202020")
@@ -626,10 +689,31 @@ assert "rules" not in context["intake"]
 assert [g["turtle"] for g in context["intake"]["project_ontologies"]] == [
     f"{ticket} graph page 1", f"{ticket} graph page 2",
 ]
+if os.environ.get("TEST_HEARTBEATS"):
+    import time
+    if os.environ.get("TEST_BINDING_CHANGED"):
+        path = Path(os.environ["TIXOLOGY_TURN_BINDING"])
+        before = json.loads(path.read_text())
+        path.write_text(json.dumps({**before, "claim": "replacement"}))
+    else:
+        path = Path(os.environ["TEST_HEARTBEATS"])
+        target = int(os.environ.get("TEST_HEARTBEAT_TARGET", "1"))
+        for _ in range(150):
+            if path.is_file() and len(path.read_text().splitlines()) >= target:
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("quiet child received no process-bound renewal")
+    time.sleep(0.25)
+    os.kill(os.getpid(), signal.SIGKILL)
+if death == "before-stop":
+    os.kill(os.getpid(), signal.SIGKILL)
 if action == "complete":
     subprocess.run([sys.executable, hook, "prepare-completion", "Verified fixture."], check=True)
 subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
                input=json.dumps(dict(hook_event_name="Stop", turn_id=str(os.getpid()))))
+if death == "after-stop":
+    os.kill(os.getpid(), signal.SIGKILL)
 """)
         command = [sys.executable, fake_host]
         cwd = self.directory
@@ -639,12 +723,103 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
             cwd = self.directory / "repo"
             cwd.mkdir()
             subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
-        result = subprocess.run(
-            [sys.executable, launcher, "--loop", state_dir, "--max-tickets", "2", "--",
-             *command, HOOK, "complete" if complete else "comment"],
-            env=self.env, cwd=cwd, text=True, capture_output=True,
-        )
+        args = ["--loop", state_dir, "--max-tickets", "2", "--",
+                *command, HOOK, "complete" if complete else "comment"]
+        launch = [sys.executable, launcher]
+        if fast_heartbeats:
+            # Run the ordinary worker entry path with a controlled cadence so
+            # the fixture tests recurring renewals without a multi-minute wait.
+            launch += ["--supervised-loop"]
+            code = (
+                "import importlib, runpy, sys;"
+                "sys.path.insert(0, sys.argv[1]);"
+                "heartbeat = importlib.import_module('lease_heartbeat');"
+                "heartbeat.RENEW_INTERVAL = heartbeat.RETRY_INTERVAL = 0.5;"
+                "sys.argv = sys.argv[2:];runpy.run_path(sys.argv[0], run_name='__main__')"
+            )
+            launch = [sys.executable, "-c", code, launcher.parent, *launch[1:]]
+            self.env.update(TEST_SESSION_ACTIVE="1", TIXOLOGY_SESSION_SOCKET="/fake",
+                            TIXOLOGY_SESSION_CAPABILITY="fake")
+        env = self.env.copy()
+        if death is not None:
+            env["TEST_HOST_DEATH"] = death
+        result = subprocess.run([*launch, *args], env=env, cwd=cwd, text=True,
+                                capture_output=True, timeout=20)
         return result, state_dir
+
+    def test_worker_renews_quiet_process_and_retains_crash_for_review(self):
+        heartbeats = self.directory / "heartbeats.jsonl"
+        self.env["TEST_HEARTBEATS"] = str(heartbeats)
+        self.env["TIXOLOGY_LEASE_TOKEN"] = "do-not-use-in-launcher"
+        result, state = self.worker_loop(complete=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(heartbeats.exists(), result.stderr)
+        [heartbeat] = [json.loads(row) for row in heartbeats.read_text().splitlines()]
+        [receipt] = state.glob("*/binding.json.exit.json")
+        exit_record = json.loads(receipt.read_text())
+        self.assertEqual(heartbeat["claim"], "ticket-1")
+        self.assertEqual(exit_record["binding"], heartbeat)
+        self.assertEqual(exit_record["exit_status"], 137)
+        self.assertEqual(exit_record["state"], "review_required")
+        self.assertEqual(self.deliveries(), [])
+        self.assertNotIn("do-not-use-in-launcher", result.stderr + receipt.read_text())
+
+    def test_worker_renews_repeatedly_without_turn_events(self):
+        heartbeats = self.directory / "heartbeats.jsonl"
+        self.env.update(TEST_HEARTBEATS=str(heartbeats), TEST_HEARTBEAT_TARGET="3")
+        result, state = self.worker_loop(complete=False, fast_heartbeats=True)
+        self.assertNotEqual(result.returncode, 0)
+        rows = [json.loads(row) for row in heartbeats.read_text().splitlines()]
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(row == rows[0] for row in rows))
+        [receipt] = state.glob("*/binding.json.exit.json")
+        self.assertEqual(json.loads(receipt.read_text())["renewal"], "confirmed")
+        self.assertEqual(self.deliveries(), [])
+
+    def test_worker_recovers_from_transient_renewal_failure(self):
+        heartbeats = self.directory / "heartbeats.jsonl"
+        self.env.update(TEST_HEARTBEATS=str(heartbeats), TEST_HEARTBEAT_TARGET="2",
+                        TEST_HEARTBEAT_TRANSIENT="1")
+        result, state = self.worker_loop(complete=False, fast_heartbeats=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(heartbeats.read_text().splitlines()), 2)
+        [receipt] = state.glob("*/binding.json.exit.json")
+        self.assertEqual(json.loads(receipt.read_text())["renewal"], "confirmed")
+
+    def test_worker_settles_in_flight_renewal_on_host_exit(self):
+        heartbeats = self.directory / "heartbeats.jsonl"
+        finished = self.directory / "heartbeat-finished"
+        self.env.update(TEST_HEARTBEATS=str(heartbeats), TEST_HEARTBEAT_FINISHED=str(finished))
+        result, state = self.worker_loop(complete=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(heartbeats.exists(), result.stderr)
+        self.assertTrue(finished.exists())
+        self.assertEqual(len(heartbeats.read_text().splitlines()), 1)
+        [receipt] = state.glob("*/binding.json.exit.json")
+        self.assertEqual(json.loads(receipt.read_text())["exit_status"], 137)
+
+    def test_worker_stops_renewing_rejected_lease(self):
+        self.env["TEST_HEARTBEATS"] = str(self.directory / "heartbeats.jsonl")
+        self.env["TEST_HEARTBEAT_LOST"] = "1"
+        result, state = self.worker_loop(complete=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(Path(self.env["TEST_HEARTBEATS"]).exists(), result.stderr)
+        [receipt] = state.glob("*/binding.json.exit.json")
+        self.assertEqual(json.loads(receipt.read_text())["renewal"], "unconfirmed")
+        self.assertEqual(self.deliveries(), [])
+        self.assertNotIn("private service diagnostic", result.stderr + receipt.read_text())
+
+    def test_worker_never_renews_replacement_binding(self):
+        self.env["TEST_HEARTBEATS"] = str(self.directory / "heartbeats.jsonl")
+        self.env["TEST_BINDING_CHANGED"] = "1"
+        result, state = self.worker_loop(complete=False)
+        self.assertNotEqual(result.returncode, 0)
+        [receipt] = state.glob("*/binding.json.exit.json")
+        record = json.loads(receipt.read_text())
+        self.assertEqual(record["renewal"], "binding_changed")
+        self.assertEqual(record["binding"]["claim"], "ticket-1")
+        self.assertFalse(Path(self.env["TEST_HEARTBEATS"]).exists())
+        self.assertEqual(self.deliveries(), [])
 
     def test_worker_loop_preserves_distinct_run_bindings_across_handoff(self):
         actions = self.directory / "actions.jsonl"
@@ -734,6 +909,36 @@ subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
         self.assertEqual(len(retained), 1)
         self.assertIn(str(retained[0]), result.stderr)
         self.assertEqual(json.loads(retained[0].read_text())["ticket"], "ticket-1")
+
+    def assert_dead_host_retains_only_original_binding(self, boundary):
+        result, state_dir = self.worker_loop(complete=True, death=boundary)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("agent host failed", result.stderr)
+        [binding] = state_dir.glob("*/binding.json")
+        self.assertIn(f"Retained binding {binding}", result.stderr)
+        self.assertEqual(json.loads(binding.read_text())["ticket"], "ticket-1")
+        receipt = json.loads(binding.with_suffix(".json.exit.json").read_text())
+        self.assertEqual(receipt["exit_status"], 128 + signal.SIGKILL)
+        self.assertEqual(receipt["binding"]["ticket"], "ticket-1")
+        self.assertEqual(self.binary_log.with_suffix(".claims").read_text().splitlines(),
+                         [str(binding)])
+        return binding
+
+    def test_worker_death_before_stop_keeps_claim_and_never_claims_successor(self):
+        self.assert_dead_host_retains_only_original_binding("before-stop")
+        self.assertEqual(self.deliveries(), [])
+
+    def test_worker_death_after_stop_keeps_acknowledged_completion_without_replay(self):
+        binding = self.assert_dead_host_retains_only_original_binding("after-stop")
+        [delivery] = self.deliveries()
+        self.assertEqual(delivery[1]["ticket"], "ticket-1")
+        self.assertEqual(delivery[1]["state"], "completed")
+        status = self.invoke(mode="status", TIXOLOGY_TURN_BINDING=str(binding))
+        [row] = json.loads(status.stdout)
+        self.assertEqual(row["delivery"], "accepted")
+        retry = self.invoke(mode="retry", TIXOLOGY_TURN_BINDING=str(binding))
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(self.deliveries(), [delivery])
 
     def test_worker_loop_does_not_start_host_without_verified_intake(self):
         for fault in ("TEST_INTAKE_FAILED", "TEST_INTAKE_REPEAT", "TEST_INTAKE_WRONG_CLAIM", "TEST_INTAKE_OVERSIZED", "TEST_INTAKE_SCOPE_CHANGED"):

@@ -8,6 +8,8 @@ use crate::{
     validate_id,
 };
 
+pub(super) const DEFAULT_TASK_PRIORITY: u8 = 100;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CreateNode {
@@ -16,6 +18,8 @@ pub(super) struct CreateNode {
     pub(super) title: String,
     #[serde(default)]
     pub(super) document: Value,
+    #[serde(default, deserialize_with = "present_priority")]
+    pub(super) priority: Option<u8>,
     pub(super) task_id: Option<String>,
     pub(super) lease_token: Option<String>,
 }
@@ -29,12 +33,27 @@ pub(super) struct UpdateNode {
     pub(super) title: Option<String>,
     #[serde(default, deserialize_with = "present")]
     pub(super) document: Option<Value>,
+    #[serde(default, deserialize_with = "present_priority")]
+    pub(super) priority: Option<u8>,
     pub(super) task_id: Option<String>,
     pub(super) lease_token: Option<String>,
 }
 
+impl UpdateNode {
+    fn only_priority(&self) -> bool {
+        self.priority.is_some()
+            && self.title.is_none()
+            && self.document.is_none()
+            && self.revision.is_none()
+    }
+}
+
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
+}
+
+fn present_priority<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u8>, D::Error> {
+    u8::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -72,16 +91,21 @@ pub(super) struct StoredNode {
     pub(super) title: String,
     pub(super) document: String,
     pub(super) version: i64,
+    pub(super) priority: u8,
 }
 
 impl StoredNode {
     pub(super) fn response(&self) -> Result<Value, Failure> {
         let document: Value =
             serde_json::from_str(&self.document).map_err(|_| Failure::internal())?;
-        Ok(json!({
+        let mut response = json!({
             "id": self.id, "path": self.path, "title": self.title,
             "tree": tree(&self.path), "document": document, "version": self.version,
-        }))
+        });
+        if tree(&self.path) == "task" {
+            response["priority"] = json!(self.priority);
+        }
+        Ok(response)
     }
 }
 
@@ -94,6 +118,15 @@ pub(super) fn validated(node: &Node) -> Result<(), Failure> {
         .map_err(|error| Failure::bad_request(error.to_string()))
 }
 
+fn validate_task_priority(path: &str, priority: Option<u8>) -> Result<(), Failure> {
+    if priority.is_some() && tree(path) != "task" {
+        return Err(Failure::bad_request(
+            "priority is only supported for task nodes",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn not_found() -> Failure {
     Failure::new(404, "node not found")
 }
@@ -103,7 +136,7 @@ impl Operation<'_> {
         validate_id(id)?;
         let row = self
             .query(
-                "SELECT id, path, title, document, version FROM nodes WHERE id = ?1",
+                "SELECT id, path, title, document, version, priority FROM nodes WHERE id = ?1",
                 &[json!(id)],
             )?
             .pop()
@@ -131,26 +164,35 @@ impl Operation<'_> {
         };
         validated(&node)?;
         self.require_mutation(&node.path)?;
-        self.insert_validated_node(input.document, node, input.task_id, input.lease_token)
+        validate_task_priority(&node.path, input.priority)?;
+        self.insert_validated_node(
+            input.document,
+            node,
+            input.priority.unwrap_or(DEFAULT_TASK_PRIORITY),
+            input.task_id,
+            input.lease_token,
+        )
     }
 
     pub(super) fn insert_validated_node(
         &self,
         document: Value,
         node: Node,
+        priority: u8,
         task_id: Option<String>,
         lease_token: Option<String>,
     ) -> Result<Value, Failure> {
         let attribution = self.check_attribution(task_id.as_deref(), lease_token.as_deref())?;
 
         let rows = self.query(
-            "INSERT INTO nodes (id, path, title, document) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT DO NOTHING RETURNING id, path, title, document, version",
+            "INSERT INTO nodes (id, path, title, document, priority) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT DO NOTHING RETURNING id, path, title, document, version, priority",
             &[
                 json!(node.id),
                 json!(node.path),
                 json!(node.title),
                 json!(document.to_string()),
+                json!(priority),
             ],
         )?;
         let row = rows
@@ -168,7 +210,7 @@ impl Operation<'_> {
     pub(super) fn update_node(&self, id: &str) -> Result<Value, Failure> {
         let input: UpdateNode = self.parse()?;
         if (input.expected_version < 1 && input.revision.is_none())
-            || (input.title.is_none() && input.document.is_none())
+            || (input.title.is_none() && input.document.is_none() && input.priority.is_none())
         {
             return Err(Failure::bad_request(
                 "update requires a positive expected version and content",
@@ -180,9 +222,17 @@ impl Operation<'_> {
         {
             return Err(self.denied_node_mutation(&current.path)?);
         }
+        validate_task_priority(&current.path, input.priority)?;
         if tree(&current.path) == "task"
+            && !input.only_priority()
             && (input.revision.is_some() || self.active_work_lease(id)?.is_some())
         {
+            if input.priority.is_some() {
+                return Err(Failure::new(
+                    409,
+                    "task priority cannot change through a work revision",
+                ));
+            }
             if input.task_id.is_some() {
                 return Err(Failure::bad_request(
                     "ticket revisions infer their attribution from the lease",
@@ -218,7 +268,19 @@ impl Operation<'_> {
         input: UpdateNode,
         current: StoredNode,
     ) -> Result<Value, Failure> {
-        self.reject_claimed_mutation(&current)?;
+        if input.only_priority() {
+            if self
+                .work_state(id)?
+                .is_some_and(|state| state.pending_revision.is_some())
+            {
+                return Err(Failure::new(
+                    409,
+                    "acknowledge or withdraw the pending revision before changing priority",
+                ));
+            }
+        } else {
+            self.reject_claimed_mutation(&current)?;
+        }
         let attribution =
             self.check_attribution(input.task_id.as_deref(), input.lease_token.as_deref())?;
         let title_changed = input
@@ -240,14 +302,15 @@ impl Operation<'_> {
             None => current.document.clone(),
         };
         let rows = self.query(
-            "UPDATE nodes SET title = ?2, document = ?3, version = version + 1
+            "UPDATE nodes SET title = ?2, document = ?3, priority = coalesce(?5, priority), version = version + 1
              WHERE id = ?1 AND version = ?4 AND version < 9007199254740991
-             RETURNING id, path, title, document, version",
+             RETURNING id, path, title, document, version, priority",
             &[
                 json!(id),
                 json!(node.title),
                 json!(document),
                 json!(input.expected_version),
+                json!(input.priority),
             ],
         )?;
         let row = rows
