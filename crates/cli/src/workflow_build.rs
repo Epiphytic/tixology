@@ -1,6 +1,9 @@
 use clap::{Args, Subcommand};
 
-use crate::{Method, Request, Result, execution_trace::hex_id, json, validate_id};
+use crate::{
+    Method, Request, Result, execution_trace::hex_id, json, validate_id,
+    workflow_integration::SINGLE_PARENT_PREVIEW_DIGEST,
+};
 
 pub(super) const DIGEST: &str = "f13a8068f254b4211d2f8f446e5122593b10bd12a4fc7479f85ffb9476ad0254";
 const ARTIFACT_READY: &str = "https://tixology.dev/workflows/reviewed-build#artifact-ready";
@@ -20,6 +23,9 @@ pub(super) struct Scope {
     /// Effective work revision from workflow status
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
     work_revision: i64,
+    /// Exact pinned workflow digest. Defaults to preview.7.
+    #[arg(long, default_value = DIGEST, value_parser = [DIGEST, SINGLE_PARENT_PREVIEW_DIGEST])]
+    workflow_digest: String,
     /// Reuse this key with identical arguments to recover a lost reply
     #[arg(long)]
     key: String,
@@ -73,7 +79,7 @@ impl Command {
             } => (
                 scope.route("start")?,
                 json!({
-                    "workflow_digest": DIGEST,
+                    "workflow_digest": scope.workflow_digest,
                     "expected_revision": scope.work_revision,
                     "expected_state": ARTIFACT_READY,
                     "enrollment_grant_id": scope.grant,
@@ -89,7 +95,7 @@ impl Command {
             } => (
                 scope.route("dispatch")?,
                 json!({
-                    "workflow_digest": DIGEST,
+                    "workflow_digest": scope.workflow_digest,
                     "expected_revision": scope.work_revision,
                     "expected_state": ARTIFACT_COMMITTED,
                     "dispatch_grant_id": scope.grant,
@@ -116,6 +122,38 @@ mod tests {
     struct Cli {
         #[command(subcommand)]
         command: Command,
+    }
+
+    #[test]
+    fn build_commands_reject_unsupported_workflow_digests_before_signing() {
+        for extra in [
+            ["start", "--lease-generation", "3", "--lease-event", DIGEST],
+            [
+                "dispatch",
+                "--artifact-event",
+                DIGEST,
+                "--artifact-sha256",
+                DIGEST,
+            ],
+        ] {
+            let scope = [
+                "--task",
+                "ticket",
+                "--attempt",
+                "2",
+                "--grant",
+                "grant-id",
+                "--work-revision",
+                "9",
+                "--key",
+                "test-key",
+                "--workflow-digest",
+                crate::workflow_integration::INTEGRATION_PREVIEW_DIGEST,
+            ];
+            let args = ["build"].into_iter().chain(extra).chain(scope);
+            let error = Cli::try_parse_from(args).err().unwrap();
+            assert_eq!(error.kind(), ErrorKind::InvalidValue);
+        }
     }
 
     #[test]

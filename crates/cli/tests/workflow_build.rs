@@ -128,8 +128,16 @@ mod preview {
 
     #[test]
     fn build_start_and_dispatch_sign_exact_routes_and_bodies() {
-        exchange(
-            &[
+        const SINGLE_PARENT_DIGEST: &str =
+            "c39a11fa3581ee1a93632ad50cbc672e35ff1894e6820a61b28db325765d4e32";
+        for (digest, digest_args) in [
+            (DIGEST, &[][..]),
+            (
+                SINGLE_PARENT_DIGEST,
+                &["--workflow-digest", SINGLE_PARENT_DIGEST][..],
+            ),
+        ] {
+            let mut start = vec![
                 "start",
                 "--task",
                 "ticket",
@@ -145,14 +153,16 @@ mod preview {
                 LEASE,
                 "--key",
                 "start-key",
-            ],
-            &format!("{ATTEMPT}/start"),
-            json!({"workflow_digest":DIGEST,"expected_revision":9,"expected_state":READY,
-                "enrollment_grant_id":"enrollment","lease_generation":3,"lease_event_id":LEASE,
-                "idempotency_key":"start-key"}),
-        );
-        exchange(
-            &[
+            ];
+            start.extend_from_slice(digest_args);
+            exchange(
+                &start,
+                &format!("{ATTEMPT}/start"),
+                json!({"workflow_digest":digest,"expected_revision":9,"expected_state":READY,
+                    "enrollment_grant_id":"enrollment","lease_generation":3,"lease_event_id":LEASE,
+                    "idempotency_key":"start-key"}),
+            );
+            let mut dispatch = vec![
                 "dispatch",
                 "--task",
                 "ticket",
@@ -168,11 +178,15 @@ mod preview {
                 SHA,
                 "--key",
                 "dispatch-key",
-            ],
-            &format!("{ATTEMPT}/dispatch"),
-            json!({"workflow_digest":DIGEST,"expected_revision":9,"expected_state":COMMITTED,
-                "dispatch_grant_id":"dispatcher","artifact_event_id":ARTIFACT,"artifact_sha256":SHA,
-                "idempotency_key":"dispatch-key"}),
-        );
+            ];
+            dispatch.extend_from_slice(digest_args);
+            exchange(
+                &dispatch,
+                &format!("{ATTEMPT}/dispatch"),
+                json!({"workflow_digest":digest,"expected_revision":9,"expected_state":COMMITTED,
+                    "dispatch_grant_id":"dispatcher","artifact_event_id":ARTIFACT,"artifact_sha256":SHA,
+                    "idempotency_key":"dispatch-key"}),
+            );
+        }
     }
 }
