@@ -653,3 +653,12 @@ fn build_dispatch_vocabulary_is_preview_only() {
         assert_eq!(parsed.err(), Some(ValidationError::Schema), "{term}");
     }
 }
+
+#[test]
+fn single_parent_integration_evidence_is_preview_only() {
+    let parsed = validate(&GRAPH.replace("w:artifact", "w:verifiedTaskSingleParentIntegration"));
+    #[cfg(feature = "workflow-role-preview")]
+    assert!(parsed.is_ok(), "{:?}", parsed.err());
+    #[cfg(not(feature = "workflow-role-preview"))]
+    assert_eq!(parsed.err(), Some(ValidationError::Schema));
+}

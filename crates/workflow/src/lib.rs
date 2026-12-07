@@ -127,6 +127,8 @@ pub enum Evidence {
     BuilderStart,
     #[cfg(feature = "workflow-role-preview")]
     CommittedArtifact,
+    #[cfg(feature = "workflow-role-preview")]
+    VerifiedTaskSingleParentIntegration,
 }
 
 impl Evidence {
@@ -160,6 +162,8 @@ impl Evidence {
             Self::BuilderStart => "builderStart",
             #[cfg(feature = "workflow-role-preview")]
             Self::CommittedArtifact => "committedArtifact",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::VerifiedTaskSingleParentIntegration => "verifiedTaskSingleParentIntegration",
         }
     }
 
@@ -193,6 +197,10 @@ impl Evidence {
             Some("builderStart") => Ok(Self::BuilderStart),
             #[cfg(feature = "workflow-role-preview")]
             Some("committedArtifact") => Ok(Self::CommittedArtifact),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("verifiedTaskSingleParentIntegration") => {
+                Ok(Self::VerifiedTaskSingleParentIntegration)
+            }
             _ => Err(ValidationError::Schema),
         }
     }
