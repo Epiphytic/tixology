@@ -1,4 +1,5 @@
 BASE <https://github.com/Epiphytic/tixology/blob/main/>
+PREFIX w2ChangedHead: <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/>
 PREFIX w2AdmissionServer: <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/>
 PREFIX w2BundleCoverage: <https://github.com/Epiphytic/tixology/blob/08f48d594aba0cb7707279c45805746746f0a4a8/>
 PREFIX w2AdmissionCli: <https://github.com/Epiphytic/tixology/blob/f847b079a1653443b5925f45868298fe6dec41a3/>
@@ -108,9 +109,11 @@ c: 'Version 32 adds immutable build starts and artifact dispatch receipts. Both 
 c: 'Version 33 stores typed single-parent integration evidence and applies its one-shot closeout-ready pin move in the same statement. Both hosts install the schema in default builds. Upgrades from schema 32 preserve classic receipts and active builder attempts.';
 c: 'Version 34 stores immutable terminal closeout receipts and applies the preview.9 pin move and ordinary tix completion in the same SQL statement. Both hosts install the schema in default builds. The signed upgrade from version 33 preserves the exact preview.8 integration receipt and leaves its tix open at closeout-ready.';
 c: 'Version 35 stores immutable changed-head invalidations and separate replacement bindings and enrollments for the exact preview.10 pin. The receipt insert applies the pin change and the application record in the same SQL statement. The signed upgrade from version 34 preserves the exact preview.9 closeout receipt, ordinary completion and direct dependency readiness.';
-i: m:0035_workflow_changed_head_rework.sql;
-t: <crates/domain/tests/workflow_integration_storage/changed_head.rs>, qa:workflow_changed_head_preview.py,
-  <qa/fixtures/restore_workflow_schema_25.sql>;
+c: 'Default builds on both hosts install schema 35. Signed upgrades to schema 35 from schema 26 preserve preview.1 builder evidence. Signed upgrades from schema 27 preserve preview.2 artifact review evidence.';
+i: w2ChangedHead:migrations\/0035_workflow_changed_head_rework.sql;
+t: w2ChangedHead:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
+  w2ChangedHead:qa\/workflow_changed_head_preview.py, w2ChangedHead:qa\/tests\/workflow_role_preview.rs,
+  w2ChangedHead:qa\/fixtures\/restore_workflow_schema_25.sql, w2ChangedHead:crates\/worker\/tests\/local.py;
 r:seeAlso :workflowChangedHeadPreview;
 i: m:0034_workflow_terminal_closeout.sql;
 t: dt:workflow_integration_storage.rs, qa:workflow_closeout_preview.py, q:workflow_role_preview.rs, wt:local.py,
@@ -579,7 +582,8 @@ c: 'The nondefault workflow-role-preview feature adds startBuildExecution and di
 c: 'The same feature registers verifiedTaskSingleParentIntegration evidence for preview.8.';
 c: 'The same feature registers verifiedTaskCloseout evidence for preview.9. The default grammar rejects the preview.9 package.';
 c: 'The same feature registers invalidateIntegrationHead, observedIntegrationHeadChange and independentMaintainer for preview.10. The default grammar rejects the preview.10 package.';
-t: <crates/workflow/tests/changed_head_conformance.rs>;
+i: w2ChangedHead:crates\/workflow\/src\/lib.rs;
+t: w2ChangedHead:crates\/workflow\/tests\/workflow_package.rs, w2ChangedHead:crates\/workflow\/tests\/changed_head_conformance.rs;
 r:seeAlso :workflowChangedHeadPreview;
 t: <crates/workflow/tests/closeout_conformance.rs>;
 t: <crates/workflow/tests/build_dispatch_conformance.rs>;
@@ -611,8 +615,8 @@ t: <crates/workflow/tests/build_dispatch_conformance.rs>;
 c: 'Preview.8 keeps those build and dispatch transitions and requires verifiedTaskSingleParentIntegration evidence for the signed integrator transition to closeout-ready. The five preview.4 integration facts still apply.';
 c: 'Preview.9 adds a signed integrator transition from closeout-ready to terminal done. The closeout operation requires verifiedTaskCloseout evidence and the currentRevision, phaseReady and independentIntegrator facts. Its guards require current authority and permit closeout after the original integration lease ends.';
 c: 'Preview.10 adds a signed maintainer transition from integration-ready to rework-enrollment. The invalidateIntegrationHead operation requires observedIntegrationHeadChange evidence and the currentRevision, independentMaintainer and reworkAvailable facts. It retains the review rejection, integration and closeout transitions.';
-i: <crates/domain/fixtures/role-lease-changed-head-predetermined-tree.ttl>;
-t: <crates/workflow/tests/changed_head_conformance.rs>;
+i: w2ChangedHead:crates\/domain\/fixtures\/role-lease-changed-head-predetermined-tree.ttl;
+t: w2ChangedHead:crates\/workflow\/tests\/changed_head_conformance.rs;
 r:seeAlso :workflowChangedHeadPreview;
 i: <crates/domain/fixtures/role-lease-closeout-predetermined-tree.ttl>;
 t: <crates/workflow/tests/closeout_conformance.rs>;
@@ -765,8 +769,9 @@ t: dt:workflow_build_dispatch_storage.rs, qa:workflow_build_dispatch_preview.py;
 c: 'Preview.8 inherits build start and dispatch and adds exact single-parent integration evidence. Its scoped receipt applies the closeout-ready pin state.';
 c: 'Preview.9 keeps the single-parent integration path and adds signed terminal closeout for a standalone tix. Scoped workflow status adds closeout_receipts. At closeout-ready it checks the applied integration evidence, prerequisites and the current reader’s designated integrator authority.';
 c: 'Preview.10 adds integration_invalidations to scoped workflow status. Status checks the current authorization, attempt limit and the reader’s independent maintainer authority for invalidation. Replacement enrollment uses the exact recorded cause at the current effective revision.';
-i: d:workflow_packages.rs, <crates/domain/src/workflow_integration_preview/changed_head.rs>;
-t: qa:workflow_changed_head_preview.py;
+i: w2ChangedHead:crates\/domain\/src\/workflow_packages.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs;
+t: w2ChangedHead:qa\/workflow_changed_head_preview.py;
 r:seeAlso :workflowChangedHeadPreview;
 i: d:workflow_packages.rs, <crates/domain/src/workflow_integration_preview/closeout.rs>, m:0034_workflow_terminal_closeout.sql;
 t: qa:workflow_closeout_preview.py;
@@ -940,6 +945,9 @@ l: 'Verify hosted classic merge evidence and sign scoped integration requests';
 c: 'The opt-in tix workflow integration authorize and record commands use an exact tix, attempt, grant, operation key and pull request number. Record also takes the exact authorization event, lease generation and local repository. The CLI looks up the original scoped receipt before consulting mutable provider state. A genuine receipt miss permits new verification. Other lookup failures stop the command.';
 c: 'The CLI performs bounded read-only GitHub CLI GET requests using an explicitly selected github.com host and the pinned repository coordinates. It compares the repository numeric ID and name before and after observing the PR and exact branch ref. Authorize requires the observed PR to be open and unmerged. Record requires the exact merged PR from the authorization. Provider observations are made in separate requests and attest to the observed facts.';
 c: 'The CLI verifies local canonical SHA-1 objects, ordered parents, the reviewed base as an ancestor of the head, the equal head and merge trees, and ancestry from the provider-observed target tip to the merge. It rejects shallow and partial repositories, grafts, and alternate object stores, and disables replacement objects and lazy fetch. Only the authenticated CLI signer attests these checks to the relay. The relay validates the signed claims against local state. Hosted merge and other repository mutations are outside the command contract.';
+c: 'The preview.10 commands add read-only inspection under a designated integrator grant and a separate signed changed-head invalidation under a designated maintainer grant.';
+i: w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs;
+t: w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/workflow_changed_head_preview.py;
 i: cl:workflow_integration.rs, <crates/cli/src/workflow_integration/github.rs>,
   <crates/cli/src/workflow_integration/git.rs>, cl:workflow_review.rs, cl:main.rs;
 t: <crates/cli/tests/workflow_integration.rs>, qa:workflow_integration_preview.py;
@@ -1002,21 +1010,27 @@ r:seeAlso :workflowTerminalCloseoutPreview, :cliWorkflowSingleParentIntegrationP
 u: :workflowRuntimePinning;
 l: 'Invalidate a changed integration head and require new evidence';
 c: 'The nondefault workflow-role-preview feature supports the exact predetermined-tree 2.0.0-role-lease-preview.10 package. Its canonical package SHA-256 is 70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39ed82835f4cb90a0c. Its contract SHA-256 is 8ee7aa6baabb4a4a3aba1b7b589a334ff98ebb91c157d8a0f9ce33b5df5a6a3a. A project administrator activates that digest for new standalone pins. Signed acceptance binds the GitHub repository and full target ref and requires an enrollment issuer. Earlier pins keep their original contracts. Preview.10 keeps signed build start, explicit dispatch, independent reviews, single-parent integration and terminal closeout.';
+c: 'Default native and Worker builds refuse signed activation of the preview.10 digest and deny the invalidation and receipt lookup routes.';
 c: 'POST /tasks/{id}/workflow/attempts/{attempt}/integration-invalidations requires a signed request body. The signer needs current tix read scope and an exact live designated maintainer approval grant. The signer and non-root grant lineage must be independent of the acceptor, enrollment issuer, intake reviewer, builder, dispatcher, both artifact reviewers and all integrators who claimed the authorization. The attestation binds the exact task, current attempt and effective revision to the stored authorization event. The observed PR must be the same open, unmerged, non-draft PR by ID and number, with the same base and head repository ID, full target ref and authorized base SHA. The observed head must be a distinct nonzero 40-character lowercase hexadecimal SHA.';
 c: 'One SQL statement stores the immutable invalidation receipt, moves the pin from integration-ready to rework-enrollment and records the application. The existing integration authorization, lease and review records remain historical evidence. A held integration lease does not block an independent invalidation. An invalidation and a verified result for that authorization compete for one state change. If invalidation applies first, the old authorization and lease cannot apply a result. If the verified result applies first, invalidation cannot apply. Failure of a required pin or application write rolls back the receipt.';
 c: 'An exact signed-body retry with the same signer, live grant, attempt and operation key returns the saved receipt. A different body with that key returns HTTP 409. The same scoped authority can read the saved receipt at GET /tasks/{id}/workflow/attempts/{attempt}/integration-invalidation-receipts/{grant}/{key}.';
 c: 'Replacement provisioning and enrollment require one complete cause pair. Use rejected_attempt and rejection_event_id for a review rejection. Use invalidated_attempt and invalidation_event_id for an applied changed-head invalidation. The original enrollment issuer and the latest live replacement binding authorize the next attempt at the same effective revision. Check the replacement enrollment issuer and prospective builder against the actors and non-root grant lineages of the invalidator, authorizing maintainer and integrators from all earlier invalidated attempts. Acting builders and reviewers must also pass signer and non-root lineage independence checks. This separation also applies after a later review rejection.';
 c: 'On a changed-head replacement, a previously invalidated reviewed artifact can be submitted again with the exact base, head and patch SHA-256. The replacement needs a new builder lease and start, a new artifact event and dispatch, and new independent ontology and technical review receipts before new authorization. A partial match or a match to a reviewer-rejected artifact is refused. The limit is eight attempts and 256 KiB of total stored patch bytes per tix, including a resubmitted patch. Attempt eight cannot invalidate the head.';
-i: <crates/domain/fixtures/role-lease-changed-head-predetermined-tree.ttl>, <crates/workflow/src/lib.rs>,
-  d:lib.rs, d:workflow_registry.rs, d:workflow_activations.rs, d:workflow_packages.rs,
-  d:workflow_rework_preview.rs, d:provision.rs, d:workflow_review_role_preview.rs,
-  <crates/domain/src/workflow_integration_preview/changed_head.rs>, m:0035_workflow_changed_head_rework.sql;
-t: <crates/workflow/tests/changed_head_conformance.rs>, <crates/workflow/tests/workflow_package.rs>,
-  dt:workflow_integration_storage.rs, <crates/domain/tests/workflow_integration_storage/changed_head.rs>,
-  qa:workflow_changed_head_preview.py;
+i: w2ChangedHead:crates\/domain\/fixtures\/role-lease-changed-head-predetermined-tree.ttl,
+  w2ChangedHead:crates\/workflow\/src\/lib.rs, w2ChangedHead:crates\/domain\/src\/lib.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_registry.rs, w2ChangedHead:crates\/domain\/src\/workflow_activations.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_packages.rs, w2ChangedHead:crates\/domain\/src\/workflow_rework_preview.rs,
+  w2ChangedHead:crates\/domain\/src\/provision.rs, w2ChangedHead:crates\/domain\/src\/workflow_review_role_preview.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_integration_preview\/closeout.rs,
+  w2ChangedHead:migrations\/0035_workflow_changed_head_rework.sql;
+t: w2ChangedHead:crates\/workflow\/tests\/changed_head_conformance.rs,
+  w2ChangedHead:crates\/workflow\/tests\/workflow_package.rs,
+  w2ChangedHead:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
+  w2ChangedHead:qa\/workflow_changed_head_preview.py, w2ChangedHead:qa\/tests\/workflow_role_preview.rs;
 r:seeAlso :cliWorkflowChangedHeadPreview, :workflowReworkRoleLeasePreview, :workflowTerminalCloseoutPreview,
   :workflowSingleParentIntegrationPreview, :workflowPackageValidation, :workflowPackageEvaluation,
-  :migrations, :w2cChangedHeadPreviewChange.
+  :migrations, :w2cChangedHeadPreviewChange, <https://github.com/Epiphytic/tixology/pull/74/files>.
 
 :cliWorkflowChangedHeadPreview a k:;
 u: :cliWorkflowIntegrationPreview;
@@ -1024,11 +1038,15 @@ l: 'Inspect integration and sign an exact changed-head observation';
 c: 'The opt-in tix workflow integration inspect TASK command takes --attempt, --grant, --pr and --authorization-event. It uses the scoped integrator context for the exact preview.10 pin. It reads the authorized provider PR and reports open_unchanged, open_changed or merged_record_required. Inspection makes no relay writes and issues no receipt. If inspection reports a merge after the old lease expires, a designated independent integrator can claim the next generation and use the record command with the existing authorization. Record verifies the actual local Git objects, the single parent, the reviewed tree and target tip ancestry before signing the result.';
 c: 'The tix workflow integration invalidate-head TASK command uses the exact maintainer grant, attempt, PR and authorization event. It also takes --observed-head and --operation-key. On an exact receipt lookup hit it returns the saved receipt without a provider call. On a receipt miss it reads the provider, checks the exact changed head and sends one signed invalidation request. The CLI reads GitHub metadata and writes workflow evidence to the relay. It makes no hosted Git writes. External branch protection and historical merge controls are outside the attestation.';
 c: 'The build start, dispatch and artifact review commands accept the exact preview.10 digest. Authorize and record use the single-parent contract for that pin. Closeout accepts the exact preview.10 digest with --workflow-digest and defaults to preview.9.';
-i: cl:agent.rs, cl:workflow_integration.rs, <crates/cli/src/workflow_integration/observation.rs>,
-  <crates/cli/src/workflow_integration/github.rs>, <crates/cli/src/workflow_integration/git.rs>,
-  cl:workflow_build.rs, cl:workflow_review.rs;
-t: ct:workflow_integration.rs, ct:workflow_build.rs, qa:workflow_changed_head_preview.py;
-r:seeAlso :workflowChangedHeadPreview, :cliWorkflowSingleParentIntegrationPreview, :w2cChangedHeadPreviewChange.
+i: w2ChangedHead:crates\/cli\/src\/agent.rs, w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/github.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/git.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_build.rs, w2ChangedHead:crates\/cli\/src\/workflow_review.rs;
+t: w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:crates\/cli\/tests\/workflow_build.rs,
+  w2ChangedHead:qa\/workflow_changed_head_preview.py;
+r:seeAlso :workflowChangedHeadPreview, :cliWorkflowSingleParentIntegrationPreview, :w2cChangedHeadPreviewChange,
+  <https://github.com/Epiphytic/tixology/pull/74/files>.
 
 :workflowProjectActivation a k:;
 u: :workflowRuntimePinning;

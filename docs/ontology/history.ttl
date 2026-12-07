@@ -1,5 +1,6 @@
 BASE <https://github.com/Epiphytic/tixology/>
 PREFIX c: <commit/>
+PREFIX w2ChangedHead: <blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/>
 PREFIX w2Rework: <blob/7bb239c5949c1ad16a6ff13e2674f57571b78d4a/>
 PREFIX w2AdmissionServer: <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/>
 PREFIX w2BundleCoverage: <https://github.com/Epiphytic/tixology/blob/08f48d594aba0cb7707279c45805746746f0a4a8/>
@@ -4188,32 +4189,41 @@ ev: ms:0034_workflow_terminal_closeout.sql, b:crates\/domain\/src\/task_revision
 
 :history :includes :w2cChangedHeadPreviewChange.
 
-:w2cChangedHeadPreviewChange a :Change;
-l: 'Fence changed integration heads and require fresh review';
+:w2cChangedHeadPreviewChange a pr:;
+l: 'feat(workflow): require fresh review after integration head changes';
+no: 74; :url <pull/74>; s: 'open';
 f: :w2cTerminalCloseoutPreviewChange;
 on: :workflowChangedHeadPreview, :cliWorkflowChangedHeadPreview, :workflowRuntimePinning,
   :workflowPackageValidation, :workflowPackageEvaluation, :workflowReworkRoleLeasePreview,
-  :workflowTerminalCloseoutPreview, mg:, rg:;
-n: 'The preview.10 candidate changes c7dd8a8017551953ab57e718dc47d1270312f07a to 2c58f91c81b2f19e74fad12cbdbc31ba57e50de5. The base is the verified head of draft PR 73. This change updates both repository graphs. This IRI identifies the change before a pull request exists.';
-n: 'On 2026-12-07 GitHub reported all eleven previously open repository history entries, PRs 50, 63 and 65 through 73, as open, unmerged drafts. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. Each of the eleven observed draft heads was outside that ancestry.';
-ev: <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>,
+  :cliWorkflowIntegrationPreview, :workflowTerminalCloseoutPreview, mg:, rg:;
+n: 'On 2026-12-07 GitHub published PR 74 as an open draft at 0f697d87acd33f6c02d4f6be1be2336643bf9520. Its base was feat/workflow-reviewed-closeout-preview at PR 73 head c7dd8a8017551953ab57e718dc47d1270312f07a. The draft records preview.10 and updates both repository graphs.';
+n: 'GitHub reported PRs 50, 63 and 65 through 74 as open and unmerged drafts. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. All twelve draft heads were outside main ancestry.';
+ev: <pull/74>, <pull/74/files>, c:0f697d87acd33f6c02d4f6be1be2336643bf9520,
+  <compare/c7dd8a8017551953ab57e718dc47d1270312f07a...0f697d87acd33f6c02d4f6be1be2336643bf9520>,
+  <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>,
   <pull/70>, <pull/71>, <pull/72>, <pull/73>, c:e69c420774ff637d53623176003d2943a13eead2,
-  c:c7dd8a8017551953ab57e718dc47d1270312f07a, c:2c58f91c81b2f19e74fad12cbdbc31ba57e50de5,
-  b:crates\/domain\/fixtures\/role-lease-changed-head-predetermined-tree.ttl,
-  b:crates\/workflow\/src\/lib.rs, b:crates\/domain\/src\/workflow_registry.rs,
-  b:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
-  b:crates\/domain\/src\/workflow_rework_preview.rs, b:crates\/domain\/src\/workflow_review_role_preview.rs,
-  ms:0035_workflow_changed_head_rework.sql, cs:workflow_integration.rs,
-  b:crates\/cli\/src\/workflow_integration\/observation.rs,
-  b:crates\/cli\/src\/workflow_integration\/github.rs,
-  b:crates\/workflow\/tests\/changed_head_conformance.rs, b:crates\/workflow\/tests\/workflow_package.rs,
-  b:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
-  b:crates\/cli\/tests\/workflow_integration.rs, qa:workflow_changed_head_preview.py,
-  qa:fixtures\/restore_workflow_schema_25.sql, st:, ht:, ot:;
-v: 'The signed fixture passed on native SQLite and local Workerd. Evidence is in /tmp/tix-w2c-changed-head-native-final-with-recovery.log and /tmp/tix-w2c-changed-head-worker-final.log. Competing invalidations and the race with a verified integration result each produced one durable state advance. The fixture refused old result evidence after invalidation, submitted the exact returning artifact under a new attempt, required fresh dispatch and reviews, and closed the tix after newly authorized integration.';
-v: 'The actual CLI used a simulated read-only GitHub provider and genuine local Git objects. It inspected the changed PR without a write, signed the independent maintainer invalidation and recovered the same receipt after restart without another provider call. In a separate case a standby integrator used the CLI to inspect a reported merge. After the old lease expired, the signed lease route issued the next generation. The CLI then verified the Git objects, recorded the merge and replayed the receipt after restart. This evidence covers no hosted Git writes or external branch protections.';
-v: 'The signed schema 34 to 35 upgrade preserved the exact preview.9 closeout receipt, ordinary completion and direct dependency readiness on both hosts. Separate legacy rework runs in /tmp/tix-w2c-changed-head-native-legacy-rework.log and /tmp/tix-w2c-changed-head-worker-legacy-rework.log exercised six host termination boundaries and verified that the old receipt could not advance the replacement.';
-v: 'The default native and Workerd host checks refused signed preview.10 activation, invalidation and receipt lookup. See /tmp/tix-w2c-changed-head-native-default-http.log and /tmp/tix-w2c-changed-head-worker-default-http.log.';
+  c:c7dd8a8017551953ab57e718dc47d1270312f07a, c:311e16b4d1250c5cd29cbd0c607acf9e39640e8b,
+  c:656e639a74ecebb37ef3da45d5864f6184e990af, c:2c58f91c81b2f19e74fad12cbdbc31ba57e50de5,
+  w2ChangedHead:crates\/domain\/fixtures\/role-lease-changed-head-predetermined-tree.ttl,
+  w2ChangedHead:crates\/workflow\/src\/lib.rs, w2ChangedHead:crates\/domain\/src\/workflow_registry.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_rework_preview.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_review_role_preview.rs,
+  w2ChangedHead:migrations\/0035_workflow_changed_head_rework.sql,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/github.rs,
+  w2ChangedHead:crates\/workflow\/tests\/changed_head_conformance.rs,
+  w2ChangedHead:crates\/workflow\/tests\/workflow_package.rs,
+  w2ChangedHead:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
+  w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/workflow_changed_head_preview.py,
+  w2ChangedHead:qa\/tests\/workflow_role_preview.rs, w2ChangedHead:crates\/worker\/tests\/local.py,
+  w2ChangedHead:qa\/fixtures\/restore_workflow_schema_25.sql, st:, ht:, ot:;
+v: 'The signed fixture passed on native SQLite and local Workerd with the rebuilt opt-in CLI. The build log is /tmp/tix-w2c-changed-head-cli-exact-build.log. The run logs are /tmp/tix-w2c-changed-head-native-exact-cli.log and /tmp/tix-w2c-changed-head-worker-exact-cli.log. The invalidation race and the race with a verified integration result each applied one outcome. The fixture refused old result evidence after invalidation. It required a new artifact event, dispatch, independent reviews and authorization for the exact returning artifact before integration and closeout.';
+v: 'The rebuilt CLI used genuine local Git objects and simulated read-only GitHub responses. Inspection of the changed head made no relay write. The CLI signed the maintainer invalidation and recovered the same receipt after restart without another provider call. In a separate signed case the standby integrator used the CLI to inspect a reported merge. After the original lease expired, the standby used the relay route to claim the next generation. The CLI verified the local Git objects and signed the result. It recovered the original result receipt after restart without another provider call. The runs made no hosted Git writes.';
+v: 'The signed schema 34 to 35 upgrade preserved the exact preview.9 closeout receipt, ordinary completion and direct dependency readiness on both hosts. Separate signed upgrades from schemas 26 and 27 to schema 35 preserved the preview.1 builder lease and submission receipts and the preview.2 ontology and technical review receipts, respectively. The tests also checked the saved artifacts and scoped workflow status. See /tmp/tix-w2c-changed-head-native-older-upgrades.log and /tmp/tix-w2c-changed-head-worker-older-upgrades.log.';
+v: 'Separate legacy rework runs in /tmp/tix-w2c-changed-head-native-legacy-rework.log and /tmp/tix-w2c-changed-head-worker-legacy-rework.log exercised six host termination boundaries and verified that the old receipt could not advance the replacement.';
+v: 'Each default host passed 147 signed HTTP cases and refused signed preview.10 activation, invalidation and receipt lookup. See /tmp/tix-w2c-changed-head-native-default-http.log and /tmp/tix-w2c-changed-head-worker-default-http.log. The separate native run passed 48 tests. The separate local Workerd run passed authenticated HTTP persistence, project isolation, lease alarms, watch hibernation and storage checks on SQLite 3.54.1. See /tmp/tix-w2c-changed-head-native-full.log and /tmp/tix-w2c-changed-head-worker-full.log.';
 v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_changed_head_preview.py HOST SIGNER HOST_CONFIG DIGEST with native or worker, the signing helper, the opt-in native executable or local Wrangler configuration, and the exact preview.10 digest. Add --cli CLI for actual CLI checks and --previous-config CONFIG for the schema 34 upgrade. Add --profile 16 to run the signed invalidation profile. Each host timed 16 invalidations on 16 tix with a 32249-byte patch per tix. The native SQLite p95 was 355.053458 ms and the local Workerd p95 was 190.117417 ms. The logs are /tmp/tix-w2c-changed-head-native-profile.log and /tmp/tix-w2c-changed-head-worker-profile.log.';
 v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. The 41 SQLite cases passed with the compound SELECT limit of five. See /tmp/tix-w2c-changed-head-storage-final.log.';
 v: 'Local SQL scratch checks in /tmp/tix-w2c-changed-head-attempt-cap.log exercised seven invalidations and eight reviewed attempts with 32 KiB patches, for exactly 256 KiB. Attempt eight refused invalidation and preserved integration authority. Checks in /tmp/tix-w2c-changed-head-cumulative.log excluded earlier integration participants from replacement building and ontology review and from a later review-rejection replacement binding. These checks cover local storage.';
@@ -4224,25 +4234,30 @@ l: 'Apply one scoped outcome for the authorized head';
 in: :w2cChangedHeadPreviewChange;
 on: :workflowChangedHeadPreview, :workflowPackageEvaluation, :workflowRuntimePinning, mg:;
 n: 'Gate the signed changed-head operation on explicit activation of the exact preview.10 package for new pins. Require a live independent maintainer to attest the distinct head of the same open, unmerged, non-draft PR at the same authorized base, repository and ref. Require the exact current task, attempt, effective revision and authorization. Apply the receipt, pin update and application record together. Keep old evidence for scoped readback and fence it from new results. A verified integration result and an invalidation compete for the same advance even while an integration lease is held. Use exact replay to recover the original receipt.';
-ev: b:crates\/domain\/src\/workflow_registry.rs,
-  b:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
-  ms:0035_workflow_changed_head_rework.sql, b:crates\/workflow\/tests\/changed_head_conformance.rs,
-  b:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs, qa:workflow_changed_head_preview.py.
+ev: w2ChangedHead:crates\/domain\/src\/workflow_registry.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
+  w2ChangedHead:migrations\/0035_workflow_changed_head_rework.sql,
+  w2ChangedHead:crates\/workflow\/tests\/changed_head_conformance.rs,
+  w2ChangedHead:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
+  w2ChangedHead:qa\/workflow_changed_head_preview.py.
 
 :retainTypedChangedHeadReworkCause a d:;
 l: 'Preserve the rework cause and require independent new evidence';
 in: :w2cChangedHeadPreviewChange;
 on: :workflowChangedHeadPreview, :workflowReworkRoleLeasePreview, :workflowRuntimePinning, mg:;
 n: 'Keep review rejection and changed-head invalidation as separate typed causes for replacement provisioning and enrollment. Check role separation across all earlier invalidated attempts. Keep the original approved revision and require a current replacement grant, a fresh build event and dispatch, and new independent reviews. Permit the exact base, head and patch SHA-256 from an applied invalidation to be submitted on a changed-head replacement. Refuse partial matches and reviewer-rejected reuse. Count every submission toward the existing total patch budget.';
-ev: b:crates\/domain\/src\/workflow_rework_preview.rs, b:crates\/domain\/src\/workflow_review_role_preview.rs,
-  ms:0035_workflow_changed_head_rework.sql, b:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
-  qa:workflow_changed_head_preview.py.
+ev: w2ChangedHead:crates\/domain\/src\/workflow_rework_preview.rs,
+  w2ChangedHead:crates\/domain\/src\/workflow_review_role_preview.rs,
+  w2ChangedHead:migrations\/0035_workflow_changed_head_rework.sql,
+  w2ChangedHead:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
+  w2ChangedHead:qa\/workflow_changed_head_preview.py.
 
 :inspectIntegrationBeforeScopedRecovery a d:;
 l: 'Use read-only integration inspection before recovery';
 in: :w2cChangedHeadPreviewChange;
 on: :cliWorkflowChangedHeadPreview, :workflowSingleParentIntegrationPreview;
 n: 'Let a scoped integrator inspect the observed PR without applying a workflow transition. For a reported merge, claim the next eligible lease generation and use the existing result recording path with verified local Git objects. Leave historical provider controls and external branch protections outside the evidence contract.';
-ev: cs:workflow_integration.rs, b:crates\/cli\/src\/workflow_integration\/github.rs,
-  b:crates\/cli\/src\/workflow_integration\/observation.rs,
-  b:crates\/cli\/tests\/workflow_integration.rs, qa:workflow_changed_head_preview.py.
+ev: w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/github.rs,
+  w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs,
+  w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/workflow_changed_head_preview.py.
