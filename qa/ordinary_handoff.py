@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 from run import native, worker
 
@@ -42,8 +43,14 @@ def interrupt_reply(args):
 def fixture_host():
     binding = json.loads(Path(os.environ["TIXOLOGY_TURN_BINDING"]).read_text())
     ticket = binding["ticket"]
+    prior_state = None
+    if ticket == "second":
+        prior_state = json.loads(subprocess.check_output(
+            [os.environ["TIXOLOGY_TURN_BINARY"], "status", "first"], text=True))["status"]
     with Path(os.environ["OBSERVED_HOSTS"]).open("a") as events:
-        print(json.dumps([ticket, binding["generation"], os.getpid()]), file=events)
+        print(json.dumps({"ticket": ticket, "generation": binding["generation"],
+                          "pid": os.getpid(), "started": time.monotonic(),
+                          "first_status": prior_state}), file=events)
     hook = [sys.executable, os.environ["TIXOLOGY_TURN_HOOK"]]
     if ticket == "first":
         if os.environ["OUTCOME"] == "hold":
@@ -90,7 +97,9 @@ def exercise(url, cli, root, outcome):
         marker = root / "committed.json"
         offline = root / "readback-offline"
         offline.touch()
-        host_env.update(TIXOLOGY_TURN_BINARY=str(shim), REAL_HANDOFF_CLI=str(cli),
+        launch = [cli, "session", "run", "--", "env", f"TIXOLOGY_TURN_BINARY={shim}",
+                  *launch[:2], "--in-session", *launch[2:]]
+        host_env.update(REAL_HANDOFF_CLI=str(cli),
                         RELEASE_COMMITTED=str(marker), READBACK_OFFLINE=str(offline))
         result = subprocess.run(launch, cwd=root, env=host_env, timeout=120)
         assert result.returncode and marker.exists(), "fixture did not lose a committed receipt"
@@ -104,19 +113,20 @@ def exercise(url, cli, root, outcome):
     first = read("status", "first")["status"]
     second = read("status", "second")["status"]
     if outcome == "crash":
-        assert result.returncode and [e[0] for e in events] == ["first"], events
+        assert result.returncode and [e["ticket"] for e in events] == ["first"], events
         assert first == "claimed" and second == "open", (first, second)
         resumed = subprocess.check_output(
             [cli, "claim-next", "--lease-seconds", "60"], cwd=root, env=host_env, text=True)
         recovered = json.loads(resumed)
-        assert recovered["resumed"] and recovered["generation"] == events[0][1], recovered["task"]["id"]
+        assert recovered["resumed"] and recovered["generation"] == events[0]["generation"], recovered["task"]["id"]
     else:
         result.check_returncode()
-        assert [e[0] for e in events] == ["first", "second"], events
-        assert events[0][1] != events[1][1] and events[0][2] != events[1][2], events
+        assert [e["ticket"] for e in events] == ["first", "second"], events
+        assert events[0]["generation"] != events[1]["generation"] and events[0]["pid"] != events[1]["pid"], events
         assert first == {"review": "awaiting_review", "lost": "awaiting_review", "hold": "held"}[outcome], first
+        assert events[1]["first_status"] == first, events
         assert second == "completed", second
-    print(f"{outcome}: {events[0][0]}={first}, second={second}", flush=True)
+    print(f"{outcome}: first={first}, second={second}", flush=True)
 
 
 def main():
