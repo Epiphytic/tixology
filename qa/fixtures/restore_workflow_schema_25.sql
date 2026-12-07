@@ -1,4 +1,39 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TRIGGER IF EXISTS workflow_phase_authority_task_authorization_guard;
+DROP TRIGGER IF EXISTS workflow_phase_authority_task_authorization_update_guard;
+DROP TRIGGER IF EXISTS workflow_review_authority_task_authorization_guard;
+DROP TRIGGER IF EXISTS workflow_review_authority_task_authorization_update_guard;
+DROP TRIGGER IF EXISTS workflow_integration_authority_task_authorization_guard;
+DROP TRIGGER IF EXISTS workflow_hold_authority_task_authorization_guard;
+DROP TRIGGER IF EXISTS task_workflow_pins_task_authorization_initial_guard;
+DROP TRIGGER IF EXISTS task_workflow_pins_task_authorization_state_guard;
+DROP TRIGGER IF EXISTS workflow_transition_receipts_task_authorization_intake_guard;
+DROP TRIGGER IF EXISTS workflow_transition_receipts_task_authorization_apply;
+DROP TRIGGER IF EXISTS workflow_transition_receipts_task_authorization_key_guard;
+DROP TRIGGER IF EXISTS workflow_role_lease_claims_task_authorization_key_guard;
+DROP TRIGGER IF EXISTS workflow_attempt_receipts_task_authorization_key_guard;
+DROP TRIGGER workflow_transition_receipts_guard;
+DROP VIEW IF EXISTS workflow_task_authorization_intake_context;
+DROP VIEW IF EXISTS workflow_task_authorization_context;
+DROP VIEW IF EXISTS workflow_current_task_authorization;
+DROP VIEW IF EXISTS workflow_task_authorization_operation_keys;
+DROP TABLE IF EXISTS workflow_task_authorization_decisions;
+DROP TABLE IF EXISTS workflow_task_authorization_requests;
+DROP TABLE IF EXISTS workflow_task_authorization_authority;
+CREATE TRIGGER workflow_transition_receipts_guard BEFORE INSERT ON workflow_transition_receipts
+WHEN EXISTS (
+    SELECT 1 FROM workflow_transition_receipts
+    WHERE task_id = NEW.task_id AND transition = NEW.transition
+) OR EXISTS (
+    SELECT 1 FROM workflow_transition_receipts
+    WHERE task_id = NEW.task_id AND actor = NEW.actor AND idempotency_key = NEW.idempotency_key
+) OR NOT EXISTS (
+    SELECT 1 FROM task_workflow_pins
+    WHERE task_id = NEW.task_id AND digest = NEW.digest AND state = NEW.to_state
+)
+BEGIN
+    SELECT RAISE(ABORT, 'workflow transition receipt conflicts with the current pin or a prior receipt');
+END;
 DROP TRIGGER IF EXISTS workflow_review_authority_hold_guard;
 DROP TRIGGER IF EXISTS workflow_review_authority_hold_update_guard;
 DROP TRIGGER IF EXISTS workflow_integration_authority_hold_guard;
