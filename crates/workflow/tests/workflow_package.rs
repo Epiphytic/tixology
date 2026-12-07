@@ -303,3 +303,20 @@ fn contract_digest_ignores_only_the_workflow_version() {
         );
     }
 }
+
+#[cfg(not(feature = "workflow-role-preview"))]
+#[test]
+fn default_grammar_rejects_technical_review_evidence_and_operation_independently() {
+    for graph in [
+        GRAPH.replace(
+            "w:requireEvidence w:artifact",
+            "w:requireEvidence w:technicalReview",
+        ),
+        GRAPH.replace(
+            "w:operation w:submitArtifact",
+            "w:operation w:reviewTechnical",
+        ),
+    ] {
+        assert_eq!(validate(&graph).err(), Some(ValidationError::Schema));
+    }
+}

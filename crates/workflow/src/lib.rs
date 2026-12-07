@@ -82,6 +82,8 @@ pub enum Evidence {
     Artifact,
     PhaseReview,
     OntologyReview,
+    #[cfg(feature = "workflow-role-preview")]
+    TechnicalReview,
     WorktreeEnrollment,
     TixReview,
     Integration,
@@ -93,6 +95,8 @@ impl Evidence {
             Self::Artifact => "artifact",
             Self::PhaseReview => "phaseReview",
             Self::OntologyReview => "ontologyReview",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::TechnicalReview => "technicalReview",
             Self::WorktreeEnrollment => "worktreeEnrollment",
             Self::TixReview => "tixReview",
             Self::Integration => "integration",
@@ -104,6 +108,8 @@ impl Evidence {
             Some("artifact") => Ok(Self::Artifact),
             Some("phaseReview") => Ok(Self::PhaseReview),
             Some("ontologyReview") => Ok(Self::OntologyReview),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("technicalReview") => Ok(Self::TechnicalReview),
             Some("worktreeEnrollment") => Ok(Self::WorktreeEnrollment),
             Some("tixReview") => Ok(Self::TixReview),
             Some("integration") => Ok(Self::Integration),
@@ -117,6 +123,8 @@ pub enum AdapterOperation {
     SubmitArtifact,
     ReviewPhaseDependencies,
     ReviewOntology,
+    #[cfg(feature = "workflow-role-preview")]
+    ReviewTechnical,
     EnrollWorktree,
     ReviewTix,
     Integrate,
@@ -129,6 +137,8 @@ impl AdapterOperation {
             Self::SubmitArtifact => "submitArtifact",
             Self::ReviewPhaseDependencies => "reviewPhaseDependencies",
             Self::ReviewOntology => "reviewOntology",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ReviewTechnical => "reviewTechnical",
             Self::EnrollWorktree => "enrollWorktree",
             Self::ReviewTix => "reviewTix",
             Self::Integrate => "integrate",
@@ -141,6 +151,8 @@ impl AdapterOperation {
             Some("submitArtifact") => Ok(Self::SubmitArtifact),
             Some("reviewPhaseDependencies") => Ok(Self::ReviewPhaseDependencies),
             Some("reviewOntology") => Ok(Self::ReviewOntology),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("reviewTechnical") => Ok(Self::ReviewTechnical),
             Some("enrollWorktree") => Ok(Self::EnrollWorktree),
             Some("reviewTix") => Ok(Self::ReviewTix),
             Some("integrate") => Ok(Self::Integrate),
