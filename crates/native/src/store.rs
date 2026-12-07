@@ -252,7 +252,7 @@ impl Store {
             }
             open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE)?
         };
-        migrate(&mut connection)?;
+        self.migrate_project(&mut connection, &path)?;
 
         let read_only = request.is_read_only();
         let behavior = if read_only && self.cold_root.is_none() && evidence.is_none() {
@@ -312,6 +312,20 @@ impl Store {
         Ok(result)
     }
 
+    fn migrate_project(
+        &self,
+        connection: &mut Connection,
+        _path: &Path,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        let _previous = migrate(connection)?;
+        #[cfg(feature = "workflow-role-preview")]
+        if (1..tixology_domain::BUILDER_WAKE_SCHEMA_VERSION).contains(&_previous) {
+            // A read can install backfilled deadlines after startup maintenance ran.
+            self.lease_changes.send(_path.to_owned())?;
+        }
+        Ok(())
+    }
+
     fn commit_changes(
         &self,
         transaction: rusqlite::Transaction<'_>,
@@ -342,7 +356,7 @@ impl Store {
             }));
         }
         let mut connection = open_project(&path, OPEN_PROJECT)?;
-        migrate(&mut connection)?;
+        self.migrate_project(&mut connection, &path)?;
         drop(connection);
         let flags = if self.cold_root.is_some() {
             OPEN_PROJECT
@@ -575,6 +589,23 @@ fn maintain_project(
     } else {
         next
     };
+    #[cfg(feature = "workflow-role-preview")]
+    let next = if version >= tixology_domain::BUILDER_WAKE_SCHEMA_VERSION {
+        let now_micros = unix_micros();
+        let now = now_micros / 1_000_000;
+        let mut wake_deadline = tixology_domain::next_builder_wake_deadline(&db)
+            .map_err(|error| error.body.to_string())?;
+        if wake_deadline.is_some_and(|deadline| deadline <= now) {
+            tixology_domain::expire_due_builder_wakes(&db, now_micros)
+                .map_err(|error| error.body.to_string())?;
+            wake_deadline = tixology_domain::next_builder_wake_deadline(&db)
+                .map_err(|error| error.body.to_string())?
+                .map(|deadline| deadline.max(now + 1));
+        }
+        next.into_iter().chain(wake_deadline).min()
+    } else {
+        next
+    };
     let events = if version >= WATCH_SCHEMA_VERSION {
         drain_watch_events(&db).map_err(|error| error.body.to_string())?
     } else {
@@ -584,9 +615,10 @@ fn maintain_project(
     Ok(next)
 }
 
-fn migrate(connection: &mut Connection) -> Result<(), Box<dyn Error + Send + Sync>> {
-    if schema_version(connection)? as usize == MIGRATIONS.len() {
-        return Ok(());
+fn migrate(connection: &mut Connection) -> Result<u32, Box<dyn Error + Send + Sync>> {
+    let version = schema_version(connection)?;
+    if version as usize == MIGRATIONS.len() {
+        return Ok(version);
     }
 
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -597,7 +629,7 @@ fn migrate(connection: &mut Connection) -> Result<(), Box<dyn Error + Send + Syn
     }
     transaction.pragma_update(None, "user_version", MIGRATIONS.len() as u32)?;
     transaction.commit()?;
-    Ok(())
+    Ok(version)
 }
 
 fn schema_version(connection: &Connection) -> rusqlite::Result<u32> {
@@ -1716,6 +1748,98 @@ mod scheduler_tests {
         rejected(tx.execute("UPDATE workflow_pin_migrations SET source_transition = NULL WHERE task_id = 'other'", []),
                  "update a source link");
         tx.rollback().unwrap();
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn authenticated_get_notifies_timer_after_builder_wake_upgrade() {
+        check_builder_wake_upgrade(false);
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn watch_subscribe_notifies_timer_after_builder_wake_upgrade() {
+        check_builder_wake_upgrade(true);
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    fn check_builder_wake_upgrade(subscribe: bool) {
+        let directory = tempfile::tempdir().unwrap();
+        let (lease_changes, changes) = mpsc::channel();
+        let store = Store {
+            directory: directory.path().canonicalize().unwrap(),
+            lease_changes,
+            watches: WatchHub::default(),
+            cold_root: None,
+        };
+        let principal = "a".repeat(64);
+        let project = "old-project";
+        let path = store.path(project);
+        let connection = schema_38_for_timer(&path, &principal);
+
+        if subscribe {
+            let filter = WatchFilter::parse("/watch?branch=/task/").unwrap();
+            store
+                .subscribe_watch(project, &principal, &filter, i64::MAX, None, None)
+                .unwrap()
+                .unwrap();
+        } else {
+            let request = Request {
+                method: "GET".into(),
+                route: "/tasks/ready".into(),
+                principal: principal.clone(),
+                operator: principal,
+                body: Vec::new(),
+                event_id: String::new(),
+                now: 0,
+                valid_until: i64::MAX,
+            };
+            assert_eq!(
+                store
+                    .request(project, request, None)
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                200
+            );
+        }
+        assert_eq!(changes.try_recv(), Ok(path));
+        assert_eq!(schema_version(&connection).unwrap(), 39);
+        assert_eq!(changes.try_recv(), Err(mpsc::TryRecvError::Empty));
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn project_timer_leaves_old_builder_wake_schema_for_lazy_migration() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("project.sqlite3");
+        let connection = schema_38_for_timer(&path, &"a".repeat(64));
+        assert_eq!(
+            maintain_project(&path, &WatchHub::default(), crate::unix_seconds()).unwrap(),
+            None
+        );
+        assert_eq!(schema_version(&connection).unwrap(), 38);
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    fn schema_38_for_timer(path: &Path, principal: &str) -> Connection {
+        let connection = open_project(path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE).unwrap();
+        for migration in &MIGRATIONS[..38] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 38).unwrap();
+        connection
+            .execute(
+                "INSERT INTO grants (id, issuer, recipient, tree, branch, actions, delegable, depth)
+                 VALUES ('read', ?1, ?1, 'task', '/task/', 1, 0, 1)",
+                [principal],
+            )
+            .unwrap();
+        connection
     }
 
     #[test]
