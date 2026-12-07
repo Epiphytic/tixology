@@ -4744,7 +4744,9 @@ ev: c:46e77b28b6b877b23fcce8e2198c16bbb81adfaf, cs:workflow_integration.rs,
 
 :poolWorkerdInspectorIsolationChange a pr:;
 l: "fix(test): isolate the local workerd inspector socket";
-no: 80; :url <pull/80>; s: "open";
+no: 80; :url <pull/80>; s: "merged";
+m: c:a23414df47d4f4d0b180eedda76258fb85031ddf; at: "2026-12-07T18:31:03Z"^^dt:;
+ev: c:bf0524dd3e1962e2b12ce42204113a02dad7a0aa, <pull/80>;
 ev: <pull/80/files>, c:b7d4dcf975b1303f7fe0cb4532d1852e2c62c7c0;
 f: :w2dBuilderScopeWakePreviewChange;
 on: :localWorkerdFixtureIsolation, :runtime, rg:;
@@ -4752,3 +4754,16 @@ n: 'Local Wrangler fixtures use inspector port 0 so workerd allocates the inspec
 v: 'The overlapping fixture reproduced an inspector socket collision twice in three runs on the base. The patched run passed ten consecutive overlapping cycles with independent HTTP listeners, distinct state directories, restart and listener cleanup. The make runtime target runs this regression.';
 ev: c:42c57452bb692093d1980c0c51005ac03f150cff, <blob/main/crates/worker/tests/local.py>,
   <blob/main/crates/worker/tests/fixture_overlap.py>, <blob/main/Makefile>, st:, ht:, ot:.
+
+:history :includes :poolConcurrentOntologyChange.
+
+:poolConcurrentOntologyChange a pr:;
+l: "fix(agent-turn): preview concurrent ontology integration";
+no: 83; :url <pull/83>; s: "open";
+ev: <pull/83/files>, c:037fc3e13d333374510a24f1880d54d3f90326b3;
+f: :poolWorkerdInspectorIsolationChange;
+on: :concurrentOntologyMergePreview, rg:;
+n: 'Compare both reviewed Turtle graphs to the expected three-way result. A history-only line conflict can use a temporary Git index when its graph has the expected meaning. The resulting tree requires fresh review and integration authorization.';
+v: 'Run the test_ontology_merge_preview fixture with the declared RDFLib interpreter. Local Git fixtures check disjoint records, conflicting values even after a clean text merge and duplicate pull request numbers.';
+ev: <blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py>,
+  <blob/main/integrations/agent-turn/README.md>, qa:test_ontology_merge_preview.py, st:, ht:, ot:.

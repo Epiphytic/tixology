@@ -85,6 +85,35 @@ receipt when handing off an unresolved apply, and keep the proposer and
 reviewer grants available through the decision. The build observer remains
 read-only and can track these same proposal IDs.
 
+## Prepare a candidate after the target branch changes
+
+Run the ontology merge preview from the repository checkout. Use Git 2.38 or
+later and an interpreter with the RDFLib dependency from the script metadata.
+Supply the full commit ID of the current target branch and the full commit ID
+of the reviewed head.
+
+```sh
+uv run integrations/agent-turn/scripts/ontology-merge-preview.py "$base" "$reviewed_head"
+```
+
+The preview uses a temporary Git index for a history conflict. It compares the
+Turtle triples in both graphs with the expected result of the three-way merge.
+Two new history records can add separate values to the history inclusion list.
+The preview returns `rework_required` if branches change the same predicate
+to different values or if the script cannot verify the result. The JSON
+response identifies the graph and predicate when they are known.
+
+For `review_required`, prepare a replacement candidate from the reported tree.
+Compare the candidate commit's tree ID with the reported tree ID. Run the
+repository ontology test on that commit. Use the signed workflow to return
+the replacement to ontology and Claude review. Obtain new integration
+authorization for the exact reviewed candidate. Check the target commit,
+pull request metadata and active lease generation before integration.
+If any of these values change, stop and ask for a new review.
+
+Run `python3 qa/test_ontology_merge_preview.py` with the same interpreter and
+dependency to test the preview on local Git commits.
+
 ## Configure a worktree
 
 In Codex, select `agent-turn:worktree-setup` from the installed plugin's skills. In Claude Code, use `/agent-turn:worktree-setup`. The skill guides the same CLI workflow described in the [CLI reference](../../crates/cli/README.md#git-worktrees). For an existing Codex installation from a local marketplace, update the trusted checkout, then refresh the installed copy with `codex plugin remove agent-turn@tixology` and `codex plugin add agent-turn@tixology`. Start a new session to load the updated plugin.
