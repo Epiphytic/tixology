@@ -32,6 +32,7 @@ mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
+mod workflow_activations;
 mod workflow_artifacts;
 mod workflow_enrollment;
 mod workflow_events;
@@ -104,6 +105,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0019_workflow_enrollment.sql"),
     include_str!("../../../migrations/0020_workflow_artifacts.sql"),
     include_str!("../../../migrations/0021_workflow_review_authority.sql"),
+    include_str!("../../../migrations/0022_workflow_activations.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -367,6 +369,12 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["tasks", _, "actions", "purge"] | ["tasks", _, "workflow", "events"]) => false,
+        ("GET", ["workflow", "activations"]) => {
+            return operation
+                .read_workflow_activations()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["workflow", "activations"]) => false,
         ("POST", ["workflow", "review-authority"]) => true,
         ("GET", ["tasks", id, "workflow", "artifacts", sha256]) => {
             return operation
@@ -461,6 +469,7 @@ fn dispatch_with_context(
         ["search", "rebuild"] => operation.rebuild_search(),
         ["phases"] => operation.create_workflow_phase(),
         ["phases", "authority"] => operation.designate_phase_authority(),
+        ["workflow", "activations"] => operation.record_workflow_activation(),
         ["workflow", "review-authority"] => operation.designate_workflow_reviewer(),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),

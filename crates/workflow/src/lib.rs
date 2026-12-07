@@ -345,6 +345,11 @@ impl Package {
         self.terminal.contains(state)
     }
 
+    /// Iterate over the transitions in the validated package.
+    pub fn transitions(&self) -> impl Iterator<Item = &Transition> {
+        self.transitions.values().flatten()
+    }
+
     pub fn steps_at<'a>(
         &'a self,
         state: &'a str,

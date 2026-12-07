@@ -19,10 +19,10 @@ macro_rules! legacy_workflow_gate {
 }
 pub(super) use legacy_workflow_gate;
 
-struct BuiltinPackage {
+pub(super) struct BuiltinPackage {
     digest: String,
     source: &'static str,
-    package: Package,
+    pub(super) package: Package,
 }
 
 fn digest_hex(package: &Package) -> String {
@@ -33,10 +33,10 @@ fn digest_hex(package: &Package) -> String {
     digest
 }
 
-fn builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
+fn builtins() -> Result<&'static [BuiltinPackage], Failure> {
     static BUILTINS: OnceLock<Result<Vec<BuiltinPackage>, tixology_workflow::ValidationError>> =
         OnceLock::new();
-    let packages = BUILTINS
+    BUILTINS
         .get_or_init(|| {
             OFFICIAL_PACKAGE_SOURCES
                 .into_iter()
@@ -52,8 +52,16 @@ fn builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
                 .collect()
         })
         .as_ref()
-        .map_err(|_| Failure::internal())?;
-    packages
+        .map(Vec::as_slice)
+        .map_err(|_| Failure::internal())
+}
+
+pub(super) fn known_workflow(iri: &str) -> Result<bool, Failure> {
+    Ok(builtins()?.iter().any(|entry| entry.package.id() == iri))
+}
+
+pub(super) fn builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
+    builtins()?
         .iter()
         .find(|entry| entry.digest == digest)
         .ok_or_else(|| Failure::bad_request("unknown workflow package digest"))
@@ -206,6 +214,25 @@ impl Operation<'_> {
             ));
         }
         let entry = builtin(digest)?;
+        if let Some(current) = self.current_workflow_activation(entry.package.id())?
+            && current["digest"] != digest
+        {
+            return Err(conflict("workflow digest is not active for this project"));
+        }
+        self.store_builtin_workflow(entry)?;
+        self.query(
+            "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES (?1, ?2, ?3, ?4)",
+            &[
+                json!(id),
+                json!(entry.digest),
+                json!(entry.package.initial()),
+                json!(issuer),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn store_builtin_workflow(&self, entry: &BuiltinPackage) -> Result<(), Failure> {
         self.query(
             "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
              VALUES (?1, ?2, ?3, ?4) ON CONFLICT(digest) DO NOTHING",
@@ -214,15 +241,6 @@ impl Operation<'_> {
                 json!(entry.package.id()),
                 json!(entry.package.version()),
                 json!(entry.source),
-            ],
-        )?;
-        self.query(
-            "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES (?1, ?2, ?3, ?4)",
-            &[
-                json!(id),
-                json!(entry.digest),
-                json!(entry.package.initial()),
-                json!(issuer),
             ],
         )?;
         Ok(())

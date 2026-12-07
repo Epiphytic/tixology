@@ -792,6 +792,70 @@ mod scheduler_tests {
     }
 
     #[test]
+    fn migration_adds_append_only_activations_to_schema_21() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        for migration in &MIGRATIONS[..21] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO nodes (id, path, title) VALUES ('work', '/task/work/', 'Work');
+                 INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
+                 VALUES ('digest', 'urn:workflow', '1', 'fixture');
+                 INSERT INTO task_workflow_pins (task_id, digest, state)
+                 VALUES ('work', 'digest', 'urn:state:pending');",
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 21).unwrap();
+
+        migrate(&mut connection).unwrap();
+        assert_eq!(schema_version(&connection).unwrap(), 22);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT digest, state FROM task_workflow_pins WHERE task_id = 'work'",
+                    [],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .unwrap(),
+            ("digest".into(), "urn:state:pending".into()),
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM workflow_activations", [], |row| row
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0,
+        );
+        assert!(
+            connection
+                .execute_batch(
+                    "INSERT INTO workflow_activations VALUES
+             ('urn:other', 1, 'digest', 'actor', 'other', 'request', 'event', 1);",
+                )
+                .is_err()
+        );
+        connection
+            .execute_batch(
+                "INSERT INTO workflow_activations VALUES
+             ('urn:workflow', 1, 'digest', 'actor', 'activate', 'request', 'event-1', 1),
+             ('urn:workflow', 2, NULL, 'actor', 'deactivate', 'request', 'event-2', 2);",
+            )
+            .unwrap();
+        for sql in [
+            "UPDATE workflow_activations SET digest = NULL WHERE generation = 1",
+            "DELETE FROM workflow_activations WHERE generation = 2",
+        ] {
+            assert!(connection.execute_batch(sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
     fn project_timer_reclaims_expired_actions_without_a_request() {
         let directory = tempfile::tempdir().unwrap();
         let directory_path = directory.path().canonicalize().unwrap();
