@@ -1,12 +1,16 @@
 # Tixology agent turn plugin
 
-The plugin includes the `agent-turn:worktree-setup` skill for Codex and Claude Code. It also records a tix comment when Codex, Claude Code, or Google Antigravity finishes a turn. A regular turn leaves the tix's state unchanged. The hook sends the host turn identifier and a short comment using `tix turn-update --stdin`. The signed tix update contains only the turn identifier and comment. The local opt-in trace can also record submitted user text. Antigravity reads local transcript metadata to distinguish separate user turns that contain the same prompt text.
+Use the plugin to connect an agent session to its tix. A managed worker claims a tix, reads the current project information it can access, and starts a new agent session. See [Claim and launch](#claim-and-launch).
 
-The hook needs a recent Tixology CLI with `claim-next --turn-binding`, `turn-update`, `credentials`, and `session run`, plus Python 3 on a POSIX host. Use an authenticated Tixology keychain profile and a signed-in agent host. Keep the plugin checkout and launch settings under your control.
+At the end of a turn, the plugin records a comment on the tix. It works with Codex, Claude Code, and Google Antigravity. The tix stays in its current state after a regular turn. Codex and Claude Code also include the `agent-turn:worktree-setup` skill.
+
+The hook sends the turn ID and a short comment through `tix turn-update --stdin`. These are the only fields in the signed tix update. If you enable the local trace, it can also record text from the user. Antigravity uses local transcript data to identify separate turns that have the same prompt.
 
 ## Install
 
-Set `tix_repo` to the absolute path of a trusted Tixology checkout. Install only the integrations you use.
+Use a POSIX host with Python 3. Install a Tixology CLI that supports `claim-next --turn-binding`, `turn-update`, `credentials`, and `session run`. Sign in to the agent host. Use an authenticated Tixology keychain profile.
+
+Set `tix_repo` to the absolute path of a Tixology checkout that you control. Keep the launch settings under your control. Run the commands for your agent host.
 
 ```sh
 plugin="$tix_repo/integrations/agent-turn"
@@ -22,11 +26,13 @@ claude --plugin-dir "$plugin"
 agy plugin install "$plugin"
 ```
 
-In Codex, use `/hooks` to review and trust the installed SessionStart and Stop commands. Review changes when Codex asks you to trust a new hook definition. Claude Code detects the plugin hooks when you pass `--plugin-dir`. Antigravity installs the named `tixology-turn` hook from the plugin’s root hook configuration.
+- **Codex.** Use `/hooks` to review and trust the SessionStart and Stop commands. Review each change before you trust a new hook definition.
+- **Claude Code.** Start the host with `--plugin-dir` to load the hooks.
+- **Antigravity.** The installer reads the plugin's root hook configuration and installs the `tixology-turn` hook.
 
-The host mechanisms are documented by [OpenAI](https://developers.openai.com/docs/hooks), [Anthropic](https://code.claude.com/docs/en/hooks), and [Google](https://antigravity.google/docs/hooks).
+See the hook instructions for [Codex](https://developers.openai.com/docs/hooks), [Claude Code](https://code.claude.com/docs/en/hooks), or [Antigravity](https://antigravity.google/docs/hooks).
 
-Use the [phase dependency review skill](skills/phase-dependency-review/SKILL.md) (Claude Code: `/agent-turn:phase-dependency-review`; Codex: select `agent-turn:phase-dependency-review`) before a large parallel dispatch or an increase in phase concurrency.
+Review phase dependencies before you start many agents or increase the number of workers in a phase. In Codex, select `agent-turn:phase-dependency-review`. In Claude Code, use `/agent-turn:phase-dependency-review`. See the [phase dependency review skill](skills/phase-dependency-review/SKILL.md).
 
 ## Supervise ontology review
 
