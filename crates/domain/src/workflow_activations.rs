@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 use crate::{
     Failure, Operation, validate_id,
     workflow_artifacts::valid_sha256,
-    workflow_events::workflow_adapter,
     workflow_packages::{builtin, known_workflow},
+    workflow_registry::qualified_family,
 };
 
 const RECEIPT: &str = "workflow_id AS workflow, generation, digest, actor, event_id, recorded_at";
@@ -54,10 +54,11 @@ impl Operation<'_> {
         for row in &mut rows {
             let (version, unsupported) = if let Some(digest) = row["digest"].as_str() {
                 let package = self.pinned_workflow_package(digest)?;
+                let family = qualified_family(&package);
                 let mut unsupported: Vec<_> = package
                     .transitions()
                     .map(|transition| transition.id())
-                    .filter(|id| workflow_adapter(digest, id).is_none())
+                    .filter(|id| family.and_then(|family| family.adapter(id)).is_none())
                     .collect();
                 unsupported.sort_unstable();
                 (json!(package.version()), json!(unsupported))
@@ -107,12 +108,19 @@ impl Operation<'_> {
                 return Err(Failure::bad_request("invalid workflow package digest"));
             }
             let entry = builtin(digest)?;
-            if entry.package.id() != input.workflow {
+            let admitted;
+            let package = if let Some(entry) = entry {
+                &entry.package
+            } else {
+                admitted = self.admitted_workflow_package(digest)?;
+                &admitted
+            };
+            if package.id() != input.workflow {
                 return Err(Failure::bad_request(
                     "workflow digest belongs to another workflow",
                 ));
             }
-            Some(entry)
+            entry
         } else {
             if !known_workflow(&input.workflow)? {
                 return Err(Failure::bad_request("unknown workflow IRI"));

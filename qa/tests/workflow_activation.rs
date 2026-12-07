@@ -384,3 +384,470 @@ fn deactivation_fences_only_new_explicit_managed_pins_for_its_workflow() {
     assert_eq!(post(&p, 2, event_route, review, 200), receipt);
     assert_eq!(workflow(&p, "managed"), after_review);
 }
+
+const PACKAGES: &str = "/workflow/packages";
+const CANARY_VERSION: &str = "1.0.1+project.canary";
+const TREE_SOURCE: &str = include_str!("../../crates/workflow/packages/predetermined-tree.ttl");
+const POOL_SOURCE: &str = include_str!("../../crates/workflow/packages/suggestion-pool.ttl");
+const BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
+
+fn canonical_digest(turtle: &str) -> String {
+    tixology_workflow::Package::parse_turtle(turtle)
+        .expect("QA source must be a valid package")
+        .digest()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn package_request(turtle: &str) -> Value {
+    json!({"digest":canonical_digest(turtle),"turtle":turtle})
+}
+
+fn versioned(source: &str, version: &str) -> String {
+    source.replace("w:version \"1.0.0\"", &format!("w:version \"{version}\""))
+}
+
+fn canary(source: &str) -> Value {
+    let turtle = versioned(source, CANARY_VERSION);
+    let original = tixology_workflow::Package::parse_turtle(source).unwrap();
+    let alternate = tixology_workflow::Package::parse_turtle(&turtle).unwrap();
+    assert_eq!(original.contract_digest(), alternate.contract_digest());
+    assert_ne!(original.digest(), alternate.digest());
+    package_request(&turtle)
+}
+
+fn signed_post(p: &Project, actor: u8, route: &str, body: &Value) -> (u16, String) {
+    let body = body.to_string();
+    let auth = p.signed(actor, "POST", route, body.as_bytes());
+    p.send("POST", route, body.as_bytes(), Some(&auth))
+}
+
+#[test]
+fn admission_is_admin_only_and_replays_the_original_canonical_receipt() {
+    let p = project();
+    let body = canary(TREE_SOURCE);
+    let bytes = body.to_string();
+    let auth = p.signed(1, "POST", PACKAGES, bytes.as_bytes());
+    let signed_event: Value = serde_json::from_slice(
+        &STANDARD
+            .decode(auth.strip_prefix("Nostr ").unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    let (status, response) = p.send("POST", PACKAGES, bytes.as_bytes(), Some(&auth));
+    assert_eq!(status, 200, "POST {PACKAGES} returned {status}: {response}");
+    let receipt: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(receipt["workflow"], TREE_IRI);
+    assert_eq!(receipt["version"], CANARY_VERSION);
+    assert_eq!(receipt["digest"], body["digest"]);
+    assert_eq!(receipt["actor"], pubkey(1));
+    assert_eq!(receipt["event_id"], signed_event["id"]);
+    assert!(receipt["recorded_at"].as_i64().unwrap() > 0);
+
+    assert_eq!(p.send("POST", PACKAGES, bytes.as_bytes(), None).0, 401);
+    post(
+        &p,
+        1,
+        "/grants",
+        json!({"id":"task-approver","parent_id":"root-task","recipient":pubkey(2),
+               "branch":"/task/release/","actions":["read","approve"]}),
+        201,
+    );
+    let denied = signed_post(&p, 2, PACKAGES, &body);
+    assert_eq!(denied.0, 403, "{}", denied.1);
+    assert_eq!(denied, signed_post(&p, 2, PACKAGES, &canary(POOL_SOURCE)));
+    assert_eq!(post(&p, 1, PACKAGES, body.clone(), 200), receipt);
+
+    let reformatted = package_request(&format!(
+        "# Canonical replay with different signed bytes\n{}",
+        body["turtle"].as_str().unwrap()
+    ));
+    assert_eq!(reformatted["digest"], body["digest"]);
+    assert_ne!(reformatted["turtle"], body["turtle"]);
+    assert_eq!(post(&p, 1, PACKAGES, reformatted, 200), receipt);
+    assert_eq!(p.check(1, "GET", ACTIVATIONS, None, 200), json!([]));
+}
+
+#[test]
+fn admission_rejects_changed_contract_invalid_version_and_invalid_request() {
+    let p = project();
+    let body = canary(TREE_SOURCE);
+    let source = body["turtle"].as_str().unwrap();
+    for (label, changed) in [
+        (
+            "guard",
+            source.replacen("w:independentReviewer", "w:phaseReady", 1),
+        ),
+        (
+            "operation",
+            source.replacen("w:reviewPhaseDependencies", "w:reviewTix", 1),
+        ),
+        (
+            "workflow IRI",
+            source.replace(TREE_IRI, "https://tixology.dev/workflows/authored"),
+        ),
+        ("official version", versioned(TREE_SOURCE, "1.0.1")),
+        ("empty label", versioned(TREE_SOURCE, "1.0.1+project.")),
+        (
+            "extra plus",
+            versioned(TREE_SOURCE, "1.0.1+test+project.canary"),
+        ),
+    ] {
+        let changed = package_request(&changed);
+        assert_ne!(changed["digest"], body["digest"], "{label}");
+        let (status, response) = signed_post(&p, 1, PACKAGES, &changed);
+        assert_eq!(status, 400, "{label} returned {status}: {response}");
+    }
+
+    let mut spoofed = body.clone();
+    spoofed["digest"] = json!(canonical_digest(POOL_SOURCE));
+    post(&p, 1, PACKAGES, spoofed, 400);
+    let mut extra = body.clone();
+    extra["activate"] = json!(true);
+    post(&p, 1, PACKAGES, extra, 400);
+    post(&p, 1, PACKAGES, json!({"turtle":source}), 400);
+    post(&p, 1, PACKAGES, json!({"digest":body["digest"]}), 400);
+
+    let pad = |size| {
+        let comment_bytes = "# \n".len() + 1; // The JSON encoding adds one byte for the newline.
+        let padding = "x".repeat(size - body.to_string().len() - comment_bytes);
+        let request = package_request(&format!("# {padding}\n{source}"));
+        assert_eq!(request.to_string().len(), size);
+        assert_eq!(request["digest"], body["digest"]);
+        request
+    };
+    post(&p, 1, PACKAGES, pad(64 * 1024 + 1), 413);
+    let receipt = post(&p, 1, PACKAGES, pad(64 * 1024), 200);
+    assert_eq!(receipt["digest"], body["digest"]);
+    assert_eq!(post(&p, 1, PACKAGES, body.clone(), 200), receipt);
+}
+
+#[test]
+fn admitted_packages_and_selections_are_project_local() {
+    let first = project();
+    let second = project();
+    let body = canary(POOL_SOURCE);
+    let digest = body["digest"].as_str().unwrap();
+    let first_receipt = post(&first, 1, PACKAGES, body.clone(), 200);
+    assert_eq!(first_receipt["workflow"], POOL_IRI);
+    assert_eq!(first_receipt["version"], CANARY_VERSION);
+    assert_eq!(first_receipt["digest"], digest);
+    let selection = request(POOL_IRI, Some(digest), 0, "select-canary");
+    write(&first, selection.clone(), 200);
+    write(&second, selection.clone(), 400);
+    assert_eq!(second.check(1, "GET", ACTIVATIONS, None, 200), json!([]));
+    phase(&second);
+    task(&second, "fresh", "/task/release/fresh/");
+    accept(&second, "fresh", json!({"workflow_digest":digest}), 400);
+
+    let second_receipt = post(&second, 1, PACKAGES, body.clone(), 200);
+    assert_eq!(second_receipt["digest"], digest);
+    assert_ne!(second_receipt["event_id"], first_receipt["event_id"]);
+    accept(&second, "fresh", json!({"workflow_digest":digest}), 400);
+    write(&second, selection, 200);
+    assert_eq!(
+        accept(&second, "fresh", json!({"workflow_digest":digest}), 200)["workflow"]["digest"],
+        digest
+    );
+}
+
+fn phase_review_request(state: &Value, digest: &str) -> Value {
+    json!({
+        "idempotency_key":"phase-review",
+        "workflow_digest":digest,
+        "transition":format!("{BUILD}accept-phase-transition"),
+        "expected_state":format!("{BUILD}phase-dependency-review"),
+        "expected_revision":state["work_revision"],
+    })
+}
+
+#[test]
+fn activation_of_either_admitted_version_fences_only_future_explicit_pins() {
+    for (iri, builtin, source) in [(TREE_IRI, TREE, TREE_SOURCE), (POOL_IRI, POOL, POOL_SOURCE)] {
+        let p = project();
+        phase(&p);
+        for id in ["old", "alternate", "legacy", "fresh"] {
+            task(&p, id, &format!("/task/release/{id}/"));
+        }
+        post(
+            &p,
+            1,
+            "/grants",
+            json!({"id":"phase-reviewer","parent_id":"root-task","recipient":pubkey(2),
+                   "branch":"/task/release/","actions":["read","approve"]}),
+            201,
+        );
+        post(
+            &p,
+            1,
+            "/phases/authority",
+            json!({"grant":"phase-reviewer"}),
+            201,
+        );
+        post(
+            &p,
+            1,
+            "/grants",
+            json!({"id":"old-reader","parent_id":"root-task","recipient":pubkey(3),
+                   "branch":"/task/release/old/","actions":["read"]}),
+            201,
+        );
+
+        let body = canary(source);
+        let digest = body["digest"].as_str().unwrap();
+        let unknown = versioned(source, "1.0.1+project.unknown");
+        let unknown = canonical_digest(&unknown);
+        let original_pin = json!({"workflow_digest":builtin});
+        let alternate_pin = json!({"workflow_digest":digest});
+        let initial = accept(&p, "old", original_pin.clone(), 200);
+        let old_before = workflow(&p, "old");
+        assert_eq!(old_before["workflow"]["digest"], builtin);
+        assert_eq!(canonical_digest(source), builtin);
+
+        write(&p, request(iri, Some(builtin), 0, "select-builtin"), 200);
+        let builtin_activation = current(&p, iri);
+        let old_event = phase_review_request(&old_before, builtin);
+        let old_receipt = (iri == TREE_IRI)
+            .then(|| post(&p, 2, "/tasks/old/workflow/events", old_event.clone(), 200));
+        let old_after = workflow(&p, "old");
+
+        let receipt = post(&p, 1, PACKAGES, body.clone(), 200);
+        assert_eq!(receipt["workflow"], iri);
+        assert_eq!(receipt["version"], CANARY_VERSION);
+        assert_eq!(receipt["digest"], digest);
+        let denial = signed_post(&p, 2, "/tasks/alternate/accept", &alternate_pin);
+        assert_eq!(denial.0, 400, "{}", denial.1);
+        assert_eq!(
+            denial,
+            signed_post(
+                &p,
+                2,
+                "/tasks/alternate/accept",
+                &json!({"workflow_digest":unknown})
+            )
+        );
+        assert!(workflow(&p, "alternate")["workflow"].is_null());
+        assert_eq!(current(&p, iri), builtin_activation);
+
+        write(&p, request(iri, Some(digest), 1, "select-canary"), 200);
+        let selected = current(&p, iri);
+        assert_record(&selected, iri, Some(digest), 2);
+        assert_eq!(selected["version"], CANARY_VERSION);
+        assert_eq!(
+            selected["unadapted_transitions"],
+            builtin_activation["unadapted_transitions"]
+        );
+        accept(&p, "fresh", original_pin.clone(), 409);
+        assert!(workflow(&p, "fresh")["workflow"].is_null());
+        let replayed = accept(&p, "old", original_pin.clone(), 200);
+        assert_eq!(replayed["accepted_at"], initial["accepted_at"]);
+        assert_eq!(replayed["accepted_by"], initial["accepted_by"]);
+        assert_eq!(replayed["workflow"], old_after["workflow"]);
+        assert_eq!(workflow(&p, "old"), old_after);
+        if let Some(receipt) = &old_receipt {
+            assert_eq!(
+                post(&p, 2, "/tasks/old/workflow/events", old_event.clone(), 200),
+                *receipt
+            );
+        }
+
+        accept(&p, "alternate", alternate_pin.clone(), 200);
+        let alternate = workflow(&p, "alternate");
+        assert_eq!(alternate["workflow"]["digest"], digest);
+        assert_eq!(
+            alternate["workflow"]["state"],
+            old_before["workflow"]["state"]
+        );
+        assert_eq!(alternate["steps"], old_before["steps"]);
+        assert!(!alternate["steps"].as_array().unwrap().is_empty());
+        assert_ne!(alternate["steps"][0]["unavailable"], "missing_adapter");
+
+        let mut foreign = phase_review_request(&old_after, digest);
+        foreign["transition"] = alternate["steps"][0]["transition"].clone();
+        let no_adapter = signed_post(&p, 3, "/tasks/old/workflow/events", &foreign);
+        assert_eq!(no_adapter.0, 409, "{}", no_adapter.1);
+        assert!(
+            no_adapter
+                .1
+                .contains("workflow transition has no installed adapter")
+        );
+        foreign["workflow_digest"] = json!(unknown);
+        assert_eq!(
+            no_adapter,
+            signed_post(&p, 3, "/tasks/old/workflow/events", &foreign)
+        );
+
+        let mut old_bad = old_event.clone();
+        let mut alternate_bad = phase_review_request(&alternate, digest);
+        for event in [&mut old_bad, &mut alternate_bad] {
+            event["transition"] = alternate["steps"][0]["transition"].clone();
+            if iri == TREE_IRI {
+                event["proposal_id"] = json!("unexpected");
+            }
+        }
+        let bad_shape = signed_post(&p, 2, "/tasks/old/workflow/events", &old_bad);
+        assert_eq!(bad_shape.0, 400, "{}", bad_shape.1);
+        assert_eq!(
+            bad_shape,
+            signed_post(&p, 2, "/tasks/alternate/workflow/events", &alternate_bad)
+        );
+
+        let alternate_event = phase_review_request(&alternate, digest);
+        let alternate_receipt = (iri == TREE_IRI).then(|| {
+            let receipt = post(
+                &p,
+                2,
+                "/tasks/alternate/workflow/events",
+                alternate_event.clone(),
+                200,
+            );
+            assert_eq!(receipt["actor"], pubkey(2));
+            assert_eq!(receipt["workflow_digest"], digest);
+            assert_eq!(receipt["to_state"], format!("{BUILD}enrollment"));
+            receipt
+        });
+        let alternate_after = workflow(&p, "alternate");
+
+        accept(&p, "legacy", json!({}), 200);
+        assert!(workflow(&p, "legacy")["workflow"].is_null());
+        write(&p, request(iri, None, 2, "deactivate-canary"), 200);
+        accept(&p, "fresh", alternate_pin.clone(), 400);
+        accept(&p, "fresh", original_pin.clone(), 409);
+        write(&p, request(iri, Some(builtin), 3, "restore-builtin"), 200);
+        accept(&p, "fresh", alternate_pin, 400);
+        assert_eq!(
+            accept(&p, "fresh", original_pin, 200)["workflow"]["digest"],
+            builtin
+        );
+        assert!(workflow(&p, "legacy")["workflow"].is_null());
+        assert_eq!(workflow(&p, "old"), old_after);
+        assert_eq!(workflow(&p, "alternate"), alternate_after);
+        if let Some(receipt) = alternate_receipt {
+            assert_eq!(
+                post(
+                    &p,
+                    2,
+                    "/tasks/alternate/workflow/events",
+                    alternate_event,
+                    200
+                ),
+                receipt
+            );
+        }
+    }
+}
+
+fn ontology_review_step(p: &Project, id: &str, digest: &str) -> Value {
+    use sha2::{Digest, Sha256};
+
+    let state = workflow(p, id);
+    let revision = &state["work_revision"];
+    let route = format!("/tasks/{id}/workflow/events");
+    let branch = format!("/task/release/{id}/");
+    let provision = post(
+        p,
+        6,
+        "/tasks/provision",
+        json!({
+            "idempotency_key":format!("worktree-{id}"),
+            "assignee":pubkey(4),"nogrants":true,
+            "grants":[{"action":"claim","branch":branch},{"action":"read","branch":branch}],
+            "workflow_enrollment":{"task":id,"digest":digest,"revision":revision}
+        }),
+        201,
+    );
+    let grant = &provision["grants"][0]["id"];
+    post(
+        p,
+        4,
+        &route,
+        json!({
+            "idempotency_key":"enroll-worktree","workflow_digest":digest,
+            "transition":format!("{BUILD}enroll-transition"),"expected_state":state["workflow"]["state"],
+            "expected_revision":revision,"enrollment_grant_id":grant
+        }),
+        200,
+    );
+
+    let state = workflow(p, id);
+    let patch = include_str!("../fixtures/workflow-builder.patch");
+    post(
+        p,
+        4,
+        &route,
+        json!({
+            "idempotency_key":"submit-builder-patch","workflow_digest":digest,
+            "transition":format!("{BUILD}submit-transition"),"expected_state":state["workflow"]["state"],
+            "expected_revision":state["work_revision"],"enrollment_grant_id":grant,
+            "artifact":{"base":"b".repeat(40),"head":"a".repeat(40),
+                        "sha256":format!("{:x}", Sha256::digest(patch.as_bytes())),"patch":patch}
+        }),
+        200,
+    );
+
+    let state = workflow(p, id);
+    assert_eq!(state["workflow"]["state"], format!("{BUILD}ontology-ready"));
+    let step = &state["steps"][0];
+    assert_eq!(step["review_stage"], "ontology");
+    assert_ne!(step["unavailable"], "missing_adapter");
+    step.clone()
+}
+
+#[test]
+fn admitted_phase_package_exposes_the_same_artifact_review_stage_as_the_builtin() {
+    let p = project();
+    let body = canary(TREE_SOURCE);
+    let digest = body["digest"].as_str().unwrap();
+    post(&p, 1, PACKAGES, body.clone(), 200);
+
+    phase(&p);
+    for (grant, recipient, actions, delegable) in [
+        ("phase-reviewer", 2, json!(["read", "approve"]), false),
+        (
+            "enrollment-issuer",
+            6,
+            json!(["read", "write", "claim"]),
+            true,
+        ),
+    ] {
+        post(
+            &p,
+            1,
+            "/grants",
+            json!({"id":grant,"parent_id":"root-task","recipient":pubkey(recipient),
+                   "branch":"/task/release/","actions":actions,"delegable":delegable}),
+            201,
+        );
+    }
+    post(
+        &p,
+        1,
+        "/phases/authority",
+        json!({"grant":"phase-reviewer"}),
+        201,
+    );
+
+    let mut stages = Vec::new();
+    for (id, digest) in [("old", TREE), ("alternate", digest)] {
+        if id == "alternate" {
+            write(&p, request(TREE_IRI, Some(digest), 0, "select-canary"), 200);
+        }
+        task(&p, id, &format!("/task/release/{id}/"));
+        accept(
+            &p,
+            id,
+            json!({"workflow_digest":digest,"enrollment_issuer":pubkey(6)}),
+            200,
+        );
+        post(
+            &p,
+            2,
+            &format!("/tasks/{id}/workflow/events"),
+            phase_review_request(&workflow(&p, id), digest),
+            200,
+        );
+        stages.push(ontology_review_step(&p, id, digest));
+    }
+    assert_eq!(stages[0], stages[1]);
+}

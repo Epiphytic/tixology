@@ -812,7 +812,7 @@ mod scheduler_tests {
         connection.pragma_update(None, "user_version", 21).unwrap();
 
         migrate(&mut connection).unwrap();
-        assert_eq!(schema_version(&connection).unwrap(), 22);
+        assert_eq!(schema_version(&connection).unwrap(), 23);
         assert_eq!(
             connection
                 .query_row(
@@ -850,6 +850,135 @@ mod scheduler_tests {
         for sql in [
             "UPDATE workflow_activations SET digest = NULL WHERE generation = 1",
             "DELETE FROM workflow_activations WHERE generation = 2",
+        ] {
+            assert!(connection.execute_batch(sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn migration_adds_immutable_admission_receipts_to_schema_22() {
+        const IRI: &str = "https://tixology.dev/workflows/predetermined-tree";
+        const VERSION: &str = "1.0.1+project.canary";
+        const DIGEST: &str = "4af68221cc3e4da2662abbd3118d70281055568c4d410989fd8cbd196e7d91a1";
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        for migration in &MIGRATIONS[..22] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO nodes (id, path, title) VALUES ('work', '/task/work/', 'Work');
+                 INSERT INTO workflow_packages VALUES ('old-digest', 'urn:workflow', '1', 'fixture');
+                 INSERT INTO task_workflow_pins (task_id, digest, state)
+                 VALUES ('work', 'old-digest', 'urn:state:pending');
+                 INSERT INTO workflow_activations VALUES
+                 ('urn:workflow', 1, 'old-digest', 'actor', 'start', 'request', 'old-event', 1);",
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 22).unwrap();
+        migrate(&mut connection).unwrap();
+        assert_eq!(schema_version(&connection).unwrap(), 23);
+        let db = Sqlite(&connection);
+        assert_eq!(
+            db.query(
+                "SELECT task_id, state, generation, event_id
+                 FROM task_workflow_pins JOIN workflow_activations USING (digest)",
+                &[],
+            )
+            .unwrap(),
+            [
+                json!({"task_id":"work","state":"urn:state:pending","generation":1,"event_id":"old-event"})
+            ],
+        );
+
+        let operator = "a".repeat(64);
+        let dispatch = |db: &dyn Db, route: &str, body: Value, event: &str, now| {
+            tixology_domain::dispatch_project(
+                db,
+                &Request {
+                    method: "POST".into(),
+                    route: route.into(),
+                    body: body.to_string().into_bytes(),
+                    principal: operator.clone(),
+                    event_id: event.repeat(64),
+                    operator: operator.clone(),
+                    valid_until: i64::MAX,
+                    now: 0,
+                },
+                "fixture",
+                now,
+            )
+        };
+        dispatch(&db, "/bootstrap", json!({"recipient":operator}), "1", 10).unwrap();
+        let source = include_str!("../../workflow/packages/predetermined-tree.ttl")
+            .replace("1.0.0", VERSION);
+        let body = json!({"digest":DIGEST,"turtle":source});
+
+        // Model an older build that already occupied this canonical workflow identity.
+        // Roll back the synthetic row before exercising a successful admission.
+        let collision = connection.transaction().unwrap();
+        Sqlite(&collision)
+            .query(
+                "INSERT INTO workflow_packages VALUES ('collision', ?1, ?2, 'fixture')",
+                &[json!(IRI), json!(VERSION)],
+            )
+            .unwrap();
+        let failure = dispatch(
+            &Sqlite(&collision),
+            "/workflow/packages",
+            body.clone(),
+            "2",
+            20,
+        )
+        .unwrap_err();
+        assert_eq!(failure.status, 409);
+        collision.rollback().unwrap();
+
+        let db = Sqlite(&connection);
+        let receipt = dispatch(&db, "/workflow/packages", body, "3", 30).unwrap();
+        assert_eq!(receipt.status, 200);
+        assert_eq!(
+            receipt.body,
+            json!({
+                "workflow":IRI, "version":VERSION, "digest":DIGEST, "actor":operator,
+                "event_id":"3".repeat(64), "recorded_at":30
+            })
+        );
+        let alternate_bytes = format!("# New signed input with the same graph\n{source}");
+        let replay = dispatch(
+            &db,
+            "/workflow/packages",
+            json!({"digest":DIGEST,"turtle":alternate_bytes}),
+            "4",
+            40,
+        )
+        .unwrap();
+        assert_eq!(replay.status, 200);
+        assert_eq!(replay.body, receipt.body);
+        assert_eq!(
+            db.query(
+                "SELECT turtle FROM workflow_packages WHERE digest = ?1",
+                &[json!(DIGEST)]
+            )
+            .unwrap(),
+            [json!({"turtle":source})],
+        );
+        assert_eq!(
+            db.query(
+                "SELECT count(*) AS count FROM workflow_package_admissions",
+                &[]
+            )
+            .unwrap(),
+            [json!({"count":1})]
+        );
+        for sql in [
+            "UPDATE workflow_package_admissions SET actor = 'other'",
+            "DELETE FROM workflow_package_admissions",
+            "INSERT OR REPLACE INTO workflow_package_admissions SELECT * FROM workflow_package_admissions",
+            "UPDATE workflow_packages SET turtle = 'other' WHERE version = '1.0.1+project.canary'",
+            "INSERT INTO workflow_packages VALUES ('collision', 'urn:workflow', '1', 'fixture')",
         ] {
             assert!(connection.execute_batch(sql).is_err(), "{sql}");
         }

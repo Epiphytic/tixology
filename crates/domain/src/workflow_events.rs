@@ -13,21 +13,14 @@ use crate::{
     validate_id,
     workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
+    workflow_registry::{family_for_digest, qualified_family},
     workflow_reviews::Review,
 };
 
-const PHASE_PACKAGE: &str = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
-const PHASE_INTAKE: &str = "https://tixology.dev/workflows/reviewed-build#accept-phase-transition";
-const SUGGESTION_PACKAGE: &str = "f9752df057ff6eb1fe70015972269a9318abb5dd41117901364803cc04d54f36";
-const SUGGESTION_INTAKE: &str =
-    "https://tixology.dev/workflows/reviewed-build#accept-suggestion-transition";
+pub(super) use crate::workflow_registry::{ENROLL_TRANSITION, SUBMIT_TRANSITION, WorkflowAdapter};
 pub(super) const ENROLLMENT: &str = "https://tixology.dev/workflows/reviewed-build#enrollment";
-pub(super) const ENROLL_TRANSITION: &str =
-    "https://tixology.dev/workflows/reviewed-build#enroll-transition";
 pub(super) const ARTIFACT_READY: &str =
     "https://tixology.dev/workflows/reviewed-build#artifact-ready";
-pub(super) const SUBMIT_TRANSITION: &str =
-    "https://tixology.dev/workflows/reviewed-build#submit-transition";
 const SNAPSHOT_LIMIT: usize = 256;
 
 #[derive(Deserialize)]
@@ -64,40 +57,6 @@ fn digest_json(domain: &[u8], value: &Value) -> String {
     result
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum WorkflowAdapter {
-    Phase,
-    Suggestion,
-    Enrollment,
-    Artifact,
-    OntologyReview,
-    TechnicalReview,
-}
-
-impl WorkflowAdapter {
-    pub(super) fn is_artifact_review(self) -> bool {
-        matches!(self, Self::OntologyReview | Self::TechnicalReview)
-    }
-}
-
-pub(super) fn workflow_adapter(digest: &str, transition: &str) -> Option<WorkflowAdapter> {
-    match (digest, transition) {
-        (PHASE_PACKAGE, PHASE_INTAKE) => Some(WorkflowAdapter::Phase),
-        (SUGGESTION_PACKAGE, SUGGESTION_INTAKE) => Some(WorkflowAdapter::Suggestion),
-        (PHASE_PACKAGE | SUGGESTION_PACKAGE, ENROLL_TRANSITION) => {
-            Some(WorkflowAdapter::Enrollment)
-        }
-        (PHASE_PACKAGE | SUGGESTION_PACKAGE, SUBMIT_TRANSITION) => Some(WorkflowAdapter::Artifact),
-        (PHASE_PACKAGE | SUGGESTION_PACKAGE, crate::workflow_reviews::ONTOLOGY_APPROVE) => {
-            Some(WorkflowAdapter::OntologyReview)
-        }
-        (PHASE_PACKAGE | SUGGESTION_PACKAGE, crate::workflow_reviews::TECHNICAL_APPROVE) => {
-            Some(WorkflowAdapter::TechnicalReview)
-        }
-        _ => None,
-    }
-}
-
 impl Operation<'_> {
     pub(super) fn workflow_receipts(&self, id: &str) -> Result<Vec<Value>, Failure> {
         self.query(
@@ -116,7 +75,20 @@ impl Operation<'_> {
         }
         let step: SignedStep = self.parse()?;
         validate_id(&step.idempotency_key)?;
-        let adapter = workflow_adapter(&step.workflow_digest, &step.transition)
+        let mut alternate_package = None;
+        let family = if let Some(family) = family_for_digest(&step.workflow_digest) {
+            Some(family)
+        } else if let Some(package) =
+            self.task_pinned_workflow_package(id, &step.workflow_digest)?
+        {
+            let family = qualified_family(&package);
+            alternate_package = Some(package);
+            family
+        } else {
+            None
+        };
+        let adapter = family
+            .and_then(|family| family.adapter(&step.transition))
             .ok_or_else(|| Failure::new(409, "workflow transition has no installed adapter"))?;
         if matches!(adapter, WorkflowAdapter::Suggestion) != step.proposal_id.is_some() {
             return Err(Failure::bad_request(
@@ -346,7 +318,10 @@ impl Operation<'_> {
             }
         };
         let evidence_digest = digest_json(evidence_domain, &evidence);
-        let package = self.pinned_workflow_package(&step.workflow_digest)?;
+        let package = match alternate_package {
+            Some(package) => package,
+            None => self.pinned_workflow_package(&step.workflow_digest)?,
+        };
         let next = self.evaluate_workflow_step(&package, &step, adapter)?;
 
         self.ensure_work_revision(&node)?;
