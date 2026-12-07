@@ -4105,10 +4105,10 @@ on: :workflowSingleParentIntegrationPreview, :cliWorkflowSingleParentIntegration
   :workflowTaskIntegrationPreview, :workflowRuntimePinning, :workflowBuildDispatchPreview,
   :cliWorkflowBuildDispatchPreview, :cliWorkflowReview, :workflowPackageEvaluation, mg:, rg:;
 n: 'This change follows draft PR 71 at 2fb32cf9c20dca49bd5200e6080efde95dd2af88. The GitHub snapshot for 2026-12-07 keeps PRs 50, 63 and 65 through 71 open as drafts without merge metadata. Their heads are outside origin/main at e69c420774ff637d53623176003d2943a13eead2.';
-n: 'GitHub published PR 72 as an open draft at reviewed head 62013b2b7dfa42bbafc9bfdd94b2a0089f402f8b, based on feat/workflow-build-dispatch-preview at PR 71 head 2fb32cf9c20dca49bd5200e6080efde95dd2af88.';
+n: 'GitHub first showed PR 72 as an open draft at reviewed head 62013b2b7dfa42bbafc9bfdd94b2a0089f402f8b. On 2026-12-07 it remained open and unmerged at head f899494f7522312a67a108dc55c7946ab8bd412b, with PR 71 head 2fb32cf9c20dca49bd5200e6080efde95dd2af88 as its base. Its head was outside main ancestry.';
 n: 'Preview.8 composes build start, dispatch, independent artifact review and scoped integration under a zero-ordinary-gate pin. It adds a typed single-parent result receipt while preserving the classic proof on preview.4. Both repository graphs record this change.';
 n: 'Follow-up 7ba688477c6176a094971c659e26b37d15ea49e6 makes each integration result application abort on a mismatched method and uses narrow key and event projections with grouped application sources under the five-term compound SELECT limit.';
-ev: <pull/72>, <pull/72/files>, c:62013b2b7dfa42bbafc9bfdd94b2a0089f402f8b,
+ev: <pull/72>, <pull/72/files>, c:62013b2b7dfa42bbafc9bfdd94b2a0089f402f8b, c:f899494f7522312a67a108dc55c7946ab8bd412b,
   <pull/71>, c:2fb32cf9c20dca49bd5200e6080efde95dd2af88,
   c:01dc441ce45e542e89f45699b590ae0ac9ba4d69, c:7ba688477c6176a094971c659e26b37d15ea49e6,
   c:e69c420774ff637d53623176003d2943a13eead2,
@@ -4131,3 +4131,52 @@ n: 'Use the pinned digest to select the classic or single-parent schema and rece
 ev: b:crates\/cli\/src\/workflow_integration\/git.rs,
   b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0033_workflow_single_parent_integration.sql,
   qa:workflow_squash_integration_preview.py.
+
+:history :includes :w2cTerminalCloseoutPreviewChange.
+
+:w2cTerminalCloseoutPreviewChange a :Change;
+l: 'Apply verified terminal closeout for a standalone tix';
+f: :w2cSingleParentIntegrationPreviewChange;
+on: :workflowTerminalCloseoutPreview, :cliWorkflowTerminalCloseoutPreview, :workflowRuntimePinning,
+  :workflowSingleParentIntegrationPreview, :workflowPackageValidation, :workflowPackageEvaluation,
+  :claimedTicketRevisions, :queue, mg:, rg:;
+n: 'This change follows draft PR 72 at f899494f7522312a67a108dc55c7946ab8bd412b. On 2026-12-07 GitHub reported PRs 50, 63 and 65 through 72 as open and unmerged drafts. The heads of all ten drafts were outside main ancestry. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. Each draft after PR 50 had the preceding draft head as its base.';
+n: 'Preview.9 keeps the signed single-parent integration path and applies terminal closeout to the exact standalone pin. The applied integration receipt gives the relay evidence for closeout. Ordinary tix completion then satisfies direct dependency checks. This change updates both repository graphs.';
+ev: <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>, <pull/70>, <pull/71>, <pull/72>,
+  c:e69c420774ff637d53623176003d2943a13eead2, c:f899494f7522312a67a108dc55c7946ab8bd412b,
+  c:597ddc84fdd02446ecd558b65ab7d98bb4c00232, c:f258c17f1df76595f3ee5945afe11d4830798609,
+  c:7eafb12c27bb7407f42c50d6d1a7cdd7bf6abc88, c:8136421ea8f4cd147ce64853f4c2bc9f744a335d,
+  c:8d90a2ccf371867ce37c6391c4d674e7729824f3,
+  b:crates\/domain\/fixtures\/role-lease-closeout-predetermined-tree.ttl,
+  b:crates\/domain\/src\/workflow_integration_preview\/closeout.rs, b:crates\/domain\/src\/task_revisions.rs,
+  b:crates\/domain\/src\/workflow_packages.rs, ms:0034_workflow_terminal_closeout.sql,
+  cs:workflow_integration.rs, cs:workflow_build.rs, cs:workflow_review.rs,
+  b:crates\/cli\/tests\/workflow_integration.rs, b:crates\/cli\/tests\/workflow_build.rs,
+  b:crates\/workflow\/tests\/closeout_conformance.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage\/closeout.rs,
+  qa:workflow_closeout_preview.py, qa:workflow_role_preview.py, qa:workflow_squash_integration_preview.py,
+  qa:run.py, b:crates\/worker\/tests\/local.py, st:, ht:, ot:;
+v: 'On native SQLite and local Workerd, the signed fixture delivered two competing closeout requests and one succeeded. A direct dependent became ready. The host stopped before and after closeout, and the fixture recovered the original closeout and integration receipts after restart. A separate run on each host used the actual CLI and an independent standby signer for closeout and replay. On each host, upgrading from schema 33 to 34 kept the exact preview.8 integration receipt, the closeout-ready pin and the open tix.';
+v: 'The preview CLI integration suite passed all 15 cases at 8136421ea8f4cd147ce64853f4c2bc9f744a335d. The closeout cases check the feature gate, invalid arguments before signing and one exact signed POST per invocation. The simulated relay returns the same receipt on exact retry and returns HTTP 409 or 403 for rejection cases. The closeout command makes no provider calls. The authorize and record cases use actual local Git objects and a simulated read-only GitHub provider for both preview.8 and preview.9.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_closeout_preview.py HOST SIGNER HOST_CONFIG DIGEST. Set HOST to native or worker and supply the opt-in host executable or local Wrangler configuration. Supply the preview.9 digest. Add --cli with the opt-in CLI for standby recovery. Add --previous-config with the version 33 host configuration for the upgrade check.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. All 29 raw SQLite cases passed with the compound SELECT limit of five. The tests check ordinary readiness, the producer watch and dependent queue records, rollback after ignored required writes and closeout with and without an import mapping. The raw tests also check standby closeout after the original lease and authority end.';
+v: 'Pre-PR qualification reports 147 default HTTP conformance cases on each host. The native full run passed 48 tests. The local Workerd full run passed storage and watch qualification on SQLite 3.54.1.';
+v: 'For the signed profile, add --profile 16 to the repository harness command. Each host timed 16 signed closeouts in one project. Each tix had its own direct dependent and a reviewed 32249-byte patch generated from actual Git commits. At 8d90a2ccf371867ce37c6391c4d674e7729824f3, the p95 latency was 276.469708 ms on native SQLite and 65.897625 ms on local Workerd.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology for the repository graphs.'.
+
+:closeFromAppliedIntegrationEvidence a d:;
+l: 'Require current closeout authority with applied integration evidence';
+in: :w2cTerminalCloseoutPreviewChange;
+on: :workflowTerminalCloseoutPreview, :workflowPackageEvaluation, :cliWorkflowTerminalCloseoutPreview;
+n: 'Use the applied single-parent integration receipt as durable evidence for the exact pin, attempt and revision. Check current prerequisites and the signer’s designated integrator grant and independence. A standby integrator can use this evidence after the original integration lease and maintainer authority end. An exact retry with the same signer, request body and live grant returns the saved receipt.';
+ev: b:crates\/domain\/src\/workflow_integration_preview\/closeout.rs, ms:0034_workflow_terminal_closeout.sql,
+  b:crates\/workflow\/tests\/closeout_conformance.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage\/closeout.rs, qa:workflow_closeout_preview.py.
+
+:applyTerminalCompletionAtomically a d:;
+l: 'Apply pin and ordinary completion together';
+in: :w2cTerminalCloseoutPreviewChange;
+on: :workflowTerminalCloseoutPreview, :workflowRuntimePinning, :claimedTicketRevisions, :queue, mg:;
+n: 'Apply the terminal pin, application record, completion time, node closure and any existing import mapping in the receipt insert. Abort the insert if any required write fails. Use the original closeout receipt for revision completion evidence. Ordinary dependency readiness follows the existing completion projection.';
+ev: ms:0034_workflow_terminal_closeout.sql, b:crates\/domain\/src\/task_revisions.rs,
+  b:crates\/domain\/tests\/workflow_integration_storage\/closeout.rs, qa:workflow_closeout_preview.py.

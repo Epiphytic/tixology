@@ -106,6 +106,11 @@ c: 'Version 30 adds independent hold designations, immutable builder holds, chec
 c: 'Version 31 adds immutable task authorization designations, requests and decisions. Both hosts install the schema in default builds. An intake receipt applies the exact preview.6 pin change in the same SQL statement. The signed upgrade from version 30 preserves the exact preview.5 pin and its hold receipt.';
 c: 'Version 32 adds immutable build starts and artifact dispatch receipts. Both hosts install the schema in default builds. For the exact preview.7 pin, commit requires the matching start and applies the artifact-committed pin change. Dispatch records the next stage and its one-shot application in the same transaction. The signed upgrade from version 31 preserves preview.6 authorization evidence.';
 c: 'Version 33 stores typed single-parent integration evidence and applies its one-shot closeout-ready pin move in the same statement. Both hosts install the schema in default builds. Upgrades from schema 32 preserve classic receipts and active builder attempts.';
+c: 'Version 34 stores immutable terminal closeout receipts and applies the preview.9 pin move and ordinary tix completion in the same SQL statement. Both hosts install the schema in default builds. The signed upgrade from version 33 preserves the exact preview.8 integration receipt and leaves its tix open at closeout-ready.';
+i: m:0034_workflow_terminal_closeout.sql;
+t: dt:workflow_integration_storage.rs, qa:workflow_closeout_preview.py, wt:local.py,
+  <qa/fixtures/restore_workflow_schema_25.sql>;
+r:seeAlso :workflowTerminalCloseoutPreview;
 i: m:0033_workflow_single_parent_integration.sql;
 t: dt:workflow_integration_storage.rs, qa:workflow_squash_integration_preview.py;
 i: m:0032_workflow_build_dispatch.sql;
@@ -246,7 +251,11 @@ l: 'Ordered ready queue and atomic claims';
 c: 'GET /tasks/ready selects eligible tix by descending priority and ascending canonical path, with a page limit of 100. The optional after path cursor uses that task path and its current priority within the caller’s queue scope, or seeks after the path within each priority if the path is missing or outside the scope. Reprioritization between requests can move entries across the page boundary. New work requires recorded acceptance, satisfied inherited phase prerequisites, read and claim authority, a matching assignee when assigned, completed tix dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically in ready queue order. No work returns JSON null. POST /tasks/{id}/claim selects a specific tix. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease.';
 i: d:tasks.rs, m:0003_tasks.sql, <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>;
 t: ac:, wp:, q:tasks.rs, q:workflow_runtime.rs,
-  at:, q:cli.rs.
+  at:, q:cli.rs;
+c: 'A direct dependency on a preview.9 tix is satisfied after its terminal closeout produces ordinary completion. A tix with that dependency can enter the ready queue if it meets the other eligibility rules.';
+i: m:0034_workflow_terminal_closeout.sql;
+t: qa:workflow_closeout_preview.py;
+r:seeAlso :workflowTerminalCloseoutPreview.
 
 :taskPriority a k:;
 u: :tasks;
@@ -563,6 +572,8 @@ c: 'The nondefault workflow-role-preview feature adds the preview.3 rework vocab
 c: 'The same feature adds requestTaskAuthorization, approveTaskAuthorization and rejectTaskAuthorization operations and taskAuthorizationRequest, taskAuthorizationDecision and approvedTaskAuthorization evidence for preview.6.';
 c: 'The nondefault workflow-role-preview feature adds startBuildExecution and dispatchCommittedArtifact operations and builderStart and committedArtifact evidence for preview.7.';
 c: 'The same feature registers verifiedTaskSingleParentIntegration evidence for preview.8.';
+c: 'The same feature registers verifiedTaskCloseout evidence for preview.9. The default grammar rejects the preview.9 package.';
+t: <crates/workflow/tests/closeout_conformance.rs>;
 t: <crates/workflow/tests/build_dispatch_conformance.rs>;
 i: <crates/workflow/src/lib.rs>;
 t: <crates/workflow/tests/workflow_package.rs>, <crates/workflow/tests/rework_conformance.rs>,
@@ -590,6 +601,10 @@ c: 'Preview.7 adds a signed builder start self-edge at artifact-ready requiring 
 i: <crates/domain/fixtures/role-lease-build-dispatch-predetermined-tree.ttl>;
 t: <crates/workflow/tests/build_dispatch_conformance.rs>;
 c: 'Preview.8 keeps those build and dispatch transitions and requires verifiedTaskSingleParentIntegration evidence for the signed integrator transition to closeout-ready. The five preview.4 integration facts still apply.';
+c: 'Preview.9 adds a signed integrator transition from closeout-ready to terminal done. The closeout operation requires verifiedTaskCloseout evidence and the currentRevision, phaseReady and independentIntegrator facts. Its guards require current authority and permit closeout after the original integration lease ends.';
+i: <crates/domain/fixtures/role-lease-closeout-predetermined-tree.ttl>;
+t: <crates/workflow/tests/closeout_conformance.rs>;
+r:seeAlso :workflowTerminalCloseoutPreview;
 i: <crates/domain/fixtures/role-lease-squash-integration-predetermined-tree.ttl>;
 t: <crates/workflow/tests/integration_conformance.rs>;
 r:seeAlso :workflowBuildDispatchPreview, :workflowSingleParentIntegrationPreview;
@@ -736,6 +751,10 @@ c: 'Preview.7 records build start, artifact commit and explicit review dispatch 
 i: <crates/domain/src/workflow_role_preview/build_dispatch.rs>, m:0032_workflow_build_dispatch.sql;
 t: dt:workflow_build_dispatch_storage.rs, qa:workflow_build_dispatch_preview.py;
 c: 'Preview.8 inherits build start and dispatch and adds exact single-parent integration evidence. Its scoped receipt applies the closeout-ready pin state.';
+c: 'Preview.9 keeps the single-parent integration path and adds signed terminal closeout for a standalone tix. Scoped workflow status adds closeout_receipts. At closeout-ready it checks the applied integration evidence, prerequisites and the current reader’s designated integrator authority.';
+i: d:workflow_packages.rs, <crates/domain/src/workflow_integration_preview/closeout.rs>, m:0034_workflow_terminal_closeout.sql;
+t: qa:workflow_closeout_preview.py;
+r:seeAlso :workflowTerminalCloseoutPreview;
 i: d:workflow_integration_preview.rs, m:0033_workflow_single_parent_integration.sql;
 t: dt:workflow_integration_storage.rs, qa:workflow_squash_integration_preview.py;
 r:seeAlso :workflowBuildDispatchPreview, :workflowSingleParentIntegrationPreview;
@@ -906,7 +925,7 @@ c: 'The CLI verifies local canonical SHA-1 objects, ordered parents, the reviewe
 i: cl:workflow_integration.rs, <crates/cli/src/workflow_integration/github.rs>,
   <crates/cli/src/workflow_integration/git.rs>, cl:workflow_review.rs, cl:main.rs;
 t: <crates/cli/tests/workflow_integration.rs>, qa:workflow_integration_preview.py;
-r:seeAlso :cliWorkflowReview, :workflowTaskIntegrationPreview, :w2cTaskIntegrationPreviewChange.
+r:seeAlso :cliWorkflowReview, :cliWorkflowTerminalCloseoutPreview, :workflowTaskIntegrationPreview, :w2cTaskIntegrationPreviewChange.
 
 :workflowSingleParentIntegrationPreview a k:;
 u: :workflowRuntimePinning;
@@ -921,7 +940,7 @@ i: <crates/domain/fixtures/role-lease-squash-integration-predetermined-tree.ttl>
 t: <crates/workflow/tests/integration_conformance.rs>, dt:workflow_integration_storage.rs,
   <crates/domain/tests/workflow_integration_storage/single_parent.rs>, qa:workflow_squash_integration_preview.py;
 r:seeAlso :workflowBuildDispatchPreview, :workflowTaskIntegrationPreview, :cliWorkflowSingleParentIntegrationPreview,
-  :migrations, :w2cSingleParentIntegrationPreviewChange, <https://github.com/Epiphytic/tixology/pull/72/files>.
+  :workflowTerminalCloseoutPreview, :migrations, :w2cSingleParentIntegrationPreviewChange, <https://github.com/Epiphytic/tixology/pull/72/files>.
 
 :cliWorkflowSingleParentIntegrationPreview a k:;
 u: :cliWorkflowIntegrationPreview;
@@ -931,6 +950,32 @@ c: 'The build start and dispatch commands accept the exact preview.8 pin through
 i: cl:workflow_integration.rs, <crates/cli/src/workflow_integration/git.rs>, cl:workflow_build.rs, cl:workflow_review.rs;
 t: ct:workflow_integration.rs, ct:workflow_build.rs, qa:workflow_squash_integration_preview.py;
 r:seeAlso :workflowSingleParentIntegrationPreview, :cliWorkflowBuildDispatchPreview, :w2cSingleParentIntegrationPreviewChange.
+
+:workflowTerminalCloseoutPreview a k:;
+u: :workflowRuntimePinning;
+l: 'Apply signed terminal closeout for a standalone tix';
+c: 'The nondefault workflow-role-preview feature supports predetermined-tree 2.0.0-role-lease-preview.9. Its canonical package SHA-256 is e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311. Its contract SHA-256 is 7dbb11023baf83364c7b9a30dc2c11913601cb2da49111b0f0af0e26547ea6e3. A project administrator activates this exact digest. Signed standalone acceptance requires an enrollment issuer and binds the exact GitHub repository and target ref. The package inherits the preview.8 build, dispatch, review and single-parent integration path with zero ordinary task authorization gates.';
+c: 'POST /tasks/{id}/workflow/attempts/{attempt}/closeout requires a signed request body with workflow_digest, expected_revision, grant_id, integration_event_id, merge_commit and idempotency_key. The server checks that the single-parent integration receipt was applied to the current attempt, pin and effective revision. The request must match the integration event and merge commit. A new closeout requires an open standalone tix at closeout-ready with all prerequisites satisfied. The server refuses a pending revision, an ordinary claim or a phase member.';
+c: 'The signer needs task read scope and a live designated integrator grant for the exact task path. The grant is a nondelegable leaf with task approve and optional read actions. The signer must be independent of the acceptor, enrollment issuer, intake reviewer, builder, dispatcher, both artifact reviewers and authorizing maintainer. The server checks grant lineage against the recorded authority. An independent standby integrator with current authority can close the tix after the original integration lease and maintainer authority end.';
+c: 'One immutable receipt advances the exact pin to done and records its application. The same SQL statement records ordinary completion, closes the tix and marks any existing import mapping as natively completed. Ordinary completion and reopen writes are fenced for the exact pin. If a required write fails, the statement rolls back and the dependent tix stays blocked.';
+c: 'The same signer can recover the original receipt with the same attempt, live grant, operation key and signed body. A conflicting key reuse returns HTTP 409. Scoped workflow status returns closeout_receipts. For the closeout step it can report closeout_integration_evidence_required, prerequisite_blocked or scoped_workflow_closeout_required. Scoped revision readback identifies the completion actor, time, attempt, closeout event, integration event and merge commit.';
+i: <crates/domain/fixtures/role-lease-closeout-predetermined-tree.ttl>, <crates/workflow/src/lib.rs>,
+  d:lib.rs, d:workflow_registry.rs, d:workflow_activations.rs, d:workflow_integration_target.rs,
+  <crates/domain/src/workflow_integration_preview/closeout.rs>, d:workflow_packages.rs, d:task_revisions.rs,
+  m:0034_workflow_terminal_closeout.sql;
+t: <crates/workflow/tests/closeout_conformance.rs>, dt:workflow_integration_storage.rs,
+  <crates/domain/tests/workflow_integration_storage/closeout.rs>, qa:workflow_closeout_preview.py, qa:workflow_role_preview.py;
+r:seeAlso :workflowSingleParentIntegrationPreview, :workflowPackageEvaluation, :cliWorkflowTerminalCloseoutPreview,
+  :queue, :migrations, :claimedTicketRevisions, :w2cTerminalCloseoutPreviewChange.
+
+:cliWorkflowTerminalCloseoutPreview a k:;
+u: :cliWorkflowIntegrationPreview;
+l: 'Sign closeout for an exact attempt and integration result';
+c: 'The opt-in CLI accepts tix workflow integration closeout TASK with --attempt, --grant, --operation-key, --work-revision, --integration-event and --merge-commit. Before signing, it checks the identifiers, a positive attempt and revision, and lowercase hexadecimal event and commit IDs of 64 and 40 characters. The command sends one signed POST with the preview.9 digest and the supplied evidence. The relay checks the stored integration receipt. Repeat the same command with the same signing identity and live grant to recover the receipt.';
+c: 'The authorize and record commands use the existing single-parent evidence contract for the preview.9 pin. The build start, dispatch and artifact review commands also accept the exact preview.9 digest. Artifact review supports approval and change requests for the exact attempt. The build commands still default to preview.7.';
+i: cl:workflow_integration.rs, <crates/cli/src/workflow_integration/git.rs>, cl:workflow_build.rs, cl:workflow_review.rs;
+t: ct:workflow_integration.rs, ct:workflow_build.rs, cl:workflow_review.rs, qa:workflow_closeout_preview.py;
+r:seeAlso :workflowTerminalCloseoutPreview, :cliWorkflowSingleParentIntegrationPreview, :w2cTerminalCloseoutPreviewChange.
 
 :workflowProjectActivation a k:;
 u: :workflowRuntimePinning;
@@ -1348,6 +1393,10 @@ t: qa:agent_turn.py, qa:codex_preflight_contract.py.
 u: :tasks;
 l: 'Claim revision acknowledgment and force takeover';
 c: 'Acquisition pins the exact tix and readable specifications. The holder edits with current write access, revision and lease token. The narrowest live claim grant, then stable ID, fixes the authorization ancestry, including projected deployment grants. A writer on that live chain can supersede a proposal or withdraw their own. Revoking its recorded author authority retires a pending proposal without blocking the holder. The holder must acknowledge the exact pending revision before another edit or completion. Ordinary peers can append comments through the turn cursor. Force requires read, write and claim, plus reassignment authority when the assignee changes. It revokes affected handoff grants, rechecks eligibility and rotates token and generation. The archive exposes authorized, paginated tix and context snapshots.';
+c: 'Under the workflow-role-preview feature, revision readback can use the applied preview.9 receipt as completion evidence for the exact revision. That completion evidence identifies the attempt and the closeout and integration events.';
+i: <crates/domain/src/workflow_integration_preview/closeout.rs>;
+t: <crates/domain/tests/workflow_integration_storage/closeout.rs>, qa:workflow_closeout_preview.py;
+r:seeAlso :workflowTerminalCloseoutPreview;
 i: m:0011_claim_revisions.sql, d:task_revisions.rs,
   d:context.rs, d:tasks.rs, cl:claim_commands.rs;
 t: q:claimed_revisions.rs, dt:authority\/claimed_revisions.rs,
