@@ -98,7 +98,8 @@ c: 'Version 16 adds task priority with a default of 100 for existing nodes and a
 c: 'The integrated draft uses version 17 for workflow packages and tix pins, version 18 for transition receipts and version 19 for the enrollment issuer and grant bindings. Version 20 stores immutable builder artifacts linked to transition receipts. If a workflow-only draft database at version 16 through 19 has the workflow pin table and has no priority index, migration adds priority and applies only the remaining migrations. The upgrade keeps existing pins and artifacts. An upgrade from the released priority schema keeps existing priority values. Version 21 adds the stage designation for each artifact review grant.';
 c: 'Version 24 adds a pin migration generation with a default of zero and an append-only migration receipt table. The receipt insert and the pin update occur in the same SQL statement. Existing pins and their transition receipts survive the upgrade.';
 c: 'Version 25 adds an optional link from the migration receipt to the original intake receipt. The insert guard checks the permitted state, receipt count, source transition and revision. It requires the source digest to match the current pin or its immediately preceding migration link. The transition receipt insert guard rejects replacement on either the task and transition key or the task, actor and operation key. The upgrade keeps generation-zero pins and existing migration receipts.';
-i: m:0025_workflow_reviewed_pin_migrations.sql, m:0024_workflow_pin_migrations.sql, <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>, m:0017_workflow_packages.sql, m:0018_workflow_transition_receipts.sql,
+c: 'Version 26 adds append-only workflow attempts, builder role lease claims, attempt artifacts and attempt receipts. Both hosts install the schema in default builds. Upgrade from version 25 preserves existing pins, transition receipts and artifacts. An attempt-bearing pin can advance only through its matching attempt receipt.';
+i: m:0026_workflow_role_leases.sql, m:0025_workflow_reviewed_pin_migrations.sql, m:0024_workflow_pin_migrations.sql, <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>, m:0017_workflow_packages.sql, m:0018_workflow_transition_receipts.sql,
   m:0019_workflow_enrollment.sql, m:0020_workflow_artifacts.sql, w2Review:migrations\/0021_workflow_review_authority.sql,
   d:lib.rs, m:0009_proposals.sql, m:0010_agent_claims.sql,
   m:0011_claim_revisions.sql, m:0012_secret_routing.sql,
@@ -108,6 +109,7 @@ i: m:0025_workflow_reviewed_pin_migrations.sql, m:0024_workflow_pin_migrations.s
   m:0001_initial.sql, m:0002_authority.sql, m:0003_tasks.sql,
   m:0004_history.sql, m:0004_search.sql, m:0005_watch.sql,
   m:0006_imports.sql;
+t: dt:workflow_role_storage.rs;
 t: ac:, pp:, de:,
   <tests/contract.rs>, nt:http.rs, n:store.rs, wt:local.py,
   at:, dt:phase_acceptance_upgrade.rs, w2Review:qa\/tests\/workflow_runtime.rs;
@@ -684,8 +686,11 @@ r:seeAlso :workflowPackageValidation.
 :workflowRuntimePinning a k:;
 u: :agentWorkflows;
 l: 'Preproduction workflow pinning and scoped readback';
-c: 'New workflow pins require a Native or Workerd build with the workflow-role-preview Cargo feature. On otherwise eligible acceptance with a qualified built-in digest or a currently activated admitted digest, a default build returns 409 and leaves the tix unaccepted and unpinned. An unknown digest or an alternate digest without a matching activation returns 400. Acceptance without a digest follows ordinary unpinned admission. A default build can read an existing pin and replay an exact supported receipt under current read scope and live authority.';
-c: 'In a preview build, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a qualified built-in package or an active admitted package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. New pins are rejected for tix with existing recorded acceptance, including migrated acceptance, and for tix with a recorded prior claim acquisition even if phase registration cleared implicit acceptance. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. Version 17 keys workflow packages by digest and references that digest from each tix pin. Database triggers reject package updates and deletes. They reject pin deletion and changes to the pin task ID. A workflow transition can update the pin state independently. A pin digest can change only through a signed migration backed by a receipt. Migration applies at the initial state or after one completed independent intake at enrollment. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and returns the effective work revision, or the node version before a work revision is created. The installed adapters handle predetermined-tree phase dependency review and suggestion-pool intake. Their availability reflects the current reader and tix. Phase intake checks and records prerequisites. Suggestion intake checks the exact approved proposal and reviewer and defers readiness to enrollment. Enrollment and builder artifact submission handle both built-in packages. At artifact-ready, preflight checks the enrollment receipt, the reader’s live grant, the current revision and readiness. It reports artifact_evidence_required when those checks pass. After a submission, the response includes artifact metadata alongside public transition receipts. Ontology and technical review require separate scoped attestations for the current artifact. After submission, status includes artifact_reviews. Review steps expose review_stage. Integration reports missing_adapter.';
+c: 'New workflow pins require a Native or Workerd build with the workflow-role-preview Cargo feature. On otherwise eligible acceptance with a qualified built-in digest or a currently activated admitted digest, a default build returns 409 and leaves the tix unaccepted and unpinned. An unknown digest or an alternate digest without a matching activation returns 400. Acceptance without a digest follows ordinary unpinned admission. A default build can read a supported existing pin and replay an exact supported receipt under current read scope and live authority.';
+c: 'In a preview build, POST /tasks/{id}/accept accepts an optional workflow_digest under existing workflow approval authority. On first authorized acceptance of an eligible open tix, the server resolves the digest to a qualified built-in package or an active admitted package and saves its Turtle and the tix pin at the package initial state in the same transaction as acceptance. New pins are rejected for tix with existing recorded acceptance, including migrated acceptance, and for tix with a recorded prior claim acquisition even if phase registration cleared implicit acceptance. Repeating the same digest returns the existing pin and acceptance. A different digest returns 409, including the losing digest in a race. Version 17 keys workflow packages by digest and references that digest from each tix pin. Database triggers reject package updates and deletes. They reject pin deletion and changes to the pin task ID. A workflow transition can update the pin state. For a preview pin with an attempt, the exact attempt receipt must apply the state change. A pin digest can change only through a signed migration backed by a receipt. Migration applies at the initial state or after one completed independent intake at enrollment. GET /tasks/{id}/workflow requires read scope on the tix and returns 404 outside that scope. The response returns the tix ID and a null workflow for unpinned tix. For pinned tix it returns the workflow ID, version, digest and state plus steps for that state, with transition, role, event, operation and required evidence. The server revalidates the stored package against the digest and returns the effective work revision, or the node version before a work revision is created. The installed adapters handle predetermined-tree phase dependency review and suggestion-pool intake. Their availability reflects the current reader and tix. Phase intake checks and records prerequisites. Suggestion intake checks the exact approved proposal and reviewer and defers readiness to enrollment. Enrollment and builder artifact submission handle both built-in packages. At artifact-ready, preflight checks the enrollment receipt, the reader’s live grant, the current revision and readiness. It reports artifact_evidence_required when those checks pass. After a submission, the response includes artifact metadata alongside public transition receipts. Ontology and technical review require separate scoped attestations for the current artifact. After submission, status includes artifact_reviews. Review steps expose review_stage. Integration reports missing_adapter.';
+c: 'The optional builder lease preview requires a separate build and explicit activation. Its enrollment transaction opens the first attempt. Preview status adds scoped lease and receipt readback.';
+i: d:workflow_role_preview.rs, m:0026_workflow_role_leases.sql;
+t: q:workflow_role_preview.rs, qa:workflow_role_preview.py;
 i: w2Runtime:crates\/domain\/src\/workflow_packages.rs, w2Runtime:crates\/domain\/src\/phase_acceptance.rs,
   w2Runtime:crates\/domain\/src\/lib.rs, w2Runtime:crates\/workflow\/src\/lib.rs,
   m:0017_workflow_packages.sql, d:workflow_packages.rs, d:workflow_events.rs,
@@ -699,6 +704,27 @@ r:seeAlso :phaseAcceptanceGates, :migrations, :workflowPackageValidation,
   :workflowArtifactReview, :workflowProjectActivation, :workflowProjectPackageAdmission, :workflowPinMigration,
   :workflowRuntimePinningChange, :requirePreviewHostForNewWorkflowPins,
   <https://github.com/Epiphytic/tixology/pull/50>.
+
+:workflowBuilderRoleLeasePreview a k:;
+u: :workflowRuntimePinning;
+l: 'Test-only builder role lease and artifact handoff';
+c: 'Compile a disposable native or workerd host with the nondefault workflow-role-preview Cargo feature. The feature registers the separate predetermined-tree package at version 2.0.0-role-lease-preview.1, package digest db33b4d64ed417a6d78fd4d94e316da31da336e63e70c773663d0b01feb3cecd and contract digest a716c7a01ee677969593210b5a02893a895951c34def1ce172de3d67d562d952. A project administrator must explicitly activate that exact digest before a new tix can pin it. The two immutable 1.0.0 source identities stay the same. Fresh pins to those packages follow the inherited preview-host admission gate. Existing pins continue to use their supported scoped operations. The preview is outside the official inventory, project package admission and pin migration. Default hosts refuse fresh preview activation and pin admission. The preview lease, submission and artifact download routes require an opt-in host. The ordinary CLI excludes the preview source and guard and provides no preview-specific activation or lease interface.';
+c: 'The preview uses the existing signed phase intake and initial enrollment adapters. The enrollment transaction creates attempt 1 with the exact pin, work revision and enrollment receipt. Legacy event inserts and pin migrations are fenced after the attempt opens. The old event route rejects preview builder submission. The preview supplies no generic queue, automatic dispatch, review, rework, integration or closeout adapter.';
+c: 'Signed POST /tasks/{id}/workflow/leases requires current tix read scope, the enrolled builder and the exact live enrollment grant. The request supplies the digest, expected revision and state, attempt, builder role, grant ID, expected generation, lease duration and operation key. The server checks current readiness. The first expected generation is zero. A subsequent claim requires the previous generation to have expired, and adds one to that generation. Competing eligible claims can allocate only one generation. A lease lasts 1 to 300 seconds and ends earlier if the grant expires. The claim supplies no secret lease token and has no renewal route.';
+c: 'Signed POST /tasks/{id}/workflow/attempts/{attempt}/events requires the same scoped builder authority, its active lease generation, the exact current pin, attempt and work revision, current readiness and the bounded artifact. The evaluator uses activeRoleLease only with current stored lease evidence. The transaction stages the verified patch, inserts the immutable receipt linked to the artifact and advances artifact-ready to ontology-ready through the receipt trigger. The receipt consumes the lease. An independent state update cannot advance or rewind the attempt.';
+c: 'Under current task read scope and the exact live enrollment grant, an exact replay returns the original receipt after lease expiry or consumption. Claim replay compares the raw signed body digest. Submission replay compares a typed fingerprint that binds the attempt, generation, scoped actor, grant, pin, revision, state, transition and verified artifact identity. The operation key is shared across legacy and preview receipts within the same tix and actor. A conflicting reuse returns 409.';
+c: 'Scoped GET /tasks/{id}/workflow adds attempts, role_leases and attempt_receipts only for preview pins. An otherwise eligible builder step reports role_lease_required if it lacks a live lease. Scoped GET /tasks/{id}/workflow/attempts/{attempt}/artifact/{sha256} returns the exact patch and metadata only for an artifact linked to the committed receipt.';
+c: 'A default host can read an archived preview.1 pin and its public attempts, lease claims and submission receipts. It checks the stored package identity and canonical digest before projecting the metadata. Scoped status marks current steps preview_host_required. The administrator can list the stored activation, including the preserved digest and version, and replay its exact receipt. A caller with the original live authority can repeat acceptance of the same pin or replay its exact committed phase intake or enrollment receipt. A changed or fresh operation requires a preview host.';
+i: d:workflow_role_preview.rs, d:lib.rs, d:workflow_packages.rs, d:workflow_registry.rs,
+  d:workflow_activations.rs, d:workflow_events.rs, d:workflow_artifacts.rs, d:workflow_pin_migrations.rs,
+  m:0026_workflow_role_leases.sql, <crates/domain/fixtures/role-lease-predetermined-tree.ttl>,
+  <crates/workflow/src/lib.rs>, <crates/native/Cargo.toml>, <crates/worker/Cargo.toml>;
+t: dt:workflow_role_storage.rs, q:workflow_role_preview.rs, qa:workflow_role_preview.py, qa:workflow_preview_downgrade.py,
+  n:store.rs, wt:local.py, <crates/workflow/tests/workflow_package.rs>,
+  <crates/workflow/tests/handoff_conformance.rs>, :profileBuilderRoleLeasePreview;
+r:seeAlso :workflowPackageEvaluation, :workflowProjectActivation, :workflowCredentialEnrollment,
+  :workflowArtifactSubmission, :workflowLegacyFencing, :migrations,
+  :w2cBuilderRoleLeasePreviewChange, :retainArchivedBuilderRolePreview.
 
 :workflowProjectActivation a k:;
 u: :workflowRuntimePinning;
@@ -1308,3 +1334,23 @@ c: 'The maintainer authorizes a GitHub pull request merge after Claude reviews t
 i: <AGENTS.md#branch-finishing-preference>, <AGENTS.md#build-and-review-preferences>;
 t: q:repository_ontology.rs;
 r:seeAlso :authorizeReviewedPullRequestMerge.
+
+:workflowRuntimePinning r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:workflowPackageValidation r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:workflowPackageEvaluation r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:workflowProjectActivation r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:workflowCredentialEnrollment r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:workflowArtifactSubmission r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:workflowLegacyFencing r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:workflowPinMigration r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:migrations r:seeAlso :workflowBuilderRoleLeasePreview.
+
+:officialWorkflowSourceInventory r:seeAlso :workflowBuilderRoleLeasePreview.

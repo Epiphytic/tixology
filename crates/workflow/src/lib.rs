@@ -56,6 +56,25 @@ pub struct Facts {
     pub phase_ready: bool,
     pub current_revision: bool,
     pub independent_reviewer: bool,
+    /// A live role lease verified by the caller for this transition.
+    #[cfg(feature = "workflow-role-preview")]
+    pub active_role_lease: bool,
+}
+
+impl Facts {
+    pub const fn new(
+        phase_ready: bool,
+        current_revision: bool,
+        independent_reviewer: bool,
+    ) -> Self {
+        Self {
+            phase_ready,
+            current_revision,
+            independent_reviewer,
+            #[cfg(feature = "workflow-role-preview")]
+            active_role_lease: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -148,12 +167,16 @@ pub enum EventKind {
 const PHASE_READY: u8 = 1;
 const CURRENT_REVISION: u8 = 2;
 const INDEPENDENT_REVIEWER: u8 = 4;
+#[cfg(feature = "workflow-role-preview")]
+const ACTIVE_ROLE_LEASE: u8 = 8;
 
 fn guard(iri: &str) -> Result<u8, ValidationError> {
     match iri.strip_prefix(WORKFLOW_VOCABULARY) {
         Some("phaseReady") => Ok(PHASE_READY),
         Some("currentRevision") => Ok(CURRENT_REVISION),
         Some("independentReviewer") => Ok(INDEPENDENT_REVIEWER),
+        #[cfg(feature = "workflow-role-preview")]
+        Some("activeRoleLease") => Ok(ACTIVE_ROLE_LEASE),
         _ => Err(ValidationError::Schema),
     }
 }
@@ -206,6 +229,71 @@ pub struct Package {
     transitions: Transitions,
     digest: [u8; 32],
     contract_digest: [u8; 32],
+}
+
+/// Display metadata for a stored workflow graph. This type cannot evaluate a
+/// transition and deliberately does not extend the executable workflow grammar.
+#[derive(Debug)]
+pub struct ArchivedPackage {
+    pub id: String,
+    pub version: String,
+    pub digest: [u8; 32],
+    pub steps: Vec<ArchivedStep>,
+}
+
+/// An edge as declared by an archived graph, without interpreted guards.
+#[derive(Debug)]
+pub struct ArchivedStep {
+    pub id: String,
+    pub from: String,
+    pub role: String,
+    pub event: String,
+    pub operation: Option<String>,
+    pub evidence: Vec<String>,
+}
+
+impl ArchivedPackage {
+    /// Canonicalise using the same source, triple and graph bounds as the live parser.
+    /// Callers must compare the digest and identity with the immutable stored record.
+    pub fn parse_turtle(source: &str) -> Result<Self, ValidationError> {
+        let ParsedGraph {
+            mut nodes, digest, ..
+        } = parse_turtle(source)?;
+        let mut roots = nodes
+            .iter_mut()
+            .filter(|(_, node)| node.kind == Kind::Workflow);
+        let (id, root) = roots.next().ok_or(ValidationError::Schema)?;
+        if roots.next().is_some() {
+            return Err(ValidationError::Schema);
+        }
+        let id = id.clone();
+        let version = root.version()?;
+        let steps = nodes
+            .into_iter()
+            .filter(|(_, node)| node.kind == Kind::Transition)
+            .map(|(id, mut node)| {
+                let operation = match node.iris("operation")?.as_slice() {
+                    [] => None,
+                    [iri] => Some(iri.clone()),
+                    _ => return Err(ValidationError::Schema),
+                };
+                Ok(ArchivedStep {
+                    id,
+                    from: node.one("from")?,
+                    role: node.one("role")?,
+                    event: node.one("event")?,
+                    operation,
+                    evidence: node.iris("requireEvidence")?,
+                })
+            })
+            .collect::<Result<_, ValidationError>>()?;
+        Ok(Self {
+            id,
+            version,
+            digest,
+            steps,
+        })
+    }
 }
 
 impl Package {
@@ -380,13 +468,16 @@ impl Package {
         if rules[0].event_kind != event_kind {
             return Err(Denied::EventKind);
         }
-        let facts = (u8::from(facts.phase_ready) * PHASE_READY)
+        let fact_mask = (u8::from(facts.phase_ready) * PHASE_READY)
             | (u8::from(facts.current_revision) * CURRENT_REVISION)
             | (u8::from(facts.independent_reviewer) * INDEPENDENT_REVIEWER);
+        #[cfg(feature = "workflow-role-preview")]
+        let fact_mask = fact_mask | (u8::from(facts.active_role_lease) * ACTIVE_ROLE_LEASE);
         let rule = rules
             .iter()
             .find(|rule| {
-                facts & rule.require_true == rule.require_true && facts & rule.require_false == 0
+                fact_mask & rule.require_true == rule.require_true
+                    && fact_mask & rule.require_false == 0
             })
             .ok_or(Denied::Guard)?;
         if !rule.evidence.is_subset(evidence) {

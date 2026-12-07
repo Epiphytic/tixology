@@ -16,6 +16,8 @@ const SUGGESTION_INTAKE: &str =
 pub(super) enum AdapterFamily {
     Phase,
     Suggestion,
+    #[cfg(feature = "workflow-role-preview")]
+    RolePreview,
 }
 
 #[derive(Clone, Copy)]
@@ -39,6 +41,8 @@ impl AdapterFamily {
         match self {
             Self::Phase => PHASE_INTAKE,
             Self::Suggestion => SUGGESTION_INTAKE,
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RolePreview => PHASE_INTAKE,
         }
     }
 
@@ -46,6 +50,12 @@ impl AdapterFamily {
         match (self, transition) {
             (Self::Phase, PHASE_INTAKE) => Some(WorkflowAdapter::Phase),
             (Self::Suggestion, SUGGESTION_INTAKE) => Some(WorkflowAdapter::Suggestion),
+            #[cfg(feature = "workflow-role-preview")]
+            (Self::RolePreview, PHASE_INTAKE) => Some(WorkflowAdapter::Phase),
+            #[cfg(feature = "workflow-role-preview")]
+            (Self::RolePreview, ENROLL_TRANSITION) => Some(WorkflowAdapter::Enrollment),
+            #[cfg(feature = "workflow-role-preview")]
+            (Self::RolePreview, _) => None,
             (_, ENROLL_TRANSITION) => Some(WorkflowAdapter::Enrollment),
             (_, SUBMIT_TRANSITION) => Some(WorkflowAdapter::Artifact),
             (_, ONTOLOGY_APPROVE) => Some(WorkflowAdapter::OntologyReview),
@@ -53,6 +63,24 @@ impl AdapterFamily {
             _ => None,
         }
     }
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) const PREVIEW_DIGEST: &str =
+    "db33b4d64ed417a6d78fd4d94e316da31da336e63e70c773663d0b01feb3cecd";
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn exact_preview(package: &Package) -> bool {
+    package.id() == "https://tixology.dev/workflows/predetermined-tree"
+        && package.version() == "2.0.0-role-lease-preview.1"
+        && hex_digest(package.digest()) == PREVIEW_DIGEST
+        && hex_digest(package.contract_digest())
+            == "a716c7a01ee677969593210b5a02893a895951c34def1ce172de3d67d562d952"
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn preview_attempt_adapter(family: Option<AdapterFamily>, transition: &str) -> bool {
+    family == Some(AdapterFamily::RolePreview) && transition == SUBMIT_TRANSITION
 }
 
 struct HistoricalPackage {
@@ -89,6 +117,10 @@ pub(super) fn family_for_digest(digest: &str) -> Option<AdapterFamily> {
 }
 
 pub(super) fn qualified_family(package: &Package) -> Option<AdapterFamily> {
+    #[cfg(feature = "workflow-role-preview")]
+    if exact_preview(package) {
+        return Some(AdapterFamily::RolePreview);
+    }
     let contract = hex_digest(package.contract_digest());
     let project = project_version(package.version());
     HISTORICAL.iter().find_map(|entry| {

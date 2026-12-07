@@ -1,0 +1,552 @@
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tixology_workflow::{AdapterOperation, EventKind, Evidence, Facts};
+
+use crate::{
+    Failure, Operation,
+    authority::READ,
+    forest::{StoredNode, not_found, tree},
+    validate_id,
+    workflow_artifacts::{Artifact, valid_sha256},
+    workflow_enrollment::EnrollmentBinding,
+    workflow_events::{ARTIFACT_READY, SUBMIT_TRANSITION, digest_json},
+    workflow_packages::{CLAIM_RECEIPT, SUBMIT_RECEIPT, preview_builtin},
+    workflow_registry::PREVIEW_DIGEST,
+};
+
+const BUILDER: &str = "https://tixology.dev/workflows/reviewed-build#builder";
+const ONTOLOGY_READY: &str = "https://tixology.dev/workflows/reviewed-build#ontology-ready";
+const MICROS_PER_SECOND: i64 = 1_000_000;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaseClaim {
+    workflow_digest: String,
+    expected_revision: i64,
+    expected_state: String,
+    attempt: i64,
+    role: String,
+    enrollment_grant_id: String,
+    expected_generation: i64,
+    lease_seconds: i64,
+    idempotency_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttemptSubmit {
+    workflow_digest: String,
+    expected_revision: i64,
+    expected_state: String,
+    transition: String,
+    role: String,
+    lease_generation: i64,
+    enrollment_grant_id: String,
+    artifact: Artifact,
+    idempotency_key: String,
+}
+
+fn conflict(message: &str) -> Failure {
+    Failure::new(409, message)
+}
+
+fn stale() -> Failure {
+    conflict("workflow attempt, digest, state or revision is stale")
+}
+
+fn key_conflict() -> Failure {
+    conflict("workflow operation key was used for different input")
+}
+
+fn attempt_number(segment: &str) -> Result<i64, Failure> {
+    let value = segment.parse::<i64>().map_err(|_| not_found())?;
+    if value <= 0 || segment != value.to_string() {
+        return Err(not_found());
+    }
+    Ok(value)
+}
+
+fn replay(mut row: Value, request_digest: &str) -> Result<Value, Failure> {
+    if row["request_digest"] != request_digest {
+        return Err(key_conflict());
+    }
+    row.as_object_mut()
+        .ok_or_else(Failure::internal)?
+        .remove("request_digest");
+    Ok(row)
+}
+
+impl Operation<'_> {
+    pub(super) fn open_preview_attempt(&self, id: &str, revision: i64) -> Result<(), Failure> {
+        self.query(
+            "INSERT INTO workflow_attempts
+             (task_id, attempt, digest, work_revision, enrollment_event, opened_at)
+             VALUES (?1, 1, ?2, ?3, ?4, ?5)",
+            &[
+                json!(id),
+                json!(PREVIEW_DIGEST),
+                json!(revision),
+                json!(self.req.event_id),
+                json!(self.now_micros),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn preview_attempt_exists(&self, id: &str) -> Result<bool, Failure> {
+        Ok(!self
+            .query(
+                "SELECT attempt FROM workflow_attempts WHERE task_id = ?1",
+                &[json!(id)],
+            )?
+            .is_empty())
+    }
+
+    fn preview_read_node(&self, id: &str) -> Result<StoredNode, Failure> {
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        Ok(node)
+    }
+
+    fn preview_binding(
+        &self,
+        id: &str,
+        digest: String,
+        revision: i64,
+        grant_id: &str,
+        key: &str,
+    ) -> Result<EnrollmentBinding, Failure> {
+        validate_id(grant_id)?;
+        validate_id(key)?;
+        if !valid_sha256(&digest) || revision <= 0 {
+            return Err(Failure::bad_request("invalid workflow digest or revision"));
+        }
+        if digest != PREVIEW_DIGEST
+            || !self
+                .workflow_pin(id)?
+                .is_some_and(|pin| pin["digest"] == PREVIEW_DIGEST)
+        {
+            return Err(stale());
+        }
+        Ok(EnrollmentBinding {
+            task: id.to_owned(),
+            digest,
+            revision,
+        })
+    }
+
+    fn require_preview_attempt(
+        &self,
+        node: &StoredNode,
+        binding: &EnrollmentBinding,
+        attempt: i64,
+        enrollment: &Value,
+        state: &str,
+    ) -> Result<(), Failure> {
+        if state != ARTIFACT_READY {
+            return Err(stale());
+        }
+        let work = self.work_state(&node.id)?;
+        if work
+            .as_ref()
+            .map_or(node.version, |work| work.effective_revision)
+            != binding.revision
+            || work.is_some_and(|work| work.pending_revision.is_some())
+        {
+            return Err(stale());
+        }
+        self.load_workflow_intake(&node.id)?;
+        if !self.workflow_phase_ready(&node.id)? {
+            return Err(conflict("workflow phase or task prerequisite is blocked"));
+        }
+        let current = self.query(
+            "SELECT a.attempt FROM workflow_attempts a
+             JOIN task_workflow_pins p ON p.task_id = a.task_id AND p.digest = a.digest
+             WHERE a.task_id = ?1 AND a.attempt = ?2 AND a.digest = ?3 AND a.work_revision = ?4
+               AND a.enrollment_event = ?5 AND p.state = ?6
+               AND NOT EXISTS (SELECT 1 FROM workflow_attempts newer
+                               WHERE newer.task_id = a.task_id AND newer.attempt > a.attempt)
+               AND NOT EXISTS (SELECT 1 FROM workflow_attempt_receipts receipt
+                               WHERE receipt.task_id = a.task_id AND receipt.attempt = a.attempt
+                                 AND receipt.transition = ?7)",
+            &[
+                json!(node.id),
+                json!(attempt),
+                json!(binding.digest),
+                json!(binding.revision),
+                enrollment["event_id"].clone(),
+                json!(ARTIFACT_READY),
+                json!(SUBMIT_TRANSITION),
+            ],
+        )?;
+        if current.is_empty() {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
+    // Replay uses the original receipt table only. Check the other new table
+    // alongside legacy receipts before attempting any write.
+    fn require_unused_preview_key(&self, args: &[Value], claiming: bool) -> Result<(), Failure> {
+        let other = if claiming {
+            "SELECT 1 AS used FROM workflow_attempt_receipts
+             WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3"
+        } else {
+            "SELECT 1 AS used FROM workflow_role_lease_claims
+             WHERE task_id = ?1 AND holder = ?2 AND idempotency_key = ?3"
+        };
+        let used = self.query(
+            &format!(
+                "SELECT 1 AS used FROM workflow_transition_receipts
+                      WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3
+                      UNION ALL {other} LIMIT 1"
+            ),
+            args,
+        )?;
+        if !used.is_empty() {
+            return Err(key_conflict());
+        }
+        Ok(())
+    }
+
+    pub(super) fn claim_preview_lease(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.preview_read_node(id)?;
+        let input: LeaseClaim = self.parse()?;
+        if input.attempt <= 0
+            || input.expected_generation < 0
+            || !(1..=300).contains(&input.lease_seconds)
+            || input.role != BUILDER
+        {
+            return Err(Failure::bad_request("invalid builder lease request"));
+        }
+        let binding = self.preview_binding(
+            id,
+            input.workflow_digest,
+            input.expected_revision,
+            &input.enrollment_grant_id,
+            &input.idempotency_key,
+        )?;
+        let (grant, enrollment) =
+            self.scoped_artifact_enrollment(&binding, &node, &input.enrollment_grant_id)?;
+        let key = [
+            json!(id),
+            json!(self.req.principal),
+            json!(input.idempotency_key),
+        ];
+        let request_digest = format!("{:x}", Sha256::digest(&self.req.body));
+        if let Some(prior) = self
+            .query(
+                &format!(
+                    "SELECT {CLAIM_RECEIPT}, request_digest FROM workflow_role_lease_claims
+                       WHERE task_id = ?1 AND holder = ?2 AND idempotency_key = ?3"
+                ),
+                &key,
+            )?
+            .pop()
+        {
+            return replay(prior, &request_digest);
+        }
+        self.require_unused_preview_key(&key, true)?;
+        self.require_preview_attempt(
+            &node,
+            &binding,
+            input.attempt,
+            &enrollment,
+            &input.expected_state,
+        )?;
+
+        let latest = self
+            .query(
+                "SELECT generation, expires_at FROM workflow_role_lease_claims
+             WHERE task_id = ?1 AND attempt = ?2 AND role = ?3
+             ORDER BY generation DESC LIMIT 1",
+                &[json!(id), json!(input.attempt), json!(BUILDER)],
+            )?
+            .pop();
+        let expected = if let Some(latest) = latest {
+            if latest["expires_at"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?
+                > self.now_micros
+            {
+                return Err(conflict("workflow builder lease is still active"));
+            }
+            latest["generation"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?
+        } else {
+            0
+        };
+        if input.expected_generation != expected {
+            return Err(conflict("workflow builder lease generation is stale"));
+        }
+        let generation = expected
+            .checked_add(1)
+            .ok_or_else(|| conflict("lease generation is exhausted"))?;
+        let requested = self
+            .now_micros
+            .checked_add(input.lease_seconds * MICROS_PER_SECOND)
+            .ok_or_else(Failure::internal)?;
+        let expires = grant.expires_at.map_or(requested, |seconds| {
+            requested.min(seconds.saturating_mul(MICROS_PER_SECOND))
+        });
+        if expires <= self.now_micros {
+            return Err(Failure::forbidden());
+        }
+        self.query(
+            &format!(
+                "INSERT INTO workflow_role_lease_claims
+             (task_id, attempt, role, generation, digest, work_revision, state,
+              holder, grant_id, expires_at, event_id, idempotency_key, request_digest, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             RETURNING {CLAIM_RECEIPT}"
+            ),
+            &[
+                json!(id),
+                json!(input.attempt),
+                json!(BUILDER),
+                json!(generation),
+                json!(binding.digest),
+                json!(binding.revision),
+                json!(ARTIFACT_READY),
+                json!(self.req.principal),
+                json!(grant.id),
+                json!(expires),
+                json!(self.req.event_id),
+                json!(input.idempotency_key),
+                json!(request_digest),
+                json!(self.now_micros),
+            ],
+        )?
+        .pop()
+        .ok_or_else(Failure::internal)
+    }
+
+    pub(super) fn submit_preview_artifact(
+        &self,
+        id: &str,
+        segment: &str,
+    ) -> Result<Value, Failure> {
+        let node = self.preview_read_node(id)?;
+        let attempt = attempt_number(segment)?;
+        let input: AttemptSubmit = self.parse()?;
+        if input.lease_generation <= 0
+            || input.role != BUILDER
+            || input.transition != SUBMIT_TRANSITION
+        {
+            return Err(Failure::bad_request("invalid workflow builder submission"));
+        }
+        let binding = self.preview_binding(
+            id,
+            input.workflow_digest,
+            input.expected_revision,
+            &input.enrollment_grant_id,
+            &input.idempotency_key,
+        )?;
+        let (grant, enrollment) =
+            self.scoped_artifact_enrollment(&binding, &node, &input.enrollment_grant_id)?;
+        input.artifact.validate()?;
+        let key = [
+            json!(id),
+            json!(self.req.principal),
+            json!(input.idempotency_key),
+        ];
+        let mut evidence = input.artifact.evidence();
+        let request_digest = digest_json(
+            b"tixology-workflow-attempt-submit-v1\0",
+            &json!([
+                id,
+                self.req.principal,
+                attempt,
+                input.lease_generation,
+                input.role,
+                grant.id,
+                binding.digest,
+                binding.revision,
+                input.expected_state,
+                input.transition,
+                evidence,
+            ]),
+        );
+        if let Some(prior) = self
+            .query(
+                &format!(
+                    "SELECT {SUBMIT_RECEIPT}, request_digest FROM workflow_attempt_receipts
+                      WHERE task_id = ?1 AND actor = ?2 AND idempotency_key = ?3"
+                ),
+                &key,
+            )?
+            .pop()
+        {
+            return replay(prior, &request_digest);
+        }
+        self.require_unused_preview_key(&key, false)?;
+        self.require_preview_attempt(&node, &binding, attempt, &enrollment, &input.expected_state)?;
+        let lease = self
+            .query(
+                "SELECT event_id FROM workflow_role_lease_claims l
+             WHERE l.task_id = ?1 AND l.attempt = ?2 AND l.role = ?3 AND l.generation = ?4
+               AND l.holder = ?5 AND l.grant_id = ?6 AND l.recorded_at <= ?7 AND l.expires_at > ?7
+               AND l.digest = ?8 AND l.work_revision = ?9 AND l.state = ?10
+               AND NOT EXISTS (SELECT 1 FROM workflow_role_lease_claims newer
+                               WHERE newer.task_id = l.task_id AND newer.attempt = l.attempt
+                                 AND newer.role = l.role AND newer.generation > l.generation)",
+                &[
+                    json!(id),
+                    json!(attempt),
+                    json!(BUILDER),
+                    json!(input.lease_generation),
+                    json!(self.req.principal),
+                    json!(grant.id),
+                    json!(self.now_micros),
+                    json!(binding.digest),
+                    json!(binding.revision),
+                    json!(ARTIFACT_READY),
+                ],
+            )?
+            .pop()
+            .ok_or_else(|| conflict("workflow builder lease is stale or expired"))?;
+
+        let package = &preview_builtin()?.package;
+        let (_, event, _) = package
+            .steps_at(ARTIFACT_READY)
+            .find(|(role, _, rule)| {
+                *role == BUILDER
+                    && rule.id() == SUBMIT_TRANSITION
+                    && rule.operation() == Some(AdapterOperation::SubmitArtifact)
+            })
+            .ok_or_else(Failure::internal)?;
+        let mut facts = Facts::new(true, true, true);
+        facts.active_role_lease = true;
+        let transition = package
+            .evaluate(
+                ARTIFACT_READY,
+                BUILDER,
+                event,
+                EventKind::Signed,
+                facts,
+                &[Evidence::Artifact].into_iter().collect(),
+            )
+            .map_err(|_| conflict("workflow transition guard did not match"))?;
+        if transition.id() != SUBMIT_TRANSITION || transition.next_state() != ONTOLOGY_READY {
+            return Err(Failure::internal());
+        }
+
+        evidence["enrollment_event_id"] = enrollment["event_id"].clone();
+        evidence["lease_event_id"] = lease["event_id"].clone();
+        let evidence_digest = digest_json(b"tixology-workflow-attempt-evidence-v1\0", &evidence);
+        let artifact = input.artifact;
+        self.query(
+            "INSERT INTO workflow_attempt_artifacts (task_id, attempt, event_id, sha256, base, head, bytes, patch)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            &[
+                json!(id), json!(attempt), json!(self.req.event_id), json!(artifact.sha256),
+                json!(artifact.base), json!(artifact.head), json!(artifact.patch.len()), json!(artifact.patch),
+            ],
+        )?;
+        // This insert applies the state change through the receipt trigger.
+        self.query(
+            &format!(
+                "INSERT INTO workflow_attempt_receipts
+             (task_id, attempt, transition, digest, work_revision, from_state, to_state, role,
+              generation, actor, grant_id, event_id, artifact_event, idempotency_key,
+              request_digest, evidence_digest, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14, ?15, ?16)
+             RETURNING {SUBMIT_RECEIPT}"
+            ),
+            &[
+                json!(id),
+                json!(attempt),
+                json!(SUBMIT_TRANSITION),
+                json!(binding.digest),
+                json!(binding.revision),
+                json!(ARTIFACT_READY),
+                json!(ONTOLOGY_READY),
+                json!(BUILDER),
+                json!(input.lease_generation),
+                json!(self.req.principal),
+                json!(grant.id),
+                json!(self.req.event_id),
+                json!(input.idempotency_key),
+                json!(request_digest),
+                json!(evidence_digest),
+                json!(self.now_micros),
+            ],
+        )?
+        .pop()
+        .ok_or_else(Failure::internal)
+    }
+
+    pub(super) fn preview_submit_blocker(
+        &self,
+        node: &StoredNode,
+        revision: i64,
+    ) -> Result<Option<&'static str>, Failure> {
+        let blocker = self.artifact_blocker(node, PREVIEW_DIGEST, revision)?;
+        if blocker != Some("artifact_evidence_required") {
+            return Ok(blocker);
+        }
+        let live = self.query(
+            "SELECT l.generation FROM workflow_role_lease_claims l
+             JOIN workflow_attempts a USING (task_id, attempt)
+             JOIN workflow_transition_receipts enrollment
+               ON enrollment.task_id = a.task_id AND enrollment.event_id = a.enrollment_event
+             WHERE l.task_id = ?1 AND l.role = ?2 AND l.holder = ?3 AND l.recorded_at <= ?4 AND l.expires_at > ?4
+               AND l.work_revision = ?5 AND l.grant_id = enrollment.authority_grant
+               AND NOT EXISTS (SELECT 1 FROM workflow_attempt_receipts receipt
+                               WHERE receipt.task_id = l.task_id AND receipt.attempt = l.attempt
+                                 AND receipt.transition = ?6)
+               AND NOT EXISTS (SELECT 1 FROM workflow_attempts newer
+                               WHERE newer.task_id = a.task_id AND newer.attempt > a.attempt)
+               AND NOT EXISTS (SELECT 1 FROM workflow_role_lease_claims newer
+                               WHERE newer.task_id = l.task_id AND newer.attempt = l.attempt
+                                 AND newer.role = l.role AND newer.generation > l.generation)",
+            &[
+                json!(node.id),
+                json!(BUILDER),
+                json!(self.req.principal),
+                json!(self.now_micros),
+                json!(revision),
+                json!(SUBMIT_TRANSITION),
+            ],
+        )?;
+        if live.is_empty() {
+            return Ok(Some("role_lease_required"));
+        }
+        Ok(blocker)
+    }
+
+    pub(super) fn read_preview_artifact(
+        &self,
+        id: &str,
+        segment: &str,
+        sha: &str,
+    ) -> Result<Value, Failure> {
+        self.preview_read_node(id)?;
+        let attempt = attempt_number(segment)?;
+        if !valid_sha256(sha) {
+            return Err(not_found());
+        }
+        self.query(
+            "SELECT a.task_id, a.attempt, a.event_id, a.sha256, a.base, a.head, a.bytes, a.patch,
+                    r.digest AS workflow_digest, r.work_revision
+             FROM workflow_attempt_artifacts a JOIN workflow_attempt_receipts r
+               ON r.task_id = a.task_id AND r.attempt = a.attempt AND r.artifact_event = a.event_id
+             JOIN task_workflow_pins p ON p.task_id = a.task_id AND p.digest = r.digest
+             WHERE a.task_id = ?1 AND a.attempt = ?2 AND a.sha256 = ?3 AND r.digest = ?4
+               AND r.transition = ?5",
+            &[
+                json!(id),
+                json!(attempt),
+                json!(sha),
+                json!(PREVIEW_DIGEST),
+                json!(SUBMIT_TRANSITION),
+            ],
+        )?
+        .pop()
+        .ok_or_else(not_found)
+    }
+}

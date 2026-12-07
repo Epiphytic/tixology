@@ -13,6 +13,7 @@ use crate::{
     validate_id,
     workflow_artifacts::Artifact,
     workflow_enrollment::EnrollmentBinding,
+    workflow_packages::{StoredWorkflowPackage, preview_host_required},
     workflow_registry::{AdapterFamily, family_for_digest, qualified_family},
     workflow_reviews::Review,
 };
@@ -46,7 +47,7 @@ pub(super) struct Intake {
 const PUBLIC_RECEIPT: &str = "task_id, transition, digest AS workflow_digest,
     from_state, to_state, actor, event_id, work_revision, recorded_at";
 
-fn digest_json(domain: &[u8], value: &Value) -> String {
+pub(super) fn digest_json(domain: &[u8], value: &Value) -> String {
     let mut hash = Sha256::new();
     hash.update(domain);
     hash.update(value.to_string().as_bytes());
@@ -89,15 +90,24 @@ impl Operation<'_> {
             )?
             .pop();
         let mut alternate_package = None;
+        let mut archived_package = None;
         let mut historical_replay = false;
         let family = if let Some(family) = family_for_digest(&step.workflow_digest) {
             Some(family)
         } else if let Some(package) =
             self.task_pinned_workflow_package(id, &step.workflow_digest)?
         {
-            let family = qualified_family(&package);
-            alternate_package = Some(package);
-            family
+            match package {
+                StoredWorkflowPackage::Executable(package) => {
+                    let family = qualified_family(&package);
+                    alternate_package = Some(package);
+                    family
+                }
+                StoredWorkflowPackage::Archived(package) => {
+                    archived_package = Some(package);
+                    None
+                }
+            }
         } else if let Some(receipt) = previous.as_ref().filter(|receipt| {
             receipt["workflow_digest"] == step.workflow_digest
                 && receipt["transition"] == step.transition
@@ -108,9 +118,29 @@ impl Operation<'_> {
         } else {
             None
         };
-        let adapter = family
-            .and_then(|family| family.adapter(&step.transition))
-            .ok_or_else(|| Failure::new(409, "workflow transition has no installed adapter"))?;
+        let adapter = if let Some(archive) = &archived_package {
+            // Archived graphs can authorize replay of their original shared
+            // intake and enrollment receipts through the same live checks.
+            if previous.is_none()
+                || !archive
+                    .steps
+                    .iter()
+                    .any(|edge| edge.id == step.transition && edge.from == step.expected_state)
+            {
+                return Err(preview_host_required());
+            }
+            match step.transition.as_str() {
+                transition if transition == AdapterFamily::Phase.intake_transition() => {
+                    WorkflowAdapter::Phase
+                }
+                ENROLL_TRANSITION => WorkflowAdapter::Enrollment,
+                _ => return Err(preview_host_required()),
+            }
+        } else {
+            family
+                .and_then(|family| family.adapter(&step.transition))
+                .ok_or_else(|| Failure::new(409, "workflow transition has no installed adapter"))?
+        };
         if matches!(adapter, WorkflowAdapter::Suggestion) != step.proposal_id.is_some() {
             return Err(Failure::bad_request(
                 "only suggestion review requires a proposal ID",
@@ -249,6 +279,13 @@ impl Operation<'_> {
         if pin["digest"] != step.workflow_digest || pin["state"] != step.expected_state {
             return Err(Failure::new(409, "workflow state or digest is stale"));
         }
+        #[cfg(feature = "workflow-role-preview")]
+        if family == Some(AdapterFamily::RolePreview) && self.preview_attempt_exists(id)? {
+            return Err(Failure::new(
+                409,
+                "workflow attempt requires the preview event route",
+            ));
+        }
         let intake = self.load_workflow_intake(id)?;
         let work = self.work_state(id)?;
         let revision = work
@@ -368,6 +405,12 @@ impl Operation<'_> {
                 json!(evidence_digest), json!(self.now_micros),
             ],
         )?.pop().ok_or_else(Failure::internal)?;
+        #[cfg(feature = "workflow-role-preview")]
+        if family == Some(AdapterFamily::RolePreview)
+            && matches!(adapter, WorkflowAdapter::Enrollment)
+        {
+            self.open_preview_attempt(id, revision)?;
+        }
         if let Some(artifact) = &step.artifact {
             self.record_workflow_artifact(id, artifact)?;
         }
@@ -603,11 +646,7 @@ impl Operation<'_> {
                 rule.id() == step.transition && rule.operation() == Some(operation)
             })
             .ok_or_else(|| Failure::new(409, "workflow transition is unavailable in this state"))?;
-        let facts = Facts {
-            phase_ready: !matches!(adapter, WorkflowAdapter::Suggestion),
-            current_revision: true,
-            independent_reviewer: true,
-        };
+        let facts = Facts::new(!matches!(adapter, WorkflowAdapter::Suggestion), true, true);
         let transition = package
             .evaluate(
                 &step.expected_state,

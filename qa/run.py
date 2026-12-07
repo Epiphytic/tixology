@@ -63,19 +63,20 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
 
 
 @contextmanager
-def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False, workflow_role_preview=False):
+def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False,
+           config=None, workflow_role_preview=False):
     source = ROOT / "crates/worker/tests/local.py"
     spec = importlib.util.spec_from_file_location("local_worker", source)
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
-    config = source.parents[1] / "wrangler.toml"
+    default_config = source.parents[1] / "wrangler.toml"
     preview_config = (
-        tempfile.NamedTemporaryFile(mode="w", suffix=".toml", dir=config.parent)
-        if workflow_role_preview else nullcontext()
+        tempfile.NamedTemporaryFile(mode="w", suffix=".toml", dir=default_config.parent)
+        if workflow_role_preview and config is None else nullcontext()
     )
     with preview_config as preview:
         if preview is not None:
-            settings = config.read_text().replace(
+            settings = default_config.read_text().replace(
                 'command = "worker-build --release --locked"',
                 'command = "worker-build --release --locked --out-dir build/workflow-preview --features workflow-role-preview"',
             ).replace('main = "build/worker/shim.mjs"', 'main = "build/workflow-preview/worker/shim.mjs"')
@@ -83,7 +84,7 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
             preview.flush()
             config = Path(preview.name)
         with local.running(
-            str(config), state, enabled=True, jwt_config=JWT_CONFIG,
+            str(config or default_config), state, enabled=True, jwt_config=JWT_CONFIG,
             cold_root=cold_root, federated_config=federated_config, crash_on_exit=crash_on_exit,
         ) as port:
             yield f"http://127.0.0.1:{port}"

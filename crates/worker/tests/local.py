@@ -495,6 +495,7 @@ def check_watch_frame(stream, task, path, status):
 def check_upgrade(config, state, database, signer):
     # Reconstruct the v2 schema in the existing project file while workerd is stopped.
     with closing(sqlite3.connect(database)) as db:
+        restore_role_lease_schema_25(db)
         db.executescript("""
             DROP TABLE workflow_pin_migrations;
             DROP TABLE workflow_package_admissions;
@@ -628,7 +629,22 @@ def check_upgrade(config, state, database, signer):
         assert db.execute("SELECT count(*) FROM task_action_runs").fetchone() == (0,)
 
 
+def restore_role_lease_schema_25(db):
+    db.executescript("""
+        DROP TRIGGER task_workflow_pins_attempt_state_guard;
+        DROP TRIGGER workflow_transition_receipts_attempt_guard;
+        DROP TRIGGER workflow_pin_migrations_attempt_guard;
+        DROP TRIGGER workflow_role_lease_claims_guard;
+        DROP TABLE workflow_attempt_receipts;
+        DROP TABLE workflow_attempt_artifacts;
+        DROP TABLE workflow_role_lease_claims;
+        DROP VIEW workflow_builder_attempt_authority;
+        DROP TABLE workflow_attempts;
+    """)
+
+
 def restore_pin_migration_schema_24(db):
+    restore_role_lease_schema_25(db)
     if "source_transition" not in {row[1] for row in db.execute(
         "PRAGMA table_info(workflow_pin_migrations)"
     )}:
@@ -671,6 +687,7 @@ def remove_pin_migration_schema(db):
 def check_workflow_and_priority_upgrades(config, state, database, signer):
     # Model a persisted priority-only project. The upgrades run on the next signed read.
     with closing(sqlite3.connect(database)) as db:
+        restore_role_lease_schema_25(db)
         db.executescript("""
             DROP TABLE workflow_pin_migrations;
             DROP TABLE workflow_package_admissions;
@@ -871,7 +888,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         assert json.loads(retry) == migrated
         assert {"source_transition", "source_event_id", "source_workflow_digest"}.isdisjoint(migrated)
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (25,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (26,)
         assert db.execute("SELECT task_id, source_transition FROM workflow_pin_migrations").fetchall() == [
             ("upgrade-pin", None)
         ]
@@ -881,6 +898,43 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         with closing(sqlite3.connect(":memory:")) as snapshot:
             db.backup(snapshot)
             check_reviewed_migration_storage(snapshot, workflow, digest, alternate)
+
+    # Model a persisted v25 submission and let the next signed read upgrade it.
+    workflow_iri = "https://tixology.dev/workflows/reviewed-build#"
+    transition = f"{workflow_iri}submit-transition"
+    event_id = "a" * 64
+    patch = "stored v25 artifact"
+    artifact_sha = hashlib.sha256(patch.encode()).hexdigest()
+    with closing(sqlite3.connect(database)) as db:
+        restore_role_lease_schema_25(db)
+        db.execute("UPDATE tixology_schema SET version = 25")
+        db.execute("UPDATE task_workflow_pins SET state = ? WHERE task_id = 'upgrade-pending'",
+                   (f"{workflow_iri}ontology-ready",))
+        db.execute("""
+            INSERT INTO workflow_transition_receipts
+                (task_id, transition, digest, from_state, to_state, actor, event_id, idempotency_key,
+                 request_digest, work_revision, acceptance_actor, authority_grant, authority_lineage,
+                 evidence, evidence_digest, recorded_at)
+            SELECT task_id, ?, digest, ?, state, 'builder', ?, 'v25-submit', 'request',
+                   1, 'acceptor', 'grant', '[]', '{}', 'evidence', 1
+            FROM task_workflow_pins WHERE task_id = 'upgrade-pending'
+        """, (transition, f"{workflow_iri}artifact-ready", event_id))
+        db.execute("""
+            INSERT INTO workflow_artifacts VALUES ('upgrade-pending', ?, ?, ?, ?, ?, ?)
+        """, (transition, artifact_sha, "b" * 40, "c" * 40, len(patch), patch))
+        db.commit()
+
+    with running(config, state, enabled=True) as port:
+        upgraded = json.loads(check(port, "GET", f"{pending}/workflow", 200, signer=signer))
+        assert upgraded["workflow"] == {
+            **json.loads(pending_before)["workflow"], "state": f"{workflow_iri}ontology-ready",
+        }
+        assert [receipt["event_id"] for receipt in upgraded["receipts"]] == [event_id]
+        check(port, "GET", f"{pending}/workflow/artifacts/{artifact_sha}", 200,
+              response_node={"event_id": event_id, "patch": patch}, signer=signer)
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (26,)
+        assert db.execute("SELECT COUNT(*) FROM workflow_attempts").fetchone() == (0,)
 
 
 def check_reviewed_migration_storage(db, workflow, target, source):
