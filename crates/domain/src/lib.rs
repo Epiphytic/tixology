@@ -61,12 +61,12 @@ mod workflow_role_preview;
 mod workflow_task_authorization_preview;
 
 pub use tasks::{next_deadline, reap_expired};
-#[cfg(feature = "workflow-role-preview")]
-pub use workflow_role_preview::{expire_due_builder_wakes, next_builder_wake_deadline};
 pub use watch::{
     WatchEvent, WatchFilter, authorize_federated_watch, authorize_federated_watch_event,
     authorize_watch, authorize_watch_event, drain_watch_events,
 };
+#[cfg(feature = "workflow-role-preview")]
+pub use workflow_role_preview::{expire_due_builder_wakes, next_builder_wake_deadline};
 
 pub use tixology::MAX_BODY_BYTES;
 
