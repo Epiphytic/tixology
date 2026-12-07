@@ -251,8 +251,10 @@ direction is unknown. On Linux, inotify registers up to 512 worktree
 directories through their open descriptors, acquires child directories
 without following symlinks, and invalidates moved directory watches.
 New directories can change before registration. The collector reports
-a coverage gap for that interval. If the watcher reaches the directory
-limit, it reports incomplete coverage for each subsequent window.
+a coverage gap for that interval. The directory limit excludes common
+build and private directories. If the watcher cannot register a directory
+or loses its root watch, it reports incomplete coverage for each subsequent
+window until the watcher restarts.
 
 Run `python3 qa/file_activity.py` for the batching and handoff fixtures.
 Set `TIXOLOGY_FILE_TEST_BINARY` to the absolute path of the built `tix`

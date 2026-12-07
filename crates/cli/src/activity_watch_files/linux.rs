@@ -117,6 +117,18 @@ impl Watches {
         }
     }
 
+    fn registration_failed(&mut self, error: &io::Error) {
+        if matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ) {
+            // A candidate can disappear or be replaced before its watch is installed.
+            self.queue.push(gap("unavailable"));
+        } else {
+            self.mark_partial_coverage();
+        }
+    }
+
     fn register_tree(&mut self, path: PathBuf, file: File) -> io::Result<()> {
         if self.paths.len() >= MAX_DIRECTORIES || path.as_os_str().len() > MAX_PATH_BYTES {
             self.mark_partial_coverage();
@@ -127,7 +139,7 @@ impl Watches {
             path: path.clone(),
             file,
         };
-        if path != self.root && !self.visible_directory(&dir) {
+        if !self.visible_directory(&dir)? {
             return Ok(());
         }
         if !dir.still_at_path() {
@@ -154,30 +166,36 @@ impl Watches {
                 continue;
             }
             let child = path.join(entry.file_name());
-            if metadata_path(&self.root, self.git_dir.as_deref(), &child) {
+            if excluded_directory_name(&entry.file_name())
+                || metadata_path(&self.root, self.git_dir.as_deref(), &child)
+            {
                 continue;
             }
             let result = open_directory_at(&self.paths[&wd].file, &entry.file_name())
                 .and_then(|file| self.register_tree(child, file));
-            if result.is_err() {
-                self.queue.push(gap("unavailable"));
-            }
-            if self.paths.len() >= MAX_DIRECTORIES && result.is_err() {
-                break;
+            if let Err(error) = result {
+                self.registration_failed(&error);
+                if self.paths.len() >= MAX_DIRECTORIES {
+                    break;
+                }
             }
         }
         Ok(())
     }
 
-    fn visible_directory(&self, directory: &Directory) -> bool {
+    fn visible_directory(&self, directory: &Directory) -> io::Result<bool> {
+        if directory.path == self.root {
+            return Ok(true);
+        }
         if metadata_path(&self.root, self.git_dir.as_deref(), &directory.path) {
-            return false;
+            return Ok(false);
         }
         // A nested checkout has either a .git directory or a .git pointer file.
-        // Treat other errors as an inability to verify the directory.
-        directory.path == self.root
-            || fs::symlink_metadata(descriptor_path(&directory.file).join(".git"))
-                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        match fs::symlink_metadata(descriptor_path(&directory.file).join(".git")) {
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     fn invalidate(&mut self, path: &Path) {
@@ -200,10 +218,10 @@ impl Watches {
             .find(|dir| dir.path == self.root && dir.still_at_path())
             .and_then(|dir| dir.file.try_clone().ok());
         self.invalidate(&self.root.clone());
-        if let Some(file) = root_file
-            && self.register_tree(self.root.clone(), file).is_err()
-        {
-            self.queue.push(gap("unavailable"));
+        let restored =
+            root_file.is_some_and(|file| self.register_tree(self.root.clone(), file).is_ok());
+        if !restored {
+            self.mark_partial_coverage();
         }
     }
 
@@ -249,14 +267,19 @@ impl Watches {
         let Some(dir) = self.paths.get(&event.wd) else {
             return;
         };
+        let visibility = self.visible_directory(dir);
         if mask.intersects(
             EventMask::MOVE_SELF | EventMask::DELETE_SELF | EventMask::IGNORED | EventMask::UNMOUNT,
         ) || !dir.still_at_path()
-            || !self.visible_directory(dir)
+            || !matches!(visibility, Ok(true))
         {
             let path = dir.path.clone();
             self.invalidate(&path);
-            self.queue.push(gap("unavailable"));
+            if path == self.root || visibility.is_err() {
+                self.mark_partial_coverage();
+            } else {
+                self.queue.push(gap("unavailable"));
+            }
             return;
         }
         let Some(name) = event.name else {
@@ -267,14 +290,19 @@ impl Watches {
             return;
         }
         if mask.contains(EventMask::ISDIR) {
+            if excluded_directory_name(name) {
+                return;
+            }
             if mask.intersects(EventMask::DELETE | EventMask::MOVED_FROM) {
                 self.invalidate(&path);
                 self.queue.push(gap("unavailable"));
             } else if mask.intersects(EventMask::CREATE | EventMask::MOVED_TO) {
                 // There can be changes between arrival and registration.
                 let opened = open_directory_at(&dir.file, name);
-                let _ = opened.and_then(|file| self.register_tree(path, file));
-                self.queue.push(gap("unavailable"));
+                match opened.and_then(|file| self.register_tree(path, file)) {
+                    Ok(()) => self.queue.push(gap("unavailable")),
+                    Err(error) => self.registration_failed(&error),
+                }
             }
             return;
         }
@@ -300,6 +328,35 @@ impl Watches {
             |message| self.queue.push(message),
         );
     }
+}
+
+fn excluded_directory_name(name: &OsStr) -> bool {
+    // Prune the largest build and private trees before spending watch slots.
+    // The collector still applies the complete path and Git ignore policies.
+    [
+        "target",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".tixology",
+        ".codex",
+        ".claude",
+        ".agents",
+        ".wrangler",
+        ".secrets",
+        ".kube",
+        ".docker",
+        ".dolt",
+    ]
+    .iter()
+    .any(|excluded| {
+        name.as_encoded_bytes()
+            .eq_ignore_ascii_case(excluded.as_bytes())
+    })
 }
 
 fn descriptor_path(file: &File) -> PathBuf {

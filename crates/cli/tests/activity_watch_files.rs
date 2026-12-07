@@ -131,6 +131,62 @@ fn reports_when_the_directory_watch_budget_is_exhausted() {
     assert!(child.wait().unwrap().success());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn excluded_build_directories_do_not_consume_the_watch_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let git_dir = tempfile::tempdir().unwrap();
+    let target = root.path().join("TaRgEt");
+    fs::create_dir(&target).unwrap();
+    for number in 0..600 {
+        fs::create_dir(target.join(number.to_string())).unwrap();
+    }
+    fs::create_dir(root.path().join("source")).unwrap();
+    let (mut child, mut input, events) = watch_fixture(root.path(), git_dir.path());
+    fs::write(root.path().join("source/visible"), "").unwrap();
+    writeln!(input, "flush").unwrap();
+    let mut observed = false;
+    loop {
+        let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_ne!(
+            event["persistent"], true,
+            "excluded directories consumed coverage"
+        );
+        observed |= event["path"] == "source/visible";
+        if event["flushed"] == true {
+            assert!(observed);
+            break;
+        }
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reports_persistent_incomplete_coverage_after_root_watch_is_lost() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("checkout");
+    let moved = parent.path().join("moved");
+    let git_dir = tempfile::tempdir().unwrap();
+    fs::create_dir(&root).unwrap();
+    let (mut child, mut input, events) = watch_fixture(&root, git_dir.path());
+    fs::rename(&root, &moved).unwrap();
+    fs::rename(&moved, &root).unwrap();
+    writeln!(input, "flush").unwrap();
+    let mut reported = false;
+    loop {
+        let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        reported |= event["gap"] == "unavailable" && event["persistent"] == true;
+        if event["flushed"] == true {
+            assert!(reported, "the root watch no longer covers later windows");
+            break;
+        }
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
 fn watch_fixture(
     root: &std::path::Path,
     git_dir: &std::path::Path,
