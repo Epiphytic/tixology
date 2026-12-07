@@ -4732,6 +4732,6 @@ ev: <pull/80/files>, c:b7d4dcf975b1303f7fe0cb4532d1852e2c62c7c0;
 f: :w2dBuilderScopeWakePreviewChange;
 on: :localWorkerdFixtureIsolation, :runtime, rg:;
 n: 'Local Wrangler fixtures use inspector port 0 so workerd allocates the inspector proxy socket at bind time. Independently hosted fixture state and the existing HTTP listener configuration remain in use.';
-v: 'The overlapping fixture reproduced an inspector socket collision twice in three runs on the base. The patched run passed ten consecutive overlapping cycles with independent HTTP listeners, distinct state directories, restart and listener cleanup.';
+v: 'The overlapping fixture reproduced an inspector socket collision twice in three runs on the base. The patched run passed ten consecutive overlapping cycles with independent HTTP listeners, distinct state directories, restart and listener cleanup. The make runtime target runs this regression.';
 ev: c:42c57452bb692093d1980c0c51005ac03f150cff, <blob/main/crates/worker/tests/local.py>,
-  <blob/main/crates/worker/tests/fixture_overlap.py>, st:, ht:, ot:.
+  <blob/main/crates/worker/tests/fixture_overlap.py>, <blob/main/Makefile>, st:, ht:, ot:.
