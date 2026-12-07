@@ -603,11 +603,7 @@ impl Operation<'_> {
                 rule.id() == step.transition && rule.operation() == Some(operation)
             })
             .ok_or_else(|| Failure::new(409, "workflow transition is unavailable in this state"))?;
-        let facts = Facts {
-            phase_ready: !matches!(adapter, WorkflowAdapter::Suggestion),
-            current_revision: true,
-            independent_reviewer: true,
-        };
+        let facts = Facts::new(!matches!(adapter, WorkflowAdapter::Suggestion), true, true);
         let transition = package
             .evaluate(
                 &step.expected_state,

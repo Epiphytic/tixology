@@ -28,6 +28,81 @@ fn validate(graph: &str) -> Result<Package, ValidationError> {
     Package::parse_turtle(&format!("{PREFIX}{graph}"))
 }
 
+fn role_lease_graph() -> String {
+    GRAPH.replace(
+        "w:requireTrue w:phaseReady",
+        "w:requireTrue w:activeRoleLease",
+    )
+}
+
+#[cfg(not(feature = "workflow-role-preview"))]
+#[test]
+fn default_grammar_rejects_active_role_lease() {
+    assert!(matches!(
+        validate(&role_lease_graph()),
+        Err(ValidationError::Schema)
+    ));
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn signed_artifact_requires_an_active_role_lease_and_artifact_evidence() {
+    let package = validate(&role_lease_graph()).unwrap();
+    let evaluate = |facts, evidence: &_| {
+        package.evaluate(
+            package.initial(),
+            "urn:example:flow-package:builder",
+            "urn:example:flow-package:submit",
+            EventKind::Signed,
+            facts,
+            evidence,
+        )
+    };
+    let artifact_evidence = [Evidence::Artifact].into_iter().collect();
+    let facts = Facts {
+        phase_ready: true,
+        current_revision: true,
+        independent_reviewer: true,
+        ..Facts::default()
+    };
+    assert!(matches!(
+        evaluate(facts, &artifact_evidence),
+        Err(Denied::Guard)
+    ));
+
+    let verified = Facts {
+        active_role_lease: true,
+        ..facts
+    };
+    assert!(matches!(
+        evaluate(verified, &Default::default()),
+        Err(Denied::Evidence)
+    ));
+    let transition = evaluate(verified, &artifact_evidence).unwrap();
+    assert_eq!(transition.id(), "urn:example:flow-package:publish");
+    assert_eq!(transition.next_state(), "urn:example:flow-package:done");
+    assert_eq!(
+        transition.operation(),
+        Some(tixology_workflow::AdapterOperation::SubmitArtifact)
+    );
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn active_role_lease_guards_preserve_overlap_detection() {
+    let graph = role_lease_graph();
+    let second = "\np:duplicate a w:Transition ; w:from p:ready ; w:role p:builder ; w:event p:submit ; w:to p:done .";
+    assert_eq!(
+        validate(&format!("{graph}{second}")).err(),
+        Some(ValidationError::Ambiguous)
+    );
+    let exclusive = second.replace(
+        "w:to p:done",
+        "w:to p:done ; w:requireFalse w:activeRoleLease",
+    );
+    assert!(validate(&format!("{graph}{exclusive}")).is_ok());
+}
+
 #[test]
 fn graph_order_prefixes_and_duplicate_statements_do_not_change_the_digest() {
     let graph = validate(GRAPH).unwrap();

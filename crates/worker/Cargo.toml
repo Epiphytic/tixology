@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 
 [features]
 storage-probe = []
+workflow-role-preview = ["tixology-domain/workflow-role-preview"]
 
 [dependencies]
 worker = "0.9.0"

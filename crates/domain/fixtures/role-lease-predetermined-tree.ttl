@@ -1,0 +1,95 @@
+@prefix w: <https://tixology.dev/workflow/v1#> .
+@prefix build: <https://tixology.dev/workflows/reviewed-build#> .
+
+
+<https://tixology.dev/workflows/predetermined-tree> a w:Workflow ;
+    w:version "2.0.0-role-lease-preview.1" ;
+    w:initial build:phase-dependency-review ;
+    w:terminal build:done .
+
+
+build:phase-dependency-review a w:State .
+build:enrollment a w:State .
+build:artifact-ready a w:State .
+build:ontology-ready a w:State .
+build:tix-ready a w:State .
+build:integration-ready a w:State .
+build:closeout-ready a w:State .
+build:done a w:State .
+
+build:builder a w:Role .
+build:integrator a w:Role .
+build:ontology-reviewer a w:Role .
+build:phase-reviewer a w:Role .
+build:tix-reviewer a w:Role .
+
+build:accept-phase a w:SignedEvent .
+build:enroll a w:SignedEvent .
+build:submit a w:SignedEvent .
+build:approve-ontology a w:SignedEvent .
+build:approve-tix a w:SignedEvent .
+build:integrate a w:SignedEvent .
+build:closeout a w:SignedEvent .
+
+build:accept-phase-transition a w:Transition ;
+    w:from build:phase-dependency-review ;
+    w:role build:phase-reviewer ;
+    w:event build:accept-phase ;
+    w:to build:enrollment ;
+    w:requireEvidence w:phaseReview ;
+    w:operation w:reviewPhaseDependencies ;
+    w:requireTrue w:currentRevision, w:independentReviewer .
+
+build:enroll-transition a w:Transition ;
+    w:from build:enrollment ;
+    w:role build:builder ;
+    w:event build:enroll ;
+    w:to build:artifact-ready ;
+    w:requireEvidence w:worktreeEnrollment ;
+    w:operation w:enrollWorktree ;
+    w:requireTrue w:phaseReady .
+
+build:submit-transition a w:Transition ;
+    w:from build:artifact-ready ;
+    w:role build:builder ;
+    w:event build:submit ;
+    w:to build:ontology-ready ;
+    w:requireEvidence w:artifact ;
+    w:operation w:submitArtifact ;
+    w:requireTrue w:currentRevision, w:activeRoleLease .
+
+build:approve-ontology-transition a w:Transition ;
+    w:from build:ontology-ready ;
+    w:role build:ontology-reviewer ;
+    w:event build:approve-ontology ;
+    w:to build:tix-ready ;
+    w:requireEvidence w:ontologyReview ;
+    w:operation w:reviewOntology ;
+    w:requireTrue w:currentRevision, w:independentReviewer .
+
+build:approve-tix-transition a w:Transition ;
+    w:from build:tix-ready ;
+    w:role build:tix-reviewer ;
+    w:event build:approve-tix ;
+    w:to build:integration-ready ;
+    w:requireEvidence w:tixReview ;
+    w:operation w:reviewTix ;
+    w:requireTrue w:currentRevision, w:independentReviewer .
+
+build:integrate-transition a w:Transition ;
+    w:from build:integration-ready ;
+    w:role build:integrator ;
+    w:event build:integrate ;
+    w:to build:closeout-ready ;
+    w:requireEvidence w:integration ;
+    w:operation w:integrate ;
+    w:requireTrue w:currentRevision .
+
+build:closeout-transition a w:Transition ;
+    w:from build:closeout-ready ;
+    w:role build:integrator ;
+    w:event build:closeout ;
+    w:to build:done ;
+    w:requireEvidence w:integration ;
+    w:operation w:closeout ;
+    w:requireTrue w:currentRevision .

@@ -8,6 +8,8 @@ const READY: Facts = Facts {
     phase_ready: true,
     current_revision: true,
     independent_reviewer: true,
+    #[cfg(feature = "workflow-role-preview")]
+    active_role_lease: false,
 };
 
 type Step = (
@@ -271,6 +273,8 @@ fn handoff_guards_require_only_the_expected_facts() {
                             phase_ready,
                             current_revision,
                             independent_reviewer,
+                            #[cfg(feature = "workflow-role-preview")]
+                            active_role_lease: false,
                         };
                         let permitted = match operation {
                             AdapterOperation::EnrollWorktree => phase_ready,

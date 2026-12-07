@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+workflow-role-preview = ["tixology-domain/workflow-role-preview"]
+
 [dependencies]
 tixology = { path = "../.." }
 tixology-domain = { path = "../domain" }
