@@ -4134,15 +4134,18 @@ ev: b:crates\/cli\/src\/workflow_integration\/git.rs,
 
 :history :includes :w2cTerminalCloseoutPreviewChange.
 
-:w2cTerminalCloseoutPreviewChange a :Change;
-l: 'Apply verified terminal closeout for a standalone tix';
+:w2cTerminalCloseoutPreviewChange a pr:;
+l: 'feat(workflow): apply signed terminal closeout';
+no: 73; :url <pull/73>; s: 'open';
 f: :w2cSingleParentIntegrationPreviewChange;
 on: :workflowTerminalCloseoutPreview, :cliWorkflowTerminalCloseoutPreview, :workflowRuntimePinning,
   :workflowSingleParentIntegrationPreview, :workflowPackageValidation, :workflowPackageEvaluation,
   :claimedTicketRevisions, :queue, mg:, rg:;
-n: 'This change follows draft PR 72 at f899494f7522312a67a108dc55c7946ab8bd412b. On 2026-12-07 GitHub reported PRs 50, 63 and 65 through 72 as open and unmerged drafts. The heads of all ten drafts were outside main ancestry. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. Each draft after PR 50 had the preceding draft head as its base.';
+n: 'On 2026-12-07 GitHub published PR 73 as an open draft at reviewed head 01c16a4249055f53caa32fad721211039de18ae3. Its base was feat/workflow-reviewed-squash-preview at PR 72 head f899494f7522312a67a108dc55c7946ab8bd412b.';
+n: 'On 2026-12-07 GitHub reported PRs 50, 63 and 65 through 73 as open and unmerged drafts. Each draft after PR 50 had the preceding draft head as its base. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. All eleven draft heads were outside main ancestry.';
 n: 'Preview.9 keeps the signed single-parent integration path and applies terminal closeout to the exact standalone pin. The applied integration receipt gives the relay evidence for closeout. Ordinary tix completion then satisfies direct dependency checks. This change updates both repository graphs.';
-ev: <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>, <pull/70>, <pull/71>, <pull/72>,
+ev: <pull/73>, <pull/73/files>, c:01c16a4249055f53caa32fad721211039de18ae3,
+  <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>, <pull/70>, <pull/71>, <pull/72>,
   c:e69c420774ff637d53623176003d2943a13eead2, c:f899494f7522312a67a108dc55c7946ab8bd412b,
   c:597ddc84fdd02446ecd558b65ab7d98bb4c00232, c:f258c17f1df76595f3ee5945afe11d4830798609,
   c:7eafb12c27bb7407f42c50d6d1a7cdd7bf6abc88, c:8136421ea8f4cd147ce64853f4c2bc9f744a335d,
@@ -4155,8 +4158,9 @@ ev: <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>,
   b:crates\/workflow\/tests\/closeout_conformance.rs,
   b:crates\/domain\/tests\/workflow_integration_storage\/closeout.rs,
   qa:workflow_closeout_preview.py, qa:workflow_role_preview.py, qa:workflow_squash_integration_preview.py,
-  qa:run.py, b:crates\/worker\/tests\/local.py, st:, ht:, ot:;
-v: 'On native SQLite and local Workerd, the signed fixture delivered two competing closeout requests and one succeeded. A direct dependent became ready. The host stopped before and after closeout, and the fixture recovered the original closeout and integration receipts after restart. A separate run on each host used the actual CLI and an independent standby signer for closeout and replay. On each host, upgrading from schema 33 to 34 kept the exact preview.8 integration receipt, the closeout-ready pin and the open tix.';
+  qa:run.py, test:workflow_role_preview.rs, b:crates\/worker\/tests\/local.py, st:, ht:, ot:;
+v: 'On native SQLite and local Workerd, the signed fixture delivered two competing closeout requests and one succeeded. A direct dependent became ready. The host stopped before and after closeout, and the fixture recovered the original closeout and integration receipts after restart. A separate archived run on each host used the actual opt-in CLI and an independent standby signer for signed closeout and exact replay across both host stops. On each host, upgrading from schema 33 to 34 kept the exact preview.8 integration receipt, the closeout-ready pin and the open tix.';
+v: 'Separate archived signed upgrade checks on native SQLite and local Workerd seeded evidence on hosts at schemas 26 and 27. After upgrade to schema 34, the schema 26 check recovered the exact preview.1 builder lease and submission receipts. The schema 27 check recovered the exact preview.2 ontology and technical review receipts and verified the integration-ready state. Both checks preserved the artifact and scoped workflow status.';
 v: 'The preview CLI integration suite passed all 15 cases at 8136421ea8f4cd147ce64853f4c2bc9f744a335d. The closeout cases check the feature gate, invalid arguments before signing and one exact signed POST per invocation. The simulated relay returns the same receipt on exact retry and returns HTTP 409 or 403 for rejection cases. The closeout command makes no provider calls. The authorize and record cases use actual local Git objects and a simulated read-only GitHub provider for both preview.8 and preview.9.';
 v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_closeout_preview.py HOST SIGNER HOST_CONFIG DIGEST. Set HOST to native or worker and supply the opt-in host executable or local Wrangler configuration. Supply the preview.9 digest. Add --cli with the opt-in CLI for standby recovery. Add --previous-config with the version 33 host configuration for the upgrade check.';
 v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. All 29 raw SQLite cases passed with the compound SELECT limit of five. The tests check ordinary readiness, the producer watch and dependent queue records, rollback after ignored required writes and closeout with and without an import mapping. The raw tests also check standby closeout after the original lease and authority end.';
