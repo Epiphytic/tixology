@@ -611,9 +611,10 @@ u: :memory;
 l: 'Scoped suggestions, approvals and decision audit';
 c: 'Authenticated callers may suggest a tix title or description edit, a direct follow-up, or scoped RDF edits with base revisions. Suggestion requires read and suggest on affected scopes. Review requires read and either write or independent approve on those scopes. A signer cannot approve their own proposal. Approval rechecks the proposer and reviewer privileges and the current mutation constraints, including active claim guards. A stale or ineligible proposal records its outcome without applying the change. The transaction records the actor, outcome and resulting revisions with any applied change. A follow-up approval creates an unassigned tix. GET /proposals lists only pending proposals from other signers that the caller may review. GET /history/proposals/outcomes lists settled, immutable review outcomes within the caller’s current scope. The CLI supports signed suggestion submission, inspection, approval and rejection and an interactive approvals view.';
 i: d:proposals.rs, d:authority.rs,
-  d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs;
-t: qa:live_agent_workflow.py, qa:approval_tui.py, pp:,
+  d:imports\/rdf.rs, m:0009_proposals.sql, cl:agent.rs, cl:retry\/approval.rs;
+t: qa:live_agent_workflow.py, qa:approval_tui.py, qa:approval_recovery.py, pp:,
   wp:;
+c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
 r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery.
 
 :recoverReviewedTicketEdit a k:;
@@ -823,10 +824,13 @@ l: 'Reconcile a native CLI approval and retry a retained-work rejection once';
 c: 'For a bodyless approval POST within the recovery budget, the CLI uses the same principal to read the exact proposal under current review authority and excludes self-review. After a retained-work HTTP 409, a pending tix edit is eligible for one retry. Signed reads must show the same proposal intent, completed tix status and the unchanged target base version. The service rechecks review authority and mutation constraints on the retry. Recovery returns an approved, stale or ineligible disposition confirmed by signed proposal readback for the same reviewer. An approved tix edit must name the target and exact successor revision in the receipt. A lost reply permits receipt reconciliation only. An unconfirmed recovery returns exit 3 and directs the reviewer to inspect the proposal and target before another approval. The PR 39 helper disables native recovery in its approval child to preserve the attempt count in its own receipt. Its read probes inherit the bounded caller budget and still allow one initial read at zero.';
 i: recoveryHead:crates\/cli\/src\/retry\/approval.rs, recoveryHead:crates\/cli\/src\/retry.rs,
   cliRecovery:crates\/cli\/src\/agent.rs, recoveryFollowup:integrations\/agent-turn\/scripts\/review-apply.py,
-  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py;
+  recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+  cl:retry.rs, cl:retry\/approval.rs, cl:session.rs;
+c: 'If the retained-work wait ends at the recovery deadline or because of SIGINT, SIGTERM or SIGHUP before the retry, the CLI returns exit 3 with empty stdout. If the last observations still support a pending proposal, stderr reports that the CLI last saw the proposal pending. Use tix approvals show with the proposal ID to check the current decision. When retained work ends, run tix approve with the same ID only if the proposal is still pending and the reviewed version still matches.';
+c: 'During the retained-work backoff, the CLI checks for a signal between sleeps of at most 50 milliseconds. If a later read shows a changed proposal intent, a different target or base version, or an invalid proposal identity, proposer or task status, the CLI gives the general instruction to inspect the proposal and target. If a later read shows that the proposal is no longer pending, the CLI gives the same instruction if it cannot confirm the outcome.';
 t: recoveryHead:crates\/cli\/src\/retry\/approval\/tests.rs, recoveryHead:qa\/approval_recovery.py,
-  recoveryFollowup:qa\/test_review_apply.py;
-r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange.
+  recoveryFollowup:qa\/test_review_apply.py, cl:retry\/approval\/tests.rs, qa:approval_recovery.py;
+r:seeAlso :cliHttpRecovery, :recoverReviewedTicketEdit, :cliTransientRecoveryChange, :pendingApprovalWaitChange.
 
 :cliWatchRecovery a k:;
 u: :cli;

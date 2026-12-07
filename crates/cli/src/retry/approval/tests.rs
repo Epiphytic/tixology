@@ -193,6 +193,7 @@ fn open_retained_work_times_out_without_another_write() {
     );
     let (code, error) = result.unwrap().unwrap_err();
     assert_eq!(code, 3);
+    assert!(error.to_string().contains("last observed pending"));
     assert!(error.to_string().contains("tix approvals show proposal"));
 }
 

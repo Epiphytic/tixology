@@ -173,6 +173,10 @@ impl Recovery {
     }
 
     pub(crate) fn pause(&mut self, interruption: &Transient) -> bool {
+        self.pause_with(interruption, thread::sleep)
+    }
+
+    fn pause_with(&mut self, interruption: &Transient, wait: impl FnOnce(Duration)) -> bool {
         let ceiling = 100_u64 << self.consecutive.min(5);
         self.consecutive += 1;
         let mut entropy = [0u8; 2];
@@ -186,12 +190,12 @@ impl Recovery {
         }
         let delay = interruption.retry_after.max(backoff).min(remaining);
         if delay == remaining {
-            thread::sleep(delay);
+            wait(delay);
             self.event(interruption.reason, "unresolved");
             return false;
         }
         self.event(interruption.reason, "retry");
-        thread::sleep(delay.min(self.deadline.saturating_duration_since(Instant::now())));
+        wait(delay.min(self.deadline.saturating_duration_since(Instant::now())));
         if Instant::now() < self.deadline {
             true
         } else {

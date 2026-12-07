@@ -2029,7 +2029,9 @@ ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-t
 
 :localAgentActivityDashboardChange a pr:;
 l: 'feat(cli): add the local agent activity dashboard';
-no: 64; :url <pull/64>; s: 'open';
+no: 64; :url <pull/64>; s: 'merged';
+m: c:9e592d52769b7a58a651250b6defaf9375a493b8;
+at: '2026-12-07T10:04:01Z'^^dt:;
 i: 'agent-activity-dashboard-dashboard';
 f: :agentActivityPlan, :taskActionEvidencePr, :boundHostActivityChange, :boundGitActivityChange, :boundFileActivityChange;
 on: :localAgentActivityDashboard, wf:, wa:, rg:;
@@ -2054,3 +2056,29 @@ on: :localAgentActivityDashboard, wa:;
 n: 'Read current ownership from the scoped status endpoint. Keep accepted run attribution as history. Show a pending local count only for a matching run and enrolled worktree under the confirmed current claim. Check task access and claim authority again after the local read.';
 ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/local.rs,
   cs:dashboard\/projection\/tests.rs, cs:dashboard\/native_tests.rs, test:watch.rs.
+
+:history :includes :pendingApprovalWaitChange.
+
+:pendingApprovalWaitChange a pr:;
+l: 'fix(cli): explain how to resume a pending approval';
+no: 62; :url <pull/62>; s: 'open';
+n: 'PR 62 targets main.';
+ev: <pull/62>, c:1937db8f33879dc4fa22aac4906bdd3ee6c434bc;
+f: :cliTransientRecoveryChange;
+on: :cliApprovalRecovery, :reviewedProposals, rg:;
+n: 'On base 3056f78, changes the CLI response when a retained-work approval wait ends at the recovery deadline or because of a signal before the retry. Updates both repository ontologies. The integrations record the confirmed merges of PRs 58 and 64.';
+n: 'The timeout fixture failed on the base because stderr gave only the general unverified-outcome message. The signed fixture passed on native SQLite and local workerd. It checks exit 3, empty stdout, the proposal inspection and retry instructions, and a pending proposal after timeout and SIGINT. The signal case checks that the original HTTP 409 was the only approval POST. The successful case checks one retry and the exact approved receipt at version 2. The measured interval from the start of the completion request through verified readback was 170.7 ms on native SQLite and 152.6 ms on local workerd.';
+ev: c:3056f781d121789098a718f9028770c7f05f3820, <pull/55>, <pull/60>, <pull/64>,
+  cs:retry\/approval.rs, cs:session.rs, qa:approval_recovery.py, st:, ht:, ot:;
+n: 'After Claude reviewed 91bef73, the approval wait began to check for signals during backoff. The late SIGINT fixture failed the 500-millisecond limit before the fix. The revised fixture passed on native SQLite and local workerd. It sends SIGINT after the fifth target read and checks exit 3 within 500 milliseconds. The fixture checks that timeout and SIGINT each leave the proposal pending after only the first approval POST. The success case still checks one retry and the exact version 2 receipt.';
+ev: c:91bef7353f0a210b9962579abe94da55b5f55011, c:2204d7e5658f3257155a2f962b1fef64a2c1162d, cs:retry.rs,
+  cs:retry\/approval.rs, cs:retry\/approval\/tests.rs, qa:approval_recovery.py.
+
+:reportLastPendingApprovalBeforeRetry a d:;
+l: 'Report a pending observation when the retained-work wait stops before the retry';
+in: :pendingApprovalWaitChange;
+f: :verifyNativeApprovalBeforeRetry;
+on: :cliApprovalRecovery, :reviewedProposals;
+n: 'Keep exit 3 because the last signed observation can become out of date. Give the reviewer the command to read the current decision. Tell the reviewer to run a new approval only when retained work ends, the proposal is still pending and the reviewed version still matches. After a retry starts, confirm its outcome by signed proposal readback.';
+n: 'Check for signals between sleeps of at most 50 milliseconds during approval backoff. Keep the general inspection guidance when a read shows a changed target, base version or proposal intent, or an invalid proposal identity, proposer or task status. Use the same guidance if a read shows the proposal is no longer pending and the CLI cannot confirm the outcome.';
+ev: cs:retry.rs, cs:retry\/approval.rs, cs:retry\/approval\/tests.rs, cs:session.rs, qa:approval_recovery.py.
