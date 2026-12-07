@@ -18,7 +18,7 @@ from workflow_builder_ready_preview import DIGEST, ready, ready_row
 from workflow_integration_preview import TARGET
 from workflow_phase_child_preview import node
 from workflow_rework_profile import (
-    BRANCH, BUILD, ISSUER, PROJECT, bootstrap, enroll_initial_attempt,
+    BRANCH, BUILD, ISSUER, PROJECT, WORKFLOW, bootstrap, enroll_initial_attempt,
     enrollment_request, grant_request, review_request, signed,
 )
 from workflow_role_preview import check_schema_version
@@ -180,6 +180,35 @@ def exercise(host, options, signer):
     print("Exact claim and artifact replays did not change the counter after process death")
 
 
+def deactivate(send):
+    return send("POST", PROJECT + "/workflow/activations", {
+        "workflow": WORKFLOW, "digest": None, "expected_generation": 1,
+        "idempotency_key": "deactivate-builder-wake-selection",
+    })
+
+
+def grandfathered_pin(host, options, signer):
+    task = "wake-after-deactivation"
+    with TemporaryDirectory(prefix="workflow-builder-direct-wake-frozen-pin-") as state, host(state, **options) as origin:
+        def send(*parts, **kwargs):
+            return signed(origin, signer, *parts, **kwargs)
+
+        path, revision, grant, _ = fixture(send, task)
+        assert deactivate(send)["digest"] is None
+        wake(send, grant, 1)
+        assert ready(send) == {"tasks": [ready_row(task, revision, grant, 0)], "next_cursor": None}
+        claim = claim_body(DIGEST, revision, grant, 1, 0, "claim-frozen-wake")
+        lease = send("POST", path + "/leases", claim, actor=3)
+        wake(send, grant, 2, active=True)
+        attempt = path + "/attempts/1"
+        send("POST", attempt + "/start", start_body(DIGEST, revision, grant, lease, "start-frozen-wake"),
+             actor=3)
+        send("POST", attempt + "/events",
+             commit_body(DIGEST, revision, grant, lease, artifact(1), "commit-frozen-wake"), actor=3)
+        wake(send, grant, 3)
+    print("An existing preview.11 pin kept its direct wakes after project deactivation")
+
+
 def upgrade(host, previous, current, signer):
     task = "builder-wake-from-v38"
     with TemporaryDirectory(prefix="workflow-builder-wake-v38-") as state:
@@ -189,6 +218,7 @@ def upgrade(host, previous, current, signer):
 
             path, revision, grant, _ = fixture(send, task)
             send("GET", target(grant), actor=3, expect=404)
+            assert deactivate(send)["digest"] is None
             claim = claim_body(DIGEST, revision, grant, 1, 0, "lease-from-v38", seconds=20)
             lease = send("POST", path + "/leases", claim, actor=3)
         check_schema_version(state, 38)
@@ -281,3 +311,4 @@ if __name__ == "__main__":
         upgrade(host, {option: args.previous_config.resolve()}, options, signer)
     else:
         exercise(host, options, signer)
+        grandfathered_pin(host, options, signer)
