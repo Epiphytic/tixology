@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 default-run = "tixology"
 
+[features]
+workflow-role-preview = []
+
 [dependencies]
 base64 = "0.22"
 jsonwebtoken = { version = "10.3", default-features = false, features = ["rust_crypto"] }
