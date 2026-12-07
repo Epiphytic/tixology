@@ -259,8 +259,11 @@ fn activation_generations_and_operation_keys_are_project_local() {
 
     phase(&second);
     task(&second, "fresh", "/task/release/fresh/");
-    let pin = accept(&second, "fresh", json!({"workflow_digest":TREE}), 200);
-    assert_eq!(pin["workflow"]["digest"], TREE);
+    #[cfg(feature = "workflow-role-preview")]
+    {
+        let pin = accept(&second, "fresh", json!({"workflow_digest":TREE}), 200);
+        assert_eq!(pin["workflow"]["digest"], TREE);
+    }
     let receipt = write(
         &second,
         request(TREE_IRI, Some(TREE), 0, "first-change"),
@@ -268,8 +271,18 @@ fn activation_generations_and_operation_keys_are_project_local() {
     );
     assert_record(&receipt, TREE_IRI, Some(TREE), 1);
     assert_record(&current(&first, TREE_IRI), TREE_IRI, None, 1);
+    #[cfg(not(feature = "workflow-role-preview"))]
+    {
+        let denied = accept(&second, "fresh", json!({"workflow_digest":TREE}), 409);
+        assert_eq!(
+            denied["error"],
+            "new workflow pins require a workflow-role-preview host"
+        );
+        assert!(workflow(&second, "fresh")["workflow"].is_null());
+    }
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn deactivation_fences_only_new_explicit_managed_pins_for_its_workflow() {
     let p = project();
@@ -389,6 +402,7 @@ const PACKAGES: &str = "/workflow/packages";
 const CANARY_VERSION: &str = "1.0.1+project.canary";
 const TREE_SOURCE: &str = include_str!("../../crates/workflow/packages/predetermined-tree.ttl");
 const POOL_SOURCE: &str = include_str!("../../crates/workflow/packages/suggestion-pool.ttl");
+#[cfg(feature = "workflow-role-preview")]
 const BUILD: &str = "https://tixology.dev/workflows/reviewed-build#";
 
 fn canonical_digest(turtle: &str) -> String {
@@ -546,12 +560,31 @@ fn admitted_packages_and_selections_are_project_local() {
     assert_ne!(second_receipt["event_id"], first_receipt["event_id"]);
     accept(&second, "fresh", json!({"workflow_digest":digest}), 400);
     write(&second, selection, 200);
+    assert_record(&current(&second, POOL_IRI), POOL_IRI, Some(digest), 1);
+    let pin = json!({"workflow_digest": digest});
+    #[cfg(feature = "workflow-role-preview")]
     assert_eq!(
-        accept(&second, "fresh", json!({"workflow_digest":digest}), 200)["workflow"]["digest"],
+        accept(&second, "fresh", pin, 200)["workflow"]["digest"],
         digest
     );
+    #[cfg(not(feature = "workflow-role-preview"))]
+    {
+        let before = workflow(&second, "fresh");
+        assert!(before["workflow"].is_null());
+        let denied = accept(&second, "fresh", pin, 409);
+        assert_eq!(
+            denied["error"],
+            "new workflow pins require a workflow-role-preview host"
+        );
+        assert_eq!(workflow(&second, "fresh"), before);
+        assert_eq!(second.check(1, "GET", "/tasks/ready", None, 200), json!([]));
+        accept(&second, "fresh", json!({}), 200);
+        let ready = second.check(1, "GET", "/tasks/ready", None, 200);
+        assert_eq!(ready[0]["id"], "fresh");
+    }
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn phase_review_request(state: &Value, digest: &str) -> Value {
     json!({
         "idempotency_key":"phase-review",
@@ -562,6 +595,7 @@ fn phase_review_request(state: &Value, digest: &str) -> Value {
     })
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn activation_of_either_admitted_version_fences_only_future_explicit_pins() {
     for (iri, builtin, source) in [(TREE_IRI, TREE, TREE_SOURCE), (POOL_IRI, POOL, POOL_SOURCE)] {
@@ -738,6 +772,7 @@ fn activation_of_either_admitted_version_fences_only_future_explicit_pins() {
     }
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn provision_enrollment(
     p: &Project,
     id: &str,
@@ -763,6 +798,7 @@ fn provision_enrollment(
     )
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn ontology_review_step(p: &Project, id: &str, digest: &str) -> Value {
     use sha2::{Digest, Sha256};
 
@@ -816,6 +852,7 @@ fn ontology_review_step(p: &Project, id: &str, digest: &str) -> Value {
     step.clone()
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn review_and_issuer_grants(p: &Project) {
     for (grant, recipient, actions, delegable) in [
         ("phase-reviewer", 2, json!(["read", "approve"]), false),
@@ -844,6 +881,7 @@ fn review_and_issuer_grants(p: &Project) {
     );
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn admitted_phase_package_exposes_the_same_artifact_review_stage_as_the_builtin() {
     let p = project();
@@ -878,8 +916,10 @@ fn admitted_phase_package_exposes_the_same_artifact_review_stage_as_the_builtin(
     assert_eq!(stages[0], stages[1]);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 const MIGRATE: &str = "/tasks/managed/workflow/migrate";
 
+#[cfg(feature = "workflow-role-preview")]
 fn migration_project() -> (Project, Value, Value) {
     let p = project();
     phase(&p);
@@ -895,6 +935,7 @@ fn migration_project() -> (Project, Value, Value) {
     (p, accepted, admission)
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn migration_request(
     before: &Value,
     target: &str,
@@ -914,6 +955,7 @@ fn migration_request(
     })
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn pin_migration_preserves_unstarted_work_and_fences_old_signed_actions() {
     let (p, accepted, admission) = migration_project();
@@ -1014,6 +1056,7 @@ fn pin_migration_preserves_unstarted_work_and_fences_old_signed_actions() {
     assert_eq!(progressed["pin_migrations"], after["pin_migrations"]);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn pin_migration_supports_the_suggestion_pool_initial_state() {
     let p = project();
@@ -1042,6 +1085,7 @@ fn pin_migration_supports_the_suggestion_pool_initial_state() {
     assert_eq!(after["pin_migrations"], json!([receipt]));
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn pin_migration_requires_admin_and_an_exact_request() {
     let (p, _, admission) = migration_project();
@@ -1080,6 +1124,7 @@ fn pin_migration_requires_admin_and_an_exact_request() {
     assert_eq!(workflow(&p, "managed"), before);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn pin_migration_requires_current_explicit_activation_and_fresh_pin_guards() {
     let (p, _, admission) = migration_project();
@@ -1164,6 +1209,7 @@ fn pin_migration_requires_current_explicit_activation_and_fresh_pin_guards() {
     post(&p, 1, MIGRATE, body, 200);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn pin_migration_replays_exact_signed_body_and_rejects_return_to_an_archived_digest() {
     let (p, _, admission) = migration_project();
@@ -1233,6 +1279,7 @@ fn pin_migration_replays_exact_signed_body_and_rejects_return_to_an_archived_dig
     assert_eq!(workflow(&p, "managed"), twice_migrated);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn pin_migration_replay_is_bound_to_the_signed_task_route() {
     let (p, _, admission) = migration_project();
@@ -1249,6 +1296,7 @@ fn pin_migration_replay_is_bound_to_the_signed_task_route() {
     assert_eq!(post(&p, 1, MIGRATE, body, 200), receipt);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn pin_migration_refuses_a_task_with_a_submitted_artifact() {
     let (p, _, admission) = migration_project();
@@ -1275,6 +1323,7 @@ fn pin_migration_refuses_a_task_with_a_submitted_artifact() {
     assert_eq!(post(&p, 2, events, review, 200), receipt);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn concurrent_pin_migrations_have_one_winner() {
     let (p, _, admission) = migration_project();
@@ -1307,8 +1356,10 @@ fn concurrent_pin_migrations_have_one_winner() {
     assert_eq!(after["pin_migrations"], json!([winner]));
 }
 
+#[cfg(feature = "workflow-role-preview")]
 const EVENTS: &str = "/tasks/managed/workflow/events";
 
+#[cfg(feature = "workflow-role-preview")]
 fn select_version(p: &Project, source: &str, iri: &str, generation: u64) -> String {
     let version = format!("1.0.{generation}+project.reviewed");
     let admitted = post(
@@ -1332,6 +1383,7 @@ fn select_version(p: &Project, source: &str, iri: &str, generation: u64) -> Stri
     digest.to_owned()
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn assert_reviewed_migration(p: &Project, target: &str, generation: u64, intake: &Value) -> Value {
     let before = workflow(p, "managed");
     let body = migration_request(
@@ -1385,6 +1437,7 @@ fn assert_reviewed_migration(p: &Project, target: &str, generation: u64, intake:
     receipt
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn phase_reviewed_pin_migrates_and_enrolls_with_the_original_independent_reviewer() {
     let (p, _, _) = migration_project();
@@ -1439,6 +1492,7 @@ fn phase_reviewed_pin_migrates_and_enrolls_with_the_original_independent_reviewe
     assert_eq!(after["artifact"]["workflow_digest"], target);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn phase_reviewed_pin_refuses_historical_enrollment_authority() {
     let (p, _, _) = migration_project();
@@ -1481,6 +1535,7 @@ fn phase_reviewed_pin_refuses_historical_enrollment_authority() {
     assert_eq!(workflow(&p, "managed"), before);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn phase_reviewed_pin_refuses_the_original_reviewer_as_designated_issuer() {
     let p = project();
@@ -1515,6 +1570,7 @@ fn phase_reviewed_pin_refuses_the_original_reviewer_as_designated_issuer() {
     assert_eq!(workflow(&p, "managed")["receipts"], json!([intake]));
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn suggestion_for_migration() -> (Project, Value) {
     let p = project();
     phase(&p);
@@ -1534,6 +1590,7 @@ fn suggestion_for_migration() -> (Project, Value) {
     (p, proposal_id)
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn approve_suggestion(p: &Project, id: &str) -> Value {
     let proposal = post(
         p,
@@ -1559,6 +1616,7 @@ fn approve_suggestion(p: &Project, id: &str) -> Value {
     proposal["id"].clone()
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn suggestion_intake(before: &Value, digest: &str, proposal_id: &Value) -> Value {
     json!({
         "idempotency_key":"suggestion-intake","workflow_digest":digest,
@@ -1568,6 +1626,7 @@ fn suggestion_intake(before: &Value, digest: &str, proposal_id: &Value) -> Value
     })
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn suggestion_reviewed_pin_forwards_the_exact_archived_alternate_intake() {
     let (p, proposal_id) = suggestion_for_migration();
@@ -1676,6 +1735,7 @@ fn suggestion_reviewed_pin_forwards_the_exact_archived_alternate_intake() {
     assert_eq!(workflow(&p, "managed")["receipts"][0], intake);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 #[ignore = "run in two phases against a disposable host with persistent storage"]
 fn reviewed_migration_and_original_intake_replay_after_restart() {

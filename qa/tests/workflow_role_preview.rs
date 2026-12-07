@@ -36,7 +36,8 @@ const PATCH: &str = include_str!("../fixtures/workflow-builder.patch");
 fn preview_enabled() -> bool {
     match env::var("TIXOLOGY_ROLE_PREVIEW").as_deref() {
         Ok("1") => true,
-        Ok("0") | Err(env::VarError::NotPresent) => false,
+        Ok("0") => false,
+        Err(env::VarError::NotPresent) => cfg!(feature = "workflow-role-preview"),
         _ => panic!("set TIXOLOGY_ROLE_PREVIEW to 0 or 1"),
     }
 }
@@ -266,6 +267,7 @@ fn assert_no_preview_fields(current: &Value) {
     }
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn historical_tree_enrolls_submits_and_replays_without_preview_fields() {
     let p = setup();

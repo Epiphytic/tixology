@@ -202,7 +202,16 @@ def main():
             check(port, "GET", "/projects/demo/nodes/rolled-back", 404, signer=signer)
         check_upgrade(test_config.name, state, task_database, signer)
         check_workflow_and_priority_upgrades(test_config.name, state, task_database, signer)
-        check_reviewed_migration_restart(test_config.name)
+        subprocess.run(
+            ["worker-build", "--release", "--out-dir", "build/workflow-preview",
+             "--locked", "--features", "workflow-role-preview"],
+            cwd=ROOT,
+            check=True,
+        )
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".toml", dir=ROOT) as preview_config:
+            preview_config.write(config.replace("build/test/worker/shim.mjs", "build/workflow-preview/worker/shim.mjs"))
+            preview_config.flush()
+            check_reviewed_migration_restart(test_config.name, preview_config.name)
         databases = list(Path(state).rglob("*.sqlite"))
         versions = set()
         for database in databases:
@@ -696,9 +705,28 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
               {"id": "upgrade-pin", "path": "/task/upgrade/pin/", "title": "Stored pin"}, signer=signer)
         pin = "/projects/demo/tasks/upgrade-pin"
         digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c"
-        accepted = json.loads(check(port, "POST", f"{pin}/accept", 200,
-                                    {"workflow_digest": digest}, signer=signer))
-        assert accepted["workflow"]["digest"] == digest
+        check(port, "POST", f"{pin}/accept", 409, {"workflow_digest": digest}, signer=signer)
+        check(port, "GET", f"{pin}/workflow", 200, response_node={"workflow": None}, signer=signer)
+        check(port, "POST", f"{pin}/accept", 200, {}, signer=signer)
+
+    # Seed a historical pin without enabling new admission on this Worker.
+    archived_workflow = {
+        "id": "https://tixology.dev/workflows/predetermined-tree",
+        "version": "1.0.0",
+        "digest": digest,
+        "state": "https://tixology.dev/workflows/reviewed-build#phase-dependency-review",
+        "enrollment_issuer": None,
+    }
+    turtle = (ROOT.parent / "workflow/packages/predetermined-tree.ttl").read_text()
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            "INSERT INTO workflow_packages (digest, workflow_id, version, turtle) VALUES (?, ?, ?, ?)",
+            (digest, archived_workflow["id"], archived_workflow["version"], turtle),
+        )
+        db.execute(
+            "INSERT INTO task_workflow_pins (task_id, digest, state) VALUES (?, ?, ?)",
+            ("upgrade-pin", digest, archived_workflow["state"]),
+        )
     # Keep the immutable pin through the workflow-only drafts and integrated schemas.
     for version in (18, 19, 20, 21):
         with closing(sqlite3.connect(database)) as db:
@@ -721,7 +749,9 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
             db.commit()
         with running(config, state, enabled=True) as port:
             check(port, "GET", f"{pin}/workflow", 200,
-                  response_node={"workflow": accepted["workflow"]}, signer=signer)
+                  response_node={"workflow": archived_workflow}, signer=signer)
+            check(port, "POST", f"{pin}/accept", 200, {"workflow_digest": digest},
+                  response_node={"workflow": archived_workflow}, signer=signer)
             check(port, "GET", "/projects/demo/nodes/upgrade-pin", 200,
                   response_node={"priority": 100}, signer=signer)
             check(port, "POST", f"{pin}/claim", 409, {"lease_seconds": 30}, signer=signer)
@@ -752,7 +782,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
     alternate = "4af68221cc3e4da2662abbd3118d70281055568c4d410989fd8cbd196e7d91a1"
     with running(config, state, enabled=True) as port:
         check(port, "GET", f"{pin}/workflow", 200,
-              response_node={"workflow": accepted["workflow"]}, signer=signer)
+              response_node={"workflow": archived_workflow}, signer=signer)
         selections = json.loads(check(port, "GET", f"{project}/workflow/activations", 200,
                                       signer=signer))
         assert len(selections) == 1
@@ -826,10 +856,17 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         check(port, "POST", f"{project}/nodes", 201, {
             "id": "upgrade-pending", "path": "/task/upgrade/pending/", "title": "Pending pin",
         }, signer=signer)
-        check(port, "POST", f"{pending}/accept", 200,
+        check(port, "POST", f"{pending}/accept", 409,
               {"workflow_digest": alternate}, signer=signer)
-        pending_before = check(port, "GET", f"{pending}/workflow", 200, signer=signer)
+        check(port, "POST", f"{pending}/accept", 200, {}, signer=signer)
         migrated_before = check(port, "GET", f"{pin}/workflow", 200, signer=signer)
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            "INSERT INTO task_workflow_pins (task_id, digest, state) VALUES (?, ?, ?)",
+            ("upgrade-pending", alternate, archived_workflow["state"]),
+        )
+    with running(config, state, enabled=True) as port:
+        pending_before = check(port, "GET", f"{pending}/workflow", 200, signer=signer)
     with closing(sqlite3.connect(database)) as db:
         restore_pin_migration_schema_24(db)
         db.execute("UPDATE tixology_schema SET version = 24")
@@ -1027,15 +1064,16 @@ def check_reviewed_migration_storage(db, workflow, target, source):
         db.execute("RELEASE reviewed_storage")
 
 
-def check_reviewed_migration_restart(config):
-    # Run the same signed Rust fixture before and after an abrupt host stop.
+def check_reviewed_migration_restart(default_config, preview_config):
+    # Create the reviewed pin on opt-in, then replay after a default restart.
     with tempfile.TemporaryDirectory(prefix="tixology-reviewed-migration-") as state:
         checkpoint = Path(state) / "migration.json"
-        for phase in ("write", "replay"):
+        for phase, config in (("write", preview_config), ("replay", default_config)):
             with running(config, state, enabled=True, crash_on_exit=(phase == "write")) as port:
                 subprocess.run(
                     ["cargo", "test", "--locked", "--manifest-path", str(QA_ROOT / "Cargo.toml"),
-                     "--test", "workflow_activation", "--", "--ignored", "--exact",
+                     "--features", "workflow-role-preview", "--test", "workflow_activation",
+                     "--", "--ignored", "--exact",
                      "reviewed_migration_and_original_intake_replay_after_restart"],
                     env={**os.environ, "TIXOLOGY_TEST_URL": f"http://127.0.0.1:{port}",
                          "TIXOLOGY_MIGRATION_CHECKPOINT": str(checkpoint),

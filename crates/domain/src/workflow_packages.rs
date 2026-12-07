@@ -3,7 +3,9 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use serde_json::{Value, json};
-use tixology_workflow::{AdapterOperation, OFFICIAL_PACKAGE_SOURCES, Package};
+use tixology_workflow::{
+    AdapterOperation, ArchivedPackage, OFFICIAL_PACKAGE_SOURCES, Package, WORKFLOW_VOCABULARY,
+};
 
 use crate::{
     Failure, Operation,
@@ -38,6 +40,13 @@ pub(super) struct BuiltinPackage {
     source: &'static str,
     pub(super) package: Package,
 }
+
+pub(super) const CLAIM_RECEIPT: &str =
+    "task_id, attempt, role, generation, digest AS workflow_digest,
+    work_revision, state, holder, grant_id, expires_at, event_id, recorded_at";
+pub(super) const SUBMIT_RECEIPT: &str = "task_id, attempt, transition, digest AS workflow_digest,
+    work_revision, from_state, to_state, role, generation, actor, grant_id,
+    event_id, artifact_event, evidence_digest, recorded_at";
 
 const ADMISSION_RECEIPT: &str =
     "workflow_id AS workflow, version, digest, actor, event_id, recorded_at";
@@ -195,6 +204,41 @@ fn checked_package(source: &Value, digest: &str) -> Result<Package, Failure> {
     Ok(package)
 }
 
+pub(super) enum StoredWorkflowPackage {
+    Executable(Package),
+    Archived(ArchivedPackage),
+}
+
+pub(super) fn parked_preview(record: &Value, id_field: &str) -> bool {
+    !cfg!(feature = "workflow-role-preview")
+        && record[id_field] == "https://tixology.dev/workflows/predetermined-tree"
+        && matches!(
+            record["version"]
+                .as_str()
+                .and_then(|version| version.strip_prefix("2.0.0-role-lease-preview.")),
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11")
+        )
+}
+
+fn checked_stored_package(source: &Value, digest: &str) -> Result<StoredWorkflowPackage, Failure> {
+    if !parked_preview(source, "workflow_id") {
+        return checked_package(source, digest).map(StoredWorkflowPackage::Executable);
+    }
+    let turtle = source["turtle"].as_str().ok_or_else(Failure::internal)?;
+    let archive = ArchivedPackage::parse_turtle(turtle).map_err(|_| Failure::internal())?;
+    if hex_digest(&archive.digest) != digest
+        || source["workflow_id"] != archive.id
+        || source["version"] != archive.version
+    {
+        return Err(Failure::internal());
+    }
+    Ok(StoredWorkflowPackage::Archived(archive))
+}
+
+pub(super) fn preview_host_required() -> Failure {
+    conflict("workflow execution requires a workflow-role-preview host")
+}
+
 fn conflict(message: &str) -> Failure {
     Failure::new(409, message)
 }
@@ -210,7 +254,30 @@ impl Operation<'_> {
         if let Some(pin) = pin {
             let digest = pin["digest"].as_str().ok_or_else(Failure::internal)?;
             let state = pin["state"].as_str().ok_or_else(Failure::internal)?;
-            let package = self.pinned_workflow_package(digest)?;
+            let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
+            result["work_revision"] = json!(revision);
+            let package = match self.stored_workflow_package(digest)? {
+                StoredWorkflowPackage::Executable(package) => package,
+                StoredWorkflowPackage::Archived(archive) => {
+                    result["steps"] = json!(archive.steps.iter().filter(|step| step.from == state).map(|step| {
+                        json!({
+                            "transition": step.id,
+                            "role": step.role,
+                            "event": step.event,
+                            "operation": step.operation.as_deref().and_then(|iri| iri.strip_prefix(WORKFLOW_VOCABULARY)),
+                            "required_evidence": step.evidence.iter().filter_map(|iri| iri.strip_prefix(WORKFLOW_VOCABULARY)).collect::<Vec<_>>(),
+                            "unavailable": "preview_host_required",
+                        })
+                    }).collect::<Vec<_>>());
+                    result["receipts"] = json!(self.workflow_receipts(id)?);
+                    self.add_preview_readback(id, &mut result)?;
+                    if let Some(target) = self.integration_target(id)? {
+                        result["workflow"]["integration_target"] = target;
+                        self.add_integration_owning_phase(id, &mut result["workflow"])?;
+                    }
+                    return Ok(result);
+                }
+            };
             let family = qualified_family(&package);
             #[cfg(feature = "workflow-role-preview")]
             if family.is_some_and(AdapterFamily::supports_hosted_integration) {
@@ -225,8 +292,6 @@ impl Operation<'_> {
             if family == Some(AdapterFamily::HoldRolePreview) {
                 result["hold"] = json!(self.current_builder_hold(id)?);
             }
-            let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
-            result["work_revision"] = json!(revision);
             #[cfg(feature = "workflow-role-preview")]
             if family.is_some_and(AdapterFamily::supports_closeout) {
                 self.add_closeout_readback(id, digest, &mut result)?;
@@ -416,7 +481,34 @@ impl Operation<'_> {
         Ok(result)
     }
 
-    pub(super) fn pinned_workflow_package(&self, digest: &str) -> Result<Package, Failure> {
+    pub(super) fn add_preview_readback(&self, id: &str, result: &mut Value) -> Result<(), Failure> {
+        let args = [json!(id)];
+        result["attempts"] = json!(self.query(
+            "SELECT task_id, attempt, digest AS workflow_digest, work_revision, enrollment_event, opened_at
+             FROM workflow_attempts WHERE task_id = ?1 ORDER BY attempt",
+            &args,
+        )?);
+        result["role_leases"] = json!(self.query(
+            &format!(
+                "SELECT {CLAIM_RECEIPT} FROM workflow_role_lease_claims
+                      WHERE task_id = ?1 ORDER BY attempt, role, generation"
+            ),
+            &args,
+        )?);
+        result["attempt_receipts"] = json!(self.query(
+            &format!(
+                "SELECT {SUBMIT_RECEIPT} FROM workflow_attempt_receipts
+                      WHERE task_id = ?1 ORDER BY attempt, transition"
+            ),
+            &args,
+        )?);
+        Ok(())
+    }
+
+    pub(super) fn stored_workflow_package(
+        &self,
+        digest: &str,
+    ) -> Result<StoredWorkflowPackage, Failure> {
         let source = self
             .query(
                 "SELECT turtle, workflow_id, version FROM workflow_packages WHERE digest = ?1",
@@ -424,23 +516,29 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
-        checked_package(&source, digest)
+        checked_stored_package(&source, digest)
+    }
+
+    pub(super) fn pinned_workflow_package(&self, digest: &str) -> Result<Package, Failure> {
+        match self.stored_workflow_package(digest)? {
+            StoredWorkflowPackage::Executable(package) => Ok(package),
+            StoredWorkflowPackage::Archived(_) => Err(preview_host_required()),
+        }
     }
 
     pub(super) fn task_pinned_workflow_package(
         &self,
         task: &str,
         digest: &str,
-    ) -> Result<Option<Package>, Failure> {
-        // The caller already checked read authority on this task. Scope the package
-        // lookup to its exact pin and return the same denial for every other digest.
+    ) -> Result<Option<StoredWorkflowPackage>, Failure> {
+        // Scope to the authorized task's exact pin.
         self.query(
             "SELECT turtle, workflow_id, version FROM task_workflow_pins
              JOIN workflow_packages USING (digest) WHERE task_id = ?1 AND digest = ?2",
             &[json!(task), json!(digest)],
         )?
         .pop()
-        .map(|source| checked_package(&source, digest))
+        .map(|source| checked_stored_package(&source, digest))
         .transpose()
     }
 
@@ -551,6 +649,9 @@ impl Operation<'_> {
                 if !current["enrollment_issuer"].is_null() {
                     return Err(conflict("task already has an enrollment issuer"));
                 }
+                if parked_preview(&current, "id") {
+                    return Err(preview_host_required());
+                }
                 let designated = self.query(
                     "UPDATE task_workflow_pins SET enrollment_issuer = ?2
                      WHERE task_id = ?1 AND enrollment_issuer IS NULL
@@ -598,8 +699,9 @@ impl Operation<'_> {
                 "previously claimed task cannot be assigned a workflow",
             ));
         }
+        let built_in = builtin(digest)?;
         let alternate;
-        let package = if let Some(entry) = builtin(digest)? {
+        let package = if let Some(entry) = built_in {
             let active = self.current_workflow_activation(entry.package.id())?;
             #[cfg(feature = "workflow-role-preview")]
             if role_preview_family(digest).is_some() && active.is_none() {
@@ -608,7 +710,6 @@ impl Operation<'_> {
             if active.is_some_and(|current| current["digest"] != digest) {
                 return Err(conflict("workflow digest is not active for this project"));
             }
-            self.store_builtin_workflow(entry)?;
             &entry.package
         } else {
             let source = self
@@ -628,6 +729,14 @@ impl Operation<'_> {
             alternate = Self::checked_admitted_package(&source, digest)?;
             &alternate
         };
+        if !cfg!(feature = "workflow-role-preview") {
+            return Err(conflict(
+                "new workflow pins require a workflow-role-preview host",
+            ));
+        }
+        if let Some(entry) = built_in {
+            self.store_builtin_workflow(entry)?;
+        }
         self.query(
             "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES (?1, ?2, ?3, ?4)",
             &[

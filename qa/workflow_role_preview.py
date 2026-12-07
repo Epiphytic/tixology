@@ -82,7 +82,7 @@ def check_host(open_host, preview, cli=None):
         if preview and cli:
             env["TIXOLOGY_REVIEW_ROLE_CLI"] = str(cli)
         skipped_upgrades = [arg for test in UPGRADE_TESTS.values() for arg in ("--skip", test)]
-        tests = ["--", "--include-ignored", *skipped_upgrades] if preview else []
+        tests = ["--features", "workflow-role-preview", "--", "--include-ignored", *skipped_upgrades] if preview else []
         subprocess.run(ROLE_TEST + tests, env=env, check=True)
 
 
@@ -114,7 +114,10 @@ def check_upgrade(open_old_host, open_new_host, old_version):
         ]:
             with open_host(state) as url:
                 subprocess.run(
-                    ROLE_TEST + ["--", UPGRADE_TESTS[old_version], "--exact", "--ignored"],
+                    ROLE_TEST + [
+                        "--features", "workflow-role-preview",
+                        "--", UPGRADE_TESTS[old_version], "--exact", "--ignored",
+                    ],
                     env={**fixture, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_ROLE_UPGRADE_STAGE": stage},
                     check=True,
                 )

@@ -46,7 +46,6 @@ pub use workflow_hold_preview::{
 };
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_integration_preview;
-#[cfg(feature = "workflow-role-preview")]
 mod workflow_integration_target;
 mod workflow_packages;
 mod workflow_pin_migrations;

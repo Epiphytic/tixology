@@ -1,4 +1,6 @@
-use tixology_workflow::{Denied, EventKind, Evidence, Facts, Package, ValidationError};
+use tixology_workflow::{
+    ArchivedPackage, Denied, EventKind, Evidence, Facts, Package, ValidationError,
+};
 
 #[test]
 fn official_inventory_matches_the_shipped_sources() {
@@ -33,6 +35,28 @@ fn role_lease_graph() -> String {
         "w:requireTrue w:phaseReady",
         "w:requireTrue w:activeRoleLease",
     )
+}
+
+#[test]
+fn archive_reads_declared_edges_and_uses_the_canonical_graph_digest() {
+    let source = format!("{PREFIX}{}", role_lease_graph());
+    let archive = ArchivedPackage::parse_turtle(&source).unwrap();
+    assert_eq!(archive.id, "urn:example:flow-package:package");
+    assert_eq!(archive.version, "1.0.0");
+    assert_eq!(archive.steps[0].id, "urn:example:flow-package:publish");
+    assert_eq!(archive.steps[0].from, "urn:example:flow-package:ready");
+    assert_eq!(archive.steps[0].role, "urn:example:flow-package:builder");
+    assert_eq!(archive.steps[0].event, "urn:example:flow-package:submit");
+    let equivalent =
+        ArchivedPackage::parse_turtle(&format!("# Archive comment\n{source}")).unwrap();
+    assert_eq!(archive.digest, equivalent.digest);
+    let ordinary = ArchivedPackage::parse_turtle(&format!("{PREFIX}{GRAPH}")).unwrap();
+    assert_ne!(archive.digest, ordinary.digest);
+    assert_eq!(ordinary.digest, *validate(GRAPH).unwrap().digest());
+    assert_eq!(
+        ArchivedPackage::parse_turtle(&" ".repeat(1024 * 1024)).unwrap_err(),
+        ValidationError::Limit
+    );
 }
 
 #[cfg(not(feature = "workflow-role-preview"))]

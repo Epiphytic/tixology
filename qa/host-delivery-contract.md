@@ -95,11 +95,41 @@ PY
 
 ## Pending independent evidence
 
-A Python listener on `127.0.0.1` failed at bind with `Operation not permitted`.
-Run a fresh synthetic Claude parent and child in an authorized disposable
-environment with an in-memory first receiver for inline request events. Disable
-raw logging and durable queues on the receiver and assert that the only
-persisted objects are filtered records. Discard response-body events. Compare
+The loopback listener binds successfully on the current host. Before enabling
+inline request bodies, check that a fresh synthetic session can deliver
+metadata to the local receiver.
+
+```sh
+python3 -B -m unittest discover -s qa -p test_claude_delivery_preflight.py -v
+python3 -B qa/claude_delivery_preflight.py
+```
+
+The preflight starts a loopback-only, memory-only receiver and enables
+metadata logs for a disposable Claude session. It checks for a randomly
+marked prompt event and rejects body events or unredacted prompt and response
+attributes in matching records. It discards session output and event data.
+A positive result verifies the route for this metadata probe. Inline
+collection still requires an authorized disposable environment with verified
+local routing.
+
+On Claude Code 2.1.332, the metadata preflight received no matching loopback
+events. A separate metadata-only debug run reported that managed settings
+owned the OTLP destination and discarded the local override. A managed
+collector can receive the session’s standard account metadata from the
+preflight. Two earlier
+inline attempts used only synthetic inputs before the effective route was
+confirmed. The configured exporter may have delivered those synthetic events
+to the managed collector. Inline attempts stopped after the routing result.
+
+An administrator needs to provide a disposable authenticated profile or host
+whose approved OTLP configuration permits loopback export. Claude's documented
+shell configuration can set the endpoint when that destination is available.
+Managed settings on this profile prevent a shell or per-signal override.
+[Claude Code managed OTLP destinations](https://code.claude.com/docs/en/monitoring-usage#how-managed-settings-lock-the-otlp-destination)
+
+With authorized routing confirmed, run a fresh synthetic Claude parent and
+child with an in-memory first receiver. Assert that it persists only filtered
+records and discards response-body events. Compare
 the system/user text and role positions to the fixture oracle, exercise two
 children with the same prompt ID and a retry, and verify explicit gaps for
 truncation, unbound requests and redactions. Use out-of-band lifecycle IDs for

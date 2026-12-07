@@ -2,9 +2,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::{Failure, Operation, authority::READ};
+
+#[cfg(feature = "workflow-role-preview")]
 use crate::{
-    Failure, Operation,
-    authority::READ,
     validate_id,
     workflow_packages::builtin,
     workflow_registry::{PHASE_CHILD_PREVIEW_DIGEST, single_parent_integration_preview_digest},
@@ -22,6 +23,7 @@ pub(super) struct IntegrationTarget {
     target_ref: String,
 }
 
+#[cfg(feature = "workflow-role-preview")]
 pub(super) fn decimal_id(value: &str) -> bool {
     value
         .parse::<u64>()
@@ -40,6 +42,7 @@ pub(super) fn deserialize_owning_phase<'de, D: serde::Deserializer<'de>>(
     String::deserialize(input).map(Some)
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn owner_slug(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 39
@@ -50,6 +53,7 @@ fn owner_slug(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn repository_slug(value: &str) -> bool {
     !matches!(value, "" | "." | "..")
         && value.len() <= 100
@@ -58,6 +62,7 @@ fn repository_slug(value: &str) -> bool {
         })
 }
 
+#[cfg(feature = "workflow-role-preview")]
 fn target_branch(value: &str) -> bool {
     let Some(branch) = value.strip_prefix("refs/heads/") else {
         return false;
@@ -75,6 +80,7 @@ fn target_branch(value: &str) -> bool {
         })
 }
 
+#[cfg(feature = "workflow-role-preview")]
 impl IntegrationTarget {
     fn validate(&self) -> Result<(), Failure> {
         if self.provider == "github"
@@ -134,6 +140,59 @@ impl Operation<'_> {
         Ok(())
     }
 
+    #[cfg(not(feature = "workflow-role-preview"))]
+    pub(super) fn replay_archived_integration_acceptance(
+        &self,
+        id: &str,
+        digest: &str,
+    ) -> Result<Value, Failure> {
+        self.require_project_administrator()?;
+        if !matches!(self.mechanism, Some("nostr" | "jwt_dpop" | "oidc_dpop")) {
+            return Err(Failure::forbidden());
+        }
+        let proof = self
+            .query(
+                "SELECT target.actor, target.request_digest
+                 FROM workflow_task_integration_targets target
+                 JOIN task_workflow_pins pin ON pin.task_id = target.task_id
+                    AND pin.digest = target.digest
+                 WHERE target.task_id = ?1 AND target.digest = ?2",
+                &[json!(id), json!(digest)],
+            )?
+            .pop()
+            .ok_or_else(|| Failure::bad_request("no archived integration acceptance"))?;
+        if proof["actor"] != self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        let request_digest = format!("{:x}", Sha256::digest(&self.req.body));
+        if proof["request_digest"] != request_digest {
+            return Err(conflict(
+                "archived integration acceptance requires the original request",
+            ));
+        }
+        if let Some(phase) = self.integration_owning_phase(id)? {
+            let path = phase["path"].as_str().ok_or_else(Failure::internal)?;
+            self.require_workflow_approval(path)?;
+        }
+        self.integration_acceptance_readback(id)
+    }
+
+    fn integration_acceptance_readback(&self, id: &str) -> Result<Value, Failure> {
+        let mut accepted = self
+            .query(
+                "SELECT id, accepted_at, accepted_by FROM nodes WHERE id = ?1 AND accepted_at IS NOT NULL",
+                &[json!(id)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let mut pin = self.workflow_pin(id)?.ok_or_else(Failure::internal)?;
+        pin["integration_target"] = self.integration_target(id)?.ok_or_else(Failure::internal)?;
+        self.add_integration_owning_phase(id, &mut pin)?;
+        accepted["workflow"] = pin;
+        Ok(accepted)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
     fn bindable_phase_owner(
         &self,
         id: &str,
@@ -170,6 +229,7 @@ impl Operation<'_> {
         }
     }
 
+    #[cfg(feature = "workflow-role-preview")]
     pub(super) fn accept_preview_integration(
         &self,
         id: &str,
@@ -271,19 +331,6 @@ impl Operation<'_> {
                 ],
             )?;
         }
-        let mut accepted = self
-            .query(
-                "SELECT id, accepted_at, accepted_by FROM nodes WHERE id = ?1 AND accepted_at IS NOT NULL",
-                &[json!(id)],
-            )?
-            .pop()
-            .ok_or_else(Failure::internal)?;
-        let mut pin = self.workflow_pin(id)?.ok_or_else(Failure::internal)?;
-        pin["integration_target"] = json!(target);
-        if digest == PHASE_CHILD_PREVIEW_DIGEST {
-            self.add_integration_owning_phase(id, &mut pin)?;
-        }
-        accepted["workflow"] = pin;
-        Ok(accepted)
+        self.integration_acceptance_readback(id)
     }
 }

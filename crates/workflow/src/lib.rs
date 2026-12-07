@@ -453,6 +453,71 @@ pub struct Package {
     contract_digest: [u8; 32],
 }
 
+/// Display metadata for a stored workflow graph. This type cannot evaluate a
+/// transition and deliberately does not extend the executable workflow grammar.
+#[derive(Debug)]
+pub struct ArchivedPackage {
+    pub id: String,
+    pub version: String,
+    pub digest: [u8; 32],
+    pub steps: Vec<ArchivedStep>,
+}
+
+/// An edge as declared by an archived graph, without interpreted guards.
+#[derive(Debug)]
+pub struct ArchivedStep {
+    pub id: String,
+    pub from: String,
+    pub role: String,
+    pub event: String,
+    pub operation: Option<String>,
+    pub evidence: Vec<String>,
+}
+
+impl ArchivedPackage {
+    /// Canonicalise using the same source, triple and graph bounds as the live parser.
+    /// Callers must compare the digest and identity with the immutable stored record.
+    pub fn parse_turtle(source: &str) -> Result<Self, ValidationError> {
+        let ParsedGraph {
+            mut nodes, digest, ..
+        } = parse_turtle(source)?;
+        let mut roots = nodes
+            .iter_mut()
+            .filter(|(_, node)| node.kind == Kind::Workflow);
+        let (id, root) = roots.next().ok_or(ValidationError::Schema)?;
+        if roots.next().is_some() {
+            return Err(ValidationError::Schema);
+        }
+        let id = id.clone();
+        let version = root.version()?;
+        let steps = nodes
+            .into_iter()
+            .filter(|(_, node)| node.kind == Kind::Transition)
+            .map(|(id, mut node)| {
+                let operation = match node.iris("operation")?.as_slice() {
+                    [] => None,
+                    [iri] => Some(iri.clone()),
+                    _ => return Err(ValidationError::Schema),
+                };
+                Ok(ArchivedStep {
+                    id,
+                    from: node.one("from")?,
+                    role: node.one("role")?,
+                    event: node.one("event")?,
+                    operation,
+                    evidence: node.iris("requireEvidence")?,
+                })
+            })
+            .collect::<Result<_, ValidationError>>()?;
+        Ok(Self {
+            id,
+            version,
+            digest,
+            steps,
+        })
+    }
+}
+
 impl Package {
     pub fn parse_turtle(source: &str) -> Result<Self, ValidationError> {
         let ParsedGraph {
