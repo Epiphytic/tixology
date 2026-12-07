@@ -1952,7 +1952,8 @@ ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-pref
 
 :devTestDeploymentChange a pr:;
 l: 'docs(agents): authorize dev deployments for testing';
-no: 59; :url <pull/59>; s: 'open';
+no: 59; :url <pull/59>; s: 'merged';
+m: c:9d30b08c55f102311bc883c581a32c8f5bd09700; at: '2026-12-07T06:04:13Z'^^dt:;
 on: :devTestDeployment, cfsite:, rg:;
 n: 'Records standing authorization for dev test deployments and scoped canaries. Updates both repository ontologies and records the merge of PR 54.';
 ev: <pull/59/files>, c:6d5668b3a3727f262b7f120cf16030d51471dcac, <pull/54>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032, st:, ht:, ot:.
