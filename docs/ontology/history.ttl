@@ -2257,12 +2257,32 @@ l: 'feat(workflow): install the offline package catalog';
 no: 63; :url <pull/63>; s: 'open';
 f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
 on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, :cliWorkflowProjectChoice,
-  :cliWorkflowCatalogConsent, :workflowPackageValidation, cr:, rg:;
+  :cliWorkflowCatalogConsent, :cliInstaller, :workflowPackageValidation, cr:, rg:;
 n: 'Moves the two embedded sources from the domain crate to the shared workflow crate on base 12aed688. The draft runtime uses the shared inventory for its existing lookup. Both Turtle files keep the same bytes, versions and digests. The CLI release selector includes the embedded package directory. At that stage, catalog installation and server activation were planned. The offline catalog addition on base b8e460f supplies explicit installation and inspection in the user configuration directory. The first-setup change on base 319ac2b adds silent catalog installation to local tix init and tix init --global when the file is absent. Setup preserves installed versions. Repository and worktree enrollment retain their usual behavior. At that stage, local project choice, server activation, automatic updates, consent and pin migration remained open. This PR also updates both repository graphs.';
 n: 'The change on base f4a5c6c checks the named site target origin and existing cold-root binding before catalog creation. Local and named site setup leave the catalog absent when these input checks fail.';
 n: 'GitHub reports PR 63 as an open draft stacked on feat/workflow-runtime-w2a at base 12aed688. The verified base for the authored package change is bc51f75. Commit 7d1f6f7 adds an explicit offline file or standard input command. It validates input before catalog writes and stores local provenance. It reserves both the official workflow prefix and the full engine namespace prefix. It uses the canonical digest to identify repeat imports and to reject conflicts for an installed IRI and version. Local versions can coexist with each other and with bundled versions. The project still controls activation and tix pins. This follow-up also reconciles both repository graphs.';
 n: 'The supplied GitHub metadata records 7868860 as the open draft PR head. Local commit 9dfe8f4 adds offline project choice on that base. Server activation, automatic updates, consent and pin migration remain open. This follow-up updates both repository graphs.';
 n: 'The supplied PR metadata records PR 63 as an open draft with base 12aed688 and head 2d71254. Local follow-up 01c6dc7 adds offline consent and compatible updates from the installed CLI bundle. It adds a contract digest while retaining the immutable package digest. Interactive local setup offers consent and can apply compatible updates. The attested installer update hook, server activation and pin migration remain subsequent work. This follow-up updates both repository graphs.';
+n: 'The supplied GitHub metadata records PR 63 as an open, mergeable draft with base 12aed688 and head 135ea41. The installer follow-up is local commit c6243ff on that head. It adds the offline catalog update after attestation, alias installation and executable replacement succeed. Setup probes the installed executable with empty standard input and skips the update for older CLIs. The update also receives empty standard input. If it fails, setup keeps the installed executable and prints the offline retry command. Server activation and pin migration remain pending. The follow-up adds no automatic queue. Its diff adds no shipped CLI build input and does not publish a release. This follow-up updates both repository graphs.';
+v: 'The supplied installer red log records the expected missing update call. The green log records a passing mock installer suite. The suite covers four old-CLI target cases, 12 installation failure modes, one unsupported architecture and three supported-CLI cases. The supported-CLI cases check a destination with spaces, piped setup input and a catalog update failure. The update failure case checks successful setup and the retry warning. The red and green runs use bash qa/installer.sh. The follow-up also checks shell syntax with bash -n setup.sh and bash -n qa/installer.sh. The release-script log records 21 passing tests from PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts.';
+v: 'The locally built CLI help showed Usage: tix workflow catalog upgrade and --preview. The installer suite uses mocked GitHub, attestations and CLI assets. The existing release-checks.yml selects pull requests with main as the GitHub base and configures the epiphytic-ci runner group. Runner validation for the stacked PR 63 remains pending.';
+n: 'The post-review installer commit 0a977d6 runs the probe and the update from / to avoid diagnostics from the caller’s checkout. Both calls still receive empty standard input. Older CLIs complete installation without an upgrade warning.';
+v: 'The supplied installer-cwd-red.log records the expected failure before the working-directory fix. The installer-cwd-green.log records a passing mock suite after the fix. The fixture checks / and empty standard input for both CLI calls. It also checks the absence of an upgrade warning for older CLIs and exercises the streamed setup script.';
+v: 'The supplied profile for c6243ff records 15 complete mock matrices with p95 of 1236.007 ms. That revision has 20 setup attempts per matrix, for a total of 300 attempts.';
+v: '''The supplied installer-cwd-profile.log for 0a977d6 records 15 complete mock matrices with p95 of 1383.755 ms. Each matrix has 21 setup attempts. It covers four old-CLI targets, 12 installation failure modes, one unsupported architecture and four supported-CLI cases. The supported-CLI cases cover a destination with spaces, piped input, a streamed setup script and an update failure. The run measures 315 attempts in total. From the repository root at 0a977d6, run the following command to reproduce the workload and calculate the nearest-rank p95.
+python3 - <<'PYTHON'
+import math
+import subprocess
+import time
+
+samples = []
+for _ in range(15):
+    start = time.perf_counter_ns()
+    subprocess.run(["bash", "qa/installer.sh"], check=True, stdout=subprocess.DEVNULL)
+    samples.append((time.perf_counter_ns() - start) / 1_000_000)
+print(f"15 complete mocked installer suites, p95 (ms) {sorted(samples)[math.ceil(0.95 * len(samples)) - 1]:.3f}")
+PYTHON
+''';
 v: 'The supplied /tmp/tix-w2b-consent- logs include command-red.log and eof-red.log for the expected command and end-of-input failures. The digest-red.log and unit-red.log files record compile failures for the missing API and implementation. The unit-green.log file records seven passing consent cases. The integration-green.log file records two passing workflow CLI cases and 15 passing catalog cases. The integrated-cli.log file records 282 passing tests and three ignored tests.';
 v: 'The exact-engine.log file records seven passing handoff conformance cases and ten passing package validation cases. The exact-clippy.log file records a successful check of the workflow and CLI crates. The native.log and worker.log files record the workflow_runtime suite on native SQLite and local workerd. Each records 34 passing signed tests. Both leave builder_artifact_recovers_across_host_restart ignored for the separate opt-in runner qa/workflow_artifact_recovery.py.';
 v: 'The release-inputs.log file records five passing cases. The existing CLI release selector includes crates/cli/src, crates/workflow/src and crates/workflow/packages. The consent and digest implementation changes qualify as CLI build inputs. The ontology edits alone do not qualify.';
@@ -2555,6 +2575,12 @@ ev: c:12aed68838df57cb65172e546431e8f2e1efa698,
   w2Consent:qa\/tests\/workflow_runtime.rs,
   <blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/.github/scripts/release.py#L22-L28>,
   <blob/01c6dc7ce1a710ea86a2938a5db5e2dd062ce600/.github/scripts/test_release_inputs.py>,
+  c:135ea418cd70ec4727c5d2ca3d5d9b23b90efd26, c:c6243ff17b90a8a0e1edcaf4387b052b2193615a,
+  <https://github.com/Epiphytic/tixology/blob/c6243ff17b90a8a0e1edcaf4387b052b2193615a/setup.sh>, <https://github.com/Epiphytic/tixology/blob/c6243ff17b90a8a0e1edcaf4387b052b2193615a/qa/installer.sh>,
+  <https://github.com/Epiphytic/tixology/blob/c6243ff17b90a8a0e1edcaf4387b052b2193615a/crates/workflow/README.md#approve-compatible-updates>,
+  c:0a977d6b8bd52b82d9cf101507defa17eb62ee3b,
+  <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/setup.sh>,
+  <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/qa/installer.sh>, rc:,
   st:, ht:, ot:.
 
 :installOfficialWorkflowCatalogLocally a d:;
