@@ -4694,7 +4694,9 @@ ev: c:465baac466fd987219f60802f4110a0d80892c9f,
 
 :w2dBuilderScopeWakePreviewChange a pr:;
 l: "feat(workflow): report scoped phase eligibility in builder wake reads";
-no: 79; :url <pull/79>; s: "open";
+no: 79; :url <pull/79>; s: "merged";
+m: c:0612e111264573b3685f9e1bf30ae5643314b329; at: "2026-12-07T17:44:26Z"^^dt:;
+ev: c:1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8, <pull/79>;
 n: "PR 79 opened as a draft against main at ce2494b. The initial published head was ef837ed.";
 ev: <pull/79/files>, c:ef837ede240f33b8dff0d77acd5acf10961521ca,
   <blob/ef837ede240f33b8dff0d77acd5acf10961521ca/crates/domain/src/workflow_role_preview/builder_ready.rs>,
@@ -4720,3 +4722,22 @@ on: :workflowBuilderScopeWakePreview, :workflowBuilderDirectWakePreview, :workfl
 n: 'Keep builder-direct-v1 as the default response. After the exact grant scope check, use the ready list eligibility check to calculate ready for builder-scope-v2. Use the stored governing prerequisite state at the time of the read. Limit the response to the profile, direct wake version, lease activity and current eligibility. Limit the change to the existing signed read route.';
 ev: b:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
   b:crates\/domain\/src\/workflow_role_preview\/builder_wake.rs, qa:workflow_builder_direct_wake_preview.py.
+
+:history :includes :poolLeaseKeyLifetimeChange.
+
+:poolLeaseKeyLifetimeChange a :Change;
+l: 'fix(cli): preserve managed signing leases across broker exits';
+f: :w2dBuilderScopeWakePreviewChange;
+on: :signingProfiles, :signingSession, :workerCredentialLifecycle, rg:;
+n: 'A signing session journals the expiry and saves the bound token in the OS credential store for a matching managed identity. This protects the signing key from collection while the recorded lease is live. A fresh session can recover the persisted claim without a new claim request. Completion and expiry allow cleanup.';
+v: 'The base failed the credential collection fixture after a host exit removed the signer for a live claim. The revised disposable Linux Secret Service fixture passed recovery after host exit, host death and broker death. The fixture also checks expiry and loss of the signing key. CLI session tests and the mocked macOS credential fixture passed. The builder did not run a macOS VM credential test.';
+ev: c:d1d5496773c792a832077609d56fb58bbda935d8, cs:lifecycle.rs, cs:session.rs, cs:keystore.rs,
+  <blob/main/crates/cli/src/session/tests.rs>, <blob/main/crates/cli/README.md>,
+  qa:credential_gc.py, st:, ht:, ot:.
+
+:storeManagedSessionLeasesInCredentialStore a d:;
+l: 'Store bound tokens for matching managed profiles';
+in: :poolLeaseKeyLifetimeChange;
+on: :signingSession, :workerCredentialLifecycle;
+n: 'Use the existing inventory, expiry and OS credential store for bound tokens. Record the expiry under the inventory lock before saving the token. Check the signer and claim reference before restoring it. The recovery fixture covers process loss after successful persistence.';
+ev: cs:session.rs, cs:lifecycle.rs, qa:credential_gc.py.
