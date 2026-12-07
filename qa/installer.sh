@@ -42,7 +42,7 @@ if [ "$#" -eq 0 ]; then
 fi
 input=$(cat)
 test ! -t 0 && test -z "$input" || exit 3
-test "$0" = "$TEST_EXPECTED_EXECUTABLE" || exit 4
+test "$0" = "$TEST_EXPECTED_EXECUTABLE" && test "$PWD" = / || exit 4
 test -L "${0%/*}/tixology" || exit 5
 printf '%s\n' "$*" >> "$TEST_CATALOG_LOG"
 case "$*" in
@@ -147,6 +147,9 @@ while read -r TEST_OS TEST_ARCH TEST_ASSET; do
     if grep -qFx 'workflow catalog upgrade' "$TEST_CATALOG_LOG"; then
         fail 'An older release unexpectedly ran a catalog upgrade'
     fi
+    if grep -qi warning "$sandbox/output"; then
+        fail 'An older release printed an upgrade warning'
+    fi
 done <<'TARGETS'
 Darwin arm64 tix-aarch64-apple-darwin
 Darwin x86_64 tix-x86_64-apple-darwin
@@ -188,6 +191,9 @@ expected_calls=$'workflow catalog upgrade --help\nworkflow catalog upgrade'
 : > "$TEST_CATALOG_LOG"
 printf 'yes\n' | install_script || fail 'Piped installer failed'
 [[ $(cat "$TEST_CATALOG_LOG") == "$expected_calls" ]] || fail 'The installed CLI received the installer input'
+: > "$TEST_CATALOG_LOG"
+cat "$repo_root/setup.sh" | bash > "$sandbox/output" 2>&1 || fail 'Streamed installer failed'
+[[ $(cat "$TEST_CATALOG_LOG") == "$expected_calls" ]] || fail 'The streamed installer did not isolate the CLI from its script input'
 : > "$TEST_CATALOG_LOG"
 TEST_FAILURE=catalog_upgrade_failed
 install_script || fail 'Catalog failure should preserve successful installation'
