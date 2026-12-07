@@ -10,6 +10,7 @@ on:
       - 'crates/cli/**'
       - 'crates/identity/**'
       - 'crates/workflow/**'
+      - 'integrations/agent-turn/**'
       - 'src/**'
       - 'Cargo.toml'
       - 'build.rs'
@@ -17,6 +18,7 @@ on:
       - '.cargo/config*'
       - 'rust-toolchain*'
       - 'setup.sh'
+      - 'qa/agent_turn.py'
       - 'qa/installer.sh'
       - 'qa/secret-service.sh'
       - 'qa/oidc_session.py'
@@ -51,6 +53,10 @@ jobs:
       - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts
       - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/cloudflare/tests
       - run: PYTHONDONTWRITEBYTECODE=1 python3 qa/test_keychain_fixture.py
+      - name: Test agent-turn fixtures with a group-writable umask
+        run: |
+          umask 0002
+          PYTHONDONTWRITEBYTECODE=1 python3 qa/agent_turn.py
       - run: bash qa/installer.sh
       - name: Check both installed command names outside the checkout
         env:

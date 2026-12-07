@@ -1,0 +1,371 @@
+use std::{collections::BTreeSet, fs, path::PathBuf};
+use tixology_workflow::{
+    AdapterOperation, Denied, EventKind, Evidence, Facts, Package, Transition,
+};
+
+const WORKFLOWS: &str = "https://tixology.dev/workflows/";
+const READY: Facts = Facts {
+    phase_ready: true,
+    current_revision: true,
+    independent_reviewer: true,
+};
+
+type Step = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Evidence,
+    AdapterOperation,
+);
+
+const PACKAGES: [(&str, &str, &str, Step); 2] = [
+    (
+        "predetermined-tree",
+        "1.0.0",
+        "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c",
+        (
+            "phase-dependency-review",
+            "phase-reviewer",
+            "accept-phase",
+            "enrollment",
+            Evidence::PhaseReview,
+            AdapterOperation::ReviewPhaseDependencies,
+        ),
+    ),
+    (
+        "suggestion-pool",
+        "1.0.0",
+        "f9752df057ff6eb1fe70015972269a9318abb5dd41117901364803cc04d54f36",
+        (
+            "suggestion-review",
+            "tix-reviewer",
+            "accept-suggestion",
+            "enrollment",
+            Evidence::TixReview,
+            AdapterOperation::ReviewTix,
+        ),
+    ),
+];
+
+const SHARED_PATH: [Step; 6] = [
+    (
+        "enrollment",
+        "builder",
+        "enroll",
+        "artifact-ready",
+        Evidence::WorktreeEnrollment,
+        AdapterOperation::EnrollWorktree,
+    ),
+    (
+        "artifact-ready",
+        "builder",
+        "submit",
+        "ontology-ready",
+        Evidence::Artifact,
+        AdapterOperation::SubmitArtifact,
+    ),
+    (
+        "ontology-ready",
+        "ontology-reviewer",
+        "approve-ontology",
+        "tix-ready",
+        Evidence::OntologyReview,
+        AdapterOperation::ReviewOntology,
+    ),
+    (
+        "tix-ready",
+        "tix-reviewer",
+        "approve-tix",
+        "integration-ready",
+        Evidence::TixReview,
+        AdapterOperation::ReviewTix,
+    ),
+    (
+        "integration-ready",
+        "integrator",
+        "integrate",
+        "closeout-ready",
+        Evidence::Integration,
+        AdapterOperation::Integrate,
+    ),
+    (
+        "closeout-ready",
+        "integrator",
+        "closeout",
+        "done",
+        Evidence::Integration,
+        AdapterOperation::Closeout,
+    ),
+];
+
+fn package_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("packages")
+}
+
+fn package(name: &str) -> Package {
+    let path = package_dir().join(format!("{name}.ttl"));
+    let source =
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    Package::parse_turtle(&source).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+}
+
+fn iri(local: &str) -> String {
+    format!("{WORKFLOWS}reviewed-build#{local}")
+}
+
+fn evaluate(
+    package: &Package,
+    step: Step,
+    kind: EventKind,
+    facts: Facts,
+    evidence: BTreeSet<Evidence>,
+) -> Result<&Transition, Denied> {
+    let (state, role, event, _, _, _) = step;
+    package.evaluate(&iri(state), &iri(role), &iri(event), kind, facts, &evidence)
+}
+
+fn assert_denied(
+    package: &Package,
+    step: Step,
+    kind: EventKind,
+    facts: Facts,
+    evidence: BTreeSet<Evidence>,
+    denied: Denied,
+) {
+    assert_eq!(
+        evaluate(package, step, kind, facts, evidence).unwrap_err(),
+        denied,
+        "{}: {} as {}",
+        package.id(),
+        step.2,
+        step.1,
+    );
+}
+
+#[test]
+fn every_shipped_package_has_a_named_conformance_path() {
+    let shipped: BTreeSet<_> = fs::read_dir(package_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|suffix| suffix == "ttl"))
+        .map(|path| path.file_stem().unwrap().to_str().unwrap().to_owned())
+        .collect();
+    let covered = PACKAGES
+        .map(|(name, _, _, _)| name.to_owned())
+        .into_iter()
+        .collect();
+    assert_eq!(shipped, covered);
+    for (name, version, digest, _) in PACKAGES {
+        let package = package(name);
+        assert_eq!(
+            package.version(),
+            version,
+            "{name}: update the version fixture"
+        );
+        let actual: String = package
+            .digest()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(
+            actual, digest,
+            "{name}: review the path fixtures for the changed package"
+        );
+    }
+}
+
+#[test]
+fn both_intakes_reach_terminal_closeout_through_verified_handoffs() {
+    for (name, _, _, intake) in PACKAGES {
+        let package = package(name);
+        assert_eq!(package.id(), format!("{WORKFLOWS}{name}"));
+        let mut state = package.initial();
+        for step @ (from, _, event, to, evidence, operation) in
+            [intake].into_iter().chain(SHARED_PATH)
+        {
+            assert_eq!(state, iri(from), "{name}: {event}");
+            assert!(!package.is_terminal(state), "{name}: {event}");
+            let transition = evaluate(&package, step, EventKind::Signed, READY, [evidence].into())
+                .unwrap_or_else(|denied| panic!("{name}: {event}: {denied:?}"));
+            assert_eq!(transition.id(), iri(&format!("{event}-transition")));
+            assert_eq!(transition.next_state(), iri(to), "{name}: {event}");
+            assert_eq!(transition.operation(), Some(operation), "{name}: {event}");
+            assert_eq!(transition.evidence(), &[evidence].into(), "{name}: {event}");
+            state = transition.next_state();
+        }
+        assert!(package.is_terminal(state), "{name}");
+    }
+}
+
+#[test]
+fn handoffs_deny_missing_evidence_and_automatic_events() {
+    for (name, _, _, intake) in PACKAGES {
+        let package = package(name);
+        for step @ (_, _, _, _, evidence, _) in [intake].into_iter().chain(SHARED_PATH) {
+            assert_denied(
+                &package,
+                step,
+                EventKind::Signed,
+                READY,
+                BTreeSet::new(),
+                Denied::Evidence,
+            );
+            assert_denied(
+                &package,
+                step,
+                EventKind::Automatic,
+                READY,
+                [evidence].into(),
+                Denied::EventKind,
+            );
+        }
+    }
+}
+
+#[test]
+fn wrong_roles_and_out_of_order_events_cannot_advance() {
+    let known_steps: Vec<_> = PACKAGES
+        .into_iter()
+        .map(|(_, _, _, step)| step)
+        .chain(SHARED_PATH)
+        .collect();
+    let roles: BTreeSet<_> = known_steps.iter().map(|step| step.1).collect();
+    for (name, _, _, intake) in PACKAGES {
+        let package = package(name);
+        let path: Vec<_> = [intake].into_iter().chain(SHARED_PATH).collect();
+        let terminal = path.last().unwrap().3;
+        for state in path.iter().map(|step| step.0).chain([terminal]) {
+            for &role in &roles {
+                for &(_, _, event, to, evidence, operation) in &known_steps {
+                    if path
+                        .iter()
+                        .any(|step| (step.0, step.1, step.2) == (state, role, event))
+                    {
+                        continue;
+                    }
+                    assert_denied(
+                        &package,
+                        (state, role, event, to, evidence, operation),
+                        EventKind::Signed,
+                        READY,
+                        [evidence].into(),
+                        Denied::Unavailable,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn handoff_guards_require_only_the_expected_facts() {
+    for (name, _, _, intake) in PACKAGES {
+        let package = package(name);
+        for step @ (_, _, event, _, evidence, operation) in [intake].into_iter().chain(SHARED_PATH)
+        {
+            for phase_ready in [false, true] {
+                for current_revision in [false, true] {
+                    for independent_reviewer in [false, true] {
+                        let facts = Facts {
+                            phase_ready,
+                            current_revision,
+                            independent_reviewer,
+                        };
+                        let permitted = match operation {
+                            AdapterOperation::EnrollWorktree => phase_ready,
+                            AdapterOperation::ReviewPhaseDependencies
+                            | AdapterOperation::ReviewOntology
+                            | AdapterOperation::ReviewTix => {
+                                current_revision && independent_reviewer
+                            }
+                            AdapterOperation::SubmitArtifact
+                            | AdapterOperation::Integrate
+                            | AdapterOperation::Closeout => current_revision,
+                        };
+                        let result =
+                            evaluate(&package, step, EventKind::Signed, facts, [evidence].into());
+                        if permitted {
+                            assert!(result.is_ok(), "{name}: {event} with {facts:?}: {result:?}");
+                        } else {
+                            assert_eq!(
+                                result.unwrap_err(),
+                                Denied::Guard,
+                                "{name}: {event} with {facts:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn acceptance_only_packages_leave_rejections_to_the_reviewer_workflow() {
+    for (name, _, _, intake) in PACKAGES {
+        let package = package(name);
+        let reject = if name == "predetermined-tree" {
+            "reject-phase"
+        } else {
+            "reject-suggestion"
+        };
+        for (step, rejection) in [
+            (intake, reject),
+            (SHARED_PATH[2], "reject-ontology"),
+            (SHARED_PATH[3], "reject-tix"),
+        ] {
+            let (from, role, _, to, evidence, operation) = step;
+            assert_denied(
+                &package,
+                (from, role, rejection, to, evidence, operation),
+                EventKind::Signed,
+                READY,
+                [evidence].into(),
+                Denied::Unavailable,
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_event_at_the_same_input_evaluates_again_and_is_denied_at_the_next_state() {
+    for (name, _, _, intake) in PACKAGES {
+        let first_parse = package(name);
+        let second_parse = package(name);
+        assert_eq!(first_parse.digest(), second_parse.digest(), "{name}");
+        // A second evaluation with the old state returns the same transition.
+        // W2c owns durable state, deduplication, and server receipts.
+        for step @ (_, role, event, next, evidence, operation) in
+            [intake].into_iter().chain(SHARED_PATH)
+        {
+            let first = evaluate(
+                &first_parse,
+                step,
+                EventKind::Signed,
+                READY,
+                [evidence].into(),
+            )
+            .unwrap();
+            let replay = evaluate(
+                &second_parse,
+                step,
+                EventKind::Signed,
+                READY,
+                [evidence].into(),
+            )
+            .unwrap();
+            assert_eq!(first.id(), replay.id(), "{name}: {event}");
+            assert_eq!(first.next_state(), replay.next_state(), "{name}: {event}");
+            assert_eq!(first.operation(), replay.operation(), "{name}: {event}");
+            assert_denied(
+                &second_parse,
+                (next, role, event, next, evidence, operation),
+                EventKind::Signed,
+                READY,
+                [evidence].into(),
+                Denied::Unavailable,
+            );
+        }
+    }
+}
