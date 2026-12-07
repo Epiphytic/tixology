@@ -1,4 +1,5 @@
 BASE <https://github.com/Epiphytic/tixology/blob/main/>
+PREFIX w2PhaseCoverage: <https://github.com/Epiphytic/tixology/blob/6fe68a076fc17296601fd67de0817699b98cec2a/>
 PREFIX w2PhaseChild: <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/>
 PREFIX w2ChangedHead: <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/>
 PREFIX w2AdmissionServer: <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/>
@@ -113,6 +114,12 @@ c: 'Version 35 stores immutable changed-head invalidations and separate replacem
 c: 'At preview.10 qualification, default builds on both hosts installed schema 35. Signed upgrades from schema 26 to 35 preserved preview.1 builder evidence. Signed upgrades from schema 27 to 35 preserved preview.2 artifact review evidence.';
 c: 'Version 36 records the owning phase and its acceptance with the frozen integration target for an explicitly accepted preview.11 child. Storage guards keep the containing phase membership and the recorded acceptance fixed. Phase progress can still change. Both hosts install schema 36 in default builds. The signed upgrade from version 35 preserves the exact preview.10 invalidation receipt and standalone target.';
 c: 'Signed upgrades to schema 36 preserve the exact preview.1 builder lease and artifact submission receipts from schema 26 and the exact preview.2 ontology and technical review receipts from schema 27. The saved artifacts and scoped workflow status also stay the same on both hosts.';
+c: 'Version 37 adds immutable phase progress epochs, coverage reviewer designations and coverage receipts. Both hosts install this schema in default builds. The upgrade starts each existing phase at epoch 1 and preserves its progress. The header and all child records of a coverage receipt commit together. The signed upgrade from schema 36 preserves the exact preview.11 closeout receipt and its use as coverage evidence.';
+i: w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql, w2PhaseCoverage:crates\/domain\/src\/lib.rs;
+t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
+  w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py, w2PhaseCoverage:crates\/worker\/tests\/local.py,
+  w2PhaseCoverage:qa\/fixtures\/restore_workflow_schema_25.sql;
+r:seeAlso :workflowPhaseCoveragePreview;
 i: w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql;
 t: w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
   w2PhaseChild:qa\/workflow_phase_child_preview.py, w2PhaseChild:crates\/worker\/tests\/local.py,
@@ -289,7 +296,11 @@ c: 'Existing open tix gain a common acceptance timestamp at upgrade. Standalone 
 i: d:phase_acceptance.rs,d:tasks.rs,d:watch.rs,d:forest.rs,d:imports\/beads.rs,m:0014_phase_acceptance.sql;
 t: q:phase_acceptance.rs,dt:phase_acceptance_upgrade.rs,dt:authority\/phase_acceptance.rs,qa:profile.py,wt:local.py;
 r:seeAlso :tasks,:authority,:migrations,:proposeAcceptedPhaseGates,:phaseAcceptanceGatesPr,:proposeWorkflowMergeReconciliation,:workflowPhaseIntake,
-  :workflowPhaseChildPreview.
+  :workflowPhaseChildPreview, :workflowPhaseCoveragePreview;
+c: 'Phase registration returns 409 for an existing phase ID or path. Phase progress records a new epoch even if the revision stays the same. A coverage receipt records evidence only. Prerequisites still use the existing phase verification and exception rules.';
+i: w2PhaseCoverage:crates\/domain\/src\/phase_acceptance.rs, w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql;
+t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
+  w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py.
 
 :leaseRecovery a k:;
 u: :tasks;
@@ -784,6 +795,11 @@ c: 'Preview.8 inherits build start and dispatch and adds exact single-parent int
 c: 'Preview.9 keeps the single-parent integration path and adds signed terminal closeout for a standalone tix. Scoped workflow status adds closeout_receipts. At closeout-ready it checks the applied integration evidence, prerequisites and the current reader’s designated integrator authority.';
 c: 'Preview.10 adds integration_invalidations to scoped workflow status. Status checks the current authorization, attempt limit and the reader’s independent maintainer authority for invalidation. Replacement enrollment uses the exact recorded cause at the current effective revision.';
 c: 'Preview.11 can bind a new frozen integration target and pin to an explicitly accepted child of the nearest containing phase. Scoped workflow status reports the owning phase and gives its acceptance details to readers with read authority on that phase.';
+c: 'The optional phase coverage routes record an independent review of a declared subset of closed preview.11 child tix at the current phase review epoch. They use the existing preview.11 package and leave the phase progress, tix pins and queues unchanged.';
+i: w2PhaseCoverage:crates\/domain\/src\/phase_coverage_preview.rs, w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql;
+t: w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py,
+  w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs;
+r:seeAlso :workflowPhaseCoveragePreview;
 i: w2PhaseChild:crates\/domain\/src\/workflow_integration_target.rs, w2PhaseChild:crates\/domain\/src\/workflow_packages.rs;
 t: w2PhaseChild:qa\/workflow_phase_child_preview.py;
 r:seeAlso :workflowPhaseChildPreview;
@@ -1085,7 +1101,7 @@ i: w2PhaseChild:crates\/domain\/fixtures\/role-lease-phase-child-predetermined-t
 t: w2PhaseChild:crates\/workflow\/tests\/phase_child_conformance.rs,
   w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
   w2PhaseChild:qa\/workflow_phase_child_preview.py, w2PhaseChild:qa\/workflow_role_preview.py;
-r:seeAlso :cliWorkflowPhaseChildPreview, :phaseAcceptanceGates, :workflowProjectActivation, :workflowPackageEvaluation,
+r:seeAlso :cliWorkflowPhaseChildPreview, :phaseAcceptanceGates, :workflowProjectActivation, :workflowPackageEvaluation, :workflowPhaseCoveragePreview,
   :workflowChangedHeadPreview, :workflowTerminalCloseoutPreview, :migrations, :w2cPhaseChildPreviewChange,
   <https://github.com/Epiphytic/tixology/pull/75/files>.
 
@@ -1103,6 +1119,31 @@ t: w2PhaseChild:crates\/cli\/tests\/http.rs, w2PhaseChild:crates\/cli\/tests\/wo
 r:seeAlso :workflowPhaseChildPreview, :cliWorkflowSingleParentIntegrationPreview,
   :cliWorkflowChangedHeadPreview, :cliWorkflowTerminalCloseoutPreview, :w2cPhaseChildPreviewChange,
   <https://github.com/Epiphytic/tixology/pull/75/files>.
+
+:workflowPhaseCoveragePreview a k:;
+u: :workflowRuntimePinning;
+l: 'Independent review of a declared subset of closed phase child tix';
+c: 'The nondefault workflow-role-preview feature adds four scoped routes under /projects/{project}/phases/{phase}. The two POST routes require signed request bodies. Default builds omit all four routes.';
+c: 'POST coverage-authority requires project administrator authority, read access and workflow approval authority on the phase. It designates an existing live task approval leaf at the exact phase path. The leaf can grant read access and cannot delegate. Its designation is immutable. The same grant cannot designate another workflow role.';
+c: 'GET coverage-scope requires read access on the phase. It returns the phase ID and path, acceptance time, current review revision, progress epoch, stage and child count limit. It includes no child evidence.';
+c: 'POST coverage requires an accepted phase at review_approved and the exact current phase revision and epoch. The reviewer must be the recipient of a live designated coverage grant. The server checks the reviewer and the reviewer grant lineage against the recorded phase and child participants. It also checks the reviewer against saved child authority lineages. The child checks include earlier changed-head attempt participants. Common project root issuance is permitted.';
+c: 'Declare 1 to 32 different child tix owned by this phase. Each entry supplies the task ID, attempt, work revision, integration event ID and closeout event ID. The server checks the exact preview.11 ownership and terminal receipt chain for the latest attempt. This includes the applied integration and closeout witnesses carried forward from schema 36. Historical proof remains eligible after revocation of a former child role grant or a new prerequisite blocker.';
+c: 'The server sorts the declared entries by task ID and records one immutable receipt for the same declared set at each epoch. The receipt and its child records commit together. The response includes the verified repository ID, target ref and merge commit for each child. Omitted children are outside the attestation. Phase progress, workflow pins, prerequisites and queue eligibility stay the same. Coverage writes produce no watch event.';
+c: 'An identical signed request body with the original key can recover the archived receipt after the phase epoch advances. A different body with the same key returns 409. GET coverage-receipts/{grant}/{key} and signed replay require the original reviewer, the live designated grant and current read access to the phase and every recorded child. Revocation prevents receipt lookup and replay. A separate read grant can still permit scope lookup. The response omits private request and authority lineage evidence.';
+i: w2PhaseCoverage:crates\/domain\/src\/lib.rs, w2PhaseCoverage:crates\/domain\/src\/phase_coverage_preview.rs,
+  w2PhaseCoverage:crates\/domain\/src\/phase_acceptance.rs, w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql;
+t: w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py, w2PhaseCoverage:qa\/workflow_role_preview.py,
+  w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs;
+r:seeAlso :cliWorkflowPhaseCoveragePreview, :workflowPhaseChildPreview, :phaseAcceptanceGates, :migrations, :watches,
+  :w2cDeclaredPhaseCoveragePreviewChange.
+
+:cliWorkflowPhaseCoveragePreview a k:;
+u: :cli;
+l: 'Sign and read declared phase child coverage';
+c: 'The nondefault workflow-role-preview feature adds tix workflow phase-coverage with designate, scope, attest and receipt. Attest takes the exact phase revision and epoch, the designated grant, an operation key and a JSON manifest. The CLI accepts a regular manifest file of up to 64 KiB. It checks the types and identifiers, accepts 1 to 32 distinct child tix and sorts the records by task ID before signing the request.';
+i: w2PhaseCoverage:crates\/cli\/src\/main.rs, w2PhaseCoverage:crates\/cli\/src\/workflow_phase_coverage.rs;
+t: w2PhaseCoverage:crates\/cli\/tests\/http.rs, w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py;
+r:seeAlso :workflowPhaseCoveragePreview, :w2cDeclaredPhaseCoveragePreviewChange.
 
 :workflowProjectActivation a k:;
 u: :workflowRuntimePinning;
