@@ -95,6 +95,7 @@ PREFIX freshIntake: <blob/b89aae704a39aa777e230c591d28181c53b3649d/>
 PREFIX linkedRdfPlan: <blob/b827679ab34bb6579a0fbc37459ca8adafc3e6b6/docs/superpowers/plans/2026-12-05-linked-rdf-publication.md>
 PREFIX claimIntakePage: <blob/6e4b99784fc9d676db0047c7c1e5e9d65e470a16/>
 PREFIX w2a: <blob/795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
+PREFIX handoffTests: <blob/75c6a17ce3e35626d322df736797d2407be43dda/>
 
 :history a :History;
 l: 'Tixology repository history';
@@ -1228,12 +1229,14 @@ ev: handoffs:\#4-dispatch-workers-and-supervise-queues,handoffs:\#5-qualify-and-
 
 :boundHostLeaseRenewalChange a pr:;
 l: 'fix(agent-turn): keep bound leases alive while workers run';
-no: 54; :url <pull/54>; s: 'open';
+no: 54; :url <pull/54>; s: 'merged';
+m: c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032; at: '2026-12-07T05:54:39Z'^^dt:;
 f: :boundHostActivityChange;
 on: :boundHostLeaseRenewal, hooks:, :supervisedWorkerLoop, :signingSession, rg:;
 n: 'Adds signed, bounded renewal for quiet attached hosts and a private exit record for reviewing incomplete runs. The launcher and supervisor fixtures cover recurring renewals for a quiet child, an exit by signal, an unconfirmed renewal and a changed binding. A follow-up places the heartbeat subprocess in a separate session so a terminal interrupt during the attached host run does not prematurely kill that subprocess. This change reconciles both repository ontologies and the confirmed merges of PRs 51, 52, 56 and 57.';
 ev: b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
-  qa:agent_turn.py, st:, ht:, ot:, <pull/51>, <pull/52>, <pull/54>, <pull/54/files>, <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/57>, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63.
+  qa:agent_turn.py, st:, ht:, ot:, <pull/51>, <pull/52>, <pull/54>, <pull/54/files>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032,
+  <pull/56>, c:bd738168d8e03eeaddd7aa78012aa574efbe2cef, <pull/57>, c:e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63.
 
 :renewOnlyOriginalAttachedClaim a d:;
 l: 'Keep lease renewal tied to the attached child and its original claim';
@@ -1914,3 +1917,24 @@ in: :reviewedWorkflowQueueRecoveryChange;
 on: :reviewedPullRequestIntegration, v:;
 n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
 ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.
+
+:history :includes :workflowHandoffConformanceChange.
+
+:workflowHandoffConformanceChange a pr:;
+l: 'test(workflow): exercise shipped package and worker handoffs';
+no: 58; :url <pull/58>; s: 'open';
+f: :reviewedWorkflowQueueRecoveryChange, :workflowPackageValidatorChange, :boundHostLeaseRenewalChange;
+on: wf:, :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:, rg:;
+n: 'Adds conformance tests for the two shipped workflow packages and recovery tests for the agent-turn launcher and Stop hook with a controlled CLI. Release checks run the agent-turn suite and include changes to the plugin or its test file. At 75c6a17, 15 workflow tests passed, including seven conformance tests. Two CLI workflow tests and three host death tests passed. Durable per-tix state, lease-generation checks for package transitions and replay with server receipts on native SQLite and local workerd remain pending in W2c. This PR updates both repository graphs and records the merge of PR 54.';
+ev: <pull/58>, <pull/58/files>, c:75c6a17ce3e35626d322df736797d2407be43dda,
+  handoffTests:crates\/workflow\/README.md, handoffTests:crates\/workflow\/tests\/handoff_conformance.rs,
+  handoffTests:crates\/cli\/tests\/workflow.rs, handoffTests:qa\/agent_turn.py,
+  <blob/75c6a17ce3e35626d322df736797d2407be43dda/.github/workflows/release-checks.yml>,
+  <pull/50>, w2Plan:\#2c-persist-role-handoffs-and-evidence, st:, ht:, ot:.
+
+:testShippedHandoffsAndLocalRecovery a d:;
+l: 'Check shipped handoffs and local recovery';
+in: :workflowHandoffConformanceChange;
+on: :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:;
+n: 'Require a named path and expected version and digest for each shipped Turtle package. Check each signed transition from intake to terminal closeout. Check denial for an incorrect role, an out-of-order event, an automatic event, missing evidence, an unready phase, a stale revision or a reviewer who is not independent. Leave rejection events to the existing reviewer workflow. Repeat the same evaluator input and check for the same transition. Supply the next state and check that the repeated event is unavailable. With a controlled CLI, kill the host before and after Stop. Check that the launcher keeps the original binding and exit record and makes no successor claim. Kill the delivery hook with a pending payload. Check that explicit retry sends the same payload and skips it after local acknowledgement.';
+ev: handoffTests:crates\/workflow\/tests\/handoff_conformance.rs, handoffTests:qa\/agent_turn.py.
