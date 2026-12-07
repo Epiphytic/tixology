@@ -4694,7 +4694,9 @@ ev: c:465baac466fd987219f60802f4110a0d80892c9f,
 
 :w2dBuilderScopeWakePreviewChange a pr:;
 l: "feat(workflow): report scoped phase eligibility in builder wake reads";
-no: 79; :url <pull/79>; s: "open";
+no: 79; :url <pull/79>; s: "merged";
+m: c:0612e111264573b3685f9e1bf30ae5643314b329; at: "2026-12-07T17:44:26Z"^^dt:;
+ev: c:1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8, <pull/79>;
 n: "PR 79 opened as a draft against main at ce2494b. The initial published head was ef837ed.";
 ev: <pull/79/files>, c:ef837ede240f33b8dff0d77acd5acf10961521ca,
   <blob/ef837ede240f33b8dff0d77acd5acf10961521ca/crates/domain/src/workflow_role_preview/builder_ready.rs>,
@@ -4720,3 +4722,14 @@ on: :workflowBuilderScopeWakePreview, :workflowBuilderDirectWakePreview, :workfl
 n: 'Keep builder-direct-v1 as the default response. After the exact grant scope check, use the ready list eligibility check to calculate ready for builder-scope-v2. Use the stored governing prerequisite state at the time of the read. Limit the response to the profile, direct wake version, lease activity and current eligibility. Limit the change to the existing signed read route.';
 ev: b:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
   b:crates\/domain\/src\/workflow_role_preview\/builder_wake.rs, qa:workflow_builder_direct_wake_preview.py.
+
+:history :includes :poolWorkerdInspectorIsolationChange.
+
+:poolWorkerdInspectorIsolationChange a :Change;
+l: 'fix(test): isolate the local Workerd inspector socket';
+f: :w2dBuilderScopeWakePreviewChange;
+on: :localWorkerdFixtureIsolation, :runtime, rg:;
+n: 'Local Wrangler fixtures use inspector port 0 so workerd allocates the inspector proxy socket at bind time. Independently hosted fixture state and the existing HTTP listener configuration remain in use.';
+v: 'The overlapping fixture reproduced an inspector socket collision twice in three runs on the base. The patched run passed ten consecutive overlapping cycles with independent HTTP listeners, distinct state directories, restart and listener cleanup.';
+ev: c:47fb7713cb639e23db9942f16f93c505cc924d54, <blob/main/crates/worker/tests/local.py>,
+  <blob/main/crates/worker/tests/fixture_overlap.py>, st:, ht:, ot:.

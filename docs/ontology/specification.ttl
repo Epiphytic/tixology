@@ -93,7 +93,16 @@ l: 'Project runtimes and forest';
 c: 'A shared Rust domain serves HTTP under /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site.';
 i: n:main.rs, n:store.rs, w:lib.rs,
   d:lib.rs;
-t: q:http.rs, nt:http.rs, wt:local.py.
+t: q:http.rs, nt:http.rs, wt:local.py, wt:fixture_overlap.py;
+r:seeAlso :localWorkerdFixtureIsolation.
+
+:localWorkerdFixtureIsolation a k:;
+u: :runtime;
+l: "Separate inspector bindings for concurrent local Workerd fixtures";
+c: "Each local test harness launch asks workerd to allocate an inspector proxy port at bind time. Concurrent Wrangler fixtures with separate state directories can serve HTTP requests independently. Restarting one fixture leaves the other running. Stopping either session closes its HTTP listener.";
+i: wt:local.py;
+t: wt:fixture_overlap.py;
+r:seeAlso :poolWorkerdInspectorIsolationChange.
 
 :migrations a k:;
 u: :runtime;
