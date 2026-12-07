@@ -685,6 +685,11 @@ fn route_template(route: &str) -> &'static str {
             "/tasks/provision/{agent}/revoke"
         }
         (Some("tasks"), Some(_), Some("claim"), None) => "/tasks/{ticket}/claim",
+        (Some("tasks"), Some(_), Some("workflow"), Some("migrate"))
+            if segments.next().is_none() =>
+        {
+            "/tasks/{ticket}/workflow/migrate"
+        }
         (Some("tasks"), Some(_), Some("accept"), None) => "/tasks/{ticket}/accept",
         (Some("tasks"), Some(_), Some("force"), None) => "/tasks/{ticket}/force",
         (Some("tasks"), Some(_), Some("context"), None) => "/tasks/{ticket}/context",
@@ -865,6 +870,18 @@ pub(crate) fn parse_exit(clock: Clock, error: &clap::Error) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workflow_migration_trace_redacts_ticket_on_exact_route() {
+        assert_eq!(
+            route_template("/tasks/sensitive-ticket/workflow/migrate"),
+            "/tasks/{ticket}/workflow/migrate"
+        );
+        assert_eq!(
+            route_template("/tasks/sensitive-ticket/workflow/migrate/extra"),
+            "<other>"
+        );
+    }
 
     #[test]
     fn x509_watch_connection_and_handshake_failures_record_request_spans() {

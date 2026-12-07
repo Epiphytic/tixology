@@ -179,6 +179,31 @@ enum WorkflowCommand {
         #[arg(long)]
         enrollment_issuer: Option<String>,
     },
+    /// Migrate an unstarted task to the active workflow package
+    Migrate {
+        task: String,
+        /// Current pin digest from workflow status
+        #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+        from_digest: String,
+        /// Target digest from workflow activations
+        #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+        to_digest: String,
+        /// Work revision from workflow status
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        work_revision: u64,
+        /// Current initial state IRI from workflow status
+        #[arg(long, value_name = "IRI")]
+        state: String,
+        /// Pin migration generation from workflow status (0 if absent)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        migration_generation: u64,
+        /// Target generation from workflow activations
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=i64::MAX as u64))]
+        activation_generation: u64,
+        /// Reuse this key with identical input to recover a lost reply
+        #[arg(long)]
+        operation_key: String,
+    },
     /// Approve an explicitly identified Git artifact after verifying its local commits
     Review(workflow_review::Args),
 }
@@ -580,6 +605,50 @@ impl Command {
                 operation_key,
             }) => {
                 workflow_activation_request(&workflow, None, expected_generation, &operation_key)?
+            }
+            Self::Workflow(WorkflowCommand::Migrate {
+                task,
+                from_digest,
+                to_digest,
+                work_revision,
+                state,
+                migration_generation,
+                activation_generation,
+                operation_key,
+            }) => {
+                // Keep the field order stable for replay of the signed body.
+                #[derive(Serialize)]
+                struct MigrationBody<'a> {
+                    expected_workflow_digest: &'a str,
+                    expected_work_revision: u64,
+                    expected_state: &'a str,
+                    expected_migration_generation: u64,
+                    expected_activation_generation: u64,
+                    target_workflow_digest: &'a str,
+                    target_state: &'a str,
+                    idempotency_key: &'a str,
+                }
+
+                validate_id(&task)?;
+                validate_id(&operation_key)?;
+                let body = serde_json::to_vec(&MigrationBody {
+                    expected_workflow_digest: &from_digest,
+                    expected_work_revision: work_revision,
+                    expected_state: &state,
+                    expected_migration_generation: migration_generation,
+                    expected_activation_generation: activation_generation,
+                    target_workflow_digest: &to_digest,
+                    target_state: &state,
+                    idempotency_key: &operation_key,
+                })?;
+                if body.len() > MAX_BODY {
+                    return Err("request body exceeds 64 KiB".into());
+                }
+                Request::new(
+                    Method::POST,
+                    format!("/tasks/{task}/workflow/migrate"),
+                    Some(body),
+                )
             }
             Self::Workflow(WorkflowCommand::Accept {
                 task,
@@ -1705,6 +1774,78 @@ mod workflow_activation_tests {
         options
             .command
             .request(&Credentials::Nostr(Zeroizing::new(String::new())))
+    }
+
+    const MIGRATION_TARGET: &str =
+        "b23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+    const MIGRATION_ARGS: [&str; 16] = [
+        "migrate",
+        "ticket",
+        "--from-digest",
+        DIGEST,
+        "--to-digest",
+        MIGRATION_TARGET,
+        "--work-revision",
+        "7",
+        "--state",
+        "urn:workflow:initial",
+        "--migration-generation",
+        "0",
+        "--activation-generation",
+        "3",
+        "--operation-key",
+        "relabel",
+    ];
+
+    #[test]
+    fn workflow_migration_dispatches_exact_scoped_request() {
+        let request = request(&MIGRATION_ARGS).unwrap();
+        assert_eq!(request.method, Method::POST);
+        assert_eq!(request.route, "/tasks/ticket/workflow/migrate");
+        assert_eq!(
+            request
+                .url("https://api.example", "sample")
+                .unwrap()
+                .as_str(),
+            "https://api.example/projects/sample/tasks/ticket/workflow/migrate"
+        );
+        let expected = format!(
+            concat!(
+                r#"{{"expected_workflow_digest":"{}","expected_work_revision":7,"#,
+                r#""expected_state":"urn:workflow:initial","expected_migration_generation":0,"#,
+                r#""expected_activation_generation":3,"target_workflow_digest":"{}","#,
+                r#""target_state":"urn:workflow:initial","idempotency_key":"relabel"}}"#,
+            ),
+            DIGEST, MIGRATION_TARGET,
+        );
+        assert_eq!(request.body.unwrap().as_slice(), expected.as_bytes());
+    }
+
+    #[test]
+    fn workflow_migration_rejects_invalid_input_locally() {
+        for (index, value, expected) in [
+            (1, "bad/task", "id must contain"),
+            (3, &DIGEST[..63], "lowercase hexadecimal"),
+            (5, &MIGRATION_TARGET.to_uppercase(), "lowercase hexadecimal"),
+            (7, "9223372036854775808", "--work-revision"),
+            (11, "9223372036854775808", "--migration-generation"),
+            (13, "9223372036854775808", "--activation-generation"),
+            (15, "bad/key", "id must contain"),
+        ] {
+            let mut args = MIGRATION_ARGS;
+            args[index] = value;
+            let error = request(&args).err().expect("invalid command must fail");
+            assert!(error.to_string().contains(expected), "{args:?}: {error}");
+        }
+
+        let oversized = format!("urn:{}", "a".repeat(32768));
+        let mut args = MIGRATION_ARGS;
+        args[9] = &oversized;
+        let error = request(&args).err().expect("oversized body must fail");
+        assert!(
+            error.to_string().contains("request body exceeds 64 KiB"),
+            "{error}"
+        );
     }
 
     #[test]

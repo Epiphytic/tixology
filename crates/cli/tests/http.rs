@@ -150,7 +150,12 @@ fn exchange_with_auth(
         });
         let output = child.wait_with_output().unwrap();
         worker.join().unwrap();
-        if response.is_empty() && matches!(request_line, ACTIVATIONS_POST | ADMISSION_POST) {
+        if response.is_empty()
+            && matches!(
+                request_line,
+                ACTIVATIONS_POST | ADMISSION_POST | MIGRATION_POST
+            )
+        {
             assert!(
                 matches!(
                     listener.accept(),
@@ -1407,6 +1412,136 @@ fn workflow_activation_lost_reply_requires_explicit_replay() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let WireAuth::Jwt { event_ids, .. } = auth else {
+        unreachable!()
+    };
+    let event_ids = event_ids.into_inner().unwrap();
+    assert_eq!(event_ids.len(), 2);
+    assert_ne!(event_ids[0], event_ids[1]);
+}
+
+const MIGRATION_POST: &str = "POST /projects/sample/tasks/ticket/workflow/migrate HTTP/1.1";
+const MIGRATION_TARGET: &str = "b23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c";
+const MIGRATION_ARGS: [&str; 17] = [
+    "workflow",
+    "migrate",
+    "ticket",
+    "--from-digest",
+    ACTIVATION_DIGEST,
+    "--to-digest",
+    MIGRATION_TARGET,
+    "--work-revision",
+    "7",
+    "--state",
+    "urn:workflow:initial",
+    "--migration-generation",
+    "0",
+    "--activation-generation",
+    "3",
+    "--operation-key",
+    "relabel",
+];
+
+fn migration_body() -> String {
+    format!(
+        concat!(
+            r#"{{"expected_workflow_digest":"{}","expected_work_revision":7,"#,
+            r#""expected_state":"urn:workflow:initial","expected_migration_generation":0,"#,
+            r#""expected_activation_generation":3,"target_workflow_digest":"{}","#,
+            r#""target_state":"urn:workflow:initial","idempotency_key":"relabel"}}"#,
+        ),
+        ACTIVATION_DIGEST, MIGRATION_TARGET,
+    )
+}
+
+fn migration_receipt() -> String {
+    format!(
+        concat!(
+            r#"{{"task_id":"ticket","workflow_id":"{}","old_digest":"{}","new_digest":"{}","#,
+            r#""state":"urn:workflow:initial","work_revision":7,"activation_generation":3,"#,
+            r#""generation":1,"actor":"{}","event_id":"{}","recorded_at":1}}"#,
+        ),
+        ACTIVATION_WORKFLOW,
+        ACTIVATION_DIGEST,
+        MIGRATION_TARGET,
+        PUBKEY,
+        "f".repeat(64),
+    )
+}
+
+#[test]
+fn workflow_migration_signs_exact_nostr_request_and_prints_receipt() {
+    let receipt = migration_receipt();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{receipt}",
+        receipt.len()
+    );
+    let output = exchange(
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        migration_body().as_bytes(),
+        &response,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{receipt}\n").as_bytes());
+}
+
+#[test]
+fn workflow_migration_surfaces_http_conflict() {
+    let error = r#"{"error":"workflow pin or work revision is stale"}"#;
+    let response = format!(
+        "HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{error}",
+        error.len()
+    );
+    let output = exchange(
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        migration_body().as_bytes(),
+        &response,
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("HTTP 409 Conflict"), "{stderr}");
+    assert!(stderr.contains(error), "{stderr}");
+}
+
+#[test]
+fn workflow_migration_lost_reply_requires_explicit_dpop_replay() {
+    let auth = WireAuth::jwt(true);
+    let body = migration_body();
+    let output = exchange_with_auth(
+        auth.cli(),
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        body.as_bytes(),
+        "",
+        &auth,
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("request outcome unknown"));
+
+    let receipt = migration_receipt();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{receipt}",
+        receipt.len()
+    );
+    let output = exchange_with_auth(
+        auth.cli(),
+        &MIGRATION_ARGS,
+        b"",
+        MIGRATION_POST,
+        body.as_bytes(),
+        &response,
+        &auth,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{receipt}\n").as_bytes());
+
     let WireAuth::Jwt { event_ids, .. } = auth else {
         unreachable!()
     };
