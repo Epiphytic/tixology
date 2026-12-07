@@ -628,7 +628,11 @@ impl Operation<'_> {
                 "pinned workflow controls task completion",
             ));
         }
+        let review = self.accepted_claim_review(id)?;
         self.record_work_completion(node, revision)?;
+        if let Some(review) = review {
+            self.consume_claim_review(&review)?;
+        }
         self.query(
             "INSERT INTO task_state (task_id, completed_at) VALUES (?1, ?2)
              ON CONFLICT(task_id) DO UPDATE SET completed_at = excluded.completed_at",

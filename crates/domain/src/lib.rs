@@ -30,6 +30,7 @@ mod proposals;
 mod provision;
 mod search;
 mod secrets;
+mod task_claim_review;
 mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
@@ -149,6 +150,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0038_workflow_builder_ready_index.sql"),
     include_str!("../../../migrations/0039_workflow_builder_direct_wake.sql"),
     include_str!("../../../migrations/0040_pool_review_readiness.sql"),
+    include_str!("../../../migrations/0041_task_claim_review.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -587,6 +589,12 @@ fn dispatch_with_context(
                 .get_task_status(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", id, "review-readiness", turn_id]) if req.route == path => {
+            return operation
+                .read_claim_review(id, turn_id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", _, "review-readiness", _]) if req.route == path => false,
         ("GET", ["tasks", id, "turns"]) => {
             return operation
                 .list_turn_updates(id)
@@ -816,6 +824,7 @@ fn dispatch_with_context(
         ["tasks", "provision", assignee, "revoke"] => operation.revoke_provision(assignee),
         ["tasks", id, "actions", "purge"] => operation.purge_actions(id),
         ["tasks", id, "turn"] => operation.update_turn(id),
+        ["tasks", id, "review-readiness", turn_id] => operation.record_claim_review(id, turn_id),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),
         ["tasks", id, "force"] => operation.force_claim(id),
