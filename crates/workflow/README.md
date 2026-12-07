@@ -16,7 +16,7 @@ It does not invoke that operation.
 
 ## Workflow catalog
 
-Install the CLI’s bundled workflow packages and inspect the installed metadata
+Install the CLI's bundled workflow packages and inspect the installed metadata
 without a project connection or credentials.
 
 ```sh
@@ -24,7 +24,7 @@ tix workflow catalog install
 tix workflow catalog inspect
 ```
 
-The catalog is stored in `tixology/workflow-catalog.json` under the user’s
+The catalog is stored in `tixology/workflow-catalog.json` under the user's
 configuration directory. Installation verifies the package sources, retains
 installed engine-compatible versions of known workflows, and adds missing
 bundled versions in one atomic update. A repeated install leaves the file

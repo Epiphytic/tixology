@@ -52,6 +52,8 @@ PREFIX w2Artifact: <https://github.com/Epiphytic/tixology/blob/a39cf669c16f16366
 PREFIX w2Review: <https://github.com/Epiphytic/tixology/blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/>
 PREFIX w2SuggestionFix: <https://github.com/Epiphytic/tixology/blob/dcc369a4d9367d652e072bc1be32188f66b89cec/>
 
+PREFIX w2Catalog: <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/>
+
 :specification a :Specification;
 l: 'Tixology as-built specification';
 c: 'Tixology is a continuous software delivery system built around evolving project intent. It stores task, specification and history graphs for agents. A tix is a work record in the task graph. The plural is also tix. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the tix. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tix. Deployment authority governs work across project boundaries through working epochs and scoped grants. Tix revisions pin claim inputs and scoped secret checkouts supply recipient-encrypted credentials. The agent CLI has a verified binary installer and a local initializer. Agent workflows combine claim recovery, scoped subagents, reviewed suggestions and signed host turn updates. Repository work uses the live dev project.';
@@ -503,7 +505,7 @@ i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
 t: qa:live_agent_workflow.py, ac:, pp:,
   wp:, <crates/workflow/tests/handoff_conformance.rs>;
 r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning,
-  :phasedCoordinatorGuidance.
+  :cliWorkflowCatalog, :phasedCoordinatorGuidance.
 
 :phasedCoordinatorGuidance a k:;
 u: :agentWorkflows;
@@ -535,11 +537,42 @@ r:seeAlso :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workfl
 :officialWorkflowSourceInventory a k:;
 u: :agentWorkflows;
 l: 'Shared official workflow package sources';
-c: 'The shared workflow crate embeds the predetermined-tree and suggestion-pool Turtle sources in OFFICIAL_PACKAGE_SOURCES. The draft runtime reads this inventory for its existing built-in lookup by digest. Both packages retain their exact source bytes, versions and digests. Catalog installation and server activation remain planned.';
+c: 'The shared workflow crate embeds the predetermined-tree and suggestion-pool Turtle sources in OFFICIAL_PACKAGE_SOURCES. The draft runtime reads this inventory for its existing built-in lookup by digest. Both packages retain their exact source bytes, versions and digests. The local catalog uses this inventory to install and verify the bundled versions.';
 i: <crates/workflow/src/lib.rs#L18-L22>, <crates/domain/src/workflow_packages.rs#L36-L52>,
   <crates/workflow/packages/predetermined-tree.ttl>, <crates/workflow/packages/suggestion-pool.ttl>;
 t: <crates/workflow/tests/workflow_package.rs#L3-L12>, <crates/workflow/tests/handoff_conformance.rs#L147-L176>;
-r:seeAlso :workflowRuntimePinning, :workflowPackageEvaluation, :cliReleasePublication, :w2bInitialSourceInventoryChange.
+r:seeAlso :workflowRuntimePinning, :workflowPackageEvaluation, :cliReleasePublication, :cliWorkflowCatalog, :w2bInitialSourceInventoryChange.
+
+:cliWorkflowCatalog a k:;
+u: :cli;
+l: 'Install and inspect the user-global workflow catalog offline';
+c: 'Run tix workflow catalog install to add the bundled workflow versions to the user-global catalog. Run tix workflow catalog inspect to read the catalog. Both commands run locally without authentication, a project connection or network access. The catalog path is tixology/workflow-catalog.json under an absolute XDG_CONFIG_HOME, or under .config in an absolute HOME.';
+c: 'Both commands return JSON with format_version and entries. Each entry contains id (the workflow IRI), version, digest, engine_version, vocabulary and provenance. The source stays in the catalog file. Inspect returns an empty entries array when the catalog is absent and creates no files.';
+c: 'The CLI parses the bundled Turtle and uses its workflow IRIs as the list of known official identities. It parses each stored source again and checks the stored IRI, version and canonical digest against that source. For a version in the current bundle, the digest must also match the bundled digest for that IRI and version. The CLI retains older and newer versions of known workflows when their sources and metadata pass validation and their engine and vocabulary match the CLI. For these other versions, the official provenance field is a catalog label. Validation proves source consistency and membership in the known IRI list.';
+c: 'Installation takes the catalog write lock and adds missing bundled versions in one atomic file replacement. It writes and syncs a temporary file in the catalog directory before replacement. On Unix it also syncs the directory. A repeated install leaves the catalog file and its modification time unchanged when all bundled versions are present.';
+c: 'Both commands return a nonzero exit for a corrupt catalog, an unsupported format, engine or vocabulary, an unknown workflow IRI, a duplicate IRI and version or a bundled digest conflict. The CLI also rejects unexpected file types at the catalog directory, file and lock paths. Invalid catalog data stays intact. The format and engine versions are both 1. The catalog holds at most 32 entries and 16 MiB of serialized data. Each source is limited to 128 KiB.';
+c: 'Installation only adds local catalog entries. First-setup installation, project selection and activation, automatic updates, consent and pin migration are outside this capability. Existing project activations and tix pins keep their current state.';
+i: w2Catalog:crates\/cli\/src\/main.rs\#L142-L151,
+  w2Catalog:crates\/cli\/src\/main.rs\#L469-L480,
+  w2Catalog:crates\/cli\/src\/main.rs\#L1042-L1053,
+  w2Catalog:crates\/cli\/src\/init.rs\#L113-L124,
+  w2Catalog:crates\/cli\/src\/setup\/config.rs\#L144-L170,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L18-L33,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L43-L114,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L120-L180,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L182-L217,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L220-L266,
+  w2Catalog:crates\/workflow\/src\/lib.rs\#L14-L23,
+  w2Catalog:crates\/workflow\/src\/lib.rs\#L500-L504,
+  w2Catalog:crates\/workflow\/README.md\#workflow-catalog;
+t: w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L10-L22,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L38-L77,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L79-L119,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L121-L154,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L156-L209,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L211-L229;
+r:seeAlso :agentWorkflows, :officialWorkflowSourceInventory, :workflowPackageValidation,
+  :workflowRuntimePinning, :w2bInitialSourceInventoryChange.
 
 :cliWorkflowValidation a k:;
 u: :cli;

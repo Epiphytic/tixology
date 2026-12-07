@@ -104,6 +104,8 @@ PREFIX w2Review: <blob/a5e196c86e22591382ddaf8bcdcc3d11dc65c065/>
 PREFIX w2SuggestionFix: <https://github.com/Epiphytic/tixology/blob/dcc369a4d9367d652e072bc1be32188f66b89cec/>
 PREFIX handoffTests: <blob/75c6a17ce3e35626d322df736797d2407be43dda/>
 
+PREFIX w2Catalog: <https://github.com/Epiphytic/tixology/blob/eea329198db80de16098f45cd8c788c33157f1cb/>
+
 :history a :History;
 l: 'Tixology repository history';
 n: 'Initial commit and PRs. The ontology PR carried the scoped-import design. GitHub supplies merge dates.';
@@ -2245,12 +2247,45 @@ ev: w2a:crates\/workflow\/packages\/predetermined-tree.ttl, w2a:crates\/workflow
 :history :includes :w2bInitialSourceInventoryChange.
 
 :w2bInitialSourceInventoryChange a pr:;
-l: 'Share the initial official workflow package sources';
+l: 'feat(workflow): install the offline package catalog';
 no: 63; :url <pull/63>; s: 'open';
 f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
-on: :officialWorkflowSourceInventory, cr:, rg:;
-n: 'Moves the two embedded sources from the domain crate to the shared workflow crate on base 12aed688. The draft runtime uses the shared inventory for its existing lookup. Both Turtle files keep the same bytes, versions and digests. The CLI release selector includes the embedded package directory. Catalog installation and server activation remain planned. This change also updates both repository graphs.';
+on: :officialWorkflowSourceInventory, :cliWorkflowCatalog, cr:, rg:;
+n: 'Moves the two embedded sources from the domain crate to the shared workflow crate on base 12aed688. The draft runtime uses the shared inventory for its existing lookup. Both Turtle files keep the same bytes, versions and digests. The CLI release selector includes the embedded package directory. At that stage, catalog installation and server activation were planned. The offline catalog addition on base b8e460f supplies explicit installation and inspection in the user configuration directory. It leaves first-setup installation, project selection and activation, automatic updates, consent and pin migration for later work. This PR also updates both repository graphs.';
 v: 'The source-agent log records the expected missing inventory symbol and four release selector failures before implementation. After implementation, 10 workflow package tests and five release selector tests passed. Seven conformance tests from the merged PR 58 fixture also passed against the changed workflow crate, including the expected version and digest checks for both sources.';
+v: 'The offline-store-agent log records five expected failures before the catalog command was available. The compatible-version red log records a failure when installation rejected the compatible newer version. The offline-store green log records five passing catalog tests and two passing validator tests. From the repository root, run cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_catalog --test workflow. To run the version fixture alone, use cargo test --offline --locked --manifest-path crates/cli/Cargo.toml --test workflow_catalog retains_engine_compatible_versions_and_rejects_mutation. The catalog tests use an empty environment apart from XDG_CONFIG_HOME and run in temporary directories. They check the current predetermined-tree IRI, version 1.0.0 and digest a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c. They also check the 0.9.0 and 1.1.0 retention fixtures, refusal of a changed 1.0.0 digest, the prior file snapshot after replacement, an interrupted staging file, the catalog write lock and refusal of corrupt files and symbolic links.';
+v: '''The offline-store profile records 30 samples. Each sample uses a new XDG configuration directory and runs install, inspect and repeat install in that order. The catalog had two entries and used 6632 bytes on disk. The p95 was 15.880 ms for install, 9.068 ms for inspect and 8.909 ms for repeat install.
+To reproduce the workload, run these commands from the repository root with the locked dependencies cached.
+catalog_target="$(mktemp -d)"
+cargo build --offline --locked --manifest-path crates/cli/Cargo.toml --bin tix --target-dir "$catalog_target"
+python3 - "$catalog_target/debug/tix" <<'PYTHON'
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+binary = Path(sys.argv[1]).resolve()
+actions = ("install", "inspect", "install")
+samples = [[], [], []]
+for _ in range(30):
+    with tempfile.TemporaryDirectory() as config:
+        for action, times in zip(actions, samples):
+            start = time.perf_counter_ns()
+            result = subprocess.check_output(
+                [binary, "workflow", "catalog", action],
+                cwd=config, env={"XDG_CONFIG_HOME": config},
+            )
+            times.append((time.perf_counter_ns() - start) / 1_000_000)
+            assert len(json.loads(result)["entries"]) == 2
+        assert os.stat(Path(config) / "tixology/workflow-catalog.json").st_size == 6632
+for label, times in zip(("install", "inspect", "repeat install"), samples):
+    print(label, sorted(times)[math.ceil(0.95 * len(times)) - 1], "ms p95")
+PYTHON
+''';
 ev: c:12aed68838df57cb65172e546431e8f2e1efa698,
   w2Plan:\#2b-install-select-and-update-workflow-packages-with-user-consent,
   <blob/e10e0b83b6a0663eca3b6c7708c6edcccd67fe80/crates/workflow/src/lib.rs#L18-L22>, <blob/e10e0b83b6a0663eca3b6c7708c6edcccd67fe80/crates/domain/src/workflow_packages.rs#L36-L52>,
@@ -2258,4 +2293,36 @@ ev: c:12aed68838df57cb65172e546431e8f2e1efa698,
   <blob/e10e0b83b6a0663eca3b6c7708c6edcccd67fe80/crates/workflow/tests/workflow_package.rs#L3-L12>,
   <blob/e10e0b83b6a0663eca3b6c7708c6edcccd67fe80/.github/scripts/test_release_inputs.py#L78-L89>,
   <blob/94417c5d5cae18a999ad21f3bf573f25f01f8011/crates/workflow/tests/handoff_conformance.rs#L147-L176>,
+  c:b8e460f0d93cb85c87cdb19b48dd3dfe6dabe59a, c:eea329198db80de16098f45cd8c788c33157f1cb,
+  w2Catalog:crates\/cli\/src\/main.rs\#L142-L151,
+  w2Catalog:crates\/cli\/src\/main.rs\#L469-L480,
+  w2Catalog:crates\/cli\/src\/main.rs\#L1042-L1053,
+  w2Catalog:crates\/cli\/src\/init.rs\#L113-L124,
+  w2Catalog:crates\/cli\/src\/setup\/config.rs\#L144-L170,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L18-L33,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L43-L114,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L120-L180,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L182-L217,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L220-L266,
+  w2Catalog:crates\/workflow\/src\/lib.rs\#L14-L23,
+  w2Catalog:crates\/workflow\/src\/lib.rs\#L500-L504,
+  w2Catalog:crates\/workflow\/README.md\#workflow-catalog,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L10-L22,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L38-L77,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L79-L119,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L121-L154,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L156-L209,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L211-L229,
   st:, ht:, ot:.
+
+:installOfficialWorkflowCatalogLocally a d:;
+l: 'Install official workflow packages without project activation';
+in: :w2bInitialSourceInventoryChange;
+on: :cliWorkflowCatalog, :officialWorkflowSourceInventory;
+n: 'Use explicit local commands that run before project authentication. Check the digest for each current bundled IRI and version against the built-in inventory. Retain other versions of known workflow IRIs when the stored source and metadata pass validation with the current engine and vocabulary. Use the catalog write lock and one atomic replacement to add missing versions. Store local catalog entries only. Project activation and changes to tix pins require separate operations.';
+ev: w2Catalog:crates\/cli\/src\/main.rs\#L1042-L1053,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L87-L113,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L182-L204,
+  w2Catalog:crates\/cli\/src\/workflow_catalog.rs\#L220-L266,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L156-L209,
+  w2Catalog:crates\/cli\/tests\/workflow_catalog.rs\#L211-L229.
