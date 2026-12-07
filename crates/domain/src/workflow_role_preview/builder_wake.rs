@@ -5,19 +5,23 @@ use crate::{Db, validate_id, workflow_registry::PHASE_CHILD_PREVIEW_DIGEST};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const PROFILE: &str = "builder-direct-v1";
+const DIRECT_PROFILE: &str = "builder-direct-v1";
+const SCOPE_PROFILE: &str = "builder-scope-v2";
 const EXPIRY_BATCH: usize = 128;
 const MAX_GRANT_QUERY_BYTES: usize = 512;
 
-fn wake_grant(route: &str) -> Result<&str, Failure> {
+fn wake_query(route: &str) -> Result<(&str, &'static str), Failure> {
     let invalid = || Failure::bad_request("invalid builder wake query");
     let (_, query) = route.split_once('?').ok_or_else(invalid)?;
     let grant = query
         .strip_prefix("grant=")
         .filter(|_| query.len() <= MAX_GRANT_QUERY_BYTES)
         .ok_or_else(invalid)?;
+    let (grant, profile) = grant
+        .strip_suffix("&profile=builder-scope-v2")
+        .map_or((grant, DIRECT_PROFILE), |grant| (grant, SCOPE_PROFILE));
     validate_id(grant).map_err(|_| invalid())?;
-    Ok(grant)
+    Ok((grant, profile))
 }
 
 fn deadline_micros(row: &Value) -> Result<i64, Failure> {
@@ -37,8 +41,8 @@ fn live_wake_lease(deadline: Option<i64>, now_micros: i64) -> Result<bool, Failu
 impl Operation<'_> {
     pub(crate) fn read_preview_builder_wake(&self) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
-        let grant = wake_grant(&self.req.route)?;
-        let (_, binding, scope) = self
+        let (grant, profile) = wake_query(&self.req.route)?;
+        let (node, binding, scope) = self
             .managed_builder_scope(grant, &mut false)
             .map_err(|error| match error.status {
                 403 | 404 | 409 => not_found(),
@@ -95,11 +99,24 @@ impl Operation<'_> {
             )?
             .pop();
         let deadline = lease.as_ref().map(deadline_micros).transpose()?;
-        Ok(json!({
-            "profile": PROFILE,
+        let mut snapshot = json!({
+            "profile": profile,
             "version": version,
             "lease_active": live_wake_lease(deadline, self.now_micros)?,
-        }))
+        });
+        if profile == SCOPE_PROFILE {
+            // Phase changes are already durable. Read only their effect on the
+            // authorized grant through the same guard used by builder readiness.
+            let ready =
+                match self.managed_builder_ready_lease(&node, &binding, &scope, enrollment.attempt)
+                {
+                    Ok(_) => true,
+                    Err(error) if matches!(error.status, 403 | 404 | 409) => false,
+                    Err(error) => return Err(error),
+                };
+            snapshot["ready"] = json!(ready);
+        }
+        Ok(snapshot)
     }
 }
 
@@ -356,8 +373,12 @@ mod tests {
     fn managed_wake_query_requires_one_canonical_scope() {
         let path = "/projects/project/workflow/builder-ready/changes";
         assert_eq!(
-            wake_grant(&format!("{path}?grant=leaf-1")).unwrap(),
-            "leaf-1"
+            wake_query(&format!("{path}?grant=leaf-1")).unwrap(),
+            ("leaf-1", DIRECT_PROFILE)
+        );
+        assert_eq!(
+            wake_query(&format!("{path}?grant=leaf-1&profile={SCOPE_PROFILE}")).unwrap(),
+            ("leaf-1", SCOPE_PROFILE)
         );
         for suffix in [
             "",
@@ -365,9 +386,13 @@ mod tests {
             "?grant=a&grant=b",
             "?other=leaf",
             "?grant=a%2Fb",
+            "?grant=leaf-1&profile=",
+            "?grant=leaf-1&profile=builder-scope-v1",
+            "?grant=leaf-1&profile=builder-scope-v2&profile=builder-scope-v2",
+            "?grant=&profile=builder-scope-v2",
         ] {
             assert_eq!(
-                wake_grant(&format!("{path}{suffix}")).unwrap_err().status,
+                wake_query(&format!("{path}{suffix}")).unwrap_err().status,
                 400
             );
         }
