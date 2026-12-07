@@ -250,3 +250,77 @@ fn queue_watch_closes_when_its_only_grant_is_revoked_without_a_lease() {
     p.check(1, "POST", "/grants/revocable/revoke", None, 200);
     watch.expect_access_ended();
 }
+
+#[test]
+fn scoped_task_status_tracks_claimant_reassignment_and_expiry() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "parser");
+    task(&p, "sibling");
+    for (id, key, actions) in [
+        ("claimant", 2, json!(["claim", "read"])),
+        ("viewer", 3, json!(["read"])),
+    ] {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":id,"parent_id":"root-task","recipient":pubkey(key),
+                "branch":"/task/parser/","actions":actions
+            })),
+            201,
+        );
+    }
+    let read = || p.check(3, "GET", "/tasks/parser/status", None, 200);
+    let open = json!({"id":"parser","path":"/task/parser/","status":"open"});
+    assert_eq!(read(), open);
+    let first = p.check(
+        1,
+        "POST",
+        "/tasks/parser/claim",
+        Some(json!({"lease_seconds":30})),
+        200,
+    );
+    assert_eq!(
+        read(),
+        json!({
+            "id":"parser","path":"/task/parser/","status":"claimed",
+            "claimant":pubkey(1),"generation":first["generation"],"expires_at":first["expires_at"]
+        })
+    );
+    p.check(3, "GET", "/tasks/sibling/status", None, 404);
+    p.check(
+        1,
+        "POST",
+        "/tasks/parser/reassign",
+        Some(json!({"assignee":pubkey(2),"revision":1,"token":first["token"]})),
+        200,
+    );
+    assert_eq!(read(), open);
+    let next = p.check(
+        2,
+        "POST",
+        "/tasks/parser/claim",
+        Some(json!({"lease_seconds":3})),
+        200,
+    );
+    assert_ne!(first["generation"], next["generation"]);
+    assert_eq!(
+        read(),
+        json!({
+            "id":"parser","path":"/task/parser/","status":"claimed",
+            "claimant":pubkey(2),"generation":next["generation"],"expires_at":next["expires_at"]
+        })
+    );
+    let until = std::time::Instant::now() + Duration::from_secs(7);
+    while read() != open {
+        assert!(
+            std::time::Instant::now() < until,
+            "status retained an expired lease"
+        );
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    p.check(1, "POST", "/grants/viewer/revoke", Some(json!({})), 200);
+    p.check(3, "GET", "/tasks/parser/status", None, 404);
+}

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import selectors
+import signal
 import subprocess
 import tempfile
 import time
@@ -59,27 +60,31 @@ def check(cli, origin, state):
     ]
     assert [event.get("http_status") for event in zero_budget_requests] == [409]
     assert call(2, "approvals", "show", proposal)["outcome"] == "pending"
-    started = time.monotonic()
+    timed = subprocess.run(
+        argv, cwd=state,
+        env={**env, "TIXOLOGY_RECOVERY_BUDGET_MS": "300"}, capture_output=True, timeout=5,
+    )
+    assert_pending(timed.returncode, timed.stdout, timed.stderr, proposal)
+    assert b"HTTP 409" not in timed.stderr
+    assert post_statuses(timed.stderr) == [409]
+    assert call(2, "approvals", "show", proposal)["outcome"] == "pending"
+
+    with subprocess.Popen(argv, cwd=state, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as interrupted:
+        observed = wait_for_request(interrupted, "GET", "/nodes/{id}", 200, count=5)
+        # Let the current backoff start after the already observed request.
+        time.sleep(0.1)
+        interrupted_at = time.monotonic()
+        interrupted.send_signal(signal.SIGINT)
+        stdout, stderr = interrupted.communicate(timeout=5)
+        assert time.monotonic() - interrupted_at < 0.5, "SIGINT waited for the backoff"
+        assert_pending(interrupted.returncode, stdout, observed + stderr, proposal)
+        assert post_statuses(observed + stderr) == [409]
+    assert call(2, "approvals", "show", proposal)["outcome"] == "pending"
+
     reviewer = subprocess.Popen(argv, cwd=state, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        pending_input = b""
-        with selectors.DefaultSelector() as selector:
-            selector.register(reviewer.stderr, selectors.EVENT_READ)
-            while time.monotonic() - started < 5:
-                if not selector.select(timeout=0.25):
-                    continue
-                chunk = os.read(reviewer.stderr.fileno(), 8192)
-                if not chunk:
-                    raise AssertionError("reviewer exited before emitting the retained-work 409")
-                pending_input += chunk
-                if any(
-                    event.get("kind") == "request" and event.get("http_status") == 409
-                    for event in trace_events(pending_input)
-                ):
-                    break
-            else:
-                raise AssertionError("reviewer did not observe a retained-work 409")
-
+        pending_input = wait_for_request(reviewer, "POST", "/proposals/{id}/approve", 409)
         state_before = call(2, "approvals", "show", proposal)
         assert state_before["outcome"] == "pending"
         assert call(2, "read", "target")["version"] == 1
@@ -94,15 +99,45 @@ def check(cli, origin, state):
         assert receipt["resulting_revisions"] == [{"id": "target", "version": 2}]
         target = call(2, "read", "target")
         assert target["title"] == "Reviewed" and target["version"] == 2
-        events = list(trace_events(pending_input + stderr))
-        writes = [event for event in events if event.get("kind") == "request"
-                  and event.get("request_method") == "POST"]
-        assert [event.get("http_status") for event in writes] == [409, 200], writes
+        assert post_statuses(pending_input + stderr) == [409, 200]
         return (time.monotonic() - released_at) * 1000
     finally:
         if reviewer.poll() is None:
             reviewer.terminate()
             reviewer.wait(timeout=5)
+
+
+def assert_pending(code, stdout, stderr, proposal):
+    assert code == 3 and not stdout, (code, stdout, stderr)
+    assert b"remains pending" in stderr, stderr
+    assert f"tix approvals show {proposal}".encode() in stderr, stderr
+    assert f"tix approve {proposal}".encode() in stderr, stderr
+
+
+def wait_for_request(process, method, route, status, *, count=1):
+    observed = b""
+    deadline = time.monotonic() + 5
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stderr, selectors.EVENT_READ)
+        while time.monotonic() < deadline:
+            if not selector.select(timeout=0.25):
+                continue
+            chunk = os.read(process.stderr.fileno(), 8192)
+            if not chunk:
+                break
+            observed += chunk
+            matches = sum(event.get("kind") == "request"
+                   and event.get("request_method") == method
+                   and event.get("request_route") == route
+                   and event.get("http_status") == status for event in trace_events(observed))
+            if matches >= count:
+                return observed
+    raise AssertionError(f"reviewer did not observe {method} {route} {status}: {observed!r}")
+
+
+def post_statuses(data):
+    return [event.get("http_status") for event in trace_events(data)
+            if event.get("kind") == "request" and event.get("request_method") == "POST"]
 
 
 def trace_events(data):

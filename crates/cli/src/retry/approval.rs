@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -45,6 +48,7 @@ pub(super) fn recover(
         id,
         route: format!("/proposals/{id}"),
         principal,
+        waiting: false,
     };
     let reason = match cause {
         Cause::RetainedWork => "retained_work",
@@ -60,13 +64,43 @@ pub(super) fn recover(
             "unresolved"
         },
     );
-    Some(observed.ok_or_else(|| unresolved(id)))
+    Some(observed.ok_or_else(|| {
+        if flow.waiting && (interrupted() || Instant::now() >= flow.recovery.deadline()) {
+            pending(id)
+        } else {
+            unresolved(id)
+        }
+    }))
 }
 
 fn unresolved(id: &str) -> CliError {
     unknown_outcome(format!(
         "Approval for proposal {id} could not be verified. Run tix approvals show {id} and check the target and reviewed version before attempting another approval."
     ))
+}
+
+fn pending(id: &str) -> CliError {
+    unknown_outcome(format!(
+        "Approval for proposal {id} was last observed pending. Run tix approvals show {id} to check the decision. When retained work finishes, rerun tix approve {id} if the proposal remains pending and the reviewed version still matches."
+    ))
+}
+
+fn interrupted() -> bool {
+    #[cfg(not(test))]
+    return crate::session::SignalHandler::interrupted();
+    #[cfg(test)]
+    false
+}
+
+fn wait_for_approval(delay: Duration) {
+    let deadline = Instant::now() + delay;
+    while !interrupted() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
 }
 
 struct Approval<'a, 'transport> {
@@ -78,6 +112,7 @@ struct Approval<'a, 'transport> {
     id: &'a str,
     route: String,
     principal: String,
+    waiting: bool,
 }
 
 impl Approval<'_, '_> {
@@ -101,6 +136,7 @@ impl Approval<'_, '_> {
                 .as_str()
                 .is_none_or(|proposer| proposer.is_empty() || proposer == self.principal)
         {
+            self.waiting = false;
             return None;
         }
         Some(proposal)
@@ -119,51 +155,70 @@ impl Approval<'_, '_> {
             return None;
         }
         let ticket = ticket?;
+        #[cfg(not(test))]
+        let _signals = crate::session::SignalHandler::install().ok()?;
+        self.waiting = true;
         let status_route = format!("/tasks/{}/status", ticket.id);
         let node_route = format!("/nodes/{}", ticket.id);
         loop {
+            if interrupted() {
+                return None;
+            }
             let status = self.read(&status_route)?;
             let node = self.read(&node_route)?;
             if status["id"] != ticket.id
                 || node["id"] != ticket.id
                 || node["version"] != ticket.base
             {
+                self.waiting = false;
                 return None;
             }
-            match status["status"].as_str()? {
-                "completed" => break,
-                "claimed" | "open" => {}
-                _ => return None,
+            match status["status"].as_str() {
+                Some("completed") => break,
+                Some("claimed" | "open") => {}
+                _ => {
+                    self.waiting = false;
+                    return None;
+                }
             }
-            if !self.recovery.pause(&Transient {
-                reason: "retained_work",
-                retry_after: Duration::ZERO,
-                not_sent: true,
-                error: unresolved(self.id),
-            }) {
+            if !self.recovery.pause_with(
+                &Transient {
+                    reason: "retained_work",
+                    retry_after: Duration::ZERO,
+                    not_sent: true,
+                    error: unresolved(self.id),
+                },
+                wait_for_approval,
+            ) || interrupted()
+            {
                 return None;
             }
             proposal = self.proposal()?;
-            if intent_digest(&proposal)? != digest {
+            if intent_digest(&proposal) != Some(digest) {
+                self.waiting = false;
                 return None;
             }
             if proposal["outcome"] != "pending" {
+                self.waiting = false;
                 return confirm(proposal, &self.principal, Some(&ticket));
             }
         }
         // Recheck the exact proposal and scope immediately before the sole
         // retry. The server atomically rechecks authorization and node version.
         proposal = self.proposal()?;
-        if intent_digest(&proposal)? != digest {
+        if intent_digest(&proposal) != Some(digest) {
+            self.waiting = false;
             return None;
         }
         if proposal["outcome"] != "pending" {
+            self.waiting = false;
             return confirm(proposal, &self.principal, Some(&ticket));
         }
         let deadline = self.recovery.deadline();
-        if Instant::now() >= deadline {
+        if interrupted() || Instant::now() >= deadline {
             return None;
         }
+        self.waiting = false;
         let _ = (self.exchange)(self.request, self.url, Some(deadline), true);
         let receipt = self.proposal()?;
         if intent_digest(&receipt)? != digest {

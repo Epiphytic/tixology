@@ -37,7 +37,7 @@ def check_host(open_host, preview):
             "--test", "workflow_role_preview",
         ]
         if preview:
-            command.extend(["--", "--include-ignored"])
+            command.extend(["--features", "workflow-role-preview", "--", "--include-ignored"])
         subprocess.run(command, env=env, check=True)
 
 
