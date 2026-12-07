@@ -2035,7 +2035,7 @@ f: :agentActivityPlan, :taskActionEvidencePr, :boundHostActivityChange, :boundGi
 on: :localAgentActivityDashboard, wf:, wa:, rg:;
 n: 'Implements phase 5 of the agent activity dashboard plan. Adds a local browser session and read-scoped views for phases, tix, timelines and runs. Adds current claim fields to the scoped status endpoint. Updates both repository graphs and records the verified merge of PR 58.';
 n: 'The dashboard fixtures check session exchange, access loss, hidden prerequisites, action cursor resync, status watch invalidation, unknown events, parallel runs and removal of an enrolled detached worktree. The signed status fixture checks reassignment, expiry and read scope on native SQLite and local workerd.';
-ev: c:52a055f3dea4bccccc2939331ba5dc110b639e47, c:1454e5cfaafbd3e0b8f873ecb1b1ded1a6638734, c:17c340a5a25a6f2a6fa574232bd956b358aa6b62,
+ev: <pull/64>, c:52a055f3dea4bccccc2939331ba5dc110b639e47, c:d31ed792af4a2433110401c7a207eefa8fbf4b21,
   b:crates\/cli\/README.md\#open-the-local-dashboard, b:crates\/cli\/tests\/dashboard.rs, cs:dashboard\/native_tests.rs,
   qa:dashboard_browser.mjs, qa:README.md\#local-dashboard, test:watch.rs, <pull/58>, c:94417c5d5cae18a999ad21f3bf573f25f01f8011, st:, ht:, ot:.
 
