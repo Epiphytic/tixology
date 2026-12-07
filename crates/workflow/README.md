@@ -171,9 +171,9 @@ For either built-in workflow, the enrolled builder signs
 revision, an idempotency key, and the same `enrollment_grant_id` recorded at
 enrollment. Include an `artifact` object with `base` and `head` Git commit
 hashes, the lowercase `sha256` of the patch bytes, and the UTF-8 `patch`.
-Generate a patch with `git diff --binary --no-ext-diff BASE HEAD`. The patch
-limit is 32 KiB and the signed JSON envelope limit is 64 KiB, including any
-JSON escaping.
+Generate the patch with `git diff --binary --no-ext-diff --no-textconv BASE HEAD`.
+The patch limit is 32 KiB and the signed JSON envelope limit is 64 KiB,
+including any JSON escaping.
 
 The server hashes the supplied bytes and commits the immutable patch,
 transition receipt, and `ontology-ready` state together. Sign a new request
@@ -185,10 +185,11 @@ transition.
 
 Readers with task read authority can discover the digest and other artifact
 metadata at `GET /tasks/ID/workflow` and retrieve the bytes at
-`GET /tasks/ID/workflow/artifacts/SHA256`. A reviewer can hash the returned
-bytes and compare the patch against the declared base and head. The server
-validates the byte digest and records the builder's signed commit IDs.
-Ontology review and role dispatch need their own adapters.
+`GET /tasks/ID/workflow/artifacts/SHA256`. The server validates the byte
+digest and records the builder's signed commit IDs. The ontology-review
+adapter must verify that the retrieved patch matches the declared base and
+head before it can record approval. Ontology review and role dispatch need
+their own adapters.
 
 Use `python3 qa/workflow_artifact_recovery.py` from the repository root to
 verify retrieval and replay across abrupt host restarts on SQLite and local
