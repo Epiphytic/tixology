@@ -3682,6 +3682,15 @@ v: 'The workflow engine passed 18 default tests and 19 preview tests. Feature pr
 v: 'The SQLite workflow_role_storage suite passed 13 tests. Seven deliberate mutations failed the storage checks. They covered required and exact grant caps, minimum and maximum duration, post-submit claims, receipt generation and receipt issuance. The native crate passed 15 unit and 33 HTTP tests. The local workerd migration fixture on SQLite 3.54.1 verified that schema 25 to 26 preserves the old pin, submission receipt and artifact on signed readback.';
 v: 'Both default real HTTP hosts passed 147 shared conformance cases with 18 opt-in cases skipped. The dedicated opt-in harness additionally ran the complete signed builder lease fixture on each separately built preview host.'.
 
+:retainArchivedBuilderRolePreview a d:;
+l: 'Read stored builder lease previews and replay shared receipts on a default host';
+in: :w2cBuilderRoleLeasePreviewChange;
+on: :workflowBuilderRoleLeasePreview, :workflowRuntimePinning, :workflowProjectActivation;
+n: 'Parse a stored preview.1 graph as archive data. Check its family, version and canonical digest before exposing metadata. Scoped readback shows preserved pin, attempt and receipt history. Preserve exact activation and acceptance replay and the exact shared phase intake and enrollment receipts under current authority. Treat fresh workflow execution as requiring the opt-in host.';
+ev: c:3e2b2259df8986232228a68b8d2ee63dab8a0840, b:crates\/workflow\/src\/lib.rs,
+  b:crates\/domain\/src\/workflow_packages.rs, b:crates\/domain\/src\/workflow_events.rs,
+  b:crates\/domain\/src\/workflow_activations.rs, qa:workflow_preview_downgrade.py.
+
 :isolateBuilderRoleLeasePreview a d:;
 l: 'Compile and explicitly activate one exact test package';
 in: :w2cBuilderRoleLeasePreviewChange;
@@ -4520,8 +4529,15 @@ n: 'GitHub retargeted and retitled the existing draft for cumulative review agai
 n: 'The consolidated review starts from the published PR 77 head 485e13a. Its ancestry contains the original catalog branch and every published draft head for PRs 65 through 77. The integration also includes the reconciled runtime and catalog ancestry. GitHub recorded PR 63 and PRs 65 through 77 as open drafts at this review point. Each earlier PR retains its own status and historical evidence.';
 n: 'The consolidated tree keeps workflow-role-preview off by default. Ordinary unpinned acceptance and supported operations on existing pins retain their scope. The eleven exact preview packages and their adapters remain behind the feature. Each preview package requires current explicit activation for a fresh pin. This includes the existing phase coverage and builder readiness scopes.';
 v: 'On the cumulative revision 4fd9edc, the default package checks and signed default-denial cases passed on native SQLite and local workerd. Separately built opt-in hosts each passed eight signed builder, reviewer and rework cases, then the integration, hold, task authorization, dispatch, single-parent integration, terminal closeout, changed-head recovery, phase child, declared coverage and builder readiness fixtures.';
+v: 'The broad signed QA at 4fd9edc passed 96 tests with 22 ignored on each default host and 148 tests with 24 ignored on each opt-in host. The full mode runs use python3 qa/run.py and python3 qa/run.py --workflow-role-preview.';
+v: 'The archive reconciliation through f97de72 passed the signed restart fixtures on native SQLite and local workerd. They exercise package versions 1.0.0, preview.1 and preview.11 with separately built default and preview hosts. Both hosts preserved existing pin and activation readback and exact supported receipts. The preview.11 tests preserve the original target and owning phase and reject a changed request, a different actor or a fresh hosted acceptance. The preview.1 downgrade checks stored builder attempt, lease and submission records and phase intake and enrollment replay under current scope. Preview-specific execution routes still return 404 on default hosts.';
+v: 'The native schema-23 migration fixture now seeds the historical rows directly before exercising the real upgrade. The focused test passed after it stopped running a newer preview phase handler against the obsolete schema.';
 ev: c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574, c:b3f5e7c7fc0df7b25a39869e10f31c4484bf6467,
   c:4fd9edcfc22877c5b99801fe7329aa60badcc24b, c:b8e19a20d656d0b11f8a1865eaf941fea443762d,
+  c:af52c36e395b25a85e2f7a288af7d92d58df8f3d, c:9b1fd20b0a987d11d16d0581ec9e168751742bad,
+  c:f97de72359f5ed025a670eded5c5e64378381209,
+  b:crates\/domain\/src\/workflow_integration_target.rs, b:crates\/native\/src\/store.rs,
+  qa:workflow_preview_gate.py, qa:workflow_preview_downgrade.py, qa:run.py,
   c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c, c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:c20da280b6c4dcc4dece9e12e62b0483f81c2084,
   c:1a73b2aa91333a111bab3b693fc43b9c2f337369, c:024ef29bb270531292adae4ec55634f2b6ddba60,
   c:dc77ad5813a58294f3faec070c50848d659f1d10, c:0fa062518ac8d676d178a1fcb9cb24fabb612360,
