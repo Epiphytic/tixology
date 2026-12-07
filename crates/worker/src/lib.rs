@@ -383,6 +383,8 @@ pub struct Project {
     state: State,
     storage: Rc<Storage>,
     initialized: Cell<bool>,
+    #[cfg(feature = "workflow-role-preview")]
+    builder_wakes_armed: Cell<bool>,
     // Hold through commit and publication so a concurrent subscription or
     // authority mutation cannot interleave with delivery of the committed batch.
     transaction_order: Mutex<()>,
@@ -398,6 +400,8 @@ impl DurableObject for Project {
             storage: Rc::new(state.storage()),
             state,
             initialized: Cell::new(false),
+            #[cfg(feature = "workflow-role-preview")]
+            builder_wakes_armed: Cell::new(false),
             transaction_order: Mutex::new(()),
             remote_trust: federation::RemoteTrust::default(),
             #[cfg(feature = "storage-probe")]
@@ -484,6 +488,8 @@ impl DurableObject for Project {
             return error_response("authentication event expired", 401);
         }
         self.initialize(&sql)?;
+        #[cfg(feature = "workflow-role-preview")]
+        self.arm_builder_wakes_on_activation().await?;
         #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "GET" && input.route == "/_storage-probe" {
             return probe::run(&self.storage, &sql);
@@ -688,12 +694,24 @@ impl DurableObject for Project {
                             .map_err(database_error)?
                             .map(|deadline| deadline.max(now + 1));
                     }
-                    deadline.into_iter().chain(holds).min()
+                    let mut wakes =
+                        tixology_domain::next_builder_wake_deadline(&db).map_err(database_error)?;
+                    if wakes.is_some_and(|due| due <= now) {
+                        let now_micros = js_sys::Date::now() as i64 * 1000;
+                        tixology_domain::expire_due_builder_wakes(&db, now_micros)
+                            .map_err(database_error)?;
+                        wakes = tixology_domain::next_builder_wake_deadline(&db)
+                            .map_err(database_error)?
+                            .map(|deadline| deadline.max(now + 1));
+                    }
+                    deadline.into_iter().chain(holds).chain(wakes).min()
                 };
                 rearm(&storage, deadline, watch_deadline).await?;
                 Ok(())
             })
             .await?;
+        #[cfg(feature = "workflow-role-preview")]
+        self.builder_wakes_armed.set(true);
         let events = events.take();
         self.publish(&events).await;
         Response::ok("")
@@ -782,6 +800,7 @@ fn unix_seconds() -> i64 {
     (js_sys::Date::now() / 1000.0) as i64
 }
 
+// Call after project schema initialization, including on read-only activation.
 fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
     let lease = next_deadline(db).map_err(database_error)?;
     let action = next_action_deadline(db).map_err(database_error)?;
@@ -790,6 +809,11 @@ fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
     let deadline = deadline
         .into_iter()
         .chain(tixology_domain::next_builder_hold_deadline(db).map_err(database_error)?)
+        .chain(
+            tixology_domain::next_builder_wake_deadline(db)
+                .map_err(database_error)?
+                .map(|deadline| deadline.max(unix_seconds() + 1)),
+        )
         .min();
     Ok(deadline)
 }
@@ -821,6 +845,31 @@ fn live_watches(sockets: Vec<WebSocket>) -> impl Iterator<Item = (WebSocket, Sub
 }
 
 impl Project {
+    #[cfg(feature = "workflow-role-preview")]
+    async fn arm_builder_wakes_on_activation(&self) -> Result<()> {
+        if self.builder_wakes_armed.get() {
+            return Ok(());
+        }
+
+        let sql = self.storage.sql();
+        let storage = Rc::clone(&self.storage);
+        let watch_deadline = self.next_watch_deadline();
+        self.storage
+            .transaction(move |_| async move {
+                let db = Sqlite(&sql);
+                if tixology_domain::next_builder_wake_deadline(&db)
+                    .map_err(database_error)?
+                    .is_some()
+                {
+                    rearm(&storage, project_deadline(&db)?, watch_deadline).await?;
+                }
+                Ok(())
+            })
+            .await?;
+        self.builder_wakes_armed.set(true);
+        Ok(())
+    }
+
     async fn persist_authority(
         &self,
         snapshot: AuthoritySnapshot,

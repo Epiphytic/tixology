@@ -1,6 +1,6 @@
 use super::{
-    ARTIFACT_READY, BUILDER, EnrollmentBinding, Failure, FreshBuilderClaim, Operation, READ,
-    StoredNode, not_found, stale, tree,
+    ARTIFACT_READY, BUILDER, BuilderScope, EnrollmentBinding, Failure, FreshBuilderClaim,
+    Operation, READ, StoredNode, not_found, stale, tree,
 };
 use crate::{
     validate_id, workflow_events::digest_json, workflow_registry::PHASE_CHILD_PREVIEW_DIGEST,
@@ -118,11 +118,11 @@ impl Operation<'_> {
         Ok(node)
     }
 
-    fn ready_builder_candidate(
+    pub(super) fn managed_builder_scope(
         &self,
         grant_id: &str,
         checked_package: &mut bool,
-    ) -> Result<Option<Value>, Failure> {
+    ) -> Result<Option<(StoredNode, EnrollmentBinding, BuilderScope)>, Failure> {
         // Resolve only an exact node on the candidate's branch, never a prefix scan.
         let Some(current) = self
             .query(
@@ -130,8 +130,12 @@ impl Operation<'_> {
                  FROM grants grant JOIN nodes node ON node.path = grant.branch
                  JOIN task_workflow_pins pin ON pin.task_id = node.id AND pin.digest = ?2
                  LEFT JOIN task_work_state work ON work.task_id = node.id
-                 WHERE grant.id = ?1",
-                &[json!(grant_id), json!(PHASE_CHILD_PREVIEW_DIGEST)],
+                 WHERE grant.id = ?1 AND grant.recipient = ?3",
+                &[
+                    json!(grant_id),
+                    json!(PHASE_CHILD_PREVIEW_DIGEST),
+                    json!(self.req.principal),
+                ],
             )?
             .pop()
         else {
@@ -155,6 +159,18 @@ impl Operation<'_> {
             revision,
         };
         let scope = self.scoped_rework_builder(&binding, &node, None, grant_id)?;
+        Ok(Some((node, binding, scope)))
+    }
+
+    fn ready_builder_candidate(
+        &self,
+        grant_id: &str,
+        checked_package: &mut bool,
+    ) -> Result<Option<Value>, Failure> {
+        let Some((node, binding, scope)) = self.managed_builder_scope(grant_id, checked_package)?
+        else {
+            return Ok(None);
+        };
         let attempt = scope.rework.as_ref().ok_or_else(Failure::internal)?.attempt;
         let lease = self.fresh_builder_lease(
             &node,
@@ -172,7 +188,7 @@ impl Operation<'_> {
             "path": node.path,
             "priority": node.priority,
             "workflow_digest": binding.digest,
-            "expected_revision": revision,
+            "expected_revision": binding.revision,
             "expected_state": ARTIFACT_READY,
             "role": BUILDER,
             "attempt": attempt,

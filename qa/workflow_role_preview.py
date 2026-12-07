@@ -34,7 +34,8 @@ PHASE_CHILD_PREVIEW_DIGEST = "cae5404122cbd5068d9b217a0d1261594109dfeb644721d202
 PHASE_CHILD_PREVIEW_RULE = b'w:version "2.0.0-role-lease-preview.11"'
 PHASE_COVERAGE_MARKER = b"invalid phase coverage child evidence"
 BUILDER_READY_MARKER = b"invalid builder-ready pagination query"
-CURRENT_PREVIEW_SCHEMA = 38
+BUILDER_WAKE_MARKER = b"invalid builder wake query"
+CURRENT_PREVIEW_SCHEMA = 39
 PREVIEW_RULE = b"w:requireTrue w:currentRevision, w:activeRoleLease"
 WORKER = ROOT / "crates/worker"
 PREVIEW_OUTPUT = "target/role-preview-dist"
@@ -52,6 +53,8 @@ UPGRADE_TESTS = {
 
 def check_binary(path, preview):
     data = path.read_bytes()
+    # Migration 0039 uses this public digest to preserve exact frozen pins in both builds.
+    assert PHASE_CHILD_PREVIEW_DIGEST.encode() in data, (path, PHASE_CHILD_PREVIEW_DIGEST)
     for exact in (PREVIEW_RULE, PREVIEW_DIGEST.encode(), REVIEWED_PREVIEW_RULE,
                   REVIEWED_PREVIEW_DIGEST.encode(), REWORK_PREVIEW_RULE,
                   REWORK_PREVIEW_DIGEST.encode(), INTEGRATION_PREVIEW_RULE,
@@ -61,8 +64,8 @@ def check_binary(path, preview):
                   SINGLE_PARENT_INTEGRATION_PREVIEW_RULE, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST.encode(),
                   CLOSEOUT_PREVIEW_RULE, CLOSEOUT_PREVIEW_DIGEST.encode(),
                   CHANGED_HEAD_PREVIEW_RULE, CHANGED_HEAD_PREVIEW_DIGEST.encode(),
-                  PHASE_CHILD_PREVIEW_RULE, PHASE_CHILD_PREVIEW_DIGEST.encode(), PHASE_COVERAGE_MARKER,
-                  BUILDER_READY_MARKER):
+                  PHASE_CHILD_PREVIEW_RULE, PHASE_COVERAGE_MARKER, BUILDER_READY_MARKER,
+                  BUILDER_WAKE_MARKER):
         assert (exact in data) == preview, (path, exact)
 
 

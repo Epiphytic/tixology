@@ -65,6 +65,8 @@ pub use watch::{
     WatchEvent, WatchFilter, authorize_federated_watch, authorize_federated_watch_event,
     authorize_watch, authorize_watch_event, drain_watch_events,
 };
+#[cfg(feature = "workflow-role-preview")]
+pub use workflow_role_preview::{expire_due_builder_wakes, next_builder_wake_deadline};
 
 pub use tixology::MAX_BODY_BYTES;
 
@@ -100,6 +102,8 @@ pub const MIGRATION_PHASE_ACCEPTANCE: &str =
     include_str!("../../../migrations/0014_phase_acceptance.sql");
 
 pub const ACTION_SCHEMA_VERSION: u32 = 15;
+#[cfg(feature = "workflow-role-preview")]
+pub const BUILDER_WAKE_SCHEMA_VERSION: u32 = 39;
 pub const MIGRATION_ACTIONS: &str = include_str!("../../../migrations/0015_task_actions.sql");
 
 const MIGRATION_TASK_PRIORITY: &str = include_str!("../../../migrations/0016_task_priority.sql");
@@ -143,6 +147,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0036_workflow_phase_child_integration.sql"),
     include_str!("../../../migrations/0037_workflow_phase_coverage.sql"),
     include_str!("../../../migrations/0038_workflow_builder_ready_index.sql"),
+    include_str!("../../../migrations/0039_workflow_builder_direct_wake.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -605,6 +610,12 @@ fn dispatch_with_context(
         ("GET", ["workflow", "builder-ready"]) => {
             return operation
                 .ready_preview_builders()
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["workflow", "builder-ready", "changes"]) => {
+            return operation
+                .read_preview_builder_wake()
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["exports", "jsonld" | "yaml" | "turtle"]) => {

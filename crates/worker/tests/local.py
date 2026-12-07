@@ -54,7 +54,8 @@ def check(port, method, path, status, node=None, response_node=None, signer=None
 
 
 @contextmanager
-def running(config, state, enabled, jwt_config=None, cold_root=None, federated_config=None, *, crash_on_exit=False):
+def running(config, state, enabled, jwt_config=None, cold_root=None, federated_config=None, *,
+            crash_on_exit=False, operator=OPERATOR):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -69,7 +70,7 @@ def running(config, state, enabled, jwt_config=None, cold_root=None, federated_c
             command += [
                 "--var", "TIXOLOGY_LOCAL_SPIKE:1",
                 "--var", f"TIXOLOGY_ORIGIN:http://127.0.0.1:{port}",
-                "--var", f"TIXOLOGY_OPERATOR:{OPERATOR}",
+                "--var", f"TIXOLOGY_OPERATOR:{operator}",
             ]
         if jwt_config is not None:
             command += ["--var", f"TIXOLOGY_JWT_CONFIG:{jwt_config}"]
@@ -879,7 +880,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         assert json.loads(retry) == migrated
         assert {"source_transition", "source_event_id", "source_workflow_digest"}.isdisjoint(migrated)
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (38,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (39,)
         assert db.execute("SELECT task_id, source_transition FROM workflow_pin_migrations").fetchall() == [
             ("upgrade-pin", None)
         ]
@@ -924,7 +925,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         check(port, "GET", f"{pending}/workflow/artifacts/{artifact_sha}", 200,
               response_node={"event_id": event_id, "patch": patch}, signer=signer)
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (38,)
+        assert db.execute("SELECT version FROM tixology_schema").fetchone() == (39,)
         assert db.execute("SELECT COUNT(*) FROM workflow_attempts").fetchone() == (0,)
 
 

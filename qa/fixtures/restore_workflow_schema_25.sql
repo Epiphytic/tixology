@@ -1,4 +1,9 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TRIGGER IF EXISTS workflow_attempts_builder_wake;
+DROP TRIGGER IF EXISTS workflow_role_lease_claims_builder_wake;
+DROP TRIGGER IF EXISTS workflow_attempt_receipts_builder_wake;
+DROP TABLE IF EXISTS workflow_builder_lease_tickets;
+DROP TABLE IF EXISTS workflow_builder_wake_versions;
 DROP INDEX IF EXISTS grants_builder_ready_seek;
 DROP TRIGGER IF EXISTS workflow_phases_coverage_epoch_replace_guard;
 DROP TRIGGER IF EXISTS workflow_phases_coverage_epoch_identity_guard;
