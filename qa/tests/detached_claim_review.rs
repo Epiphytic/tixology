@@ -314,3 +314,112 @@ fn legacy_readiness_prevents_detach_and_revoked_hold_owner_allows_coordinator_re
     assert_eq!(readback["state"], "requeued");
     assert_eq!(readback["coordinator_recovery"], true);
 }
+
+#[test]
+fn revoked_review_context_cannot_replay_and_another_reviewer_can_acquire() {
+    let p = setup();
+    let old = claim(&p);
+    request(&p, 2, "submit", submit(&old, "bounded"), 200);
+    let acquired = request(
+        &p,
+        3,
+        "acquire",
+        json!({
+            "handoff_operation_id":"bounded","operation_id":"before-revoke","lease_seconds":900,
+        }),
+        200,
+    );
+    p.check(1, "POST", "/grants/role-3/revoke", None, 200);
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"retained-read","recipient":pubkey(3),"parent_id":"root-task",
+            "branch":"/task/reviewed/","actions":["read"],"delegable":false,
+        })),
+        201,
+    );
+    assert_eq!(p.check(3, "GET", REVIEW, None, 200)["state"], "reviewing");
+    p.check(
+        3,
+        "GET",
+        &format!("{REVIEW}/receipts/before-revoke"),
+        None,
+        404,
+    );
+    request(
+        &p,
+        3,
+        "decision",
+        json!({"handoff_operation_id":"bounded","operation_id":"revoked-decision",
+        "review_generation":acquired["review_generation"],"decision":"accepted","evidence":"Prior reviewer revoked"}),
+        403,
+    );
+    let successor = request(
+        &p,
+        5,
+        "acquire",
+        json!({
+            "handoff_operation_id":"bounded","operation_id":"after-revoke","lease_seconds":900,
+        }),
+        200,
+    );
+    assert_ne!(
+        successor["review_generation"],
+        acquired["review_generation"]
+    );
+}
+
+#[test]
+fn detached_review_queue_handoff_cursor_can_fetch_second_page_in_scope() {
+    let p = Project::new();
+    p.bootstrap();
+    for (key, actions) in [(2, vec!["read", "claim"]), (3, vec!["read", "approve"])] {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("page-role-{key}"),"recipient":pubkey(key),"parent_id":"root-task",
+                "branch":"/task/page/","actions":actions,"delegable":false,
+            })),
+            201,
+        );
+    }
+    for index in 0..=50 {
+        let id = format!("page-{index:02}");
+        let task = format!("/tasks/{id}");
+        p.check(
+            1,
+            "POST",
+            "/nodes",
+            Some(json!({
+                "id":id,"path":format!("/task/page/{id}/"),"title":id
+            })),
+            201,
+        );
+        let lease = p.check(
+            2,
+            "POST",
+            &format!("{task}/claim"),
+            Some(json!({"lease_seconds":900})),
+            200,
+        );
+        p.check(
+            2,
+            "POST",
+            &format!("{task}/detached-review/submit"),
+            Some(submit(&lease, "paging")),
+            200,
+        );
+    }
+    let queue = "/tasks/detached-review/queue";
+    let page = p.check(3, "GET", queue, None, 200);
+    assert_eq!(page["reviews"].as_array().unwrap().len(), 50);
+    let after = page["next"].as_str().unwrap();
+    let tail = p.check(3, "GET", &format!("{queue}?after={after}"), None, 200);
+    assert_eq!(tail["reviews"].as_array().unwrap().len(), 1);
+    assert_eq!(tail["reviews"][0]["task_id"], "page-50");
+    assert!(tail["next"].is_null());
+}

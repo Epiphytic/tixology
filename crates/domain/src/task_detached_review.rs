@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Db, Failure, Operation,
-    authority::{APPROVE, READ, WRITE, validate_principal},
+    authority::{APPROVE, CLAIM, READ, WRITE, validate_principal},
     forest::{StoredNode, not_found, tree},
     phase_acceptance::validate_revision,
     tasks::claim_id,
@@ -194,7 +194,7 @@ impl Operation<'_> {
              CROSS JOIN task_detached_review r INDEXED BY task_detached_review_queue
              WHERE r.state IN ('awaiting_review', 'reviewing', 'held', 'accepted')
                AND r.path>?1 AND r.path>=scope.value
-               AND r.path < substr(scope.value,1,length(scope.value)-1) || '0' 
+               AND r.path < substr(scope.value,1,length(scope.value)-1) || '0'
                AND (
                    (r.state IN ('awaiting_review','reviewing') AND r.owner<>?2
                      AND EXISTS (SELECT 1 FROM json_each(?4) g WHERE substr(r.path,1,length(g.value))=g.value))
@@ -209,8 +209,7 @@ impl Operation<'_> {
         )?;
         let next = if rows.len() > PAGE_SIZE {
             rows.truncate(PAGE_SIZE);
-            rows.last()
-                .map_or(Value::Null, |row| row["task_id"].clone())
+            rows.last().map_or(Value::Null, |row| row["path"].clone())
         } else {
             Value::Null
         };
@@ -233,11 +232,20 @@ impl Operation<'_> {
         id: &str,
         op: &str,
     ) -> Result<Value, Failure> {
-        self.detached_node(id, READ)?;
+        let node = self.detached_node(id, READ)?;
         let row = self
             .detached_receipt(id, op)?
             .filter(|r| r["actor"] == self.req.principal)
             .ok_or_else(not_found)?;
+        let action = match row["action"].as_str() {
+            Some("submit" | "hold") => CLAIM,
+            Some("acquire" | "decision") => APPROVE,
+            Some("resume" | "closeout") => WRITE,
+            _ => return Err(Failure::internal()),
+        };
+        if !self.permitted_for(&self.req.principal, "task", &node.path, action)? {
+            return Err(not_found());
+        }
         serde_json::from_str(row["response"].as_str().ok_or_else(Failure::internal)?)
             .map_err(|_| Failure::internal())
     }
@@ -301,7 +309,7 @@ impl Operation<'_> {
         id: &str,
         hold: bool,
     ) -> Result<Value, Failure> {
-        let node = self.detached_node(id, READ)?;
+        let node = self.detached_node(id, CLAIM)?;
         let input: Release = self.parse()?;
         evidence(&input.evidence)?;
         if !valid_sha256(&input.claim_id) || !valid_sha256(&input.generation) || input.revision <= 0
