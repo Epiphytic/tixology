@@ -4725,8 +4725,10 @@ ev: b:crates\/domain\/src\/workflow_role_preview\/builder_ready.rs,
 
 :history :includes :poolWorkerdInspectorIsolationChange.
 
-:poolWorkerdInspectorIsolationChange a :Change;
-l: 'fix(test): isolate the local Workerd inspector socket';
+:poolWorkerdInspectorIsolationChange a pr:;
+l: "fix(test): isolate the local workerd inspector socket";
+no: 80; :url <pull/80>; s: "open";
+ev: <pull/80/files>, c:b7d4dcf975b1303f7fe0cb4532d1852e2c62c7c0;
 f: :w2dBuilderScopeWakePreviewChange;
 on: :localWorkerdFixtureIsolation, :runtime, rg:;
 n: 'Local Wrangler fixtures use inspector port 0 so workerd allocates the inspector proxy socket at bind time. Independently hosted fixture state and the existing HTTP listener configuration remain in use.';

@@ -102,7 +102,7 @@ l: "Separate inspector bindings for concurrent local Workerd fixtures";
 c: "Each local test harness launch asks workerd to allocate an inspector proxy port at bind time. Concurrent Wrangler fixtures with separate state directories can serve HTTP requests independently. Restarting one fixture leaves the other running. Stopping either session closes its HTTP listener.";
 i: wt:local.py;
 t: wt:fixture_overlap.py;
-r:seeAlso :poolWorkerdInspectorIsolationChange.
+r:seeAlso :poolWorkerdInspectorIsolationChange, <https://github.com/Epiphytic/tixology/pull/80/files>.
 
 :migrations a k:;
 u: :runtime;
