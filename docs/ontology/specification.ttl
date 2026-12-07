@@ -409,7 +409,8 @@ c: "The release includes a native service, a Cloudflare Worker, an agent CLI and
 i: gh:release.yml, <Makefile>, qa:run.py, qa:profile.py,
   <crates/native/scripts/baseline.py>;
 t: rc:, gs:test_workflows.py,
-  q:release.rs, qa:README.md.
+  q:release.rs, qa:README.md;
+r:seeAlso :privateRunnerFleetRecovery.
 
 :cliReleasePublication a k:;
 u: :release;
@@ -421,6 +422,14 @@ i: gh:release.yml, gs:release.py, gs:publish.sh,
 t: rc:, gs:test_workflows.py,
   gs:test_release.py, gs:test_release_inputs.py, gs:test_publish.py;
 r:seeAlso :boundHostActivityChange, :officialWorkflowSourceInventory, :w2bInitialSourceInventoryChange.
+
+:privateRunnerFleetRecovery a k:;
+u: :release;
+l: 'Restore the Epiphytic private runner fleet';
+c: 'The maintainer authorizes agents to diagnose and repair the Epiphytic private runners when necessary. Use the existing local fleet configuration in the checkout of Epiphytic/.github. An agent can apply a verified repair without a new maintainer approval. Check that the fleet accepts and finishes jobs after the repair. Record the cause, verification and result on the affected tix.';
+i: <AGENTS.md#trigger-a-cli-release>;
+t: <https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml>;
+r:seeAlso :cliReleasePublication, :orgRunnerFleet, :runnerFleetRecoveryAuthorityChange, <https://github.com/Epiphytic/tixology/pull/85/files>.
 
 :cliInstaller a k:;
 u: :release;

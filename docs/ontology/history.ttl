@@ -4803,6 +4803,27 @@ n: 'Treat process state Z as an exited process. Keep the user ID and start time 
 ev: c:0273d8183eceea69959d6656acb8bd0b7555187a, <https://github.com/Epiphytic/tixology/blob/0273d8183eceea69959d6656acb8bd0b7555187a/crates/cli/src/lifecycle.rs>,
   <https://github.com/Epiphytic/tixology/blob/0273d8183eceea69959d6656acb8bd0b7555187a/qa/credential_gc.py>, <actions/runs/47890957792>.
 
+:history :includes :runnerFleetRecoveryAuthorityChange.
+
+:runnerFleetRecoveryAuthorityChange a pr:;
+l: "docs(agents): authorize private runner repairs";
+no: 85; :url <pull/85>; s: "merged";
+m: c:a2df42c5ba275aa7546cb37afc1b39a5dad78ac0; at: "2026-12-07T19:37:48Z"^^dt:;
+ev: c:6c04c4c72df238b54826b346361cc7188154dd47, <pull/85>;
+ev: <pull/85/files>, c:8f6367968468132b129555ce9c0598bbe50d3a07;
+f: :orgRunnerFleet;
+on: :release, :privateRunnerFleetRecovery, cr:, rg:;
+n: 'The repository records standing maintainer authority to diagnose, fix and test the private runner fleet using its local configuration. A repair requires verification of job admission and completion and an affected-tix record.';
+ev: <blob/main/AGENTS.md#trigger-a-cli-release>,
+  <https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml>, st:, ht:, ot:.
+
+:verifyPrivateRunnerFleetRecovery a d:;
+l: 'Verify runner recovery after repair';
+in: :runnerFleetRecoveryAuthorityChange;
+on: :privateRunnerFleetRecovery, :release;
+n: 'Confirm that the repaired fleet accepts and finishes jobs. Record the cause, tests and recovery result on the affected tix.';
+ev: <blob/main/AGENTS.md#trigger-a-cli-release>.
+
 :history :includes :poolClaimantHandoffChange.
 
 :poolClaimantHandoffChange a pr:;
