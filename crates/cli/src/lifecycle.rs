@@ -12,10 +12,12 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use zeroize::Zeroizing;
 
 type Result<T> = std::result::Result<T, CliError>;
 const LAUNCH_WINDOW: i64 = 86400;
 const AUTO_INTERVAL: i64 = 60;
+const MAX_MANAGED_LEASE_AHEAD: i64 = 3600 + 60;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -518,6 +520,121 @@ pub(crate) fn lease(
         keystore::save_lease(origin, project, claim, token)
     })?;
     Ok(())
+}
+
+pub(crate) struct ManagedLeases {
+    profile: String,
+    owner: String,
+    origin: String,
+    project: String,
+}
+
+impl ManagedLeases {
+    pub(crate) fn for_session(
+        profile: &str,
+        owner: &str,
+        origin: &str,
+        project: &str,
+    ) -> Result<Option<Self>> {
+        let scope = Self {
+            profile: profile.to_owned(),
+            owner: owner.to_owned(),
+            origin: origin.to_owned(),
+            project: project.to_owned(),
+        };
+        Ok(inventory(false, |inv, _| Ok(scope.matches_worker(inv)))?
+            .unwrap_or(false)
+            .then_some(scope))
+    }
+
+    fn matches_worker(&self, inv: &Inventory) -> bool {
+        inv.workers.get(&self.profile).is_some_and(|worker| {
+            worker.public_key == self.owner
+                && worker.origin == self.origin
+                && worker.project == self.project
+        })
+    }
+
+    pub(crate) fn save(&self, claim: &str, token: &str, time: i64, expires: i64) -> Result<()> {
+        let entry = keystore::lease_entry(&self.origin, &self.project, claim)?;
+        inventory(false, |inv, path| {
+            if !self.matches_worker(inv) {
+                return Err(input_error(
+                    "managed signing profile changed during the session",
+                ));
+            }
+            let previous = inv.leases.get(&entry);
+            if previous.is_some_and(|lease| lease.owner != self.owner) {
+                return Err(input_error("lease belongs to a different signing identity"));
+            }
+            // Allow the server's one-hour lease plus the NIP-98 clock skew.
+            // Also permit an exact retry after local clock rollback.
+            if expires > time.saturating_add(MAX_MANAGED_LEASE_AHEAD)
+                && !previous.is_some_and(|lease| lease.expires == expires)
+            {
+                return Err(input_error(
+                    "signing session lease exceeds the server lifetime limit",
+                ));
+            }
+            if !previous.is_some_and(|lease| lease.expires > time)
+                && inv
+                    .leases
+                    .values()
+                    .filter(|lease| lease.owner == self.owner && lease.expires > time)
+                    .count()
+                    >= crate::session::MAX_LEASES
+            {
+                return Err(input_error("signing session lease limit reached"));
+            }
+            inv.leases.insert(
+                entry,
+                Lease {
+                    owner: self.owner.clone(),
+                    expires,
+                },
+            );
+            // Journal the deadline before writing the secret, while GC is locked out.
+            persist(path, &serde_json::to_vec(inv).map_err(failure)?)?;
+            keystore::save_lease(&self.origin, &self.project, claim, token)
+        })?
+        .ok_or_else(|| input_error("managed signing profile inventory is unavailable"))
+    }
+
+    fn scoped_token(
+        &self,
+        inv: &Inventory,
+        entry: &str,
+        time: Option<i64>,
+    ) -> Result<Option<(Zeroizing<String>, i64)>> {
+        let Some(lease) = inv.leases.get(entry).filter(|lease| {
+            lease.owner == self.owner && time.is_none_or(|time| lease.expires > time)
+        }) else {
+            return Ok(None);
+        };
+        let Some(token) = keystore::load_native_lease(entry)? else {
+            return Ok(None);
+        };
+        let claim = hex::encode(Sha256::digest(token.as_bytes()));
+        Ok(
+            (keystore::lease_entry(&self.origin, &self.project, &claim)? == entry)
+                .then_some((token, lease.expires)),
+        )
+    }
+
+    pub(crate) fn load(&self, entry: &str, time: i64) -> Result<Option<(Zeroizing<String>, i64)>> {
+        Ok(inventory(false, |inv, _| self.scoped_token(inv, entry, Some(time)))?.flatten())
+    }
+
+    pub(crate) fn retire(&self, entry: &str) -> Result<()> {
+        inventory(false, |inv, _| {
+            if self.scoped_token(inv, entry, None)?.is_some() {
+                keystore::delete_lease(entry)?;
+                inv.leases.remove(entry);
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
 }
 
 pub(crate) fn tracked(origin: &str, project: &str, claim: &str) -> Result<bool> {

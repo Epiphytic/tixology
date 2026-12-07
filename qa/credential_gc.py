@@ -4,6 +4,8 @@ from contextlib import ExitStack, nullcontext
 import json
 import os
 from pathlib import Path
+import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,97 @@ import time
 
 from live_agent_turn import fixture
 from macos_keychain import contains_keychain_item
+
+
+def verify_broker_recovery(tix, root, env, call, inventory):
+    no_prompt = ["--no-prompt"] if sys.platform == "darwin" else []
+    broker = [tix, "session", "run", *no_prompt, "--"]
+    outcomes = ["host-exit", "host-death", "broker-death", "lease-expiry"]
+    if sys.platform.startswith("linux"):
+        outcomes.append("lost-key")
+    for outcome in outcomes:
+        path = f"/task/{outcome}/"
+        call("request", "POST", "/nodes", "--json", "-", data={
+            "id": outcome, "title": outcome, "path": path,
+        })
+        worker = json.loads(call(
+            "subagent", "new", "--operation", outcome,
+            "--grant", f"read:{path}", "--grant", f"claim:{path}",
+        ))["identity"]["profile"]
+        binding = root / f"{outcome}.json"
+        worker_env = {**env, "TIXOLOGY_PROFILE": worker}
+        wait_for_expiry = outcome in ("lease-expiry", "lost-key")
+        lease_seconds = "8" if wait_for_expiry else "60"
+        child = r"""
+            claim=$1
+            binding=$2
+            outcome=$3
+            "$claim" claim-next --lease-seconds "$4" --turn-binding "$binding" >/dev/null
+            "$claim" credentials attach --pid "$$"
+            printf 'bound\n'
+            case "$outcome" in
+                host-death) kill -KILL "$$" ;;
+                broker-death) ;;
+                *) exit 17 ;;
+            esac
+            parent=$PPID
+            while kill -0 "$parent" 2>/dev/null; do /bin/sleep .05; done
+        """
+        with subprocess.Popen(
+            [*broker, "/bin/sh", "-eu", "-c", child, "_", tix, binding, outcome, lease_seconds],
+            env=worker_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, start_new_session=True,
+        ) as process:
+            try:
+                if outcome == "broker-death":
+                    assert select.select([process.stdout], [], [], 15)[0]
+                    assert process.stdout.readline() == b"bound\n"
+                    process.kill()
+                expected = {
+                    "host-death": 128 + signal.SIGKILL,
+                    "broker-death": -signal.SIGKILL,
+                }.get(outcome, 17)
+                assert process.wait(timeout=15) == expected
+            finally:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=5)
+        status = json.loads(call("status", outcome))
+        retained_binding = json.loads(binding.read_text())
+        assert status["status"] == "claimed"
+        assert status["generation"] == retained_binding["generation"]
+        assert status["claimant"] == retained_binding["signer"]
+        call("credentials", "gc")
+        assert worker in inventory()["workers"], f"{outcome}: GC removed a live claim's signer"
+        bound_env = {**worker_env, "TIXOLOGY_TURN_BINDING": str(binding)}
+        if outcome == "lost-key":
+            subprocess.run(
+                ["secret-tool", "clear", "application", "org.tixology.cli", "purpose",
+                 "nostr-signing", "version", "1", "profile", worker],
+                env=worker_env, stdin=subprocess.DEVNULL, check=True, timeout=15,
+            )
+            marker = root / "unexpected-host-start"
+            failed = subprocess.run([*broker, "/usr/bin/touch", marker], env=bound_env,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+            assert failed.returncode != 0 and not marker.exists()
+            assert json.loads(call("status", outcome)) == status
+        if wait_for_expiry:
+            time.sleep(max(0, status["expires_at"] - time.time()) + .1)
+            call("credentials", "gc")
+            assert worker not in inventory()["workers"] and not inventory()["leases"]
+            assert json.loads(call("status", outcome))["status"] == "open"
+            continue
+        for command in (["heartbeat", outcome, "--lease-seconds", "60"], ["complete", outcome]):
+            subprocess.run([*broker, tix, *command], env=bound_env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, check=True, timeout=15)
+        assert json.loads(call("status", outcome))["status"] == "completed"
+        call("credentials", "gc")
+        assert worker not in inventory()["workers"] and not inventory()["leases"]
+    print("Verified broker recovery after host exit, host death and broker death, and GC after completion and expiry.")
+    if "lost-key" in outcomes:
+        print("Verified lost-key startup fails before the host runs and preserves the live server claim.")
 
 
 def verify(tix, server, root):
@@ -123,6 +216,7 @@ def verify(tix, server, root):
         revoked = json.loads(call("subagent","revoke",child["identity"]["public_key"]))
         assert revoked["revoked"] > 0
         assert json.loads(subprocess.check_output([tix,"claim-next"],cwd=root,env=pinned_env,text=True)) is None
+        verify_broker_recovery(tix, root, env, call, inventory)
         print("Verified live-worker and operator retention, completion and retry, heartbeat renewal, expired-token cleanup, and orphaned or never-launched key collection.")
 
 

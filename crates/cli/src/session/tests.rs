@@ -195,6 +195,7 @@ fn lease_cache_fences_expired_tokens_and_bounds_capacity() {
         public_key: credentials.public_key().unwrap(),
         target: Target::new(Some("http://127.0.0.1"), Some("fixture")).unwrap(),
         leases: HashMap::new(),
+        managed_leases: None,
     };
     let action = |index, expires| {
         let token = format!("{index:064x}");
@@ -351,7 +352,8 @@ fn isolated_broker() {
         &credentials,
     );
     let _ = fs::remove_file(binding);
-    assert_eq!(result.unwrap_err().0, 17);
+    let (code, error) = result.unwrap_err();
+    assert_eq!(code, 17, "{error}");
     server.join().unwrap();
 }
 
@@ -397,4 +399,200 @@ fn a_lost_lease_deletion_reply_leaves_the_outcome_uncertain() {
     broker.join().unwrap();
     assert_eq!(error.0, 3);
     assert!(!error.1.to_string().contains(signer.capability.as_str()));
+}
+
+#[test]
+fn managed_lease_survives_broker_exit() {
+    use sha2::{Digest, Sha256};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let inventory_dir = fixture.path().join("tixology/credentials");
+    fs::create_dir_all(&inventory_dir).unwrap();
+    let namespace = hex::encode(Sha256::digest(b""));
+    let inventory = inventory_dir.join(format!("{namespace}.json"));
+    let profile = "agent-0123456789abcdef0123456789";
+    let owner = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+    let origin = "http://127.0.0.1";
+    fs::write(
+        &inventory,
+        json!({
+            "workers": {profile: {
+                "origin": origin, "project": "fixture", "public_key": owner,
+                "created": now(), "processes": {}
+            }},
+            "leases": {}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let store = fixture.path().join("lease-store");
+    fs::create_dir(&store).unwrap();
+    let binding = fixture.path().join("binding.json");
+    let claim = hex::encode(Sha256::digest("07".repeat(32).as_bytes()));
+    let entry = keystore::lease_entry(origin, "fixture", &claim).unwrap();
+    let token_path = store.join(&entry);
+    fs::write(
+        &binding,
+        json!({"project": "fixture", "ticket": "a", "claim": claim}).to_string(),
+    )
+    .unwrap();
+    let run = |action, bound| {
+        let mut command = Process::new(env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "session::tests::isolated_managed_lease",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env("TIX_TEST_MANAGED_LEASE", profile)
+            .env("TIX_TEST_MANAGED_ACTION", action)
+            .env("TIX_TEST_LEASE_STORE", &store)
+            .env("XDG_STATE_HOME", fixture.path())
+            .env("TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE", "1");
+        if bound {
+            command.env("TIXOLOGY_TURN_BINDING", &binding);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let read_inventory =
+        || -> Value { serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap() };
+    run("save", false);
+    assert_eq!(read_inventory()["leases"][&entry]["owner"], owner);
+    run("unbound", false);
+    assert!(token_path.exists());
+    run("recover", true);
+
+    fs::remove_file(&token_path).unwrap();
+    run("missing", true);
+    assert_eq!(read_inventory()["leases"][&entry]["owner"], owner);
+    run("save", false);
+    run("retire", true);
+    assert!(!token_path.exists());
+    assert_eq!(read_inventory()["leases"][&entry], Value::Null);
+
+    run("save", false);
+    let mut data = read_inventory();
+    data["leases"][&entry]["expires"] = json!(now() - 1);
+    fs::write(&inventory, data.to_string()).unwrap();
+    run("sweep", false);
+    assert!(!token_path.exists());
+    assert_eq!(read_inventory()["leases"][&entry], Value::Null);
+}
+
+#[test]
+fn isolated_managed_lease() {
+    let Ok(profile) = env::var("TIX_TEST_MANAGED_LEASE") else {
+        return;
+    };
+    use sha2::{Digest, Sha256};
+
+    let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
+    let origin = "http://127.0.0.1";
+    let outcome = Broker::new(
+        &credentials,
+        &profile,
+        "fixture",
+        Target::new(Some(origin), Some("fixture")).unwrap(),
+    );
+    let token = "07".repeat(32);
+    let claim = hex::encode(Sha256::digest(token.as_bytes()));
+    let entry = keystore::lease_entry(origin, "fixture", &claim).unwrap();
+    let action = env::var("TIX_TEST_MANAGED_ACTION").unwrap();
+    if action == "missing" {
+        assert!(
+            outcome
+                .err()
+                .unwrap()
+                .1
+                .to_string()
+                .contains("no live lease")
+        );
+        return;
+    }
+    let mut broker = outcome.unwrap();
+    match action.as_str() {
+        "save" => {
+            assert!(
+                broker
+                    .perform(&Action::SaveLease {
+                        entry: entry.clone(),
+                        token: token.clone(),
+                        expires: now() + 7200,
+                    })
+                    .is_err()
+            );
+            broker
+                .perform(&Action::SaveLease {
+                    entry,
+                    token,
+                    expires: now() + 3660,
+                })
+                .unwrap();
+        }
+        "recover" => {
+            let owner = &broker.public_key;
+            let foreign_token = Zeroizing::new("09".repeat(32));
+            let foreign_claim = hex::encode(Sha256::digest(foreign_token.as_bytes()));
+            for (project, owner) in [
+                ("other-project", owner.as_str()),
+                ("fixture", "foreign-owner"),
+            ] {
+                let foreign_entry = keystore::lease_entry(origin, project, &foreign_claim).unwrap();
+                lifecycle::lease(
+                    origin,
+                    project,
+                    &foreign_claim,
+                    &foreign_token,
+                    owner,
+                    now() + 300,
+                )
+                .unwrap();
+                let managed = broker.managed_leases.as_ref().unwrap();
+                assert!(managed.load(&foreign_entry, now()).unwrap().is_none());
+                managed.retire(&foreign_entry).unwrap();
+                assert_eq!(
+                    keystore::load_native_lease(&foreign_entry)
+                        .unwrap()
+                        .as_deref(),
+                    Some(&*foreign_token)
+                );
+                if project == "fixture" {
+                    assert!(
+                        managed
+                            .save(&foreign_claim, &foreign_token, now(), now() + 300)
+                            .is_err()
+                    );
+                }
+                lifecycle::retire_lease(origin, project, &foreign_claim).unwrap();
+            }
+            let saved = broker.perform(&Action::ReadLease(entry)).unwrap().unwrap();
+            assert_eq!(&*saved, &token);
+        }
+        "unbound" => {
+            assert!(
+                broker
+                    .perform(&Action::ReadLease(entry.clone()))
+                    .unwrap()
+                    .is_none()
+            );
+            broker.perform(&Action::DeleteLease(entry)).unwrap();
+        }
+        "retire" => {
+            broker.perform(&Action::DeleteLease(entry.clone())).unwrap();
+            assert!(broker.perform(&Action::ReadLease(entry)).unwrap().is_none());
+        }
+        "sweep" => {
+            assert!(broker.perform(&Action::ReadLease(entry)).unwrap().is_none());
+            assert_eq!(lifecycle::collect(true).unwrap(), 1);
+        }
+        _ => panic!("unknown test action"),
+    }
 }
