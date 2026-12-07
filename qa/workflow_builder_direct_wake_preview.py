@@ -12,7 +12,7 @@ from time import sleep, time
 from urllib.parse import urlencode, urlsplit
 
 from run import JWT_CONFIG, native, worker
-from signing import OPERATOR
+from signing import OPERATOR, authorize
 from workflow_build_dispatch_preview import artifact, claim_body, commit_body, dispatch_body, start_body
 from workflow_builder_ready_preview import DIGEST, ready, ready_row
 from workflow_integration_preview import TARGET
@@ -209,6 +209,46 @@ def upgrade(host, previous, current, signer):
     print("The persisted schema-38 lease armed a durable wake on the first upgraded read")
 
 
+def fail_alarm_request(origin, signer, resource, payload):
+    encoded = json.dumps(payload, separators=(",", ":")).encode()
+    dest = urlsplit(origin)
+    headers = {
+        "Authorization": authorize(signer, origin, "POST", resource, encoded, f"{3:064x}"),
+        "Content-Type": "application/json",
+        "X-Tixology-Test-Fail-Alarm": "1",
+    }
+    with closing(http.client.HTTPConnection(dest.hostname, dest.port, timeout=10)) as connection:
+        connection.request("POST", resource, encoded, headers)
+        response = connection.getresponse()
+        assert response.status == 500, (resource, response.status, response.read())
+
+
+def alarm_rollback(host, options, signer):
+    task = "wake-alarm-rollback"
+    with TemporaryDirectory(prefix="workflow-builder-wake-rollback-") as state, host(state, **options) as origin:
+        def send(*parts, **kwargs):
+            return signed(origin, signer, *parts, **kwargs)
+
+        path, revision, grant, _ = fixture(send, task)
+        wake(send, grant, 1)
+        claim = claim_body(DIGEST, revision, grant, 1, 0, "rejected-alarm-claim")
+        fail_alarm_request(origin, signer, path + "/leases", claim)
+        wake(send, grant, 1)
+        assert ready(send) == {"tasks": [ready_row(task, revision, grant, 0)], "next_cursor": None}
+        lease = send("POST", path + "/leases", claim, actor=3)
+        assert lease["generation"] == 1
+        wake(send, grant, 2, active=True)
+        attempt = path + "/attempts/1"
+        send("POST", attempt + "/start", start_body(DIGEST, revision, grant, lease, "alarm-worker-start"),
+             actor=3)
+        commit = commit_body(DIGEST, revision, grant, lease, artifact(1), "rejected-alarm-commit")
+        fail_alarm_request(origin, signer, attempt + "/events", commit)
+        wake(send, grant, 2, active=True)
+        send("POST", attempt + "/events", commit, actor=3)
+        wake(send, grant, 3)
+    print("Injected Workerd alarm failures rolled back wake bumps, lease claims and artifact commits")
+
+
 def default_denial(host, options, signer):
     with TemporaryDirectory(prefix="workflow-builder-direct-wake-default-") as state, host(state, **options) as origin:
         signed(origin, signer, "POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
@@ -224,6 +264,7 @@ if __name__ == "__main__":
     parser.add_argument("host_config", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--expect-default", action="store_true")
+    mode.add_argument("--fail-alarm", action="store_true", help="requires a Workerd storage-probe build")
     mode.add_argument("--previous-config", type=Path)
     args = parser.parse_args()
     config = args.host_config.resolve()
@@ -232,6 +273,10 @@ if __name__ == "__main__":
     signer = args.signer.resolve()
     if args.expect_default:
         default_denial(host, options, signer)
+    elif args.fail_alarm:
+        if args.host != "worker":
+            parser.error("--fail-alarm requires the Worker host")
+        alarm_rollback(host, options, signer)
     elif args.previous_config:
         upgrade(host, {option: args.previous_config.resolve()}, options, signer)
     else:
