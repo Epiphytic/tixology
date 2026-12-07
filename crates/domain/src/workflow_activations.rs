@@ -71,7 +71,7 @@ impl Operation<'_> {
                             return false;
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        if family == Some(crate::workflow_registry::AdapterFamily::ReworkRolePreview)
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::supports_rework)
                             && *id == crate::workflow_rework_preview::ENROLL_TRANSITION
                         {
                             return false;
@@ -95,7 +95,11 @@ impl Operation<'_> {
         let input: Activation = self.parse()?;
         validate_id(&input.idempotency_key)?;
         #[cfg(feature = "workflow-role-preview")]
-        if input.digest.as_deref() == Some(crate::workflow_registry::REWORK_PREVIEW_DIGEST) {
+        if input
+            .digest
+            .as_deref()
+            .is_some_and(crate::workflow_registry::rework_preview_digest)
+        {
             self.require_preview_signed_body()?;
         }
 

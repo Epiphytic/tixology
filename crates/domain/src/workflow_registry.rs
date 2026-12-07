@@ -54,6 +54,11 @@ impl AdapterFamily {
         matches!(self, Self::ReviewedRolePreview | Self::ReworkRolePreview)
     }
 
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn supports_rework(self) -> bool {
+        matches!(self, Self::ReworkRolePreview)
+    }
+
     pub(super) fn intake_transition(self) -> &'static str {
         match self {
             Self::Phase => PHASE_INTAKE,
@@ -100,15 +105,17 @@ pub(super) const REVIEWED_PREVIEW_DIGEST: &str =
 pub(super) const REWORK_PREVIEW_DIGEST: &str =
     "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8";
 
-// The current builder routes admit only the first two preview packages.
 #[cfg(feature = "workflow-role-preview")]
-pub(super) fn is_role_preview_digest(digest: &str) -> bool {
-    matches!(digest, PREVIEW_DIGEST | REVIEWED_PREVIEW_DIGEST)
+pub(super) fn role_preview_family(digest: &str) -> Option<AdapterFamily> {
+    PREVIEWS
+        .iter()
+        .find(|entry| entry.digest == digest)
+        .map(|entry| entry.family)
 }
 
 #[cfg(feature = "workflow-role-preview")]
-pub(super) fn is_registered_role_preview_digest(digest: &str) -> bool {
-    PREVIEWS.iter().any(|entry| entry.digest == digest)
+pub(super) fn rework_preview_digest(digest: &str) -> bool {
+    role_preview_family(digest).is_some_and(AdapterFamily::supports_rework)
 }
 
 #[cfg(feature = "workflow-role-preview")]

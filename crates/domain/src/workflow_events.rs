@@ -109,10 +109,7 @@ impl Operation<'_> {
             None
         };
         #[cfg(feature = "workflow-role-preview")]
-        if matches!(
-            family,
-            Some(AdapterFamily::ReviewedRolePreview | AdapterFamily::ReworkRolePreview)
-        ) {
+        if family.is_some_and(AdapterFamily::is_review_role_preview) {
             self.require_preview_signed_body()?;
         }
         let adapter = family

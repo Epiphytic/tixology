@@ -13,8 +13,7 @@ use crate::{
         ARTIFACT_READY, ENROLL_TRANSITION, ENROLLMENT, SUBMIT_TRANSITION, digest_json,
     },
     workflow_registry::{
-        AdapterFamily, REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST, WorkflowAdapter,
-        qualified_family,
+        WorkflowAdapter, qualified_family, rework_preview_digest, role_preview_family,
     },
     workflow_reviews::{ONTOLOGY_APPROVE, Review, valid_event_id},
 };
@@ -116,7 +115,7 @@ impl PreviewReviewStep {
         PreviewReviewStage::for_transition(transition)
             .filter(|step| {
                 step.stage.role() == stage.role()
-                    && (!step.requests_changes || digest == REWORK_PREVIEW_DIGEST)
+                    && (!step.requests_changes || rework_preview_digest(digest))
             })
             .ok_or_else(|| Failure::bad_request("invalid workflow review approval"))
     }
@@ -225,7 +224,9 @@ struct ReviewContext {
 
 impl ReviewContext {
     fn rework_available(&self) -> bool {
-        self.artifact["digest"] == REWORK_PREVIEW_DIGEST
+        self.artifact["digest"]
+            .as_str()
+            .is_some_and(rework_preview_digest)
             && self.artifact["attempt"]
                 .as_i64()
                 .is_some_and(|attempt| (1..MAX_REWORK_ATTEMPTS).contains(&attempt))
@@ -302,11 +303,9 @@ impl Operation<'_> {
     }
 
     fn preview_review_package(&self, id: &str, digest: &str) -> Result<Package, Failure> {
-        let family = match digest {
-            REVIEWED_PREVIEW_DIGEST => AdapterFamily::ReviewedRolePreview,
-            REWORK_PREVIEW_DIGEST => AdapterFamily::ReworkRolePreview,
-            _ => return Err(stale()),
-        };
+        let family = role_preview_family(digest)
+            .filter(|family| family.is_review_role_preview())
+            .ok_or_else(stale)?;
         if self.preview_review_digest(id)? != digest {
             return Err(stale());
         }
@@ -365,7 +364,7 @@ impl Operation<'_> {
             json!(ARTIFACT_READY),
             json!(ONTOLOGY_READY),
         ];
-        let (enrollment, intake_state) = if digest == REWORK_PREVIEW_DIGEST {
+        let (enrollment, intake_state) = if rework_preview_digest(digest) {
             args.push(json!(ENROLLMENT));
             (
                 "JOIN workflow_attempt_effective_enrollments e
@@ -876,6 +875,7 @@ fn lease_is_live(lease: &Value, now: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workflow_registry::{REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST};
 
     #[test]
     fn preview_review_maps_both_signed_rejection_outcomes() {

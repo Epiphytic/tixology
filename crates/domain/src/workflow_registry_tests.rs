@@ -149,8 +149,8 @@ fn rework_preview_registers_only_the_exact_builtin() {
     let family = qualified_family(&registered.package).expect("rework preview adapter family");
     assert_eq!(family, AdapterFamily::ReworkRolePreview);
     assert!(family_for_digest(REWORK_DIGEST).is_none());
-    assert!(is_registered_role_preview_digest(REWORK_DIGEST));
-    assert!(!is_role_preview_digest(REWORK_DIGEST));
+    assert_eq!(role_preview_family(REWORK_DIGEST), Some(family));
+    assert!(family.supports_rework());
     for transition in parsed.transitions() {
         let id = transition.id();
         assert_eq!(

@@ -18,7 +18,7 @@ use crate::{
 #[cfg(feature = "workflow-role-preview")]
 use crate::{
     workflow_events::digest_json,
-    workflow_registry::REWORK_PREVIEW_DIGEST,
+    workflow_registry::rework_preview_digest,
     workflow_rework_preview::{BUILDER_ROLE, ReworkBinding},
 };
 
@@ -142,7 +142,7 @@ impl Operation<'_> {
         let is_initial_preview = input
             .workflow_enrollment
             .as_ref()
-            .is_some_and(|binding| binding.digest == REWORK_PREVIEW_DIGEST);
+            .is_some_and(|binding| rework_preview_digest(&binding.digest));
         #[cfg(not(feature = "workflow-role-preview"))]
         if is_rework {
             return Err(Failure::new(409, "workflow rework preview is unavailable"));

@@ -46,9 +46,10 @@ def signed(origin, signer, method, target, body=None, *, actor=1, expect=200):
     return reply
 
 
-def bootstrap(send):
+def bootstrap(send, *, digest=DIGEST, phase=True):
     send("POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
-    send("POST", PROJECT + "/phases", {"id": "release", "path": BRANCH}, expect=201)
+    if phase:
+        send("POST", PROJECT + "/phases", {"id": "release", "path": BRANCH}, expect=201)
     for name, actor, actions, delegable in [
         ("phase-reviewer", PHASE_REVIEWER, ["read", "approve"], False),
         ("issuer", ISSUER, ["read", "claim", "write"], True),
@@ -58,17 +59,18 @@ def bootstrap(send):
         send("POST", PROJECT + "/grants",
              {"id": name, "parent_id": "root-task", "recipient": actor, "branch": BRANCH,
               "actions": actions, "delegable": delegable}, expect=201)
-    send("POST", PROJECT + "/phases/authority", {"grant": "phase-reviewer"}, expect=201)
+    if phase:
+        send("POST", PROJECT + "/phases/authority", {"grant": "phase-reviewer"}, expect=201)
     for stage in ["ontology", "technical"]:
         send("POST", PROJECT + "/workflow/review-authority",
              {"grant": f"{stage}-review", "stage": stage}, expect=201)
     send("POST", PROJECT + "/workflow/activations",
-         {"workflow": WORKFLOW, "digest": DIGEST, "expected_generation": 0,
+         {"workflow": WORKFLOW, "digest": digest, "expected_generation": 0,
           "idempotency_key": "activate-rework"})
 
 
-def grant_request(task, revision, rejection=None):
-    scope = {"task": task, "digest": DIGEST, "revision": revision}
+def grant_request(task, revision, rejection=None, *, digest=DIGEST):
+    scope = {"task": task, "digest": digest, "revision": revision}
     body = {"assignee": BUILDER, "nogrants": True,
             "grants": [{"action": action, "branch": f"{BRANCH}{task}/"}
                        for action in ["claim", "read"]]}
@@ -87,33 +89,39 @@ def initial_attempt(send, task):
     prefix = f"{PROJECT}/tasks/{task}"
     send("POST", PROJECT + "/nodes", {"id": task, "path": f"{BRANCH}{task}/", "title": task}, expect=201)
     send("POST", prefix + "/accept", {"workflow_digest": DIGEST, "enrollment_issuer": ISSUER})
+    return enroll_initial_attempt(send, task)
+
+
+def enroll_initial_attempt(send, task, *, digest=DIGEST):
+    prefix = f"{PROJECT}/tasks/{task}"
     path = prefix + "/workflow"
     revision = send("GET", path)["work_revision"]
     send("POST", path + "/events",
-         {"workflow_digest": DIGEST, "expected_revision": revision,
+         {"workflow_digest": digest, "expected_revision": revision,
           "expected_state": BUILD + "phase-dependency-review",
           "transition": BUILD + "accept-phase-transition", "idempotency_key": "phase-intake"}, actor=2)
-    granted = send("POST", PROJECT + "/tasks/provision", grant_request(task, revision), actor=6, expect=201)
+    granted = send("POST", PROJECT + "/tasks/provision", grant_request(task, revision, digest=digest), actor=6, expect=201)
     grant = granted["grants"][0]["id"]
     enrollment = send("POST", path + "/events",
-                      {"workflow_digest": DIGEST, "expected_revision": revision,
+                      {"workflow_digest": digest, "expected_revision": revision,
                        "expected_state": BUILD + "enrollment", "transition": BUILD + "enroll-transition",
                        "enrollment_grant_id": grant, "idempotency_key": "initial-enrollment"}, actor=3)
     return path, revision, grant, enrollment
 
 
-def build_artifact(send, path, revision, grant, attempt):
+def build_artifact(send, path, revision, grant, attempt, *, digest=DIGEST, artifact=None):
     claim = send("POST", path + "/leases",
-                 {"workflow_digest": DIGEST, "expected_revision": revision,
+                 {"workflow_digest": digest, "expected_revision": revision,
                   "expected_state": BUILD + "artifact-ready", "role": BUILD + "builder",
                   "attempt": attempt, "enrollment_grant_id": grant, "lease_seconds": 300,
                   "expected_generation": 0, "idempotency_key": f"builder-claim-{attempt}"}, actor=3)
     assert claim["expires_at"] - claim["recorded_at"] == 300_000_000
-    patch = PATCH + "\n" * (attempt - 1)
-    artifact = {"base": BASE, "head": f"{attempt:040x}", "patch": patch,
-                "sha256": hashlib.sha256(patch.encode()).hexdigest()}
+    if artifact is None:
+        patch = PATCH + "\n" * (attempt - 1)
+        artifact = {"base": BASE, "head": f"{attempt:040x}", "patch": patch,
+                    "sha256": hashlib.sha256(patch.encode()).hexdigest()}
     receipt = send("POST", f"{path}/attempts/{attempt}/events",
-                   {"workflow_digest": DIGEST, "expected_revision": revision,
+                   {"workflow_digest": digest, "expected_revision": revision,
                     "expected_state": BUILD + "artifact-ready", "role": BUILD + "builder",
                     "transition": BUILD + "submit-transition", "enrollment_grant_id": grant,
                     "lease_generation": claim["generation"], "artifact": artifact,
@@ -122,11 +130,11 @@ def build_artifact(send, path, revision, grant, attempt):
 
 
 def review_request(send, path, revision, attempt, enrollment, artifact, receipt,
-                   *, ontology=None, request_changes=False):
+                   *, ontology=None, request_changes=False, digest=DIGEST):
     stage, actor, source = ("ontology", 4, "ontology-ready") if ontology is None else (
         "technical", 5, "technical-review-ready"
     )
-    common = {"workflow_digest": DIGEST, "expected_revision": revision,
+    common = {"workflow_digest": digest, "expected_revision": revision,
               "expected_state": BUILD + source, "role": BUILD + f"{stage}-reviewer",
               "review_grant_id": f"{stage}-review", "enrollment_event_id": enrollment["event_id"]}
     lease_body = {**common, "attempt": attempt, "artifact_event_id": receipt["event_id"],

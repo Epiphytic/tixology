@@ -10,7 +10,7 @@ use crate::{
     workflow_artifacts::valid_sha256,
     workflow_enrollment::EnrollmentBinding,
     workflow_events::{ARTIFACT_READY, digest_json},
-    workflow_registry::{AdapterFamily, REWORK_PREVIEW_DIGEST, qualified_family},
+    workflow_registry::{AdapterFamily, qualified_family, rework_preview_digest},
 };
 
 const REWORK_STATE: &str = "https://tixology.dev/workflows/reviewed-build#rework-enrollment";
@@ -104,11 +104,11 @@ impl Operation<'_> {
         task: &str,
         digest: &str,
     ) -> Result<Package, Failure> {
-        if digest != REWORK_PREVIEW_DIGEST {
+        if !rework_preview_digest(digest) {
             return Err(stale());
         }
         self.task_pinned_workflow_package(task, digest)?
-            .filter(|package| qualified_family(package) == Some(AdapterFamily::ReworkRolePreview))
+            .filter(|package| qualified_family(package).is_some_and(AdapterFamily::supports_rework))
             .ok_or_else(stale)
     }
 

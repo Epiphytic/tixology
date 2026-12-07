@@ -17,8 +17,8 @@ use crate::{
 
 #[cfg(feature = "workflow-role-preview")]
 use crate::workflow_registry::{
-    AdapterFamily, REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST,
-    is_registered_role_preview_digest,
+    AdapterFamily, REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST, rework_preview_digest,
+    role_preview_family,
 };
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
@@ -82,7 +82,7 @@ pub(super) fn known_workflow(iri: &str) -> Result<bool, Failure> {
 
 pub(super) fn builtin(digest: &str) -> Result<Option<&'static BuiltinPackage>, Failure> {
     #[cfg(feature = "workflow-role-preview")]
-    if is_registered_role_preview_digest(digest) {
+    if role_preview_family(digest).is_some() {
         return preview_builtin(digest).map(Some);
     }
     Ok(builtins()?.iter().find(|entry| entry.digest == digest))
@@ -138,7 +138,7 @@ fn checked_package(source: &Value, digest: &str) -> Result<Package, Failure> {
     if matches!(digest, REVIEWED_PREVIEW_DIGEST | REWORK_PREVIEW_DIGEST) {
         let entry = preview_builtin(digest)?;
         if turtle != entry.source
-            || (digest == REWORK_PREVIEW_DIGEST
+            || (rework_preview_digest(digest)
                 && (source["workflow_id"] != entry.package.id()
                     || source["version"] != entry.package.version()))
         {
@@ -203,7 +203,7 @@ impl Operation<'_> {
                             self.preview_submit_blocker(&node, digest, revision)?
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        None if family == Some(AdapterFamily::ReworkRolePreview)
+                        None if family.is_some_and(AdapterFamily::supports_rework)
                             && transition.id()
                                 == crate::workflow_rework_preview::ENROLL_TRANSITION =>
                         {
@@ -383,7 +383,7 @@ impl Operation<'_> {
         issuer: Option<&str>,
     ) -> Result<(), Failure> {
         #[cfg(feature = "workflow-role-preview")]
-        if digest == REWORK_PREVIEW_DIGEST {
+        if rework_preview_digest(digest) {
             self.require_preview_signed_body()?;
         }
         if let Some(current) = self.workflow_pin(id)? {
@@ -391,7 +391,7 @@ impl Operation<'_> {
                 return Err(conflict("task already has a different pinned workflow"));
             }
             #[cfg(feature = "workflow-role-preview")]
-            if digest == REWORK_PREVIEW_DIGEST {
+            if rework_preview_digest(digest) {
                 self.pinned_workflow_package(digest)?;
             }
             if let Some(issuer) = issuer
@@ -439,7 +439,7 @@ impl Operation<'_> {
         let package = if let Some(entry) = builtin(digest)? {
             let active = self.current_workflow_activation(entry.package.id())?;
             #[cfg(feature = "workflow-role-preview")]
-            if is_registered_role_preview_digest(digest) && active.is_none() {
+            if role_preview_family(digest).is_some() && active.is_none() {
                 return Err(conflict("preview workflow requires explicit activation"));
             }
             if active.is_some_and(|current| current["digest"] != digest) {

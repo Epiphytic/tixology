@@ -13,8 +13,8 @@ use crate::{
     workflow_events::{ARTIFACT_READY, SUBMIT_TRANSITION, digest_json},
     workflow_packages::builtin,
     workflow_registry::{
-        AdapterFamily, ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST,
-        is_role_preview_digest, qualified_family,
+        AdapterFamily, ENROLL_TRANSITION, REVIEWED_PREVIEW_DIGEST, qualified_family,
+        rework_preview_digest, role_preview_family,
     },
 };
 
@@ -73,10 +73,6 @@ struct BuilderScope {
     grant: Grant,
     enrollment_event: String,
     rework: Option<ReworkBuilderEnrollment>,
-}
-
-fn builder_preview_digest(digest: &str) -> bool {
-    digest == REWORK_PREVIEW_DIGEST || is_role_preview_digest(digest)
 }
 
 fn conflict(message: &str) -> Failure {
@@ -153,12 +149,12 @@ impl Operation<'_> {
             return Ok(None);
         };
         let digest = pin["digest"].as_str().ok_or_else(Failure::internal)?;
-        if !builder_preview_digest(digest) {
+        if role_preview_family(digest).is_none() {
             return Ok(None);
         }
-        if digest == REWORK_PREVIEW_DIGEST {
+        if rework_preview_digest(digest) {
             let package = self.pinned_workflow_package(digest)?;
-            if qualified_family(&package) != Some(AdapterFamily::ReworkRolePreview) {
+            if !qualified_family(&package).is_some_and(AdapterFamily::supports_rework) {
                 return Ok(None);
             }
         } else if digest == REVIEWED_PREVIEW_DIGEST {
@@ -190,15 +186,12 @@ impl Operation<'_> {
         if !valid_sha256(&digest) || revision <= 0 {
             return Err(Failure::bad_request("invalid workflow digest or revision"));
         }
-        if !builder_preview_digest(&digest)
+        if role_preview_family(&digest).is_none()
             || self.preview_pin_digest(id)?.as_deref() != Some(digest.as_str())
         {
             return Err(stale());
         }
-        if matches!(
-            digest.as_str(),
-            REVIEWED_PREVIEW_DIGEST | REWORK_PREVIEW_DIGEST
-        ) {
+        if role_preview_family(&digest).is_some_and(AdapterFamily::is_review_role_preview) {
             self.require_preview_signed_body()?;
         }
         Ok(EnrollmentBinding {
@@ -273,7 +266,7 @@ impl Operation<'_> {
     ) -> Result<BuilderScope, Failure> {
         // Authorize the requested attempt before reading any cached receipt.
         // An exact replay may still be authorized after a replacement opens.
-        if binding.digest == REWORK_PREVIEW_DIGEST {
+        if rework_preview_digest(&binding.digest) {
             let enrollment = self.rework_builder_enrollment(binding, Some(attempt))?;
             let grant = self.live_rework_builder_grant(node, &enrollment, grant_id)?;
             return Ok(BuilderScope {
@@ -302,7 +295,7 @@ impl Operation<'_> {
         state: &str,
     ) -> Result<(), Failure> {
         if state != ARTIFACT_READY
-            || (binding.digest == REWORK_PREVIEW_DIGEST && attempt > MAX_REWORK_ATTEMPTS)
+            || (rework_preview_digest(&binding.digest) && attempt > MAX_REWORK_ATTEMPTS)
         {
             return Err(stale());
         }
@@ -797,7 +790,7 @@ impl Operation<'_> {
         digest: &str,
         revision: i64,
     ) -> Result<Option<&'static str>, Failure> {
-        if digest == REWORK_PREVIEW_DIGEST {
+        if rework_preview_digest(digest) {
             return self.rework_submit_blocker(node, digest, revision);
         }
         let blocker = self.artifact_blocker(node, digest, revision)?;
