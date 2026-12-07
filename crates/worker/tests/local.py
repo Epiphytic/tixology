@@ -688,9 +688,28 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
               {"id": "upgrade-pin", "path": "/task/upgrade/pin/", "title": "Stored pin"}, signer=signer)
         pin = "/projects/demo/tasks/upgrade-pin"
         digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c"
-        accepted = json.loads(check(port, "POST", f"{pin}/accept", 200,
-                                    {"workflow_digest": digest}, signer=signer))
-        assert accepted["workflow"]["digest"] == digest
+        check(port, "POST", f"{pin}/accept", 409, {"workflow_digest": digest}, signer=signer)
+        check(port, "GET", f"{pin}/workflow", 200, response_node={"workflow": None}, signer=signer)
+        check(port, "POST", f"{pin}/accept", 200, {}, signer=signer)
+
+    # Seed a historical pin without enabling new admission on this Worker.
+    archived_workflow = {
+        "id": "https://tixology.dev/workflows/predetermined-tree",
+        "version": "1.0.0",
+        "digest": digest,
+        "state": "https://tixology.dev/workflows/reviewed-build#phase-dependency-review",
+        "enrollment_issuer": None,
+    }
+    turtle = (ROOT.parent / "workflow/packages/predetermined-tree.ttl").read_text()
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(
+            "INSERT INTO workflow_packages (digest, workflow_id, version, turtle) VALUES (?, ?, ?, ?)",
+            (digest, archived_workflow["id"], archived_workflow["version"], turtle),
+        )
+        db.execute(
+            "INSERT INTO task_workflow_pins (task_id, digest, state) VALUES (?, ?, ?)",
+            ("upgrade-pin", digest, archived_workflow["state"]),
+        )
     # Keep the immutable pin through the workflow-only drafts and integrated schemas.
     for version in (18, 19, 20, 21):
         with closing(sqlite3.connect(database)) as db:
@@ -713,7 +732,9 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
             db.commit()
         with running(config, state, enabled=True) as port:
             check(port, "GET", f"{pin}/workflow", 200,
-                  response_node={"workflow": accepted["workflow"]}, signer=signer)
+                  response_node={"workflow": archived_workflow}, signer=signer)
+            check(port, "POST", f"{pin}/accept", 200, {"workflow_digest": digest},
+                  response_node={"workflow": archived_workflow}, signer=signer)
             check(port, "GET", "/projects/demo/nodes/upgrade-pin", 200,
                   response_node={"priority": 100}, signer=signer)
             check(port, "POST", f"{pin}/claim", 409, {"lease_seconds": 30}, signer=signer)
@@ -744,7 +765,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
     alternate = "4af68221cc3e4da2662abbd3118d70281055568c4d410989fd8cbd196e7d91a1"
     with running(config, state, enabled=True) as port:
         check(port, "GET", f"{pin}/workflow", 200,
-              response_node={"workflow": accepted["workflow"]}, signer=signer)
+              response_node={"workflow": archived_workflow}, signer=signer)
         selections = json.loads(check(port, "GET", f"{project}/workflow/activations", 200,
                                       signer=signer))
         assert len(selections) == 1

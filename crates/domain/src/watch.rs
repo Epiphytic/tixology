@@ -356,7 +356,7 @@ pub fn authorize_approval_event(
 impl Operation<'_> {
     pub(super) fn get_task_status(&self, id: &str) -> Result<Value, Failure> {
         validate_id(id)?;
-        let row = self
+        let mut row = self
             .query(
                 "SELECT id, path,
                     CASE WHEN status = 'claimed' AND expires_at <= ?2 THEN 'open'
@@ -369,6 +369,24 @@ impl Operation<'_> {
         let path = row["path"].as_str().ok_or_else(Failure::internal)?;
         if !self.permitted("task", path, READ)? {
             return Err(not_found());
+        }
+        if row["status"] == "claimed"
+            && let Some(lease) = self.active_work_lease(id)?
+            && let (Some(owner), Some(generation), Some(grant_id), Some(expiry)) = (
+                lease["owner"].as_str(),
+                lease["generation"].as_str(),
+                lease["claim_grant_id"].as_str(),
+                lease["expires_at"].as_i64(),
+            )
+            && let Some(grant) = self.live_grant(grant_id)?
+            && grant.recipient == owner
+            && grant.tree == "task"
+            && grant.actions & CLAIM != 0
+            && path.starts_with(&grant.branch)
+        {
+            row["claimant"] = json!(owner);
+            row["generation"] = json!(generation);
+            row["expires_at"] = json!(expiry);
         }
         Ok(row)
     }

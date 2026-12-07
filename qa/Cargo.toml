@@ -4,6 +4,13 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+workflow-role-preview = []
+
+[[test]]
+name = "workflow_runtime"
+required-features = ["workflow-role-preview"]
+
 [dev-dependencies]
 oxrdf = "0.3"
 oxrdfio = "0.2"

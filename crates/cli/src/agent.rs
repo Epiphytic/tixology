@@ -710,12 +710,34 @@ fn provision(client: &Client, args: NewAgent) -> Output<()> {
     let digest = hex::encode(Sha256::digest(scope.to_string().as_bytes()));
     let profile = format!("agent-{}", &digest[..26]);
     let public = lifecycle::worker(&profile, client.origin, client.project, &operation)?;
+    let reader = args.nogrants
+        && task.is_none()
+        && grants.iter().all(|grant| {
+            grant["action"] == "read"
+                && grant["branch"]
+                    .as_str()
+                    .is_some_and(|branch| branch.starts_with("/task/"))
+        });
+    let reader_branches = reader.then(|| {
+        grants
+            .iter()
+            .filter_map(|grant| grant["branch"].as_str().map(str::to_owned))
+            .collect()
+    });
     let mut body = json!({"idempotency_key":operation,"assignee":public,"grants":grants,"nogrants":args.nogrants});
     if let Some(task) = task {
         body["task"] = task;
         body["parent_id"] = args.parent.into();
     }
     let result = client.query(Request::post("/tasks/provision", body))?;
+    if let Some(branches) = reader_branches {
+        let confirmed = dashboard_reader_branches(&result, &public)
+            .filter(|confirmed| *confirmed == branches)
+            .ok_or_else(|| {
+                failure("provisioning response did not confirm the dashboard read grants")
+            })?;
+        lifecycle::record_dashboard_reader(&profile, &public, confirmed)?;
+    }
     let pointer = json!({"profile":profile,"public_key":public});
     if let Some(path) = args.identity_out {
         write_reference(&path, &pointer)?;
@@ -723,9 +745,48 @@ fn provision(client: &Client, args: NewAgent) -> Output<()> {
     print_json(&json!({"identity":pointer,"operation":operation,"result":result}))
 }
 
+fn dashboard_reader_branches(
+    result: &Value,
+    public: &str,
+) -> Option<std::collections::BTreeSet<String>> {
+    if !result["task"].is_null() {
+        return None;
+    }
+    let mut branches = std::collections::BTreeSet::new();
+    for grant in result["grants"].as_array()? {
+        let branch = grant["branch"].as_str()?;
+        if grant["recipient"] != public
+            || grant["actions"] != json!(["read"])
+            || grant["delegable"] != false
+            || grant["tree"] != "task"
+            || !branch.starts_with("/task/")
+            || validate_path(branch).is_err()
+        {
+            return None;
+        }
+        branches.insert(branch.to_owned());
+    }
+    (!branches.is_empty()).then_some(branches)
+}
+
 #[cfg(test)]
 mod cleanup_tests {
     use super::*;
+    #[test]
+    fn dashboard_reader_scope_needs_only_non_delegable_task_reads_in_the_receipt() {
+        let mut receipt = json!({"task":null,"grants":[
+            {"recipient":"viewer","actions":["read"],"delegable":false,"tree":"task","branch":"/task/phase/"}
+        ]});
+        let scope = dashboard_reader_branches(&receipt, "viewer").unwrap();
+        assert_eq!(scope.into_iter().collect::<Vec<_>>(), ["/task/phase/"]);
+        assert!(dashboard_reader_branches(&receipt, "another").is_none());
+        receipt["grants"][0]["delegable"] = json!(true);
+        assert!(dashboard_reader_branches(&receipt, "viewer").is_none());
+        receipt["grants"][0]["delegable"] = json!(false);
+        receipt["grants"][0]["actions"] = json!(["read", "write"]);
+        assert!(dashboard_reader_branches(&receipt, "viewer").is_none());
+    }
+
     #[test]
     fn credential_lifecycle_commands_do_not_require_project_arguments() {
         for args in [

@@ -325,14 +325,14 @@ impl Operation<'_> {
                 "previously claimed task cannot be assigned a workflow",
             ));
         }
+        let built_in = builtin(digest)?;
         let alternate;
-        let package = if let Some(entry) = builtin(digest)? {
+        let package = if let Some(entry) = built_in {
             if let Some(current) = self.current_workflow_activation(entry.package.id())?
                 && current["digest"] != digest
             {
                 return Err(conflict("workflow digest is not active for this project"));
             }
-            self.store_builtin_workflow(entry)?;
             &entry.package
         } else {
             let source = self
@@ -352,6 +352,14 @@ impl Operation<'_> {
             alternate = Self::checked_admitted_package(&source, digest)?;
             &alternate
         };
+        if !cfg!(feature = "workflow-role-preview") {
+            return Err(conflict(
+                "new workflow pins require a workflow-role-preview host",
+            ));
+        }
+        if let Some(entry) = built_in {
+            self.store_builtin_workflow(entry)?;
+        }
         self.query(
             "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES (?1, ?2, ?3, ?4)",
             &[
