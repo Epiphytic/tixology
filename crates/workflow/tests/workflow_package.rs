@@ -637,3 +637,19 @@ fn task_authorization_vocabulary_is_preview_only() {
         assert_eq!(parsed.err(), Some(ValidationError::Schema), "{term}");
     }
 }
+
+#[test]
+fn build_dispatch_vocabulary_is_preview_only() {
+    for (baseline, term) in [
+        ("w:artifact", "w:builderStart"),
+        ("w:artifact", "w:committedArtifact"),
+        ("w:submitArtifact", "w:startBuildExecution"),
+        ("w:submitArtifact", "w:dispatchCommittedArtifact"),
+    ] {
+        let parsed = validate(&GRAPH.replace(baseline, term));
+        #[cfg(feature = "workflow-role-preview")]
+        assert!(parsed.is_ok(), "{term}: {:?}", parsed.err());
+        #[cfg(not(feature = "workflow-role-preview"))]
+        assert_eq!(parsed.err(), Some(ValidationError::Schema), "{term}");
+    }
+}

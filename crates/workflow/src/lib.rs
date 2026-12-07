@@ -123,6 +123,10 @@ pub enum Evidence {
     TaskAuthorizationDecision,
     #[cfg(feature = "workflow-role-preview")]
     ApprovedTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    BuilderStart,
+    #[cfg(feature = "workflow-role-preview")]
+    CommittedArtifact,
 }
 
 impl Evidence {
@@ -152,6 +156,10 @@ impl Evidence {
             Self::TaskAuthorizationDecision => "taskAuthorizationDecision",
             #[cfg(feature = "workflow-role-preview")]
             Self::ApprovedTaskAuthorization => "approvedTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::BuilderStart => "builderStart",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::CommittedArtifact => "committedArtifact",
         }
     }
 
@@ -181,6 +189,10 @@ impl Evidence {
             Some("taskAuthorizationDecision") => Ok(Self::TaskAuthorizationDecision),
             #[cfg(feature = "workflow-role-preview")]
             Some("approvedTaskAuthorization") => Ok(Self::ApprovedTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("builderStart") => Ok(Self::BuilderStart),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("committedArtifact") => Ok(Self::CommittedArtifact),
             _ => Err(ValidationError::Schema),
         }
     }
@@ -214,6 +226,10 @@ pub enum AdapterOperation {
     ApproveTaskAuthorization,
     #[cfg(feature = "workflow-role-preview")]
     RejectTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    StartBuildExecution,
+    #[cfg(feature = "workflow-role-preview")]
+    DispatchCommittedArtifact,
     Closeout,
 }
 
@@ -246,6 +262,10 @@ impl AdapterOperation {
             Self::ApproveTaskAuthorization => "approveTaskAuthorization",
             #[cfg(feature = "workflow-role-preview")]
             Self::RejectTaskAuthorization => "rejectTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::StartBuildExecution => "startBuildExecution",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::DispatchCommittedArtifact => "dispatchCommittedArtifact",
             Self::Closeout => "closeout",
         }
     }
@@ -278,6 +298,10 @@ impl AdapterOperation {
             Some("approveTaskAuthorization") => Ok(Self::ApproveTaskAuthorization),
             #[cfg(feature = "workflow-role-preview")]
             Some("rejectTaskAuthorization") => Ok(Self::RejectTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("startBuildExecution") => Ok(Self::StartBuildExecution),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("dispatchCommittedArtifact") => Ok(Self::DispatchCommittedArtifact),
             Some("closeout") => Ok(Self::Closeout),
             _ => Err(ValidationError::Schema),
         }
