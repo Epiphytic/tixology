@@ -45,7 +45,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             build-essential ca-certificates curl dbus-daemon git gnome-keyring \
-            libsecret-tools pkg-config python3
+            libsecret-tools libssl-dev pkg-config python3
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: steps.changes.outputs.run == 'true'
