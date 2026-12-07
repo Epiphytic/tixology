@@ -4846,7 +4846,7 @@ ev: <blob/main/integrations/agent-turn/scripts/turn-update.py>, <blob/main/integ
 :history :includes :w2dReviewedCoveredBySettlementChange.
 
 :w2dReviewedCoveredBySettlementChange a pr:;
-l: "fix(test): drop closeout guards before schema restore";
+l: "feat(workflow): settle reviewed task coverage";
 no: 86; :url <pull/86>; s: "open";
 ev: <pull/86/files>, c:e1ff9d4eceff9db6debdfb96787074e4d2f13d80;
 f: :w2dBuilderScopeWakePreviewChange, :poolConcurrentOntologyChange;
