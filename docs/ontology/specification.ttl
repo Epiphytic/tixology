@@ -536,7 +536,7 @@ r:seeAlso :workflowPackageValidation, :proposeValidatedWorkflowPackages, :workfl
 u: :agentWorkflows;
 l: 'Shared official workflow package sources';
 c: 'The shared workflow crate embeds the predetermined-tree and suggestion-pool Turtle sources in OFFICIAL_PACKAGE_SOURCES. The draft runtime reads this inventory for its existing built-in lookup by digest. Both packages retain their exact source bytes, versions and digests. Catalog installation and server activation remain planned.';
-i: <crates/workflow/src/lib.rs#L17-L21>, <crates/domain/src/workflow_packages.rs#L36-L52>,
+i: <crates/workflow/src/lib.rs#L18-L22>, <crates/domain/src/workflow_packages.rs#L36-L52>,
   <crates/workflow/packages/predetermined-tree.ttl>, <crates/workflow/packages/suggestion-pool.ttl>;
 t: <crates/workflow/tests/workflow_package.rs#L3-L12>, <crates/workflow/tests/handoff_conformance.rs#L147-L176>;
 r:seeAlso :workflowRuntimePinning, :workflowPackageEvaluation, :cliReleasePublication, :w2bInitialSourceInventoryChange.
