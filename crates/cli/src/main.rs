@@ -20,6 +20,8 @@ mod trace_report;
 mod trace_store;
 mod watch_runtime;
 mod workflow_catalog;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_integration;
 mod workflow_review;
 mod workload_tls;
 
@@ -209,6 +211,10 @@ enum WorkflowCommand {
     },
     /// Approve an explicitly identified Git artifact after verifying its local commits
     Review(workflow_review::Args),
+    /// Verify and record scoped GitHub integration evidence
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    Integration(workflow_integration::IntegrationCommand),
 }
 
 #[derive(Subcommand)]
@@ -674,6 +680,10 @@ impl Command {
                     enrollment_issuer: enrollment_issuer.as_deref(),
                 })?;
                 Request::new(Method::POST, format!("/tasks/{task}/accept"), Some(body))
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::Integration(_)) => {
+                unreachable!("integration command uses scoped HTTP")
             }
             Self::Trace(_)
             | Self::Workflow(

@@ -99,6 +99,28 @@ impl Client<'_> {
         serde_json::from_slice(&body).map_err(unknown_outcome)
     }
 
+    #[cfg(feature = "workflow-role-preview")]
+    fn integration_receipt(&self, request: Request) -> Output<Option<Value>> {
+        let url = request
+            .url(self.origin, self.project)
+            .map_err(input_error)?;
+        let as_cli_error = |error| match error {
+            AttemptFailure::Terminal { error, .. } => error,
+            AttemptFailure::Transient(error) => error.error,
+        };
+        let mut response = http_exchange(
+            &request,
+            &url,
+            self.credentials,
+            Some(Instant::now() + Duration::from_secs(10)),
+            false,
+        )
+        .map_err(as_cli_error)?;
+        let status = response.status();
+        let body = http_bytes(&mut response).map_err(as_cli_error)?;
+        workflow_integration::parse_receipt_lookup(status, &body)
+    }
+
     fn query_until(
         &self,
         request: Request,
@@ -489,6 +511,14 @@ pub(crate) fn dispatch(
         credentials,
     };
     match command {
+        #[cfg(feature = "workflow-role-preview")]
+        Command::Workflow(WorkflowCommand::Integration(integration)) => {
+            let result = integration.run(
+                |lookup| c.integration_receipt(lookup),
+                |request| c.query(request),
+            )?;
+            print_json(&result)?;
+        }
         Command::Workflow(WorkflowCommand::Review(review)) => {
             let request = review.request(|fetch| c.query(fetch))?;
             print_json(&c.query(request)?)?;

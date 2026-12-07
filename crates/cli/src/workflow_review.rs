@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "workflow-role-preview")]
+use crate::workflow_integration::INTEGRATION_PREVIEW_DIGEST;
 use clap::{Args as ClapArgs, ValueEnum};
 use sha2::{Digest, Sha256};
 use std::{
@@ -96,7 +98,7 @@ struct PreviewArgs {
     /// Generation from a previously claimed review lease
     #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
     lease_generation: Option<i64>,
-    /// Request changes in the selected stage of a preview.3 review
+    /// Request changes in the selected stage of a preview.3 or preview.4 review
     #[arg(long)]
     request_changes: bool,
 }
@@ -166,14 +168,14 @@ struct PreviewReviewEvidence<'a> {
     findings: &'a str,
 }
 
-fn lower_hex(value: &str, len: usize) -> bool {
+pub(super) fn lower_hex(value: &str, len: usize) -> bool {
     value.len() == len
         && value
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn git(repo: &Path) -> GitCommand {
+pub(super) fn git(repo: &Path) -> GitCommand {
     let mut git = GitCommand::new("git");
     git.current_dir(repo)
         .env_clear()
@@ -336,6 +338,12 @@ impl Args {
             let attempt_matches = artifact["attempt"] == scope.attempt;
             let workflow_digest = match (artifact["workflow_digest"].as_str(), attempt_matches) {
                 (Some(REWORK_PREVIEW_DIGEST), true) => REWORK_PREVIEW_DIGEST,
+                (Some(INTEGRATION_PREVIEW_DIGEST), true) => INTEGRATION_PREVIEW_DIGEST,
+                (Some(INTEGRATION_PREVIEW_DIGEST), false) => {
+                    return Err(failure(
+                        "workflow artifact does not match the preview.4 attempt",
+                    ));
+                }
                 (Some(REVIEWED_PREVIEW_DIGEST), true) => REVIEWED_PREVIEW_DIGEST,
                 (Some(REWORK_PREVIEW_DIGEST), false) => {
                     return Err(failure(
@@ -348,8 +356,15 @@ impl Args {
                     ));
                 }
             };
-            if self.preview.request_changes && workflow_digest != REWORK_PREVIEW_DIGEST {
-                return Err(input_error("--request-changes requires preview.3"));
+            if self.preview.request_changes
+                && !matches!(
+                    workflow_digest,
+                    REWORK_PREVIEW_DIGEST | INTEGRATION_PREVIEW_DIGEST
+                )
+            {
+                return Err(input_error(
+                    "--request-changes requires preview.3 or preview.4",
+                ));
             }
             let artifact_event_id = artifact["event_id"]
                 .as_str()
@@ -359,6 +374,10 @@ impl Args {
                 .as_i64()
                 .filter(|revision| *revision > 0)
                 .ok_or_else(|| failure("invalid preview artifact work revision"))?;
+            if workflow_digest == INTEGRATION_PREVIEW_DIGEST {
+                crate::workflow_integration::verify_review_base(&self.repo, base, head)
+                    .map_err(input_error)?;
+            }
             verify_patch(&self.repo, base, head, patch.as_bytes()).map_err(input_error)?;
 
             let (transition, state, role) =
@@ -392,7 +411,7 @@ impl Args {
         #[cfg(feature = "workflow-role-preview")]
         if matches!(
             artifact["workflow_digest"].as_str(),
-            Some(REVIEWED_PREVIEW_DIGEST | REWORK_PREVIEW_DIGEST)
+            Some(REVIEWED_PREVIEW_DIGEST | REWORK_PREVIEW_DIGEST | INTEGRATION_PREVIEW_DIGEST)
         ) {
             return Err(input_error(
                 "preview review requires explicit attempt and lease input",
@@ -604,6 +623,12 @@ mod tests {
                 (REVIEWED_DIGEST, &[][..], approval),
                 (REWORK_DIGEST, &[][..], approval),
                 (REWORK_DIGEST, &["--request-changes"][..], changes),
+                (INTEGRATION_PREVIEW_DIGEST, &[][..], approval),
+                (
+                    INTEGRATION_PREVIEW_DIGEST,
+                    &["--request-changes"][..],
+                    changes,
+                ),
             ] {
                 artifact["workflow_digest"] = json!(digest);
                 let mut args = preview_args(stage, &sha, repo.path());
@@ -697,7 +722,7 @@ mod tests {
     #[test]
     fn preview_review_refuses_legacy_event_route_for_preview_artifacts() {
         let (repo, mut artifact) = repository();
-        for digest in [REVIEWED_DIGEST, REWORK_DIGEST] {
+        for digest in [REVIEWED_DIGEST, REWORK_DIGEST, INTEGRATION_PREVIEW_DIGEST] {
             artifact["workflow_digest"] = json!(digest);
             let sha = artifact["sha256"].as_str().unwrap();
             let review = options(&review_args("ontology", sha, repo.path())).unwrap();

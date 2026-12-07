@@ -1,0 +1,624 @@
+use std::process::Command;
+
+#[test]
+fn integration_command_is_only_available_with_the_preview_feature() {
+    let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .args(["workflow", "integration", "--help"])
+        .output()
+        .unwrap();
+    if cfg!(feature = "workflow-role-preview") {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(help.contains("authorize") && help.contains("record"));
+    } else {
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("unrecognized subcommand"));
+    }
+}
+
+#[cfg(feature = "workflow-role-preview")]
+mod preview {
+    use serde_json::{Value, json};
+    use std::{
+        env, fs,
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        os::unix::fs::PermissionsExt,
+        path::Path,
+        process::{Command, Output},
+        thread,
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    };
+
+    const DIGEST: &str = "40930aaffd1e6581b77c3e8d1dc90795ff029de67830e57132f38de1e430f524";
+    const SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
+    const REPO_ID: u64 = 9_007_199_254_740_993;
+    const PR_ID: u64 = 9_007_199_254_740_995;
+    const AUTH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const ARTIFACT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const ONTOLOGY: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    const TECHNICAL: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    const SHA: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    const ROUTE: &str = "/projects/sample/tasks/ticket/workflow/attempts/2";
+    const MERGED_SECOND: i64 = 1_767_225_601;
+    const REF: &str = "refs/heads/topic/final";
+
+    struct GitFixture {
+        root: tempfile::TempDir,
+        base: String,
+        head: String,
+        tree: String,
+        merge: String,
+        tip: String,
+    }
+
+    impl GitFixture {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let git = |args: &[&str]| run_git(root.path(), args);
+            git(&["init", "--template=", "--object-format=sha1", "-q"][..]);
+            fs::write(root.path().join("file"), "base\n").unwrap();
+            git(&["add", "file"]);
+            let base_tree = git(&["write-tree"]);
+            let base = git(&["commit-tree", &base_tree, "-m", "base"]);
+            fs::write(root.path().join("file"), "head\n").unwrap();
+            git(&["add", "file"]);
+            let tree = git(&["write-tree"]);
+            let head = git(&["commit-tree", &tree, "-p", &base, "-m", "head"]);
+            let merge = git(&[
+                "commit-tree",
+                &tree,
+                "-p",
+                &base,
+                "-p",
+                &head,
+                "-m",
+                "merge",
+            ]);
+            let tip = git(&["commit-tree", &tree, "-p", &merge, "-m", "later tip"]);
+            Self {
+                root,
+                base,
+                head,
+                tree,
+                merge,
+                tip,
+            }
+        }
+
+        fn context(&self) -> Value {
+            json!({
+                "workflow_digest": DIGEST, "work_revision": 9, "attempt": 2,
+                "integration_target": {"provider": "github", "host": "github.com",
+                    "owner":"example","repository":"project","repository_id": REPO_ID.to_string(), "ref": REF},
+                "artifact_event_id": ARTIFACT, "base": self.base, "head": self.head, "sha256": SHA,
+                "ontology_event_id": ONTOLOGY, "technical_event_id": TECHNICAL,
+                "authorization": {"event_id": AUTH, "recorded_at": (MERGED_SECOND - 1) * 1_000_000 + 999_999,
+                    "pull_request": {"id": PR_ID.to_string(), "number": "42",
+                        "base_repository_id": REPO_ID.to_string(), "head_repository_id": REPO_ID.to_string(),
+                        "target_ref": REF, "base":self.base,"head":self.head,"state":"open"}},
+                "latest_generation": 3
+            })
+        }
+    }
+
+    fn run_git(repo: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(repo)
+            .env_clear()
+            .env("PATH", env::var_os("PATH").unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
+            .env("GIT_COMMITTER_NAME", "Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    struct Provider(tempfile::TempDir);
+
+    impl Provider {
+        fn new(git: &GitFixture, merged: bool) -> Self {
+            let fixture = Self(tempfile::tempdir().unwrap());
+            let home = fixture.0.path();
+            let gh = home.join("gh");
+            fs::write(
+                &gh,
+                r#"#!/bin/sh
+set -eu
+test "$1" = api
+test "$2" = --hostname
+test "$3" = github.com
+test "$4" = --method
+test "$5" = GET
+test "$GH_PROMPT_DISABLED" = 1
+test "$GH_TOKEN" = fixture-only
+test -z "${GH_HOST+x}${GH_REPO+x}${GH_ENTERPRISE_TOKEN+x}${GHE_TOKEN+x}${TIXOLOGY_SECRET_KEY+x}"
+for arg do endpoint=$arg; done
+printf '%s\n' "$endpoint" >> "$HOME/provider.log"
+case "$endpoint" in
+  repos/example/project)
+    if test "$(grep -xc "$endpoint" "$HOME/provider.log")" = 1; then
+      exec cat "$HOME/repo.json"
+    fi
+    exec cat "$HOME/repo-after.json";;
+  repos/example/project/pulls/42) exec cat "$HOME/pr.json";;
+  repos/example/project/git/ref/heads/topic/final) exec cat "$HOME/ref.json";;
+  *) exit 42;;
+esac
+"#,
+            )
+            .unwrap();
+            fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+            let repo = json!({"id":REPO_ID,"full_name":"Example/Project"});
+            fixture.write("repo.json", &repo);
+            fixture.write("repo-after.json", &repo);
+            fixture.write("pr.json", &json!({
+                "id":PR_ID, "number":42, "state":if merged {"closed"} else {"open"},
+                "merged":merged, "merged_at":merged.then_some("2026-01-01T00:00:01Z"),
+                "merge_commit_sha":git.merge,
+                "base":{"ref":"topic/final","sha":if merged {&git.tip} else {&git.base},"repo":repo},
+                "head":{"ref":"feature","sha":git.head,"repo":repo}
+            }));
+            fixture.write("ref.json", &json!({
+                "ref":REF,"url":"https://api.github.com/repos/Example/Project/git/refs/heads/topic/final",
+                "object":{"type":"commit","sha":git.tip}
+            }));
+            fixture
+        }
+
+        fn write(&self, name: &str, value: &Value) {
+            fs::write(self.0.path().join(name), value.to_string()).unwrap();
+        }
+
+        fn calls(&self) -> String {
+            fs::read_to_string(self.0.path().join("provider.log")).unwrap_or_default()
+        }
+
+        fn exchange(
+            &self,
+            action: &str,
+            git: &GitFixture,
+            expected: Vec<Step>,
+        ) -> (Output, Vec<Value>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let verify_origin = origin.clone();
+            let server = thread::spawn(move || {
+                let mut posted = Vec::new();
+                for step in expected {
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    let mut stream = loop {
+                        match listener.accept() {
+                            Ok((stream, _)) => break stream,
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                assert!(
+                                    Instant::now() < deadline,
+                                    "missing expected request {}",
+                                    step.suffix
+                                );
+                                thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(error) => panic!("{error}"),
+                        }
+                    };
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .unwrap();
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let path = format!("{ROUTE}/{}", step.suffix);
+                    assert_eq!(line.trim_end(), format!("{} {path} HTTP/1.1", step.method));
+                    let mut auth = None;
+                    let mut length = 0;
+                    loop {
+                        line.clear();
+                        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        let (key, value) = line.trim_end().split_once(':').unwrap();
+                        match key.to_ascii_lowercase().as_str() {
+                            "authorization" => auth = Some(value.trim().to_owned()),
+                            "content-length" => length = value.trim().parse().unwrap(),
+                            _ => {}
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs() as i64;
+                    tixology_identity::verify(
+                        &auth.unwrap(),
+                        &format!("{verify_origin}{path}"),
+                        step.method,
+                        &body,
+                        now,
+                    )
+                    .unwrap();
+                    if step.method == "POST" {
+                        posted.push(serde_json::from_slice(&body).unwrap());
+                    }
+                    let body = step.value.to_string();
+                    write!(
+                        stream,
+                        "HTTP/1.1 {} Test\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        step.status,
+                        body.len()
+                    )
+                    .unwrap();
+                }
+                posted
+            });
+            let home = self.0.path();
+            let path = env::join_paths(
+                std::iter::once(home.to_path_buf())
+                    .chain(env::split_paths(&env::var_os("PATH").unwrap())),
+            )
+            .unwrap();
+            let mut command = Command::new(env!("CARGO_BIN_EXE_tix"));
+            command
+                .env_clear()
+                .env("PATH", path)
+                .env("HOME", home)
+                .env("XDG_CONFIG_HOME", home)
+                .env("XDG_STATE_HOME", home)
+                .env("GH_TOKEN", "fixture-only")
+                .env("GH_HOST", "wrong.example")
+                .env("GH_REPO", "wrong/repo")
+                .env("GH_ENTERPRISE_TOKEN", "fixture-enterprise")
+                .env("GHE_TOKEN", "fixture-other-enterprise")
+                .env("TIXOLOGY_SECRET_KEY", SECRET)
+                .env("TIXOLOGY_ORIGIN", origin)
+                .env("TIXOLOGY_PROJECT", "sample")
+                .args([
+                    "workflow",
+                    "integration",
+                    action,
+                    "ticket",
+                    "--attempt",
+                    "2",
+                    "--grant",
+                    "role-grant",
+                    "--operation-key",
+                    "operation",
+                    "--pr",
+                    "42",
+                ]);
+            if action == "record" {
+                command
+                    .args([
+                        "--authorization-event",
+                        AUTH,
+                        "--lease-generation",
+                        "3",
+                        "--repo",
+                    ])
+                    .arg(git.root.path());
+            }
+            let output = command.output().unwrap();
+            (output, server.join().unwrap())
+        }
+    }
+
+    struct Step {
+        method: &'static str,
+        suffix: &'static str,
+        status: u16,
+        value: Value,
+    }
+
+    fn miss(kind: &'static str) -> Step {
+        Step {
+            method: "GET",
+            suffix: if kind == "integrator" {
+                "integration-receipts/integrator/role-grant/operation"
+            } else {
+                "integration-receipts/maintainer/role-grant/operation"
+            },
+            status: 404,
+            value: json!({"error":"integration receipt does not exist"}),
+        }
+    }
+
+    fn context(kind: &'static str, git: &GitFixture) -> Step {
+        Step {
+            method: "GET",
+            suffix: if kind == "integrator" {
+                "integration-context/integrator/role-grant"
+            } else {
+                "integration-context/maintainer/role-grant"
+            },
+            status: 200,
+            value: git.context(),
+        }
+    }
+
+    fn successful(output: &Output) {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn integration_cli_authorizes_only_the_exact_open_pr_with_full_width_ids() {
+        let git = GitFixture::new();
+        let github = Provider::new(&git, false);
+        let (output, sent) = github.exchange(
+            "authorize",
+            &git,
+            vec![
+                miss("maintainer"),
+                context("maintainer", &git),
+                Step {
+                    method: "POST",
+                    suffix: "integration-authorizations",
+                    status: 200,
+                    value: json!({"event_id":AUTH}),
+                },
+            ],
+        );
+        successful(&output);
+        assert_eq!(
+            github.calls(),
+            "repos/example/project\nrepos/example/project/pulls/42\nrepos/example/project\n"
+        );
+        assert_eq!(
+            sent,
+            [json!({
+                "workflow_digest": DIGEST, "expected_revision":9, "grant_id":"role-grant", "idempotency_key":"operation",
+                "artifact_event_id":ARTIFACT,"ontology_event_id":ONTOLOGY,"technical_event_id":TECHNICAL,
+                "pull_request":{"id":PR_ID.to_string(),"number":"42","base_repository_id":REPO_ID.to_string(),
+                    "head_repository_id":REPO_ID.to_string(),"target_ref":REF,"base":git.base,"head":git.head,"state":"open"}
+            })]
+        );
+    }
+
+    #[test]
+    fn integration_cli_sends_only_verified_classic_merge_evidence() {
+        let git = GitFixture::new();
+        let github = Provider::new(&git, true);
+        let (output, sent) = github.exchange(
+            "record",
+            &git,
+            vec![
+                miss("integrator"),
+                context("integrator", &git),
+                Step {
+                    method: "POST",
+                    suffix: "integrations",
+                    status: 200,
+                    value: json!({"event_id":AUTH}),
+                },
+            ],
+        );
+        successful(&output);
+        assert_eq!(
+            github.calls(),
+            "repos/example/project\nrepos/example/project/pulls/42\nrepos/example/project/git/ref/heads/topic/final\nrepos/example/project\n"
+        );
+        assert_eq!(
+            sent,
+            [json!({
+                "workflow_digest":DIGEST,"expected_revision":9,"grant_id":"role-grant","idempotency_key":"operation",
+                "authorization_event_id":AUTH,"lease_generation":3,
+                "proof":{"pull_request_id":PR_ID.to_string(),"pull_request_number":"42",
+                    "base_repository_id":REPO_ID.to_string(),"head_repository_id":REPO_ID.to_string(),"target_ref":REF,
+                    "head":git.head,"merge_commit":git.merge,"first_parent":git.base,"second_parent":git.head,"merge_parent_count":2,
+                    "merge_tree":git.tree,"reviewed_head_tree":git.tree,"target_tip":git.tip,"target_contains_merge":true,
+                    "reported_merged_at":MERGED_SECOND,"verification":"githubMergeCommitAttestation"}
+            })]
+        );
+    }
+
+    #[test]
+    fn receipt_recovery_never_observes_mutable_provider_state_on_a_hit_or_denial() {
+        let git = GitFixture::new();
+        let github = Provider::new(&git, true);
+        let receipt = json!({
+            "workflow_digest":DIGEST,"attempt":2,"grant_id":"role-grant","idempotency_key":"operation",
+            "lease_generation":3,"authorization_event_id":AUTH,
+            "proof":{"pull_request_number":"42"},"event_id":AUTH
+        });
+        let mut wrong = receipt.clone();
+        wrong["proof"]["pull_request_number"] = json!("43");
+        for (status, value, should_succeed) in [
+            (200, receipt.clone(), true),
+            (200, wrong, false),
+            (404, json!({"error":"not found"}), false),
+            (403, json!({"error":"permission denied"}), false),
+        ] {
+            let (output, sent) = github.exchange(
+                "record",
+                &git,
+                vec![Step {
+                    status,
+                    value,
+                    ..miss("integrator")
+                }],
+            );
+            assert_eq!(
+                output.status.success(),
+                should_succeed,
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            if should_succeed {
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                    receipt
+                );
+            }
+            assert!(sent.is_empty());
+            assert!(github.calls().is_empty());
+        }
+        let authorizing = json!({
+            "workflow_digest":DIGEST,"attempt":2,"grant_id":"role-grant","idempotency_key":"operation",
+            "pull_request":{"number":"42"},"event_id":AUTH
+        });
+        let (output, sent) = github.exchange(
+            "authorize",
+            &git,
+            vec![Step {
+                status: 200,
+                value: authorizing.clone(),
+                ..miss("maintainer")
+            }],
+        );
+        successful(&output);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            authorizing
+        );
+        assert!(sent.is_empty() && github.calls().is_empty());
+    }
+
+    #[test]
+    fn revalidation_refuses_repository_identity_changes() {
+        let git = GitFixture::new();
+        let github = Provider::new(&git, true);
+        github.write(
+            "repo-after.json",
+            &json!({"id":REPO_ID+1,"full_name":"Example/Project"}),
+        );
+        let (output, sent) = github.exchange(
+            "record",
+            &git,
+            vec![miss("integrator"), context("integrator", &git)],
+        );
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("repository identity changed"));
+        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn integration_refuses_grafts_alternates_and_promisor_packs() {
+        for (marker, message) in [
+            (".git/info/grafts", "info/grafts"),
+            (".git/objects/info/alternates", "objects/info/alternates"),
+            (".git/objects/pack/fixture.promisor", "promisor pack"),
+        ] {
+            let git = GitFixture::new();
+            let path = git.root.path().join(marker);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+            let github = Provider::new(&git, true);
+            let (output, sent) = github.exchange(
+                "record",
+                &git,
+                vec![miss("integrator"), context("integrator", &git)],
+            );
+            assert!(!output.status.success(), "{marker}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(message), "{marker}: {stderr}");
+            assert!(sent.is_empty());
+        }
+    }
+
+    #[test]
+    fn integration_refuses_nonancestor_reviewed_base_even_with_exact_merge_parents() {
+        let mut git = GitFixture::new();
+        git.head = run_git(
+            git.root.path(),
+            &["commit-tree", &git.tree, "-m", "unrelated head"],
+        );
+        git.merge = run_git(
+            git.root.path(),
+            &[
+                "commit-tree",
+                &git.tree,
+                "-p",
+                &git.base,
+                "-p",
+                &git.head,
+                "-m",
+                "merge",
+            ],
+        );
+        git.tip = git.merge.clone();
+        let github = Provider::new(&git, true);
+        let (output, sent) = github.exchange(
+            "record",
+            &git,
+            vec![miss("integrator"), context("integrator", &git)],
+        );
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("base must be an ancestor"), "{stderr}");
+        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn integration_rejects_inexact_provider_proof_before_signing() {
+        let git = GitFixture::new();
+        for (name, message) in [
+            ("fork", "does not match the pinned repository"),
+            (
+                "unmerged",
+                "did not report the authorized pull request merged",
+            ),
+            ("fraction", "exact UTC second"),
+            ("same-second", "strictly after the authorization"),
+            ("wrong-ref", "does not match the pinned branch"),
+            ("wrong-tip", "does not contain the exact merge commit"),
+            ("squash", "exactly two parents"),
+        ] {
+            let github = Provider::new(&git, true);
+            if matches!(name, "wrong-ref" | "wrong-tip") {
+                let mut reference: Value =
+                    serde_json::from_slice(&fs::read(github.0.path().join("ref.json")).unwrap())
+                        .unwrap();
+                if name == "wrong-ref" {
+                    reference["url"] = json!(
+                        "https://wrong.example/repos/Example/Project/git/refs/heads/topic/final"
+                    );
+                } else {
+                    reference["object"]["sha"] = json!(git.base);
+                }
+                github.write("ref.json", &reference);
+            } else {
+                let mut pull: Value =
+                    serde_json::from_slice(&fs::read(github.0.path().join("pr.json")).unwrap())
+                        .unwrap();
+                match name {
+                    "fork" => pull["head"]["repo"]["id"] = json!(REPO_ID + 1),
+                    "unmerged" => pull["merged"] = json!(false),
+                    "fraction" => pull["merged_at"] = json!("2026-01-01T00:00:01.500Z"),
+                    "same-second" => pull["merged_at"] = json!("2026-01-01T00:00:00Z"),
+                    "squash" => pull["merge_commit_sha"] = json!(git.head),
+                    _ => unreachable!(),
+                }
+                github.write("pr.json", &pull);
+            }
+            let (output, sent) = github.exchange(
+                "record",
+                &git,
+                vec![miss("integrator"), context("integrator", &git)],
+            );
+            assert!(!output.status.success(), "{name}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains(message), "{name}: {error}");
+            assert!(sent.is_empty(), "{name}");
+        }
+    }
+}

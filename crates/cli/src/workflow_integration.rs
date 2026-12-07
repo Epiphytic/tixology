@@ -1,0 +1,525 @@
+mod git;
+mod github;
+
+use super::*;
+use clap::{Args as ClapArgs, Subcommand};
+use github::{AuthorizedPull, Decimal, GitHub};
+use serde::Deserialize;
+use std::{
+    os::unix::process::CommandExt,
+    path::PathBuf,
+    process::{Command as ChildCommand, ExitStatus, Stdio},
+    sync::mpsc,
+    thread,
+    time::Instant,
+};
+
+pub(super) const INTEGRATION_PREVIEW_DIGEST: &str =
+    "40930aaffd1e6581b77c3e8d1dc90795ff029de67830e57132f38de1e430f524";
+const VERIFICATION: &str = "githubMergeCommitAttestation";
+
+#[derive(Subcommand)]
+pub(super) enum IntegrationCommand {
+    /// Authorize an observed open pull request for the exact reviewed attempt
+    Authorize(Scope),
+    /// Record an already merged pull request after verifying local Git commits
+    ///
+    /// The receipt records the signer's GitHub observations and local verification.
+    Record {
+        #[command(flatten)]
+        scope: Scope,
+        /// Event ID of the stored maintainer authorization
+        #[arg(long, value_parser = execution_trace::hex_id::<64>)]
+        authorization_event: String,
+        /// Generation returned by the previously claimed integration lease
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+        lease_generation: i64,
+        /// Trusted local repository containing the exact integration objects
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+}
+
+#[derive(ClapArgs)]
+pub(super) struct Scope {
+    task: String,
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    attempt: i64,
+    /// Exact designated maintainer or integrator grant
+    #[arg(long)]
+    grant: String,
+    #[arg(long)]
+    operation_key: String,
+    /// Display number on the pinned GitHub repository
+    #[arg(long, value_parser = Decimal::parse)]
+    pr: Decimal,
+}
+
+enum Action {
+    Authorize,
+    Record {
+        authorization_event: String,
+        lease_generation: i64,
+        repo: PathBuf,
+    },
+}
+
+impl Action {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Authorize => "maintainer",
+            Self::Record { .. } => "integrator",
+        }
+    }
+
+    fn check_replay(&self, scope: &Scope, receipt: &Value) -> std::result::Result<(), CliError> {
+        let matched = match self {
+            Self::Authorize => receipt["pull_request"]["number"] == scope.pr.as_str(),
+            Self::Record {
+                authorization_event,
+                lease_generation,
+                ..
+            } => {
+                receipt["proof"]["pull_request_number"] == scope.pr.as_str()
+                    && receipt["authorization_event_id"] == *authorization_event
+                    && receipt["lease_generation"] == *lease_generation
+            }
+        };
+        if !matched
+            || receipt["workflow_digest"] != INTEGRATION_PREVIEW_DIGEST
+            || receipt["attempt"] != scope.attempt
+            || receipt["grant_id"] != scope.grant
+            || receipt["idempotency_key"] != scope.operation_key
+        {
+            return Err(failure(
+                "stored integration receipt does not match the explicit attempt and input",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct Target {
+    provider: String,
+    host: String,
+    owner: String,
+    repository: String,
+    repository_id: Decimal,
+    #[serde(rename = "ref")]
+    target_ref: String,
+}
+
+impl Target {
+    fn validate(&self) -> Result<()> {
+        let safe_component = |text: &str| {
+            !text.is_empty()
+                && text.len() <= 100
+                && !matches!(text, "." | "..")
+                && text
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        };
+        let valid_ref = self
+            .target_ref
+            .strip_prefix("refs/heads/")
+            .is_some_and(|branch| {
+                !branch.is_empty()
+                    && branch.len() <= 255
+                    && !branch.contains("..")
+                    && !branch.contains("@{")
+                    && !branch.ends_with('.')
+                    && !branch
+                        .bytes()
+                        .any(|byte| byte <= 0x20 || byte == 0x7f || b"~^:?*[\\".contains(&byte))
+                    && branch.split('/').all(|part| {
+                        !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock")
+                    })
+            });
+        if self.provider != "github"
+            || self.host != "github.com"
+            || !safe_component(&self.owner)
+            || !safe_component(&self.repository)
+            || !valid_ref
+        {
+            return Err("invalid immutable GitHub integration target".into());
+        }
+        self.repository_id.validate()
+    }
+
+    fn branch(&self) -> &str {
+        self.target_ref
+            .strip_prefix("refs/heads/")
+            .expect("validated heads ref")
+    }
+}
+
+#[derive(Deserialize)]
+struct Context {
+    workflow_digest: String,
+    work_revision: i64,
+    attempt: i64,
+    integration_target: Target,
+    artifact_event_id: String,
+    base: String,
+    head: String,
+    sha256: String,
+    ontology_event_id: String,
+    technical_event_id: String,
+    authorization: Option<Authorization>,
+}
+
+#[derive(Deserialize)]
+struct Authorization {
+    event_id: String,
+    recorded_at: i64,
+    pull_request: AuthorizedPull,
+}
+
+impl Context {
+    fn validate(&self, scope: &Scope) -> Result<()> {
+        if self.workflow_digest != INTEGRATION_PREVIEW_DIGEST
+            || self.attempt != scope.attempt
+            || self.work_revision <= 0
+            || self.base == self.head
+            || self.ontology_event_id == self.technical_event_id
+        {
+            return Err("integration context does not match the exact preview.4 attempt".into());
+        }
+        for id in [
+            &self.artifact_event_id,
+            &self.sha256,
+            &self.ontology_event_id,
+            &self.technical_event_id,
+        ] {
+            if !crate::workflow_review::lower_hex(id, 64) {
+                return Err("invalid integration context artifact or review ID".into());
+            }
+        }
+        checked_oid(&self.base)?;
+        checked_oid(&self.head)?;
+        self.integration_target.validate()?;
+        Ok(())
+    }
+
+    fn authorization(&self, event: &str, pr: &Decimal) -> Result<&Authorization> {
+        let receipt = self
+            .authorization
+            .as_ref()
+            .ok_or("integration requires a recorded maintainer authorization")?;
+        let pull = &receipt.pull_request;
+        pull.id.validate()?;
+        if receipt.event_id != event
+            || receipt.recorded_at <= 0
+            || pull.number != *pr
+            || pull.base_repository_id != self.integration_target.repository_id
+            || pull.head_repository_id != self.integration_target.repository_id
+            || pull.target_ref != self.integration_target.target_ref
+            || pull.base != self.base
+            || pull.head != self.head
+            || pull.state != "open"
+        {
+            return Err("maintainer authorization does not match the explicit event, pull request and attempt".into());
+        }
+        Ok(receipt)
+    }
+}
+
+#[derive(Serialize)]
+struct SignedScope<'a> {
+    workflow_digest: &'static str,
+    expected_revision: i64,
+    grant_id: &'a str,
+    idempotency_key: &'a str,
+}
+
+#[derive(Serialize)]
+struct AuthorizationBody<'a> {
+    #[serde(flatten)]
+    scope: SignedScope<'a>,
+    artifact_event_id: &'a str,
+    ontology_event_id: &'a str,
+    technical_event_id: &'a str,
+    pull_request: AuthorizedPull,
+}
+
+#[derive(Serialize)]
+struct IntegrationBody<'a> {
+    #[serde(flatten)]
+    scope: SignedScope<'a>,
+    authorization_event_id: &'a str,
+    lease_generation: i64,
+    proof: Proof<'a>,
+}
+
+#[derive(Serialize)]
+struct Proof<'a> {
+    pull_request_id: Decimal,
+    pull_request_number: &'a Decimal,
+    base_repository_id: &'a Decimal,
+    head_repository_id: &'a Decimal,
+    target_ref: &'a str,
+    head: &'a str,
+    merge_commit: String,
+    first_parent: String,
+    second_parent: String,
+    merge_parent_count: u8,
+    merge_tree: String,
+    reviewed_head_tree: String,
+    target_tip: String,
+    target_contains_merge: bool,
+    reported_merged_at: i64,
+    verification: &'static str,
+}
+
+impl IntegrationCommand {
+    pub(super) fn run(
+        self,
+        receipt_lookup: impl FnOnce(Request) -> std::result::Result<Option<Value>, CliError>,
+        query: impl Fn(Request) -> std::result::Result<Value, CliError>,
+    ) -> std::result::Result<Value, CliError> {
+        let (scope, action) = match self {
+            Self::Authorize(scope) => (scope, Action::Authorize),
+            Self::Record {
+                scope,
+                authorization_event,
+                lease_generation,
+                repo,
+            } => (
+                scope,
+                Action::Record {
+                    authorization_event,
+                    lease_generation,
+                    repo,
+                },
+            ),
+        };
+        for value in [&scope.task, &scope.grant, &scope.operation_key] {
+            validate_id(value).map_err(input_error)?;
+        }
+        let route = format!("/tasks/{}/workflow/attempts/{}", scope.task, scope.attempt);
+        let kind = action.kind();
+        let lookup = format!(
+            "{route}/integration-receipts/{kind}/{}/{}",
+            scope.grant, scope.operation_key
+        );
+        if let Some(receipt) = receipt_lookup(Request::new(Method::GET, lookup, None))? {
+            action.check_replay(&scope, &receipt)?;
+            return Ok(receipt);
+        }
+
+        let context_route = format!("{route}/integration-context/{kind}/{}", scope.grant);
+        let context: Context =
+            serde_json::from_value(query(Request::new(Method::GET, context_route, None))?)
+                .map_err(|_| failure("invalid integration context response"))?;
+        context.validate(&scope).map_err(failure)?;
+        let target = &context.integration_target;
+        let common = SignedScope {
+            workflow_digest: INTEGRATION_PREVIEW_DIGEST,
+            expected_revision: context.work_revision,
+            grant_id: &scope.grant,
+            idempotency_key: &scope.operation_key,
+        };
+
+        match action {
+            Action::Authorize => {
+                let github = GitHub::from_environment().map_err(input_error)?;
+                let (pull, _) = github.observe(target, &scope.pr, false).map_err(failure)?;
+                let pull_request = pull
+                    .open(target, &context.base, &context.head)
+                    .map_err(failure)?;
+                let body = AuthorizationBody {
+                    scope: common,
+                    artifact_event_id: &context.artifact_event_id,
+                    ontology_event_id: &context.ontology_event_id,
+                    technical_event_id: &context.technical_event_id,
+                    pull_request,
+                };
+                query(Request::new(
+                    Method::POST,
+                    format!("{route}/integration-authorizations"),
+                    Some(serde_json::to_vec(&body).map_err(failure)?),
+                ))
+            }
+            Action::Record {
+                authorization_event,
+                lease_generation,
+                repo,
+            } => {
+                let authorization = context
+                    .authorization(&authorization_event, &scope.pr)
+                    .map_err(failure)?;
+                let github = GitHub::from_environment().map_err(input_error)?;
+                let (pull, tip) = github.observe(target, &scope.pr, true).map_err(failure)?;
+                let tip = tip.ok_or_else(|| failure("missing observed GitHub target tip"))?;
+                let merged = pull
+                    .merged(&authorization.pull_request, authorization.recorded_at)
+                    .map_err(failure)?;
+                let local = git::LocalGit::open(&repo).map_err(input_error)?;
+                let merge = local
+                    .verify_merge(&context.base, &context.head, &merged.merge_commit, &tip)
+                    .map_err(input_error)?;
+                let body = IntegrationBody {
+                    scope: common,
+                    authorization_event_id: &authorization_event,
+                    lease_generation,
+                    proof: Proof {
+                        pull_request_id: merged.id,
+                        pull_request_number: &scope.pr,
+                        base_repository_id: &target.repository_id,
+                        head_repository_id: &target.repository_id,
+                        target_ref: &target.target_ref,
+                        head: &context.head,
+                        merge_commit: merged.merge_commit,
+                        first_parent: merge.first_parent,
+                        second_parent: merge.second_parent,
+                        merge_parent_count: 2,
+                        merge_tree: merge.merge_tree,
+                        reviewed_head_tree: merge.reviewed_head_tree,
+                        target_tip: tip,
+                        target_contains_merge: true,
+                        reported_merged_at: merged.reported_merged_at,
+                        verification: VERIFICATION,
+                    },
+                };
+                query(Request::new(
+                    Method::POST,
+                    format!("{route}/integrations"),
+                    Some(serde_json::to_vec(&body).map_err(failure)?),
+                ))
+            }
+        }
+    }
+}
+
+pub(super) fn parse_receipt_lookup(
+    status: http::StatusCode,
+    body: &[u8],
+) -> std::result::Result<Option<Value>, CliError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct MissingReceipt {
+        error: String,
+    }
+
+    match status {
+        http::StatusCode::OK => serde_json::from_slice(body)
+            .map(Some)
+            .map_err(|_| failure("invalid integration receipt response")),
+        http::StatusCode::NOT_FOUND
+            if serde_json::from_slice::<MissingReceipt>(body)
+                .is_ok_and(|response| response.error == "integration receipt does not exist") =>
+        {
+            Ok(None)
+        }
+        _ => Err(failure(format!(
+            "integration receipt lookup failed (HTTP {status})"
+        ))),
+    }
+}
+
+pub(super) fn verify_review_base(repo: &Path, base: &str, head: &str) -> Result<()> {
+    git::LocalGit::open(repo)?.verify_review_base(base, head)
+}
+
+fn checked_oid(value: &str) -> Result<()> {
+    if crate::workflow_review::lower_hex(value, 40) {
+        Ok(())
+    } else {
+        Err("integration requires exact lowercase Git SHA-1 object IDs".into())
+    }
+}
+
+fn process_output(
+    command: &mut ChildCommand,
+    limit: usize,
+    deadline: Instant,
+) -> Result<(ExitStatus, Vec<u8>)> {
+    if Instant::now() >= deadline {
+        return Err("integration verifier deadline exceeded".into());
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    let result = (|| -> Result<_> {
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or("missing integration verifier output pipe")?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        thread::Builder::new().spawn(move || {
+            let mut bytes = Vec::new();
+            let read = stdout.take(limit as u64 + 1).read_to_end(&mut bytes);
+            let _ = sender.send(read.map(|_| bytes));
+        })?;
+        let bytes = receiver
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| "integration verifier deadline exceeded or output unavailable")??;
+        if bytes.len() > limit {
+            return Err("integration verifier output exceeds its byte limit".into());
+        }
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok((status, bytes));
+            }
+            if Instant::now() >= deadline {
+                return Err("integration verifier deadline exceeded".into());
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    })();
+    if result.is_err() {
+        if let Ok(group) = i32::try_from(child.id()) {
+            // The process group was created above for this child and its helpers.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_exact_authenticated_not_found_is_a_receipt_miss() {
+        let miss = br#"{"error":"integration receipt does not exist"}"#;
+        assert!(
+            parse_receipt_lookup(http::StatusCode::NOT_FOUND, miss)
+                .unwrap()
+                .is_none()
+        );
+        assert!(parse_receipt_lookup(http::StatusCode::FORBIDDEN, miss).is_err());
+        for body in [
+            br#"{"error":"not found"}"#.as_slice(),
+            br#"{"error":"permission denied","error":"integration receipt does not exist"}"#,
+            br#"{"error":"integration receipt does not exist","other":null}"#,
+        ] {
+            assert!(parse_receipt_lookup(http::StatusCode::NOT_FOUND, body).is_err());
+        }
+    }
+
+    #[test]
+    fn verifier_subprocess_is_bounded_by_bytes_and_time() {
+        let output = process_output(
+            ChildCommand::new("sh").args(["-c", "printf 123456789"]),
+            8,
+            Instant::now() + Duration::from_secs(2),
+        )
+        .unwrap_err();
+        assert!(output.to_string().contains("byte limit"));
+
+        let timed = process_output(
+            ChildCommand::new("sh").args(["-c", "sleep 10"]),
+            8,
+            Instant::now() + Duration::from_millis(20),
+        )
+        .unwrap_err();
+        assert!(timed.to_string().contains("deadline"));
+    }
+}
