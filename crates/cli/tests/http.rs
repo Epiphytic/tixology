@@ -1936,3 +1936,119 @@ fn turtle_import_rejects_non_utf8_comments_with_external_base() {
     let output = child.wait_with_output().unwrap();
     assert_input_error(output, "utf-8");
 }
+
+#[test]
+fn workflow_phase_coverage_is_preview_only() {
+    let output = cli()
+        .args(["workflow", "phase-coverage", "--help"])
+        .output()
+        .unwrap();
+    if cfg!(feature = "workflow-role-preview") {
+        assert!(output.status.success(), "{output:?}");
+        let help = String::from_utf8(output.stdout).unwrap();
+        for command in ["designate", "scope", "attest", "receipt"] {
+            assert!(help.contains(command));
+        }
+    } else {
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("unrecognized subcommand")
+        );
+    }
+}
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn workflow_phase_coverage_signs_the_exact_scope_designation_attestation_and_receipt_requests() {
+    const REVISION: &str = "1111111111111111111111111111111111111111";
+    const INTEGRATION_EVENT: &str =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const CLOSEOUT_EVENT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let manifest = tempfile::NamedTempFile::new().unwrap();
+    let child = |task, attempt, work_revision| {
+        format!(
+            r#"{{"task_id":"{task}","attempt":{attempt},"work_revision":{work_revision},"integration_event_id":"{INTEGRATION_EVENT}","closeout_event_id":"{CLOSEOUT_EVENT}"}}"#
+        )
+    };
+    let first = child("alpha", 2, 9);
+    let second = child("beta", 1, 8);
+    fs::write(manifest.path(), format!("[ {second}, {first} ]")).unwrap();
+    let body = format!(
+        r#"{{"phase_revision":"{REVISION}","phase_epoch":7,"grant_id":"reviewer","idempotency_key":"coverage-key","children":[{first},{second}]}}"#
+    );
+
+    let requests = [
+        (
+            vec![
+                "workflow",
+                "phase-coverage",
+                "designate",
+                "phase-one",
+                "--grant",
+                "reviewer",
+            ],
+            "POST /projects/sample/phases/phase-one/coverage-authority HTTP/1.1",
+            r#"{"grant_id":"reviewer"}"#,
+            serde_json::json!({"phase":"phase-one","grant_id":"reviewer"}),
+        ),
+        (
+            vec!["workflow", "phase-coverage", "scope", "phase-one"],
+            "GET /projects/sample/phases/phase-one/coverage-scope HTTP/1.1",
+            "",
+            serde_json::json!({"phase":"phase-one","phase_epoch":7,"phase_revision":REVISION,"stage":"review_approved","max_children":32}),
+        ),
+        (
+            vec![
+                "workflow",
+                "phase-coverage",
+                "attest",
+                "phase-one",
+                "--revision",
+                REVISION,
+                "--epoch",
+                "7",
+                "--grant",
+                "reviewer",
+                "--key",
+                "coverage-key",
+                "--manifest",
+                manifest.path().to_str().unwrap(),
+            ],
+            "POST /projects/sample/phases/phase-one/coverage HTTP/1.1",
+            &body,
+            serde_json::json!({"phase":"phase-one","phase_epoch":7,"event_id":CLOSEOUT_EVENT}),
+        ),
+        (
+            vec![
+                "workflow",
+                "phase-coverage",
+                "receipt",
+                "phase-one",
+                "--grant",
+                "reviewer",
+                "--key",
+                "coverage-key",
+            ],
+            "GET /projects/sample/phases/phase-one/coverage-receipts/reviewer/coverage-key HTTP/1.1",
+            "",
+            serde_json::json!({"phase":"phase-one","phase_epoch":7,"event_id":CLOSEOUT_EVENT}),
+        ),
+    ];
+    for (args, route, expected, receipt) in requests {
+        let reply = receipt.to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+            reply.len()
+        );
+        let mut command = cli();
+        command.env_remove("PATH");
+        let output = exchange_with(command, &args, b"", route, expected.as_bytes(), &response);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+            receipt
+        );
+    }
+}

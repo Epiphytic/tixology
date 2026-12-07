@@ -26,6 +26,8 @@ mod workflow_catalog;
 mod workflow_hold;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_integration;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_phase_coverage;
 mod workflow_review;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_task_authorization;
@@ -240,6 +242,10 @@ enum WorkflowCommand {
     #[cfg(feature = "workflow-role-preview")]
     #[command(subcommand)]
     TaskAuthorization(workflow_task_authorization::Command),
+    /// Designate and record review coverage for a declared subset of phase children
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    PhaseCoverage(workflow_phase_coverage::Command),
     /// Verify and record scoped GitHub integration evidence
     #[cfg(feature = "workflow-role-preview")]
     #[command(subcommand)]
@@ -735,6 +741,8 @@ impl Command {
             Self::Workflow(WorkflowCommand::Build(command)) => command.request()?,
             #[cfg(feature = "workflow-role-preview")]
             Self::Workflow(WorkflowCommand::TaskAuthorization(command)) => command.request()?,
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::PhaseCoverage(command)) => command.request()?,
             #[cfg(feature = "workflow-role-preview")]
             Self::Workflow(WorkflowCommand::Integration(_)) => {
                 unreachable!("integration command uses scoped HTTP")
