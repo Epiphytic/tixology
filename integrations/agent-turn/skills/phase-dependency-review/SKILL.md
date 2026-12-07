@@ -21,6 +21,12 @@ Use a shared project pool by default for ordinary build tix. From the configured
 
 Run `tix ready` before dispatch. Assign coordination-only tix and review tix to their designated roles. Check independent approval coverage for follow-up tix under `/task/` and ontology proposals under `/spec/`. Verify reviewer and integrator coverage and phase capacity before allowing project-wide claims. Use a narrower signer when a phase requires isolation. Preserve the exact-tix enrollment required by managed workflow previews. Keep approval, write and delegation authority with their designated roles.
 
+## Release a builder to its next tix
+
+At intake, check the signed handoff capability for this ordinary supervised claim. In a session that supports `detached-review-v1`, submit the exact Git head and verification evidence with `python3 "$TIXOLOGY_TURN_HOOK" review-ready HEAD EVIDENCE`. To pause work for an external prerequisite, use `prepare-hold-handoff NEXT_OWNER REASON` with the designated coordinator's public key. Finish the turn cleanly. The loop drains local updates and verifies the signed release receipt before it claims new work. The waiting tix stays visible to the next role. A crash before release retains the claim. Restart the original slot with the same signer and private state directory after an interrupted acknowledgement.
+
+Check the role state on the service when following up on a submitted tix. A reviewer can request changes and return it to builders. The designated operator can resume a held tix when the prerequisite is met. Keep using the retained-claim review procedure on older services and on claims already using that protocol.
+
 ## Review ontology proposals throughout a phase
 
 Start a separate reviewer before dispatch. Give each worker `read` and `suggest` on the affected specification scope. Give the reviewer a different signer with `read` and `approve` there and read access to tix and evidence context. Choose a reviewer independent of the worker and the worker's delegates, with no authorship of the proposed change. Use the designated scoped reviewer even if a coordinator's write grant also permits approval. Use the narrowest scope and keep the reviewer's signer separate from workers' claim identities. If a worktree enrollment only grants spec read access, have an authorized delegator provision the additional rights explicitly.
