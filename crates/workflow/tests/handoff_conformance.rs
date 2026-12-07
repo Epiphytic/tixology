@@ -281,7 +281,10 @@ fn handoff_guards_require_only_the_expected_facts() {
                             | AdapterOperation::RecordTaskIntegration
                             | AdapterOperation::RequestBuilderHold
                             | AdapterOperation::AcknowledgeBuilderHold
-                            | AdapterOperation::ResumeBuilderHold => {
+                            | AdapterOperation::ResumeBuilderHold
+                            | AdapterOperation::RequestTaskAuthorization
+                            | AdapterOperation::ApproveTaskAuthorization
+                            | AdapterOperation::RejectTaskAuthorization => {
                                 panic!("preview operation in official path")
                             }
                         };

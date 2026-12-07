@@ -619,3 +619,21 @@ fn signed_controller_hold_edges_require_independence_and_resume_requires_a_retir
         }
     }
 }
+
+#[test]
+fn task_authorization_vocabulary_is_preview_only() {
+    for (baseline, term) in [
+        ("w:artifact", "w:taskAuthorizationRequest"),
+        ("w:artifact", "w:taskAuthorizationDecision"),
+        ("w:artifact", "w:approvedTaskAuthorization"),
+        ("w:submitArtifact", "w:requestTaskAuthorization"),
+        ("w:submitArtifact", "w:approveTaskAuthorization"),
+        ("w:submitArtifact", "w:rejectTaskAuthorization"),
+    ] {
+        let parsed = validate(&GRAPH.replace(baseline, term));
+        #[cfg(feature = "workflow-role-preview")]
+        assert!(parsed.is_ok(), "{term}: {:?}", parsed.err());
+        #[cfg(not(feature = "workflow-role-preview"))]
+        assert_eq!(parsed.err(), Some(ValidationError::Schema), "{term}");
+    }
+}

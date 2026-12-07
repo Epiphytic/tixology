@@ -117,6 +117,12 @@ pub enum Evidence {
     HoldCheckpoint,
     #[cfg(feature = "workflow-role-preview")]
     ResolvedHold,
+    #[cfg(feature = "workflow-role-preview")]
+    TaskAuthorizationRequest,
+    #[cfg(feature = "workflow-role-preview")]
+    TaskAuthorizationDecision,
+    #[cfg(feature = "workflow-role-preview")]
+    ApprovedTaskAuthorization,
 }
 
 impl Evidence {
@@ -140,6 +146,12 @@ impl Evidence {
             Self::HoldCheckpoint => "holdCheckpoint",
             #[cfg(feature = "workflow-role-preview")]
             Self::ResolvedHold => "resolvedHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::TaskAuthorizationRequest => "taskAuthorizationRequest",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::TaskAuthorizationDecision => "taskAuthorizationDecision",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ApprovedTaskAuthorization => "approvedTaskAuthorization",
         }
     }
 
@@ -163,6 +175,12 @@ impl Evidence {
             Some("holdCheckpoint") => Ok(Self::HoldCheckpoint),
             #[cfg(feature = "workflow-role-preview")]
             Some("resolvedHold") => Ok(Self::ResolvedHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("taskAuthorizationRequest") => Ok(Self::TaskAuthorizationRequest),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("taskAuthorizationDecision") => Ok(Self::TaskAuthorizationDecision),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("approvedTaskAuthorization") => Ok(Self::ApprovedTaskAuthorization),
             _ => Err(ValidationError::Schema),
         }
     }
@@ -190,6 +208,12 @@ pub enum AdapterOperation {
     AcknowledgeBuilderHold,
     #[cfg(feature = "workflow-role-preview")]
     ResumeBuilderHold,
+    #[cfg(feature = "workflow-role-preview")]
+    RequestTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    ApproveTaskAuthorization,
+    #[cfg(feature = "workflow-role-preview")]
+    RejectTaskAuthorization,
     Closeout,
 }
 
@@ -216,6 +240,12 @@ impl AdapterOperation {
             Self::AcknowledgeBuilderHold => "acknowledgeBuilderHold",
             #[cfg(feature = "workflow-role-preview")]
             Self::ResumeBuilderHold => "resumeBuilderHold",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RequestTaskAuthorization => "requestTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::ApproveTaskAuthorization => "approveTaskAuthorization",
+            #[cfg(feature = "workflow-role-preview")]
+            Self::RejectTaskAuthorization => "rejectTaskAuthorization",
             Self::Closeout => "closeout",
         }
     }
@@ -242,6 +272,12 @@ impl AdapterOperation {
             Some("acknowledgeBuilderHold") => Ok(Self::AcknowledgeBuilderHold),
             #[cfg(feature = "workflow-role-preview")]
             Some("resumeBuilderHold") => Ok(Self::ResumeBuilderHold),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("requestTaskAuthorization") => Ok(Self::RequestTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("approveTaskAuthorization") => Ok(Self::ApproveTaskAuthorization),
+            #[cfg(feature = "workflow-role-preview")]
+            Some("rejectTaskAuthorization") => Ok(Self::RejectTaskAuthorization),
             Some("closeout") => Ok(Self::Closeout),
             _ => Err(ValidationError::Schema),
         }
