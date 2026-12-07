@@ -1632,7 +1632,8 @@ ev: freshIntake:integrations\/agent-turn\/hooks.json, freshIntake:integrations\/
 
 :workflowHandoffConformanceChange a pr:;
 l: 'test(workflow): exercise shipped package and worker handoffs';
-no: 58; :url <pull/58>; s: 'open';
+no: 58; :url <pull/58>; s: 'merged';
+m: c:94417c5d5cae18a999ad21f3bf573f25f01f8011; at: '2026-12-07T06:38:15Z'^^dt:;
 f: :reviewedWorkflowQueueRecoveryChange, :workflowPackageValidatorChange, :boundHostLeaseRenewalChange;
 on: wf:, :workflowPackageEvaluation, :workflowPluginQualification, hooks:, :supervisedWorkerLoop, v:, rg:;
 n: 'Adds conformance tests for the two shipped workflow packages and recovery tests for the agent-turn launcher and Stop hook with a controlled CLI. Changes to the plugin or its test file can start release checks. Release checks run the agent-turn suite with umask 0002. At ce4def8, the Codex and Claude trace fixture cases fail with umask 0002 because the launcher rejects the group-writable files. At aa8d5e1, the binding fixtures set file mode 0600 explicitly. The PR reports 15 workflow tests, including seven conformance tests, and two CLI workflow tests. The local run at aa8d5e1 passed all 67 agent-turn tests with umask 0002. Durable per-tix state, lease-generation checks for package transitions and replay with server receipts on native SQLite and local workerd remain pending in W2c. This PR updates both repository graphs and records the merges of PRs 54, 55, 59 and 60.';
@@ -2023,3 +2024,33 @@ in: :devTestDeploymentChange;
 on: :devTestDeployment, cfsite:;
 n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
 ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.
+
+:history :includes :localAgentActivityDashboardChange.
+
+:localAgentActivityDashboardChange a pr:;
+l: 'feat(cli): add the local agent activity dashboard';
+no: 64; :url <pull/64>; s: 'open';
+i: 'agent-activity-dashboard-dashboard';
+f: :agentActivityPlan, :taskActionEvidencePr, :boundHostActivityChange, :boundGitActivityChange, :boundFileActivityChange;
+on: :localAgentActivityDashboard, wf:, wa:, rg:;
+n: 'Implements phase 5 of the agent activity dashboard plan. Adds a local browser session and read-scoped views for phases, tix, timelines and runs. Adds current claim fields to the scoped status endpoint. Updates both repository graphs and records the verified merge of PR 58.';
+n: 'The dashboard fixtures check session exchange, access loss, hidden prerequisites, action cursor resync, status watch invalidation, unknown events, parallel runs and removal of an enrolled detached worktree. The signed status fixture checks reassignment, expiry and read scope on native SQLite and local workerd.';
+ev: c:52a055f3dea4bccccc2939331ba5dc110b639e47, c:1454e5cfaafbd3e0b8f873ecb1b1ded1a6638734, c:17c340a5a25a6f2a6fa574232bd956b358aa6b62,
+  b:crates\/cli\/README.md\#open-the-local-dashboard, b:crates\/cli\/tests\/dashboard.rs, cs:dashboard\/native_tests.rs,
+  qa:dashboard_browser.mjs, qa:README.md\#local-dashboard, test:watch.rs, <pull/58>, c:94417c5d5cae18a999ad21f3bf573f25f01f8011, st:, ht:, ot:.
+
+:useSeparateDashboardViewer a d:;
+l: 'Use a separate read-scoped dashboard viewer';
+in: :localAgentActivityDashboardChange;
+on: :localAgentActivityDashboard, wf:;
+n: 'Use a provisioned reader identity or a dedicated OIDC bearer profile. Pin the project and its readable subtree. Keep viewer credentials in the CLI process. Give the browser a local session and return only authorized dashboard fields.';
+ev: cs:dashboard.rs, cs:dashboard\/http.rs, cs:dashboard\/projection.rs,
+  b:crates\/cli\/tests\/dashboard.rs, cs:dashboard\/http\/tests.rs, qa:dashboard_browser.mjs.
+
+:verifyClaimsBeforeShowingDashboardPendingReports a d:;
+l: 'Check live claim authority before showing pending reports';
+in: :localAgentActivityDashboardChange;
+on: :localAgentActivityDashboard, wa:;
+n: 'Read current ownership from the scoped status endpoint. Keep accepted run attribution as history. Show a pending local count only for a matching run and enrolled worktree under the confirmed current claim. Check task access and claim authority again after the local read.';
+ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/local.rs,
+  cs:dashboard\/projection\/tests.rs, cs:dashboard\/native_tests.rs, test:watch.rs.

@@ -288,10 +288,12 @@ t: dt:authority\/export_history.rs, q:memory.rs.
 u: :specification;
 l: 'Filtered WebSocket watches';
 c: 'GET /watch authenticates the HTTP upgrade and selects one scope, either a tix ID, a canonical tix branch, the tix queue or the approvals queue. Tix and branch subscriptions support open, claimed and completed status filters. Branch subscriptions require read authority over the entire branch. The live stream sends ID, path and status for matching committed changes. A failed transaction publishes no event. Creation emits open and lease expiry can emit open without incoming traffic.';
+c: 'GET /tasks/{id}/status requires read access to the tix. The response includes the claimant, claim generation and lease expiry only when the lease has not expired and the claimant still has claim authority. The response omits lease secrets.';
 i: d:watch.rs, m:0005_watch.sql, n:watch.rs,
   w:lib.rs;
-t: pp:, wp:, q:watch.rs,
-  dt:authority\/watch.rs.
+t: pp:, wp:, q:watch.rs, dt:actions.rs,
+  dt:authority\/watch.rs;
+r:seeAlso :localAgentActivityDashboard.
 
 :watchRecovery a k:;
 u: :watches;
@@ -491,7 +493,22 @@ i: cliRecovery:AGENTS.md, doc:task-loop.md, d:tasks.rs, d:provision.rs,
   cl:agent.rs, recoveryLockCounters:integrations\/agent-turn\/skills\/phase-dependency-review\/SKILL.md;
 t: qa:live_agent_workflow.py, ac:, pp:,
   wp:, <crates/workflow/tests/handoff_conformance.rs>;
-r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :phasedCoordinatorGuidance.
+c: 'The local agent activity dashboard shows readable phase and tix status and accepted activity. It uses a separate read-scoped viewer.';
+i: cl:dashboard.rs;
+t: ct:dashboard.rs;
+r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :phasedCoordinatorGuidance, :localAgentActivityDashboard.
+
+:localAgentActivityDashboard a k:;
+u: :agentWorkflows;
+l: 'Local agent activity dashboard';
+c: 'Run tix dashboard with a readable phase or tix ID and a separate viewer. Use a provisioned viewer identity with a read grant for the task subtree or a dedicated OIDC bearer profile. The CLI rejects the enrolled working identity and limits service requests to dashboard reads. The CLI listens on 127.0.0.1 and opens the browser with a single-use launch link. The local server exchanges the launch secret for an HttpOnly session cookie and redirects to a clean URL. It checks the Host header and rejects foreign origins.';
+c: 'The phase view shows up to 128 readable tix. It counts the displayed tix by status. It shows a prerequisite only when both tix are visible and marks incomplete prerequisites. The tix view shows status and last activity. It shows the latest accepted comment with its author and time. The timeline has filters for comments, Git activity and file changes. The run view shows accepted histories with host, task, worktree, branch, HEAD, paths and commits when the evidence supplies them. It marks detached HEAD. The viewer shows current claimant, claim generation and lease expiry when the service confirms them. The optional local reader shows a pending report count for an accepted run only when the current claim, project, tix, run and enrolled worktree match. When the worktree is absent or the claim changes, the count becomes unavailable. Accepted history remains visible while the service permits the tix read.';
+c: 'A watch signals status changes. The dashboard also polls while the page is visible. It bounds refresh work and the number of retained rows. When the service requires action cursor resync, the dashboard clears the cached actions and starts again with a fresh cursor. When the service cannot confirm access, the dashboard clears the view. It shows when accepted activity instrumentation is unavailable.';
+i: cl:dashboard.rs, cl:dashboard\/http.rs, cl:dashboard\/projection.rs, cl:dashboard\/local.rs, cl:dashboard\/invalidation.rs,
+  cl:dashboard\/dashboard.js, cl:agent.rs, cl:lifecycle.rs, <crates/cli/README.md#open-the-local-dashboard>;
+t: ct:dashboard.rs, cl:dashboard\/http\/tests.rs, cl:dashboard\/projection\/tests.rs, cl:dashboard\/native_tests.rs,
+  qa:dashboard_browser.mjs, q:watch.rs;
+r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity.
 
 :phasedCoordinatorGuidance a k:;
 u: :agentWorkflows;
