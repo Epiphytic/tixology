@@ -14,12 +14,13 @@ def exercise(host, size, native_binary=None):
         storage.mkdir()
         options = {"executable": native_binary} if host is native else {}
         for phase in ("enroll", "submit", "retrieve", "ontology", "technical", "review-replay"):
-            with host(storage, crash_on_exit=phase != "review-replay", **options) as origin:
+            with host(storage, crash_on_exit=phase != "review-replay", workflow_role_preview=True, **options) as origin:
                 print(f"{host.__name__} {phase}", flush=True)
                 subprocess.run(
                     [
                         "cargo", "test", "--locked", "--manifest-path", ROOT / "qa/Cargo.toml",
-                        "--test", "workflow_runtime", "builder_artifact_recovers_across_host_restart",
+                        "--features", "workflow-role-preview", "--test", "workflow_runtime",
+                        "builder_artifact_recovers_across_host_restart",
                         "--", "--ignored", "--exact", "--nocapture",
                     ],
                     env={
@@ -37,7 +38,7 @@ def exercise(host, size, native_binary=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="both", choices=("native", "worker", "both"))
-    parser.add_argument("--native-binary", type=Path)
+    parser.add_argument("--native-binary", type=Path, help="prebuilt preview native executable")
     parser.add_argument("--patch-bytes", type=int)
     args = parser.parse_args()
     minimum = (ROOT / "qa/fixtures/workflow-builder.patch").stat().st_size

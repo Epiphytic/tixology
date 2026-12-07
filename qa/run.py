@@ -1,5 +1,6 @@
 """Run the common Rust HTTP contract on disposable local hosts."""
-from contextlib import contextmanager
+import argparse
+from contextlib import contextmanager, nullcontext
 import importlib.util
 import json
 import os
@@ -11,6 +12,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def cargo_target(manifest):
+    configured = os.environ.get("CARGO_TARGET_DIR")
+    return Path(configured).resolve() if configured else manifest.parent / "target"
+
+
 def fixture_json(name):
     return json.dumps(json.loads((ROOT / "qa/fixtures" / name).read_text()), separators=(",", ":"))
 
@@ -20,13 +26,14 @@ FEDERATED_CONFIG = fixture_json("federated-auth.json")
 
 
 @contextmanager
-def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG, *, executable=None, environment=None, crash_on_exit=False):
+def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG, *, executable=None, environment=None, crash_on_exit=False, workflow_role_preview=False):
     manifest = ROOT / "crates/native/Cargo.toml"
     profile_args = ["--release"] if release else []
     profile_dir = "release" if release else "debug"
     if executable is None:
-        subprocess.run(["cargo", "build", "--locked", *profile_args, "--manifest-path", manifest], check=True)
-        executable = manifest.parent / "target" / profile_dir / "tixology-native"
+        features = ["--features", "workflow-role-preview"] if workflow_role_preview else []
+        subprocess.run(["cargo", "build", "--locked", *profile_args, *features, "--manifest-path", manifest], check=True)
+        executable = cargo_target(manifest) / profile_dir / "tixology-native"
     server_env = os.environ if environment is None else environment
     server = subprocess.Popen(
         [executable, "--port", "0", "--db-dir", state],
@@ -56,25 +63,44 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
 
 
 @contextmanager
-def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False):
+def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False, workflow_role_preview=False):
     source = ROOT / "crates/worker/tests/local.py"
     spec = importlib.util.spec_from_file_location("local_worker", source)
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
-    with local.running(
-        str(source.parents[1] / "wrangler.toml"), state, enabled=True, jwt_config=JWT_CONFIG,
-        cold_root=cold_root, federated_config=federated_config, crash_on_exit=crash_on_exit,
-    ) as port:
-        yield f"http://127.0.0.1:{port}"
+    config = source.parents[1] / "wrangler.toml"
+    preview_config = (
+        tempfile.NamedTemporaryFile(mode="w", suffix=".toml", dir=config.parent)
+        if workflow_role_preview else nullcontext()
+    )
+    with preview_config as preview:
+        if preview is not None:
+            settings = config.read_text().replace(
+                'command = "worker-build --release --locked"',
+                'command = "worker-build --release --locked --out-dir build/workflow-preview --features workflow-role-preview"',
+            ).replace('main = "build/worker/shim.mjs"', 'main = "build/workflow-preview/worker/shim.mjs"')
+            preview.write(settings)
+            preview.flush()
+            config = Path(preview.name)
+        with local.running(
+            str(config), state, enabled=True, jwt_config=JWT_CONFIG,
+            cold_root=cold_root, federated_config=federated_config, crash_on_exit=crash_on_exit,
+        ) as port:
+            yield f"http://127.0.0.1:{port}"
 
 
 if __name__ == "__main__":
     from approval_tui import exercise as exercise_approval_terminal
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workflow-role-preview", action="store_true",
+                        help="build both hosts with workflow preview and run managed workflow tests")
+    args = parser.parse_args()
+    features = ["--features", "workflow-role-preview"] if args.workflow_role_preview else []
     cli_manifest = ROOT / "crates/cli/Cargo.toml"
     subprocess.run(["cargo", "build", "--locked", "--manifest-path", cli_manifest], check=True)
-    cli = str(cli_manifest.parent / "target/debug/tixology")
+    cli = str(cargo_target(cli_manifest) / "debug/tixology")
     for host in (native, worker):
-        with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state, host(state) as url:
+        with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state, host(state, workflow_role_preview=args.workflow_role_preview) as url:
             print(f"Checking {host.__name__} at {url}", flush=True)
             # Tix subprocesses run inside this checkout, which may be enrolled
             # against a real service. Isolate the per-user binding registry.
@@ -82,6 +108,6 @@ if __name__ == "__main__":
                           "XDG_STATE_HOME": str(Path(state) / "client-state")}
             exercise_approval_terminal(cli, url, client_env)
             subprocess.run(
-                ["cargo", "test", "--locked", "--manifest-path", ROOT / "qa/Cargo.toml"],
+                ["cargo", "test", "--locked", *features, "--manifest-path", ROOT / "qa/Cargo.toml"],
                 env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
             )

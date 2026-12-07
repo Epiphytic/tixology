@@ -211,6 +211,11 @@ impl Operation<'_> {
             ));
         }
         let entry = builtin(digest)?;
+        if !cfg!(feature = "workflow-role-preview") {
+            return Err(conflict(
+                "new workflow pins require a workflow-role-preview host",
+            ));
+        }
         self.query(
             "INSERT INTO workflow_packages (digest, workflow_id, version, turtle)
              VALUES (?1, ?2, ?3, ?4) ON CONFLICT(digest) DO NOTHING",

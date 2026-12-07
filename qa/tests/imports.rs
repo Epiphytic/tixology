@@ -667,6 +667,7 @@ fn a_source_closure_can_sync_after_native_completion() {
     post(source, Some("trust_import"), 409);
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn workflow_pin_blocks_completion_from_a_source_import() {
     let p = Project::new();
@@ -703,6 +704,7 @@ fn workflow_pin_blocks_completion_from_a_source_import() {
     assert_eq!(current["status"], "open");
 }
 
+#[cfg(feature = "workflow-role-preview")]
 #[test]
 fn signed_workflow_review_preserves_the_reviewed_import_revision() {
     let p = Project::new();

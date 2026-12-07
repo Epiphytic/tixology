@@ -183,6 +183,10 @@ cargo test --release --locked --manifest-path crates/domain/Cargo.toml --test au
 
 With 2,048 live deployment grants and 100,000 historical key revocations, the benchmark applied 196 pages of at most 512 revocations. The largest serialized page was 2,109,069 bytes, including the projected grants. On the measured local run, reading all pages took 28.9 ms and applying them took 108.4 ms. The average check for an unchanged revision was 10.8 µs over 1,000 iterations. These measurements exclude HTTP and Durable Object round trips.
 
+## Workflow preview admission
+
+The default host suites check that new pins against the shipped workflow packages are refused and ordinary task acceptance and claiming still work. Run `python3 qa/run.py --workflow-role-preview` to explicitly build both hosts with managed workflow admission and exercise the signed runtime suite.
+
 ## Agent workflow verification
 
 `python3 qa/run.py` runs the HTTP and CLI contracts on disposable native SQLite and local workerd instances. It drives the interactive approval terminal with a PTY. The worker-pool fixture starts four independent CLI processes, admits a suggested child through a separate reviewer, and verifies that exactly one worker receives it before more work is added.
