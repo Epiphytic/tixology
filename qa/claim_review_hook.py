@@ -97,10 +97,17 @@ sys.exit(result.returncode)
         return result
 
     def review(turn, artifact, decision, evidence, **proof):
-        return send("POST", "/tasks/job/review-readiness/" + turn, body={
+        route = "/tasks/job/review-readiness/" + turn
+        target = {
             "claim_id": claim["claim_id"], "owner": claimant, "generation": claim["generation"],
-            "revision": claim["revision"], "artifact_head": artifact, "decision": decision,
-            "evidence": evidence, **proof,
+            "revision": claim["revision"], "artifact_head": artifact,
+        }
+        acquired = send("POST", route + "/acquire", body={
+            **target, "lease_seconds": 30, "operation_id": "fixture-review",
+        })
+        return send("POST", route, body={
+            **target, "review_generation": acquired["review_generation"],
+            "decision": decision, "evidence": evidence, **proof,
         })
 
     invoke("review-ready", ARTIFACT, "Run fixture.", lose=True)
@@ -114,9 +121,20 @@ sys.exit(result.returncode)
     result = json.loads(invoke("review-status", turn).stdout)
     assert result["disposition"]["evidence"] == "Fix the gate fixture."
     successor = json.loads(invoke("review-ready", SUCCESSOR, "Reran the gate fixture.").stdout)
-    review(successor["turn_id"], SUCCESSOR, "accepted", "Verified merged main tree.", merge_commit="c" * 40)
+    review(successor["turn_id"], SUCCESSOR, "deferred", "Wait for the final verification run.")
     result = json.loads(invoke("review-status", successor["turn_id"]).stdout)
+    assert result["disposition"]["decision"] == "deferred"
+    assert result["disposition"]["evidence"] == "Wait for the final verification run."
+    final = json.loads(invoke("review-ready", SUCCESSOR, "Verification is now available.").stdout)
+    accepted_turn = final["turn_id"]
+    assert accepted_turn != successor["turn_id"]
+    review(accepted_turn, SUCCESSOR, "accepted", "Verified merged main tree.", merge_commit="d" * 40)
+    result = json.loads(invoke("review-status", accepted_turn).stdout)
     assert result["disposition"]["decision"] == "accepted"
+    send("POST", "/tasks/job/complete", actor=2, body={"token": claim["token"], "revision": claim["revision"]})
+    consumed = send("GET", "/tasks/job/review-readiness/" + accepted_turn, actor=2)
+    assert type(consumed["consumed_at"]) is int
+    assert not consumed["current"]
 
 
 if __name__ == "__main__":

@@ -234,6 +234,9 @@ impl Operation<'_> {
                 "complete the current review before submitting a successor",
             ));
         }
+        if ready["decision"] == "deferred" && ready["artifact_head"] == artifact_head {
+            return Ok(());
+        }
         if !self
             .query(
                 "SELECT 1 FROM task_turn_updates
