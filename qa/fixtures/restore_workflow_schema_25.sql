@@ -1,4 +1,5 @@
 -- Test fixture for projects with no managed role attempts.
+DROP INDEX IF EXISTS grants_builder_ready_seek;
 DROP TRIGGER IF EXISTS workflow_phases_coverage_epoch_replace_guard;
 DROP TRIGGER IF EXISTS workflow_phases_coverage_epoch_identity_guard;
 DROP TRIGGER IF EXISTS workflow_phases_coverage_epoch_seed;
