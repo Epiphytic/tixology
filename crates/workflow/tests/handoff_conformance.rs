@@ -259,43 +259,44 @@ fn wrong_roles_and_out_of_order_events_cannot_advance() {
 }
 
 #[test]
-fn stale_revisions_and_dependent_reviews_cannot_advance() {
+fn handoff_guards_require_only_the_expected_facts() {
     for (name, _, _, intake) in PACKAGES {
         let package = package(name);
-        for step in [intake].into_iter().chain(SHARED_PATH) {
-            let blocked = if step.2 == "enroll" {
-                Facts {
-                    phase_ready: false,
-                    ..READY
+        for step @ (_, _, event, _, evidence, operation) in [intake].into_iter().chain(SHARED_PATH)
+        {
+            for phase_ready in [false, true] {
+                for current_revision in [false, true] {
+                    for independent_reviewer in [false, true] {
+                        let facts = Facts {
+                            phase_ready,
+                            current_revision,
+                            independent_reviewer,
+                        };
+                        let permitted = match operation {
+                            AdapterOperation::EnrollWorktree => phase_ready,
+                            AdapterOperation::ReviewPhaseDependencies
+                            | AdapterOperation::ReviewOntology
+                            | AdapterOperation::ReviewTix => {
+                                current_revision && independent_reviewer
+                            }
+                            AdapterOperation::SubmitArtifact
+                            | AdapterOperation::Integrate
+                            | AdapterOperation::Closeout => current_revision,
+                        };
+                        let result =
+                            evaluate(&package, step, EventKind::Signed, facts, [evidence].into());
+                        if permitted {
+                            assert!(result.is_ok(), "{name}: {event} with {facts:?}: {result:?}");
+                        } else {
+                            assert_eq!(
+                                result.unwrap_err(),
+                                Denied::Guard,
+                                "{name}: {event} with {facts:?}"
+                            );
+                        }
+                    }
                 }
-            } else {
-                Facts {
-                    current_revision: false,
-                    ..READY
-                }
-            };
-            assert_denied(
-                &package,
-                step,
-                EventKind::Signed,
-                blocked,
-                [step.4].into(),
-                Denied::Guard,
-            );
-        }
-        for step in [intake, SHARED_PATH[2], SHARED_PATH[3]] {
-            let dependent = Facts {
-                independent_reviewer: false,
-                ..READY
-            };
-            assert_denied(
-                &package,
-                step,
-                EventKind::Signed,
-                dependent,
-                [step.4].into(),
-                Denied::Guard,
-            );
+            }
         }
     }
 }
