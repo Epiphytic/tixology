@@ -18,6 +18,10 @@ Tix imported from Beads are under `/task/beads/`, source `tracker`. The original
 
 The repository Turtle files remain the reviewed source for its ontologies. After merging a graph update, publish the changed file to dev and compare a Turtle export with the source graph. Reuse `/spec/repository/` sources `specification` and `vocabulary`. An intentional replacement of a reviewed specification requires an explicit conflict policy. Under `/history/repository/`, publish each changed history snapshot with a new source named `history-<short-merge-sha>`. The initial Beads field-change log is available there as `beads-events-05e1621`.
 
+## Deploy to dev for testing
+
+The maintainer authorizes agents to deploy to dev at any time for testing. You may select any release or reviewed main revision and run scoped canaries without asking again. Use the repository Terraform workflow with the dev profile and its R2 state. Check the target and the saved plan before applying it. Record the deployed Git revision and the canary result on the relevant tix. Production deployments require separate explicit authorization.
+
 ## Test plugin changes from the current checkout
 
 Whenever you change the agent-turn plugin or its marketplace entry, refresh the local test installation **before testing**, including after edits that keep the same plugin version. Run the following in the worktree containing the change. Keep the same `CODEX_HOME` when starting the Codex test session.
