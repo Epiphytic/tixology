@@ -1545,7 +1545,8 @@ ev: w2Plan:\#2c-persist-role-handoffs-and-evidence, w2Plan:\#2d-reconcile-merges
 
 :taskPriorityChange a pr:;
 l: 'feat(tasks): prioritize eligible tix';
-no: 55; :url <pull/55>; s: 'open';
+no: 55; :url <pull/55>; s: 'merged';
+mc: c:cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0; at: '2026-12-07T06:11:25Z'^^xsd:dateTime;
 ev: <pull/55>, <pull/55/files>, c:469a4db0e5c8505b8aae02d99c5b1e0292ab68ff,
   c:8ef4312715e43cfdfe403ea23f01e822b0cdf8c4;
 on: :taskPriority, tk:, :nodes, :queue, :handoff, mg:, rg:;
@@ -2068,3 +2069,20 @@ in: :reviewedWorkflowQueueRecoveryChange;
 on: :reviewedPullRequestIntegration, v:;
 n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
 ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.
+
+:history :includes :devTestDeploymentChange.
+
+:devTestDeploymentChange a pr:;
+l: 'docs(agents): authorize dev deployments for testing';
+no: 59; :url <pull/59>; s: 'merged';
+mc: c:9d30b08c55f102311bc883c581a32c8f5bd09700; at: '2026-12-07T06:04:13Z'^^xsd:dateTime;
+on: :devTestDeployment, cfsite:, rg:;
+n: 'Records standing authorization for dev test deployments and scoped canaries. Updates both repository ontologies and records the merge of PR 54.';
+ev: <pull/59/files>, c:6d5668b3a3727f262b7f120cf16030d51471dcac, <pull/54>, c:6a37fbdc4f4b77226e9f14597bbc8f192efc5032, st:, ht:, ot:.
+
+:authorizeDevTestDeployments a d:;
+l: 'Authorize dev test deployments and scoped canaries';
+in: :devTestDeploymentChange;
+on: :devTestDeployment, cfsite:;
+n: 'Use any release or reviewed main revision for dev tests. Use the dev Terraform profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Get separate explicit authorization for production.';
+ev: <blob/6d5668b3a3727f262b7f120cf16030d51471dcac/AGENTS.md#deploy-to-dev-for-testing>.

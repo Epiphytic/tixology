@@ -386,7 +386,16 @@ c: "The wrapper builds a locked Worker bundle and keeps its work files under an 
 i: cf:main.tf, cf:deploy.sh,
   doc:operations.md\#cloudflare-worker;
 t: cf:tests\/sites.tftest.hcl, cf:tests\/test_deploy.py,
-  gs:test_workflows.py, rc:.
+  gs:test_workflows.py, rc:;
+r:seeAlso :devTestDeployment.
+
+:devTestDeployment a k:;
+u: :cloudflareSites;
+l: 'Authorization for dev test deployments';
+c: 'The maintainer authorizes agents to deploy any release or reviewed main revision to dev for testing and to run scoped canaries without further authorization. Use the repository Terraform workflow with the dev profile and its R2 state. Check the target and saved plan before you apply the plan. Record the deployed Git revision and canary result on the related tix. Production deployments require separate explicit authorization.';
+i: <AGENTS.md#deploy-to-dev-for-testing>, cf:deploy.sh;
+t: q:repository_ontology.rs;
+r:seeAlso :authorizeDevTestDeployments.
 
 :siteSetup a k:;
 u: :cloudflareSites;
