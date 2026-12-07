@@ -271,8 +271,7 @@ mod tests {
              CREATE TABLE workflow_attempt_effective_enrollments
                  (task_id, attempt, digest, work_revision, actor, grant_id);
              CREATE TABLE workflow_attempts (task_id, attempt);
-             CREATE TABLE workflow_attempt_receipts (task_id, attempt, transition);
-             BEGIN IMMEDIATE;",
+             CREATE TABLE workflow_attempt_receipts (task_id, attempt, transition);",
         ).unwrap();
         // All rows tie at one deadline. They include stale generations, a
         // noncurrent attempt, a committed receipt and an exact outstanding lease.
@@ -320,6 +319,7 @@ mod tests {
             )
             .unwrap();
         }
+        db.0.execute_batch("BEGIN IMMEDIATE").unwrap();
         assert_eq!(next_builder_wake_deadline(&db).unwrap(), Some(3));
         assert_eq!(expire_due_builder_wakes(&db, due - 1).unwrap(), 0);
         assert_eq!(expire_due_builder_wakes(&db, due).unwrap(), 128);
@@ -340,6 +340,16 @@ mod tests {
         );
         db.0.execute_batch("ROLLBACK").unwrap();
         assert!(scope_versions(&db).is_empty());
+        assert_eq!(next_builder_wake_deadline(&db).unwrap(), Some(3));
+        db.0.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert_eq!(expire_due_builder_wakes(&db, due).unwrap(), 128);
+        assert_eq!(expire_due_builder_wakes(&db, due).unwrap(), 1);
+        db.0.execute_batch("COMMIT").unwrap();
+        assert_eq!(
+            scope_versions(&db),
+            [json!({"grant_id": "current", "version": 1})]
+        );
+        assert_eq!(next_builder_wake_deadline(&db).unwrap(), None);
     }
 
     #[test]
