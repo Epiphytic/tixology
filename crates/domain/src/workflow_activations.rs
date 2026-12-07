@@ -64,9 +64,15 @@ impl Operation<'_> {
                             return false;
                         }
                         #[cfg(feature = "workflow-role-preview")]
-                        if family == Some(crate::workflow_registry::AdapterFamily::ReviewedRolePreview)
+                        if family.is_some_and(crate::workflow_registry::AdapterFamily::is_review_role_preview)
                             && crate::workflow_review_role_preview::PreviewReviewStage::for_transition(id)
                                 .is_some()
+                        {
+                            return false;
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        if family == Some(crate::workflow_registry::AdapterFamily::ReworkRolePreview)
+                            && *id == crate::workflow_rework_preview::ENROLL_TRANSITION
                         {
                             return false;
                         }
@@ -88,6 +94,10 @@ impl Operation<'_> {
         self.require_project_administrator()?;
         let input: Activation = self.parse()?;
         validate_id(&input.idempotency_key)?;
+        #[cfg(feature = "workflow-role-preview")]
+        if input.digest.as_deref() == Some(crate::workflow_registry::REWORK_PREVIEW_DIGEST) {
+            self.require_preview_signed_body()?;
+        }
 
         // The host authenticated these exact request bytes.
         let request_digest = format!("{:x}", Sha256::digest(&self.req.body));

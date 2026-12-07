@@ -211,6 +211,21 @@ fn default_host_denies_preview_activation_pin_and_routes() {
         json!({"workflow_digest":REVIEWED_PREVIEW_DIGEST}),
         400,
     );
+    post(&p, 1, ACTIVATIONS, activation(REWORK_PREVIEW_DIGEST), 400);
+    post(
+        &p,
+        1,
+        ACCEPT,
+        json!({"workflow_digest":REWORK_PREVIEW_DIGEST}),
+        400,
+    );
+    post(
+        &p,
+        1,
+        &format!("{WORKFLOW}/attempts/2/enroll"),
+        json!({}),
+        404,
+    );
     post(&p, 1, REVIEW_LEASES, json!({}), 404);
     post(&p, 1, ATTEMPT_REVIEWS, json!({}), 404);
     post(
@@ -541,6 +556,8 @@ fn preview_grant_expiry_and_revocation_fence_first_submission() {
 
 const REVIEWED_PREVIEW_DIGEST: &str =
     "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79";
+const REWORK_PREVIEW_DIGEST: &str =
+    "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8";
 const REVIEW_LEASES: &str = "/tasks/managed/workflow/review-leases";
 const ATTEMPT_REVIEWS: &str = "/tasks/managed/workflow/attempts/1/reviews";
 const ONTOLOGY_REVIEWER: &str = "https://tixology.dev/workflows/reviewed-build#ontology-reviewer";
@@ -748,7 +765,7 @@ fn reviewed_preview_uses_independent_leases_and_exact_attempt_evidence() {
         };
         post(&p, 4, ATTEMPT_REVIEWS, wrong, 409);
     }
-    let accepted = approve_with_cli_or_http(&p, &cli_repo, 4, "ontology", &ontology);
+    let accepted = review_with_cli_or_http(&p, &cli_repo, 1, 4, "ontology", &ontology);
     assert_eq!(
         post(&p, 4, ATTEMPT_REVIEWS, ontology.clone(), 200),
         accepted
@@ -787,7 +804,7 @@ fn reviewed_preview_uses_independent_leases_and_exact_attempt_evidence() {
     technical["review"]["ontology_event_id"] = json!("c".repeat(64));
     post(&p, 5, ATTEMPT_REVIEWS, technical.clone(), 409);
     technical["review"]["ontology_event_id"] = accepted["event_id"].clone();
-    let completed = approve_with_cli_or_http(&p, &cli_repo, 5, "technical", &technical);
+    let completed = review_with_cli_or_http(&p, &cli_repo, 1, 5, "technical", &technical);
     assert_eq!(completed["actor"], pubkey(5));
     assert_eq!(completed["artifact_event"], submission["event_id"]);
     assert_eq!(completed["ontology_event"], accepted["event_id"]);
@@ -916,15 +933,16 @@ fn reviewed_preview_expires_lease_and_checks_reviewer_grant_before_approval() {
     }
 }
 
-fn approve_with_cli_or_http(
+fn review_with_cli_or_http(
     p: &Project,
     cli_repo: &Option<(std::ffi::OsString, git_review::ReviewRepo)>,
+    attempt: i64,
     actor: u8,
     stage: &str,
     body: &Value,
 ) -> Value {
     let Some((cli, git_review::ReviewRepo(repo))) = cli_repo else {
-        return post(p, actor, ATTEMPT_REVIEWS, body.clone(), 200);
+        return post(p, actor, &attempt_reviews(attempt), body.clone(), 200);
     };
     let (origin, project) = p.0.split_once("/projects/").unwrap();
     let invoke = |git_repo: &std::path::Path| {
@@ -940,7 +958,8 @@ fn approve_with_cli_or_http(
                 "managed",
                 stage,
             ])
-            .args(["--attempt", "1", "--lease-generation", "1"])
+            .args(["--attempt", &attempt.to_string()])
+            .args(["--lease-generation", &body["lease_generation"].to_string()])
             .args(["--review-grant", body["review_grant_id"].as_str().unwrap()])
             .args([
                 "--enrollment-event",
@@ -955,6 +974,12 @@ fn approve_with_cli_or_http(
             .env("XDG_CONFIG_HOME", repo.join("client-config"))
             .env("XDG_STATE_HOME", repo.join("client-state"))
             .env("TIXOLOGY_SECRET_KEY", common::key(actor));
+        if matches!(
+            body["transition"].as_str(),
+            Some(REQUEST_ONTOLOGY_CHANGES | REQUEST_TECHNICAL_CHANGES)
+        ) {
+            command.arg("--request-changes");
+        }
         if let Some(ontology) = body["review"]["ontology_event_id"].as_str() {
             command.args(["--ontology-event", ontology]);
         }
@@ -992,7 +1017,7 @@ fn approve_with_cli_or_http(
 }
 
 #[test]
-#[ignore = "requires the role preview upgrade runner and real v26 then v27 local hosts"]
+#[ignore = "requires the role preview upgrade runner and real v26 then v28 local hosts"]
 fn preview_one_signed_evidence_survives_host_schema_upgrade() {
     let host = env::var("TIXOLOGY_TEST_URL").unwrap();
     let project = env::var("TIXOLOGY_ROLE_UPGRADE_PROJECT").unwrap();
@@ -1046,4 +1071,520 @@ fn preview_one_signed_evidence_survives_host_schema_upgrade() {
         }
         _ => panic!("set TIXOLOGY_ROLE_UPGRADE_STAGE to seed or verify"),
     }
+}
+
+const REWORK_READY: &str = "https://tixology.dev/workflows/reviewed-build#rework-enrollment";
+const REQUEST_ONTOLOGY_CHANGES: &str =
+    "https://tixology.dev/workflows/reviewed-build#request-ontology-changes-transition";
+const REQUEST_TECHNICAL_CHANGES: &str =
+    "https://tixology.dev/workflows/reviewed-build#request-technical-changes-transition";
+
+fn attempt_reviews(attempt: i64) -> String {
+    format!("{WORKFLOW}/attempts/{attempt}/reviews")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn claim_and_attest_rework_review(
+    p: &Project,
+    digest: &str,
+    attempt: i64,
+    enrollment: &Value,
+    artifact: &Value,
+    submission: &Value,
+    ontology_event: Option<&Value>,
+    key: &str,
+) -> (u8, Value) {
+    let (actor, stage, role, grant, transition) = if ontology_event.is_some() {
+        (
+            5,
+            TECHNICAL_READY,
+            TECHNICAL_REVIEWER,
+            "technical-review",
+            TECHNICAL_APPROVE,
+        )
+    } else {
+        (
+            4,
+            ONTOLOGY_READY,
+            ONTOLOGY_REVIEWER,
+            "ontology-review",
+            ONTOLOGY_APPROVE,
+        )
+    };
+    let mut claim = json!({
+        "workflow_digest":digest,"expected_revision":submission["work_revision"],
+        "expected_state":stage,"attempt":attempt,"role":role,"review_grant_id":grant,
+        "enrollment_event_id":enrollment["event_id"],"artifact_event_id":submission["event_id"],
+        "expected_generation":0,"lease_seconds":60,"idempotency_key":format!("claim-{key}")
+    });
+    let mut attestation = json!({
+        "artifact_event_id":submission["event_id"],"base":artifact["base"],
+        "head":artifact["head"],"sha256":artifact["sha256"],"verification":"localGitDiff",
+        "findings":"Exact artifact decision for the current rework attempt."
+    });
+    if let Some(event) = ontology_event {
+        claim["ontology_event_id"] = event.clone();
+        attestation["ontology_event_id"] = event.clone();
+    }
+    let lease = post(p, actor, REVIEW_LEASES, claim, 200);
+    assert_eq!(lease["generation"], 1);
+    let approval = json!({
+        "workflow_digest":digest,"expected_revision":submission["work_revision"],"expected_state":stage,
+        "role":role,"transition":transition,"review_grant_id":grant,"lease_generation":lease["generation"],
+        "enrollment_event_id":enrollment["event_id"],"review":attestation,
+        "idempotency_key":format!("decide-{key}")
+    });
+    (actor, approval)
+}
+
+fn rework_artifacts(
+    cli_repo: &Option<(std::ffi::OsString, git_review::ReviewRepo)>,
+) -> (Value, Value) {
+    let Some((_, git_review::ReviewRepo(repo))) = cli_repo else {
+        let first = artifact();
+        let patch = format!("{PATCH}\n");
+        let replacement = json!({
+            "base":first["base"],"head":"d".repeat(40),
+            "sha256":format!("{:x}", Sha256::digest(patch.as_bytes())),
+            "patch":patch
+        });
+        return (first, replacement);
+    };
+    let (base, first_head, first_patch, _) = git_review::git_review_fixture(repo);
+    git_review::git(repo, &["config", "diff.suppressBlankEmpty", "false"]);
+    std::fs::write(
+        repo.join("README.md"),
+        "Heading\n\nReviewed replacement Git object bytes.\n",
+    )
+    .unwrap();
+    git_review::git(repo, &["add", "README.md"]);
+    git_review::git(repo, &["commit", "-qm", "replacement"]);
+    let replacement_head = git_review::git(repo, &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
+    let replacement_patch = git_review::git(
+        repo,
+        &[
+            "diff",
+            "--binary",
+            "--full-index",
+            "--no-ext-diff",
+            "--no-textconv",
+            &base,
+            &replacement_head,
+            "--",
+        ],
+    );
+    let payload = |head: &str, patch: &str| {
+        json!({
+            "base":base,"head":head,"sha256":format!("{:x}", Sha256::digest(patch.as_bytes())),
+            "patch":patch
+        })
+    };
+    (
+        payload(&first_head, &first_patch),
+        payload(&replacement_head, &replacement_patch),
+    )
+}
+
+#[test]
+#[ignore = "requires the exact opt-in rework package and a disposable signed HTTP host"]
+fn rejected_technical_attempt_reenrolls_and_requires_fresh_artifact_and_approvals() {
+    let digest = env::var("TIXOLOGY_REWORK_ROLE_PREVIEW_DIGEST").unwrap();
+    assert_eq!(digest, REWORK_PREVIEW_DIGEST);
+    let p = setup();
+    let cli_repo =
+        env::var_os("TIXOLOGY_REVIEW_ROLE_CLI").map(|cli| (cli, git_review::ReviewRepo::new()));
+    let (original_artifact, replacement_artifact) = rework_artifacts(&cli_repo);
+    let (revision, enrolled, submitted) = submit_for_review(&p, &digest, &original_artifact);
+    designate(
+        &p,
+        4,
+        "ontology-review",
+        "ontology",
+        "/task/release/managed/",
+    );
+    designate(
+        &p,
+        5,
+        "technical-review",
+        "technical",
+        "/task/release/managed/",
+    );
+
+    let (ontology_actor, original_approval) = claim_and_attest_rework_review(
+        &p,
+        &digest,
+        1,
+        &enrolled,
+        &original_artifact,
+        &submitted,
+        None,
+        "ontology-one",
+    );
+    let ontology = review_with_cli_or_http(
+        &p,
+        &cli_repo,
+        1,
+        ontology_actor,
+        "ontology",
+        &original_approval,
+    );
+    let (technical_actor, mut changes) = claim_and_attest_rework_review(
+        &p,
+        &digest,
+        1,
+        &enrolled,
+        &original_artifact,
+        &submitted,
+        Some(&ontology["event_id"]),
+        "technical-one",
+    );
+    changes["transition"] = json!(REQUEST_TECHNICAL_CHANGES);
+    changes["review"]["findings"] =
+        json!("Correct the boundary condition, then submit the replacement.");
+    let rejected =
+        review_with_cli_or_http(&p, &cli_repo, 1, technical_actor, "technical", &changes);
+    assert_eq!(rejected["artifact_event"], submitted["event_id"]);
+    assert_eq!(rejected["ontology_event"], ontology["event_id"]);
+    assert_eq!(rejected["to_state"], REWORK_READY);
+    assert_eq!(workflow(&p, 4)["workflow"]["state"], REWORK_READY);
+    assert_eq!(
+        post(
+            &p,
+            technical_actor,
+            &attempt_reviews(1),
+            changes.clone(),
+            200
+        ),
+        rejected
+    );
+    let mut contradictory = changes.clone();
+    contradictory["transition"] = json!(TECHNICAL_APPROVE);
+    contradictory["idempotency_key"] = json!("contradictory-technical");
+    post(&p, technical_actor, &attempt_reviews(1), contradictory, 409);
+
+    let prior_grant = submitted["grant_id"].as_str().unwrap();
+    assert_eq!(p.check(3, "GET", "/tasks/ready", None, 200), json!([]));
+    assert_eq!(
+        post(&p, 3, "/tasks/claim-next", json!({"lease_seconds":30}), 200),
+        Value::Null
+    );
+    post(
+        &p,
+        3,
+        "/tasks/managed/claim",
+        json!({"lease_seconds":30}),
+        409,
+    );
+    post(
+        &p,
+        3,
+        "/tasks/managed/complete",
+        json!({"token":"b".repeat(64)}),
+        409,
+    );
+    post(
+        &p,
+        3,
+        "/grants",
+        json!({
+            "id":"old-grant-delegated","parent_id":prior_grant,"recipient":pubkey(7),
+            "branch":"/task/release/managed/","actions":["claim"]
+        }),
+        403,
+    );
+    let provision = json!({
+        "idempotency_key":"replacement-provision","assignee":pubkey(3),"nogrants":true,
+        "grants":[{"action":"claim","branch":"/task/release/managed/"},
+                  {"action":"read","branch":"/task/release/managed/"}],
+        "workflow_rework":{
+            "task":"managed","digest":digest,"revision":revision,"rejected_attempt":1,
+            "rejection_event_id":rejected["event_id"],"next_attempt":2,"expected_binding_generation":0
+        }
+    });
+    post(&p, 1, "/tasks/provision", provision.clone(), 403);
+    let mut wrong_rejection = provision.clone();
+    wrong_rejection["workflow_rework"]["rejection_event_id"] = json!("c".repeat(64));
+    post(&p, 6, "/tasks/provision", wrong_rejection, 409);
+    let mut race_provision = provision.clone();
+    race_provision["idempotency_key"] = json!("competing-provision");
+    let barrier = std::sync::Barrier::new(2);
+    let claims = thread::scope(|scope| {
+        let start = &barrier;
+        let project = &p;
+        let trials = [provision.clone(), race_provision];
+        let outcomes = trials.map(|candidate| {
+            scope.spawn(move || {
+                let route = "/tasks/provision";
+                let body = candidate.to_string();
+                let auth = project.signed(6, "POST", route, body.as_bytes());
+                start.wait();
+                let (code, response) = project.send("POST", route, body.as_bytes(), Some(&auth));
+                (
+                    code,
+                    candidate,
+                    serde_json::from_str::<Value>(&response).unwrap(),
+                )
+            })
+        });
+        outcomes.map(|outcome| outcome.join().unwrap())
+    });
+    let mut statuses = claims
+        .iter()
+        .map(|(status, _, _)| *status)
+        .collect::<Vec<_>>();
+    statuses.sort_unstable();
+    assert_eq!(statuses, [201, 409], "{claims:?}");
+    let (_, issued_request, first_provision) = claims
+        .into_iter()
+        .find(|(status, _, _)| *status == 201)
+        .unwrap();
+    let first_grant = first_provision["grants"][0]["id"].as_str().unwrap();
+    assert_ne!(first_grant, prior_grant);
+    assert_eq!(
+        post(&p, 6, "/tasks/provision", issued_request.clone(), 201),
+        first_provision
+    );
+    let mut provision = provision;
+    provision["idempotency_key"] = json!("replacement-provision-retry");
+    provision["workflow_rework"]["expected_binding_generation"] = json!(1);
+    post(&p, 6, "/tasks/provision", provision.clone(), 409);
+    post(
+        &p,
+        6,
+        &format!("/grants/{first_grant}/revoke"),
+        json!({}),
+        200,
+    );
+    post(&p, 6, "/tasks/provision", issued_request, 403);
+    let granted = post(&p, 6, "/tasks/provision", provision.clone(), 201);
+    let replacement_grant = granted["grants"][0]["id"].as_str().unwrap();
+    assert_ne!(replacement_grant, prior_grant);
+    assert_ne!(replacement_grant, first_grant);
+    assert_eq!(workflow(&p, 4)["workflow"]["state"], REWORK_READY);
+    let enroll_path = format!("{WORKFLOW}/attempts/2/enroll");
+    let enrollment = json!({
+        "workflow_digest":digest,"expected_state":REWORK_READY,"expected_revision":revision,
+        "rejected_attempt":1,"rejection_event_id":rejected["event_id"],
+        "enrollment_grant_id":replacement_grant,"idempotency_key":"replacement-enrollment"
+    });
+    let mut superseded_authority = enrollment.clone();
+    superseded_authority["enrollment_grant_id"] = json!(first_grant);
+    post(&p, 3, &enroll_path, superseded_authority, 403);
+    let mut old_authority = enrollment.clone();
+    old_authority["enrollment_grant_id"] = json!(prior_grant);
+    post(&p, 3, &enroll_path, old_authority, 403);
+    let enrolled_again = post(&p, 3, &enroll_path, enrollment.clone(), 200);
+    assert_eq!(enrolled_again["to_state"], ARTIFACT_READY);
+    assert_eq!(post(&p, 3, &enroll_path, enrollment, 200), enrolled_again);
+    assert_eq!(post(&p, 6, "/tasks/provision", provision, 201), granted);
+    assert_eq!(
+        post(&p, technical_actor, &attempt_reviews(1), changes, 200),
+        rejected
+    );
+
+    let replacement_claim = json!({
+        "workflow_digest":digest,"expected_revision":revision,"expected_state":ARTIFACT_READY,
+        "attempt":2,"role":BUILDER,"enrollment_grant_id":replacement_grant,"expected_generation":0,
+        "lease_seconds":60,"idempotency_key":"replacement-builder-lease"
+    });
+    let mut stale_claim = replacement_claim.clone();
+    stale_claim["attempt"] = json!(1);
+    stale_claim["enrollment_grant_id"] = json!(prior_grant);
+    post(&p, 3, LEASES, stale_claim, 409);
+    let replacement_lease = post(&p, 3, LEASES, replacement_claim, 200);
+    assert_eq!(replacement_lease["generation"], 1);
+    let mut replacement = legacy_submit(&digest, replacement_grant, revision, "replacement-submit");
+    replacement["artifact"] = original_artifact.clone();
+    replacement["role"] = json!(BUILDER);
+    replacement["lease_generation"] = replacement_lease["generation"].clone();
+    let submit_route = format!("{WORKFLOW}/attempts/2/events");
+    post(&p, 3, &submit_route, replacement.clone(), 409);
+    replacement["artifact"]["head"] = replacement_artifact["head"].clone();
+    post(&p, 3, &submit_route, replacement.clone(), 409);
+    replacement["artifact"] = replacement_artifact.clone();
+    let new_artifact = replacement_artifact;
+    let new_submission = post(&p, 3, &submit_route, replacement, 200);
+    assert_ne!(new_submission["event_id"], submitted["event_id"]);
+    assert_eq!(new_submission["to_state"], ONTOLOGY_READY);
+    assert_eq!(
+        post(
+            &p,
+            ontology_actor,
+            &attempt_reviews(1),
+            original_approval,
+            200
+        ),
+        ontology
+    );
+    let archived = format!(
+        "{WORKFLOW}/attempts/1/artifact/{}",
+        original_artifact["sha256"].as_str().unwrap()
+    );
+    assert_eq!(
+        p.check(4, "GET", &archived, None, 200)["event_id"],
+        submitted["event_id"]
+    );
+
+    let (_, new_ontology) = claim_and_attest_rework_review(
+        &p,
+        &digest,
+        2,
+        &enrolled_again,
+        &new_artifact,
+        &new_submission,
+        None,
+        "ontology-two",
+    );
+    let new_ontology = review_with_cli_or_http(&p, &cli_repo, 2, 4, "ontology", &new_ontology);
+    assert_ne!(new_ontology["event_id"], ontology["event_id"]);
+    let (_, mut new_technical) = claim_and_attest_rework_review(
+        &p,
+        &digest,
+        2,
+        &enrolled_again,
+        &new_artifact,
+        &new_submission,
+        Some(&new_ontology["event_id"]),
+        "technical-two",
+    );
+    let mut stale_ontology = new_technical.clone();
+    stale_ontology["review"]["ontology_event_id"] = ontology["event_id"].clone();
+    post(&p, 5, &attempt_reviews(2), stale_ontology, 409);
+    new_technical["review"]["findings"] =
+        json!("Verified the replacement after the requested fix.");
+    let ready = review_with_cli_or_http(&p, &cli_repo, 2, 5, "technical", &new_technical);
+    assert_eq!(ready["artifact_event"], new_submission["event_id"]);
+    assert_eq!(ready["ontology_event"], new_ontology["event_id"]);
+    assert_eq!(ready["to_state"], INTEGRATION_READY);
+    let readback = workflow(&p, 4);
+    assert_eq!(readback["attempts"].as_array().unwrap().len(), 2);
+    assert_eq!(readback["review_receipts"].as_array().unwrap().len(), 4);
+    assert_eq!(p.check(3, "GET", "/tasks/ready", None, 200), json!([]));
+}
+
+#[test]
+#[ignore = "requires the role preview upgrade runner and real v27 then v28 local hosts"]
+fn preview_two_signed_evidence_survives_rework_host_schema_upgrade() {
+    let host = env::var("TIXOLOGY_TEST_URL").unwrap();
+    let project = env::var("TIXOLOGY_ROLE_UPGRADE_PROJECT").unwrap();
+    let fixture = env::var("TIXOLOGY_ROLE_UPGRADE_PROOF").unwrap();
+    let p = Project(format!("{host}/projects/{project}"));
+    match env::var("TIXOLOGY_ROLE_UPGRADE_STAGE").as_deref() {
+        Ok("seed") => {
+            let p = setup_project(p);
+            let artifact = artifact();
+            let (_, enrollment, submission) =
+                submit_for_review(&p, REVIEWED_PREVIEW_DIGEST, &artifact);
+            designate(
+                &p,
+                4,
+                "ontology-review",
+                "ontology",
+                "/task/release/managed/",
+            );
+            designate(
+                &p,
+                5,
+                "technical-review",
+                "technical",
+                "/task/release/managed/",
+            );
+            let (_, ontology_body) = claim_and_attest_rework_review(
+                &p,
+                REVIEWED_PREVIEW_DIGEST,
+                1,
+                &enrollment,
+                &artifact,
+                &submission,
+                None,
+                "upgrade-ontology",
+            );
+            let ontology = post(&p, 4, ATTEMPT_REVIEWS, ontology_body.clone(), 200);
+            let (_, technical_body) = claim_and_attest_rework_review(
+                &p,
+                REVIEWED_PREVIEW_DIGEST,
+                1,
+                &enrollment,
+                &artifact,
+                &submission,
+                Some(&ontology["event_id"]),
+                "upgrade-technical",
+            );
+            let technical = post(&p, 5, ATTEMPT_REVIEWS, technical_body.clone(), 200);
+            let route = format!(
+                "{WORKFLOW}/attempts/1/artifact/{}",
+                artifact["sha256"].as_str().unwrap()
+            );
+            let proof = json!({
+                "ontology_body":ontology_body,"ontology":ontology,
+                "technical_body":technical_body,"technical":technical,
+                "workflow":workflow(&p, 4),"route":route,"artifact":p.check(4, "GET", &route, None, 200)
+            });
+            std::fs::write(fixture, proof.to_string()).unwrap();
+        }
+        Ok("verify") => {
+            let snapshot = std::fs::read_to_string(fixture).unwrap();
+            let proof: Value = serde_json::from_str(&snapshot).unwrap();
+            assert_eq!(workflow(&p, 4), proof["workflow"]);
+            for (actor, key) in [(4, "ontology"), (5, "technical")] {
+                let body = format!("{key}_body");
+                assert_eq!(
+                    post(&p, actor, ATTEMPT_REVIEWS, proof[&body].clone(), 200),
+                    proof[key]
+                );
+            }
+            assert_eq!(
+                p.check(4, "GET", proof["route"].as_str().unwrap(), None, 200),
+                proof["artifact"]
+            );
+            assert_eq!(workflow(&p, 4)["workflow"]["state"], INTEGRATION_READY);
+        }
+        _ => panic!("set TIXOLOGY_ROLE_UPGRADE_STAGE to seed or verify"),
+    }
+}
+
+#[test]
+#[ignore = "requires the exact opt-in rework package and a disposable signed HTTP host"]
+fn ontology_can_request_changes_without_an_ontology_approval_or_technical_lease() {
+    assert_eq!(
+        env::var("TIXOLOGY_REWORK_ROLE_PREVIEW_DIGEST").unwrap(),
+        REWORK_PREVIEW_DIGEST
+    );
+    let p = setup();
+    let cli_repo =
+        env::var_os("TIXOLOGY_REVIEW_ROLE_CLI").map(|cli| (cli, git_review::ReviewRepo::new()));
+    let (artifact, _) = rework_artifacts(&cli_repo);
+    let (_, enrollment, submission) = submit_for_review(&p, REWORK_PREVIEW_DIGEST, &artifact);
+    designate(
+        &p,
+        4,
+        "ontology-review",
+        "ontology",
+        "/task/release/managed/",
+    );
+    let (_, mut rejected) = claim_and_attest_rework_review(
+        &p,
+        REWORK_PREVIEW_DIGEST,
+        1,
+        &enrollment,
+        &artifact,
+        &submission,
+        None,
+        "ontology-rejection",
+    );
+    rejected["transition"] = json!(REQUEST_ONTOLOGY_CHANGES);
+    let receipt = review_with_cli_or_http(&p, &cli_repo, 1, 4, "ontology", &rejected);
+    assert_eq!(receipt["to_state"], REWORK_READY);
+    assert!(receipt["ontology_event"].is_null());
+    assert_eq!(receipt["artifact_event"], submission["event_id"]);
+    let state = workflow(&p, 4);
+    assert_eq!(state["attempts"].as_array().unwrap().len(), 1);
+    assert_eq!(state["review_receipts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        state["steps"][0]["unavailable"],
+        "rework_enrollment_required"
+    );
+    assert_eq!(p.check(3, "GET", "/tasks/ready", None, 200), json!([]));
 }

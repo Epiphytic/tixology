@@ -9,9 +9,12 @@ use crate::{
     forest::{StoredNode, not_found, tree},
     validate_id,
     workflow_artifacts::valid_sha256,
-    workflow_events::{ARTIFACT_READY, ENROLL_TRANSITION, SUBMIT_TRANSITION, digest_json},
+    workflow_events::{
+        ARTIFACT_READY, ENROLL_TRANSITION, ENROLLMENT, SUBMIT_TRANSITION, digest_json,
+    },
     workflow_registry::{
-        AdapterFamily, REVIEWED_PREVIEW_DIGEST, WorkflowAdapter, qualified_family,
+        AdapterFamily, REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST, WorkflowAdapter,
+        qualified_family,
     },
     workflow_reviews::{ONTOLOGY_APPROVE, Review, valid_event_id},
 };
@@ -24,6 +27,12 @@ const TECHNICAL_READY: &str =
 const INTEGRATION_READY: &str = "https://tixology.dev/workflows/reviewed-build#integration-ready";
 const TECHNICAL_APPROVE: &str =
     "https://tixology.dev/workflows/reviewed-build#approve-technical-transition";
+const ONTOLOGY_CHANGES: &str =
+    "https://tixology.dev/workflows/reviewed-build#request-ontology-changes-transition";
+const TECHNICAL_CHANGES: &str =
+    "https://tixology.dev/workflows/reviewed-build#request-technical-changes-transition";
+const REWORK_ENROLLMENT: &str = "https://tixology.dev/workflows/reviewed-build#rework-enrollment";
+const MAX_REWORK_ATTEMPTS: i64 = 8;
 const PHASE_INTAKE: &str = "https://tixology.dev/workflows/reviewed-build#accept-phase-transition";
 const MICROS_PER_SECOND: i64 = 1_000_000;
 
@@ -44,19 +53,18 @@ pub(super) enum PreviewReviewStage {
 }
 
 impl PreviewReviewStage {
-    pub(super) fn for_transition(transition: &str) -> Option<Self> {
-        match transition {
-            ONTOLOGY_APPROVE => Some(Self::Ontology),
-            TECHNICAL_APPROVE => Some(Self::Technical),
-            _ => None,
-        }
-    }
-
-    pub(super) fn name(self) -> &'static str {
-        match self {
-            Self::Ontology => "ontology",
-            Self::Technical => "technical",
-        }
+    pub(super) fn for_transition(transition: &str) -> Option<PreviewReviewStep> {
+        let (stage, requests_changes) = match transition {
+            ONTOLOGY_APPROVE => (Self::Ontology, false),
+            TECHNICAL_APPROVE => (Self::Technical, false),
+            ONTOLOGY_CHANGES => (Self::Ontology, true),
+            TECHNICAL_CHANGES => (Self::Technical, true),
+            _ => return None,
+        };
+        Some(PreviewReviewStep {
+            stage,
+            requests_changes,
+        })
     }
 
     fn for_role(role: &str) -> Result<Self, Failure> {
@@ -85,53 +93,90 @@ impl PreviewReviewStage {
         }
     }
 
-    fn transition(self) -> &'static str {
-        match self {
-            Self::Ontology => ONTOLOGY_APPROVE,
-            Self::Technical => TECHNICAL_APPROVE,
-        }
-    }
-
-    fn next(self) -> &'static str {
-        match self {
-            Self::Ontology => TECHNICAL_READY,
-            Self::Technical => INTEGRATION_READY,
-        }
-    }
-
-    fn operation(self) -> AdapterOperation {
-        match self {
-            Self::Ontology => AdapterOperation::ReviewOntology,
-            Self::Technical => AdapterOperation::ReviewTechnical,
-        }
-    }
-
     fn evidence(self) -> Evidence {
         match self {
             Self::Ontology => Evidence::OntologyReview,
             Self::Technical => Evidence::TechnicalReview,
         }
     }
+}
 
-    fn evaluate(self, package: &Package) -> Result<(), Failure> {
+#[derive(Clone, Copy)]
+pub(super) struct PreviewReviewStep {
+    stage: PreviewReviewStage,
+    requests_changes: bool,
+}
+
+impl PreviewReviewStep {
+    fn for_decision(
+        transition: &str,
+        stage: PreviewReviewStage,
+        digest: &str,
+    ) -> Result<Self, Failure> {
+        PreviewReviewStage::for_transition(transition)
+            .filter(|step| {
+                step.stage.role() == stage.role()
+                    && (!step.requests_changes || digest == REWORK_PREVIEW_DIGEST)
+            })
+            .ok_or_else(|| Failure::bad_request("invalid workflow review approval"))
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self.stage {
+            PreviewReviewStage::Ontology => "ontology",
+            PreviewReviewStage::Technical => "technical",
+        }
+    }
+
+    fn transition(self) -> &'static str {
+        match (self.stage, self.requests_changes) {
+            (PreviewReviewStage::Ontology, false) => ONTOLOGY_APPROVE,
+            (PreviewReviewStage::Technical, false) => TECHNICAL_APPROVE,
+            (PreviewReviewStage::Ontology, true) => ONTOLOGY_CHANGES,
+            (PreviewReviewStage::Technical, true) => TECHNICAL_CHANGES,
+        }
+    }
+
+    fn next(self) -> &'static str {
+        match (self.stage, self.requests_changes) {
+            (_, true) => REWORK_ENROLLMENT,
+            (PreviewReviewStage::Ontology, false) => TECHNICAL_READY,
+            (PreviewReviewStage::Technical, false) => INTEGRATION_READY,
+        }
+    }
+
+    fn operation(self) -> AdapterOperation {
+        match (self.stage, self.requests_changes) {
+            (_, true) => AdapterOperation::RequestReviewChanges,
+            (PreviewReviewStage::Ontology, false) => AdapterOperation::ReviewOntology,
+            (PreviewReviewStage::Technical, false) => AdapterOperation::ReviewTechnical,
+        }
+    }
+
+    fn evaluate(self, package: &Package, rework_available: bool) -> Result<(), Failure> {
+        if self.requests_changes && !rework_available {
+            return Err(conflict("workflow rework attempt limit reached"));
+        }
+        let stage = self.stage;
         let (_, event, _) = package
-            .steps_at(self.state())
+            .steps_at(stage.state())
             .find(|(role, _, transition)| {
-                *role == self.role()
+                *role == stage.role()
                     && transition.id() == self.transition()
                     && transition.operation() == Some(self.operation())
             })
             .ok_or_else(Failure::internal)?;
         let mut facts = Facts::new(true, true, true);
         facts.active_role_lease = true;
+        facts.rework_available = rework_available;
         let transition = package
             .evaluate(
-                self.state(),
-                self.role(),
+                stage.state(),
+                stage.role(),
                 event,
                 EventKind::Signed,
                 facts,
-                &[self.evidence()].into_iter().collect(),
+                &[stage.evidence()].into_iter().collect(),
             )
             .map_err(|_| conflict("workflow review transition guard did not match"))?;
         if transition.id() != self.transition() || transition.next_state() != self.next() {
@@ -160,7 +205,7 @@ struct LeaseClaim {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Approval {
+struct ReviewDecision {
     workflow_digest: String,
     expected_revision: i64,
     expected_state: String,
@@ -179,6 +224,13 @@ struct ReviewContext {
 }
 
 impl ReviewContext {
+    fn rework_available(&self) -> bool {
+        self.artifact["digest"] == REWORK_PREVIEW_DIGEST
+            && self.artifact["attempt"]
+                .as_i64()
+                .is_some_and(|attempt| (1..MAX_REWORK_ATTEMPTS).contains(&attempt))
+    }
+
     fn ontology_event(&self) -> &Value {
         self.ontology
             .as_ref()
@@ -200,7 +252,7 @@ impl ReviewContext {
     ) -> bool {
         lease["actor"] == grant.recipient
             && lease["grant_id"] == grant.id
-            && lease["digest"] == REVIEWED_PREVIEW_DIGEST
+            && lease["digest"] == self.artifact["digest"]
             && lease["work_revision"] == self.artifact["work_revision"]
             && lease["state"] == stage.state()
             && lease_is_live(lease, now)
@@ -243,16 +295,23 @@ impl Operation<'_> {
         Ok(node)
     }
 
+    fn preview_review_digest(&self, id: &str) -> Result<String, Failure> {
+        self.workflow_pin(id)?
+            .and_then(|pin| pin["digest"].as_str().map(str::to_owned))
+            .ok_or_else(stale)
+    }
+
     fn preview_review_package(&self, id: &str, digest: &str) -> Result<Package, Failure> {
-        if digest != REVIEWED_PREVIEW_DIGEST
-            || !self
-                .workflow_pin(id)?
-                .is_some_and(|pin| pin["digest"] == digest)
-        {
+        let family = match digest {
+            REVIEWED_PREVIEW_DIGEST => AdapterFamily::ReviewedRolePreview,
+            REWORK_PREVIEW_DIGEST => AdapterFamily::ReworkRolePreview,
+            _ => return Err(stale()),
+        };
+        if self.preview_review_digest(id)? != digest {
             return Err(stale());
         }
         let package = self.pinned_workflow_package(digest)?;
-        if qualified_family(&package) != Some(AdapterFamily::ReviewedRolePreview) {
+        if qualified_family(&package) != Some(family) {
             return Err(stale());
         }
         Ok(package)
@@ -279,6 +338,7 @@ impl Operation<'_> {
         &self,
         node: &StoredNode,
         attempt: Option<i64>,
+        digest: &str,
         revision: i64,
         stage: PreviewReviewStage,
     ) -> Result<ReviewContext, Failure> {
@@ -294,38 +354,67 @@ impl Operation<'_> {
 
         // Resolve the exact immutable builder submission, enrollment and intake.
         // No historical grant is reloaded from current authority.
-        let artifact = self.query(
-            "SELECT a.attempt, a.enrollment_event, a.work_revision, b.actor, b.acceptance_actor,
-                    b.enrollment_issuer, b.authority_lineage, f.event_id, f.base, f.head, f.sha256
-             FROM workflow_attempts a
-             JOIN task_workflow_pins p ON p.task_id = a.task_id AND p.digest = a.digest
-             JOIN workflow_attempt_receipts r ON r.task_id = a.task_id AND r.attempt = a.attempt
-                 AND r.digest = a.digest AND r.work_revision = a.work_revision
-             JOIN workflow_attempt_artifacts f ON f.task_id = r.task_id AND f.attempt = r.attempt
-                 AND f.event_id = r.artifact_event AND f.event_id = r.event_id
-             JOIN workflow_attempt_builder_evidence b ON b.task_id = a.task_id AND b.attempt = a.attempt
-                 AND b.digest = a.digest AND b.work_revision = a.work_revision
-                 AND b.enrollment_event = a.enrollment_event AND b.event_id = f.event_id
-                 AND b.generation = r.generation AND b.actor = r.actor AND b.grant_id = r.grant_id
-                 AND b.enrollment_issuer = p.enrollment_issuer AND b.recorded_at = r.recorded_at
-             JOIN workflow_transition_receipts e ON e.task_id = a.task_id AND e.digest = a.digest
+        let mut args = vec![
+            json!(node.id),
+            json!(digest),
+            json!(revision),
+            json!(stage.state()),
+            json!(attempt),
+            json!(SUBMIT_TRANSITION),
+            json!(PHASE_INTAKE),
+            json!(ARTIFACT_READY),
+            json!(ONTOLOGY_READY),
+        ];
+        let (enrollment, intake_state) = if digest == REWORK_PREVIEW_DIGEST {
+            args.push(json!(ENROLLMENT));
+            (
+                "JOIN workflow_attempt_effective_enrollments e
+                    ON e.task_id = a.task_id AND e.attempt = a.attempt AND e.digest = a.digest
+                   AND e.work_revision = a.work_revision AND e.enrollment_event = a.enrollment_event
+                   AND e.actor = b.actor AND e.grant_id = b.grant_id
+                   AND e.enrollment_issuer = b.enrollment_issuer AND e.intake_event = b.intake_event
+                   AND e.acceptance_actor = b.acceptance_actor",
+                "AND i.to_state = ?10",
+            )
+        } else {
+            args.push(json!(ENROLL_TRANSITION));
+            (
+                "JOIN workflow_transition_receipts e ON e.task_id = a.task_id AND e.digest = a.digest
                  AND e.work_revision = a.work_revision AND e.event_id = a.enrollment_event
                  AND e.actor = b.actor AND e.authority_grant = b.grant_id
                  AND json_extract(e.evidence, '$.issuer') = b.enrollment_issuer
                  AND json_extract(e.evidence, '$.intake_event_id') = b.intake_event
-             JOIN workflow_transition_receipts i ON i.task_id = a.task_id AND i.digest = a.digest
-                 AND i.work_revision = a.work_revision AND i.event_id = b.intake_event
-                 AND i.acceptance_actor = b.acceptance_actor AND i.to_state = e.from_state
-             WHERE a.task_id = ?1 AND a.digest = ?2 AND a.work_revision = ?3 AND p.state = ?4
-               AND (?5 IS NULL OR a.attempt = ?5) AND r.transition = ?6 AND e.transition = ?7
-               AND i.transition = ?8 AND r.from_state = ?9 AND r.to_state = ?10
-               AND NOT EXISTS (SELECT 1 FROM workflow_attempts newer
-                               WHERE newer.task_id = a.task_id AND newer.attempt > a.attempt)",
-            &[
-                json!(node.id), json!(REVIEWED_PREVIEW_DIGEST), json!(revision), json!(stage.state()),
-                json!(attempt), json!(SUBMIT_TRANSITION), json!(ENROLL_TRANSITION), json!(PHASE_INTAKE),
-                json!(ARTIFACT_READY), json!(ONTOLOGY_READY),
-            ],
+                 AND e.transition = ?10",
+                "AND i.to_state = e.from_state",
+            )
+        };
+        let artifact = self.query(
+            &format!(
+                "SELECT a.attempt, a.digest, a.enrollment_event, a.work_revision, b.actor,
+                        b.acceptance_actor, b.enrollment_issuer, b.authority_lineage,
+                        f.event_id, f.base, f.head, f.sha256
+                 FROM workflow_attempts a
+                 JOIN task_workflow_pins p ON p.task_id = a.task_id AND p.digest = a.digest
+                 JOIN workflow_attempt_receipts r ON r.task_id = a.task_id AND r.attempt = a.attempt
+                     AND r.digest = a.digest AND r.work_revision = a.work_revision
+                 JOIN workflow_attempt_artifacts f ON f.task_id = r.task_id AND f.attempt = r.attempt
+                     AND f.event_id = r.artifact_event AND f.event_id = r.event_id
+                 JOIN workflow_attempt_builder_evidence b ON b.task_id = a.task_id AND b.attempt = a.attempt
+                     AND b.digest = a.digest AND b.work_revision = a.work_revision
+                     AND b.enrollment_event = a.enrollment_event AND b.event_id = f.event_id
+                     AND b.generation = r.generation AND b.actor = r.actor AND b.grant_id = r.grant_id
+                     AND b.enrollment_issuer = p.enrollment_issuer AND b.recorded_at = r.recorded_at
+                 {enrollment}
+                 JOIN workflow_transition_receipts i ON i.task_id = a.task_id AND i.digest = a.digest
+                     AND i.work_revision = a.work_revision AND i.event_id = b.intake_event
+                     AND i.acceptance_actor = b.acceptance_actor {intake_state}
+                 WHERE a.task_id = ?1 AND a.digest = ?2 AND a.work_revision = ?3 AND p.state = ?4
+                   AND (?5 IS NULL OR a.attempt = ?5) AND r.transition = ?6 AND i.transition = ?7
+                   AND r.from_state = ?8 AND r.to_state = ?9
+                   AND NOT EXISTS (SELECT 1 FROM workflow_attempts newer
+                                   WHERE newer.task_id = a.task_id AND newer.attempt > a.attempt)"
+            ),
+            &args,
         )?.pop().ok_or_else(stale)?;
 
         let ontology = if stage.technical() {
@@ -336,7 +425,7 @@ impl Operation<'_> {
                    AND enrollment_event = ?9 AND artifact_event = ?10
                    AND base = ?11 AND head = ?12 AND sha256 = ?13 AND ontology_event IS NULL",
                 &[
-                    json!(node.id), artifact["attempt"].clone(), json!(REVIEWED_PREVIEW_DIGEST),
+                    json!(node.id), artifact["attempt"].clone(), json!(digest),
                     json!(revision), json!(ONTOLOGY_APPROVE), json!(ONTOLOGY_ROLE), json!(ONTOLOGY_READY),
                     json!(TECHNICAL_READY), artifact["enrollment_event"].clone(), artifact["event_id"].clone(),
                     artifact["base"].clone(), artifact["head"].clone(), artifact["sha256"].clone(),
@@ -454,8 +543,13 @@ impl Operation<'_> {
         if input.expected_state != stage.state() {
             return Err(stale());
         }
-        let context =
-            self.review_context(&node, Some(input.attempt), input.expected_revision, stage)?;
+        let context = self.review_context(
+            &node,
+            Some(input.attempt),
+            &input.workflow_digest,
+            input.expected_revision,
+            stage,
+        )?;
         if !context.matches_events(
             &input.enrollment_event_id,
             &json!(input.artifact_event_id),
@@ -552,7 +646,7 @@ impl Operation<'_> {
         if attempt <= 0 || segment != attempt.to_string() {
             return Err(not_found());
         }
-        let input: Approval = self.parse()?;
+        let input: ReviewDecision = self.parse()?;
         let stage = PreviewReviewStage::for_role(&input.role)?;
         validate_binding(
             &input.workflow_digest,
@@ -560,12 +654,11 @@ impl Operation<'_> {
             &input.review_grant_id,
             &input.idempotency_key,
         )?;
-        if input.lease_generation <= 0
-            || !valid_event_id(&input.enrollment_event_id)
-            || input.transition != stage.transition()
-        {
+        if input.lease_generation <= 0 || !valid_event_id(&input.enrollment_event_id) {
             return Err(Failure::bad_request("invalid workflow review approval"));
         }
+        let step =
+            PreviewReviewStep::for_decision(&input.transition, stage, &input.workflow_digest)?;
         input.review.validate(if stage.technical() {
             WorkflowAdapter::TechnicalReview
         } else {
@@ -605,7 +698,13 @@ impl Operation<'_> {
         if input.expected_state != stage.state() {
             return Err(stale());
         }
-        let context = self.review_context(&node, Some(attempt), input.expected_revision, stage)?;
+        let context = self.review_context(
+            &node,
+            Some(attempt),
+            &input.workflow_digest,
+            input.expected_revision,
+            stage,
+        )?;
         if !context.matches_events(
             &input.enrollment_event_id,
             &attestation["artifact_event_id"],
@@ -634,7 +733,7 @@ impl Operation<'_> {
         if lease["authority_lineage"].as_str() != Some(lineage.as_str()) {
             return Err(conflict("workflow reviewer lease authority has changed"));
         }
-        stage.evaluate(&package)?;
+        step.evaluate(&package, context.rework_available())?;
 
         let evidence_digest = digest_json(
             b"workflow-preview-review-evidence/v1\0",
@@ -654,11 +753,11 @@ impl Operation<'_> {
             &[
                 json!(id),
                 json!(attempt),
-                json!(stage.transition()),
+                json!(step.transition()),
                 json!(input.workflow_digest),
                 json!(input.expected_revision),
                 json!(stage.state()),
-                json!(stage.next()),
+                json!(step.next()),
                 json!(stage.role()),
                 json!(input.lease_generation),
                 json!(self.req.principal),
@@ -687,8 +786,9 @@ impl Operation<'_> {
         &self,
         node: &StoredNode,
         revision: i64,
-        stage: PreviewReviewStage,
+        step: PreviewReviewStep,
     ) -> Result<Option<&'static str>, Failure> {
+        let stage = step.stage;
         let grants = self.scoped_preview_review_grants(&node.path, stage.technical(), None)?;
         if grants.is_empty() {
             return Ok(Some("permission_denied"));
@@ -699,7 +799,8 @@ impl Operation<'_> {
         {
             return Ok(Some("revision_pending"));
         }
-        let context = match self.review_context(node, None, revision, stage) {
+        let digest = self.preview_review_digest(&node.id)?;
+        let context = match self.review_context(node, None, &digest, revision, stage) {
             Ok(context) => context,
             Err(error) if error.status == 409 => return Ok(Some("revision_stale")),
             Err(error) => return Err(error),
@@ -721,6 +822,9 @@ impl Operation<'_> {
                 Err(error) => return Err(error),
             };
             independent = true;
+            if step.requests_changes && !context.rework_available() {
+                return Ok(Some("attempt_limit_reached"));
+            }
             if lease.as_ref().is_some_and(|row| {
                 context.matches_lease(row, stage, grant, self.now_micros)
                     && row["authority_lineage"].as_str() == Some(lineage.to_string().as_str())
@@ -741,8 +845,9 @@ impl Operation<'_> {
         result: &mut Value,
     ) -> Result<(), Failure> {
         self.preview_review_node(id)?;
-        self.preview_review_package(id, REVIEWED_PREVIEW_DIGEST)?;
-        let args = [json!(id), json!(REVIEWED_PREVIEW_DIGEST)];
+        let digest = self.preview_review_digest(id)?;
+        self.preview_review_package(id, &digest)?;
+        let args = [json!(id), json!(digest)];
         result["review_leases"] = json!(self.query(
             &format!(
                 "SELECT {CLAIM_COLUMNS} FROM {CLAIM_TABLE} WHERE task_id = ?1 AND digest = ?2
@@ -766,4 +871,90 @@ fn lease_is_live(lease: &Value, now: i64) -> bool {
         .as_i64()
         .is_some_and(|time| time <= now)
         && lease["expires_at"].as_i64().is_some_and(|time| time > now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_review_maps_both_signed_rejection_outcomes() {
+        for (transition, stage) in [
+            (
+                "https://tixology.dev/workflows/reviewed-build#request-ontology-changes-transition",
+                "ontology",
+            ),
+            (
+                "https://tixology.dev/workflows/reviewed-build#request-technical-changes-transition",
+                "technical",
+            ),
+        ] {
+            assert_eq!(
+                PreviewReviewStage::for_transition(transition).map(|step| step.name()),
+                Some(stage)
+            );
+        }
+    }
+
+    #[test]
+    fn preview_two_and_other_reviewer_roles_cannot_request_changes() {
+        for (transition, stage, wrong) in [
+            (
+                ONTOLOGY_CHANGES,
+                PreviewReviewStage::Ontology,
+                PreviewReviewStage::Technical,
+            ),
+            (
+                TECHNICAL_CHANGES,
+                PreviewReviewStage::Technical,
+                PreviewReviewStage::Ontology,
+            ),
+        ] {
+            for (stage, digest) in [
+                (stage, REVIEWED_PREVIEW_DIGEST),
+                (wrong, REWORK_PREVIEW_DIGEST),
+            ] {
+                let error = PreviewReviewStep::for_decision(transition, stage, digest)
+                    .err()
+                    .expect("rejection needs the exact preview and role");
+                assert_eq!(error.status, 400);
+            }
+            assert!(
+                PreviewReviewStep::for_decision(transition, stage, REWORK_PREVIEW_DIGEST).is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn preview_review_attempt_cap_denies_changes_but_keeps_both_approvals() {
+        let package = &crate::workflow_packages::builtin(REWORK_PREVIEW_DIGEST)
+            .unwrap()
+            .unwrap()
+            .package;
+        for (attempt, expected) in [(7, true), (8, false)] {
+            let context = ReviewContext {
+                artifact: json!({"attempt": attempt, "digest": REWORK_PREVIEW_DIGEST}),
+                ontology: None,
+            };
+            assert_eq!(context.rework_available(), expected);
+            for edge in [ONTOLOGY_CHANGES, TECHNICAL_CHANGES] {
+                let step = PreviewReviewStage::for_transition(edge).unwrap();
+                let result = step.evaluate(package, context.rework_available());
+                if expected {
+                    assert!(result.is_ok(), "{edge}");
+                } else {
+                    let error = result.unwrap_err();
+                    assert_eq!(error.status, 409);
+                    assert_eq!(error.body["error"], "workflow rework attempt limit reached");
+                }
+            }
+            for edge in [ONTOLOGY_APPROVE, TECHNICAL_APPROVE] {
+                let step = PreviewReviewStage::for_transition(edge).unwrap();
+                assert!(
+                    step.evaluate(package, context.rework_available()).is_ok(),
+                    "{edge}"
+                );
+            }
+        }
+    }
 }

@@ -43,6 +43,8 @@ mod workflow_registry;
 mod workflow_review_role_preview;
 mod workflow_reviews;
 #[cfg(feature = "workflow-role-preview")]
+mod workflow_rework_preview;
+#[cfg(feature = "workflow-role-preview")]
 mod workflow_role_preview;
 
 pub use tasks::{next_deadline, reap_expired};
@@ -117,6 +119,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0025_workflow_reviewed_pin_migrations.sql"),
     include_str!("../../../migrations/0026_workflow_role_leases.sql"),
     include_str!("../../../migrations/0027_workflow_review_role_leases.sql"),
+    include_str!("../../../migrations/0028_workflow_rework_attempts.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -399,7 +402,14 @@ fn dispatch_with_context(
         (
             "POST",
             ["tasks", _, "workflow", "leases" | "review-leases"]
-            | ["tasks", _, "workflow", "attempts", _, "events" | "reviews"],
+            | [
+                "tasks",
+                _,
+                "workflow",
+                "attempts",
+                _,
+                "events" | "reviews" | "enroll",
+            ],
         ) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
         (
@@ -528,6 +538,10 @@ fn dispatch_with_context(
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "attempts", attempt, "reviews"] => {
             operation.approve_preview_review(id, attempt)
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ["tasks", id, "workflow", "attempts", attempt, "enroll"] => {
+            operation.enroll_rework_preview(id, workflow_role_preview::attempt_number(attempt)?)
         }
         ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),

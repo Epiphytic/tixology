@@ -20,6 +20,8 @@ pub(super) enum AdapterFamily {
     RolePreview,
     #[cfg(feature = "workflow-role-preview")]
     ReviewedRolePreview,
+    #[cfg(feature = "workflow-role-preview")]
+    ReworkRolePreview,
 }
 
 #[derive(Clone, Copy)]
@@ -41,7 +43,15 @@ impl WorkflowAdapter {
 impl AdapterFamily {
     #[cfg(feature = "workflow-role-preview")]
     pub(super) fn is_role_preview(self) -> bool {
-        matches!(self, Self::RolePreview | Self::ReviewedRolePreview)
+        matches!(
+            self,
+            Self::RolePreview | Self::ReviewedRolePreview | Self::ReworkRolePreview
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn is_review_role_preview(self) -> bool {
+        matches!(self, Self::ReviewedRolePreview | Self::ReworkRolePreview)
     }
 
     pub(super) fn intake_transition(self) -> &'static str {
@@ -49,7 +59,7 @@ impl AdapterFamily {
             Self::Phase => PHASE_INTAKE,
             Self::Suggestion => SUGGESTION_INTAKE,
             #[cfg(feature = "workflow-role-preview")]
-            Self::RolePreview | Self::ReviewedRolePreview => PHASE_INTAKE,
+            Self::RolePreview | Self::ReviewedRolePreview | Self::ReworkRolePreview => PHASE_INTAKE,
         }
     }
 
@@ -58,15 +68,17 @@ impl AdapterFamily {
             (Self::Phase, PHASE_INTAKE) => Some(WorkflowAdapter::Phase),
             (Self::Suggestion, SUGGESTION_INTAKE) => Some(WorkflowAdapter::Suggestion),
             #[cfg(feature = "workflow-role-preview")]
-            (Self::RolePreview | Self::ReviewedRolePreview, PHASE_INTAKE) => {
-                Some(WorkflowAdapter::Phase)
-            }
+            (
+                Self::RolePreview | Self::ReviewedRolePreview | Self::ReworkRolePreview,
+                PHASE_INTAKE,
+            ) => Some(WorkflowAdapter::Phase),
             #[cfg(feature = "workflow-role-preview")]
-            (Self::RolePreview | Self::ReviewedRolePreview, ENROLL_TRANSITION) => {
-                Some(WorkflowAdapter::Enrollment)
-            }
+            (
+                Self::RolePreview | Self::ReviewedRolePreview | Self::ReworkRolePreview,
+                ENROLL_TRANSITION,
+            ) => Some(WorkflowAdapter::Enrollment),
             #[cfg(feature = "workflow-role-preview")]
-            (Self::RolePreview | Self::ReviewedRolePreview, _) => None,
+            (Self::RolePreview | Self::ReviewedRolePreview | Self::ReworkRolePreview, _) => None,
             (_, ENROLL_TRANSITION) => Some(WorkflowAdapter::Enrollment),
             (_, SUBMIT_TRANSITION) => Some(WorkflowAdapter::Artifact),
             (_, ONTOLOGY_APPROVE) => Some(WorkflowAdapter::OntologyReview),
@@ -85,8 +97,18 @@ pub(super) const REVIEWED_PREVIEW_DIGEST: &str =
     "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79";
 
 #[cfg(feature = "workflow-role-preview")]
+pub(super) const REWORK_PREVIEW_DIGEST: &str =
+    "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8";
+
+// The current builder routes admit only the first two preview packages.
+#[cfg(feature = "workflow-role-preview")]
 pub(super) fn is_role_preview_digest(digest: &str) -> bool {
     matches!(digest, PREVIEW_DIGEST | REVIEWED_PREVIEW_DIGEST)
+}
+
+#[cfg(feature = "workflow-role-preview")]
+pub(super) fn is_registered_role_preview_digest(digest: &str) -> bool {
+    PREVIEWS.iter().any(|entry| entry.digest == digest)
 }
 
 #[cfg(feature = "workflow-role-preview")]
@@ -135,6 +157,13 @@ const PREVIEWS: &[PackageIdentity] = &[
         digest: REVIEWED_PREVIEW_DIGEST,
         contract: "105591b5fb72efa093b36bc1d1a941fb89087f2137efbeb6ea16e07bb768dd1d",
         family: AdapterFamily::ReviewedRolePreview,
+    },
+    PackageIdentity {
+        iri: "https://tixology.dev/workflows/predetermined-tree",
+        version: "2.0.0-role-lease-preview.3",
+        digest: REWORK_PREVIEW_DIGEST,
+        contract: "b6c5b4785251124aa8492506bb256016c51ceefd6b477d8a91dbfc23546ac7fa",
+        family: AdapterFamily::ReworkRolePreview,
     },
 ];
 

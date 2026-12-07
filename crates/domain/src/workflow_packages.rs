@@ -16,7 +16,10 @@ use crate::{
 };
 
 #[cfg(feature = "workflow-role-preview")]
-use crate::workflow_registry::{AdapterFamily, REVIEWED_PREVIEW_DIGEST, is_role_preview_digest};
+use crate::workflow_registry::{
+    AdapterFamily, REVIEWED_PREVIEW_DIGEST, REWORK_PREVIEW_DIGEST,
+    is_registered_role_preview_digest,
+};
 
 // The legacy builder queue cannot select managed tasks. Workflow dispatch
 // will authorize their distinct builder state using the pinned package.
@@ -79,7 +82,7 @@ pub(super) fn known_workflow(iri: &str) -> Result<bool, Failure> {
 
 pub(super) fn builtin(digest: &str) -> Result<Option<&'static BuiltinPackage>, Failure> {
     #[cfg(feature = "workflow-role-preview")]
-    if is_role_preview_digest(digest) {
+    if is_registered_role_preview_digest(digest) {
         return preview_builtin(digest).map(Some);
     }
     Ok(builtins()?.iter().find(|entry| entry.digest == digest))
@@ -91,6 +94,7 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
 
     static PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     static REVIEWED_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
+    static REWORK_PREVIEW: OnceLock<Result<BuiltinPackage, Failure>> = OnceLock::new();
     let (source, cache) = match digest {
         PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-predetermined-tree.ttl"),
@@ -99,6 +103,10 @@ fn preview_builtin(digest: &str) -> Result<&'static BuiltinPackage, Failure> {
         REVIEWED_PREVIEW_DIGEST => (
             include_str!("../fixtures/role-lease-reviewed-predetermined-tree.ttl"),
             &REVIEWED_PREVIEW,
+        ),
+        REWORK_PREVIEW_DIGEST => (
+            include_str!("../fixtures/role-lease-rework-predetermined-tree.ttl"),
+            &REWORK_PREVIEW,
         ),
         _ => return Err(unknown_digest()),
     };
@@ -127,9 +135,13 @@ pub(super) fn unknown_digest() -> Failure {
 fn checked_package(source: &Value, digest: &str) -> Result<Package, Failure> {
     let turtle = source["turtle"].as_str().ok_or_else(Failure::internal)?;
     #[cfg(feature = "workflow-role-preview")]
-    if digest == REVIEWED_PREVIEW_DIGEST {
+    if matches!(digest, REVIEWED_PREVIEW_DIGEST | REWORK_PREVIEW_DIGEST) {
         let entry = preview_builtin(digest)?;
-        if turtle != entry.source {
+        if turtle != entry.source
+            || (digest == REWORK_PREVIEW_DIGEST
+                && (source["workflow_id"] != entry.package.id()
+                    || source["version"] != entry.package.version()))
+        {
             return Err(Failure::internal());
         }
     }
@@ -167,14 +179,14 @@ impl Operation<'_> {
                     let preview_submit =
                         crate::workflow_registry::preview_attempt_adapter(family, transition.id());
                     #[cfg(feature = "workflow-role-preview")]
-                    let preview_review = (family
-                        == Some(crate::workflow_registry::AdapterFamily::ReviewedRolePreview))
-                    .then(|| {
-                        crate::workflow_review_role_preview::PreviewReviewStage::for_transition(
-                            transition.id(),
-                        )
-                    })
-                    .flatten();
+                    let preview_review = family
+                        .is_some_and(AdapterFamily::is_review_role_preview)
+                        .then(|| {
+                            crate::workflow_review_role_preview::PreviewReviewStage::for_transition(
+                                transition.id(),
+                            )
+                        })
+                        .flatten();
                     let unavailable = match adapter {
                         Some(WorkflowAdapter::Enrollment) => {
                             self.enrollment_blocker(id, &node.path, &pin)?
@@ -189,6 +201,13 @@ impl Operation<'_> {
                         #[cfg(feature = "workflow-role-preview")]
                         None if preview_submit => {
                             self.preview_submit_blocker(&node, digest, revision)?
+                        }
+                        #[cfg(feature = "workflow-role-preview")]
+                        None if family == Some(AdapterFamily::ReworkRolePreview)
+                            && transition.id()
+                                == crate::workflow_rework_preview::ENROLL_TRANSITION =>
+                        {
+                            Some("rework_enrollment_required")
                         }
                         #[cfg(feature = "workflow-role-preview")]
                         None => match preview_review {
@@ -228,7 +247,7 @@ impl Operation<'_> {
             #[cfg(feature = "workflow-role-preview")]
             if family.is_some_and(AdapterFamily::is_role_preview) {
                 self.add_preview_readback(id, &mut result)?;
-                if family == Some(crate::workflow_registry::AdapterFamily::ReviewedRolePreview) {
+                if family.is_some_and(AdapterFamily::is_review_role_preview) {
                     self.add_preview_review_readback(id, &mut result)?;
                 }
                 return Ok(result);
@@ -249,7 +268,7 @@ impl Operation<'_> {
     pub(super) fn pinned_workflow_package(&self, digest: &str) -> Result<Package, Failure> {
         let source = self
             .query(
-                "SELECT turtle FROM workflow_packages WHERE digest = ?1",
+                "SELECT turtle, workflow_id, version FROM workflow_packages WHERE digest = ?1",
                 &[json!(digest)],
             )?
             .pop()
@@ -265,7 +284,7 @@ impl Operation<'_> {
         // The caller already checked read authority on this task. Scope the package
         // lookup to its exact pin and return the same denial for every other digest.
         self.query(
-            "SELECT turtle FROM task_workflow_pins
+            "SELECT turtle, workflow_id, version FROM task_workflow_pins
              JOIN workflow_packages USING (digest) WHERE task_id = ?1 AND digest = ?2",
             &[json!(task), json!(digest)],
         )?
@@ -363,9 +382,17 @@ impl Operation<'_> {
         digest: &str,
         issuer: Option<&str>,
     ) -> Result<(), Failure> {
+        #[cfg(feature = "workflow-role-preview")]
+        if digest == REWORK_PREVIEW_DIGEST {
+            self.require_preview_signed_body()?;
+        }
         if let Some(current) = self.workflow_pin(id)? {
             if current["digest"] != digest {
                 return Err(conflict("task already has a different pinned workflow"));
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            if digest == REWORK_PREVIEW_DIGEST {
+                self.pinned_workflow_package(digest)?;
             }
             if let Some(issuer) = issuer
                 && current["enrollment_issuer"] != issuer
@@ -412,7 +439,7 @@ impl Operation<'_> {
         let package = if let Some(entry) = builtin(digest)? {
             let active = self.current_workflow_activation(entry.package.id())?;
             #[cfg(feature = "workflow-role-preview")]
-            if is_role_preview_digest(digest) && active.is_none() {
+            if is_registered_role_preview_digest(digest) && active.is_none() {
                 return Err(conflict("preview workflow requires explicit activation"));
             }
             if active.is_some_and(|current| current["digest"] != digest) {
@@ -453,13 +480,15 @@ impl Operation<'_> {
     pub(super) fn store_builtin_workflow(&self, entry: &BuiltinPackage) -> Result<(), Failure> {
         self.store_workflow_package(&entry.digest, &entry.package, entry.source)?;
         #[cfg(feature = "workflow-role-preview")]
-        if entry.digest == REVIEWED_PREVIEW_DIGEST
-            && self
-                .query(
-                    "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",
-                    &[json!(entry.digest), json!(entry.source)],
-                )?
-                .is_empty()
+        if matches!(
+            entry.digest.as_str(),
+            REVIEWED_PREVIEW_DIGEST | REWORK_PREVIEW_DIGEST
+        ) && self
+            .query(
+                "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",
+                &[json!(entry.digest), json!(entry.source)],
+            )?
+            .is_empty()
         {
             return Err(conflict(
                 "workflow package source conflicts with an immutable package",
@@ -572,6 +601,35 @@ mod tests {
         );
         let package = Package::parse_turtle(&relabeled).unwrap();
         assert!(qualified_family(&package).is_none());
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    #[test]
+    fn rework_preview_requires_exact_stored_source_and_identity() {
+        let source = include_str!("../fixtures/role-lease-rework-predetermined-tree.ttl");
+        let package = Package::parse_turtle(source).unwrap();
+        let digest = hex_digest(package.digest());
+        let row = json!({
+            "turtle": source,
+            "workflow_id": package.id(),
+            "version": package.version(),
+        });
+        assert!(checked_package(&row, &digest).is_ok());
+
+        let alternate = format!("# alternate serialization\n{source}");
+        assert_eq!(
+            Package::parse_turtle(&alternate).unwrap().digest(),
+            package.digest()
+        );
+        for (field, value) in [
+            ("turtle", alternate.as_str()),
+            ("workflow_id", "urn:other"),
+            ("version", "2.0.0-role-lease-preview.2"),
+        ] {
+            let mut changed = row.clone();
+            changed[field] = json!(value);
+            assert!(checked_package(&changed, &digest).is_err(), "{field}");
+        }
     }
 
     #[test]

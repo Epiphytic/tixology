@@ -128,3 +128,63 @@ fn reviewed_preview_registers_only_the_exact_builtin() {
         assert!(builtin(&hex_digest(edited.digest())).unwrap().is_none());
     }
 }
+
+const REWORK_SOURCE: &str = include_str!("../fixtures/role-lease-rework-predetermined-tree.ttl");
+const REWORK_DIGEST: &str = "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8";
+
+#[cfg(feature = "workflow-role-preview")]
+#[test]
+fn rework_preview_registers_only_the_exact_builtin() {
+    use crate::workflow_packages::builtin;
+
+    let parsed = Package::parse_turtle(REWORK_SOURCE).unwrap();
+    assert_eq!(hex_digest(parsed.digest()), REWORK_DIGEST);
+    assert_eq!(
+        hex_digest(parsed.contract_digest()),
+        "b6c5b4785251124aa8492506bb256016c51ceefd6b477d8a91dbfc23546ac7fa"
+    );
+    let registered = builtin(REWORK_DIGEST)
+        .unwrap()
+        .expect("rework preview builtin");
+    let family = qualified_family(&registered.package).expect("rework preview adapter family");
+    assert_eq!(family, AdapterFamily::ReworkRolePreview);
+    assert!(family_for_digest(REWORK_DIGEST).is_none());
+    assert!(is_registered_role_preview_digest(REWORK_DIGEST));
+    assert!(!is_role_preview_digest(REWORK_DIGEST));
+    for transition in parsed.transitions() {
+        let id = transition.id();
+        assert_eq!(
+            family.adapter(id).is_some(),
+            [PHASE_INTAKE, ENROLL_TRANSITION].contains(&id),
+            "{id}"
+        );
+        assert_eq!(
+            preview_attempt_adapter(Some(family), id),
+            id == SUBMIT_TRANSITION,
+            "{id}"
+        );
+    }
+
+    for variant in [
+        REWORK_SOURCE.replace(
+            parsed.version(),
+            "2.0.0-role-lease-preview.3+project.canary",
+        ),
+        REWORK_SOURCE.replace("w:reworkAvailable", "w:phaseReady"),
+    ] {
+        let edited = Package::parse_turtle(&variant).unwrap();
+        assert!(qualified_family(&edited).is_none());
+        assert!(builtin(&hex_digest(edited.digest())).unwrap().is_none());
+    }
+}
+
+#[cfg(not(feature = "workflow-role-preview"))]
+#[test]
+fn default_registry_excludes_rework_preview() {
+    assert!(Package::parse_turtle(REWORK_SOURCE).is_err());
+    assert!(
+        crate::workflow_packages::builtin(REWORK_DIGEST)
+            .unwrap()
+            .is_none()
+    );
+}

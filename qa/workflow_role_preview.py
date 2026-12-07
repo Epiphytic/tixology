@@ -14,6 +14,8 @@ from run import ROOT, native, worker
 PREVIEW_DIGEST = "db33b4d64ed417a6d78fd4d94e316da31da336e63e70c773663d0b01feb3cecd"
 REVIEWED_PREVIEW_DIGEST = "3b587b831a90a6dc37fb26c514d0b796033556ae62d113108e992f961ddb5c79"
 REVIEWED_PREVIEW_RULE = b"w:operation w:reviewTechnical"
+REWORK_PREVIEW_DIGEST = "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8"
+REWORK_PREVIEW_RULE = b"w:operation w:enrollRework"
 PREVIEW_RULE = b"w:requireTrue w:currentRevision, w:activeRoleLease"
 WORKER = ROOT / "crates/worker"
 PREVIEW_OUTPUT = "target/role-preview-dist"
@@ -23,13 +25,17 @@ ROLE_TEST = [
     "cargo", "test", "--locked", "--manifest-path", str(ROOT / "qa/Cargo.toml"),
     "--test", "workflow_role_preview",
 ]
-UPGRADE_TEST = "preview_one_signed_evidence_survives_host_schema_upgrade"
+UPGRADE_TESTS = {
+    26: "preview_one_signed_evidence_survives_host_schema_upgrade",
+    27: "preview_two_signed_evidence_survives_rework_host_schema_upgrade",
+}
 
 
 def check_binary(path, preview):
     data = path.read_bytes()
     for exact in (PREVIEW_RULE, PREVIEW_DIGEST.encode(), REVIEWED_PREVIEW_RULE,
-                  REVIEWED_PREVIEW_DIGEST.encode()):
+                  REVIEWED_PREVIEW_DIGEST.encode(), REWORK_PREVIEW_RULE,
+                  REWORK_PREVIEW_DIGEST.encode()):
         assert (exact in data) == preview, (path, exact)
 
 
@@ -42,12 +48,14 @@ def check_host(open_host, preview, cli=None):
             "TIXOLOGY_ROLE_PREVIEW": "1" if preview else "0",
             "TIXOLOGY_ROLE_PREVIEW_DIGEST": PREVIEW_DIGEST,
             "TIXOLOGY_REVIEW_ROLE_PREVIEW_DIGEST": REVIEWED_PREVIEW_DIGEST,
+            "TIXOLOGY_REWORK_ROLE_PREVIEW_DIGEST": REWORK_PREVIEW_DIGEST,
             "XDG_CONFIG_HOME": str(config),
             "XDG_STATE_HOME": str(Path(state) / "cli-state"),
         }
         if preview and cli:
             env["TIXOLOGY_REVIEW_ROLE_CLI"] = str(cli)
-        tests = ["--", "--include-ignored", "--skip", UPGRADE_TEST] if preview else []
+        skipped_upgrades = [arg for test in UPGRADE_TESTS.values() for arg in ("--skip", test)]
+        tests = ["--", "--include-ignored", *skipped_upgrades] if preview else []
         subprocess.run(ROLE_TEST + tests, env=env, check=True)
 
 
@@ -67,7 +75,7 @@ def check_schema_version(state, expected):
     raise AssertionError(f"No workflow project database in {state}")
 
 
-def check_upgrade(open_old_host, open_new_host):
+def check_upgrade(open_old_host, open_new_host, old_version):
     with TemporaryDirectory(prefix="workflow-role-upgrade-") as state:
         fixture = {
             **os.environ,
@@ -75,11 +83,11 @@ def check_upgrade(open_old_host, open_new_host):
             "TIXOLOGY_ROLE_UPGRADE_PROOF": str(Path(state) / "signed-evidence.json"),
         }
         for stage, expected, open_host in [
-            ("seed", 26, open_old_host), ("verify", 27, open_new_host),
+            ("seed", old_version, open_old_host), ("verify", 28, open_new_host),
         ]:
             with open_host(state) as url:
                 subprocess.run(
-                    ROLE_TEST + ["--", UPGRADE_TEST, "--exact", "--ignored"],
+                    ROLE_TEST + ["--", UPGRADE_TESTS[old_version], "--exact", "--ignored"],
                     env={**fixture, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_ROLE_UPGRADE_STAGE": stage},
                     check=True,
                 )
@@ -90,10 +98,11 @@ def check_native(default, preview, previous, cli):
     for binary, enabled in [(default, False), (preview, True)]:
         check_binary(binary, enabled)
         check_host(lambda state: native(state, executable=binary), enabled, cli)
-    if previous:
+    for version, old_binary in previous.items():
         check_upgrade(
-            lambda state: native(state, executable=previous),
+            lambda state: native(state, executable=old_binary),
             lambda state: native(state, executable=preview),
+            version,
         )
 
 
@@ -118,10 +127,11 @@ def check_workerd(previous, cli):
         file.write(config)
         file.flush()
         check_host(lambda state: worker(state, config=file.name), True, cli)
-        if previous:
+        for version, old_config in previous.items():
             check_upgrade(
-                lambda state: worker(state, config=previous),
+                lambda state: worker(state, config=old_config),
                 lambda state: worker(state, config=file.name),
+                version,
             )
 
 
@@ -132,6 +142,8 @@ if __name__ == "__main__":
     parser.add_argument("--native-preview", type=Path)
     parser.add_argument("--native-v26", type=Path, help="locally built v26 preview native binary")
     parser.add_argument("--worker-v26", type=Path, help="local v26 preview Wrangler config")
+    parser.add_argument("--native-v27", type=Path, help="locally built v27 preview native binary")
+    parser.add_argument("--worker-v27", type=Path, help="local v27 preview Wrangler config")
     parser.add_argument("--cli-preview", type=Path, help="locally built opt-in reviewer CLI")
     args = parser.parse_args()
     cli = args.cli_preview.resolve() if args.cli_preview else None
@@ -140,7 +152,9 @@ if __name__ == "__main__":
             parser.error("native checks require separately built --native-default and --native-preview")
         check_native(
             args.native_default.resolve(), args.native_preview.resolve(),
-            args.native_v26.resolve() if args.native_v26 else None, cli,
+            {version: path.resolve() for version, path in
+             [(26, args.native_v26), (27, args.native_v27)] if path}, cli,
         )
     if args.host != "native":
-        check_workerd(args.worker_v26.resolve() if args.worker_v26 else None, cli)
+        check_workerd({version: path.resolve() for version, path in
+                       [(26, args.worker_v26), (27, args.worker_v27)] if path}, cli)

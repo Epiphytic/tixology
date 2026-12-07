@@ -170,7 +170,7 @@ impl Operation<'_> {
             input.target_workflow_digest.as_str(),
         ]
         .into_iter()
-        .any(crate::workflow_registry::is_role_preview_digest)
+        .any(crate::workflow_registry::is_registered_role_preview_digest)
         {
             return Err(Failure::new(
                 409,
