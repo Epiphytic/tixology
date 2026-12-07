@@ -1,5 +1,9 @@
 # Repository instructions
 
+## Write documentation in Simplified Technical English
+
+Use ASD-STE100 for all project documentation. Apply its writing rules and dictionary when you write or revise text. Use the same technical name for the same item. Give one instruction per sentence. Keep commands, identifiers, and quoted output exact. During review, check the approved meaning of each word and the use of project-specific technical names. Use the [official ASD-STE100 standard](https://www.asd-ste100.org/assets/files/ASD-STE100_ISSUE9.pdf).
+
 ## Work on the live dev project
 
 Use project `tixology` at `https://tix.dev.epiphytic.org` for this repository's tix, claims, comments and completion. Once the primary checkout is enrolled, run `tix ready` directly. The CLI selects the enrolled server, project and repository signer from any subdirectory.

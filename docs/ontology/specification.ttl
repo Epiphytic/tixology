@@ -48,10 +48,20 @@ PREFIX w2a: <../795bd69b22998ed6c46f8d6401b4e5ca071cc2c8/>
 
 :specification a :Specification;
 l: 'Tixology as-built specification';
-c: 'Tixology stores task, specification and history graphs for agents. A tix is a work record in the task graph. The plural is also tix. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the tix. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tix. Deployment authority governs work across project boundaries through working epochs and scoped grants. Tix revisions pin claim inputs and scoped secret checkouts supply recipient-encrypted credentials. The agent CLI has a verified binary installer and a local initializer. Agent workflows combine claim recovery, scoped subagents, reviewed suggestions and signed host turn updates. Repository work uses the live dev project.';
-r:seeAlso <README.md>, <../7c29943939bcaf612c68fdb2f06a14cdf74e9522/docs/superpowers/specs/2026-12-03-scoped-imports-design.md>,
+c: 'Tixology is a continuous software delivery system built around evolving project intent. It stores task, specification and history graphs for agents. A tix is a work record in the task graph. The plural is also tix. An agent can accept delegated work, fetch scoped context, edit a specification, record the resulting decision and complete the tix. The release implements all seven milestones in docs/plan.md. Signed imports add branch-scoped RDF assertions and Beads tix. Deployment authority governs work across project boundaries through working epochs and scoped grants. Tix revisions pin claim inputs and scoped secret checkouts supply recipient-encrypted credentials. The agent CLI has a verified binary installer and a local initializer. Agent workflows combine claim recovery, scoped subagents, reviewed suggestions and signed host turn updates. Repository work uses the live dev project.';
+r:seeAlso :projectPurpose, <README.md>, <../7c29943939bcaf612c68fdb2f06a14cdf74e9522/docs/superpowers/specs/2026-12-03-scoped-imports-design.md>,
   <../3f17c1413aa5e633c9149a7a349cba5943ee868c/docs/superpowers/specs/2026-12-03-agent-workflow-design.md>,
   <../e7d61770ec25b77058c2dd53ddc7a033f8d06379/docs/superpowers/specs/2026-12-03-claims-and-secrets-design.md>.
+
+:projectPurpose a k:;
+u: :specification;
+l: 'Continuous software delivery through evolving project intent';
+c: 'Tixology records what the software is meant to do, why decisions were made and how features and work relate. Each claim is an opportunity to ground the agent in the latest accepted project intent relevant to the tix and visible under current grants. The current intake contract supplies scoped ontology, specifications, rules and relevant decisions alongside pinned execution context. A product goal is to identify other authorized active tix that share a dependency, feature or interface during intake.';
+c: 'At each claim, read the authorized intent and decisions linked to the tix. Check available evidence of active tix that share a dependency, feature or interface and use those relationships to identify changes and coordinate. Record decisions and submit ontology changes through the scoped project workflow so later agents can see accepted intent.';
+c: 'Tix stands for tickets. Its sound also refers to the ticks of a clock. Teams can change an interface or a decision in the time between two claims. Each claim lets the worker read the current project information. The plan calls for tests with 2, 20, 200 and 2,000 agents.';
+i: <README.md>, <docs/ontology/README.md>, doc:intent-at-intake.md;
+t: q:repository_ontology.rs;
+r:seeAlso :repositoryOntologies, :claimContext, :currentOntologyIntake, :reviewedProposals, <docs/superpowers/plans/2026-12-06-current-intent-at-claim.md>.
 
 :runtime a k:;
 u: :specification;
@@ -437,7 +447,8 @@ t: ct:rdf_packing.rs.
 u: :specification;
 l: 'Repository specification and history ontologies';
 c: 'The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tix and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. Compare exported and checked-in graphs. During parallel delivery, an independent reviewer resolves worker proposals for the main project ontology and reports their dispositions to the coordinator.';
-i: <AGENTS.md>, doc:ontology\/vocabulary.ttl, h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase;
+c: 'Use ASD-STE100 for project documentation. The main README introduces Tixology to people. The ontology README describes how agents use the project graphs.';
+i: <AGENTS.md>, <docs/ontology/README.md>, doc:ontology\/vocabulary.ttl, h:skills\/phase-dependency-review\/SKILL.md\#review-ontology-proposals-throughout-a-phase;
 t: q:repository_ontology.rs, q:imports.rs.
 
 :continuousOntologyReview a k:;
@@ -545,7 +556,7 @@ c: 'The signed GET /tasks/{id}/intake route requires the current lease owner wit
 c: 'Direct claim-next and claim responses with claim context carry the current first page in intake and its base route in intake_route, including after lease resumption or reacquisition. Follow intake.next_cursor on that signed route while the cursor is present. If the live traversal exceeds its bounds, the route returns 422 and the claim response carries the machine-readable intake.error with the lease and pinned context still available.';
 i: d:lib.rs, d:context.rs, d:tasks.rs;
 t: ac:;
-r:seeAlso :claimContext, :claimResume, :claimedTicketRevisions, :boundHostIntake.
+r:seeAlso :projectPurpose, :claimContext, :claimResume, :claimedTicketRevisions, :boundHostIntake.
 
 :subagentProvisioning a k:;
 u: :handoff;
