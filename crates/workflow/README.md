@@ -14,6 +14,30 @@ locally. Existing project authorization and task commands continue to govern
 live tix. Registering an operation name describes a step for an adapter.
 It does not invoke that operation.
 
+## Workflow catalog
+
+Install the CLI’s bundled workflow packages and inspect the installed metadata
+without a project connection or credentials.
+
+```sh
+tix workflow catalog install
+tix workflow catalog inspect
+```
+
+The catalog is stored in `tixology/workflow-catalog.json` under the user’s
+configuration directory. Installation verifies the package sources, retains
+installed engine-compatible versions of known workflows, and adds missing
+bundled versions in one atomic update. A repeated install leaves the file
+intact when all bundled versions are already present. Inspect returns each
+installed workflow’s IRI, version, digest, engine, vocabulary and provenance
+as JSON. An empty result indicates that the catalog has not been installed.
+
+An installed version is immutable. A changed digest for the same bundled
+workflow and version, an unsupported format or engine, or corrupt stored
+metadata prevents installation. The catalog holds up to 32 versions and
+16 MiB of serialized data. A local install creates catalog entries only.
+Project activation and existing tix pins are governed by the server.
+
 ## Author a package
 
 Use the vocabulary namespace `https://tixology.dev/workflow/v1#`. Give the

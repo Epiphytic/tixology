@@ -19,6 +19,7 @@ mod setup;
 mod trace_report;
 mod trace_store;
 mod watch_runtime;
+mod workflow_catalog;
 mod workflow_review;
 mod workload_tls;
 
@@ -140,6 +141,9 @@ struct Options {
 
 #[derive(Subcommand)]
 enum WorkflowCommand {
+    /// Manage the local catalog of built-in workflows
+    #[command(subcommand)]
+    Catalog(workflow_catalog::Command),
     /// Validate a Turtle package locally (- for standard input)
     Validate { file: std::path::PathBuf },
     /// Read the task's pinned workflow from the project
@@ -465,7 +469,11 @@ impl Command {
                 Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)
             }
             Self::Trace(_)
-            | Self::Workflow(WorkflowCommand::Validate { .. } | WorkflowCommand::Review(_))
+            | Self::Workflow(
+                WorkflowCommand::Catalog(_)
+                | WorkflowCommand::Validate { .. }
+                | WorkflowCommand::Review(_),
+            )
             | Self::ActivityWatchFiles { .. }
             | Self::Session(_)
             | Self::Ticket(_)
@@ -1036,6 +1044,9 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if let Command::Workflow(WorkflowCommand::Catalog(command)) = &options.command {
+        return workflow_catalog::run(*command);
+    }
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);
     }

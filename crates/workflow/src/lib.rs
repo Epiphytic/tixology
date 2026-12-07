@@ -11,7 +11,8 @@ use oxrdf::{
 use oxttl::TurtleParser;
 use sha2::{Digest, Sha256};
 
-const VOCAB: &str = "https://tixology.dev/workflow/v1#";
+pub const WORKFLOW_ENGINE_VERSION: u32 = 1;
+pub const WORKFLOW_VOCABULARY: &str = "https://tixology.dev/workflow/v1#";
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
 
 /// Turtle sources for the immutable official workflow packages.
@@ -80,7 +81,7 @@ impl Evidence {
     }
 
     fn parse(iri: &str) -> Result<Self, ValidationError> {
-        match iri.strip_prefix(VOCAB) {
+        match iri.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("artifact") => Ok(Self::Artifact),
             Some("phaseReview") => Ok(Self::PhaseReview),
             Some("ontologyReview") => Ok(Self::OntologyReview),
@@ -117,7 +118,7 @@ impl AdapterOperation {
     }
 
     fn parse(iri: &str) -> Result<Self, ValidationError> {
-        match iri.strip_prefix(VOCAB) {
+        match iri.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("submitArtifact") => Ok(Self::SubmitArtifact),
             Some("reviewPhaseDependencies") => Ok(Self::ReviewPhaseDependencies),
             Some("reviewOntology") => Ok(Self::ReviewOntology),
@@ -149,7 +150,7 @@ const CURRENT_REVISION: u8 = 2;
 const INDEPENDENT_REVIEWER: u8 = 4;
 
 fn guard(iri: &str) -> Result<u8, ValidationError> {
-    match iri.strip_prefix(VOCAB) {
+    match iri.strip_prefix(WORKFLOW_VOCABULARY) {
         Some("phaseReady") => Ok(PHASE_READY),
         Some("currentRevision") => Ok(CURRENT_REVISION),
         Some("independentReviewer") => Ok(INDEPENDENT_REVIEWER),
@@ -391,7 +392,7 @@ enum Kind {
 
 impl Kind {
     fn parse(term: &Term) -> Result<Self, ValidationError> {
-        match named(term)?.strip_prefix(VOCAB) {
+        match named(term)?.strip_prefix(WORKFLOW_VOCABULARY) {
             Some("Workflow") => Ok(Self::Workflow),
             Some("State") => Ok(Self::State),
             Some("Role") => Ok(Self::Role),
@@ -510,7 +511,7 @@ fn parse_turtle(source: &str) -> Result<(BTreeMap<String, Node>, [u8; 32]), Vali
             triple
                 .predicate
                 .as_str()
-                .strip_prefix(VOCAB)
+                .strip_prefix(WORKFLOW_VOCABULARY)
                 .ok_or(ValidationError::Schema)?
         };
         if triple.predicate != rdf::TYPE && property == "type" {
