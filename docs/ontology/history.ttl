@@ -1,6 +1,7 @@
 BASE <https://github.com/Epiphytic/tixology/>
 PREFIX c: <commit/>
-PREFIX w2PhaseCoverage: <blob/6fe68a076fc17296601fd67de0817699b98cec2a/>
+PREFIX w2PhaseCoverage: <blob/3d45a6ea9cd9316c08a2804919844a8ec837c7ae/>
+PREFIX w2PhaseCoverageBase: <blob/25474ee5aa240786b1f19035cdb0c513d148cf65/>
 PREFIX w2PhaseChild: <blob/276fca8e9b87303fb1459aef7439835cb60da64c/>
 PREFIX w2ChangedHead: <blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/>
 PREFIX w2Rework: <blob/7bb239c5949c1ad16a6ff13e2674f57571b78d4a/>
@@ -4330,19 +4331,23 @@ l: 'feat(workflow): attest declared phase child closeouts';
 f: :w2cPhaseChildPreviewChange;
 on: :workflowPhaseCoveragePreview, :cliWorkflowPhaseCoveragePreview, :workflowRuntimePinning, :workflowPhaseChildPreview,
   :phaseAcceptanceGates, mg:, rg:;
-n: 'This change uses PR 75 as its base and awaits a separate draft PR. The base revision is 25474ee5aa240786b1f19035cdb0c513d148cf65. The implementation and test revision is 6fe68a076fc17296601fd67de0817699b98cec2a. This change also records the coverage contract and evidence in both repository graphs.';
-n: 'GitHub lists PRs 50, 63 and 65 through 75 as open drafts without merge metadata. Their recorded heads remain outside origin/main at e69c420774ff637d53623176003d2943a13eead2.';
-ev: <pull/75>, c:25474ee5aa240786b1f19035cdb0c513d148cf65, c:6fe68a076fc17296601fd67de0817699b98cec2a,
+n: 'This change uses PR 75 as its base and awaits a separate draft PR. The base revision is 25474ee5aa240786b1f19035cdb0c513d148cf65. The implementation and test revision is 3d45a6ea9cd9316c08a2804919844a8ec837c7ae. This change records the coverage contract and evidence in both repository graphs.';
+n: 'The cached GitHub observation on 2026-12-07 lists PRs 50, 63 and 65 through 75 as open drafts without merge metadata. All 13 observed heads are outside cached origin/main at e69c420774ff637d53623176003d2943a13eead2.';
+ev: <pull/75>, c:25474ee5aa240786b1f19035cdb0c513d148cf65, c:3d45a6ea9cd9316c08a2804919844a8ec837c7ae,
+  c:6fe68a076fc17296601fd67de0817699b98cec2a,
   c:20844e589ac0d5b118dd4b85a29b9da46fdaec91, c:e69c420774ff637d53623176003d2943a13eead2,
+  w2PhaseCoverageBase:migrations\/0036_workflow_phase_child_integration.sql,
+  w2PhaseCoverageBase:crates\/domain\/src\/workflow_integration_preview\/closeout.rs,
   w2PhaseCoverage:crates\/domain\/src\/phase_coverage_preview.rs, w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql,
   w2PhaseCoverage:crates\/cli\/src\/workflow_phase_coverage.rs, w2PhaseCoverage:crates\/cli\/tests\/http.rs,
   w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py, w2PhaseCoverage:qa\/workflow_role_preview.py,
   w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
   w2PhaseCoverage:qa\/fixtures\/restore_workflow_schema_25.sql, st:, ht:, ot:;
-v: 'The signed harness passed on native SQLite and local Workerd at 6fe68a076fc17296601fd67de0817699b98cec2a. One request won the same-set race. The receipt survived two host deaths. A later epoch at the same revision refused a fresh request for the old epoch. The original request replayed until revocation. Scope readback with a separate read grant still succeeded after revocation. The dependent tix stayed blocked. Both hosts upgraded from schema 36 to 37, kept the exact child closeout receipt and accepted its use as coverage evidence. The signed harness uses real Git commit and tree objects for each child integration.';
+v: 'The signed harness passed on native SQLite and local Workerd at 3d45a6ea9cd9316c08a2804919844a8ec837c7ae. Both hosts returned 403 for coverage requests from eight existing participants with separate coverage grants. The signers performed acceptance, intake and dispatch, build, ontology review, technical review, enrollment issuance, integration authorization, and integration and closeout. Both hosts returned 403 for receipt lookup by an integrator with phase read access. They returned 404 for receipt lookup by a signer without phase read access.';
+v: 'One request won the same-set race. The receipt survived two host deaths. A later epoch at the same revision refused a fresh request for the old epoch. The original request replayed until revocation. Scope readback with a separate read grant still succeeded after revocation. The dependent tix stayed blocked. Both hosts upgraded from schema 36 to 37. They kept the exact child closeout receipt and accepted it as coverage evidence. The signed harness uses real Git commit and tree objects for each child integration.';
 v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_phase_coverage_preview.py HOST SIGNER HOST_CONFIG --cli CLI --previous-config PREVIOUS_CONFIG. Use native or worker as HOST. Use the opt-in executable or local Wrangler configuration as HOST_CONFIG. Use the corresponding schema 36 host as PREVIOUS_CONFIG.';
 v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. The final SQLite run passed all 65 tests. The coverage checks include exact and unique child evidence, epoch backfill and advancement, immutable records, rollback after an incomplete child insert, independent review, and no queue or watch writes on coverage. SQLite runs the suite with a compound-select limit of five.';
-v: 'Run the signed harness with --profile 32 on each host. Eight declarations at different progress epochs each covered 32 completed child tix with 32249-byte patches. Local HTTP p95 was 1526.371 ms on native SQLite and 3159.255 ms on Workerd. The Workerd profile used the same 10-second request deadline after the proof lookup changed to exact terminal and prior-attempt rows.';
+v: 'Run the signed harness with --profile 32 on each host. Before the indexed reads, one declaration exceeded the 10-second Workerd request deadline. Both hosts completed all eight timed declarations at 3d45a6ea9cd9316c08a2804919844a8ec837c7ae. Each declaration covered 32 completed child tix with 32249-byte patches at a different progress epoch. Local HTTP p95 was 1419.285 ms on native SQLite and 2499.214 ms on Workerd.';
 v: 'The CLI HTTP tests check the signed routes and request bodies, receipt output and absence of the command in default builds. The host binary inventory checks that coverage-scope is present only with the preview feature. Default HTTP conformance ran 147 tests successfully per host and skipped 24 per host. Separate signed checks confirmed the default 404 response on designation, scope, attestation and receipt routes. Both builds apply the storage migration.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify both graphs.'.
 
@@ -4360,6 +4365,9 @@ l: 'Use independent authority and current read scope for phase coverage';
 in: :w2cDeclaredPhaseCoveragePreviewChange;
 on: :workflowPhaseCoveragePreview, :cliWorkflowPhaseCoveragePreview, :phaseAcceptanceGates;
 n: 'Designate a live nondelegable grant at the exact phase path and reserve it for coverage. Check the phase audit actors and the declared child participants and saved lineages before recording the receipt. Keep the request digest and lineage private. Require the original live designated authority and phase and child read access for archived replay and readback. Keep coverage routes and CLI commands behind the nondefault workflow-role-preview feature.';
-ev: w2PhaseCoverage:crates\/domain\/src\/phase_coverage_preview.rs, w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql,
+n: 'Use the exact indexed terminal chain and prior-attempt reads for child independence checks. The query audit found that the earlier participant query materialized the participant view. The exact reads removed that query from the request path. Revision 3d45a6ea9cd9316c08a2804919844a8ec837c7ae removes the unused workflow_phase_coverage_child_participants view and checks saved actor and lineage fields on the terminal chain.';
+ev: c:6fe68a076fc17296601fd67de0817699b98cec2a, c:3d45a6ea9cd9316c08a2804919844a8ec837c7ae,
+  w2PhaseCoverage:crates\/domain\/src\/phase_coverage_preview.rs, w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql,
+  w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
   w2PhaseCoverage:crates\/cli\/tests\/http.rs, w2PhaseCoverage:qa\/workflow_phase_coverage_preview.py,
   w2PhaseCoverage:qa\/workflow_role_preview.py.
