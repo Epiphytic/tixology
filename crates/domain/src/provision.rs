@@ -21,9 +21,6 @@ use crate::{
     workflow_registry::REWORK_PREVIEW_DIGEST,
     workflow_rework_preview::{BUILDER_ROLE, ReworkBinding},
 };
-#[cfg(not(feature = "workflow-role-preview"))]
-const REWORK_PREVIEW_DIGEST: &str =
-    "cb0749320724c855fcf16228d7fddb0b2c5f66f663d8c92536cb1b58ee12aee8";
 
 #[derive(Deserialize)]
 #[cfg_attr(feature = "workflow-role-preview", derive(Serialize))]
@@ -141,12 +138,13 @@ impl Operation<'_> {
             return Err(Failure::bad_request("choose initial enrollment or rework"));
         }
         let is_rework = input.workflow_rework.is_some();
+        #[cfg(feature = "workflow-role-preview")]
         let is_initial_preview = input
             .workflow_enrollment
             .as_ref()
             .is_some_and(|binding| binding.digest == REWORK_PREVIEW_DIGEST);
         #[cfg(not(feature = "workflow-role-preview"))]
-        if is_rework || is_initial_preview {
+        if is_rework {
             return Err(Failure::new(409, "workflow rework preview is unavailable"));
         }
         #[cfg(feature = "workflow-role-preview")]
@@ -174,6 +172,19 @@ impl Operation<'_> {
         let enrollment_node = enrollment_binding
             .map(|binding| self.enrollment_issuer_node(binding))
             .transpose()?;
+        #[cfg(not(feature = "workflow-role-preview"))]
+        if let Some(binding) = enrollment_binding
+            && !self
+                .query(
+                    "SELECT 1 FROM task_workflow_pins pin JOIN workflow_role_preview_packages package USING(digest)
+                     WHERE pin.task_id = ?1 AND pin.digest = ?2
+                       AND package.version = '2.0.0-role-lease-preview.3'",
+                    &[json!(binding.task), json!(binding.digest)],
+                )?
+                .is_empty()
+        {
+            return Err(Failure::new(409, "workflow rework preview is unavailable"));
+        }
         #[cfg(not(feature = "workflow-role-preview"))]
         let scoped_receipt: Option<ScopedReceipt> = None;
         #[cfg(feature = "workflow-role-preview")]

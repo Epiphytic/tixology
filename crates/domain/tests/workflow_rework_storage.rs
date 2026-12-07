@@ -1,4 +1,4 @@
-use rusqlite::{Connection, ErrorCode, params};
+use rusqlite::{Connection, ErrorCode, limits::Limit, params};
 use serde_json::json;
 use tixology_domain::MIGRATIONS;
 
@@ -51,6 +51,10 @@ fn lineage(grant: &str, actor: &str, issuer: &str, root: &str) -> String {
 
 fn schema27() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
+    // Exercise the same compound SELECT limit as the local Worker host.
+    conn.set_limit(Limit::SQLITE_LIMIT_COMPOUND_SELECT, 5)
+        .unwrap();
+
     conn.pragma_update(None, "foreign_keys", true).unwrap();
     conn.pragma_update(None, "recursive_triggers", false)
         .unwrap();

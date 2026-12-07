@@ -143,11 +143,13 @@ SELECT task_id, actor, idempotency_key FROM workflow_rework_enrollments;
 
 DROP VIEW workflow_attempt_operation_keys;
 CREATE VIEW workflow_attempt_operation_keys AS
-SELECT task_id, actor, idempotency_key FROM workflow_transition_receipts
-UNION ALL
-SELECT task_id, holder, idempotency_key FROM workflow_role_lease_claims
-UNION ALL
-SELECT task_id, actor, idempotency_key FROM workflow_attempt_receipts
+SELECT task_id, actor, idempotency_key FROM (
+    SELECT task_id, actor, idempotency_key FROM workflow_transition_receipts
+    UNION ALL
+    SELECT task_id, holder, idempotency_key FROM workflow_role_lease_claims
+    UNION ALL
+    SELECT task_id, actor, idempotency_key FROM workflow_attempt_receipts
+)
 UNION ALL
 SELECT task_id, actor, idempotency_key FROM workflow_attempt_review_keys
 UNION ALL
@@ -162,20 +164,25 @@ CREATE INDEX workflow_rework_enrollments_event ON workflow_rework_enrollments(ev
 CREATE INDEX task_handoffs_workflow_event ON task_handoffs(workflow_event_id)
 WHERE workflow_event_id IS NOT NULL;
 
+-- Keep each compound SELECT within Workerd's five-term limit.
 CREATE VIEW workflow_attempt_operation_events AS
-SELECT event_id FROM workflow_transition_receipts
+SELECT event_id FROM (
+    SELECT event_id FROM workflow_transition_receipts
+    UNION ALL
+    SELECT event_id FROM workflow_role_lease_claims
+    UNION ALL
+    SELECT event_id FROM workflow_attempt_receipts
+)
 UNION ALL
-SELECT event_id FROM workflow_role_lease_claims
-UNION ALL
-SELECT event_id FROM workflow_attempt_receipts
-UNION ALL
-SELECT event_id FROM workflow_attempt_review_claims
-UNION ALL
-SELECT event_id FROM workflow_attempt_review_receipts
-UNION ALL
-SELECT event_id FROM workflow_rework_enrollments
-UNION ALL
-SELECT workflow_event_id FROM task_handoffs WHERE workflow_event_id IS NOT NULL;
+SELECT event_id FROM (
+    SELECT event_id FROM workflow_attempt_review_claims
+    UNION ALL
+    SELECT event_id FROM workflow_attempt_review_receipts
+    UNION ALL
+    SELECT event_id FROM workflow_rework_enrollments
+    UNION ALL
+    SELECT workflow_event_id FROM task_handoffs WHERE workflow_event_id IS NOT NULL
+);
 
 CREATE TRIGGER task_handoffs_workflow_guard BEFORE INSERT ON task_handoffs
 WHEN (
