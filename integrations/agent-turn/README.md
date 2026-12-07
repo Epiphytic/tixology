@@ -189,6 +189,49 @@ overflow, and observer CPU at the overflow limit. The signed action HTTP
 suite in `python3 qa/run.py` submits real collector envelopes to native
 SQLite and local workerd and verifies exact replay receipts.
 
+### Record file activity
+
+Bound Codex and Claude Code launches watch the enrolled worktree using
+inotify on Linux and FSEvents on macOS. The launcher reports its effective
+interval at startup. The default is 10 seconds. A repository value set with
+`git config --local tixology.fileBatchSeconds 5` takes precedence over the user
+value set with `git config --global tixology.fileBatchSeconds 5`. Values must
+be whole seconds from 1 through 300. An invalid effective setting disables
+file collection for that launch and records unavailable coverage.
+
+The collector records repository-relative path operations through the
+existing run outbox. It applies Git ignore rules and excludes credential
+paths, Git metadata, nested checkouts, collector state, build directories and
+symlink targets. It preserves the spelling of eligible paths and redacts
+rename endpoints independently. File events describe observed worktree
+activity, and the signer identifies the reporter. A window retains up to
+512 observations and 256 KiB of serialized observations. The collector
+rechecks path exclusions up to four times when a window fills. Each file
+event carries up to 128
+changes and approximately 32 KiB of change data. An empty window produces
+no file event.
+
+Before hook-driven completion and at launcher exit, a bounded filesystem
+fence cuts the pending window even when the timer has time left. The outbox
+keeps each cut on its original run and claim generation. Paths observed
+during overlapping launches on one worktree are represented by an
+unattributed coverage gap. Overflow, an incomplete native fence, unpaired
+rename observations and restart after an unobserved exit can leave gaps.
+If a running watcher exits unexpectedly, the launcher retries after five
+seconds and records the unobserved interval when collection resumes.
+FSEvents can report an updated path alongside a coverage gap when a rename's
+direction is unknown. On Linux, inotify registers up to 512 worktree
+directories through their open descriptors, acquires child directories
+without following symlinks, and invalidates moved directory watches.
+New directories can change before registration. The collector reports
+coverage gaps for that interval and when the directory limit is reached.
+
+Run `python3 qa/file_activity.py` for the batching and handoff fixtures.
+Set `TIXOLOGY_FILE_TEST_BINARY` to the absolute path of the built `tix`
+binary to include the native watcher fixture. Run
+`python3 qa/file_activity.py --profile /absolute/path/to/tix` for idle,
+50-file and 2,000-file measurements with a local outbox.
+
 ### Load current ontology at intake
 
 Deploy a service with the signed `GET /tasks/ID/intake` route before refreshing

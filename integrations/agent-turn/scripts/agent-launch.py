@@ -46,9 +46,14 @@ def launch(binary, runner, command, env=None, *, activity_host=None):
     if env is not None and activity_host is not None:
         binding = read_binding(Path(env["TIXOLOGY_TURN_BINDING"]), activity=True)
         activity = begin_host(binary, activity_host, binding, env)
-    child = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), runner, *command], env=env,
-    )
+    try:
+        child = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), runner, *command], env=env,
+        )
+    except OSError:
+        if activity is not None:
+            activity.finish(None)
+        raise
 
     def forward(signum, _frame):
         if child.poll() is None:
