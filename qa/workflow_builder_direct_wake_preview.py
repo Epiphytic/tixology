@@ -325,9 +325,12 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--expect-default", action="store_true")
     mode.add_argument("--fail-alarm", action="store_true", help="requires a Workerd storage-probe build")
-    mode.add_argument("--previous-config", type=Path)
+    mode.add_argument("--previous-config", type=Path, help="schema-38 host with the workflow preview enabled")
     mode.add_argument("--restart-active", action="store_true")
-    parser.add_argument("--previous-default-config", type=Path)
+    parser.add_argument(
+        "--previous-default-config", type=Path,
+        help="schema-39 default host used to upgrade persisted state before the preview restart",
+    )
     args = parser.parse_args()
     config = args.host_config.resolve()
     host, option = {"native": (native, "executable"), "worker": (worker, "config")}[args.host]
