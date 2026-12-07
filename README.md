@@ -1,12 +1,16 @@
 # Tixology
 
-Tixology is a Rust work and specification graph for agents. It stores each project in a local SQLite database or a SQLite-backed Durable Object on Cloudflare. Work records are called tix in both the singular and plural. The [delivery plan](docs/plan.md) tracks the implemented milestones.
+Tixology is a continuous software delivery system for teams of agents. Its ontology records what the software should do, why the team made a decision, and which features depend on it. Each time an agent claims work, Tixology gives it a fresh view of the project knowledge it can read. Work records are called **tix**, singular and plural.
+
+The service is written in Rust and runs locally on SQLite or on Cloudflare in a SQLite-backed Durable Object. The [delivery plan](docs/plan.md) tracks the implemented milestones.
 
 The [CLI reference](crates/cli/README.md) explains how to store named Nostr identities in the OS keystore and lists agent commands, and the [tix loop](docs/task-loop.md) walks through a parent-to-child handoff. The [native server guide](crates/native/README.md) covers local startup. The [authority guide](docs/authority.md) covers deployment-wide cold roots, working epochs, branch delegation, and key revocation.
 
 ## Why Tixology exists
 
-An agent starting in an empty worktree needs to know what it can work on, which rules apply, and why earlier decisions were made. Tixology gives it that context alongside its next tix. As work progresses, agents record decisions, comments and completed tix in the same project graph. Scoped delegation lets a lead assign work under separate identities and trace who proposed, approved and completed each change.
+Suppose a worker starts in the morning. At noon, another agent records an accepted change to a shared interface. When the worker claims an integration tix that afternoon, it should see the new contract, the decision behind it, and any work already underway on that interface. **The time to refresh context is when the agent takes the tix.** Today intake retrieves readable specifications and linked decisions while preserving the assignment and its pinned rules. Automatically surfacing other agents’ intersecting tix is the next gap. See [what agents receive at intake](docs/intent-at-intake.md).
+
+Agents can propose changes as they work. A lead can delegate a subset of its own authority under a separate identity, and the project keeps a record of who proposed, approved and completed work. A task-scoped secrets catalog tells an agent what it may request. A designated provider resolves authorized requests and encrypts delivery to the recipient. See the [secrets guide](docs/scoped-secrets.md).
 
 A **predetermined workflow** starts with a tix tree and known dependencies. A **dynamic worker pool** can start with one tix: workers suggest follow-ups, reviewers approve them, and waiting workers claim newly eligible work. Both use the same tix and authority model. See the [workflow examples](docs/task-loop.md#predetermined-workflow) and the [Codex, Claude Code and Antigravity plugin](integrations/agent-turn/README.md). A [phased coordinator](docs/task-loop.md#phased-coordinator-approach) owns one phase and dispatches each eligible tix to a fresh agent session.
 
