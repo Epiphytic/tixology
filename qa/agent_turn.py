@@ -27,6 +27,7 @@ class AgentTurn(unittest.TestCase):
         self.directory = Path(temporary.name).resolve()
         self.binding = self.directory / "binding.json"
         self.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": "c"}))
+        self.binding.chmod(0o600)
         self.lifecycle_log = self.directory / "lifecycle.jsonl"
         self.binary_log = self.directory / "deliveries.jsonl"
         self.trace_log = self.directory / "trace.jsonl"
@@ -108,6 +109,7 @@ class AgentTurn(unittest.TestCase):
             "    if os.environ.get('TEST_ACTIONS_LOG'):\n"
             "        binding.update(origin='https://example.invalid', signer='a' * 64, generation='b' * 64)\n"
             "    path.write_text(json.dumps(binding))\n"
+            "    path.chmod(0o600)\n"
             "    print(json.dumps(dict(task=dict(id=ticket), claim_id=ticket, revision=1, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/revision/' in sys.argv[3]:\n"
@@ -320,6 +322,7 @@ class AgentTurn(unittest.TestCase):
                 self.assertNotIn("DO_NOT_OPEN", self.trace_log.read_text())
                 self.binding = self.directory / f"after-{host}.json"
                 self.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": host}))
+                self.binding.chmod(0o600)
                 self.env["TIXOLOGY_TURN_BINDING"] = str(self.binding)
 
     def test_claude_drops_followup_callback_with_same_prompt_id(self):
@@ -375,6 +378,7 @@ class AgentTurn(unittest.TestCase):
             if host == "antigravity":
                 self.binding = self.directory / "other.json"
                 self.binding.write_text(json.dumps(dict(project="p", ticket="t", claim="other")))
+                self.binding.chmod(0o600)
                 self.env["TIXOLOGY_TURN_BINDING"] = str(self.binding)
             result = self.invoke(event, mode="comments")
             self.assertEqual(result.returncode, 0, result.stderr)
