@@ -286,6 +286,32 @@ def notify_comments(database, binding, event, deadline):
         return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": notice}}
 
 
+def signed_review_call(binding, deadline, *args, payload=None):
+    result = subprocess.run(
+        [tix_binary(), *args, "--project", binding["project"]], cwd=workspace_directory(),
+        input=payload, text=True, capture_output=True, **recovery_options(deadline),
+    )
+    if result.returncode:
+        raise ValueError(f"tix {args[0]} failed (exit {result.returncode})")
+    return result.stdout
+
+
+def read_review_status(binding, turn_id):
+    if not re.fullmatch(r"review-ready:[0-9a-f]{64}", turn_id or ""):
+        raise ValueError("review-status requires a readiness turn ID")
+    deadline = recovery_deadline()
+    owner = signed_review_call(binding, deadline, "pubkey").strip()
+    route = f"/tasks/{binding['ticket']}/review-readiness/{turn_id}"
+    status = json.loads(signed_review_call(binding, deadline, "request", "GET", route))
+    if (not owner or status.get("owner") != owner or binding.get("signer", owner) != owner
+            or status.get("task_id") != binding["ticket"] or status.get("claim_id") != binding["claim"]
+            or not binding.get("generation") or status.get("generation") != binding["generation"]
+            or status.get("turn_id") != turn_id or status.get("current") is not True):
+        raise ValueError("signed review status does not match the current bound claim")
+    print(json.dumps(status))
+    return 0
+
+
 def publish_review_readiness(binding, artifact, evidence):
     """Publish signed readiness for one exact artifact and claim."""
     if not re.fullmatch(r"[0-9a-f]{40}", artifact or "") or not (evidence or "").strip():
@@ -306,16 +332,8 @@ def publish_review_readiness(binding, artifact, evidence):
     if len(comment.encode("utf-8")) > 16_384:
         raise ValueError("review readiness exceeds the comment limit")
     deadline = recovery_deadline()
-    binary = tix_binary()
-
     def signed_call(*args, payload=None):
-        result = subprocess.run(
-            [binary, *args, "--project", binding["project"]], cwd=workspace_directory(),
-            input=payload, text=True, capture_output=True, **recovery_options(deadline),
-        )
-        if result.returncode:
-            raise ValueError(f"tix {args[0]} failed (exit {result.returncode})")
-        return result.stdout
+        return signed_review_call(binding, deadline, *args, payload=payload)
 
     owner = signed_call("pubkey").strip()
     status = json.loads(signed_call("status", binding["ticket"]))
@@ -330,7 +348,8 @@ def publish_review_readiness(binding, artifact, evidence):
     digest = hashlib.sha256(comment.encode("utf-8")).hexdigest()
     turn_id = f"review-ready:{digest}"
     payload = {**binding, "turn_id": turn_id, "state": "in_progress",
-               "comment": comment, "revision": revision}
+               "comment": comment, "revision": revision,
+               "review_ready": {"artifact_head": artifact, "generation": generation}}
     receipt = json.loads(signed_call("turn-update", "--stdin", payload=json.dumps(payload)))
     expected = {"task_id": binding["ticket"], "claim_id": binding["claim"],
                 "turn_id": turn_id, "state": "in_progress"}
@@ -360,7 +379,7 @@ def run(mode, comment, evidence=None):
         if turn is None:
             print("{}")
             return 0
-    binding = read_binding(path, activity=mode == "review-ready")
+    binding = read_binding(path, activity=mode in ("review-ready", "review-status"))
     # Stop must still verify the local signer and enqueue after the delivery
     # window expires. Comments are optional and need no durable enqueue.
     try:
@@ -373,6 +392,8 @@ def run(mode, comment, evidence=None):
         return 0
     if mode == "review-ready":
         return publish_review_readiness(binding, comment, evidence)
+    if mode == "review-status":
+        return read_review_status(binding, comment)
     os.umask(0o077)
     with closing(sqlite3.connect(path.with_suffix(path.suffix + ".sqlite3"), timeout=8)) as database:
         bind_outbox(database, binding, selection)
@@ -409,7 +430,7 @@ def run(mode, comment, evidence=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("stop", "retry", "status", "recovery-status", "comments",
-                                         "prepare-completion", "review-ready"))
+                                         "prepare-completion", "review-ready", "review-status"))
     parser.add_argument("comment", nargs="?")
     parser.add_argument("evidence", nargs="?")
     options = parser.parse_args()

@@ -37,9 +37,20 @@ elif command == "status":
     print(json.dumps({"id": "job", "status": "claimed", "claimant": "worker",
                       "generation": os.environ["FIXTURE_GENERATION"]}))
 elif command == "request":
-    assert sys.argv[2:4] == ["GET", "/tasks/job/intake"]
-    print(json.dumps({"project": "fixture", "ticket": "job", "claim_id": "claim",
-                      "revision": int(os.environ.get("FIXTURE_REVISION", "3"))}))
+    assert sys.argv[2] == "GET"
+    if sys.argv[3] == "/tasks/job/intake":
+        print(json.dumps({"project": "fixture", "ticket": "job", "claim_id": "claim",
+                          "revision": int(os.environ.get("FIXTURE_REVISION", "3"))}))
+    else:
+        update = json.loads(Path(os.environ["FIXTURE_RECORD"]).read_text())
+        turn = update["turn_id"]
+        assert sys.argv[3] == f"/tasks/job/review-readiness/{turn}"
+        print(json.dumps({"task_id": "job", "claim_id": os.environ.get("FIXTURE_CLAIM", "claim"),
+                          "generation": update["generation"], "revision": update["revision"],
+                          "turn_id": turn, "owner": "worker", "current": True,
+                          "artifact_head": update["review_ready"]["artifact_head"],
+                          "disposition": {"decision": "changes_requested",
+                                          "reviewer": "reviewer", "evidence": "Run the gate fixture."}}))
 elif command == "turn-update":
     update = json.load(sys.stdin)
     record = Path(os.environ["FIXTURE_RECORD"])
@@ -73,8 +84,16 @@ else:
             update = json.loads(record.read_text())
             self.assertEqual(update["state"], "in_progress")
             self.assertEqual(update["revision"], 3)
+            self.assertEqual(update["review_ready"], {"artifact_head": SHA, "generation": GENERATION})
             self.assertIn(SHA, update["comment"])
             self.assertIn(GENERATION, update["comment"])
+            status = [sys.executable, str(HOOK), "review-status", update["turn_id"]]
+            readback = subprocess.run(status, env=env, capture_output=True, text=True)
+            self.assertEqual(readback.returncode, 0, readback.stderr)
+            self.assertEqual(json.loads(readback.stdout)["disposition"]["evidence"], "Run the gate fixture.")
+            wrong_claim = subprocess.run(status, env={**env, "FIXTURE_CLAIM": "other"},
+                                         capture_output=True, text=True)
+            self.assertNotEqual(wrong_claim.returncode, 0)
             record.unlink()
             env["FIXTURE_GENERATION"] = "c" * 64
             stale = subprocess.run(command, env=env, capture_output=True, text=True)
