@@ -2,6 +2,7 @@ use super::*;
 #[cfg(feature = "workflow-role-preview")]
 use crate::{
     workflow_hold::DIGEST as HOLD_PREVIEW_DIGEST, workflow_integration::INTEGRATION_PREVIEW_DIGEST,
+    workflow_task_authorization::DIGEST as TASK_AUTHORIZATION_DIGEST,
 };
 use clap::{Args as ClapArgs, ValueEnum};
 use sha2::{Digest, Sha256};
@@ -339,6 +340,12 @@ impl Args {
         if let Some(scope) = preview {
             let attempt_matches = artifact["attempt"] == scope.attempt;
             let workflow_digest = match (artifact["workflow_digest"].as_str(), attempt_matches) {
+                (Some(TASK_AUTHORIZATION_DIGEST), true) => TASK_AUTHORIZATION_DIGEST,
+                (Some(TASK_AUTHORIZATION_DIGEST), false) => {
+                    return Err(failure(
+                        "workflow artifact does not match the preview.6 attempt",
+                    ));
+                }
                 (Some(HOLD_PREVIEW_DIGEST), true) => HOLD_PREVIEW_DIGEST,
                 (Some(HOLD_PREVIEW_DIGEST), false) => {
                     return Err(failure(
@@ -367,11 +374,14 @@ impl Args {
             if self.preview.request_changes
                 && !matches!(
                     workflow_digest,
-                    REWORK_PREVIEW_DIGEST | INTEGRATION_PREVIEW_DIGEST | HOLD_PREVIEW_DIGEST
+                    REWORK_PREVIEW_DIGEST
+                        | INTEGRATION_PREVIEW_DIGEST
+                        | HOLD_PREVIEW_DIGEST
+                        | TASK_AUTHORIZATION_DIGEST
                 )
             {
                 return Err(input_error(
-                    "--request-changes requires preview.3, preview.4 or preview.5",
+                    "--request-changes requires preview.3, preview.4, preview.5 or preview.6",
                 ));
             }
             let artifact_event_id = artifact["event_id"]
@@ -424,6 +434,7 @@ impl Args {
                     | REWORK_PREVIEW_DIGEST
                     | INTEGRATION_PREVIEW_DIGEST
                     | HOLD_PREVIEW_DIGEST
+                    | TASK_AUTHORIZATION_DIGEST
             )
         ) {
             return Err(input_error(
@@ -636,6 +647,12 @@ mod tests {
                 (REVIEWED_DIGEST, &[][..], approval),
                 (REWORK_DIGEST, &[][..], approval),
                 (REWORK_DIGEST, &["--request-changes"][..], changes),
+                (TASK_AUTHORIZATION_DIGEST, &[][..], approval),
+                (
+                    TASK_AUTHORIZATION_DIGEST,
+                    &["--request-changes"][..],
+                    changes,
+                ),
                 (HOLD_PREVIEW_DIGEST, &[][..], approval),
                 (HOLD_PREVIEW_DIGEST, &["--request-changes"][..], changes),
                 (INTEGRATION_PREVIEW_DIGEST, &[][..], approval),
@@ -742,6 +759,7 @@ mod tests {
             REWORK_DIGEST,
             INTEGRATION_PREVIEW_DIGEST,
             HOLD_PREVIEW_DIGEST,
+            TASK_AUTHORIZATION_DIGEST,
         ] {
             artifact["workflow_digest"] = json!(digest);
             let sha = artifact["sha256"].as_str().unwrap();
@@ -802,20 +820,25 @@ mod tests {
             );
         }
 
-        artifact["workflow_digest"] = json!(HOLD_PREVIEW_DIGEST);
         artifact["attempt"] = json!(1);
-        let error = options(&args)
-            .unwrap()
-            .request(|_| Ok(artifact.clone()))
-            .err()
-            .expect("preview.5 must match the requested attempt");
-        assert_eq!(error.0, 1);
-        assert!(
-            error
-                .1
-                .to_string()
-                .contains("does not match the preview.5 attempt")
-        );
+        for (digest, version) in [
+            (HOLD_PREVIEW_DIGEST, "preview.5"),
+            (TASK_AUTHORIZATION_DIGEST, "preview.6"),
+        ] {
+            artifact["workflow_digest"] = json!(digest);
+            let error = options(&args)
+                .unwrap()
+                .request(|_| Ok(artifact.clone()))
+                .err()
+                .expect("review must match the requested attempt");
+            assert_eq!(error.0, 1);
+            assert!(
+                error
+                    .1
+                    .to_string()
+                    .contains(&format!("does not match the {version} attempt"))
+            );
+        }
     }
 
     #[cfg(feature = "workflow-role-preview")]

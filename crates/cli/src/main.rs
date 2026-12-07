@@ -25,6 +25,8 @@ mod workflow_hold;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_integration;
 mod workflow_review;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_task_authorization;
 mod workload_tls;
 
 use std::{
@@ -225,6 +227,10 @@ enum WorkflowCommand {
     #[cfg(feature = "workflow-role-preview")]
     #[command(subcommand)]
     Hold(workflow_hold::Command),
+    /// Request and decide optional pre-intake task authorization
+    #[cfg(feature = "workflow-role-preview")]
+    #[command(subcommand)]
+    TaskAuthorization(workflow_task_authorization::Command),
     /// Verify and record scoped GitHub integration evidence
     #[cfg(feature = "workflow-role-preview")]
     #[command(subcommand)]
@@ -701,6 +707,8 @@ impl Command {
             }
             #[cfg(feature = "workflow-role-preview")]
             Self::Workflow(WorkflowCommand::Hold(command)) => command.request()?,
+            #[cfg(feature = "workflow-role-preview")]
+            Self::Workflow(WorkflowCommand::TaskAuthorization(command)) => command.request()?,
             #[cfg(feature = "workflow-role-preview")]
             Self::Workflow(WorkflowCommand::Integration(_)) => {
                 unreachable!("integration command uses scoped HTTP")
