@@ -1,5 +1,6 @@
 BASE <https://github.com/Epiphytic/tixology/>
 PREFIX c: <commit/>
+PREFIX w2PhaseChild: <blob/e0aafbd169877f10527aa7877201cbaa25417c74/>
 PREFIX w2ChangedHead: <blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/>
 PREFIX w2Rework: <blob/7bb239c5949c1ad16a6ff13e2674f57571b78d4a/>
 PREFIX w2AdmissionServer: <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/>
@@ -4197,8 +4198,10 @@ on: :workflowChangedHeadPreview, :cliWorkflowChangedHeadPreview, :workflowRuntim
   :workflowPackageValidation, :workflowPackageEvaluation, :workflowReworkRoleLeasePreview,
   :cliWorkflowIntegrationPreview, :workflowTerminalCloseoutPreview, mg:, rg:;
 n: 'On 2026-12-07 GitHub published PR 74 as an open draft at 0f697d87acd33f6c02d4f6be1be2336643bf9520. Its base was feat/workflow-reviewed-closeout-preview at PR 73 head c7dd8a8017551953ab57e718dc47d1270312f07a. The draft records preview.10 and updates both repository graphs.';
+n: 'At preview.11 reconciliation, GitHub reported the same open draft at d584247017de0f552a8bd6f6bc99d01bd3ef359e with the same base.';
 n: 'GitHub reported PRs 50, 63 and 65 through 74 as open and unmerged drafts. GitHub main matched origin/main at e69c420774ff637d53623176003d2943a13eead2. All twelve draft heads were outside main ancestry.';
 ev: <pull/74>, <pull/74/files>, c:0f697d87acd33f6c02d4f6be1be2336643bf9520,
+  c:d584247017de0f552a8bd6f6bc99d01bd3ef359e,
   <compare/c7dd8a8017551953ab57e718dc47d1270312f07a...0f697d87acd33f6c02d4f6be1be2336643bf9520>,
   <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>,
   <pull/70>, <pull/71>, <pull/72>, <pull/73>, c:e69c420774ff637d53623176003d2943a13eead2,
@@ -4223,7 +4226,7 @@ v: 'The signed fixture passed on native SQLite and local Workerd with the rebuil
 v: 'The rebuilt CLI used genuine local Git objects and simulated read-only GitHub responses. Inspection of the changed head made no relay write. The CLI signed the maintainer invalidation and recovered the same receipt after restart without another provider call. In a separate signed case the standby integrator used the CLI to inspect a reported merge. After the original lease expired, the standby used the relay route to claim the next generation. The CLI verified the local Git objects and signed the result. It recovered the original result receipt after restart without another provider call. The runs made no hosted Git writes.';
 v: 'The signed schema 34 to 35 upgrade preserved the exact preview.9 closeout receipt, ordinary completion and direct dependency readiness on both hosts. Separate signed upgrades from schemas 26 and 27 to schema 35 preserved the preview.1 builder lease and submission receipts and the preview.2 ontology and technical review receipts, respectively. The tests also checked the saved artifacts and scoped workflow status. See /tmp/tix-w2c-changed-head-native-older-upgrades.log and /tmp/tix-w2c-changed-head-worker-older-upgrades.log.';
 v: 'Separate legacy rework runs in /tmp/tix-w2c-changed-head-native-legacy-rework.log and /tmp/tix-w2c-changed-head-worker-legacy-rework.log exercised six host termination boundaries and verified that the old receipt could not advance the replacement.';
-v: 'Each default host passed 147 signed HTTP cases and refused signed preview.10 activation, invalidation and receipt lookup. See /tmp/tix-w2c-changed-head-native-default-http.log and /tmp/tix-w2c-changed-head-worker-default-http.log. The separate native run passed 48 tests. The separate local Workerd run passed authenticated HTTP persistence, project isolation, lease alarms, watch hibernation and storage checks on SQLite 3.54.1. See /tmp/tix-w2c-changed-head-native-full.log and /tmp/tix-w2c-changed-head-worker-full.log.';
+v: 'On each default host the HTTP conformance suite passed 147 tests, including the offline repository ontology test. Separate signed probes on both default hosts verified HTTP 400 for preview.10 activation and HTTP 404 for invalidation and invalidation receipt lookup. See /tmp/tix-w2c-changed-head-native-default-http.log and /tmp/tix-w2c-changed-head-worker-default-http.log. The separate native run passed 48 tests. The separate local Workerd run passed authenticated HTTP persistence, project isolation, lease alarms, watch hibernation and storage checks on SQLite 3.54.1. See /tmp/tix-w2c-changed-head-native-full.log and /tmp/tix-w2c-changed-head-worker-full.log.';
 v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_changed_head_preview.py HOST SIGNER HOST_CONFIG DIGEST with native or worker, the signing helper, the opt-in native executable or local Wrangler configuration, and the exact preview.10 digest. Add --cli CLI for actual CLI checks and --previous-config CONFIG for the schema 34 upgrade. Add --profile 16 to run the signed invalidation profile. Each host timed 16 invalidations on 16 tix with a 32249-byte patch per tix. The native SQLite p95 was 355.053458 ms and the local Workerd p95 was 190.117417 ms. The logs are /tmp/tix-w2c-changed-head-native-profile.log and /tmp/tix-w2c-changed-head-worker-profile.log.';
 v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. The 41 SQLite cases passed with the compound SELECT limit of five. See /tmp/tix-w2c-changed-head-storage-final.log.';
 v: 'Local SQL scratch checks in /tmp/tix-w2c-changed-head-attempt-cap.log exercised seven invalidations and eight reviewed attempts with 32 KiB patches, for exactly 256 KiB. Attempt eight refused invalidation and preserved integration authority. Checks in /tmp/tix-w2c-changed-head-cumulative.log excluded earlier integration participants from replacement building and ontology review and from a later review-rejection replacement binding. These checks cover local storage.';
@@ -4261,3 +4264,51 @@ ev: w2ChangedHead:crates\/cli\/src\/workflow_integration.rs,
   w2ChangedHead:crates\/cli\/src\/workflow_integration\/github.rs,
   w2ChangedHead:crates\/cli\/src\/workflow_integration\/observation.rs,
   w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/workflow_changed_head_preview.py.
+
+:history :includes :w2cPhaseChildPreviewChange.
+
+:w2cPhaseChildPreviewChange a :Change;
+l: 'Accept and integrate a reviewed child tix of an accepted phase';
+f: :w2cChangedHeadPreviewChange;
+on: :workflowPhaseChildPreview, :cliWorkflowPhaseChildPreview, :workflowRuntimePinning, :phaseAcceptanceGates,
+  :workflowPackageEvaluation, :workflowProjectActivation, :cliWorkflowIntegrationPreview, mg:, rg:;
+n: 'The preview.11 candidate at e0aafbd169877f10527aa7877201cbaa25417c74 follows draft PR 74 at d584247017de0f552a8bd6f6bc99d01bd3ef359e. It adds explicit phase child binding and schema 36 with the preview.10 transition contract. This change also records the specification and history updates and corrects the PR 74 conformance count description.';
+n: 'On 2026-12-07 GitHub reported PRs 50, 63 and 65 through 74 as open, unmerged drafts. Each draft after PR 50 had the preceding draft head as its base. GitHub main matched local origin/main at e69c420774ff637d53623176003d2943a13eead2. All twelve draft heads were outside that ancestry.';
+ev: <pull/50>, <pull/63>, <pull/65>, <pull/66>, <pull/67>, <pull/68>, <pull/69>, <pull/70>,
+  <pull/71>, <pull/72>, <pull/73>, <pull/74>, c:e69c420774ff637d53623176003d2943a13eead2,
+  c:d584247017de0f552a8bd6f6bc99d01bd3ef359e, c:e0aafbd169877f10527aa7877201cbaa25417c74,
+  <compare/d584247017de0f552a8bd6f6bc99d01bd3ef359e...e0aafbd169877f10527aa7877201cbaa25417c74>,
+  w2PhaseChild:crates\/domain\/fixtures\/role-lease-phase-child-predetermined-tree.ttl,
+  w2PhaseChild:crates\/workflow\/tests\/phase_child_conformance.rs,
+  w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql,
+  w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
+  w2PhaseChild:qa\/fixtures\/restore_workflow_schema_25.sql, w2PhaseChild:qa\/workflow_phase_child_preview.py,
+  st:, ht:, ot:;
+v: 'Native SQLite and local Workerd passed signed acceptance for the nearest accepted phase, narrow task readback and standalone acceptance. The real opt-in CLI signed acceptance, build start, artifact dispatch, integration authorization, verified single-parent integration and terminal closeout. It verified real local Git objects with simulated read-only GitHub responses. After restart it recovered the exact integration and closeout receipts. The direct dependent became ready once. Asynchronous phase coverage is outside this qualification. See /tmp/tix-w2c-phase-child-native-exact-cli.log and /tmp/tix-w2c-phase-child-worker-exact-cli.log.';
+v: 'Both hosts refused signed phase intake, fresh integration authorization, lease acquisition, result and closeout while the producer prerequisite was blocked. The fixture changed the producer revision and renewed the approval exception for the current revision to permit each advance. Separate signed runs preserved explicit changed-head invalidation and replay while the prerequisite was blocked. The signed schema 35 to 36 upgrades preserved the exact preview.10 invalidation receipt and standalone ownership.';
+v: 'Run PYTHONPATH=crates/native/scripts python3 qa/workflow_phase_child_preview.py HOST SIGNER HOST_CONFIG DIGEST with native or worker, the signing helper, the opt-in native executable or local Wrangler configuration, and the exact preview.11 digest. Add --cli CLI for the actual CLI checks and --previous-config CONFIG for the schema 35 upgrade. Add --profile 16 to time 16 signed acceptances under four nested phases. Native SQLite p95 was 21.491958 ms. Local Workerd p95 was 22.248209 ms. See /tmp/tix-w2c-phase-child-native-profile-exact.log and /tmp/tix-w2c-phase-child-worker-profile-exact.log.';
+v: 'Run cargo test --locked --manifest-path crates/domain/Cargo.toml --test workflow_integration_storage --features workflow-role-preview. The final raw SQLite run passed 54 tests with a compound SELECT limit of five, including 13 new phase child tests. See /tmp/tix-w2c-phase-child-storage-final.log.';
+v: 'A separate raw SQLite 3.51.0 check exercised 128 children with 32768-byte artifacts and three enclosing phases each, with a compound SELECT limit of five. Authorization and lease acquisition together measured 0.2567 ms at p95. The producer revision change blocked all 128 children and preserved all 128 revocation candidates. The scratch schema 36 to 25 to 36 check completed with foreign keys enabled and the same compound SELECT limit. See /tmp/tix-w2c-phase-child-schema-profile.log.';
+v: 'Run CARGO_TARGET_DIR=/tmp/tix-w2c-role-qa-target cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology for both repository graphs.'.
+
+:freezeAcceptedPhaseChildBinding a d:;
+l: 'Store the accepted phase with the child integration target';
+in: :w2cPhaseChildPreviewChange;
+on: :workflowPhaseChildPreview, :phaseAcceptanceGates, :workflowRuntimePinning, mg:;
+n: 'Require explicit signed child acceptance under the nearest accepted phase. Store the acceptance, target and exact pin together. Preserve the recorded ownership and containing phases. Report the phase acceptance actor and time only to readers with read authority on the phase.';
+ev: w2PhaseChild:crates\/domain\/src\/workflow_integration_target.rs,
+  w2PhaseChild:crates\/domain\/src\/phase_acceptance.rs,
+  w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql,
+  w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
+  w2PhaseChild:qa\/workflow_phase_child_preview.py.
+
+:checkPhaseChildPrerequisitesForForwardEvidence a d:;
+l: 'Check current prerequisites before fresh phase child advances';
+in: :w2cPhaseChildPreviewChange;
+on: :workflowPhaseChildPreview, :workflowChangedHeadPreview, :workflowTerminalCloseoutPreview, :phaseAcceptanceGates, mg:;
+n: 'Check prerequisites of all containing phases and direct tix dependencies during fresh review and integration operations and at closeout. Keep the independent changed-head invalidation path available for the exact authorization during a prerequisite block. Preserve authorized exact receipt recovery. Apply ordinary child completion with terminal closeout.';
+ev: w2PhaseChild:crates\/domain\/src\/workflow_integration_preview.rs,
+  w2PhaseChild:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
+  w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql,
+  w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
+  w2PhaseChild:qa\/workflow_phase_child_preview.py.

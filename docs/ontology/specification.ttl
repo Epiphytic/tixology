@@ -1,4 +1,5 @@
 BASE <https://github.com/Epiphytic/tixology/blob/main/>
+PREFIX w2PhaseChild: <https://github.com/Epiphytic/tixology/blob/e0aafbd169877f10527aa7877201cbaa25417c74/>
 PREFIX w2ChangedHead: <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/>
 PREFIX w2AdmissionServer: <https://github.com/Epiphytic/tixology/blob/454f378f125c6d0002cf30271abd75d6f1239d1c/>
 PREFIX w2BundleCoverage: <https://github.com/Epiphytic/tixology/blob/08f48d594aba0cb7707279c45805746746f0a4a8/>
@@ -110,6 +111,12 @@ c: 'Version 33 stores typed single-parent integration evidence and applies its o
 c: 'Version 34 stores immutable terminal closeout receipts and applies the preview.9 pin move and ordinary tix completion in the same SQL statement. Both hosts install the schema in default builds. The signed upgrade from version 33 preserves the exact preview.8 integration receipt and leaves its tix open at closeout-ready.';
 c: 'Version 35 stores immutable changed-head invalidations and separate replacement bindings and enrollments for the exact preview.10 pin. The receipt insert applies the pin change and the application record in the same SQL statement. The signed upgrade from version 34 preserves the exact preview.9 closeout receipt, ordinary completion and direct dependency readiness.';
 c: 'Default builds on both hosts install schema 35. Signed upgrades to schema 35 from schema 26 preserve preview.1 builder evidence. Signed upgrades from schema 27 preserve preview.2 artifact review evidence.';
+c: 'Version 36 records the owning phase and its acceptance with the frozen integration target for an explicitly accepted preview.11 child. Storage guards keep the containing phase membership and the recorded acceptance fixed. Phase progress can still change. Both hosts install schema 36 in default builds. The signed upgrade from version 35 preserves the exact preview.10 invalidation receipt and standalone target.';
+i: w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql;
+t: w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs,
+  w2PhaseChild:qa\/workflow_phase_child_preview.py, w2PhaseChild:crates\/worker\/tests\/local.py,
+  w2PhaseChild:qa\/fixtures\/restore_workflow_schema_25.sql;
+r:seeAlso :workflowPhaseChildPreview;
 i: w2ChangedHead:migrations\/0035_workflow_changed_head_rework.sql;
 t: w2ChangedHead:crates\/domain\/tests\/workflow_integration_storage\/changed_head.rs,
   w2ChangedHead:qa\/workflow_changed_head_preview.py, w2ChangedHead:qa\/tests\/workflow_role_preview.rs,
@@ -279,7 +286,8 @@ l: 'Recorded tix acceptance and inherited phase prerequisites';
 c: 'Existing open tix gain a common acceptance timestamp at upgrade. Standalone work is accepted at creation using the host operation clock. Work created inside a phase requires explicit acceptance. Registering a phase also scopes implicitly accepted open tix under its path when they have no live lease. Migrated acceptance and active leases are preserved. An approver at the root of the task tree or a live, designated, path-scoped tix approver can accept a tix or explicitly accept up to 100 phase members in one request. Repeated acceptance preserves the original actor and time. New leases and claim-queue wakeups respect recorded acceptance and prerequisites inherited from enclosing phases. Cycle checks include tix dependencies, phase prerequisites and nested phase containment. A phase prerequisite requires verified integration by default. An authorized per-edge exception permits an exact review-approved producer revision, with a recorded reason. A changed or suspended producer revision clears its exceptions, blocks affected new leases and records revalidation notices for affected live claims. Public progress requests cannot mark a phase integrated. The domain adapter requires the current review-approved revision, completed accepted phase work and an exact merge SHA. Its caller must authenticate the operation and verify the merge against the target branch. Host wiring for that verification remains pending.';
 i: d:phase_acceptance.rs,d:tasks.rs,d:watch.rs,d:forest.rs,d:imports\/beads.rs,m:0014_phase_acceptance.sql;
 t: q:phase_acceptance.rs,dt:phase_acceptance_upgrade.rs,dt:authority\/phase_acceptance.rs,qa:profile.py,wt:local.py;
-r:seeAlso :tasks,:authority,:migrations,:proposeAcceptedPhaseGates,:phaseAcceptanceGatesPr,:proposeWorkflowMergeReconciliation,:workflowPhaseIntake.
+r:seeAlso :tasks,:authority,:migrations,:proposeAcceptedPhaseGates,:phaseAcceptanceGatesPr,:proposeWorkflowMergeReconciliation,:workflowPhaseIntake,
+  :workflowPhaseChildPreview.
 
 :leaseRecovery a k:;
 u: :tasks;
@@ -615,6 +623,10 @@ t: <crates/workflow/tests/build_dispatch_conformance.rs>;
 c: 'Preview.8 keeps those build and dispatch transitions and requires verifiedTaskSingleParentIntegration evidence for the signed integrator transition to closeout-ready. The five preview.4 integration facts still apply.';
 c: 'Preview.9 adds a signed integrator transition from closeout-ready to terminal done. The closeout operation requires verifiedTaskCloseout evidence and the currentRevision, phaseReady and independentIntegrator facts. Its guards require current authority and permit closeout after the original integration lease ends.';
 c: 'Preview.10 adds a signed maintainer transition from integration-ready to rework-enrollment. The invalidateIntegrationHead operation requires observedIntegrationHeadChange evidence and the currentRevision, independentMaintainer and reworkAvailable facts. It retains the review rejection, integration and closeout transitions.';
+c: 'Preview.11 uses the same transition contract as preview.10. The host also checks owning phase acceptance and current prerequisites for preview.11 child tix.';
+i: w2PhaseChild:crates\/domain\/fixtures\/role-lease-phase-child-predetermined-tree.ttl;
+t: w2PhaseChild:crates\/workflow\/tests\/phase_child_conformance.rs;
+r:seeAlso :workflowPhaseChildPreview;
 i: w2ChangedHead:crates\/domain\/fixtures\/role-lease-changed-head-predetermined-tree.ttl;
 t: w2ChangedHead:crates\/workflow\/tests\/changed_head_conformance.rs;
 r:seeAlso :workflowChangedHeadPreview;
@@ -769,6 +781,10 @@ t: dt:workflow_build_dispatch_storage.rs, qa:workflow_build_dispatch_preview.py;
 c: 'Preview.8 inherits build start and dispatch and adds exact single-parent integration evidence. Its scoped receipt applies the closeout-ready pin state.';
 c: 'Preview.9 keeps the single-parent integration path and adds signed terminal closeout for a standalone tix. Scoped workflow status adds closeout_receipts. At closeout-ready it checks the applied integration evidence, prerequisites and the current reader’s designated integrator authority.';
 c: 'Preview.10 adds integration_invalidations to scoped workflow status. Status checks the current authorization, attempt limit and the reader’s independent maintainer authority for invalidation. Replacement enrollment uses the exact recorded cause at the current effective revision.';
+c: 'Preview.11 can bind a new frozen integration target and pin to an explicitly accepted child of the nearest containing phase. Scoped workflow status reports the owning phase and gives its acceptance details to readers with read authority on that phase.';
+i: w2PhaseChild:crates\/domain\/src\/workflow_integration_target.rs, w2PhaseChild:crates\/domain\/src\/workflow_packages.rs;
+t: w2PhaseChild:qa\/workflow_phase_child_preview.py;
+r:seeAlso :workflowPhaseChildPreview;
 i: w2ChangedHead:crates\/domain\/src\/workflow_packages.rs,
   w2ChangedHead:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs;
 t: w2ChangedHead:qa\/workflow_changed_head_preview.py;
@@ -951,7 +967,7 @@ t: w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:qa\/
 i: cl:workflow_integration.rs, <crates/cli/src/workflow_integration/github.rs>,
   <crates/cli/src/workflow_integration/git.rs>, cl:workflow_review.rs, cl:main.rs;
 t: <crates/cli/tests/workflow_integration.rs>, qa:workflow_integration_preview.py;
-r:seeAlso :cliWorkflowReview, :cliWorkflowTerminalCloseoutPreview, :cliWorkflowChangedHeadPreview,
+r:seeAlso :cliWorkflowReview, :cliWorkflowTerminalCloseoutPreview, :cliWorkflowChangedHeadPreview, :cliWorkflowPhaseChildPreview,
   :workflowTaskIntegrationPreview, :w2cTaskIntegrationPreviewChange.
 
 :workflowSingleParentIntegrationPreview a k:;
@@ -1047,6 +1063,38 @@ t: w2ChangedHead:crates\/cli\/tests\/workflow_integration.rs, w2ChangedHead:crat
   w2ChangedHead:qa\/workflow_changed_head_preview.py;
 r:seeAlso :workflowChangedHeadPreview, :cliWorkflowSingleParentIntegrationPreview, :w2cChangedHeadPreviewChange,
   <https://github.com/Epiphytic/tixology/pull/74/files>.
+
+:workflowPhaseChildPreview a k:;
+u: :workflowRuntimePinning;
+l: 'Bind a reviewed child tix to its accepted phase';
+c: 'The nondefault workflow-role-preview feature supports the exact predetermined-tree 2.0.0-role-lease-preview.11 package. Its canonical package SHA-256 is cae5404122cbd5068d9b217a0d1261594109dfeb644721d2029f8211cf94e984. Its contract SHA-256 is 8ee7aa6baabb4a4a3aba1b7b589a334ff98ebb91c157d8a0f9ce33b5df5a6a3a, the same as preview.10. New pins require project activation for this digest. Default builds reject this package.';
+c: 'Signed POST /tasks/{id}/accept requires project administrator authority, the exact digest, the enrollment issuer and the GitHub integration target. For a child tix, supply owning_phase_id for the nearest containing phase. The phase must already be accepted. The signer must also have workflow approval authority on the phase. The child must be open, unaccepted and unclaimed. Acceptance stores the owner, its path, its acceptance actor and time, the target and the new pin together. An exact retry preserves the binding. A standalone tix uses the same preview digest and omits owning_phase_id. Earlier frozen standalone targets retain their original scope.';
+c: 'Scoped workflow readback returns the owning phase ID and path. It also returns the phase acceptance actor and time when the reader has read authority on the phase. The child pin keeps its containing phases and recorded acceptance when phase progress changes.';
+c: 'The existing readiness checks govern phase intake, build and dispatch. Current prerequisites of enclosing phases and direct tix dependencies also gate fresh reviewer eligibility, integration authorization, integrator lease acquisition, integration result and terminal closeout. An exact review approval exception applies only at its recorded producer revision. A producer revision change can block fresh advances until the prerequisite is satisfied again. The independent maintainer can still sign changed-head invalidation for the exact authorization. Authorized retries can recover committed receipts. Terminal closeout completes the child tix and updates ordinary readiness for its dependents.';
+i: w2PhaseChild:crates\/domain\/fixtures\/role-lease-phase-child-predetermined-tree.ttl,
+  w2PhaseChild:crates\/domain\/src\/workflow_registry.rs, w2PhaseChild:crates\/domain\/src\/phase_acceptance.rs,
+  w2PhaseChild:crates\/domain\/src\/workflow_integration_target.rs, w2PhaseChild:crates\/domain\/src\/workflow_integration_preview.rs,
+  w2PhaseChild:crates\/domain\/src\/workflow_integration_preview\/changed_head.rs,
+  w2PhaseChild:crates\/domain\/src\/workflow_integration_preview\/closeout.rs,
+  w2PhaseChild:migrations\/0036_workflow_phase_child_integration.sql;
+t: w2PhaseChild:crates\/workflow\/tests\/phase_child_conformance.rs,
+  w2PhaseChild:crates\/domain\/tests\/workflow_integration_storage\/phase_child.rs, w2PhaseChild:qa\/workflow_phase_child_preview.py;
+r:seeAlso :cliWorkflowPhaseChildPreview, :phaseAcceptanceGates, :workflowProjectActivation, :workflowPackageEvaluation,
+  :workflowChangedHeadPreview, :workflowTerminalCloseoutPreview, :migrations, :w2cPhaseChildPreviewChange.
+
+:cliWorkflowPhaseChildPreview a k:;
+u: :cliWorkflowIntegrationPreview;
+l: 'Sign acceptance and reviewed integration for a phase child';
+c: 'For the exact preview.11 digest, tix workflow accept TASK takes --digest, --enrollment-issuer, --github-repository, --github-repository-id and --target-ref. Use --owning-phase to name the nearest accepted phase of a child tix. Omit that option for a standalone tix. The CLI checks the target before it signs the request.';
+c: 'The build start, dispatch and artifact review commands accept the exact preview.11 digest. Integration authorize and record use the single-parent evidence contract. Record verifies local Git objects and uses read-only provider observations. Closeout accepts the exact digest with --workflow-digest. Repeating the exact record or closeout request with live authority can recover the saved receipt.';
+c: 'Integration inspect and invalidate-head use the preview.11 digest from the exact attempt context. Inspection reads the observed PR. Invalidation signs the changed-head attestation.';
+i: w2PhaseChild:crates\/cli\/src\/main.rs, w2PhaseChild:crates\/cli\/src\/workflow_integration.rs,
+  w2PhaseChild:crates\/cli\/src\/workflow_integration\/observation.rs,
+  w2PhaseChild:crates\/cli\/src\/workflow_build.rs, w2PhaseChild:crates\/cli\/src\/workflow_review.rs;
+t: w2PhaseChild:crates\/cli\/tests\/http.rs, w2PhaseChild:crates\/cli\/tests\/workflow_build.rs,
+  w2PhaseChild:crates\/cli\/tests\/workflow_integration.rs, w2PhaseChild:qa\/workflow_phase_child_preview.py;
+r:seeAlso :workflowPhaseChildPreview, :cliWorkflowSingleParentIntegrationPreview,
+  :cliWorkflowChangedHeadPreview, :cliWorkflowTerminalCloseoutPreview.
 
 :workflowProjectActivation a k:;
 u: :workflowRuntimePinning;
