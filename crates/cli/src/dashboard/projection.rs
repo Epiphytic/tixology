@@ -78,6 +78,10 @@ impl Projection {
         }
     }
 
+    pub(super) fn clear(&mut self) {
+        self.active = None;
+    }
+
     #[cfg(test)]
     pub(super) fn view(
         &mut self,
@@ -157,6 +161,7 @@ impl Projection {
             "actions": timeline.actions.iter().map(|action| &action["event"]).collect::<Vec<_>>(),
             "runs": runs,
             "catching_up": has_more,
+            "recent_only": timeline.actions.len() == RETAINED_ACTIONS || timeline.comments.len() == RETAINED_COMMENTS,
             "instrumentation": if timeline.actions.is_empty() { "unavailable" } else { "reported" },
         });
         self.active = Some(timeline);
@@ -230,7 +235,7 @@ fn phase(read: &mut impl FnMut(Request) -> ReadResult, root: Node<'_>) -> ReadRe
         return Err(404);
     }
     Ok(
-        json!({"root":root.id,"nodes":entries,"dependencies":edges,"counts":counts,"limited":limited}),
+        json!({"root":root.id,"root_path":root.path,"nodes":entries,"dependencies":edges,"counts":counts,"limited":limited}),
     )
 }
 
@@ -341,7 +346,7 @@ impl Timeline {
         if let Some(first) = self.actions.front().and_then(|row| row["cursor"].as_str()) {
             match read(request(Some(first.to_owned()), 1)?) {
                 Ok(_) => {}
-                Err(409) => {
+                Err(410) => {
                     self.actions.clear();
                     self.action_cursor = None;
                 }
@@ -351,7 +356,7 @@ impl Timeline {
         for _ in 0..PAGE_BUDGET {
             let page = match read(request(self.action_cursor.clone(), 100)?) {
                 Ok(page) => page,
-                Err(409) if self.action_cursor.is_some() => {
+                Err(410) if self.action_cursor.is_some() => {
                     self.actions.clear();
                     self.action_cursor = None;
                     continue;

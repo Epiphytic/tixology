@@ -1,4 +1,5 @@
 mod http;
+mod invalidation;
 mod local;
 #[cfg(test)]
 mod native_tests;
@@ -18,6 +19,7 @@ use zeroize::Zeroizing;
 
 use self::{
     http::{Reply, Session},
+    invalidation::Invalidation,
     projection::Projection,
 };
 
@@ -98,42 +100,145 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         ));
     }
 
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failure)?;
-    let mut browser_session = Session {
-        host: listener.local_addr().map_err(failure)?.to_string(),
-        base: format!("/{}", random_secret()?.as_str()),
-        launch: Some(random_secret()?),
-        cookie: random_secret()?,
-    };
-    let launch_url = Zeroizing::new(format!(
-        "http://{}{}/launch?key={}",
-        browser_session.host,
-        browser_session.base,
-        browser_session.launch.as_ref().unwrap().as_str()
-    ));
+    drop(credentials);
+
+    let (listener, browser_session, launch_url) = bind()?;
     open_browser(&launch_url)?;
     drop(launch_url);
-    let mut projection = Projection::new(project, &args.root);
+    let mut state = View::new(origin, project, &args.root, local.as_ref());
+    serve(listener, browser_session, |path| {
+        let credentials = (path.starts_with("api/") && path != "api/pause")
+            .then(|| viewer.bearer_credentials(&args.viewer_profile, origin).ok())
+            .flatten();
+        state.reply(path, credentials.as_ref())
+    })
+}
+
+fn bind() -> Result<(TcpListener, Session, Zeroizing<String>)> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failure)?;
+    let launch = random_secret()?;
+    let session = Session {
+        host: listener.local_addr().map_err(failure)?.to_string(),
+        base: format!("/{}", random_secret()?.as_str()),
+        cookie: random_secret()?,
+        launch: Some(launch.clone()),
+    };
+    let url = Zeroizing::new(format!(
+        "http://{}{}/launch?key={}",
+        session.host,
+        session.base,
+        launch.as_str()
+    ));
+    Ok((listener, session, url))
+}
+
+struct View<'a> {
+    origin: &'a str,
+    project: &'a str,
+    projection: Projection,
+    invalidation: Invalidation,
+    local: Option<&'a local::LocalReader>,
+}
+
+impl<'a> View<'a> {
+    fn new(
+        origin: &'a str,
+        project: &'a str,
+        root: &str,
+        local: Option<&'a local::LocalReader>,
+    ) -> Self {
+        Self {
+            origin,
+            project,
+            projection: Projection::new(project, root),
+            invalidation: Invalidation::default(),
+            local,
+        }
+    }
+
+    fn reply(&mut self, path: &str, credentials: Option<&Credentials>) -> Reply {
+        let Some(target) = path.strip_prefix("api/") else {
+            return Reply::empty("404 Not Found");
+        };
+        if target == "pause" {
+            self.clear();
+            return Reply::empty("204 No Content");
+        }
+        if target != "phase"
+            && target != "changes"
+            && target
+                .strip_prefix("task/")
+                .is_none_or(|id| validate_id(id).is_err())
+        {
+            return Reply::empty("404 Not Found");
+        }
+        let Some(credentials) = credentials else {
+            self.clear();
+            return Reply::empty("503 Service Unavailable");
+        };
+        if target == "changes" {
+            let (changed, live) = self
+                .invalidation
+                .poll(self.origin, self.project, credentials);
+            return Reply::new(
+                "200 OK",
+                "application/json",
+                serde_json::json!({"changed":changed,"live":live}).to_string(),
+            );
+        }
+        match self.projection.view_with_pending(
+            target,
+            |request| signed_read(request, self.origin, self.project, credentials),
+            |run| self.local?.pending(self.origin, self.project, run),
+        ) {
+            Ok(value) => {
+                if let Some(branch) = value["root_path"].as_str() {
+                    self.invalidation.select(branch, true);
+                } else if let Some(task) = value["task"]["id"].as_str() {
+                    self.invalidation.select(task, false);
+                }
+                Reply::new("200 OK", "application/json", value.to_string())
+            }
+            Err(status) => {
+                self.clear();
+                Reply::empty(if status == 404 {
+                    "404 Not Found"
+                } else {
+                    "503 Service Unavailable"
+                })
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.projection.clear();
+        self.invalidation = Invalidation::default();
+    }
+}
+
+fn serve(
+    listener: TcpListener,
+    mut session: Session,
+    mut reply: impl FnMut(&str) -> Reply,
+) -> Result<()> {
     for stream in listener.incoming() {
-        let mut stream = stream.map_err(failure)?;
+        let mut stream = match stream {
+            Ok(stream) => stream,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::Interrupted | std::io::ErrorKind::ConnectionAborted
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(failure(error)),
+        };
         let mut stream = DeadlineStream {
             stream: &mut stream,
             deadline: Instant::now() + IO_LIMIT,
         };
-        let _ = browser_session.exchange(&mut stream, |path| {
-            let Some(target) = path.strip_prefix("api/") else {
-                return Reply::empty("404 Not Found");
-            };
-            match projection.view_with_pending(
-                target,
-                |request| signed_read(request, origin, project, &credentials),
-                |run| local.as_ref()?.pending(origin, project, run),
-            ) {
-                Ok(value) => Reply::new("200 OK", "application/json", value.to_string()),
-                Err(404) => Reply::empty("404 Not Found"),
-                Err(_) => Reply::empty("503 Service Unavailable"),
-            }
-        });
+        let _ = session.exchange(&mut stream, &mut reply);
     }
     Ok(())
 }
@@ -155,8 +260,8 @@ fn signed_read(
     .map_err(|_| 503u16)?;
     if !reply.status().is_success() {
         return Err(match reply.status().as_u16() {
-            401 | 403 | 404 => 404,
-            409 => 409,
+            403 | 404 => 404,
+            410 => 410,
             _ => 503,
         });
     }

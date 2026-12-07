@@ -190,6 +190,16 @@ impl Session {
                 "text/html; charset=utf-8",
                 include_bytes!("index.html").as_slice(),
             ),
+            "dashboard.js" => Reply::new(
+                "200 OK",
+                "text/javascript; charset=utf-8",
+                include_bytes!("dashboard.js").as_slice(),
+            ),
+            "dashboard.css" => Reply::new(
+                "200 OK",
+                "text/css; charset=utf-8",
+                include_bytes!("dashboard.css").as_slice(),
+            ),
             path => data(path),
         }
     }

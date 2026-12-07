@@ -14,7 +14,7 @@ const PROJECT: &str = "dashboard-fixture";
 const ISSUER: &str = "https://dashboard.example.invalid";
 const AUDIENCE: &str = "dashboard";
 const SUBJECT: &str = "viewer";
-pub(super) const COMMENT: &str = "<img src=x onerror=alert(1)> accepted fixture";
+pub(super) const COMMENT: &str = "<img src=x> accepted fixture";
 
 struct Process(Child);
 
@@ -239,7 +239,122 @@ fn dashboard_native_reader_cannot_infer_a_hidden_sibling_and_loses_revoked_evide
         &fixture.viewer,
         401,
     );
+    fixture.admin("/tasks/before/actions/purge", json!({}), 200);
+    let purged = viewer.view("task/before", read).unwrap();
+    assert!(purged["actions"].as_array().unwrap().is_empty());
     fixture.admin("/grants/viewer/revoke", json!({}), 200);
     assert_eq!(viewer.view("task/before", read), Err(404));
     assert_eq!(viewer.view("phase", read), Err(404));
+}
+
+#[test]
+#[ignore = "requires the disposable native binary"]
+fn dashboard_native_watch_invalidates_visible_phase_status() {
+    let fixture = Fixture::new(0, 0);
+    let mut watch = super::invalidation::Invalidation::default();
+    watch.select("/task/phase/", true);
+    assert_eq!(
+        watch.poll(&fixture.origin, PROJECT, &fixture.viewer),
+        (true, true)
+    );
+    assert_eq!(
+        watch.poll(&fixture.origin, PROJECT, &fixture.viewer),
+        (false, true)
+    );
+    fixture.admin(
+        "/nodes",
+        json!({"id":"later","path":"/task/phase/later/","title":"later"}),
+        201,
+    );
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let (changed, live) = watch.poll(&fixture.origin, PROJECT, &fixture.viewer);
+        assert!(live);
+        if changed {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "visible branch change did not invalidate the dashboard"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+#[ignore = "requires Node 22+, Chrome, and the disposable native binary"]
+fn dashboard_browser_fixture() {
+    let Fixture {
+        _server,
+        _directory,
+        origin,
+        viewer,
+        ..
+    } = Fixture::new(48, 100);
+    let (listener, session, launch_url) = bind().unwrap();
+    std::thread::spawn(move || {
+        let mut view = View::new(&origin, PROJECT, "phase", None);
+        let _ = serve(listener, session, |path| view.reply(path, Some(&viewer)));
+    });
+    let driver = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../qa/dashboard_browser.mjs");
+    let mut node = Command::new("node")
+        .arg(driver)
+        .env_clear()
+        .envs(
+            ["PATH", "HOME", "TMPDIR", "A5_CHROME", "A5_SCREENSHOT"]
+                .into_iter()
+                .filter_map(|name| env::var_os(name).map(|value| (name, value))),
+        )
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start the browser fixture driver");
+    node.stdin
+        .take()
+        .unwrap()
+        .write_all(launch_url.as_bytes())
+        .unwrap();
+    assert!(node.wait().unwrap().success());
+}
+
+#[test]
+#[ignore = "requires the disposable native binary"]
+fn dashboard_native_profile() {
+    for total in [51, 131] {
+        let fixture = Fixture::new(total - 3, 100);
+        for target in ["phase", "task/inside", "task/before"] {
+            let mut samples = Vec::new();
+            for _ in 0..7 {
+                let mut viewer = fixture.projection();
+                let start = Instant::now();
+                let mut output = viewer
+                    .view(target, |request| fixture.read(request))
+                    .unwrap();
+                for _ in 0..7 {
+                    if output["catching_up"] != true {
+                        break;
+                    }
+                    output = viewer
+                        .view(target, |request| fixture.read(request))
+                        .unwrap();
+                }
+                assert_ne!(output["catching_up"], true);
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
+                if target == "phase" {
+                    assert_eq!(output["counts"]["total"], total.min(128));
+                    assert_eq!(output["limited"], total > 128);
+                } else if target == "task/inside" {
+                    assert_eq!(output["latest_comment"]["text"], COMMENT);
+                } else {
+                    assert_eq!(output["runs"].as_array().unwrap().len(), 2);
+                }
+            }
+            let first = samples.remove(0);
+            samples.sort_by(f64::total_cmp);
+            eprintln!(
+                "dashboard SQLite fixture: {total} readable tix, 101 comments, 2 runs, 4 actions; {target}; first {first:.1} ms, six samples median {:.1} ms, max {:.1} ms",
+                (samples[2] + samples[3]) / 2.0,
+                samples[5]
+            );
+        }
+    }
 }

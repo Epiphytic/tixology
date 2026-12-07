@@ -250,6 +250,41 @@ A watch streams committed status changes as one JSON object per line, with `id`,
 
 Watches start with future changes and do not replay missed events. TCP keepalive probes an idle connection after 30 seconds without sending WebSocket messages. Transient disconnects, including close code 1001, start bounded reconnection. A healthy idle watch can wait longer than 15 seconds. After an interruption, use `tixology status ID` to refresh a tix snapshot. The claim and approval queue waiters automatically recheck the queue after subscribing.
 
+## Open the local dashboard
+
+Make a separate [OIDC profile](../../docs/federated-auth.md#sign-in-through-an-openid-provider) for the dashboard.
+Set `dpop` to `false`.
+Use a separate viewer identity.
+Sign in with the viewer profile.
+
+```sh
+tix --profile viewer --project alpha login
+```
+
+Give the principal from the login command a `read` grant for the task subtree.
+Use `["read"]` as the grant's `actions` value.
+Start the dashboard outside an agent signing session.
+
+```sh
+tix dashboard review --viewer-profile viewer --project alpha
+```
+
+Replace `review` with the ID of a readable phase or task.
+The CLI opens the dashboard in the system browser on `127.0.0.1`.
+Stop the CLI to close the dashboard session.
+
+The phase view shows up to 128 readable tix and their visible prerequisites.
+Open a tix to see its status, accepted comments and timeline.
+Select **Agent runs** to see the accepted run history.
+The viewer shows the current claimant and generation when the status response supplies them.
+The current status response omits these values.
+
+For local report counts, use `--activity-reader` with the absolute path to `activity.py` from a trusted agent-turn plugin.
+Start the dashboard in the same Git repository.
+With a verified current claim, the reader can show a pending report count for a matching run in an enrolled worktree.
+The dashboard shows accepted run history while the service permits reads of the task.
+The dashboard clears the view when it cannot confirm access.
+
 ## Review transient recovery after a run
 
 `tix trace recovery-report` prints a versioned JSON report without contacting

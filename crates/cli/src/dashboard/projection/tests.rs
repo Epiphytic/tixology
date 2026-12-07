@@ -196,7 +196,7 @@ fn expired_action_cursor_clears_previously_read_history() {
     assert_eq!(first["runs"].as_array().unwrap().len(), 1);
     let second = projected
         .view("task/task", |request| match request.route.as_str() {
-            "/tasks/task/actions?after=00000000000000000000000000000001&limit=1" => Err(409),
+            "/tasks/task/actions?after=00000000000000000000000000000001&limit=1" => Err(410),
             "/tasks/task/actions?limit=100" => {
                 Ok(json!({"actions":[],"next_cursor":null,"has_more":false}))
             }
@@ -206,4 +206,63 @@ fn expired_action_cursor_clears_previously_read_history() {
     assert!(second["actions"].as_array().unwrap().is_empty());
     assert!(second["runs"].as_array().unwrap().is_empty());
     assert_eq!(second["instrumentation"], "unavailable");
+}
+
+#[test]
+fn pending_reports_disappear_if_the_verified_claim_changes_during_local_inspection() {
+    let mut statuses = 0;
+    let fixture = accepted_action("second", "new", "run_start", json!({}));
+    let mut viewer = Projection::new("project", "phase");
+    let data = viewer.view_with_pending("task/task", |request| match request.route.as_str() {
+        "/nodes/phase" => Ok(node("phase","/task/phase/")),
+        "/nodes/task" => Ok(node("task","/task/phase/task/")),
+        "/tasks/task/status" => {
+            statuses += 1;
+            let generation = if statuses < 3 { "new" } else { "different" };
+            Ok(json!({"id":"task","path":"/task/phase/task/","status":"claimed","claimant":"agent","generation":generation}))
+        }
+        "/tasks/task/turns?after=0" => Ok(json!({"updates":[],"cursor":0,"next_cursor":null})),
+        "/tasks/task/actions?limit=100" => Ok(json!({"actions":[fixture],"next_cursor":"00000000000000000000000000000002","has_more":false})),
+        path => panic!("unexpected request: {path}"),
+    }, |_| Some(Pending {reports:2})).unwrap();
+    assert_eq!(data["claim"]["generation"], "different");
+    assert_eq!(data["runs"][0]["current_claim"], false);
+    assert!(data["runs"][0]["pending"].is_null());
+}
+
+#[test]
+fn the_final_root_authorization_check_can_discard_a_task_view() {
+    let mut roots = 0;
+    let mut viewer = Projection::new("project", "phase");
+    let outcome = viewer.view("task/task", |request| match request.route.as_str() {
+        "/nodes/phase" => {
+            roots += 1;
+            if roots == 2 {
+                return Err(404);
+            }
+            Ok(node("phase", "/task/phase/"))
+        }
+        "/nodes/task" => Ok(node("task", "/task/phase/task/")),
+        "/tasks/task/status" => Ok(json!({"id":"task","path":"/task/phase/task/","status":"open"})),
+        "/tasks/task/turns?after=0" => Ok(json!({"updates":[],"cursor":0,"next_cursor":null})),
+        "/tasks/task/actions?limit=100" => {
+            Ok(json!({"actions":[],"next_cursor":null,"has_more":false}))
+        }
+        path => panic!("unexpected request: {path}"),
+    });
+    assert_eq!(outcome, Err(404));
+}
+
+#[test]
+fn an_unknown_action_version_does_not_display_its_payload() {
+    let mut row = accepted_action(
+        "first",
+        "old",
+        "file_batch",
+        json!({"changes":[{"path":"unsupported/private"}]}),
+    );
+    row["version"] = json!(2);
+    let projected = action(&row, "project", "task").unwrap();
+    assert_eq!(projected["event"]["type"], "unknown");
+    assert!(projected["event"]["payload"].is_null());
 }

@@ -88,3 +88,20 @@ fn dashboard_requires_the_cookie_and_disables_caching_referrers_and_inline_scrip
     assert!(!reply.contains("unsafe-inline"));
     assert!(!reply.contains("Access-Control-Allow"));
 }
+
+#[test]
+fn the_browser_loads_embedded_assets_with_the_dashboard_cookie() {
+    let mut session = session();
+    for (path, content_type) in [
+        ("dashboard.js", "text/javascript"),
+        ("dashboard.css", "text/css"),
+    ] {
+        let route = format!("/session/{path}");
+        assert!(call(&mut session, "GET", &route, HOST).starts_with("HTTP/1.1 404"));
+        let headers = format!("{HOST}Cookie: tix_dashboard=authenticated\r\n");
+        let reply = call(&mut session, "GET", &route, &headers);
+        assert!(reply.starts_with("HTTP/1.1 200"));
+        assert!(reply.contains(&format!("Content-Type: {content_type}")));
+        assert!(reply.contains("Cache-Control: no-store"));
+    }
+}
