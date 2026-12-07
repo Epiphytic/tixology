@@ -18,7 +18,7 @@ from workflow_role_preview import PHASE_CHILD_PREVIEW_DIGEST, check_schema_versi
 
 DIGEST = PHASE_CHILD_PREVIEW_DIGEST
 READY = PROJECT + "/workflow/builder-ready"
-SCHEMA = 37
+SCHEMA = 38
 
 
 def ready(send, *, actor=3, limit=1, cursor=None):
@@ -165,6 +165,36 @@ def phase_blockers(host, options, signer):
     print("Phase-owned builder readiness matched blocked, restored and revoked claim scope")
 
 
+def cursor_scope(host, options, signer):
+    with TemporaryDirectory(prefix="workflow-builder-ready-cursor-") as state, host(state, **options) as origin:
+        def send(*parts, **kwargs):
+            return signed(origin, signer, *parts, **kwargs)
+
+        bootstrap(send, digest=DIGEST, phase=False)
+        rows = []
+        for task in ("cursor-builder-a", "cursor-builder-b"):
+            prefix = node(send, task)
+            send("POST", prefix + "/accept", {
+                "workflow_digest": DIGEST, "enrollment_issuer": ISSUER, "integration_target": TARGET,
+            })
+            _, revision, grant, _ = enroll_initial_attempt(send, task, digest=DIGEST)
+            rows.append(ready_row(task, revision, grant, 0))
+        rows.sort(key=lambda item: item["enrollment_grant_id"])
+        page = ready(send)
+        cursor = page["next_cursor"]
+        assert page["tasks"] == rows[:1] and isinstance(cursor, str) and cursor, page
+        assert ready(send, cursor=cursor) == {"tasks": rows[1:], "next_cursor": None}
+
+        query = "?" + urlencode({"limit": 1, "cursor": cursor})
+        send("GET", READY + query, actor=4, expect=400)
+        other_project = PROJECT + "-other"
+        send("POST", other_project + "/bootstrap", {"recipient": OPERATOR}, expect=201)
+        send("GET", other_project + "/workflow/builder-ready" + query, actor=3, expect=400)
+        for invalid in ("x" + cursor[1:], cursor[:-1] + ("a" if cursor[-1] != "a" else "b")):
+            send("GET", READY + "?" + urlencode({"cursor": invalid}), actor=3, expect=400)
+    print("Builder-ready cursor seeks by exact grant and rejects changed version, scope and binding")
+
+
 def default_denial(host, options, signer):
     with TemporaryDirectory(prefix="workflow-builder-ready-default-") as state, host(state, **options) as origin:
         signed(origin, signer, "POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
@@ -189,3 +219,4 @@ if __name__ == "__main__":
     else:
         exercise(host, options, signer)
         phase_blockers(host, options, signer)
+        cursor_scope(host, options, signer)
