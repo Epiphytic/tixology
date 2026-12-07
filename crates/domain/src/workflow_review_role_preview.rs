@@ -13,8 +13,8 @@ use crate::{
         ARTIFACT_READY, ENROLL_TRANSITION, ENROLLMENT, SUBMIT_TRANSITION, digest_json,
     },
     workflow_registry::{
-        WorkflowAdapter, build_dispatch_preview_digest, qualified_family, rework_preview_digest,
-        role_preview_family,
+        CHANGED_HEAD_PREVIEW_DIGEST, WorkflowAdapter, build_dispatch_preview_digest,
+        qualified_family, rework_preview_digest, role_preview_family,
     },
     workflow_reviews::{ONTOLOGY_APPROVE, Review, valid_event_id},
     workflow_role_preview::ARTIFACT_COMMITTED,
@@ -335,6 +335,32 @@ impl Operation<'_> {
             .ok_or_else(Failure::forbidden)
     }
 
+    fn preview_current_reviewer_lineage(
+        &self,
+        node: &StoredNode,
+        context: &ReviewContext,
+        grant: &Grant,
+    ) -> Result<Value, Failure> {
+        let lineage = self.preview_reviewer_lineage(
+            node,
+            &context.artifact,
+            context.ontology.as_ref(),
+            grant,
+        )?;
+        if context.artifact["digest"] == CHANGED_HEAD_PREVIEW_DIGEST {
+            let attempt = context.artifact["attempt"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?;
+            self.require_independent_replacement_reviewer(
+                &node.id,
+                attempt,
+                &grant.recipient,
+                &lineage,
+            )?;
+        }
+        Ok(lineage)
+    }
+
     fn review_context(
         &self,
         node: &StoredNode,
@@ -584,12 +610,7 @@ impl Operation<'_> {
             ));
         }
         self.require_review_ready(id)?;
-        let lineage = self.preview_reviewer_lineage(
-            &node,
-            &context.artifact,
-            context.ontology.as_ref(),
-            &grant,
-        )?;
+        let lineage = self.preview_current_reviewer_lineage(&node, &context, &grant)?;
         let latest = self.latest_review_claim(id, &context, stage)?;
         let expected = if let Some(row) = latest {
             if row["expires_at"].as_i64().ok_or_else(Failure::internal)? > self.now_micros {
@@ -740,12 +761,7 @@ impl Operation<'_> {
             return Err(conflict("review attests to a different workflow artifact"));
         }
         self.require_review_ready(id)?;
-        let lineage = self.preview_reviewer_lineage(
-            &node,
-            &context.artifact,
-            context.ontology.as_ref(),
-            &grant,
-        )?;
+        let lineage = self.preview_current_reviewer_lineage(&node, &context, &grant)?;
         let lease = self
             .latest_review_claim(id, &context, stage)?
             .filter(|lease| {
@@ -835,12 +851,7 @@ impl Operation<'_> {
         let lease = self.latest_review_claim(&node.id, &context, stage)?;
         let mut independent = false;
         for grant in &grants {
-            let lineage = match self.preview_reviewer_lineage(
-                node,
-                &context.artifact,
-                context.ontology.as_ref(),
-                grant,
-            ) {
+            let lineage = match self.preview_current_reviewer_lineage(node, &context, grant) {
                 Ok(lineage) => lineage,
                 Err(error) if error.status == 403 => continue,
                 Err(error) => return Err(error),

@@ -28,7 +28,9 @@ SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST = "c39a11fa3581ee1a93632ad50cbc672e35ff
 SINGLE_PARENT_INTEGRATION_PREVIEW_RULE = b"w:requireEvidence w:verifiedTaskSingleParentIntegration"
 CLOSEOUT_PREVIEW_DIGEST = "e52d857efca1ec1970469311ae0678f754ea8fbb72978b3340aed568792ac311"
 CLOSEOUT_PREVIEW_RULE = b"w:requireEvidence w:verifiedTaskCloseout"
-CURRENT_PREVIEW_SCHEMA = 34
+CHANGED_HEAD_PREVIEW_DIGEST = "70df4986d40e3e161f4c38266f8837c7b54da0dddc19bb39ed82835f4cb90a0c"
+CHANGED_HEAD_PREVIEW_RULE = b"w:operation w:invalidateIntegrationHead"
+CURRENT_PREVIEW_SCHEMA = 35
 PREVIEW_RULE = b"w:requireTrue w:currentRevision, w:activeRoleLease"
 WORKER = ROOT / "crates/worker"
 PREVIEW_OUTPUT = "target/role-preview-dist"
@@ -53,7 +55,8 @@ def check_binary(path, preview):
                   AUTHORIZATION_PREVIEW_RULE, AUTHORIZATION_PREVIEW_DIGEST.encode(),
                   BUILD_DISPATCH_PREVIEW_RULE, BUILD_DISPATCH_PREVIEW_DIGEST.encode(),
                   SINGLE_PARENT_INTEGRATION_PREVIEW_RULE, SINGLE_PARENT_INTEGRATION_PREVIEW_DIGEST.encode(),
-                  CLOSEOUT_PREVIEW_RULE, CLOSEOUT_PREVIEW_DIGEST.encode()):
+                  CLOSEOUT_PREVIEW_RULE, CLOSEOUT_PREVIEW_DIGEST.encode(),
+                  CHANGED_HEAD_PREVIEW_RULE, CHANGED_HEAD_PREVIEW_DIGEST.encode()):
         assert (exact in data) == preview, (path, exact)
 
 

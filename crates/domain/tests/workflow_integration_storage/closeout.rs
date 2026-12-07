@@ -5,7 +5,7 @@ pub(super) const PREVIEW_9: &str =
 const CLOSEOUT_TABLE: &str = "workflow_attempt_closeout_receipts";
 const CLOCK: i64 = 11_123_456;
 
-fn work_revision(conn: &Connection) {
+pub(super) fn work_revision(conn: &Connection) {
     conn.execute_batch(
         "INSERT INTO task_work_revisions (task_id,revision,author,recorded_at,content)
          VALUES ('work',7,'issuer',50,'exact retained work'), ('work',8,'issuer',51,'pending work');
@@ -34,7 +34,7 @@ fn ready_for_closeout(digest: &str) -> Connection {
     conn
 }
 
-struct Closeout<'a> {
+pub(super) struct Closeout<'a> {
     revision: i64,
     integration_event: &'a str,
     merge_commit: &'a str,
@@ -64,7 +64,7 @@ impl Default for Closeout<'_> {
     }
 }
 
-fn closeout_result(conn: &Connection, input: Closeout<'_>) -> rusqlite::Result<usize> {
+pub(super) fn closeout_result(conn: &Connection, input: Closeout<'_>) -> rusqlite::Result<usize> {
     conn.execute(
         "INSERT INTO workflow_attempt_closeout_receipts
          (task_id,attempt,transition,digest,work_revision,from_state,to_state,role,integration_event,

@@ -138,6 +138,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0032_workflow_build_dispatch.sql"),
     include_str!("../../../migrations/0033_workflow_single_parent_integration.sql"),
     include_str!("../../../migrations/0034_workflow_terminal_closeout.sql"),
+    include_str!("../../../migrations/0035_workflow_changed_head_rework.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -485,6 +486,24 @@ fn dispatch_with_context(
         }
         #[cfg(feature = "workflow-role-preview")]
         (
+            "GET",
+            [
+                "tasks",
+                id,
+                "workflow",
+                "attempts",
+                attempt,
+                "integration-invalidation-receipts",
+                grant,
+                key,
+            ],
+        ) if req.route == path => {
+            return operation
+                .read_invalidation_receipt(id, attempt, grant, key)
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        (
             "POST",
             ["workflow", "integration-authority"]
             | [
@@ -493,7 +512,11 @@ fn dispatch_with_context(
                 "workflow",
                 "attempts",
                 _,
-                "integration-authorizations" | "integration-leases" | "integrations" | "closeout",
+                "integration-authorizations"
+                | "integration-leases"
+                | "integrations"
+                | "closeout"
+                | "integration-invalidations",
             ],
         ) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
@@ -738,6 +761,15 @@ fn dispatch_with_context(
         ["tasks", id, "workflow", "attempts", attempt, "closeout"] => {
             operation.close_preview_workflow(id, attempt)
         }
+        #[cfg(feature = "workflow-role-preview")]
+        [
+            "tasks",
+            id,
+            "workflow",
+            "attempts",
+            attempt,
+            "integration-invalidations",
+        ] => operation.invalidate_workflow_integration_head(id, attempt),
         ["tasks", id, "workflow", "migrate"] => operation.migrate_workflow_pin(id),
         ["tasks", "handoff"] => operation.handoff(),
         ["tasks", "provision"] => operation.provision(),

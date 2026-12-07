@@ -7,7 +7,7 @@ use super::{
     independent_of, key_conflict, query_i64, query_text, stale, stored_lineage,
 };
 use crate::{
-    Failure, Operation, workflow_registry::CLOSEOUT_PREVIEW_DIGEST,
+    Failure, Operation, workflow_registry::closeout_preview_digest,
     workflow_role_preview::attempt_number,
 };
 
@@ -46,15 +46,19 @@ fn check_closeout_independence(
 }
 
 impl Operation<'_> {
-    fn closeout_context(&self, task: &str) -> Result<Option<Value>, Failure> {
+    fn closeout_context(&self, task: &str, digest: &str) -> Result<Option<Value>, Failure> {
         Ok(self.query(
             "SELECT * FROM workflow_current_closeout_context WHERE task_id = ?1 AND digest = ?2",
-            &[json!(task), json!(CLOSEOUT_PREVIEW_DIGEST)],
+            &[json!(task), json!(digest)],
         )?.pop())
     }
 
-    pub(crate) fn closeout_readiness(&self, task: &str) -> Result<Option<&'static str>, Failure> {
-        let Some(context) = self.closeout_context(task)? else {
+    pub(crate) fn closeout_readiness(
+        &self,
+        task: &str,
+        digest: &str,
+    ) -> Result<Option<&'static str>, Failure> {
+        let Some(context) = self.closeout_context(task, digest)? else {
             return Ok(Some("closeout_integration_evidence_required"));
         };
         if query_i64(&context, "integration_recorded_at")? > self.now_micros {
@@ -88,6 +92,7 @@ impl Operation<'_> {
     pub(crate) fn add_closeout_readback(
         &self,
         task: &str,
+        digest: &str,
         result: &mut Value,
     ) -> Result<(), Failure> {
         result["closeout_receipts"] = json!(self.query(
@@ -95,7 +100,7 @@ impl Operation<'_> {
                 "SELECT {PUBLIC_RECEIPT} FROM {TABLE}
              WHERE task_id = ?1 AND digest = ?2 ORDER BY attempt"
             ),
-            &[json!(task), json!(CLOSEOUT_PREVIEW_DIGEST)],
+            &[json!(task), json!(digest)],
         )?);
         Ok(())
     }
@@ -105,10 +110,11 @@ impl Operation<'_> {
         id: &str,
         revision: i64,
     ) -> Result<Option<Value>, Failure> {
-        if !self
-            .workflow_pin(id)?
-            .is_some_and(|pin| pin["digest"] == CLOSEOUT_PREVIEW_DIGEST)
-        {
+        let Some(pin) = self.workflow_pin(id)? else {
+            return Ok(None);
+        };
+        let digest = query_text(&pin, "digest")?;
+        if !closeout_preview_digest(digest) {
             return Ok(None);
         }
         Ok(self.query(
@@ -119,7 +125,7 @@ impl Operation<'_> {
                 ON applied.task_id = receipt.task_id AND applied.attempt = receipt.attempt
                AND applied.event_id = receipt.event_id AND applied.transition = receipt.transition
              WHERE receipt.task_id = ?1 AND receipt.digest = ?2 AND receipt.work_revision = ?3"),
-            &[json!(id), json!(CLOSEOUT_PREVIEW_DIGEST), json!(revision)],
+            &[json!(id), json!(digest), json!(revision)],
         )?.pop())
     }
 
@@ -137,13 +143,14 @@ impl Operation<'_> {
             &input.grant_id,
             &input.idempotency_key,
         )?;
-        if input.workflow_digest != CLOSEOUT_PREVIEW_DIGEST {
+        let digest = &input.workflow_digest;
+        if !closeout_preview_digest(digest) {
             return Err(stale());
         }
         if input.integration_event_id.is_empty() || !github_commit_id(&input.merge_commit) {
             return Err(Failure::bad_request("invalid workflow closeout evidence"));
         }
-        let (node, _) = self.integration_node(task, Some(CLOSEOUT_PREVIEW_DIGEST))?;
+        let (node, _) = self.integration_node(task, Some(digest))?;
         let grant = self.integration_grant(
             &node,
             Kind::Integrator,
@@ -162,7 +169,7 @@ impl Operation<'_> {
                 &[json!(task), json!(attempt), row["event_id"].clone()],
             )?.pop().ok_or_else(Failure::internal);
         }
-        let context = self.closeout_context(task)?.ok_or_else(stale)?;
+        let context = self.closeout_context(task, digest)?.ok_or_else(stale)?;
         if context["attempt"] != attempt
             || context["work_revision"] != input.expected_revision
             || context["integration_event"] != input.integration_event_id
@@ -176,7 +183,7 @@ impl Operation<'_> {
         if !self.workflow_phase_ready(task)? {
             return Err(conflict("workflow phase or task prerequisite is blocked"));
         }
-        let package = self.pinned_workflow_package(CLOSEOUT_PREVIEW_DIGEST)?;
+        let package = self.pinned_workflow_package(digest)?;
         let edge = package
             .evaluate(
                 CLOSEOUT_READY,
@@ -214,7 +221,7 @@ impl Operation<'_> {
                  idempotency_key,request_digest,evidence_digest,recorded_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
              RETURNING {PUBLIC_RECEIPT}"),
-            &[json!(task), json!(attempt), json!(CLOSEOUT), json!(CLOSEOUT_PREVIEW_DIGEST),
+            &[json!(task), json!(attempt), json!(CLOSEOUT), json!(digest),
               json!(input.expected_revision), json!(CLOSEOUT_READY), json!(DONE), json!(INTEGRATOR),
               json!(input.integration_event_id), json!(input.merge_commit), context["repository_id"].clone(),
               context["target_ref"].clone(), json!(self.req.principal), json!(grant.id), json!(lineage.to_string()),

@@ -839,15 +839,25 @@ impl Operation<'_> {
     ) -> Result<(), Failure> {
         let history = self
             .query(
-                "SELECT COALESCE(SUM(bytes), 0) AS bytes,
-                        COALESCE(MAX(CASE WHEN attempt < ?2 AND (head = ?3 OR sha256 = ?4)
-                                          THEN 1 ELSE 0 END), 0) AS reused
-                 FROM workflow_attempt_artifacts WHERE task_id = ?1",
+                "SELECT COALESCE(SUM(artifact.bytes), 0) AS bytes,
+                        COALESCE(MAX(CASE
+                            WHEN artifact.attempt < ?2 AND (artifact.head = ?3 OR artifact.sha256 = ?4)
+                            AND (reusable.event_id IS NULL OR NOT EXISTS (
+                                SELECT 1 FROM workflow_changed_head_rework_enrollments
+                                WHERE task_id = ?1 AND attempt = ?2
+                            )) THEN 1 ELSE 0 END), 0) AS reused
+                 FROM workflow_attempt_artifacts artifact
+                 LEFT JOIN workflow_changed_head_reusable_artifacts reusable
+                   ON reusable.task_id = artifact.task_id AND reusable.attempt = artifact.attempt
+                  AND reusable.event_id = artifact.event_id
+                  AND reusable.head = ?3 AND reusable.sha256 = ?4 AND reusable.base = ?5
+                 WHERE artifact.task_id = ?1",
                 &[
                     json!(id),
                     json!(attempt),
                     json!(artifact.head),
                     json!(artifact.sha256),
+                    json!(artifact.base),
                 ],
             )?
             .pop()

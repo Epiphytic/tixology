@@ -15,8 +15,10 @@ use crate::{
     workflow_role_preview::attempt_number,
 };
 
+mod changed_head;
 mod closeout;
 
+pub(super) use changed_head::INVALIDATE_HEAD;
 pub(super) use closeout::CLOSEOUT;
 
 const INTEGRATOR: &str = "https://tixology.dev/workflows/reviewed-build#integrator";
@@ -288,7 +290,7 @@ fn exact_leaf(grant: &Grant, node: &StoredNode) -> bool {
 
 // Common root grants and their direct issuance allow independent project roles.
 // Project actors are still forbidden from directly holding two of these roles.
-fn lineage_mentions(lineage: &Value, principal: &str) -> Result<bool, Failure> {
+pub(super) fn lineage_mentions(lineage: &Value, principal: &str) -> Result<bool, Failure> {
     let entries = lineage.as_array().ok_or_else(Failure::internal)?;
     let root = entries.last().ok_or_else(Failure::internal)?;
     Ok(entries.iter().any(|entry| {

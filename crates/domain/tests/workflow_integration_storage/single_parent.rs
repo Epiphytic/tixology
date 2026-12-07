@@ -80,7 +80,7 @@ fn dispatch_build(conn: &Connection, digest: &str) {
 fn integration_fixture(conn: &Connection, digest: &str) {
     target(conn, digest, REPO, REF).unwrap();
     initial_enroll(conn, digest);
-    if digest == PREVIEW_8 || digest == closeout::PREVIEW_9 {
+    if [PREVIEW_8, closeout::PREVIEW_9, changed_head::PREVIEW_10].contains(&digest) {
         start_build(conn, digest);
         artifact(conn, BASE, HEAD).unwrap();
         submit_record(conn, digest, "artifact-committed");
@@ -452,3 +452,6 @@ fn ignored_pin_or_marker_write_leaves_no_single_parent_result() {
         [HEAD],
     ));
 }
+
+#[path = "changed_head.rs"]
+mod changed_head;

@@ -300,10 +300,11 @@ def cli_integration(cli, origin, fixture, repo, actor, action, task, grant, key,
         "XDG_STATE_HOME": str(fixture / "state"),
         "TIXOLOGY_SECRET_KEY": f"{actor:064x}",
     }
+    operation_key = () if key is None else ("--operation-key", key)
     completed = subprocess.run(
         [str(cli), "--origin", origin, "--project", PROJECT.rsplit("/", 1)[-1],
          "workflow", "integration", action, task, "--attempt", "1", "--grant", grant,
-         "--operation-key", key, "--pr", "7", *extra],
+         *operation_key, "--pr", "7", *extra],
         env=env, cwd=repo, text=True, capture_output=True, timeout=25,
     )
     if error is not None:

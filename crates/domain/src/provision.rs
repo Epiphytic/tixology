@@ -425,14 +425,17 @@ impl Operation<'_> {
                 .find(|grant| grant["actions"] == json!(["claim"]))
                 .ok_or_else(Failure::internal)?;
             let scope: Vec<_> = grants.iter().map(|grant| &grant["id"]).collect();
+            let basis = binding.basis()?;
+            let table = basis.kind.binding_table();
+            let (attempt_column, event_column) = basis.kind.source_columns();
             self.query(
-                "INSERT INTO workflow_rework_grant_bindings
-                 (task_id, attempt, generation, rejected_attempt, rejection_event, digest, work_revision,
+                &format!("INSERT INTO {table}
+                 (task_id, attempt, generation, {attempt_column}, {event_column}, digest, work_revision,
                   issuer, builder, grant_id, scoped_grants, provision_key, provision_event, recorded_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)"),
                 &[
                     json!(binding.task), json!(binding.next_attempt), json!(generation),
-                    json!(binding.rejected_attempt), json!(binding.rejection_event_id),
+                    json!(basis.prior_attempt), json!(basis.event),
                     json!(binding.digest), json!(binding.revision), json!(self.req.principal),
                     json!(input.assignee), claim["id"].clone(), json!(json!(scope).to_string()),
                     json!(operation_key), json!(self.req.event_id), json!(self.now_micros),

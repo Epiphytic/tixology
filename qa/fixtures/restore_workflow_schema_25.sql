@@ -1,4 +1,16 @@
 -- Test fixture for projects with no managed role attempts.
+DROP TRIGGER IF EXISTS workflow_rework_grant_bindings_changed_head_guard;
+DROP TRIGGER IF EXISTS workflow_attempt_artifacts_changed_head_guard;
+DROP VIEW IF EXISTS workflow_current_changed_head_context;
+DROP VIEW IF EXISTS workflow_changed_head_prior_participants;
+DROP VIEW IF EXISTS workflow_changed_head_reusable_artifacts;
+DROP VIEW IF EXISTS workflow_current_rework_gate;
+DROP VIEW IF EXISTS workflow_latest_changed_head_rework_bindings;
+DROP VIEW IF EXISTS workflow_rework_binding_history;
+DROP VIEW IF EXISTS workflow_rework_enrollment_history;
+DROP TABLE IF EXISTS workflow_changed_head_rework_enrollments;
+DROP TABLE IF EXISTS workflow_changed_head_rework_grant_bindings;
+DROP TABLE IF EXISTS workflow_attempt_changed_head_receipts;
 DROP TRIGGER IF EXISTS task_workflow_pins_closeout_admission_guard;
 DROP TRIGGER IF EXISTS task_state_workflow_closeout_insert_guard;
 DROP TRIGGER IF EXISTS task_state_workflow_closeout_update_guard;
