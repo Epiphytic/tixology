@@ -4,7 +4,7 @@ Tixology keeps software agents up to date as they build. The team records what t
 
 ## Why Tixology exists
 
-A few minutes can change the meaning of an assignment. Suppose one agent changes the unit for a timeout from seconds to milliseconds. A reviewer accepts the decision. Another agent updates the server. A third agent starts the client with the specification it read an hour ago. Its code can still pass its own tests and send a timeout a thousand times too long.
+A few minutes can change the meaning of an assignment. Suppose one agent changes the unit for a timeout from seconds to milliseconds. A reviewer accepts the decision. Another agent updates the server. A third agent starts the client with the specification it read an hour ago. The client sends `10` for a ten-second wait. The server waits only ten milliseconds. Both agents can pass their own tests and still produce an incompatible system.
 
 The time between changes can be short even in this project. Within 46 minutes, the team merged a Turtle encoder, a workflow validator, and support for recording Git activity. A worker that waited through those changes could start its next assignment with all three missing from its original instructions. [Encoder PR](https://github.com/Epiphytic/tixology/pull/46) · [Validator PR](https://github.com/Epiphytic/tixology/pull/48) · [Git activity PR](https://github.com/Epiphytic/tixology/pull/52)
 
