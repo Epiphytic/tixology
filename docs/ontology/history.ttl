@@ -2369,7 +2369,10 @@ ev: cs:retry.rs, cs:retry\/approval.rs, cs:retry\/approval\/tests.rs, cs:session
 
 :w2bInitialSourceInventoryChange a pr:;
 l: 'feat(workflow): install the offline package catalog';
-no: 63; :url <pull/63>; s: 'open';
+no: 63; :url <pull/63>; s: 'merged';
+m: c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c; at: '2026-12-07T16:49:52Z'^^dt:;
+n: 'GitHub merged the catalog head b8e19a2 into main at 3b8ca4b. That head includes the native migration fixture correction for archived pins.';
+ev: <pull/63>, c:b8e19a20d656d0b11f8a1865eaf941fea443762d, c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c;
 n: 'GitHub confirms that PR 63 remains an open draft with head 09e8e9f10bff4d723d0e0d47752ce068b836dd1c and base feat/workflow-runtime-w2a at 12aed68838df57cb65172e546431e8f2e1efa698. The local merge base of the two draft heads equals the PR 50 head. The local main first-parent history at 94417c5 contains no merge record for either draft.';
 ev: <pull/63>, c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, c:12aed68838df57cb65172e546431e8f2e1efa698;
 f: :workflowRuntimePinningChange, :workflowHandoffConformanceChange;
@@ -3658,13 +3661,25 @@ n: 'GitHub reported the builder lease draft at 1a73b2a when it was reconciled wi
 ev: <pull/65>, <pull/65/files>, c:e4f000fbb04a27300a82c455f406ed69eaa52b5c,
   c:1a73b2aa91333a111bab3b693fc43b9c2f337369, c:19716603ccd52730ffd2ce71edc89f5c3321c435,
   c:ed1c54d3f2419ab15cf9292f25e204cdefd8f574,
+  c:3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c, c:5f680ca5cec50ac6e40f39e4c3329c9f439f40d6,
+  c:3e2b2259df8986232228a68b8d2ee63dab8a0840, qa:workflow_preview_downgrade.py,
   c:09e8e9f10bff4d723d0e0d47752ce068b836dd1c, <pull/63>, <pull/50>,
   c:f11619250b538f2e09c58b9a3a4ccb5d1c96a7b8, c:2e55ce3fa4ba7263c1bd35695187cc4bc4dc2ee3,
   c:dcb95974690bf2e9a7da989943bad0809c88729a,
   b:migrations\/0026_workflow_role_leases.sql, b:crates\/domain\/src\/workflow_role_preview.rs, st:, ht:, ot:;
 v: 'The workflow engine passed 18 default tests and 19 preview tests. Feature propagation checks covered domain, native and worker builds. Build checks also covered dependency feature unification. The signed HTTP suite passed two tests on each default host and four on each preview host, including actual local workerd. Two preview-only scenarios exercise expired and revoked grants before the first submit, an exact grant-deadline cap, enrollment replay after the attempt opens and no legacy ready watch frame. The earlier baseline returned the expected HTTP 400 on both hosts when the positive test tried to activate the preview. Run qa/workflow_role_preview.py with separate default and preview native binaries and the local workerd fixture.';
 v: 'The SQLite workflow_role_storage suite passed 13 tests. Seven deliberate mutations failed the storage checks. They covered required and exact grant caps, minimum and maximum duration, post-submit claims, receipt generation and receipt issuance. The native crate passed 15 unit and 33 HTTP tests. The local workerd migration fixture on SQLite 3.54.1 verified that schema 25 to 26 preserves the old pin, submission receipt and artifact on signed readback.';
-v: 'Both default real HTTP hosts passed 147 shared conformance cases with 18 opt-in cases skipped. The dedicated opt-in harness additionally ran the complete signed builder lease fixture on each separately built preview host.'.
+v: 'Both default real HTTP hosts passed 147 shared conformance cases with 18 opt-in cases skipped. The dedicated opt-in harness additionally ran the complete signed builder lease fixture on each separately built preview host.';
+v: 'The preview-to-default restart fixture first received 500 for stored preview activation, pin status, and exact phase intake and enrollment replay on both hosts. At 3e2b225, qa/workflow_preview_downgrade.py passed on native SQLite and local workerd. It checked unchanged archive metadata and receipts, matching signed replay with live authority, refusal after revocation, disabled fresh preview steps and unavailable preview execution routes.'.
+
+:retainArchivedBuilderRolePreview a d:;
+l: 'Read stored builder lease previews and replay shared receipts on a default host';
+in: :w2cBuilderRoleLeasePreviewChange;
+on: :workflowBuilderRoleLeasePreview, :workflowRuntimePinning, :workflowProjectActivation;
+n: 'Parse a stored preview.1 graph as archive data. Check its family, version and canonical digest before exposing metadata. Scoped readback shows preserved pin, attempt and receipt history. Preserve exact activation and acceptance replay and the exact shared phase intake and enrollment receipts under current authority. Treat fresh workflow execution as requiring the opt-in host.';
+ev: c:3e2b2259df8986232228a68b8d2ee63dab8a0840, b:crates\/workflow\/src\/lib.rs,
+  b:crates\/domain\/src\/workflow_packages.rs, b:crates\/domain\/src\/workflow_events.rs,
+  b:crates\/domain\/src\/workflow_activations.rs, qa:workflow_preview_downgrade.py.
 
 :isolateBuilderRoleLeasePreview a d:;
 l: 'Compile and explicitly activate one exact test package';
