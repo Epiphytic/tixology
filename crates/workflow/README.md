@@ -74,6 +74,11 @@ capacity, the catalog retains its previous contents. Existing package
 versions remain available for selection. Local updates preserve existing
 selections and server pins. Project activation requires separate authority.
 
+The attested release installer runs the compatible update after it installs
+a verified CLI that supports it. It uses the configuration of the account
+running setup. A catalog failure leaves the CLI installed and prints the
+offline retry command.
+
 ## Select a version for a project
 
 Choose an installed workflow version for one project and display its local

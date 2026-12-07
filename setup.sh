@@ -90,6 +90,13 @@ main() {
     mv -f "$stage/tixology" "$install_dir/tixology" || fail "Cannot install the tixology alias in $install_dir."
     mv -f "$stage/$asset" "$install_dir/tix" || fail "Cannot replace tix in $install_dir."
     printf 'Installed tix %s in %s.\n' "$tag" "$install_dir"
+    local catalog_help
+    if catalog_help=$("$install_dir/tix" workflow catalog upgrade --help </dev/null 2>/dev/null) &&
+        [[ "$catalog_help" == *'Usage: tix workflow catalog upgrade'* && "$catalog_help" == *'--preview'* ]]; then
+        if ! "$install_dir/tix" workflow catalog upgrade </dev/null >/dev/null; then
+            printf 'tix setup: warning: the CLI is installed, but the workflow catalog update failed. Run "tix workflow catalog upgrade" to retry.\n' >&2
+        fi
+    fi
     case ":${PATH:-}:" in
         *":$install_dir:"*) ;;
         *) printf 'Add %s to your PATH to run tix and tixology by name.\n' "$install_dir" ;;
