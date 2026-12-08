@@ -2,7 +2,10 @@ mod common;
 
 use common::{Project, pubkey};
 use serde_json::{Value, json};
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 fn node(id: &str, path: &str) -> Value {
     json!({"id":id,"path":path,"title":id})
@@ -91,14 +94,37 @@ fn three_agents_assign_subtasks_and_revoke_active_leases() {
     assert!(matches!(status, 403 | 404));
 }
 
+fn signed_task_request(
+    project: &Project,
+    key: u8,
+    method: &str,
+    target: &str,
+    body: &[u8],
+) -> (u16, Value) {
+    // Claim replies contain a bearer token. Keep the raw reply out of diagnostics.
+    let header = project.signed(key, method, target, body);
+    let (status, reply) = project.send(method, target, body, Some(&header));
+    (status, serde_json::from_str(&reply).unwrap_or(Value::Null))
+}
+
 #[test]
-fn claim_race_has_one_winner_and_an_expired_token_cannot_complete() {
+fn claim_race_has_one_winner_while_its_lease_is_active() {
     let p = Project::new();
     p.bootstrap();
     p.check(1, "POST", "/nodes", Some(node("race", "/task/race/")), 201);
-    p.check(1,"POST","/grants",Some(json!({"id":"racer","parent_id":"root-task","recipient":pubkey(2),"branch":"/task/race/","actions":["read","claim"]})),201);
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id": "racer", "parent_id": "root-task", "recipient": pubkey(2),
+            "branch": "/task/race/", "actions": ["read", "claim"]
+        })),
+        201,
+    );
+
     let start = std::sync::Barrier::new(8);
-    let mut results = thread::scope(|scope| {
+    let evidence = thread::scope(|scope| {
         let attempts: Vec<_> = (0..8)
             .map(|attempt| {
                 let key = 1 + attempt % 2;
@@ -106,50 +132,117 @@ fn claim_race_has_one_winner_and_an_expired_token_cannot_complete() {
                 let project = &p;
                 scope.spawn(move || {
                     let target = "/tasks/race/claim";
-                    let body = br#"{"lease_seconds":2}"#;
+                    let body = br#"{"lease_seconds":300}"#;
                     let header = project.signed(key, "POST", target, body);
                     barrier.wait();
-                    (key, project.send("POST", target, body, Some(&header)))
+                    let (status, reply) = project.send("POST", target, body, Some(&header));
+                    let reply: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+                    (
+                        key,
+                        status,
+                        reply["generation"].as_str().map(str::to_owned),
+                        reply["expires_at"].as_i64(),
+                    )
                 })
             })
             .collect();
         attempts
             .into_iter()
-            .map(|t| t.join().unwrap())
+            .map(|attempt| attempt.join().unwrap())
             .collect::<Vec<_>>()
     });
-    results.sort_by_key(|(_, r)| r.0);
-    let [(winner, (200, lease)), others @ ..] = results.as_slice() else {
-        panic!("unexpected claim results {results:?}")
+
+    eprintln!("contention (signer, HTTP status, generation, expiry): {evidence:?}");
+    let winners: Vec<_> = evidence.iter().filter(|entry| entry.1 == 200).collect();
+    let [(winner, _, Some(generation), Some(expiry))] = winners.as_slice() else {
+        panic!("expected one claim with generation and expiry: {evidence:?}");
     };
-    assert!(
-        others.iter().all(|(_, (status, _))| *status == 409),
-        "{others:?}"
+    assert_eq!(
+        evidence.iter().filter(|entry| entry.1 == 409).count(),
+        7,
+        "{evidence:?}"
     );
-    let lease: Value = serde_json::from_str(lease).unwrap();
-    thread::sleep(Duration::from_millis(2100));
-    let successor = if *winner == 1 { 2 } else { 1 };
-    let active = p.check(
-        successor,
-        "POST",
-        "/tasks/race/claim",
-        Some(json!({"lease_seconds":30})),
-        200,
-    );
-    assert_ne!(lease["token"], active["token"]);
-    let stale = json!({"token":lease["token"]}).to_string();
-    let target = "/tasks/race/complete";
-    let header = p.signed(*winner, "POST", target, stale.as_bytes());
-    assert!(matches!(
-        p.send("POST", target, stale.as_bytes(), Some(&header)).0,
-        403 | 409
-    ));
+
+    let (http, status) = signed_task_request(&p, 1, "GET", "/tasks/race/status", b"");
+    assert_eq!(http, 200);
+    assert_eq!(status["status"].as_str(), Some("claimed"));
+    assert_eq!(status["claimant"].as_str(), Some(pubkey(*winner).as_str()));
+    assert_eq!(status["generation"].as_str(), Some(generation.as_str()));
+    assert_eq!(status["expires_at"].as_i64(), Some(*expiry));
+}
+
+#[test]
+fn expired_claim_cannot_complete_before_or_after_reclaim() {
+    let p = Project::new();
+    p.bootstrap();
     p.check(
-        successor,
+        1,
         "POST",
-        target,
-        Some(json!({"token":active["token"]})),
-        200,
+        "/nodes",
+        Some(node("expiry", "/task/expiry/")),
+        201,
+    );
+    let claim = "/tasks/expiry/claim";
+    let status = "/tasks/expiry/status";
+    let complete = "/tasks/expiry/complete";
+    let (first_http, first) = signed_task_request(&p, 1, "POST", claim, br#"{"lease_seconds":2}"#);
+    assert_eq!(first_http, 200);
+    let first_generation = first["generation"]
+        .as_str()
+        .expect("first claim generation");
+    let first_expiry = first["expires_at"].as_i64().expect("first claim expiry");
+    let stale = json!({"token": first["token"].as_str().expect("first claim token")}).to_string();
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let (http, current) = signed_task_request(&p, 1, "GET", status, b"");
+        assert_eq!(http, 200);
+        if current["status"] == "open" {
+            assert!(
+                current.get("generation").is_none(),
+                "open status has a generation"
+            );
+            break;
+        }
+        assert_eq!(current["status"].as_str(), Some("claimed"));
+        assert_eq!(current["generation"].as_str(), Some(first_generation));
+        assert!(
+            Instant::now() < deadline,
+            "generation {first_generation} with expiry {first_expiry} did not return to open"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let (expired_http, _) = signed_task_request(&p, 1, "POST", complete, stale.as_bytes());
+    assert_eq!(expired_http, 409);
+
+    let (next_http, next) = signed_task_request(&p, 1, "POST", claim, br#"{"lease_seconds":300}"#);
+    assert_eq!(next_http, 200);
+    let next_generation = next["generation"]
+        .as_str()
+        .expect("replacement claim generation");
+    assert_ne!(first_generation, next_generation);
+    let next_expiry = next["expires_at"]
+        .as_i64()
+        .expect("replacement claim expiry");
+    assert!(next_expiry > first_expiry);
+
+    // Reclaim as the same signer so claimant identity cannot account for the conflict.
+    let (stale_http, _) = signed_task_request(&p, 1, "POST", complete, stale.as_bytes());
+    assert_eq!(stale_http, 409);
+    let current =
+        json!({"token": next["token"].as_str().expect("replacement claim token")}).to_string();
+    let (completed_http, _) = signed_task_request(&p, 1, "POST", complete, current.as_bytes());
+    assert_eq!(completed_http, 200);
+    let (http, completed) = signed_task_request(&p, 1, "GET", status, b"");
+    assert_eq!(http, 200);
+    assert_eq!(completed["status"].as_str(), Some("completed"));
+
+    eprintln!(
+        "expiry: claim {first_http} generation {first_generation} (expiry {first_expiry}), \
+         status open, expired completion {expired_http}, reclaim {next_http} generation \
+         {next_generation} (expiry {next_expiry}), stale completion {stale_http}, \
+         current completion {completed_http}"
     );
 }
 
