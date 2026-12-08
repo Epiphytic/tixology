@@ -11,6 +11,8 @@ fn committed_lease_error(_: CliError) -> CliError {
 
 const QUEUE_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(30);
 
+pub(super) const DETACHED_REVIEW_PROTOCOL: &str = "detached-review-v1";
+
 #[derive(Subcommand)]
 pub(crate) enum QueueCommand {
     List {
@@ -592,7 +594,7 @@ pub(crate) fn dispatch(
             validate_id(&id).map_err(input_error)?;
             let reference = field(&input, "claim")?.to_owned();
             let completed = input["state"] == "completed";
-            let detached = input["protocol"] == "detached-review-v1";
+            let detached = input["protocol"] == DETACHED_REVIEW_PROTOCOL;
             let release_match = detached.then(|| {
                 [
                     "generation",
@@ -663,7 +665,7 @@ fn turn_update_request(id: &str, mut input: Value, token: String) -> Output<Requ
     fields.remove("signer");
     fields.insert("token".into(), Value::String(token));
     if let Some(protocol) = fields.remove("protocol") {
-        if protocol != "detached-review-v1" {
+        if protocol != DETACHED_REVIEW_PROTOCOL {
             return Err(input_error("unsupported hook handoff protocol"));
         }
         let action = match fields.remove("action").as_ref().and_then(Value::as_str) {

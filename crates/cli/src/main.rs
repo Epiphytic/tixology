@@ -448,8 +448,15 @@ enum Command {
     Subagent(agent::SubagentCommand),
     /// Apply an authenticated hook update from standard input
     TurnUpdate {
-        #[arg(long, required = true)]
+        #[arg(
+            long,
+            required_unless_present = "capabilities",
+            conflicts_with = "capabilities"
+        )]
         stdin: bool,
+        /// Print supported hook protocols without selecting a signer
+        #[arg(long)]
+        capabilities: bool,
     },
     /// Assign a task to a new principal
     Reassign { id: String, assignee: String },
@@ -1251,6 +1258,16 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::TurnUpdate {
+        capabilities: true, ..
+    } = &options.command
+    {
+        let capabilities = json!({"protocols": [agent::DETACHED_REVIEW_PROTOCOL]});
+        return match writeln!(io::stdout().lock(), "{capabilities}") {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     if let Command::ActivityWatchFiles { root, git_dir } = &options.command {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let result = activity_watch_files::run(root, git_dir.as_deref());
@@ -1822,6 +1839,7 @@ mod agent_command_tests {
             vec!["approve", "p1"],
             vec!["suggest", "-"],
             vec!["turn-update", "--stdin"],
+            vec!["turn-update", "--capabilities"],
             vec![
                 "subagent",
                 "new",
