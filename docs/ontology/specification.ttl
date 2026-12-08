@@ -621,7 +621,7 @@ c: 'Claim intake describes a staged source by destination, source, version and d
 c: 'The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries.';
 i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
   h:scripts\/intake.py, h:scripts\/read-ontology.py, h:README.md\#read-a-staged-repository-ontology, <deploy/cloudflare/publish_ontology.py>;
-t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
+t: qa:rdf_semantic_revisions.py, ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
   qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
 t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
 r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange, :immutableRdfRevisionIndex.
