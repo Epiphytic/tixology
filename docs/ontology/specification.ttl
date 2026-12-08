@@ -678,7 +678,17 @@ t: <crates/workflow/tests/build_dispatch_conformance.rs>;
 i: <crates/workflow/src/lib.rs>;
 t: <crates/workflow/tests/workflow_package.rs>, <crates/workflow/tests/rework_conformance.rs>,
   <crates/workflow/tests/integration_conformance.rs>, <crates/workflow/tests/task_authorization_conformance.rs>;
-r:seeAlso :workflowTaskAuthorizationPreview, :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange.
+r:seeAlso :workflowTaskAuthorizationPreview, :workflowPackageEvaluation, :proposeValidatedWorkflowPackages, :workflowPackageValidatorChange,
+  :workflowBoundaryFixtureDeclarations.
+
+:workflowBoundaryFixtureDeclarations a k:;
+u: :workflowPackageValidation;
+l: 'Boundary fixture declarations for workflow transitions';
+c: 'A Turtle transition can have zero or more w:boundaryFixture values. The validator accepts only fixture IRIs from the workflow vocabulary. It rejects other values and declarations on resources other than transitions.';
+c: 'The package exposes the fixture types for each transition. The package digest and the contract digest include the fixture triples. Changes to statement order and duplicate statements within the limits keep the same digest. Existing packages without fixture declarations keep their digests.';
+i: <crates/workflow/src/lib.rs>, <crates/workflow/README.md#boundary-fixture-declarations>;
+t: <crates/workflow/tests/workflow_package.rs>;
+r:seeAlso :workflowPluginQualification, :workflowBoundaryFixtureDeclarationChange.
 
 :workflowPackageEvaluation a k:;
 u: :agentWorkflows;
@@ -1880,7 +1890,7 @@ t: qa:workflow_task_authorization_preview.py;
 c: 'The preview.7 harness tests signed start, artifact commit and explicit dispatch on native SQLite and local workerd. It checks recovery after four host deaths, exact CLI replay, lease expiry and a fresh generation, artifact access after builder grant revocation, independent review of a replacement attempt and the upgrade from schema 31. The schema tests check exclusive lease expiry and dispatch receipt application at Workerd’s five-term compound SELECT limit.';
 t: qa:workflow_build_dispatch_preview.py, dt:workflow_build_dispatch_storage.rs;
 r:seeAlso :workflowBuildDispatchPreview;
-r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :hostTurnHooks, :supervisedWorkerLoop, :verification,
+r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :workflowBoundaryFixtureDeclarations, :hostTurnHooks, :supervisedWorkerLoop, :verification,
   :workflowHandoffConformanceChange, :usePrivateBindingFixturesInReleaseChecks, :cliWorkflowReview,
   :qualifyPluginsBeforeManagedActivation, :boundLeanWorkflowProofs,
   w2Plan:\#2c-persist-role-handoffs-and-evidence.

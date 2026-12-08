@@ -14,6 +14,28 @@ locally. Existing project authorization and task commands continue to govern
 live tix. Registering an operation name describes a step for an adapter.
 It does not invoke that operation.
 
+## Boundary fixture declarations
+
+Use `w:boundaryFixture` on a transition to declare a handoff test.
+Use the `https://tixology.dev/workflow/v1#` prefix for the fixture IRI.
+
+| Fixture | Test condition |
+| --- | --- |
+| `handoffSuccess` | Complete the handoff. |
+| `workerDeathBeforeCommit` | Stop the worker before the handoff commit. |
+| `workerDeathAfterCommitBeforeReply` | Stop the worker after the commit and before the reply. |
+| `workerDeathAfterNotificationBeforeClaim` | Stop the worker after notification and before the next claim. |
+| `disconnectAndReplay` | Disconnect the client before replay. |
+| `duplicateDelivery` | Deliver the same request again. |
+| `staleRevision` | Send a request for an obsolete revision. |
+| `expiredLease` | Send a request after the lease expires. |
+| `approvalGateEnabled` | Run with the optional approval gate enabled. |
+| `approvalGateDisabled` | Run with the optional approval gate disabled. |
+
+Validation checks each fixture IRI. The package and contract digests include
+the declarations. Use a new version when you add a declaration to a published
+package. The test suite must run each declared fixture to verify the handoff.
+
 ## Workflow catalog
 
 Install the CLI's bundled workflow packages and inspect the installed metadata

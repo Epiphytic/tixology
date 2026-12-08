@@ -4914,11 +4914,27 @@ on: :workflowReviewedCoveredBySettlementPreview, :workflowTerminalCloseoutPrevie
 n: 'Treat the reviewed coverage relation as a direct dependency for cycle checks. Record the original coverage event and covering closeout event in a settlement when the exact covering revision closes and the coverage can still apply. Do not require an unused covered draft to submit its own artifact.';
 ev: ms:0043_workflow_task_coverage.sql, qa:workflow_covered_by_preview.py.
 
+:history :includes :workflowBoundaryFixtureDeclarationChange.
+
+:workflowBoundaryFixtureDeclarationChange a pr:;
+l: 'feat(workflow): validate boundary fixture declarations';
+no: 88; :url <pull/88>; s: 'open';
+f: :workflowPackageValidatorChange, :reviewedWorkflowQueueRecoveryChange;
+on: :workflowBoundaryFixtureDeclarations, :workflowPackageValidation, :workflowPluginQualification, rg:;
+n: 'Add a closed list of fixture types to the Turtle workflow vocabulary. Store fixture types on each transition. Include the fixture declarations in both digests. Existing package declarations and digests stay the same. The fixture declarations identify tests for a handoff suite.';
+n: 'This record covers the two ontology updates and the merge details for PR 87.';
+ev: <pull/88>, <pull/88/files>, c:d83e1e5b32305ebc862e2d7a7207db34d950be13, c:367734a947a3f6391895d0fe08c3aa3b5ba300e2,
+  <blob/main/crates/workflow/src/lib.rs>, <blob/main/crates/workflow/README.md#boundary-fixture-declarations>,
+  <blob/main/crates/workflow/tests/workflow_package.rs>, <pull/87>, c:94f7cbe2cb5d4454b81088385f118e8bb3532e48, st:, ht:;
+v: 'Run cargo test --locked --manifest-path crates/workflow/Cargo.toml --test workflow_package boundary_fixture. The test for a valid fixture failed with Schema before the change. Both tests pass with the change.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the ontology files.'.
+
 :history :includes :phasedProjectWorkerDefaultChange.
 
 :phasedProjectWorkerDefaultChange a pr:;
 l: 'feat(agent-turn): default phased builders to scoped project workers';
-no: 87; :url <pull/87>; s: 'open';
+no: 87; :url <pull/87>; s: 'merged';
+m: c:94f7cbe2cb5d4454b81088385f118e8bb3532e48; at: '2026-12-07T21:11:54Z'^^dt:;
 on: :phasedCoordinatorGuidance, :agentWorkflows, rg:;
 n: 'Use a shared project builder pool as the default in the phased coordinator guide. Give each slot a stable provisioning operation and a private identity pointer. Keep dedicated subtree placement for isolation and preserve independent review and integration roles.';
 v: 'Run python3 -m unittest discover -s qa -p test_phased_worker.py. The recording CLI fixture checks exact grant arguments, retry of the same operation, propagation of the CLI exit status and rejection of invalid invocation arguments, a relative pointer path, explicit worker identity selections and a relative CLI override. It checks use of the absolute CLI override. The Makefile unit target runs the fixture.';
