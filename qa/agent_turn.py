@@ -20,6 +20,57 @@ PLUGIN = Path(__file__).resolve().parents[1] / "integrations/agent-turn"
 HOOK = PLUGIN / "scripts/turn-update.py"
 
 
+class LargeOntologyIntake(unittest.TestCase):
+    def test_staged_ontology_uses_signed_part_reads_without_prompt_data(self):
+        with tempfile.TemporaryDirectory() as state:
+            state = Path(state)
+            context = state / "context.json"
+            route = "/imports/rdf-stage/read"
+            turtle = '<urn:large:subject> <urn:large:predicate> "staged content" .\n'
+            source = {
+                "destination": "/spec/repository/", "source": "specification", "version": 7,
+                "delivery": {"protocol": "rdf-stage-v1", "route": route, "parts": 2,
+                             "bytes": 2 * len(turtle.encode())},
+            }
+            binary = state / "tix"
+            binary.write_text(
+                f"#!{sys.executable}\n"
+                "import json, os, sys\n"
+                f"assert sys.argv[1:] == ['request', 'POST', {route!r}, '--json', '-']\n"
+                "query = json.load(sys.stdin)\n"
+                f"assert query == dict(destination={source['destination']!r}, source='specification', "
+                "version=7, part=query['part'])\n"
+                "if query['part'] == 1 and os.getenv('TEST_DENY_LAST'):\n"
+                "    sys.exit(1)\n"
+                f"print(json.dumps(dict(**query, turtle={turtle!r}, "
+                "next_part=1 if query['part'] == 0 else None)))\n"
+            )
+            binary.chmod(0o700)
+            env = {**os.environ, "PYTHONPATH": str(PLUGIN / "scripts"),
+                   "TIXOLOGY_CLAIM_CONTEXT": str(context), "TIXOLOGY_TURN_BINARY": str(binary)}
+            payload = {"task": {"id": "job"}, "context": {},
+                       "intake": {"project_ontologies": [source], "decisions": [], "specifications": []}}
+            prepared = subprocess.run(
+                [sys.executable, "-c",
+                 "import json, sys; from pathlib import Path; from intake import save_payload, start_content; "
+                 "path = Path(sys.argv[1]); save_payload(path, json.load(sys.stdin)); print(start_content(path))",
+                 context],
+                input=json.dumps(payload), env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertIn("read-ontology.py", prepared.stdout)
+            self.assertNotIn("staged content", prepared.stdout)
+            self.assertEqual(context.stat().st_mode & 0o777, 0o600)
+            command = [sys.executable, PLUGIN / "scripts/read-ontology.py",
+                       "--destination", "/spec/repository/", "specification"]
+            accepted = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertEqual(accepted.stdout, turtle * 2)
+            denied = subprocess.run(command, env={**env, "TEST_DENY_LAST": "1"},
+                                    capture_output=True, text=True)
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertEqual(denied.stdout, "")
+
+
 class AgentTurn(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
