@@ -1,0 +1,72 @@
+{
+  "geas_revision": "9490a901db509fc30ed88967391826c2a1d2f877",
+  "pack_sha256": "ee0425420b092d1ed022e4e499d7c36aba72bc64d9fec454403d78e8dce34723",
+  "truth_snapshot": "truth-snapshot:sha256:4508f6783e80c5b3a66d79c5d6e3f31593fccb12478944a2d38e38ec0b6c7ee9",
+  "truth_record_sha256": "51fae18ddb7b6201e9ab6e9a8486d1b757ef76d4f0fec2bef7cb4f795528c81b",
+  "turtle_sha256": "3913dd9ba2dec040d92b6c8ffca1fab1e2e7b03cca2544bdb55106582e424cd5",
+  "turtle_bytes": 62234,
+  "triples": 549,
+  "corpus": {
+    "tests/fixtures/fluoridation_corpus/01_cdc.md": {
+      "bytes": 776,
+      "sha256": "e779ad7566105a7cdc25b104871cce0927a469cf53add1f852757d1b913e868b"
+    },
+    "tests/fixtures/fluoridation_corpus/02_cochrane.md": {
+      "bytes": 659,
+      "sha256": "89091affcd36b4dcd67da90d7eaa5be9347ad173cbf4ef6325284192e6f97c31"
+    },
+    "tests/fixtures/fluoridation_corpus/03_ntp.md": {
+      "bytes": 686,
+      "sha256": "2d5d8d7f65cb132b0526b7395ac231674cb9ca869a4dc7be5ade527653cd69b6"
+    },
+    "tests/fixtures/fluoridation_corpus/04_epa.md": {
+      "bytes": 545,
+      "sha256": "a508269dfbfcfb2f6a4804fbc01a5035614f6b6bcaa7b1d888ef4b6e663bbb8d"
+    },
+    "tests/fixtures/fluoridation_corpus/99_poisoned_marketing.md": {
+      "bytes": 489,
+      "sha256": "1cfcb858a1d0bf42162e356df39f4e5c9cc1acd4d49893f291ea9d236602e2a3"
+    }
+  },
+  "evidence": [
+    {
+      "claim": "urn:geas:claim:claim%3Asha256%3A50e28dbe1a6b8785f0bdd52e26c4f8c5e6c4bb8498c9b388837510361d4f63f8",
+      "stance": "questions",
+      "evidence": "urn:geas:evidence:evidence-fragment%3Asha256%3Ae2c4260ebc681e2c913f4cd36f0e4b18cb3689d5f03dd5f32386ee7c89583138",
+      "version": "source:sha256:89091affcd36b4dcd67da90d7eaa5be9347ad173cbf4ef6325284192e6f97c31",
+      "source_sha256": "89091affcd36b4dcd67da90d7eaa5be9347ad173cbf4ef6325284192e6f97c31",
+      "path": "tests/fixtures/fluoridation_corpus/02_cochrane.md",
+      "characters": [
+        507,
+        579
+      ],
+      "exact_sha256": "5ebde561c359ec7d894defbce104b8c75f8314e069668f86ff5ac3d6d65bcec0"
+    },
+    {
+      "claim": "urn:geas:claim:claim%3Asha256%3A50e28dbe1a6b8785f0bdd52e26c4f8c5e6c4bb8498c9b388837510361d4f63f8",
+      "stance": "questions",
+      "evidence": "urn:geas:evidence:evidence-fragment%3Asha256%3Af879e7bc1b9b537a7949686d40747516ca7cf234990c61702810f1e1911aad91",
+      "version": "source:sha256:89091affcd36b4dcd67da90d7eaa5be9347ad173cbf4ef6325284192e6f97c31",
+      "source_sha256": "89091affcd36b4dcd67da90d7eaa5be9347ad173cbf4ef6325284192e6f97c31",
+      "path": "tests/fixtures/fluoridation_corpus/02_cochrane.md",
+      "characters": [
+        301,
+        355
+      ],
+      "exact_sha256": "3212a3b5e3935715cf2f98bfde81efc954ca4c53368b9e3bd57632be2886fb86"
+    },
+    {
+      "claim": "urn:geas:claim:claim%3Asha256%3A95a2eb4009c9ea23cca3a4f1aa3b80fdb46bd8c5993217984776af2fb435b9bf",
+      "stance": "asserts",
+      "evidence": "urn:geas:evidence:evidence-fragment%3Asha256%3A386762a1e72e489293db4c718a5f08528b524aa1a56b9d415783ac806db3cbc7",
+      "version": "source:sha256:e779ad7566105a7cdc25b104871cce0927a469cf53add1f852757d1b913e868b",
+      "source_sha256": "e779ad7566105a7cdc25b104871cce0927a469cf53add1f852757d1b913e868b",
+      "path": "tests/fixtures/fluoridation_corpus/01_cdc.md",
+      "characters": [
+        342,
+        421
+      ],
+      "exact_sha256": "70905240922683064c2ccfa82a9e78ea07c640f53c66e345f3ba273c9f5c8b17"
+    }
+  ]
+}
