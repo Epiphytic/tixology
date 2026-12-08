@@ -1,0 +1,4 @@
+@prefix w: <https://tixology.dev/workflow/v1#> .
+@prefix build: <https://tixology.dev/workflows/reviewed-build#> .
+
+build:submit-transition w:boundaryFixture w:handoffSuccess, w:staleRevision .

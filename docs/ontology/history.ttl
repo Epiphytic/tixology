@@ -4918,7 +4918,8 @@ ev: ms:0043_workflow_task_coverage.sql, qa:workflow_covered_by_preview.py.
 
 :workflowBoundaryFixtureDeclarationChange a pr:;
 l: 'feat(workflow): validate boundary fixture declarations';
-no: 88; :url <pull/88>; s: 'open';
+no: 88; :url <pull/88>; s: 'merged';
+m: c:af74e5799b4116fbcca81cef4baf78f5a58f98a1; at: '2026-12-08T02:46:16Z'^^dt:;
 f: :workflowPackageValidatorChange, :reviewedWorkflowQueueRecoveryChange;
 on: :workflowBoundaryFixtureDeclarations, :workflowPackageValidation, :workflowPluginQualification, rg:;
 n: 'Add a closed list of fixture types to the Turtle workflow vocabulary. Store fixture types on each transition. Include the fixture declarations in both digests. Existing package declarations and digests stay the same. The fixture declarations identify tests for a handoff suite.';
@@ -4928,6 +4929,21 @@ ev: <pull/88>, <pull/88/files>, c:d83e1e5b32305ebc862e2d7a7207db34d950be13, c:36
   <blob/main/crates/workflow/tests/workflow_package.rs>, <pull/87>, c:94f7cbe2cb5d4454b81088385f118e8bb3532e48, st:, ht:;
 v: 'Run cargo test --locked --manifest-path crates/workflow/Cargo.toml --test workflow_package boundary_fixture. The test for a valid fixture failed with Schema before the change. Both tests pass with the change.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the ontology files.'.
+
+:history :includes :predeterminedTreeSubmitFixtureChange.
+
+:predeterminedTreeSubmitFixtureChange a :Change;
+l: 'Check the declared predetermined-tree submit fixtures';
+f: :workflowBoundaryFixtureDeclarationChange;
+on: :workflowBoundaryFixtureDeclarations, :workflowPluginQualification, rg:;
+n: 'Add a separate Turtle file for the submit fixture declarations. The test uses the same transition in the shipped package. The shipped package keeps its digest.';
+n: 'This record covers both ontology updates and the merge details for PR 88.';
+ev: <blob/main/crates/workflow/packages/predetermined-tree.ttl>,
+  <blob/main/crates/workflow/tests/fixtures/predetermined-tree-submit.ttl>,
+  <blob/main/crates/workflow/tests/declared_handoff_conformance.rs>,
+  <pull/88>, c:af74e5799b4116fbcca81cef4baf78f5a58f98a1, st:, ht:;
+v: 'Run cargo test --locked --manifest-path crates/workflow/Cargo.toml --test declared_handoff_conformance.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
 
 :history :includes :phasedProjectWorkerDefaultChange.
 
