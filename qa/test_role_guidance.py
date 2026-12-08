@@ -49,10 +49,14 @@ class RoleGuidance(unittest.TestCase):
     def test_unbound_ontology_never_defaults_to_project_root_export(self):
         self.assertNotIn("tix export", next_information("ontology", proposal="proposal-1"))
 
+    def test_role_hints_use_cli_id_grammar_and_escape_option_like_ids(self):
+        self.assertIn("tix read -- -task", next_information("coordinator", task="-task"))
+        self.assertIn("tix read _task", next_information("coordinator", task="_task"))
+
     def test_untrusted_or_wrong_role_scope_rejected(self):
         for role, kwargs in (
             ("reviewer", {"task": "x; echo unsafe"}),
-            ("approver", {"proposal": "--help"}),
+            ("approver", {"proposal": "unexpected.argument"}),
             ("unknown", {}),
             ("ontology", {"ontology": ("/spec/../task/", "source")}),
             ("reviewer", {"task": "build-1", "proposal": "proposal-1"}),

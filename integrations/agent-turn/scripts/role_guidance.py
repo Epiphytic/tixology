@@ -4,8 +4,9 @@ import json
 import re
 import shlex
 
-ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
-SPEC_PATH = re.compile(r"/spec/(?:[A-Za-z0-9_-]+/)*")
+ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+SOURCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+SPEC_PATH = re.compile(r"/spec/(?:[a-z0-9_-]+/)*")
 
 PURPOSES = {
     "reviewer": "Verify the signed assignment and exact artifact before testing or giving a verdict.",
@@ -30,22 +31,28 @@ def next_information(role, *, task=None, proposal=None, ontology=None, detached=
     if detached and (role not in ("reviewer", "integrator") or task is None):
         raise ValueError("invalid detached review scope")
 
+    def argument(value):
+        return f"-- {value}" if value.startswith("-") else value
+
     commands = []
     if role in ("approver", "ontology"):
         if proposal:
-            commands.append(f"tix approvals show {proposal}")
+            commands.append(f"tix approvals show {argument(proposal)}")
         elif role == "approver":
             commands.extend(("tix approvals list", "tix approvals list --after CURSOR"))
     if task:
-        commands.extend((f"tix status {task}", f"tix read {task}"))
+        target = argument(task)
+        commands.extend((f"tix status {target}", f"tix read {target}"))
         if role in ("reviewer", "coordinator", "integrator"):
-            commands.extend((f"tix comments {task}", f"tix comments {task} --after CURSOR"))
+            commands.append(f"tix comments {target}")
+            commands.append(f"tix comments --after CURSOR {target}" if target != task
+                            else f"tix comments {target} --after CURSOR")
         if detached:
             commands.append(f"tix request GET /tasks/{task}/detached-review")
     if ontology is not None:
         destination, source = ontology
         if not (isinstance(destination, str) and SPEC_PATH.fullmatch(destination)
-                and isinstance(source, str) and ID.fullmatch(source)):
+                and isinstance(source, str) and SOURCE.fullmatch(source)):
             raise ValueError("invalid ontology binding")
         query = json.dumps({"mode": "import", "destination": destination, "source": source},
                            separators=(",", ":"))
