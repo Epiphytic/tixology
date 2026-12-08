@@ -59,8 +59,11 @@ Run from the Tixology repository root. Set `GEAS_CHECKOUT` to a public checkout 
 ```sh
 export GEAS_CHECKOUT="$HOME/.local/state/tixology/phase-0/geas-upstream"
 qa_env=$(mktemp -d)
+geas_revision=9490a901db509fc30ed88967391826c2a1d2f877
+git -C "$GEAS_CHECKOUT" show "$geas_revision:pyproject.toml" > "$qa_env/pyproject.toml"
+git -C "$GEAS_CHECKOUT" show "$geas_revision:uv.lock" > "$qa_env/uv.lock"
 UV_PROJECT_ENVIRONMENT="$qa_env/venv" uv sync --locked --python 3.12 \
-  --extra dev --no-install-project --project "$GEAS_CHECKOUT"
+  --extra dev --no-install-project --project "$qa_env"
 "$qa_env/venv/bin/python" -B -m unittest discover -s qa -p test_geas_qualification.py
 (cd crates/worker && worker-build --release --locked)
 "$qa_env/venv/bin/python" -B qa/geas_qualification.py "$GEAS_CHECKOUT" \
@@ -82,6 +85,6 @@ The first export took 4.956 ms on native and 2 ms on workerd. The production Wor
 
 ## Verification status
 
-The fixture tests, signed host qualification, repository ontology test, native formatting and Clippy passed. The existing staged RDF tests passed on SQLite (12 tests) and in the CLI integration suite (six tests). The full `make check` stopped in `qa/agent_turn.py` with two failures and two errors. The standalone `qa/run.py` stopped when the native staged RDF fixture's claim succeeded on the server but local lease bookkeeping did not finish.
+The fixture tests, signed host qualification, repository ontology test, native formatting and Clippy passed. The existing staged RDF tests passed on SQLite (12 tests) and in the CLI integration suite (six tests). The initial `make check` stopped in the agent-turn suite. A standalone rerun passed all 70 agent-turn tests. The standalone `qa/run.py` stopped when the native staged RDF fixture's claim succeeded on the server but local lease bookkeeping did not finish.
 
 Phase 0 run `f8d773a2b35c0665d007961c0b4e83f1` recorded signed CLI activity against the live claim in a private local trace store. The default trace store denied access before the local capture started. The local capture begins after launch and has no initial prompt, assembled instructions, or accepted completion event. It does not establish the Phase P host-delivery gate. See the [signed tix comments](https://tix.dev.epiphytic.org/projects/tixology/tasks/import-6d156a679c2a7bbfa0be0082494258c1ea2eeed40c0ac789e395cdd02a320249/turns?after=0) for the review handoff and capture results.
