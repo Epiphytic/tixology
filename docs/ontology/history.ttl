@@ -5007,7 +5007,7 @@ l: 'test(qa): restore pre-publication schema in upgrade fixtures';
 no: 97; :url <pull/97>; s: 'open';
 f: :resumableRdfPublicationChange, :geasProjectionQualificationChange;
 on: :resumableRdfPublication, :workflowRuntimePinning, :verification, rg:;
-n: 'The shared historical workflow fixture removes the migration 44 publication tables, index and staged column before replaying newer migrations. The fixture removes dependent objects first. This change updates test setup and records the merges of PR 94 and PR 95.';
+n: 'The shared historical workflow fixture removes the migration 44 publication tables, index and staged column before replaying newer migrations. The fixture removes dependent objects first. The workerd and native upgrade tests share this fixture.';
 v: 'The native schema_23_pin_migration_is_atomic_and_preserves_existing_rows test failed with a duplicate staged column before the fixture change and passed afterward. The workerd SQLite storage fixture uses the same restoration SQL.';
 ev: <pull/97>, <pull/97/files>, c:464b3d857bbe3795a41715215be11d364b68140f,
   <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
