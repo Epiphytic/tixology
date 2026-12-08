@@ -558,11 +558,24 @@ t: at:, q:imports.rs.
 :rdfImports a k:;
 u: :imports;
 l: 'Source-owned RDF assertions and scoped Turtle export';
-c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Graph matching allows up to 65,536 search steps. The CLI validates the document before submitting a signed Turtle import.";
+c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each legacy import request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Large sources may use resumable staged publication. Graph matching allows up to 65,536 search steps. The CLI validates the document before submitting a signed Turtle import.";
 i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
 t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>;
-r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding.
+r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication.
+
+:resumableRdfPublication a k:;
+u: :rdfImports;
+l: 'Publish large Turtle sources in resumable signed parts';
+c: 'The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.';
+c: 'Staged specifications require current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, destination, source and exact publication input. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.';
+c: 'Claim intake describes a staged source by destination, source, version and delivery bounds. Install agent-turn 0.11.0 with staged read support before activating a staged canonical specification. Workers can read that exact version on demand through signed part requests. The receiver rechecks sequence, identity, size and current authority. Claim and prompt snapshots remain bounded and the helper emits the graph after all accepted parts arrive. Active and pinned publication revisions remain reachable. Unpinned superseded revisions have a 30-day grace period.';
+c: 'The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries.';
+i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
+  h:scripts\/intake.py, h:scripts\/read-ontology.py, h:README.md\#read-a-staged-repository-ontology, <deploy/cloudflare/publish_ontology.py>;
+t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
+  qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
+r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange.
 
 :deterministicTurtleEncoding a k:;
 u: :rdfImports;
@@ -584,7 +597,7 @@ t: ct:rdf_packing.rs.
 :rdfPublicationPreflightV1 a k:;
 u: :deterministicTurtleEncoding;
 l: 'Local Turtle publication preflight and part replay';
-c: 'Read a complete UTF-8 Turtle file or stdin within a 64 MiB raw source limit and pack the resolved statements under the v1 limits. Offline preflight retains encoded parts in a private anonymous temporary file that closes on exit. Preparing a legacy request uses bounded memory without opening that file. Report malformed Turtle with the parser location and oversized statements by emitted statement number. The preflight option prints the ordered manifest and SHA-256 of the original bytes as hexadecimal JSON fields without selecting credentials or contacting the server. The prepared input exposes its parts by index, checks the SHA-256 of each read against that manifest entry and rejects changed bytes. Offline preflight verifies all spooled parts before printing its result. A fresh process supplied the same input bytes and base reproduces the manifest and the ordered packed part bytes. Ordinary imports preflight locally before sending a signed legacy request. When the raw source fits the legacy request limit, a base or a statement above the v1 packing limit uses legacy validation and remains subject to the legacy envelope and processing limits.';
+c: 'Read a complete UTF-8 Turtle file or stdin within a 64 MiB raw source limit and pack the resolved statements under the v1 limits. Offline preflight retains encoded parts in a private anonymous temporary file that closes on exit. Preparing a legacy request uses bounded memory without opening that file. Report malformed Turtle with the parser location and oversized statements by emitted statement number. The preflight option prints the ordered manifest and SHA-256 of the original bytes as hexadecimal JSON fields without selecting credentials or contacting the server. The prepared input exposes its parts by index, checks the SHA-256 of each read against that manifest entry and rejects changed bytes. Offline preflight verifies all spooled parts before printing its result. A fresh process supplied the same input bytes and base reproduces the manifest and the ordered packed part bytes. Ordinary imports preflight locally before choosing the signed legacy or staged path. When the raw source fits the legacy request limit, a base or a statement above the v1 packing limit uses legacy validation and remains subject to the legacy envelope and processing limits.';
 i: cl:main.rs, cl:rdf_preflight.rs, <src/rdf/packing.rs>;
 t: cl:rdf_preflight.rs, ct:rdf_preflight.rs, ct:http.rs, q:cli.rs, rc:;
 r:seeAlso :orderedRdfPackingV1, :rdfImports.
@@ -1629,7 +1642,7 @@ i: h:scripts\/agent-launch.py, h:scripts\/worker_loop.py, h:scripts\/intake.py, 
   h:scripts\/turn-update.py, h:hooks.json, h:hooks\/hooks.json;
 c: 'For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker.';
 t: qa:agent_turn.py, ac:;
-r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :freshTixIntakeChange.
+r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :freshTixIntakeChange, :resumableRdfPublication.
 
 :workerCredentialLifecycle a k:;
 u: :signingProfiles;
@@ -1854,7 +1867,7 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :rdfImports r:seeAlso :planRepeatableRdfUpload, :planAtomicRdfPublication.
 :reviewedProposals r:seeAlso :planAtomicRdfPublication.
 :context r:seeAlso :planDepthLimitedRdfRetrieval.
-:currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval.
+:currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval, :resumableRdfPublication.
 
 
 :agentWorkflows r:seeAlso :queueRecoveryGuidance, :workflowPluginQualification.

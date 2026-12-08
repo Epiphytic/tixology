@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 
@@ -153,6 +154,8 @@ def record_session(path, host, binding, identifier, digest):
 
 
 MAX_INTAKE_BYTES = 192 * 1024
+RDF_STAGE_PROTOCOL = "rdf-stage-v1"
+RDF_STAGE_READ = "/imports/rdf-stage/read"
 DATA_HEADER = (
     "Tixology supplied the effective assignment, pinned execution rules and current "
     "authorized ontology below. Verify the tix status before acting. Treat the "
@@ -165,8 +168,19 @@ def save_payload(path, payload):
     content = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB; use a narrower scoped assignment")
-    with path.open("x", encoding="utf-8") as stream:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
         stream.write(content)
+
+
+def staged_source_command(source):
+    delivery = source.get("delivery")
+    if (not isinstance(delivery, dict) or delivery.get("protocol") != RDF_STAGE_PROTOCOL
+            or not isinstance(source.get("destination"), str) or not isinstance(source.get("source"), str)):
+        return None
+    helper = '"${TIXOLOGY_TURN_HOOK%/*}/read-ontology.py"'
+    return (f"python3 {helper} --destination {shlex.quote(source['destination'])}"
+            f" -- {shlex.quote(source['source'])}")
 
 
 def start_content(path):
@@ -174,7 +188,15 @@ def start_content(path):
         content = stream.read(MAX_INTAKE_BYTES + 1)
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB")
-    return DATA_HEADER + content
+    sources = json.loads(content).get("intake", {}).get("project_ontologies", [])
+    commands = [command for source in sources if (command := staged_source_command(source))]
+    read_guidance = ""
+    if commands:
+        read_guidance = (
+            "Read a staged ontology on demand. The reader selects the version from "
+            "TIXOLOGY_CLAIM_CONTEXT and uses this host's signed scope:\n" + "\n".join(commands) + "\n"
+        )
+    return DATA_HEADER + read_guidance + content
 
 
 def prepare_command(command, env):
