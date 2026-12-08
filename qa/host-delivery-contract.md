@@ -13,6 +13,7 @@ assembled-delivery gate open.
 | Interface | Qualification evidence |
 | --- | --- |
 | Codex CLI 0.172.0 `debug prompt-input` | Two offline previews in fresh Codex state directories each returned seven ordered items. The independently loaded revision rule preceded the exact multiline submission at indices 5 and 6. Neither preview carried a thread, turn, parent thread or inference ID on its items. The two invocations had no live handoff or delivery. |
+| Codex CLI 0.174.0 disposable Responses provider | A native parent request, child handoff and parent continuation reached a synthetic loopback provider. The child metadata carried its own thread and turn and linked them to the parent thread and turn. The receiver retained ordered, approved fixture text and SHA-256 digests. It redacted tool history and the opaque child handoff before encoding the observations. [Custom Responses provider configuration](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server) |
 | Codex 0.172.0 rollout tracing | The version-pinned recorder describes a shared parent/child bundle with thread, turn and inference evidence. The prepared prompt has base instructions and ordered history. The outgoing request can contain incremental input with a previous-response reference. The writer persists raw requests, tool inputs and results before the reducer runs. This persistence order fails the phase privacy requirement. [Pinned recorder documentation](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/rollout-trace/README.md) |
 | Codex app-server and ordinary OTel | The locally generated app-server schemas show thread/turn IDs, client inputs and raw **response** item notifications. None of those inspected message types provides an assembled request. Ordinary OTel documents submission and request metadata. [App-server protocol](https://developers.openai.com/codex/app-server), [Codex observability configuration](https://developers.openai.com/codex/config-advanced#observability-and-telemetry) |
 | Claude Code 2.1.332 inline OTel request bodies | Anthropic documents `claude_code.api_request_body` with a body and per-attempt `request_body_id`, plus common session/prompt and subagent API-event attributes. The body has system instructions and ordered Messages API input. It can be truncated and Claude redacts prior extended thinking. The synthetic tests cover a proposed in-memory projection. A live join of each body event's agent and prompt IDs to the corresponding handoff remains unverified. [Claude request-body events and correlation](https://code.claude.com/docs/en/monitoring-usage#api-request-body-event) |
@@ -93,6 +94,46 @@ for _ in range(5):
 PY
 ```
 
+## Codex disposable provider
+
+```sh
+python3 -B qa/codex_delivery_probe.py
+TIX_RUN_CODEX_DELIVERY_PROBE=1 python3 -B -m unittest discover -s qa -p test_codex_delivery_probe.py -v
+```
+
+The probe launches the installed CLI with a fresh temporary home and workspace,
+`--ephemeral`, a custom HTTP Responses provider, and no provider credentials.
+The mock binds to loopback, returns a synthetic native `spawn_agent` tool call,
+then supplies fixture responses to the child and the parent continuation.
+The first receiver allows up to eight requests of 1 MiB each. It keeps the
+reduced records in memory and prints only a summary. The CLI's session output
+goes to the null device. The probe disables plugins and analytics and leaves
+rollout tracing and telemetry export off in its disposable settings. Run it
+where managed configuration permits that isolation.
+
+The reducer preserves the order of the parent rule and submission and computes
+SHA-256 over their exact UTF-8 text. It marks a rule extracted from a larger
+document and marks omitted spans in that document. Tool definitions are outside
+the ordered-input evidence. It checks the child-to-parent
+link using the thread and turn IDs from `x-codex-turn-metadata`. Receipt numbers
+identify observations within this fixture. The provider does not establish a
+host inference attempt ID. The HTTP turn metadata was observed on CLI 0.174.0.
+The custom provider configuration is documented. The observed header fields
+need rechecking on upgrades, along with the `multi_agent_v2` flag, native
+`collaboration.spawn_agent` tool schema and mock SSE sequence. The receiver
+checks that the child's `agent_message` includes the exact synthetic marker
+inside its `encrypted_content` block. It retains a Boolean match and a redaction
+marker. Parent tool arguments and output are redacted too. It reports a gap for requests referencing
+prior context through a response or conversation ID.
+
+Five runs of `python3 -B qa/codex_delivery_probe.py` on CLI 0.174.0 each
+observed three requests in 648–677 ms wall time. This includes CLI launch and
+listener shutdown.
+
+This exercises the real CLI request path to a mock provider. Managed-provider
+delivery, full child context, authenticated retry and overhead evidence remain
+pending.
+
 ## Pending independent evidence
 
 The loopback listener binds successfully on the current host. Before enabling
@@ -139,6 +180,6 @@ Recheck these properties on each host-version change.
 
 The QA patch changes neither storage host. The release gate still needs the
 real completion, retry, timing and overhead evidence specified in Phase P.
-For Codex, that requires an interface that can observe the assembled request
-without first writing the raw rollout bundle.
+The probe covers the disposable Codex provider only. Managed Codex delivery
+still needs a supported first-receiver interface with the same privacy properties.
 An independent Claude auto-mode review ran all seven synthetic tests and the benchmark. Each of its five runs encoded 5,900,000 bytes in 78–80 ms. The preview fixture sits beneath the repository root, so inherited repository instructions can affect the observed item count and offsets. The projection uses synthetic correlation identifiers; a persistent collector would also need an explicit identifier-retention policy.
