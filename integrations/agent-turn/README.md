@@ -49,6 +49,27 @@ If a hook reports a missing file after an update, check the result of the interr
 3. Start a new Codex session in the worker directory. Open `/hooks`. Review each new or changed hook. Trust it there if you approve.
 4. Run `bash setup.sh --check-codex-hooks` in the worker directory. The check reads the current installed hooks. Start a new session for the next turn.
 
+## Give a scoped role its next Tix commands
+
+When launching a reviewer, approval reviewer, coordinator, integrator, or
+ontology reviewer, include the command card in the agent's prompt. Generate
+it from identifiers already verified by that role's signed Tix session. The
+card contains read commands only and works with the role's existing scope.
+
+```sh
+python3 "$plugin/scripts/role_guidance.py" reviewer --task "$task"
+python3 "$plugin/scripts/role_guidance.py" approver --proposal "$proposal"
+python3 "$plugin/scripts/role_guidance.py" coordinator --task "$phase_task"
+python3 "$plugin/scripts/role_guidance.py" integrator --task "$task"
+python3 "$plugin/scripts/role_guidance.py" ontology --proposal "$proposal" --ontology "$destination" "$source"
+```
+
+Pass `--review-turn` with the exact turn ID from signed
+ordinary review readiness to read that specific review receipt. If an independent agent runs without signing authority,
+supply the relevant signed command results in the prompt and have it report
+missing evidence. `review-apply.py inspect` includes the card for the
+proposal it verified.
+
 ## Supervise ontology review
 
 Keep a separate scoped reviewer session running while workers propose versioned
@@ -143,11 +164,12 @@ Choose a fresh filename in a private persistent directory outside the checkout f
 umask 077
 mkdir -p "$HOME/.local/state/tixology/agent-turns"
 turn_dir=$(mktemp -d "$HOME/.local/state/tixology/agent-turns/claim.XXXXXXXX")
-export TIXOLOGY_TURN_BINDING="$turn_dir/binding.json"
-tix claim-next --lease-seconds 900 --turn-binding "$TIXOLOGY_TURN_BINDING"
+(unset TIXOLOGY_TURN_BINDING; tix claim-next --lease-seconds 900 --turn-binding "$turn_dir/binding.json") &&
+    test -f "$turn_dir/binding.json" &&
+    export TIXOLOGY_TURN_BINDING="$turn_dir/binding.json"
 ```
 
-Check the returned tix and its current status before beginning work. A no-work response has no binding to launch. The direct CLI response puts the first current ontology page in `intake` and its base route in `intake_route`. Follow `intake.next_cursor` with a signed `tix request GET` on the route until it is null. Treat `context.rules` as the pinned rules for the effective revision. If the current view exceeds the traversal bounds, `intake.error` identifies the failure and the existing lease and pinned context remain available.
+Check the returned tix and its current status before beginning work. A no-work response has no binding to launch. With the binding set, `tix claim-next --wait` reads that exact live claim and its authorized context without returning the lease token. If the binding is stale, the command fails and leaves the queue untouched. The direct CLI response puts the first current ontology page in `intake` and its base route in `intake_route`. Follow `intake.next_cursor` with a signed `tix request GET` on the route until it is null. Treat `context.rules` as the pinned rules for the effective revision. If the current view exceeds the traversal bounds, `intake.error` identifies the failure and the existing lease and pinned context remain available.
 
 In the agent workspace, run the matching command with the exported profile and binding.
 
@@ -188,11 +210,11 @@ directory before starting the next tix. Failed state transitions and unclear
 completion keep the binding available for review.
 
 To recover an unfinished tix after the signing session ends, verify the
-original tix status and use the same scoped signer to obtain a new binding
-with `tix claim-next --turn-binding NEW_PRIVATE_PATH`. If the lease remains
-live, the service can resume it for the same signer. Confirm the returned tix
-and claim before resuming or launching a fresh conversation. Preserve the
-original receipt for review.
+original tix status and use the same scoped signer to obtain a new binding.
+Run `(unset TIXOLOGY_TURN_BINDING; tix claim-next --turn-binding NEW_PRIVATE_PATH)`.
+If the lease remains live, the service can resume it for the same signer.
+Verify the returned tix and claim, then export the new binding before
+launching a conversation. Preserve the original receipt for review.
 
 ### Record host runs
 
@@ -322,9 +344,15 @@ every page of the current authorized ontology using the same signer as the
 claim. The host starts after the signed reads succeed and match its project,
 tix, live claim and effective revision. The host receives the effective
 assignment, all pages of authorized ontology, their source versions and the
-rules for the effective revision in its startup context. Codex and Antigravity
-use their startup hooks. Claude Code receives the data via its appended
-prompt file. The private data at `TIXOLOGY_CLAIM_CONTEXT` excludes lease tokens,
+rules for the effective revision. A generic Codex worker starts with
+`tix claim-next --wait`. In a supervised launch, this command reads the
+assignment already bound by the supervisor. The startup hook gives selectors
+for the complete private snapshot and authorized repository specification,
+with separate labels for the current assignment and historical decisions.
+A worker starting manually without a claim uses the same command to wait in
+its enrolled worktree. Other bound Codex and Antigravity launches use their regular
+startup hooks. Claude Code receives the data via its appended prompt file.
+The private data at `TIXOLOGY_CLAIM_CONTEXT` excludes lease tokens,
 secret catalogs and historical copies of the project ontology. The launcher
 rejects a payload above 192 KiB before starting the host. If the startup hook
 is unavailable, the launcher reports the failure and the Stop hook leaves the
@@ -467,8 +495,10 @@ When a managed worker invokes `codex exec` directly, the launcher checks the sco
 signer and runs a signed read in Codex's configured command executor before
 each claim. After the claim, it checks the inherited binding and lease and
 reads the assigned tix through that executor before starting the turn.
-Use an inline prompt and run from the enrolled worktree. Supported options
-include `-c`, `--enable`, `--disable`, `--strict-config`, `--ephemeral`,
+Run from the enrolled worktree. Omit the inline prompt to use the generic
+`tix claim-next --wait` bootstrap. It requires a CLI that supports read-only
+claim retrieval from the supervisor's binding. An explicit inline prompt
+keeps the ordinary launch behavior. Supported options include `-c`, `--enable`, `--disable`, `--strict-config`, `--ephemeral`,
 `--json`, and the read-only and workspace-write sandbox selections. The
 launcher stops on options it cannot mirror, including a separate configuration
 profile, a working-directory override, and a prompt read from stdin. On macOS,
