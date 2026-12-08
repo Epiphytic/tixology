@@ -43,6 +43,8 @@ For a manual production deployment, run `tix init deploy prod` from the operator
 
 Use the [ontology README](docs/ontology/README.md) for the specification, history, graph queries, and import examples. See [project memory](docs/history.md) to record decisions. See the [watch protocol](docs/watches.md) to follow changes to a tix or a branch.
 
+See [optional sync to Beads](integrations/beads-sync/README.md) to copy task titles and completion status to a selected tracker.
+
 ## Verification
 
 Run `make check` to test the native server and local workerd. Run `make profile` to measure signed reads and writes on both. The [conformance guide](qa/README.md) lists the tools, commands, and baseline measurements. The [delivery plan](docs/plan.md) records completed milestones.
