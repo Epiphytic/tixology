@@ -1,0 +1,66 @@
+"""Exercise the read-only command cards delivered to workflow roles."""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
+from role_guidance import next_information
+
+
+class RoleGuidance(unittest.TestCase):
+    def test_reviewer_reads_exact_task_and_detached_state(self):
+        result = next_information("reviewer", task="build-1", detached=True)
+        self.assertIn("tix status build-1", result)
+        self.assertIn("tix request GET /tasks/build-1/detached-review", result)
+        self.assertNotIn("approvals", result)
+
+    def test_legacy_reviewer_has_no_detached_hint(self):
+        self.assertNotIn("detached-review", next_information("reviewer", task="build-1"))
+
+    def test_approver_reads_exact_proposal_and_current_target(self):
+        result = next_information("approver", task="build-1", proposal="proposal-1")
+        self.assertIn("tix approvals show proposal-1", result)
+        self.assertIn("tix read build-1", result)
+        self.assertNotIn("tix approve ", result)
+        self.assertIn("tix approvals list --after CURSOR", next_information("approver"))
+
+    def test_coordinator_reads_status_and_paginated_comments(self):
+        result = next_information("coordinator", task="phase-1")
+        for command in ("tix read phase-1", "tix status phase-1", "tix comments phase-1 --after CURSOR"):
+            self.assertIn(command, result)
+        self.assertNotIn("tix reassign", result)
+
+    def test_integrator_reads_handoff_without_merge_command(self):
+        result = next_information("integrator", task="build-1", detached=True)
+        self.assertIn("tix request GET /tasks/build-1/detached-review", result)
+        self.assertIn("exact", result)
+        self.assertNotIn("tix complete", result)
+
+    def test_ontology_reads_exact_binding_and_proposal(self):
+        result = next_information("ontology", proposal="proposal-1",
+                                  ontology=("/spec/repository/", "review-evidence"))
+        self.assertIn("tix approvals show proposal-1", result)
+        self.assertIn("tix export turtle -", result)
+        self.assertIn('"destination":"/spec/repository/"', result)
+        self.assertIn('"source":"review-evidence"', result)
+        self.assertNotIn("tix import ", result)
+
+    def test_unbound_ontology_never_defaults_to_project_root_export(self):
+        self.assertNotIn("tix export", next_information("ontology", proposal="proposal-1"))
+
+    def test_untrusted_or_wrong_role_scope_rejected(self):
+        for role, kwargs in (
+            ("reviewer", {"task": "x; echo unsafe"}),
+            ("approver", {"proposal": "--help"}),
+            ("unknown", {}),
+            ("ontology", {"ontology": ("/spec/../task/", "source")}),
+            ("reviewer", {"task": "build-1", "proposal": "proposal-1"}),
+            ("coordinator", {"ontology": ("/spec/repository/", "source")}),
+        ):
+            with self.subTest(role=role, kwargs=kwargs), self.assertRaises(ValueError):
+                next_information(role, **kwargs)
+
+
+if __name__ == "__main__":
+    unittest.main()

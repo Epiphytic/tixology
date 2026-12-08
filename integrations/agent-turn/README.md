@@ -38,6 +38,27 @@ See the hook instructions for [Codex](https://developers.openai.com/docs/hooks),
 
 Review phase dependencies before you start many agents or increase the number of workers in a phase. In Codex, select `agent-turn:phase-dependency-review`. In Claude Code, use `/agent-turn:phase-dependency-review`. See the [phase dependency review skill](skills/phase-dependency-review/SKILL.md).
 
+## Give a scoped role its next Tix commands
+
+When launching a reviewer, approval reviewer, coordinator, integrator, or
+ontology reviewer, include the command card in the agent's prompt. Generate
+it from identifiers already verified by that role's signed Tix session. The
+card contains read commands only and works with the role's existing scope.
+
+```sh
+python3 "$plugin/scripts/role_guidance.py" reviewer --task "$task"
+python3 "$plugin/scripts/role_guidance.py" approver --proposal "$proposal"
+python3 "$plugin/scripts/role_guidance.py" coordinator --task "$phase_task"
+python3 "$plugin/scripts/role_guidance.py" integrator --task "$task"
+python3 "$plugin/scripts/role_guidance.py" ontology --proposal "$proposal" --ontology "$destination" "$source"
+```
+
+Pass `--detached` only when the signed service exposed detached review for
+that exact task. If an independent agent runs without signing authority,
+supply the relevant signed command results in the prompt and have it report
+missing evidence. `review-apply.py inspect` includes the card for the
+proposal it verified.
+
 ## Supervise ontology review
 
 Keep a separate scoped reviewer session running while workers propose versioned
