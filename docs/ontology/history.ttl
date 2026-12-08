@@ -2265,7 +2265,8 @@ l: 'Authorize head-conditional merges after review and required tests';
 in: :reviewedWorkflowQueueRecoveryChange;
 on: :reviewedPullRequestIntegration, v:;
 n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
-ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.
+ev: <blob/e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63/AGENTS.md#branch-finishing-preference>,
+  <blob/e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63/AGENTS.md#build-and-review-preferences>.
 
 :history :includes :devTestDeploymentChange.
 
@@ -4920,6 +4921,7 @@ ev: ms:0043_workflow_task_coverage.sql, qa:workflow_covered_by_preview.py.
 l: 'feat(workflow): validate boundary fixture declarations';
 no: 88; :url <pull/88>; s: 'merged';
 m: c:af74e5799b4116fbcca81cef4baf78f5a58f98a1; at: '2026-12-08T02:46:16Z'^^dt:;
+ev: c:276df1afc0070af6f6a5decac3cc0ab6b87d9256;
 f: :workflowPackageValidatorChange, :reviewedWorkflowQueueRecoveryChange;
 on: :workflowBoundaryFixtureDeclarations, :workflowPackageValidation, :workflowPluginQualification, rg:;
 n: 'Add a closed list of fixture types to the Turtle workflow vocabulary. Store fixture types on each transition. Include the fixture declarations in both digests. Existing package declarations and digests stay the same. The fixture declarations identify tests for a handoff suite.';
@@ -4959,3 +4961,86 @@ v: 'Run python3 -m unittest discover -s qa -p test_phased_worker.py. The recordi
 ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
   b:integrations\/agent-turn\/scripts\/phased-worker.sh, b:docs\/task-loop.md,
   qa:test_phased_worker.py, b:Makefile, st:, ht:, ot:.
+
+:history :includes :resumableRdfPublicationChange.
+
+:resumableRdfPublicationChange a pr:;
+l: 'feat(rdf): publish large ontologies in resumable bounded parts';
+no: 92; :url <pull/92>; s: 'merged';
+m: c:bef1f11020967043ff4ae580d9d90767356de04c; at: '2026-12-08T06:50:59Z'^^dt:;
+f: :linkedRdfPublicationPlan, :planRepeatableRdfUpload, :planAtomicRdfPublication;
+on: :resumableRdfPublication, :rdfImports, :currentOntologyIntake, :boundHostIntake, rg:;
+n: 'Reuse the deterministic manifest preflight to let ordinary signed Turtle imports resume after interrupted parts and lost commit replies. Stage source updates under current authority and publish one source revision under a version fence. Keep history append-only and record source version and delivery bounds in the claim view. The service and CLI distinguish a superseded receipt from successful publication of the currently active version.';
+n: 'An accepted ordinary ontology edit replaces the active staged marker while preserving the older immutable parts. The signed regression reproduced an HTTP 500 before this compatibility correction.';
+n: 'Expose a signed read for each authorized part of an immutable source version. The agent-turn 0.11.0 manifests identify the on-demand reader. Keep graph contents outside the launcher prompt and read the complete version on demand. The reviewed-main helper keys staged retries by the exact main commit and verifies signed export equivalence before reporting each repository binding.';
+v: 'Run python3 qa/run.py. The real signed Native SQLite and local workerd fixtures publish scratch history first and test replay after reordering. They interrupt the specification after durable part acceptance and restart the host, resume with a fresh stdin process, and lose the recorded commit response before replaying again. The old source stays visible until commit, unrelated signers cannot read stage state, and the scoped worker retrieves the published version. The Rust fixture compares both exports and the plugin reader output with the repository graphs. The normal HTTP suite runs that comparison explicitly using the disposable signed exports. The rollout installs a compatible reader before activating the staged specification.';
+v: 'For the base af74e57 corpus, packed specification had 2,893 emissions in 14 parts and history had 5,789 in 25. The end-to-end fixtures transferred raw parts as large as 49,150 bytes. In five fresh scoped claims before and after activation, native median latency changed from 76.2 to 66.67 ms and local workerd from 60.21 to 60.52 ms. The first signed intake response measured 985 and 1,027 serialized JSON bytes, and local claim context was 396 bytes. A separate local Workerd run through a native signing session accepted 14 canonical specification parts and two escaped UTF-8 test parts. The integrated 7a7182e graphs also passed the signed restart and graph comparison checks. A disposable local origin pinned at 1966b6f exercised the publication helper with real signed Native and Workerd HTTP. Both published history, vocabulary and specification in order and verified all three on the next invocation.';
+v: 'An independent disposable actual Codex 0.174.0 supervised test on the agent-turn 0.11.0 candidate observed a 1,007-byte developer instruction and a 502-byte private context with the exact staged reader command. A signed read in the same attached worker broker obtained 643,835 bytes and matched all 2,914 distinct source triples. The model did not call a tool.';
+n: 'The Linux install job creates a virtual environment for deployment tests and installs rdflib 7.4.0, matching the publication script. The environment can use distribution-provided YAML and cryptography packages.';
+v: 'The install job on 06573f3 failed during deployment test discovery because rdflib was missing. A clean Ubuntu 24.04 container reproduced the missing import. The repaired environment passed all 48 deployment tests.';
+ev: <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/147243127350>,
+  <blob/main/.github/workflows/release-checks.yml>,
+  <pull/92>, <pull/92/files>, c:464304df6b283941782dd95a8f105f9eaa82e798, c:40d8a754d21cec64b112b37331e3366e6bcb4d0c,
+  b:crates\/cli\/src\/rdf_import.rs, b:crates\/domain\/src\/imports\/stage.rs,
+  ms:0044_rdf_staged_publications.sql, qa:rdf_stage.py, b:qa\/tests\/imports.rs, qa:agent_turn.py,
+  b:integrations\/agent-turn\/scripts\/read-ontology.py, b:integrations\/agent-turn\/plugin.json,
+  b:deploy\/cloudflare\/publish_ontology.py, <blob/main/deploy/cloudflare/tests/test_publish_ontology.py>,
+  st:, ht:, ot:.
+
+:history :includes :codexHookUpgradeChange.
+
+:codexHookUpgradeChange a pr:;
+l: 'feat(install): handle Codex hook trust during upgrades';
+no: 93; :url <pull/93>; s: 'merged';
+m: c:bc0ef489490837d8acaa1f841e089d801e4e0769; at: '2026-12-08T17:13:19Z'^^dt:;
+on: :codexHookUpgradeReview, :cliInstaller, hooks:, :verification, :reviewedPullRequestIntegration, rg:;
+n: 'Use the installed Codex hook status to distinguish enabled agent-turn hooks awaiting a user review. Leave trust changes in the Codex /hooks interface. Keep plugin installation explicit and perform it only after the CLI has been verified and installed. Verify the marketplace and installed copy against the Git tree identified by the verified CLI release commit before trusting the combined installation result. Recheck the complete hook manifest after optional interactive review or on a separate status check.';
+n: 'The reviewer guidance prefers agy with Neon and also accepts Claude Code with Opus. Use one reviewer in auto mode with access to run tests and record the reviewer, model, revision and findings. The head-conditional merge policy refers to this guidance.';
+v: 'Run bash -n setup.sh qa/installer.sh and bash qa/installer.sh. The isolated installer fixture checks attestation before Codex invocation, reports changed hooks without changing trust, stays quiet for trusted or absent hooks on a CLI-only upgrade, reports unknown readiness when Codex cannot answer, rejects changed or symlinked marketplace files and stale or changed plugin copies, and checks pending and trusted outcomes after an interactive terminal review. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the reconciled graphs.';
+ev: <pull/93>, <pull/93/files>, c:674df9de216c52d3b243a6c48b446a96f9a484ba, c:3c353b8a80ccd9c8ee486742689c7ba6e0b47489, c:68e4d75d654627e44812c5da65de567f2c291949,
+  <blob/main/AGENTS.md#build-and-review-preferences>, <blob/main/setup.sh>, qa:installer.sh,
+  <blob/main/integrations/agent-turn/README.md#install>, st:, ht:, ot:.
+
+:applyCurrentRepositoryReviewerPolicy a d:;
+l: 'Use a preferred reviewer and record review evidence';
+in: :codexHookUpgradeChange;
+on: :verification, :reviewedPullRequestIntegration;
+:supersedes :implementationReviewWorkflow, :authorizeReviewedPullRequestMerge;
+n: 'Prefer agy with Neon for the plan and implementation phases. Claude Code with Opus also satisfies review. Use one reviewer in auto mode with access to run tests. Record the reviewer, model, revision and findings. The current review, resolved blocking findings and passing required tests govern the authorization to merge the exact reviewed head.';
+ev: c:674df9de216c52d3b243a6c48b446a96f9a484ba,
+  <blob/674df9de216c52d3b243a6c48b446a96f9a484ba/AGENTS.md#build-and-review-preferences>.
+
+c:bef1f11020967043ff4ae580d9d90767356de04c a :Commit;
+l: 'Merge resumable RDF publication';
+:committedAt '2026-12-08T06:50:58Z'^^dt:;
+in: :resumableRdfPublicationChange;
+n: 'The published pull request head and the squash commit on main have the same Git tree.';
+ev: <pull/92>, c:929c3b13ab235974f3649efb161e6a2c772ee988.
+
+:history :includes :geasProjectionQualificationChange.
+
+:geasProjectionQualificationChange a pr:;
+l: 'test(qa): qualify the pinned Geas projection on both hosts';
+no: 94; :url <pull/94>; s: 'merged';
+m: c:4af5490e04ac115d75ff3026b99520c0b6006fcf; at: '2026-12-08T17:20:37Z'^^dt:;
+ev: <pull/94/files>, c:52d1fdcc1967444ef0ef3441fd447ae59882680f;
+i: 'tixology-har';
+f: :linkedRdfPublicationPlan, :resumableRdfPublicationChange;
+on: :geasProjectionQualification, :rdfImports, :verification, rg:;
+n: 'Restore the signed native SQLite and local workerd Geas fixture and its report on the main revision that added resumable RDF publication. Extend the evidence checks to reject overlapping quote matches. Compare unique source matches with the immutable evidence record and test rejection of a different quote. Pin the dependency lock for reproduction. Record the merges of PR 92 and PR 93 in the same history update. The host checks qualify the RDF fixture. Phase P still requires a linked task launch, delivered context and accepted completion trace.';
+v: 'Run the fixture unit tests and the signed qualification commands in the report. All seven unit tests passed. The host checks compare graph equivalence, evidence, signed replay receipts and the source version after rejected replacement. A replay of equivalent compact Turtle under the default policy skips the import and keeps source version 1.';
+v: 'All five CLI tests passed on each host at the staged fallback revision. The 2,049-statement CLI import produced a readable staged part and exported all 2,049 triples. The direct route returned 413. Both entry points accepted 256 distinct blank nodes and rejected 257.';
+ev: c:26e2083a88ed9a42a1925a054a63953c4512b767, <blob/main/qa/tests/cli.rs>;
+v: 'At 20 samples per measured operation, each host passed 341 signed requests. The full Turtle exports matched at 82,696 bytes. The original Geas export uses 63,889 bytes in the legacy request. Its lossless compact representation uses 34,366 request bytes.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-6d156a679c2a7bbfa0be0082494258c1ea2eeed40c0ac789e395cdd02a320249/turns?after=0>,
+  b:docs\/geas-projection-qualification.md, qa:fixtures\/geas-fluoridation.json,
+  qa:geas_fixture.py, qa:geas_qualification.py, qa:test_geas_qualification.py,
+  st:, ht:, ot:.
+
+:scopeGeasLegacyAndStagedPublication a d:;
+l: 'Use measured RDF limits to select the publication path';
+in: :geasProjectionQualificationChange;
+on: :geasProjectionQualification, :rdfImports, :resumableRdfPublication;
+n: 'Keep the pinned Geas export on the legacy import path while it fits the request and graph limits. A full-IRI export of the same graph exceeds the legacy request limit. Lossless prefix compaction measures the effect of serialization in the fixture. The repository history at 58aee62 contained 2,357 parsed triples and 353,859 expanded bytes. Repository graphs above the legacy graph limits require bounded staged publication.';
+ev: linkedRdfPlan:, c:58aee621324f66667dcd9d75fa985a611c3dfafe,
+  <pull/92>, b:docs\/geas-projection-qualification.md, qa:geas_qualification.py.

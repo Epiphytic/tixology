@@ -85,12 +85,13 @@ impl Operation<'_> {
         prepared: PreparedRdf,
     ) -> Result<Value, Failure> {
         let version = edit.expected_version + 1;
+        self.supersede_rdf_publication(&edit.destination, &edit.source)?;
         self.query(
-            "INSERT INTO import_graphs (destination, source, document, updated_at, version)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO import_graphs (destination, source, document, updated_at, version, staged)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0)
              ON CONFLICT (destination, source) DO UPDATE SET
                  document = excluded.document, updated_at = excluded.updated_at,
-                 version = excluded.version",
+                 version = excluded.version, staged = excluded.staged",
             &[
                 json!(edit.destination),
                 json!(edit.source),
@@ -104,14 +105,23 @@ impl Operation<'_> {
 
     pub(super) fn import_rdf(&self, input: Import) -> Result<Value, Failure> {
         let incoming = parse_graph(&input.content)?;
-        self.check_graph_terms(&incoming, &input.destination)?;
+        self.apply_import_graph(input, &incoming, false)
+    }
+
+    pub(super) fn apply_import_graph(
+        &self,
+        input: Import,
+        incoming: &HashSet<Triple>,
+        staged: bool,
+    ) -> Result<Value, Failure> {
+        self.check_graph_terms(incoming, &input.destination)?;
         let stored = self.load_import_graph(&input.destination, &input.source)?;
         let same = if let Some(stored) = &stored {
             let current = read_graph(&stored.document)?;
             // The old assertions may be retracted, so reauthorize their subjects
             // and references before comparing records or applying a policy.
             self.check_graph_terms(&current, &input.destination)?;
-            equivalent(&incoming, &current)?
+            equivalent(incoming, &current)?
         } else {
             false
         };
@@ -129,17 +139,24 @@ impl Operation<'_> {
             return Err(conflict(&input.source, "history graphs are immutable"));
         }
         if outcome != Outcome::Skipped {
+            self.supersede_rdf_publication(&input.destination, &input.source)?;
             self.query(
-                "INSERT INTO import_graphs (destination, source, document, updated_at)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO import_graphs (destination, source, document, updated_at, staged)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (destination, source) DO UPDATE SET
                      document = excluded.document, updated_at = excluded.updated_at,
-                     version = import_graphs.version + 1",
+                     version = import_graphs.version + 1,
+                     staged = excluded.staged",
                 &[
                     json!(input.destination),
                     json!(input.source),
-                    json!(serialize(incoming.iter())),
+                    json!(if staged {
+                        String::new()
+                    } else {
+                        serialize(incoming.iter())
+                    }),
                     json!(input.updated_at),
+                    json!(u8::from(staged)),
                 ],
             )?;
         }
@@ -155,6 +172,36 @@ impl Operation<'_> {
         Ok(
             json!({"turtle": self.visible_rdf_snapshot(&stored.document)?, "version": stored.version}),
         )
+    }
+
+    pub(super) fn visible_rdf_part(&self, document: &str) -> Result<String, Failure> {
+        let mut terms = HashMap::new();
+        let mut visible = String::new();
+        let parsed = document
+            .split_inclusive('\n')
+            .map(|line| {
+                NTriplesParser::new()
+                    .for_slice(line.as_bytes())
+                    .next()
+                    .ok_or_else(Failure::internal)?
+                    .map(|triple| (line, triple))
+                    .map_err(|_| Failure::internal())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for (line, triple) in &parsed {
+            let mut allowed = true;
+            for (iri, _) in iris(triple.as_ref()) {
+                match self.rdf_reference(iri, &mut terms) {
+                    Ok(_) => {}
+                    Err(error) if error.status == 404 => allowed = false,
+                    Err(error) => return Err(error),
+                }
+            }
+            if allowed {
+                visible.push_str(line);
+            }
+        }
+        Ok(visible)
     }
 
     pub(crate) fn visible_rdf_snapshot(&self, document: &str) -> Result<String, Failure> {
@@ -198,18 +245,54 @@ impl Operation<'_> {
             .collect())
     }
 
+    fn supersede_rdf_publication(&self, destination: &str, source: &str) -> Result<(), Failure> {
+        self.query(
+            "UPDATE rdf_publications SET superseded_at=?3
+             WHERE destination=?1 AND source=?2 AND version=(
+                 SELECT version FROM import_graphs WHERE destination=?1 AND source=?2 AND staged=1
+             )",
+            &[json!(destination), json!(source), json!(self.req.now)],
+        )?;
+        Ok(())
+    }
+
     fn load_import_graph(
         &self,
         destination: &str,
         source: &str,
     ) -> Result<Option<StoredGraph>, Failure> {
-        self.query(
-            "SELECT document, updated_at, version FROM import_graphs WHERE destination = ?1 AND source = ?2",
+        let Some(row) = self.query(
+            "SELECT document, updated_at, version, staged FROM import_graphs WHERE destination = ?1 AND source = ?2",
             &[json!(destination), json!(source)],
-        )?
-        .pop()
-        .map(|stored| serde_json::from_value(stored).map_err(|_| Failure::internal()))
-        .transpose()
+        )?.pop() else {
+            return Ok(None);
+        };
+        let staged = row["staged"] == 1;
+        let mut stored: StoredGraph =
+            serde_json::from_value(row).map_err(|_| Failure::internal())?;
+        if staged {
+            let rows = self.query(
+                "SELECT publication.parts, data.turtle
+                 FROM rdf_publications publication LEFT JOIN rdf_publication_parts data
+                   USING(destination,source,version)
+                 WHERE publication.destination = ?1 AND publication.source = ?2 AND publication.version = ?3
+                 ORDER BY data.part",
+                &[json!(destination), json!(source), json!(stored.version)],
+            )?;
+            let count = rows
+                .first()
+                .and_then(|row| row["parts"].as_u64())
+                .ok_or_else(Failure::internal)? as usize;
+            if count > 0 && rows.len() != count {
+                return Err(Failure::internal());
+            }
+            for part in rows.into_iter().take(count) {
+                stored
+                    .document
+                    .push_str(part["turtle"].as_str().ok_or_else(Failure::internal)?);
+            }
+        }
+        Ok(Some(stored))
     }
 
     fn check_graph_terms(&self, graph: &HashSet<Triple>, destination: &str) -> Result<(), Failure> {
@@ -310,7 +393,7 @@ fn parse_graph(content: &str) -> Result<HashSet<Triple>, Failure> {
     Ok(graph)
 }
 
-fn read_graph(document: &str) -> Result<HashSet<Triple>, Failure> {
+pub(super) fn read_graph(document: &str) -> Result<HashSet<Triple>, Failure> {
     NTriplesParser::new()
         .for_slice(document.as_bytes())
         .collect::<Result<_, _>>()

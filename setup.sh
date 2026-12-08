@@ -6,12 +6,282 @@ fail() {
     exit 1
 }
 
+codex_hook_status() {
+    python3 - "$1" "$2" <<'PYTHON'
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import time
+
+
+def list_hooks(cwd):
+    with subprocess.Popen(
+        ["codex", "app-server", "--listen", "stdio://"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as server:
+        deadline = time.monotonic() + 5
+        pending = b""
+
+        def request(method, params, request_id=None):
+            nonlocal pending
+            message = {"method": method, "params": params}
+            if request_id is not None:
+                message["id"] = request_id
+            server.stdin.write(json.dumps(message).encode() + b"\n")
+            server.stdin.flush()
+            if request_id is None:
+                return None
+            while True:
+                while b"\n" in pending:
+                    line, pending = pending.split(b"\n", 1)
+                    response = json.loads(line)
+                    if response.get("id") == request_id:
+                        return response["result"]
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([server.stdout], [], [], remaining)[0]:
+                    raise TimeoutError
+                chunk = os.read(server.stdout.fileno(), 65536)
+                if not chunk or len(pending) + len(chunk) > 4 * 1024 * 1024:
+                    raise ValueError("Incomplete Codex response")
+                pending += chunk
+
+        try:
+            request("initialize", {"clientInfo": {"name": "tix-setup", "version": "1"}}, 0)
+            request("initialized", {})
+            return request("hooks/list", {"cwds": [cwd]}, 1)["data"]
+        finally:
+            server.kill()
+
+
+strict, installed = sys.argv[1:]
+try:
+    cwd = os.getcwd()
+    entries = list_hooks(cwd)
+    if len(entries) != 1 or Path(entries[0]["cwd"]).resolve() != Path(cwd):
+        raise ValueError("Unexpected Codex working directory")
+    entry = entries[0]
+    hooks = [
+        hook for hook in entry["hooks"]
+        if hook["source"] == "plugin" and hook.get("pluginId") == "agent-turn@tixology"
+        and hook["enabled"]
+    ]
+    if strict == "yes":
+        if entry["errors"] or not hooks:
+            raise ValueError("Expected enabled Codex hooks")
+        sources = {Path(hook["sourcePath"]).resolve() for hook in hooks}
+        if len(sources) != 1:
+            raise ValueError("Unexpected plugin hook sources")
+        manifest = sources.pop()
+        if installed and manifest != (Path(installed) / "hooks" / "hooks.json").resolve():
+            raise ValueError("Unexpected installed plugin path")
+        definitions = json.loads(manifest.read_text())["hooks"]
+        expected = Counter({
+            event.lower(): sum(len(group["hooks"]) for group in groups)
+            for event, groups in definitions.items()
+        })
+        if Counter(hook["eventName"].lower() for hook in hooks) != expected:
+            raise ValueError("Incomplete enabled plugin hooks")
+    waiting = []
+    for hook in hooks:
+        status = hook["trustStatus"]
+        if status in ("untrusted", "modified"):
+            event = hook["eventName"]
+            if not event.isascii() or not event.isalpha():
+                raise ValueError("Invalid hook event")
+            waiting.append(f"{event} ({status})")
+        elif strict == "yes" and status != "trusted":
+            raise ValueError("Unexpected plugin hook trust status")
+except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    sys.exit(1)
+
+if waiting:
+    print("tix setup: Codex requires review of agent-turn@tixology hooks:", file=sys.stderr)
+    for hook in waiting:
+        print(f"  {hook}", file=sys.stderr)
+    print(
+        "Start a fresh Codex session and open /hooks. "
+        "Review each listed hook and trust it there if you approve.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+PYTHON
+}
+
+codex_readiness() {
+    local strict=$1 installed=$2 review=$3 status=0
+    if command -v codex >/dev/null 2>&1; then
+        if command -v python3 >/dev/null 2>&1; then
+            codex_hook_status "$strict" "$installed" || status=$?
+        else
+            status=1
+        fi
+        if [[ "$strict" == no && "$status" == 1 ]]; then
+            printf 'tix setup: Codex hook readiness is unknown. Open /hooks in Codex to check.\n' >&2
+        fi
+    else
+        status=1
+    fi
+    if [[ "$status" == 2 && "$review" == yes ]]; then
+        if [[ -t 0 && -t 1 ]]; then
+            printf 'Opening Codex. Open /hooks to review agent-turn@tixology. Exit Codex to check the result.\n'
+            if PYTHONDONTWRITEBYTECODE=1 codex; then
+                status=0
+                codex_hook_status "$strict" "$installed" || status=$?
+            else
+                status=1
+            fi
+        else
+            printf 'tix setup: interactive Codex review requires a terminal.\n' >&2
+        fi
+    fi
+    if [[ "$strict" == yes && "$status" != 0 ]]; then
+        printf 'tix setup: agent-turn@tixology is not ready. Use /hooks in Codex, then run "bash setup.sh --check-codex-hooks" in this directory.\n' >&2
+        return 1
+    fi
+}
+
+verify_codex_release() {
+    python3 - "$@" <<'PYTHON'
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+
+checkout, revision, cache = sys.argv[1:]
+checkout = Path(checkout)
+marketplace = checkout / ".agents/plugins/marketplace.json"
+plugin = checkout / "integrations/agent-turn"
+
+
+def git(*args):
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", str(checkout), *args],
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def require_real_path(path):
+    if path != path.resolve(strict=True):
+        raise ValueError("Symlink in a release path")
+
+
+def verify_plugin(root, expected):
+    require_real_path(root)
+    found = set()
+    for directory, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = Path(directory) / name
+            if path.is_symlink():
+                raise ValueError("Symlink in the plugin")
+        for name in files:
+            path = Path(directory) / name
+            key = path.relative_to(root)
+            if key not in expected or not stat.S_ISREG(path.stat().st_mode):
+                raise ValueError("Unexpected plugin file")
+            if path.read_bytes() != expected[key]:
+                raise ValueError("Changed plugin file")
+            found.add(key)
+    if found != expected.keys():
+        raise ValueError("Missing plugin files")
+
+
+try:
+    require_real_path(marketplace)
+    expected = {}
+    entries = git(
+        "ls-tree", "-rz", revision, "--", ".agents/plugins/marketplace.json",
+        "integrations/agent-turn",
+    ).split(b"\0")
+    marketplace_found = False
+    for entry in filter(None, entries):
+        metadata, filename = entry.split(b"\t", 1)
+        mode, kind, oid = metadata.split()
+        if kind != b"blob" or mode not in (b"100644", b"100755"):
+            raise ValueError("Unsupported file in the release tree")
+        path = checkout / os.fsdecode(filename)
+        content = git("cat-file", "blob", oid.decode())
+        if path == marketplace:
+            marketplace_found = True
+            if marketplace.read_bytes() != content:
+                raise ValueError("Changed marketplace")
+        else:
+            expected[path.relative_to(plugin)] = content
+    if not marketplace_found or Path("hooks/hooks.json") not in expected:
+        raise ValueError("Missing marketplace or hook manifest")
+    verify_plugin(plugin, expected)
+    if cache:
+        verify_plugin(Path(cache), expected)
+except (OSError, ValueError, subprocess.SubprocessError):
+    sys.exit(1)
+PYTHON
+}
+
+install_codex_plugin() {
+    local checkout=$1 revision=$2 result installed
+    command -v codex >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 &&
+        command -v git >/dev/null 2>&1 ||
+        fail "The CLI is installed. Install Codex, Git and Python 3 to install the agent-turn plugin."
+    verify_codex_release "$checkout" "$revision" "" ||
+        fail "The CLI is installed, but the marketplace or plugin checkout does not match the attested release. Use a checkout of $revision."
+    result=$(codex plugin marketplace add "$checkout" --json) ||
+        fail "The CLI is installed, but the Codex marketplace registration failed."
+    python3 -c '
+import json, sys
+from pathlib import Path
+value = json.load(sys.stdin)
+root = Path(value["installedRoot"]).resolve(strict=True)
+sys.exit(0 if value["marketplaceName"] == "tixology" and root == Path(sys.argv[1]) else 1)
+' "$checkout" <<< "$result" ||
+        fail "The CLI is installed, but Codex did not select the requested Tixology marketplace."
+    result=$(codex plugin add agent-turn@tixology --json) ||
+        fail "The CLI is installed, but the Codex plugin install failed."
+    installed=$(python3 -c '
+import json, sys
+from pathlib import Path
+value = json.load(sys.stdin)
+if value["pluginId"] != "agent-turn@tixology":
+    sys.exit(1)
+print(Path(value["installedPath"]).resolve(strict=True))
+' <<< "$result") || fail "The CLI is installed, but Codex did not return the Tixology plugin location."
+    verify_codex_release "$checkout" "$revision" "$installed" ||
+        fail "The CLI is installed, but the installed Codex plugin differs from the attested release. Refresh the plugin in Codex and rerun setup."
+    printf '%s\n' "$installed"
+}
+
 main() {
     local repo=Epiphytic/tixology
     local host=github.com
     local source_ref=refs/heads/main
     local install_dir="${TIX_INSTALL_DIR:-${HOME:?Set HOME or TIX_INSTALL_DIR}/.local/bin}"
     local os arch platform asset tag object_type object_sha tag_depth=0
+    local codex_checkout= review_codex=no installed_plugin=
+
+    case "${1:-}" in
+        --check-codex-hooks|--review-codex-hooks)
+            [[ "$#" == 1 ]] || fail "Specify one Codex hook operation."
+            [[ "$1" != --review-codex-hooks ]] || review_codex=yes
+            codex_readiness yes "" "$review_codex"
+            return
+            ;;
+        --codex-plugin)
+            [[ "$#" == 2 || ( "$#" == 3 && "$3" == --review-codex-hooks ) ]] ||
+                fail "Usage: bash setup.sh --codex-plugin TIXOLOGY_CHECKOUT [--review-codex-hooks]"
+            [[ "$#" != 3 ]] || review_codex=yes
+            codex_checkout=$(cd -- "$2" && pwd -P) || fail "Cannot open the Codex marketplace checkout."
+            [[ -f "$codex_checkout/.agents/plugins/marketplace.json" &&
+                -f "$codex_checkout/integrations/agent-turn/hooks/hooks.json" ]] ||
+                fail "Cannot find the Tixology Codex marketplace and plugin in $codex_checkout."
+            ;;
+        '') ;;
+        *) fail "Usage: bash setup.sh [--codex-plugin TIXOLOGY_CHECKOUT [--review-codex-hooks]]" ;;
+    esac
 
     case "$install_dir" in
         /*) ;;
@@ -96,6 +366,19 @@ main() {
         if ! (cd / && "$install_dir/tix" workflow catalog upgrade </dev/null >/dev/null); then
             printf 'tix setup: warning: the CLI is installed, but the workflow catalog update failed. Run "tix workflow catalog upgrade" to retry.\n' >&2
         fi
+    fi
+    if [[ -n "$codex_checkout" ]]; then
+        installed_plugin=$(install_codex_plugin "$codex_checkout" "$object_sha") || exit 1
+        local readiness=0
+        codex_readiness yes "$installed_plugin" "$review_codex" || readiness=$?
+        verify_codex_release "$codex_checkout" "$object_sha" "$installed_plugin" ||
+            fail "The CLI is installed, but the marketplace checkout or installed Codex plugin differs from the attested release."
+        if [[ "$readiness" != 0 ]]; then
+            printf 'tix setup: rerun "bash setup.sh --codex-plugin CHECKOUT" to verify the release again after review.\n' >&2
+            return "$readiness"
+        fi
+    else
+        codex_readiness no "" no
     fi
     case ":${PATH:-}:" in
         *":$install_dir:"*) ;;
