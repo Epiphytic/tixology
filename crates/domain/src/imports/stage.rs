@@ -1,3 +1,4 @@
+use oxttl::NTriplesParser;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -20,6 +21,7 @@ const TTL: i64 = 7 * 24 * 60 * 60;
 const MAX_OPEN_PER_OWNER: i64 = 2;
 const MAX_OPEN_PER_PROJECT: i64 = 8;
 const MAX_RECEIPTS_PER_PROJECT: i64 = 1024;
+const STAGE_GC_BATCH: usize = 16;
 const ARCHIVE_GRACE: i64 = 30 * 24 * 60 * 60;
 const ARCHIVE_GC_BATCH: usize = 16;
 
@@ -294,13 +296,24 @@ impl Operation<'_> {
             return self.stage_response(&stage);
         }
 
+        // A retry can reuse its expired deterministic ID even when there
+        // are enough older receipts to fill the regular sweep.
         self.query(
-            "DELETE FROM rdf_stages WHERE expires_at <= ?1 OR (
+            "DELETE FROM rdf_stages WHERE id=?1 AND expires_at<=?2",
+            &[json!(id), json!(self.req.now)],
+        )?;
+        self.query(
+            "DELETE FROM rdf_stages WHERE id IN (
+                SELECT id FROM rdf_stages WHERE expires_at<=?1 ORDER BY expires_at LIMIT ?2
+            )",
+            &[json!(self.req.now), json!(STAGE_GC_BATCH - 1)],
+        )?;
+        self.query(
+            "DELETE FROM rdf_stages WHERE expires_at>?1 AND
                 automatic=1 AND version IS NULL AND expected_version<>coalesce((
                     SELECT version FROM import_graphs current
                     WHERE current.destination=rdf_stages.destination AND current.source=rdf_stages.source
-                ),0)
-            )",
+                ),0)",
             &[json!(self.req.now)],
         )?;
         self.reap_unpinned_rdf_publications()?;
@@ -309,8 +322,8 @@ impl Operation<'_> {
                 "SELECT count(*) AS receipts,
                 count(*) FILTER (WHERE version IS NULL) AS open,
                 count(*) FILTER (WHERE version IS NULL AND owner = ?1) AS owned
-             FROM rdf_stages",
-                &[json!(self.req.principal)],
+             FROM rdf_stages WHERE expires_at>?2",
+                &[json!(self.req.principal), json!(self.req.now)],
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
@@ -357,6 +370,20 @@ impl Operation<'_> {
         let content = std::str::from_utf8(&self.req.body)
             .map_err(|_| Failure::bad_request("RDF part is not UTF-8"))?;
         if stage.version.is_none() {
+            let count_mismatch =
+                || Failure::bad_request("RDF part statement count does not match manifest");
+            let declared = descriptor.statements as usize;
+            let mut count = 0;
+            for statement in NTriplesParser::new().for_slice(content.as_bytes()) {
+                statement.map_err(|_| Failure::bad_request("invalid staged N-Triples part"))?;
+                count += 1;
+                if count > declared {
+                    return Err(count_mismatch());
+                }
+            }
+            if count != declared {
+                return Err(count_mismatch());
+            }
             self.query(
                 "INSERT INTO rdf_stage_parts(stage_id,part,turtle) VALUES(?1,?2,?3)
                 ON CONFLICT(stage_id,part) DO NOTHING",
