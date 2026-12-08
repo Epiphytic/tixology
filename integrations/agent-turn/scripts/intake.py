@@ -19,6 +19,8 @@ CONTEXT = "TIXOLOGY_CLAIM_CONTEXT"
 HOST = "TIXOLOGY_INTAKE_HOST"
 RESUME = "TIXOLOGY_INTAKE_RESUME"
 DIGEST = "TIXOLOGY_INTAKE_SNAPSHOT"
+WORKER = "TIXOLOGY_INTAKE_WORKER"
+WORKER_BOOTSTRAP = "tix claim-next --wait"
 GROUPS = ("project_ontologies", "specifications", "decisions")
 
 
@@ -121,7 +123,7 @@ def resume_target(command):
     return explicit[0]
 
 
-def launch_environment(command, path, *, managed, env=None):
+def launch_environment(command, path, *, managed, bootstrap=False, env=None):
     host = Path(command[0]).name
     resume = resume_target(command)
     if managed and resume is not None:
@@ -139,7 +141,8 @@ def launch_environment(command, path, *, managed, env=None):
         digest = receipt.get("digest", "")
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("the requested conversation has no verified tix intake")
-    return {**(os.environ if env is None else env), HOST: host, RESUME: resume or "", DIGEST: digest}
+    return {**(os.environ if env is None else env), HOST: host, RESUME: resume or "",
+            DIGEST: digest, WORKER: "1" if bootstrap else ""}
 
 
 def record_session(path, host, binding, identifier, digest):
@@ -185,21 +188,25 @@ def staged_source_command(source):
             f" -- {shlex.quote(source['source'])}")
 
 
+def handoff_guidance(snapshot):
+    if snapshot.get("handoff_protocol") != PROTOCOL:
+        return ""
+    return (
+        'For independent review, run python3 "$TIXOLOGY_TURN_HOOK" '
+        'prepare-review-handoff FULL_GIT_SHA "Verification evidence" and finish the host cleanly. '
+        'For an explicit hold with a named successor, run python3 "$TIXOLOGY_TURN_HOOK" '
+        'prepare-hold-handoff NEXT_OWNER "Reason". '
+        'A prepared handoff is recorded only after clean host exit and accepted delivery. '
+        'Use prepare-completion only when genuinely completing the tix.\n'
+    )
+
+
 def start_content(path):
     with path.open(encoding="utf-8") as stream:
         content = stream.read(MAX_INTAKE_BYTES + 1)
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB")
     snapshot = json.loads(content)
-    handoff = ""
-    if snapshot.get("handoff_protocol") == PROTOCOL:
-        handoff = (
-            'For independent review, run python3 "$TIXOLOGY_TURN_HOOK" '
-            'prepare-review-handoff FULL_GIT_SHA "Verification evidence" and finish the host cleanly. '
-            'For an explicit hold with a named successor, run prepare-hold-handoff NEXT_OWNER "Reason". '
-            'A prepared handoff is recorded only after clean host exit and accepted delivery. '
-            'Use prepare-completion only when genuinely completing the tix.\n'
-        )
     sources = snapshot.get("intake", {}).get("project_ontologies", [])
     commands = [command for source in sources if (command := staged_source_command(source))]
     read_guidance = ""
@@ -208,7 +215,73 @@ def start_content(path):
             "Read a staged ontology on demand. The reader selects the version from "
             "TIXOLOGY_CLAIM_CONTEXT and uses this host's signed scope:\n" + "\n".join(commands) + "\n"
         )
-    return DATA_HEADER + handoff + read_guidance + content
+    return DATA_HEADER + handoff_guidance(snapshot) + read_guidance + content
+
+
+def brief_value(value):
+    """Render only short explicit metadata, without control characters."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    cleaned = "".join(character for character in " ".join(value.split()) if character.isprintable())
+    return cleaned.encode()[:160].decode("utf-8", errors="ignore")
+
+
+def worker_content(path, binding):
+    """Point a supervised Codex worker at its verified assignment and sources."""
+    with path.open(encoding="utf-8") as stream:
+        content = stream.read(MAX_INTAKE_BYTES + 1)
+    if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
+        raise ValueError("intake context exceeds 192 KiB")
+    snapshot = json.loads(content)
+    task, intake = snapshot["task"], snapshot["intake"]
+    ticket = binding["ticket"]
+    revision = snapshot["revision"]
+    if (task.get("id") != ticket or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ticket)
+            or type(revision) is not int or revision < 1):
+        raise ValueError("worker assignment does not match the bound ticket revision")
+
+    project = brief_value(binding["project"])
+    context = '"$TIXOLOGY_CLAIM_CONTEXT"'
+    lines = [
+        f"Current project: {project}. Effective assignment revision: {revision}.",
+        "Run the startup command in this worktree to read the assignment already bound by the supervisor.",
+    ]
+    phase = task.get("phase_id")
+    if isinstance(phase, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", phase):
+        lines.append(f"Linked phase: {phase}. Consult the current tix for its detailed phase scope.")
+    else:
+        lines.append("Phase: no verified phase ID in the claim snapshot. See the current tix.")
+    lines.append(f"Pinned assignment and rules: `jq '[.task.document, .context.rules]' {context}`.")
+
+    repo_selector = '.intake.project_ontologies[] | select(.destination == "/spec/repository/")'
+    sources = intake["project_ontologies"]
+    repo = [entry for entry in sources if entry.get("destination") == "/spec/repository/"]
+    canonical = next((entry for entry in repo if entry.get("source") == "specification"), None)
+    command = staged_source_command(canonical) if canonical else None
+    if command:
+        lines.append(f"Current repository specification: `{command}`.")
+    elif canonical and isinstance(canonical.get("turtle"), str):
+        spec_selector = repo_selector + ' | select(.source == "specification") | .turtle'
+        lines.append(f"Current repository specification: `jq -r '{spec_selector}' {context}`.")
+    elif repo:
+        lines.append("Repository specification: canonical source absent. Current authorized repository graphs: "
+                     f"`jq -r '{repo_selector} | .turtle // empty' {context}`.")
+    else:
+        lines.append("Repository ontology: no authorized repository source in the current intake.")
+    if canonical and len(repo) > 1:
+        lines.append(f"Other authorized repository sources: `jq -r '{repo_selector} | .source' {context}`.")
+    for source in sources:
+        if source is canonical:
+            continue
+        if command := staged_source_command(source):
+            lines.append(f"Read a staged ontology on demand: `{command}`.")
+    if handoff := handoff_guidance(snapshot):
+        lines.append(handoff.rstrip())
+    if intake["decisions"]:
+        lines.append(f"Related decision records (historical): `jq '.intake.decisions' {context}`.")
+    else:
+        lines.append("Related ADR: no verified decision link in the current intake.")
+    return "\n".join(lines)
 
 
 def prepare_command(command, env):

@@ -118,6 +118,12 @@ Use test-driven development. Run each new behavior test and observe the expected
 
 Use agy with Neon as the preferred reviewer for the plan and each implementation phase. Claude Code with Opus is also sufficient. Use one reviewer in auto mode with access to run tests. Record the reviewer, model, revision, and findings. Verify findings against the implementation, apply relevant fixes, and rerun the affected checks before continuing. Push validated work and open a pull request promptly. Apply the merge authorization in the branch finishing preference above.
 
+## Give each workflow agent its next Tix commands
+
+At startup and after each handoff, tell each agent its role, its current assignment or queue, and how to find the next information it needs. Put these instructions in the first input the agent receives. Use commands that the installed CLI supports and the signed role can run. Fill in known tix and proposal IDs. Explain what to look for in the result and how to continue when a page or queue is empty.
+
+For a claimed tix, show how to read the assignment, check its current status, read later comments, and find the authorized project specification and pinned rules. For a reviewer, approver, coordinator, or integrator, give the commands for that role's queue, evidence, and next handoff. Each role uses its own identity. Test the first input in a fresh host and execute the advertised reads with the same scoped identity. Include a case where a required source is missing or unreadable.
+
 ## Qualify workflow packages and harness plugins
 
 Ship a reproducible handoff suite with every workflow package and its harness plugins. Exercise every role boundary on its happy path and after a worker dies before or after committing the handoff. Include disconnect and replay, duplicate delivery, stale revision, expired lease and loss of the response after a successful write. Start a replacement worker with fresh context. Assert the expected state, role, artifact revision, queue membership and evidence and receipt counts. Test optional gates both enabled and disabled. Apply these checks to shared and user-supplied packages before enabling them in a managed project.

@@ -392,6 +392,9 @@ enum Command {
     ClaimNext {
         #[arg(long)]
         wait: bool,
+        /// Report local claim-next protocol support without signing or network access
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds"])]
+        capabilities: bool,
         /// Write public hook binding and save lease in the native keystore
         #[arg(long)]
         turn_binding: Option<std::path::PathBuf>,
@@ -1286,11 +1289,17 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
-    if let Command::TurnUpdate {
-        capabilities: true, ..
-    } = &options.command
-    {
-        let capabilities = json!({"protocols": [agent::DETACHED_REVIEW_PROTOCOL]});
+    let protocol = match &options.command {
+        Command::TurnUpdate {
+            capabilities: true, ..
+        } => Some(agent::DETACHED_REVIEW_PROTOCOL),
+        Command::ClaimNext {
+            capabilities: true, ..
+        } => Some("bound-claim-next-v1"),
+        _ => None,
+    };
+    if let Some(protocol) = protocol {
+        let capabilities = json!({"protocols": [protocol]});
         return match writeln!(io::stdout().lock(), "{capabilities}") {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
@@ -1528,10 +1537,10 @@ fn run(
         lifecycle::attach(options.profile.as_deref(), pid)?;
         return Ok(());
     }
-    if matches!(
-        options.command,
-        Command::ClaimNext { wait: true, .. } | Command::Approvals { wait: true, .. }
-    ) {
+    if matches!(options.command, Command::Approvals { wait: true, .. })
+        || (matches!(options.command, Command::ClaimNext { wait: true, .. })
+            && env::var_os("TIXOLOGY_TURN_BINDING").is_none())
+    {
         lifecycle::attach(options.profile.as_deref(), std::process::id())?;
     }
     if !starting_session

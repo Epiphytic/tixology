@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 import sys
 
-from intake import CONTEXT, DIGEST, HOST, RESUME, record_session, session_id, start_content, startup_marker
+from intake import (CONTEXT, DIGEST, HOST, RESUME, WORKER, record_session, session_id,
+                    start_content, startup_marker, worker_content)
 from turn_binding import read_binding
 
 
@@ -23,15 +24,19 @@ def startup(event, env):
     if not session_id(session):
         return {}
     resume = env.get(RESUME)
-    if resume:
-        if session != resume:
-            return {}
-    elif agy or event.get("source") == "startup":
-        path = Path(env["TIXOLOGY_TURN_BINDING"])
-        record_session(path, host, read_binding(path), session, env[DIGEST])
-    else:
+    if resume and session != resume:
         return {}
-    message = None if host == "claude" else start_content(Path(context))
+    if not resume and not agy and event.get("source") != "startup":
+        return {}
+    if not resume or (host == "codex" and env.get(WORKER) == "1"):
+        path = Path(env["TIXOLOGY_TURN_BINDING"])
+        binding = read_binding(path)
+    if host == "codex" and env.get(WORKER) == "1":
+        message = worker_content(Path(context), binding)
+    else:
+        message = None if host == "claude" else start_content(Path(context))
+    if not resume:
+        record_session(path, host, binding, session, env[DIGEST])
     startup_marker(context).touch(mode=0o600, exist_ok=True)
     if message is None:
         return {}

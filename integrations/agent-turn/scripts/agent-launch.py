@@ -10,10 +10,10 @@ import sys
 import tempfile
 
 from activity import begin_host
-from codex_preflight import signing_preflight
+from codex_preflight import require_bound_claim_read, signing_preflight, worker_command
 from detached_handoff import load as load_handoff
 from intake import (
-    CONTEXT, HOSTS, launch_environment, prepare_command, read_context, read_result,
+    CONTEXT, HOSTS, WORKER_BOOTSTRAP, launch_environment, prepare_command, read_context, read_result,
     require_startup, resume_target, save_payload,
 )
 from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready
@@ -162,10 +162,17 @@ def main(arguments):
     if options.loop and host_name != "codex" and resume_target(host):
         raise ValueError("a managed tix worker requires a fresh host context")
     if supervised:
+        bootstrap = False
+        if host_name == "codex":
+            host = worker_command(host)
+            bootstrap = host[-1] == WORKER_BOOTSTRAP
+            if bootstrap:
+                require_bound_claim_read(binary)
+
         def launch_ticket(env, binding):
             signing_preflight(binary, host, env)
             if host_name in HOSTS:
-                env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, env=env)
+                env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, bootstrap=bootstrap, env=env)
             return launch(binary, "--attached-host", prepare_command(host, env), env, activity_host=host, binding=binding)
 
         return serve(binary, options.loop, options.max_tickets,
