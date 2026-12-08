@@ -52,7 +52,7 @@ def publish(args):
     cli = [args.tix, "--origin", args.origin, "--project", args.project]
     if args.profile:
         cli.extend(["--profile", args.profile])
-    for name in ("specification", "vocabulary", "history"):
+    for name in ("history", "vocabulary", "specification"):
         path = "docs/ontology/" + name + ".ttl"
         raw = subprocess.check_output(["git", "-C", repo, "show", f"{revision}:{path}"])
         immutable = name == "history"
