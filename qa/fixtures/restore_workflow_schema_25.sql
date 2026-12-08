@@ -1,4 +1,11 @@
 -- Test fixture for projects with no managed role attempts.
+-- Remove the schema 44 publication objects before replaying migrations.
+DROP INDEX rdf_publication_pins;
+DROP TABLE rdf_publication_parts;
+DROP TABLE rdf_publications;
+DROP TABLE rdf_stage_parts;
+DROP TABLE rdf_stages;
+ALTER TABLE import_graphs DROP COLUMN staged;
 DROP TRIGGER IF EXISTS workflow_task_coverage_dependency_guard;
 DROP TRIGGER IF EXISTS workflow_builder_claim_task_coverage_guard;
 DROP TRIGGER IF EXISTS workflow_task_coverage_covering_closed;
