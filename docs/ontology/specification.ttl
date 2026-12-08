@@ -1779,16 +1779,24 @@ r:seeAlso :hostDeliveryQualification.
 :hostDeliveryQualification a k:;
 u: :verification;
 l: 'Synthetic qualification of ordered host request inputs';
-c: 'The in-memory QA fixture projects decoded synthetic request events in system and message order, associates child attempts with an explicit handoff map, preserves separate request attempt IDs, and retains only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps. Phase P still requires an authentic Claude child join and pre-persistence redaction evidence from a first receiver, plus qualifying assembled delivery evidence for Codex.';
+c: 'The in-memory QA fixture projects decoded synthetic request events in system and message order, associates child attempts with an explicit handoff map, preserves separate request attempt IDs, and retains only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps. Phase P still requires an authentic Claude child join and pre-persistence redaction evidence from a first receiver, plus qualifying assembled delivery evidence for managed Codex providers. The disposable Codex provider probe qualifies a synthetic parent and child run.';
 i: qa:host_delivery_contract.py;
 t: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md;
-r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery,:claudeOtlpMetadataPreflight.
+r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery,:claudeOtlpMetadataPreflight, :codexDisposableProviderDelivery.
+
+:codexDisposableProviderDelivery a k:;
+u: :hostDeliveryQualification;
+l: 'Observe a disposable Codex provider request';
+c: 'Run Codex with a loopback Responses provider and synthetic inputs. Match a child thread and turn to its parent thread and turn. Preserve approved input text in delivery order with SHA-256 digests. Bound the incoming request before reading it. Mark each omitted document span around an approved fixture line. Redact tool payloads and the opaque child handoff before encoding. Verify the exact synthetic handoff marker and retain only its Boolean match. Report incremental input and missing correlation as gaps. The probe qualifies the disposable provider only.';
+i: qa:codex_delivery_probe.py, qa:host_delivery_contract.py;
+t: qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md;
+r:seeAlso :codexDisposableDeliveryChange.
 
 :claudeOtlpMetadataPreflight a k:;
 u: :hostDeliveryQualification;
 l: 'Claude Code metadata-only OTLP preflight';
 c: 'The QA preflight starts a disposable Claude Code session and sets its launcher content logging flags to off. Managed settings can override launcher flags. A receiver on 127.0.0.1 processes OTLP logs in memory. The preflight requires a successful session and a user_prompt event with the random probe marker. It rejects recognized body events and unredacted content attributes in matching records. It rejects unknown attributes on the matching user_prompt event. It discards session output and received event data.';
-c: 'Keep inline request bodies disabled until an authorized disposable profile or host permits loopback export and the metadata preflight succeeds. Phase P requires Claude parent and child request evidence with a verified handoff and redaction before persistence. Codex requires evidence of assembled requests before raw persistence. The Phase P exit gate also requires completion, retry, timing, and profiling overhead evidence from real host runs. Phase 0 starts after the Phase P exit gate passes.';
+c: 'Keep inline request bodies disabled until an authorized disposable profile or host permits loopback export and the metadata preflight succeeds. Phase P requires Claude parent and child request evidence with a verified handoff and redaction before persistence. Managed Codex delivery requires evidence of assembled requests before raw persistence. The Phase P exit gate also requires completion, retry, timing, and profiling overhead evidence from real host runs. Phase 0 starts after the Phase P exit gate passes.';
 i: qa:claude_delivery_preflight.py;
 t: qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md;
 r:seeAlso :requireClaudeOtlpMetadataPreflight.

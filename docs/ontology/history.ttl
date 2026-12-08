@@ -5000,6 +5000,19 @@ in: :resumableRdfPublicationChange;
 n: 'The published pull request head and the squash commit on main have the same Git tree.';
 ev: <pull/92>, c:929c3b13ab235974f3649efb161e6a2c772ee988.
 
+:history :includes :legacyWorkflowUpgradeFixtureChange.
+
+:legacyWorkflowUpgradeFixtureChange a pr:;
+l: 'test(qa): restore pre-publication schema in upgrade fixtures';
+no: 97; :url <pull/97>; s: 'open';
+f: :resumableRdfPublicationChange, :geasProjectionQualificationChange;
+on: :resumableRdfPublication, :workflowRuntimePinning, :verification, rg:;
+n: 'The shared historical workflow fixture removes the migration 44 publication tables, index and staged column before replaying newer migrations. The fixture removes dependent objects first. This change updates test setup and records the merges of PR 94 and PR 95.';
+v: 'The native schema_23_pin_migration_is_atomic_and_preserves_existing_rows test failed with a duplicate staged column before the fixture change and passed afterward. The workerd SQLite storage fixture uses the same restoration SQL.';
+ev: <pull/97>, <pull/97/files>, c:464b3d857bbe3795a41715215be11d364b68140f,
+  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+  b:crates\/native\/src\/store.rs, <blob/main/crates/worker/tests/local.py>, <blob/main/migrations/0044_rdf_staged_publications.sql>, st:, ht:.
+
 :history :includes :geasProjectionQualificationChange.
 
 :geasProjectionQualificationChange a pr:;
@@ -5028,15 +5041,17 @@ n: 'Keep the pinned Geas export on the legacy import path while it fits the requ
 ev: linkedRdfPlan:, c:58aee621324f66667dcd9d75fa985a611c3dfafe,
   <pull/92>, b:docs\/geas-projection-qualification.md, qa:geas_qualification.py.
 
-:history :includes :legacyWorkflowUpgradeFixtureChange.
+:history :includes :codexDisposableDeliveryChange.
 
-:legacyWorkflowUpgradeFixtureChange a pr:;
-l: 'test(qa): restore pre-publication schema in upgrade fixtures';
-no: 97; :url <pull/97>; s: 'open';
-f: :resumableRdfPublicationChange, :geasProjectionQualificationChange;
-on: :resumableRdfPublication, :workflowRuntimePinning, :verification, rg:;
-n: 'The shared historical workflow fixture removes the migration 44 publication tables, index and staged column before replaying newer migrations. The fixture removes dependent objects first. This change updates test setup and records the merge of PR 94.';
-v: 'The native schema_25_upgrade_preserves_legacy_artifact_and_guards_attempt_state test failed with a duplicate staged column before the fixture change and passed afterward. The workerd SQLite storage fixture uses the same restoration SQL.';
-ev: <pull/97>, <pull/97/files>, c:464b3d857bbe3795a41715215be11d364b68140f,
-  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
-  b:crates\/native\/src\/store.rs, <blob/main/crates/worker/tests/local.py>, <blob/main/migrations/0044_rdf_staged_publications.sql>, st:, ht:.
+:codexDisposableDeliveryChange a pr:;
+l: 'test(qa): qualify disposable Codex provider delivery';
+no: 95; :url <pull/95>; s: 'merged';
+m: c:b72411122a716831a8c424d133706e0114eecefd; at: '2026-12-08T17:24:55Z'^^dt:;
+i: 'phase-p-host-delivery-contract';
+f: :hostDeliveryContractPr;
+on: :codexDisposableProviderDelivery, :hostDeliveryQualification, :verification, rg:;
+n: 'Exercise a disposable Codex CLI with synthetic inputs at its loopback provider. Qualify ordered allowlisted inputs and explicit parent and child correlation under this configuration. Managed-provider delivery, authenticated retries, full child context and overhead remain open.';
+n: 'Disable plugins for the disposable run. Cap the request before reading its content. Record omitted spans around an approved fixture line as redacted. Retain only a Boolean match for the exact synthetic handoff marker.';
+ev: c:664c68b11e1d45e9cb6d66983c5934b36f864889;
+v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI 0.174.0 runs each received three requests in 648 to 677 ms including startup and shutdown.';
+ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
