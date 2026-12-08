@@ -4970,6 +4970,17 @@ ev: <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/14724312
   b:deploy\/cloudflare\/publish_ontology.py, <blob/main/deploy/cloudflare/tests/test_publish_ontology.py>,
   st:, ht:, ot:.
 
+:history :includes :stagePartValidationChange.
+
+:stagePartValidationChange a pr:;
+l: 'fix(rdf): validate staged parts and bound expiry cleanup';
+no: 96; :url <pull/96>; s: 'open';
+f: :resumableRdfPublicationChange;
+on: :resumableRdfPublication, :rdfImports, rg:;
+n: 'Validate part syntax and manifest statement counts before storing new parts. Reserve one expiry cleanup slot for the deterministic ID of the requested stage so an expired upload can restart while older expired records await cleanup.';
+v: 'The signed staged_parts_reject_bad_ntriples_and_wrong_counts_before_storage regression covers native SQLite and local workerd. The stage authority tests cover the expiry batch and exact-ID retry. The signed publication exercise exported equivalent repository graphs on both hosts.';
+ev: <pull/96>, <pull/96/files>, c:e97b45e26ff692249b43bc1186613433a46119ce, <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/domain/tests/authority/rdf_stage.rs>, <blob/main/qa/tests/imports.rs>, qa:rdf_stage.py, st:, ht:, ot:.
+
 :history :includes :codexHookUpgradeChange.
 
 :codexHookUpgradeChange a pr:;
@@ -5004,7 +5015,8 @@ ev: <pull/92>, c:929c3b13ab235974f3649efb161e6a2c772ee988.
 
 :legacyWorkflowUpgradeFixtureChange a pr:;
 l: 'test(qa): restore pre-publication schema in upgrade fixtures';
-no: 97; :url <pull/97>; s: 'open';
+no: 97; :url <pull/97>; s: 'merged';
+m: c:db7732f0ff38b99673bde0966eca797b13a6376c; at: '2026-12-08T17:33:34Z'^^dt:;
 f: :resumableRdfPublicationChange, :geasProjectionQualificationChange;
 on: :resumableRdfPublication, :workflowRuntimePinning, :verification, rg:;
 n: 'The shared historical workflow fixture removes the migration 44 publication tables, index and staged column before replaying newer migrations. The fixture removes dependent objects first. The workerd and native upgrade tests share this fixture.';
