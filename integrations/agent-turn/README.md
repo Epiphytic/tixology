@@ -53,8 +53,8 @@ python3 "$plugin/scripts/role_guidance.py" integrator --task "$task"
 python3 "$plugin/scripts/role_guidance.py" ontology --proposal "$proposal" --ontology "$destination" "$source"
 ```
 
-Pass `--detached` only when the signed service exposed detached review for
-that exact task. If an independent agent runs without signing authority,
+Pass `--review-turn` with the exact turn ID from signed
+ordinary review readiness to read that specific review receipt. If an independent agent runs without signing authority,
 supply the relevant signed command results in the prompt and have it report
 missing evidence. `review-apply.py inspect` includes the card for the
 proposal it verified.

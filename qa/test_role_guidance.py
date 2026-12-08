@@ -7,16 +7,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
 from role_guidance import next_information
 
+REVIEW_TURN = "review-ready:" + "a" * 64
+
 
 class RoleGuidance(unittest.TestCase):
-    def test_reviewer_reads_exact_task_and_detached_state(self):
-        result = next_information("reviewer", task="build-1", detached=True)
+    def test_reviewer_reads_exact_task_and_ordinary_review_state(self):
+        result = next_information("reviewer", task="build-1", review_turn=REVIEW_TURN)
         self.assertIn("tix status build-1", result)
-        self.assertIn("tix request GET /tasks/build-1/detached-review", result)
+        self.assertIn(f"tix request GET /tasks/build-1/review-readiness/{REVIEW_TURN}", result)
         self.assertNotIn("approvals", result)
 
     def test_legacy_reviewer_has_no_detached_hint(self):
-        self.assertNotIn("detached-review", next_information("reviewer", task="build-1"))
+        self.assertNotIn("review-readiness", next_information("reviewer", task="build-1"))
 
     def test_approver_reads_exact_proposal_and_current_target(self):
         result = next_information("approver", task="build-1", proposal="proposal-1")
@@ -32,8 +34,8 @@ class RoleGuidance(unittest.TestCase):
         self.assertNotIn("tix reassign", result)
 
     def test_integrator_reads_handoff_without_merge_command(self):
-        result = next_information("integrator", task="build-1", detached=True)
-        self.assertIn("tix request GET /tasks/build-1/detached-review", result)
+        result = next_information("integrator", task="build-1", review_turn=REVIEW_TURN)
+        self.assertIn(f"tix request GET /tasks/build-1/review-readiness/{REVIEW_TURN}", result)
         self.assertIn("exact", result)
         self.assertNotIn("tix complete", result)
 
@@ -61,6 +63,8 @@ class RoleGuidance(unittest.TestCase):
             ("ontology", {"ontology": ("/spec/../task/", "source")}),
             ("reviewer", {"task": "build-1", "proposal": "proposal-1"}),
             ("coordinator", {"ontology": ("/spec/repository/", "source")}),
+            ("reviewer", {"task": "build-1", "review_turn": "review-ready:wrong"}),
+            ("approver", {"task": "build-1", "review_turn": REVIEW_TURN}),
         ):
             with self.subTest(role=role, kwargs=kwargs), self.assertRaises(ValueError):
                 next_information(role, **kwargs)
