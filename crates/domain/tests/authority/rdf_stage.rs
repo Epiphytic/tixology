@@ -673,3 +673,59 @@ fn staged_rdf_explicit_operation_cannot_report_obsolete_publication_as_current()
     assert_eq!(historical["active_version"], 2);
     assert_eq!(historical["active"], false);
 }
+
+#[test]
+fn staged_rdf_reaps_expired_receipts_in_batches_and_restarts_an_expired_id() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, _) = packed("<urn:s> <urn:p> <urn:o> .");
+    let begin = |source: &str| json!({"destination":DEST,"source":source,"expected_version":0,"manifest":manifest});
+    let expired = host.invoke(ROOT, "POST", BASE, begin("expired"), 200);
+    let id = expired["id"].as_str().unwrap();
+    let other = host.invoke(ROOT, "POST", BASE, begin("expired-other"), 200);
+    // Seed retained receipts with earlier expiry times so the restarted upload
+    // cannot rely on a normal ordered expiry scan to remove its old row.
+    for i in 0..40 {
+        host.conn
+            .execute(
+                "INSERT INTO rdf_stages
+                 SELECT ?1,owner,intent,automatic,destination,source,expected_version,manifest,
+                        policy,updated_at,bytes,0,1,'{}'
+                 FROM rdf_stages WHERE id=?2",
+                rusqlite::params![format!("receipt-{i}"), id],
+            )
+            .unwrap();
+    }
+    host.conn
+        .execute(
+            "UPDATE rdf_stages SET expires_at = 1 WHERE id IN (?1,?2)",
+            [id, other["id"].as_str().unwrap()],
+        )
+        .unwrap();
+    let remaining = |host: &Host| {
+        host.conn
+            .query_row(
+                "SELECT count(*) FROM rdf_stages WHERE expires_at <= ?1",
+                [host.now],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    // Older receipts fill the sweep, but the two expired uploads do not use
+    // the owner's live upload quota.
+    let fresh = host.invoke(ROOT, "POST", BASE, begin("fresh"), 200);
+    assert_eq!(remaining(&host), 27);
+    let restarted = host.invoke(ROOT, "POST", BASE, begin("expired"), 200);
+    assert_eq!(restarted["id"], expired["id"]);
+    assert_eq!(restarted["missing"], json!([0]));
+    assert_eq!(remaining(&host), 11);
+    host.invoke(
+        ROOT,
+        "POST",
+        &format!("{BASE}/{}/abort", fresh["id"].as_str().unwrap()),
+        Value::Null,
+        200,
+    );
+    host.invoke(ROOT, "POST", BASE, begin("another"), 200);
+    assert_eq!(remaining(&host), 0);
+}
