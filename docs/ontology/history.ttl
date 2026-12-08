@@ -4974,7 +4974,8 @@ ev: <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/14724312
 
 :codexHookUpgradeChange a pr:;
 l: 'feat(install): handle Codex hook trust during upgrades';
-no: 93; :url <pull/93>; s: 'open';
+no: 93; :url <pull/93>; s: 'merged';
+m: c:bc0ef489490837d8acaa1f841e089d801e4e0769; at: '2026-12-08T17:13:19Z'^^dt:;
 on: :codexHookUpgradeReview, :cliInstaller, hooks:, :verification, :reviewedPullRequestIntegration, rg:;
 n: 'Use the installed Codex hook status to distinguish enabled agent-turn hooks awaiting a user review. Leave trust changes in the Codex /hooks interface. Keep plugin installation explicit and perform it only after the CLI has been verified and installed. Verify the marketplace and installed copy against the Git tree identified by the verified CLI release commit before trusting the combined installation result. Recheck the complete hook manifest after optional interactive review or on a separate status check.';
 n: 'The reviewer guidance prefers agy with Neon and also accepts Claude Code with Opus. Use one reviewer in auto mode with access to run tests and record the reviewer, model, revision and findings. The head-conditional merge policy refers to this guidance.';
@@ -4991,3 +4992,14 @@ on: :verification, :reviewedPullRequestIntegration;
 n: 'Prefer agy with Neon for the plan and implementation phases. Claude Code with Opus also satisfies review. Use one reviewer in auto mode with access to run tests. Record the reviewer, model, revision and findings. The current review, resolved blocking findings and passing required tests govern the authorization to merge the exact reviewed head.';
 ev: c:674df9de216c52d3b243a6c48b446a96f9a484ba,
   <blob/674df9de216c52d3b243a6c48b446a96f9a484ba/AGENTS.md#build-and-review-preferences>.
+
+:history :includes :stagePartValidationChange.
+
+:stagePartValidationChange a pr:;
+l: 'fix(rdf): validate staged parts and bound expiry cleanup';
+no: 96; :url <pull/96>; s: 'open';
+f: :resumableRdfPublicationChange;
+on: :resumableRdfPublication, :rdfImports, rg:;
+n: 'Validate part syntax and manifest statement counts before storing new parts. Reserve one expiry cleanup slot for the deterministic ID of the requested stage so an expired upload can restart while older expired records await cleanup.';
+v: 'The invalid-part regression checks native SQLite and local workerd. The stage authority tests cover the expiry batch and exact-ID retry. The signed publication exercise exported equivalent repository graphs on both hosts.';
+ev: <pull/96/files>, c:e97b45e26ff692249b43bc1186613433a46119ce, <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/domain/tests/authority/rdf_stage.rs>, <blob/main/qa/tests/imports.rs>, qa:rdf_stage.py, st:, ht:, ot:.
