@@ -375,6 +375,7 @@ class Capture:
         self.since = int(time.time())
         self.lost_since = self.failed_since = None
         self.deferred = None
+        self.final_enqueued = False
         self.retry_at = None
         self.stopped = threading.Event()
         self.thread = threading.Thread(target=self.collect, daemon=True)
@@ -466,9 +467,10 @@ class Capture:
             if self.thread.ident is not None:
                 self.thread.join()
             else:
-                self.finish_window()
+                self.final_enqueued = self.finish_collection()
         finally:
             self.cleanup()
+        return self.final_enqueued
 
     def read_watcher(self):
         data = os.read(self.process.stdout.fileno(), 16384)
@@ -558,9 +560,10 @@ class Capture:
                                                 "from": min(now, self.since), "to": now}))
         self.epoch = after or epoch
         self.since = now
+        enqueued = True
         if self.deferred is not None:
             try:
-                self.outbox.record(self.run, *self.deferred)
+                enqueued = self.outbox.record(self.run, *self.deferred)
             except (OSError, sqlite3.Error):
                 if events and self.lost_since is None:
                     self.lost_since = now
@@ -570,14 +573,11 @@ class Capture:
             events.insert(0, ("coverage_gap", {"count": 1, "reason": "unavailable",
                                                "from": min(self.lost_since, now), "to": now}))
             self.lost_since = None
-        if not events:
-            return True
         try:
-            self.outbox.record(self.run, events, now)
+            return self.outbox.record(self.run, events, now) and enqueued
         except (OSError, sqlite3.Error):
             self.deferred = events, now
             return False
-        return True
 
     def collect(self):
         while not self.stopped.is_set():
@@ -608,10 +608,16 @@ class Capture:
                 self.store()
             if not self.stopped.is_set():
                 self.restart_if_due()
+        self.final_enqueued = self.finish_collection()
+
+    def finish_collection(self):
         if self.process is None:
             self.batches.gap("unavailable")
             if self.failed_since is not None:
                 self.since = min(self.since, self.failed_since)
-        self.finish_window()
+        result = self.finish_window()
+        # A failed SQLite write retains the exact batch for one last attempt.
         if self.deferred is not None:
-            self.store()
+            return self.store()
+        # False is an unfenced watcher with a durably recorded coverage gap.
+        return result is not None

@@ -1,0 +1,645 @@
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    Db, Failure, Operation,
+    authority::{APPROVE, CLAIM, READ, WRITE, validate_principal},
+    forest::{StoredNode, not_found, tree},
+    phase_acceptance::validate_revision,
+    tasks::claim_id,
+    validate_id,
+    workflow_artifacts::valid_sha256,
+};
+
+const CURRENT: &str = "SELECT task_id, operation_id AS handoff_operation_id, owner, claim_id,
+    generation, revision, artifact_head, evidence, state, next_owner, reviewer,
+    review_generation, review_expires_at, merge_commit FROM task_detached_review";
+const BUSY: &str = "state IN ('awaiting_review', 'reviewing', 'held', 'accepted')";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Release {
+    token: Option<String>,
+    claim_id: String,
+    generation: String,
+    revision: i64,
+    operation_id: String,
+    artifact_head: Option<String>,
+    evidence: String,
+    next_owner: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Acquire {
+    handoff_operation_id: String,
+    operation_id: String,
+    lease_seconds: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    handoff_operation_id: String,
+    operation_id: String,
+    review_generation: String,
+    decision: String,
+    evidence: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Resume {
+    handoff_operation_id: String,
+    operation_id: String,
+    evidence: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Closeout {
+    handoff_operation_id: String,
+    operation_id: String,
+    artifact_head: String,
+    merge_commit: String,
+    evidence: String,
+}
+
+fn operation_id(id: &str) -> Result<(), Failure> {
+    if id.is_empty()
+        || id.len() > 128
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return Err(Failure::bad_request("invalid detached review operation ID"));
+    }
+    Ok(())
+}
+
+fn evidence(value: &str) -> Result<(), Failure> {
+    if value.trim().is_empty() || value.len() > 16_384 {
+        return Err(Failure::bad_request("invalid detached review evidence"));
+    }
+    Ok(())
+}
+
+fn conflict(message: &str) -> Failure {
+    Failure::new(409, message)
+}
+
+impl Operation<'_> {
+    fn detached_node(&self, id: &str, action: u8) -> Result<StoredNode, Failure> {
+        validate_id(id)?;
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        if action != READ && !self.permitted("task", &node.path, action)? {
+            return Err(Failure::forbidden());
+        }
+        Ok(node)
+    }
+
+    fn detached_optional(&self, id: &str) -> Result<Option<Value>, Failure> {
+        Ok(self
+            .query(&format!("{CURRENT} WHERE task_id = ?1"), &[json!(id)])?
+            .pop())
+    }
+
+    fn detached_current(&self, id: &str) -> Result<Value, Failure> {
+        self.detached_optional(id)?.ok_or_else(not_found)
+    }
+
+    fn detached_target(&self, id: &str, operation: &str) -> Result<Value, Failure> {
+        operation_id(operation)?;
+        let row = self.detached_current(id)?;
+        if row["handoff_operation_id"] != operation {
+            return Err(conflict("detached review handoff is no longer current"));
+        }
+        Ok(row)
+    }
+
+    pub(super) fn detached_review_blocks_claim(&self, id: &str) -> Result<bool, Failure> {
+        Ok(!self
+            .query(
+                &format!("SELECT 1 FROM task_detached_review WHERE task_id = ?1 AND {BUSY}"),
+                &[json!(id)],
+            )?
+            .is_empty())
+    }
+
+    pub(super) fn read_detached_review(&self, id: &str) -> Result<Value, Failure> {
+        self.detached_node(id, READ)?;
+        let mut row = self
+            .detached_optional(id)?
+            .unwrap_or_else(|| json!({"task_id":id,"state":null}));
+        row["protocol"] = json!("detached-review-v1");
+        row["supported"] = json!(self.workflow_pin(id)?.is_none());
+        Ok(row)
+    }
+
+    pub(super) fn detached_review_queue(&self) -> Result<Value, Failure> {
+        const PAGE_SIZE: usize = 50;
+        let after = if let Some((_, query)) = self.req.route.split_once('?') {
+            let cursor = query.strip_prefix("after=").ok_or_else(|| {
+                Failure::bad_request("detached review queue requires an after task path")
+            })?;
+            tixology::validate_path(cursor)
+                .map_err(|error| Failure::bad_request(error.to_string()))?;
+            if tree(cursor) != "task" {
+                return Err(Failure::bad_request("cursor must be a task path"));
+            }
+            cursor
+        } else {
+            ""
+        };
+        let grants = self.effective_grants()?;
+        let mut readers: Vec<_> = grants
+            .iter()
+            .filter(|grant| grant.tree == "task" && grant.actions & READ != 0)
+            .map(|grant| grant.branch.clone())
+            .collect();
+        readers.extend(
+            self.pool_reads(Some("task"), None)?
+                .into_iter()
+                .map(|grant| grant.branch),
+        );
+        let paths = |action| {
+            grants
+                .iter()
+                .filter(|grant| grant.tree == "task" && grant.actions & action != 0)
+                .map(|grant| grant.branch.as_str())
+                .collect::<Vec<_>>()
+        };
+        let approval = paths(APPROVE);
+        let write = paths(WRITE);
+        readers.sort_unstable();
+        readers.dedup();
+        let mut ranges: Vec<String> = Vec::new();
+        for scope in readers {
+            if ranges
+                .last()
+                .is_none_or(|parent| !scope.starts_with(parent))
+            {
+                ranges.push(scope);
+            }
+        }
+        let mut rows = self.query(
+            "SELECT r.task_id, r.path, r.operation_id AS handoff_operation_id, r.owner, r.claim_id,
+                    r.generation, r.revision, r.artifact_head, r.state, r.next_owner, r.reviewer,
+                    r.review_generation, r.review_expires_at, r.merge_commit
+             FROM json_each(?3) scope
+             CROSS JOIN task_detached_review r INDEXED BY task_detached_review_queue
+             WHERE r.state IN ('awaiting_review', 'reviewing', 'held', 'accepted')
+               AND r.path>?1 AND r.path>=scope.value
+               AND r.path < substr(scope.value,1,length(scope.value)-1) || '0'
+               AND (
+                   (r.state IN ('awaiting_review','reviewing') AND r.owner<>?2
+                     AND EXISTS (SELECT 1 FROM json_each(?4) g WHERE substr(r.path,1,length(g.value))=g.value))
+                   OR (r.state='accepted' AND r.owner<>?2 AND r.reviewer<>?2
+                     AND EXISTS (SELECT 1 FROM json_each(?5) g WHERE substr(r.path,1,length(g.value))=g.value))
+                   OR (r.state='held' AND r.next_owner=?2
+                     AND EXISTS (SELECT 1 FROM json_each(?5) g WHERE substr(r.path,1,length(g.value))=g.value))
+               )
+             ORDER BY r.path LIMIT ?6",
+            &[json!(after),json!(self.req.principal),json!(json!(ranges).to_string()),
+              json!(json!(approval).to_string()),json!(json!(write).to_string()),json!(PAGE_SIZE+1)],
+        )?;
+        let next = if rows.len() > PAGE_SIZE {
+            rows.truncate(PAGE_SIZE);
+            rows.last().map_or(Value::Null, |row| row["path"].clone())
+        } else {
+            Value::Null
+        };
+        Ok(json!({"reviews":rows,"next":next}))
+    }
+
+    fn detached_receipt(&self, id: &str, op: &str) -> Result<Option<Value>, Failure> {
+        operation_id(op)?;
+        Ok(self
+            .query(
+                "SELECT actor, action, request_sha256, response FROM task_detached_review_receipts
+             WHERE task_id = ?1 AND operation_id = ?2",
+                &[json!(id), json!(op)],
+            )?
+            .pop())
+    }
+
+    pub(super) fn read_detached_review_receipt(
+        &self,
+        id: &str,
+        op: &str,
+    ) -> Result<Value, Failure> {
+        let node = self.detached_node(id, READ)?;
+        let row = self
+            .detached_receipt(id, op)?
+            .filter(|r| r["actor"] == self.req.principal)
+            .ok_or_else(not_found)?;
+        let action = match row["action"].as_str() {
+            Some("submit" | "hold") => CLAIM,
+            Some("acquire" | "decision") => APPROVE,
+            Some("resume" | "closeout") => WRITE,
+            _ => return Err(Failure::internal()),
+        };
+        if !self.permitted_for(&self.req.principal, "task", &node.path, action)? {
+            return Err(not_found());
+        }
+        serde_json::from_str(row["response"].as_str().ok_or_else(Failure::internal)?)
+            .map_err(|_| Failure::internal())
+    }
+
+    fn detached_replay(
+        &self,
+        id: &str,
+        op: &str,
+        action: &str,
+        input: &Value,
+    ) -> Result<Option<Value>, Failure> {
+        let Some(row) = self.detached_receipt(id, op)? else {
+            return Ok(None);
+        };
+        if row["actor"] != self.req.principal
+            || row["action"] != action
+            || row["request_sha256"] != request_digest(input)
+        {
+            return Err(conflict("detached review operation ID already used"));
+        }
+        let reply = serde_json::from_str(row["response"].as_str().ok_or_else(Failure::internal)?)
+            .map_err(|_| Failure::internal())?;
+        Ok(Some(reply))
+    }
+
+    fn save_detached_receipt(
+        &self,
+        id: &str,
+        op: &str,
+        action: &str,
+        input: &Value,
+        reply: Value,
+    ) -> Result<Value, Failure> {
+        self.query(
+            "INSERT INTO task_detached_review_receipts
+             (task_id,operation_id,actor,action,request_sha256,response) VALUES (?1,?2,?3,?4,?5,?6)",
+            &[json!(id),json!(op),json!(self.req.principal),json!(action),json!(request_digest(input)),json!(reply.to_string())],
+        )?;
+        Ok(reply)
+    }
+
+    fn enqueue_detached_rebuild(&self, id: &str) -> Result<(), Failure> {
+        self.query(
+            "INSERT OR IGNORE INTO task_queue_dirty(task_id) VALUES (?1)",
+            &[json!(id)],
+        )?;
+        Ok(())
+    }
+
+    fn detached_watch(&self, id: &str) -> Result<(), Failure> {
+        self.query(
+            "INSERT OR IGNORE INTO task_watch_dirty (task_id, previous_status)
+             SELECT id,status FROM task_watch_state WHERE id = ?1",
+            &[json!(id)],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn release_for_detached_review(
+        &self,
+        id: &str,
+        hold: bool,
+    ) -> Result<Value, Failure> {
+        let node = self.detached_node(id, CLAIM)?;
+        let input: Release = self.parse()?;
+        evidence(&input.evidence)?;
+        if !valid_sha256(&input.claim_id) || !valid_sha256(&input.generation) || input.revision <= 0
+        {
+            return Err(Failure::bad_request(
+                "invalid detached review claim binding",
+            ));
+        }
+        let (action, state) = match (
+            hold,
+            input.artifact_head.as_deref(),
+            input.next_owner.as_deref(),
+        ) {
+            (false, Some(head), None) => {
+                validate_revision(head)?;
+                ("submit", "awaiting_review")
+            }
+            (true, None, Some(owner)) => {
+                if !valid_sha256(owner) {
+                    return Err(Failure::bad_request("hold requires a Nostr public key"));
+                }
+                validate_principal(owner)?;
+                ("hold", "held")
+            }
+            _ => return Err(Failure::bad_request("invalid detached review handoff role")),
+        };
+        let exact = json!([
+            input.claim_id,
+            input.generation,
+            input.revision,
+            input.artifact_head,
+            input.evidence,
+            input.next_owner
+        ]);
+        if let Some(reply) = self.detached_replay(id, &input.operation_id, action, &exact)? {
+            return Ok(reply);
+        }
+        if let Some(next) = &input.next_owner
+            && (!self.permitted_for(next, "task", &node.path, READ)?
+                || !self.permitted_for(next, "task", &node.path, WRITE)?)
+        {
+            return Err(conflict("hold owner lacks scoped read and write authority"));
+        }
+        let token = input
+            .token
+            .as_deref()
+            .filter(|value| claim_id(value) == input.claim_id)
+            .ok_or_else(|| conflict("lease is no longer current"))?;
+        self.check_lease(id, token)?;
+        let lease = self
+            .active_work_lease(id)?
+            .ok_or_else(|| conflict("lease is no longer current"))?;
+        if lease["generation"] != input.generation
+            || self.workflow_pin(id)?.is_some()
+            || self.detached_review_blocks_claim(id)?
+        {
+            return Err(conflict(
+                "task cannot enter detached review from this lease",
+            ));
+        }
+        self.check_detached_work_revision(id, input.revision)?;
+        if self.has_current_claim_review_readiness(id, &input.generation)? {
+            return Err(conflict("existing claim review controls this lease"));
+        }
+        self.detached_watch(id)?;
+        let released = self.query(
+            "DELETE FROM task_leases WHERE task_id=?1 AND generation=?2 AND token=?3 AND owner=?4
+              AND expires_at>?5 RETURNING task_id",
+            &[
+                json!(node.id),
+                json!(input.generation),
+                json!(token),
+                json!(self.req.principal),
+                json!(self.req.now),
+            ],
+        )?;
+        if released.is_empty() {
+            return Err(conflict("lease is no longer current"));
+        }
+        self.query(
+            "INSERT INTO task_detached_review
+             (task_id,operation_id,owner,claim_id,generation,revision,artifact_head,evidence,state,next_owner,path)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+             ON CONFLICT(task_id) DO UPDATE SET operation_id=excluded.operation_id,
+             owner=excluded.owner, claim_id=excluded.claim_id, generation=excluded.generation,
+             revision=excluded.revision, artifact_head=excluded.artifact_head, evidence=excluded.evidence,
+             state=excluded.state, next_owner=excluded.next_owner, path=excluded.path, reviewer=NULL,
+             review_generation=NULL, review_expires_at=NULL, merge_commit=NULL",
+            &[json!(id),json!(input.operation_id),json!(self.req.principal),json!(input.claim_id),
+              json!(input.generation),json!(input.revision),json!(input.artifact_head),
+              json!(input.evidence),json!(state),json!(input.next_owner),json!(node.path)],
+        )?;
+        let mut reply = self.detached_current(id)?;
+        reply["operation_id"] = json!(input.operation_id);
+        reply["released"] = json!(true);
+        self.save_detached_receipt(id, &input.operation_id, action, &exact, reply)
+    }
+
+    pub(super) fn acquire_detached_review(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.detached_node(id, APPROVE)?;
+        let input: Acquire = self.parse()?;
+        if !(1..=3600).contains(&input.lease_seconds) {
+            return Err(Failure::bad_request(
+                "invalid detached review lease duration",
+            ));
+        }
+        let exact = json!([input.handoff_operation_id, input.lease_seconds]);
+        if let Some(reply) = self.detached_replay(id, &input.operation_id, "acquire", &exact)? {
+            return Ok(reply);
+        }
+        let row = self.detached_target(id, &input.handoff_operation_id)?;
+        if row["owner"] == self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        if !matches!(row["state"].as_str(), Some("awaiting_review" | "reviewing")) {
+            return Err(conflict("detached review is not available"));
+        }
+        if let Some(reviewer) = row["reviewer"].as_str()
+            && row["review_expires_at"]
+                .as_i64()
+                .is_some_and(|until| until > self.req.now)
+            && self.permitted_for(reviewer, "task", &node.path, READ)?
+            && self.permitted_for(reviewer, "task", &node.path, APPROVE)?
+        {
+            return Err(conflict("detached review is already acquired"));
+        }
+        self.check_detached_work_revision(id, integer(&row, "revision")?)?;
+        self.detached_watch(id)?;
+        let expiry = self
+            .req
+            .now
+            .checked_add(input.lease_seconds)
+            .ok_or_else(Failure::internal)?;
+        self.query(
+            "UPDATE task_detached_review SET state='reviewing', reviewer=?2,
+              review_generation=lower(hex(randomblob(32))), review_expires_at=?3 WHERE task_id=?1",
+            &[json!(id), json!(self.req.principal), json!(expiry)],
+        )?;
+        self.save_detached_receipt(
+            id,
+            &input.operation_id,
+            "acquire",
+            &exact,
+            self.detached_current(id)?,
+        )
+    }
+
+    pub(super) fn decide_detached_review(&self, id: &str) -> Result<Value, Failure> {
+        self.detached_node(id, APPROVE)?;
+        let input: Decision = self.parse()?;
+        evidence(&input.evidence)?;
+        let state = match input.decision.as_str() {
+            "accepted" => "accepted",
+            "changes_requested" => "requeued",
+            _ => return Err(Failure::bad_request("invalid detached review decision")),
+        };
+        let exact = json!([
+            input.handoff_operation_id,
+            input.review_generation,
+            input.decision,
+            input.evidence
+        ]);
+        if let Some(reply) = self.detached_replay(id, &input.operation_id, "decision", &exact)? {
+            return Ok(reply);
+        }
+        let row = self.detached_target(id, &input.handoff_operation_id)?;
+        if row["state"] != "reviewing"
+            || row["reviewer"] != self.req.principal
+            || row["review_generation"] != input.review_generation
+            || integer(&row, "review_expires_at")? <= self.req.now
+        {
+            return Err(conflict("detached review acquisition is no longer current"));
+        }
+        self.check_detached_work_revision(id, integer(&row, "revision")?)?;
+        self.detached_watch(id)?;
+        self.query(
+            "UPDATE task_detached_review SET state=?2 WHERE task_id=?1",
+            &[json!(id), json!(state)],
+        )?;
+        if state == "requeued" {
+            self.enqueue_detached_rebuild(id)?;
+        }
+        let mut reply = self.detached_current(id)?;
+        reply["decision"] = json!(input.decision);
+        reply["decision_evidence"] = json!(input.evidence);
+        self.save_detached_receipt(id, &input.operation_id, "decision", &exact, reply)
+    }
+
+    pub(super) fn resume_detached_review(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.detached_node(id, WRITE)?;
+        let input: Resume = self.parse()?;
+        evidence(&input.evidence)?;
+        let exact = json!([input.handoff_operation_id, input.evidence]);
+        if let Some(reply) = self.detached_replay(id, &input.operation_id, "resume", &exact)? {
+            return Ok(reply);
+        }
+        let row = self.detached_target(id, &input.handoff_operation_id)?;
+        let next = row["next_owner"]
+            .as_str()
+            .ok_or_else(|| conflict("detached task is not held"))?;
+        let recovery = next != self.req.principal;
+        if recovery {
+            if self.permitted_for(next, "task", &node.path, WRITE)?
+                && self.permitted_for(next, "task", &node.path, READ)?
+            {
+                return Err(Failure::forbidden());
+            }
+            self.require_reassignment(&node, &self.task_state(id)?)?;
+        }
+        if row["state"] != "held" {
+            return Err(conflict("detached task is not held"));
+        }
+        self.detached_watch(id)?;
+        self.query(
+            "UPDATE task_detached_review SET state='requeued' WHERE task_id=?1",
+            &[json!(id)],
+        )?;
+        self.enqueue_detached_rebuild(id)?;
+        let mut reply = self.detached_current(id)?;
+        reply["resume_actor"] = json!(self.req.principal);
+        reply["resume_evidence"] = json!(input.evidence);
+        reply["coordinator_recovery"] = json!(recovery);
+        self.save_detached_receipt(id, &input.operation_id, "resume", &exact, reply)
+    }
+
+    pub(super) fn close_detached_review(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.detached_node(id, WRITE)?;
+        let input: Closeout = self.parse()?;
+        evidence(&input.evidence)?;
+        validate_revision(&input.artifact_head)?;
+        validate_revision(&input.merge_commit)?;
+        let exact = json!([
+            input.handoff_operation_id,
+            input.artifact_head,
+            input.merge_commit,
+            input.evidence
+        ]);
+        if let Some(reply) = self.detached_replay(id, &input.operation_id, "closeout", &exact)? {
+            return Ok(reply);
+        }
+        let row = self.detached_target(id, &input.handoff_operation_id)?;
+        if row["owner"] == self.req.principal || row["reviewer"] == self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        if row["state"] != "accepted"
+            || row["artifact_head"] != input.artifact_head
+            || self.active_work_lease(id)?.is_some()
+            || self.workflow_pin(id)?.is_some()
+        {
+            return Err(conflict(
+                "no matching independently accepted detached artifact",
+            ));
+        }
+        let revision = integer(&row, "revision")?;
+        self.check_detached_work_revision(id, revision)?;
+        self.detached_watch(id)?;
+        self.query(
+            "INSERT INTO task_revision_completions (task_id,revision,generation,owner,completed_at)
+             VALUES (?1,?2,?3,?4,?5)",
+            &[
+                json!(id),
+                json!(revision),
+                row["generation"].clone(),
+                row["owner"].clone(),
+                json!(self.req.now),
+            ],
+        )?;
+        self.mark_task_completed(id, &node)?;
+        self.query(
+            "UPDATE task_detached_review SET state='completed', merge_commit=?2 WHERE task_id=?1",
+            &[json!(id), json!(input.merge_commit)],
+        )?;
+        let mut reply = self.detached_current(id)?;
+        reply["closeout_evidence"] = json!(input.evidence);
+        self.save_detached_receipt(id, &input.operation_id, "closeout", &exact, reply)
+    }
+
+    fn check_detached_work_revision(&self, id: &str, revision: i64) -> Result<(), Failure> {
+        let state = self.work_state(id)?.ok_or_else(Failure::internal)?;
+        if state.pending_revision.is_some() || state.effective_revision != revision {
+            return Err(conflict(
+                "detached review ticket revision is no longer current",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn integer(row: &Value, key: &str) -> Result<i64, Failure> {
+    row[key].as_i64().ok_or_else(Failure::internal)
+}
+
+fn request_digest(value: &Value) -> String {
+    format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
+}
+
+fn detached_schema(db: &dyn Db) -> Result<bool, Failure> {
+    db.query(
+        "SELECT 1 FROM sqlite_schema WHERE name='task_detached_review'",
+        &[],
+    )
+    .map(|rows| !rows.is_empty())
+    .map_err(|_| Failure::internal())
+}
+
+pub(super) fn detached_review_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
+    if !detached_schema(db)? {
+        return Ok(None);
+    }
+    Ok(db.query("SELECT min(review_expires_at) AS expires FROM task_detached_review WHERE state='reviewing'", &[])
+        .map_err(|_| Failure::internal())?.pop().and_then(|row| row["expires"].as_i64()))
+}
+
+pub(super) fn reap_detached_reviews(db: &dyn Db, now: i64) -> Result<(), Failure> {
+    if !detached_schema(db)? {
+        return Ok(());
+    }
+    db.query(
+        "INSERT OR IGNORE INTO task_watch_dirty(task_id,previous_status)
+              SELECT task_id,state FROM task_detached_review
+              WHERE state='reviewing' AND review_expires_at <= ?1",
+        &[json!(now)],
+    )
+    .map_err(|_| Failure::internal())?;
+    db.query(
+        "UPDATE task_detached_review SET state='awaiting_review', reviewer=NULL,
+              review_generation=NULL, review_expires_at=NULL
+              WHERE state='reviewing' AND review_expires_at <= ?1",
+        &[json!(now)],
+    )
+    .map_err(|_| Failure::internal())?;
+    Ok(())
+}

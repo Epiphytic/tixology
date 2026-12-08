@@ -300,7 +300,11 @@ impl Operation<'_> {
         if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
             return Err(not_found());
         }
-        let revision = revision.parse::<i64>().map_err(|_| not_found())?;
+        let revision = if revision == "effective" {
+            self.effective_work_revision(id)?.ok_or_else(not_found)?
+        } else {
+            revision.parse::<i64>().map_err(|_| not_found())?
+        };
         let mut result = self.visible_revision(&self.revision_row(id, revision)?)?;
         result["completion"] = self
             .query(
@@ -558,6 +562,12 @@ impl Operation<'_> {
     }
 
     pub(super) fn reject_claimed_mutation(&self, node: &StoredNode) -> Result<(), Failure> {
+        if self.detached_review_blocks_claim(&node.id)? {
+            return Err(Failure::new(
+                409,
+                "task revision is held for detached review",
+            ));
+        }
         if tree(&node.path) == "task"
             && (self.active_work_lease(&node.id)?.is_some()
                 || (self.work_state(&node.id)?.is_some()

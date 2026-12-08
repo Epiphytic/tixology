@@ -4955,12 +4955,45 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 l: 'feat(agent-turn): default phased builders to scoped project workers';
 no: 87; :url <pull/87>; s: 'merged';
 m: c:94f7cbe2cb5d4454b81088385f118e8bb3532e48; at: '2026-12-07T21:11:54Z'^^dt:;
+ev: c:63480f17ac6b81a4c176cc9b3c32efc43996b941, <pull/87>;
 on: :phasedCoordinatorGuidance, :agentWorkflows, rg:;
 n: 'Use a shared project builder pool as the default in the phased coordinator guide. Give each slot a stable provisioning operation and a private identity pointer. Keep dedicated subtree placement for isolation and preserve independent review and integration roles.';
 v: 'Run python3 -m unittest discover -s qa -p test_phased_worker.py. The recording CLI fixture checks exact grant arguments, retry of the same operation, propagation of the CLI exit status and rejection of invalid invocation arguments, a relative pointer path, explicit worker identity selections and a relative CLI override. It checks use of the absolute CLI override. The Makefile unit target runs the fixture.';
 ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
   b:integrations\/agent-turn\/scripts\/phased-worker.sh, b:docs\/task-loop.md,
   qa:test_phased_worker.py, b:Makefile, st:, ht:, ot:.
+
+:history :includes :ordinaryWorkerHandoffReleaseChange.
+
+:ordinaryWorkerHandoffReleaseChange a pr:;
+l: 'fix(workflow): release ordinary builders on acknowledged role handoff';
+no: 89; :url <pull/89>; s: 'open';
+f: :poolClaimantHandoffChange, :phasedProjectWorkerDefaultChange;
+on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :supervisedWorkerLoop, :claimedTicketRevisions, :hostTurnHooks, :queue, mg:, rg:;
+n: 'The retained-claim review path records readiness for the exact artifact but leaves the original builder claim active. The new ordinary handoff gives the supervisor a separate release condition for review or an evidenced hold.';
+v: 'Before the fix, the real CLI and native host accepted review-ready, yet agent-launch retained the binding and stopped because it had no acknowledged completion. No second host started in that sequence.';
+n: 'The new handoff path separates preparation from release. The supervisor arms the exact release after clean exit and acknowledged delivery. The service records the checkpoint, lease release and replay while retaining separate independent review and merge closeout authority. A private shared bundle can make the exact Git evidence available on another host.';
+v: 'Run bash qa/ordinary-handoff.sh CLI NATIVE_SERVER in a disposable Linux Secret Service. The fixture uses the real CLI, scoped signer, hook, launcher and both disposable hosts. It exercises review, hold, unclean exit and restart after a committed response was lost. The signed API fixture also checks old lease rejection, independent closeout, review expiry, role queue scope, a second page retrieved using the returned canonical cursor, legacy readiness, loss of receipt access after role revocation, a new independent acquisition after reviewer revocation, and revoked hold recovery.';
+v: 'The integrated Linux regression passed five legacy cases and six detached cases on both native SQLite and local workerd. On each host, clean review and hold advanced to the second task, process death before release retained the first claim and left the second open, and restart after a committed response was lost recovered the receipt and completed the second task.';
+n: 'Activity completion requires the final file and Git observations to be durably enqueued before role release. The supervisor distinguishes persisted coverage gaps from lost enqueue acknowledgements.';
+v: 'The file and Git activity fixtures reproduced a successful host-finish result after terminal SQLite enqueue failures. The file fixture injects one failure followed by successful retry and two consecutive failures. The Git fixture injects a failed final sample write. With the fix, the native-watcher file suite passed 24 cases, the Git suite 13, the activity suite 12 and the agent-turn suite 78.';
+n: 'Require local CLI and signed service protocol support before preparing release. After a remote receipt readback, the exact bridge replay must succeed before another claim so the old local lease custody is retired. A proven stale operation with no receipt preserves its evidence in quarantine and stops the current invocation.';
+v: 'The CLI regression checks local capability discovery without configuration and checks the command shape. Focused launcher fixtures cover mixed versions, acknowledged bridge replay before dispatch, definitive stale quarantine, ambiguous errors and startup with a downgraded CLI. The last two cases preserve the armed operation. The downgraded CLI sends no release and starts no next claim.';
+v: 'The Codex discovery fixture found six missing handler status messages before the label change. The updated fixture passed both tests and verifies a distinct Tix label on each handler.';
+n: 'Allow a clean host to advance after direct CLI completion when the signed revision shows the exact bound generation and signer, and signed task status shows completion. Read the effective revision so an acknowledged same-claim revision change remains eligible. Require its revision to be at least the original claim revision. Preserve unaccepted informational updates in a private completed-claim archive. A failed host exit or unaccepted state change retains the original binding.';
+v: 'The signed ordinary handoff fixture tests direct completion with no Stop, a rejected informational Stop, same-claim completion of a newer revision, a different claim generation that completes the tix, and process death followed by supervisor restart. It checks the successor status, retained evidence, and completion generation.';
+n: 'Restore the historical task watch view and remove schema 45 review tables before replaying the shared upgrade fixture. The existing schema 44 cleanup still runs.';
+v: 'The Native upgrade regression failed until the fixture removed the schema 45 review objects. The repaired fixture is shared with local workerd.';
+ev: <pull/89/files>, c:3211c37a17005fdd6b6401d5e93f3dd228c24337, c:3023e9d,
+  qa:ordinary_handoff.py, qa:ordinary-handoff.sh, qa:agent_turn.py, qa:plugin_discovery.py,
+  qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py,
+  b:integrations\/agent-turn\/scripts\/activity.py, b:integrations\/agent-turn\/scripts\/file_activity.py,
+  b:integrations\/agent-turn\/scripts\/git_activity_capture.py,
+  b:integrations\/agent-turn\/hooks\/hooks.json,
+  b:qa\/tests\/detached_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
+  b:crates\/cli\/tests\/turn_capabilities.rs, b:crates\/cli\/src\/agent.rs,
+  b:integrations\/agent-turn\/scripts\/detached_handoff.py, ms:0045_detached_claim_review.sql,
+  <blob/main/.github/workflows/workflow-handoffs.yml>, <blob/main/qa/fixtures/restore_workflow_schema_25.sql>, st:, ht:, ot:.
 
 :history :includes :resumableRdfPublicationChange.
 
@@ -4991,7 +5024,8 @@ ev: <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/14724312
 
 :stagePartValidationChange a pr:;
 l: 'fix(rdf): validate staged parts and bound expiry cleanup';
-no: 96; :url <pull/96>; s: 'open';
+no: 96; :url <pull/96>; s: 'merged';
+m: c:1552a0309cb8fd0117b449d898c96352d1ee662a; at: '2026-12-08T17:38:51Z'^^dt:;
 f: :resumableRdfPublicationChange;
 on: :resumableRdfPublication, :rdfImports, rg:;
 n: 'Validate part syntax and manifest statement counts before storing new parts. Reserve one expiry cleanup slot for the deterministic ID of the requested stage so an expired upload can restart while older expired records await cleanup.';

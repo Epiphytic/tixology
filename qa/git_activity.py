@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import sqlite3
 import shutil
 import subprocess
 import sys
@@ -67,6 +68,19 @@ class GitActivity(unittest.TestCase):
                 )
                 for event in json.loads(body)["events"]
             ]
+
+    def test_failed_terminal_git_enqueue_blocks_handoff(self):
+        from git_activity_capture import Capture
+        target = ("https://example.invalid", "a" * 64, "p")
+        outbox = activity.Outbox(self.state, activity.enroll(self.repo))
+        run = outbox.begin(*target, "ticket", "b" * 64, "codex")
+        env = self.env.copy()
+        host = activity.HostRun(outbox, self.raw, target, env, run)
+        host.capture = Capture(self.repo, env, outbox, run)
+        self.git("commit", "--allow-empty", "-qm", "final")
+        with patch.object(outbox, "record", side_effect=sqlite3.OperationalError("busy")), \
+             patch("activity.send_action", return_value=("accepted", None)):
+            self.assertFalse(host.finish(0))
 
     def test_wrapper_preserves_custom_hooks_and_reports_a_read_and_failure(self):
         hooks = self.root / "custom-hooks"

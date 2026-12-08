@@ -33,6 +33,14 @@ WITH RECURSIVE lineage(leaf, parent_id, depth) AS (
 SELECT g.branch, g.actions FROM grants g JOIN lineage l ON g.id = l.leaf
 WHERE l.parent_id IS NULL ORDER BY g.branch";
 
+macro_rules! detached_review_gate {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM task_detached_review r WHERE r.task_id = n.id
+                      AND r.state IN ('awaiting_review','reviewing','held','accepted'))"
+    };
+}
+pub(super) use detached_review_gate;
+
 const READY_TASKS: &str = concat!(
     "
 SELECT n.id, n.path, n.title, n.document, n.version, n.priority, s.assignee
@@ -45,6 +53,8 @@ WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
     accepted_phase_gate!(),
     " AND ",
     legacy_workflow_gate!(),
+    " AND ",
+    detached_review_gate!(),
     "
   AND NOT EXISTS (
       SELECT 1 FROM task_leases l WHERE l.task_id = n.id AND l.expires_at > ?1
@@ -182,6 +192,7 @@ pub fn reap_expired(db: &dyn Db, now: i64) -> Result<(), Failure> {
         &[json!(now)],
     )
     .map_err(|_| Failure::internal())?;
+    crate::task_detached_review::reap_detached_reviews(db, now)?;
     Ok(())
 }
 
@@ -193,8 +204,9 @@ pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
         )
         .map_err(|_| Failure::internal())?
         .pop();
-    row.map(|row| row["expires_at"].as_i64().ok_or_else(Failure::internal))
-        .transpose()
+    let builder = row.and_then(|row| row["expires_at"].as_i64());
+    let reviewer = crate::task_detached_review::detached_review_deadline(db)?;
+    Ok(builder.into_iter().chain(reviewer).min())
 }
 
 impl Operation<'_> {
@@ -391,6 +403,8 @@ impl Operation<'_> {
                AND (s.assignee IS NULL OR s.assignee = l.owner)
                AND ",
                 legacy_workflow_gate!(),
+                " AND ",
+                detached_review_gate!(),
                 "
                AND NOT EXISTS (
                    SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
@@ -467,6 +481,9 @@ impl Operation<'_> {
 
     fn claim(&self, id: &str, deadline: i64, force: bool) -> Result<Value, Failure> {
         let node = self.claimable_node(id)?;
+        if self.detached_review_blocks_claim(id)? {
+            return Err(not_ready());
+        }
         let mut state = self.task_state(id)?;
         let previous = self.active_work_lease(id)?;
         let previous_assignee = state.assignee.clone();
@@ -633,6 +650,14 @@ impl Operation<'_> {
         if let Some(review) = review {
             self.consume_claim_review(&review)?;
         }
+        self.mark_task_completed(id, node)
+    }
+
+    pub(super) fn mark_task_completed(
+        &self,
+        id: &str,
+        node: &StoredNode,
+    ) -> Result<Value, Failure> {
         self.query(
             "INSERT INTO task_state (task_id, completed_at) VALUES (?1, ?2)
              ON CONFLICT(task_id) DO UPDATE SET completed_at = excluded.completed_at",
@@ -914,7 +939,11 @@ impl Operation<'_> {
         self.task_response(id, &node, &self.task_state(id)?, "ready")
     }
 
-    fn require_reassignment(&self, node: &StoredNode, state: &TaskState) -> Result<(), Failure> {
+    pub(super) fn require_reassignment(
+        &self,
+        node: &StoredNode,
+        state: &TaskState,
+    ) -> Result<(), Failure> {
         let issuer_can_write = state.assigned_by.as_deref() == Some(&self.req.principal)
             && self.permitted("task", &node.path, WRITE)?;
         let direct_parent = parent_path(&node.path).filter(|path| tree(path) == "task");

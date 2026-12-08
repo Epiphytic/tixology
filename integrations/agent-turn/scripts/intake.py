@@ -9,6 +9,8 @@ import shlex
 import subprocess
 import tempfile
 
+from detached_handoff import PROTOCOL
+
 from turn_binding import read_binding
 
 
@@ -188,7 +190,17 @@ def start_content(path):
         content = stream.read(MAX_INTAKE_BYTES + 1)
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB")
-    sources = json.loads(content).get("intake", {}).get("project_ontologies", [])
+    snapshot = json.loads(content)
+    handoff = ""
+    if snapshot.get("handoff_protocol") == PROTOCOL:
+        handoff = (
+            'For independent review, run python3 "$TIXOLOGY_TURN_HOOK" '
+            'prepare-review-handoff FULL_GIT_SHA "Verification evidence" and finish the host cleanly. '
+            'For an explicit hold with a named successor, run prepare-hold-handoff NEXT_OWNER "Reason". '
+            'A prepared handoff is recorded only after clean host exit and accepted delivery. '
+            'Use prepare-completion only when genuinely completing the tix.\n'
+        )
+    sources = snapshot.get("intake", {}).get("project_ontologies", [])
     commands = [command for source in sources if (command := staged_source_command(source))]
     read_guidance = ""
     if commands:
@@ -196,7 +208,7 @@ def start_content(path):
             "Read a staged ontology on demand. The reader selects the version from "
             "TIXOLOGY_CLAIM_CONTEXT and uses this host's signed scope:\n" + "\n".join(commands) + "\n"
         )
-    return DATA_HEADER + read_guidance + content
+    return DATA_HEADER + handoff + read_guidance + content
 
 
 def prepare_command(command, env):

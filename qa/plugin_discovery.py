@@ -13,6 +13,14 @@ MARKETPLACE = ROOT / ".agents/plugins/marketplace.json"
 
 
 class PluginDiscovery(unittest.TestCase):
+    def test_codex_hook_handlers_have_distinct_display_labels(self):
+        manifest = ROOT / "integrations/agent-turn/hooks/hooks.json"
+        hooks = json.loads(manifest.read_text())["hooks"]
+        labels = [handler.get("statusMessage", "") for groups in hooks.values()
+                  for group in groups for handler in group["hooks"]]
+        self.assertTrue(all(label.startswith("Tix: ") and label[5:].strip() for label in labels), labels)
+        self.assertEqual(len(labels), len(set(labels)))
+
     def test_codex_marketplace_can_read_worktree_setup_skill(self):
         requests = [
             {

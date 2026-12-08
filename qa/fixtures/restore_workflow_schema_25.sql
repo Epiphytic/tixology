@@ -1,4 +1,17 @@
 -- Test fixture for projects with no managed role attempts.
+-- Restore the original watch view before removing schema 45 review storage.
+DROP VIEW task_watch_state;
+CREATE VIEW task_watch_state AS
+SELECT n.id, n.path, l.expires_at,
+       CASE WHEN s.completed_at IS NOT NULL THEN 'completed'
+            WHEN l.task_id IS NOT NULL THEN 'claimed'
+            ELSE 'open' END AS status
+FROM nodes n
+LEFT JOIN task_state s ON s.task_id = n.id
+LEFT JOIN task_leases l ON l.task_id = n.id
+WHERE substr(n.path, 1, 6) = '/task/';
+DROP TABLE task_detached_review_receipts;
+DROP TABLE task_detached_review;
 -- Remove the schema 44 publication objects before replaying migrations.
 DROP INDEX rdf_publication_pins;
 DROP TABLE rdf_publication_parts;
