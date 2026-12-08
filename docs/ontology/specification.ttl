@@ -1765,11 +1765,13 @@ c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an 
 c: 'While a bound host is attached, the launcher renews its lease under the original signing session within bounded request deadlines. On an incomplete exit the supervisor retains the binding and available private exit record for review with signed tix status.';
 c: 'After clean direct CLI completion, the supervisor reads the authorized effective revision. The signed completion must match the original generation and signer, and the effective revision must be at least the original claim revision. Unaccepted informational updates retain their outcome in a private completed-claim archive. A pending or rejected state change or a different completion generation keeps the binding for recovery.';
 c: 'A host killed before or after Stop leaves its original binding and exit record. The supervisor makes no successor claim, even when Stop received acknowledgement for completion.';
+c: 'A clean host exit without a prepared handoff can leave a review_required exit record. The supervisor keeps the original binding for recovery and makes no successor claim.';
 r:seeAlso :managedCodexSignerPreflight, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
 i: h:scripts\/worker_loop.py,
   h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
   h:README.md\#run-a-headless-worker;
-t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh.
+t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh,
+  qa:agent_turn.py\#L1075.
 
 :supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff.
 
@@ -1784,7 +1786,8 @@ c: 'A configured private shared checkpoint directory enables a self-contained Gi
 i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_loop.py, h:scripts\/agent-launch.py,
   h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
   h:README.md, cl:agent.rs, d:task_detached_review.rs, m:0045_detached_claim_review.sql;
-t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>;
+t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
+  qa:agent_turn.py\#L1075;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
   <https://github.com/Epiphytic/tixology/pull/89/files>.
 
