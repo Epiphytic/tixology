@@ -5150,12 +5150,14 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :history :includes :legacyChangesRequestedDetachedHoldChange.
 
-:legacyChangesRequestedDetachedHoldChange a :Change;
-l: 'Release a legacy changes-requested claim into an explicit hold';
+:legacyChangesRequestedDetachedHoldChange a pr:;
+l: 'fix(workflow): preserve rejected legacy reviews across held handoffs';
+no: 101; :url <pull/101>; s: 'open';
 f: :ordinaryWorkerHandoffReleaseChange, :poolClaimantHandoffChange, :lostTixInvestigationChange;
 on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :agentWorkflows, rg:;
 n: 'A retained-claim review could request changes while the original builder remained leased. The signed detached hold then returned HTTP 409, which left the builder slot occupied while the task awaited a coordinator.';
 n: 'Permit only an explicit hold whose current legacy readiness has a finalized independent changes-requested disposition. Require the exact lease and revision, an expired review acquisition, and a distinct coordinator with scoped read and write authority. Link the immutable readiness and reviewer acquisition in the exact release receipt. On resume, keep the rejected head ineligible for both review paths at the same work revision.';
 v: 'The signed claim-review conformance test exercises the current legacy hold and replay, verifies that the old disposition is retained and unconsumed, and checks that both submission paths reject the same head after resume and reclaim. Run the test against disposable Native SQLite and local Workerd with TIXOLOGY_TEST_URL.';
-ev: b:crates\/domain\/src\/task_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
+ev: <pull/101/files>, c:4b5231f657c6bfb573f88999e4cc44085d30a0d5,
+  b:crates\/domain\/src\/task_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
   test:claim_review.rs, test:detached_claim_review.rs, st:, ht:, ot:.

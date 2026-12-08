@@ -1739,7 +1739,8 @@ i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_
   h:README.md, cl:agent.rs, d:task_detached_review.rs, d:task_claim_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
-  <https://github.com/Epiphytic/tixology/pull/89/files>.
+  <https://github.com/Epiphytic/tixology/pull/89/files>,
+  <https://github.com/Epiphytic/tixology/pull/101/files>.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
