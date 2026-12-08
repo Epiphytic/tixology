@@ -4940,9 +4940,14 @@ v: 'Before the fix, the real CLI and native host accepted review-ready, yet agen
 n: 'The new handoff path separates preparation from release. The supervisor arms the exact release after clean exit and acknowledged delivery. The service records the checkpoint, lease release and replay while retaining separate independent review and merge closeout authority. A private shared bundle can make the exact Git evidence available on another host.';
 v: 'Run bash qa/ordinary-handoff.sh CLI NATIVE_SERVER in a disposable Linux Secret Service. The fixture uses the real CLI, scoped signer, hook, launcher and both disposable hosts. It exercises review, hold, unclean exit and restart after a committed response was lost. The signed API fixture also checks old lease rejection, independent closeout, review expiry, role queue scope, a second page retrieved using the returned canonical cursor, legacy readiness, loss of receipt access after role revocation, a new independent acquisition after reviewer revocation, and revoked hold recovery.';
 v: 'The integrated Linux regression passed five legacy cases and six detached cases on both native SQLite and local workerd. On each host, clean review and hold advanced to the second task, process death before release retained the first claim and left the second open, and restart after a committed response was lost recovered the receipt and completed the second task.';
+n: 'Activity completion requires the final file and Git observations to be durably enqueued before role release. The supervisor distinguishes persisted coverage gaps from lost enqueue acknowledgements.';
+v: 'The file and Git activity fixtures reproduced a successful host-finish result after terminal SQLite enqueue failures. The file fixture injects one failure followed by successful retry and two consecutive failures. The Git fixture injects a failed final sample write. With the fix, the native-watcher file suite passed 24 cases, the Git suite 13, the activity suite 12 and the agent-turn suite 78.';
 v: 'The Codex discovery fixture found six missing handler status messages before the label change. The updated fixture passed both tests and verifies a distinct Tix label on each handler.';
 ev: <pull/89/files>, c:3211c37a17005fdd6b6401d5e93f3dd228c24337,
   qa:ordinary_handoff.py, qa:ordinary-handoff.sh, qa:agent_turn.py, qa:plugin_discovery.py,
+  qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py,
+  b:integrations\/agent-turn\/scripts\/activity.py, b:integrations\/agent-turn\/scripts\/file_activity.py,
+  b:integrations\/agent-turn\/scripts\/git_activity_capture.py,
   b:integrations\/agent-turn\/hooks\/hooks.json,
   b:qa\/tests\/detached_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
   b:integrations\/agent-turn\/scripts\/detached_handoff.py, ms:0044_detached_claim_review.sql,
