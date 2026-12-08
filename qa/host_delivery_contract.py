@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from uuid import UUID
 
 
 MAX_FIXTURE_BODY_BYTES = 60 * 1024
@@ -77,4 +78,80 @@ def observe(interface, event, public_text, handoffs):
     except (AttributeError, KeyError, RecursionError, ValueError):
         return {"gap": "invalid_body"}
     record["blocks"] = blocks
+    return record
+
+
+MAX_CODEX_BODY_BYTES = 1024 * 1024
+_MAX_CODEX_METADATA_BYTES = 4096
+_CODEX_ROLES = {"assistant", "developer", "system", "user"}
+
+
+def _codex_id(value):
+    try:
+        return value == str(UUID(value))
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _codex_blocks(body, public_text):
+    if "instructions" in body:
+        yield from _blocks("system", body["instructions"], public_text)
+    for item in body["input"]:
+        kind = item["type"]
+        if kind == "message":
+            role = item["role"]
+            if role not in _CODEX_ROLES:
+                raise ValueError("invalid role")
+        elif kind == "agent_message":
+            role = kind
+        else:
+            reason = "tool_payload" if kind in {"function_call", "function_call_output"} else "unapproved_block"
+            yield {"role": "tool" if reason == "tool_payload" else "opaque", "redacted": reason}
+            continue
+        for block in item["content"]:
+            if block["type"] in {"input_text", "output_text"}:
+                value = block["text"]
+                # Codex wraps AGENTS.md in a generated document block. Only
+                # fixture lines are eligible for output, never the wrapper.
+                approved = [value] if value in public_text else [
+                    line for line in value.splitlines() if line in public_text
+                ]
+                for text in approved or [value]:
+                    yield from _blocks(role, text, public_text)
+            else:
+                yield {"role": role, "redacted": "unapproved_block"}
+
+
+def observe_codex_request(raw_body, turn_metadata, public_text):
+    """Project a disposable Responses request without saving its source."""
+    if len(raw_body) > MAX_CODEX_BODY_BYTES:
+        return {"gap": "body_limit"}
+    if not turn_metadata or len(turn_metadata) > _MAX_CODEX_METADATA_BYTES:
+        return {"gap": "missing_identity"}
+    try:
+        metadata = json.loads(turn_metadata)
+        thread = metadata.get("thread_id")
+        turn = metadata.get("turn_id")
+        root_turn = metadata.get("root_turn_id")
+        if not all(map(_codex_id, (thread, turn, root_turn))):
+            return {"gap": "missing_identity"}
+        record = {"turn": (thread, turn), "root_turn_id": root_turn}
+        if metadata.get("thread_source") == "subagent":
+            parent = (metadata.get("parent_thread_id"), metadata.get("parent_turn_id"))
+            if not all(map(_codex_id, parent)) or parent[0] == thread:
+                return {"gap": "unlinked_child"}
+            record["parent_turn"] = parent
+        elif metadata.get("thread_source") != "user" or root_turn != turn:
+            return {"gap": "missing_identity"}
+    except (AttributeError, RecursionError, ValueError):
+        return {"gap": "missing_identity"}
+    try:
+        body = json.loads(raw_body)
+        if body.get("previous_response_id") or body.get("conversation"):
+            return {"gap": "incremental_input"}
+        if not isinstance(body.get("input"), list):
+            return {"gap": "invalid_body"}
+        record["blocks"] = list(_codex_blocks(body, public_text))
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
+        return {"gap": "invalid_body"}
     return record
