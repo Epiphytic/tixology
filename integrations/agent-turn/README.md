@@ -153,11 +153,12 @@ Choose a fresh filename in a private persistent directory outside the checkout f
 umask 077
 mkdir -p "$HOME/.local/state/tixology/agent-turns"
 turn_dir=$(mktemp -d "$HOME/.local/state/tixology/agent-turns/claim.XXXXXXXX")
-export TIXOLOGY_TURN_BINDING="$turn_dir/binding.json"
-tix claim-next --lease-seconds 900 --turn-binding "$TIXOLOGY_TURN_BINDING"
+(unset TIXOLOGY_TURN_BINDING; tix claim-next --lease-seconds 900 --turn-binding "$turn_dir/binding.json") &&
+    test -f "$turn_dir/binding.json" &&
+    export TIXOLOGY_TURN_BINDING="$turn_dir/binding.json"
 ```
 
-Check the returned tix and its current status before beginning work. A no-work response has no binding to launch. The direct CLI response puts the first current ontology page in `intake` and its base route in `intake_route`. Follow `intake.next_cursor` with a signed `tix request GET` on the route until it is null. Treat `context.rules` as the pinned rules for the effective revision. If the current view exceeds the traversal bounds, `intake.error` identifies the failure and the existing lease and pinned context remain available.
+Check the returned tix and its current status before beginning work. A no-work response has no binding to launch. With the binding set, `tix claim-next --wait` reads that exact live claim and its authorized context without returning the lease token. If the binding is stale, the command fails and leaves the queue untouched. The direct CLI response puts the first current ontology page in `intake` and its base route in `intake_route`. Follow `intake.next_cursor` with a signed `tix request GET` on the route until it is null. Treat `context.rules` as the pinned rules for the effective revision. If the current view exceeds the traversal bounds, `intake.error` identifies the failure and the existing lease and pinned context remain available.
 
 In the agent workspace, run the matching command with the exported profile and binding.
 
@@ -193,11 +194,11 @@ requires an explicit verified update and signed status. A managed worker
 keeps its binding and exit receipt when those checks fail.
 
 To recover an unfinished tix after the signing session ends, verify the
-original tix status and use the same scoped signer to obtain a new binding
-with `tix claim-next --turn-binding NEW_PRIVATE_PATH`. If the lease remains
-live, the service can resume it for the same signer. Confirm the returned tix
-and claim before resuming or launching a fresh conversation. Preserve the
-original receipt for review.
+original tix status and use the same scoped signer to obtain a new binding.
+Run `(unset TIXOLOGY_TURN_BINDING; tix claim-next --turn-binding NEW_PRIVATE_PATH)`.
+If the lease remains live, the service can resume it for the same signer.
+Verify the returned tix and claim, then export the new binding before
+launching a conversation. Preserve the original receipt for review.
 
 ### Record host runs
 

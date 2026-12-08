@@ -119,6 +119,12 @@ def exercise(root, tix, host, native_server=None):
                 assert not binding.is_symlink() and previous.read_text() == "unchanged"
                 assert stat.S_IMODE(binding.stat().st_mode) == 0o600
                 assert claim["task"]["id"] == "child" and not claim["context"]["can_grant"]
+                status_before = json.loads(cli("status", "child", cwd=nested))
+                bound = json.loads(command([tix, "claim-next", "--wait"], cwd=nested,
+                    env={**env, "TIXOLOGY_TURN_BINDING": str(binding)}))
+                assert bound["task"]["id"] == "child" and "token" not in bound
+                assert bound["claim_id"] == claim["claim_id"] and bound["generation"] == claim["generation"]
+                assert json.loads(cli("status", "child", cwd=nested)) == status_before
                 # Model hosts may change cwd between launch and the Stop callback.
                 callback = (
                     "import os,sys; os.chdir(sys.argv[1]); "
