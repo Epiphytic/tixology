@@ -1,6 +1,7 @@
 """Run signed immutable RDF publication checks on a disposable host."""
 
 import argparse
+from contextlib import closing
 from hashlib import sha256
 from http.client import HTTPConnection
 import json
@@ -283,7 +284,9 @@ def check_upgrade(open_old, open_current, state, signer):
 def project_db(state):
     directory = Path(state)
     for path in sorted(set(directory.rglob("*.sqlite")) | set(directory.rglob("*.sqlite3"))):
-        with sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True) as db:
+        # The stopped workerd fixture can leave the database in WAL mode
+        # without -wal or -shm files. Allow SQLite to open those files.
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True)) as db:
             if db.execute("SELECT 1 FROM sqlite_schema WHERE name='import_graphs'").fetchone():
                 return path
     raise AssertionError("RDF project SQLite database not found")
