@@ -55,6 +55,9 @@ class AgentTurn(unittest.TestCase):
             "    os.execvpe(command[0], command, {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
             "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
             "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
+            "if sys.argv[1:] == ['turn-update', '--capabilities']:\n"
+            "    if os.environ.get('TEST_STOCK_HANDOFF_CLI'): sys.exit(2)\n"
+            "    print(json.dumps({'protocols': ['detached-review-v1']})); sys.exit(0)\n"
             "if sys.argv[1:] == ['pubkey']:\n"
             "    print('a' * 64)\n"
             "    sys.exit(0)\n"
@@ -125,7 +128,9 @@ class AgentTurn(unittest.TestCase):
             "if sys.argv[1:3] == ['request', 'GET'] and sys.argv[3].endswith('/detached-review'):\n"
             "    if not os.environ.get('TEST_DETACHED_HANDOFF'):\n"
             "        print('tix: HTTP 404', file=sys.stderr); sys.exit(1)\n"
-            "    print(json.dumps(dict(protocol='detached-review-v1', supported=True))); sys.exit(0)\n"
+            "    status = dict(protocol='detached-review-v1', supported=True, state=None, task_id=sys.argv[3].split('/')[2])\n"
+            "    if os.environ.get('TEST_HANDOFF_STALE_EFFECT'): status.update(generation='b' * 64, owner='a' * 64, state='held', handoff_operation_id='c' * 64)\n"
+            "    print(json.dumps(status)); sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/detached-review/receipts/' in sys.argv[3]:\n"
             "    receipt = calls.with_suffix('.release')\n"
             "    if not receipt.exists():\n"
@@ -184,7 +189,8 @@ class AgentTurn(unittest.TestCase):
             "if sys.argv[1] == 'status':\n"
             "    rows = [json.loads(row)[1] for row in Path(os.environ['TEST_BINARY_LOG']).read_text().splitlines()]\n"
             "    done = any(row['ticket'] == sys.argv[2] and row.get('state') == 'completed' for row in rows)\n"
-            "    print(json.dumps(dict(status='completed' if done else 'claimed')))\n"
+            "    print(json.dumps(dict(id=sys.argv[2], status='completed' if done else 'claimed', claimant='a' * 64,\n"
+            "        generation=('f' if os.environ.get('TEST_HANDOFF_STALE_GENERATION') else 'b') * 64)))\n"
             "    sys.exit(0)\n"
             "assert sys.argv[1:] == ['turn-update', '--stdin']\n"
             "if os.environ.get('TEST_ACTIONS_COMPLETE'):\n"
@@ -204,11 +210,18 @@ class AgentTurn(unittest.TestCase):
             "    value = dict(released=True, task_id=update['ticket'], claim_id=update['claim'],\n"
             "        generation=update['generation'], revision=update['revision'], operation_id=update['operation_id'],\n"
             "        state='awaiting_review' if update['action']=='submit' else 'held')\n"
-            "    if update['action']=='submit': value['artifact_head']=update['artifact_head']\n"
+            "    value.update(owner='a' * 64, artifact_head=update.get('artifact_head'), next_owner=update.get('next_owner'))\n"
             "    if os.environ.get('TEST_HANDOFF_FALSE_RECEIPT'): value['generation']='f'*64\n"
-            "    calls.with_suffix('.release').write_text(json.dumps(value))\n"
+            "    if os.environ.get('TEST_HANDOFF_CONFLICT'):\n"
+            "        print('tix: HTTP 409 Conflict', file=sys.stderr); sys.exit(1)\n"
+            "    receipt = calls.with_suffix('.release')\n"
+            "    first = not receipt.exists()\n"
+            "    if not first: assert json.loads(receipt.read_text()) == value\n"
+            "    receipt.write_text(json.dumps(value))\n"
+
             "    if os.environ.get('TEST_HANDOFF_KILL_PARENT'): os.kill(os.getppid(), signal.SIGKILL)\n"
-            "    if os.environ.get('TEST_HANDOFF_LOST_RESPONSE'): sys.exit(3)\n"
+            "    if first and os.environ.get('TEST_HANDOFF_LOST_RESPONSE'): sys.exit(3)\n"
+            "    if os.environ.get('TEST_HANDOFF_NO_RETIREMENT'): sys.exit(3)\n"
             "    print(json.dumps(value)); sys.exit(0)\n"
             "if os.environ.get('TEST_KILL_DELIVERY_HOOK'): os.kill(os.getppid(), signal.SIGKILL)\n"
             "time.sleep(float(os.environ.get('TEST_DELAY', '0')))\n"
@@ -989,7 +1002,8 @@ if death == "after-stop":
         self.env["TEST_HANDOFF_LOST_RESPONSE"] = "1"
         result, _ = self.worker_loop(complete=True, activity=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        stop, release, next_turn = [payload for _, payload in self.deliveries()]
+        stop, release, replay, next_turn = [payload for _, payload in self.deliveries()]
+        self.assertEqual(release, replay)
         self.assertEqual(release["action"], "hold")
         self.assertEqual(release["next_owner"], "a" * 64)
         self.assertEqual(next_turn["ticket"], "ticket-2")
@@ -1004,8 +1018,54 @@ if death == "after-stop":
         self.env.pop("TEST_HANDOFF_KILL_PARENT")
         restarted, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
         self.assertEqual(restarted.returncode, 0, restarted.stderr)
-        self.assertEqual([p["ticket"] for _, p in self.deliveries()], ["ticket-1", "ticket-1", "ticket-2"])
+        self.assertEqual([p["ticket"] for _, p in self.deliveries()], ["ticket-1", "ticket-1", "ticket-1", "ticket-2"])
+        first, replay = [p for _, p in self.deliveries() if p.get("protocol")]
+        self.assertEqual(first, replay)
         self.assertFalse(list(directory.iterdir()))
+
+    def test_remote_receipt_alone_does_not_unlock_successor(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_NO_RETIREMENT"] = "1"
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("local lease retirement is still pending", result.stderr)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+        self.assertFalse(any(p["ticket"] != "ticket-1" for _, p in self.deliveries()))
+
+    def test_new_service_does_not_enable_detach_with_stock_cli(self):
+        self.detached_handoff()
+        self.env["TEST_STOCK_HANDOFF_CLI"] = "1"
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(p.get("protocol") for _, p in self.deliveries()))
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+
+    def test_definitive_stale_handoff_is_quarantined_before_any_successor(self):
+        self.detached_handoff()
+        self.env.update(TEST_HANDOFF_CONFLICT="1", TEST_HANDOFF_STALE_GENERATION="1")
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("quarantined", result.stderr)
+        self.assertEqual(len(list(directory.glob("stale-*/binding.json"))), 1)
+        self.assertFalse(list(directory.glob("claim-*/binding.json")))
+        self.assertFalse(any(p["ticket"] != "ticket-1" for _, p in self.deliveries()))
+        self.env.pop("TEST_HANDOFF_CONFLICT")
+        restarted, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        self.assertEqual(self.deliveries()[-1][1]["ticket"], "ticket-2")
+        self.assertEqual(len(list(directory.glob("stale-*/binding.json"))), 1)
+
+    def test_ambiguous_conflict_retains_armed_intent_and_blocks_restart(self):
+        self.detached_handoff()
+        self.env.update(TEST_HANDOFF_CONFLICT="1", TEST_HANDOFF_STALE_GENERATION="1",
+                        TEST_HANDOFF_STALE_EFFECT="1")
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(list(directory.glob("stale-*")))
+        restarted, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertNotEqual(restarted.returncode, 0)
+        self.assertFalse(any(p["ticket"] != "ticket-1" for _, p in self.deliveries()))
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
 
     def test_worker_loop_never_releases_after_prepared_host_crash(self):
         self.detached_handoff()

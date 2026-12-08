@@ -151,17 +151,63 @@ def command(binary, env, *args, body=None):
 
 
 def supported(binary, binding, env):
+    local = command(binary, env, "turn-update", "--capabilities")
+    if local.returncode:
+        return False
+    try:
+        capabilities = json.loads(local.stdout)
+    except ValueError:
+        return False
+    protocols = capabilities.get("protocols") if isinstance(capabilities, dict) else None
+    if not isinstance(protocols, list) or PROTOCOL not in protocols:
+        return False
+
     route = f"/tasks/{binding['ticket']}/detached-review"
     result = command(binary, env, "request", "GET", route)
     if result.returncode:
-        if "HTTP 404" in result.stderr:
+        if http_error(result, 404):
             return False
         raise ValueError("could not negotiate detached handoff support")
     capability = json.loads(result.stdout)
     return capability.get("protocol") == PROTOCOL and capability.get("supported") is True
 
 
-def settle(binary, binding, payload, env, *, recovering=False):
+class StaleHandoff(ValueError):
+    """Definitively inactive claim with no accepted receipt for its handoff."""
+
+
+def http_error(result, status):
+    return result is not None and result.returncode and re.search(rf"\bHTTP {status}\b", result.stderr)
+
+
+def stale(binary, binding, payload, env, route):
+    status = command(binary, env, "status", binding["ticket"])
+    current = command(binary, env, "request", "GET", route)
+    if status.returncode or current.returncode:
+        return False
+    task = json.loads(status.stdout)
+    effect = json.loads(current.stdout)
+    if (task.get("id") != binding["ticket"] or effect.get("task_id") != binding["ticket"]
+            or effect.get("protocol") != PROTOCOL or effect.get("supported") is not True
+            or "state" not in effect):
+        return False
+    if task.get("status") == "claimed":
+        if not all(re.fullmatch(r"[0-9a-f]{64}", task.get(key) or "") for key in ("claimant", "generation")):
+            return False
+        if (task["claimant"], task["generation"]) == (binding["signer"], binding["generation"]):
+            return False
+    elif task.get("status") not in {"open", "completed", "awaiting_review", "reviewing", "held", "accepted"}:
+        return False
+    if effect["state"] is None:
+        return True
+    if not all(re.fullmatch(r"[0-9a-f]{64}", effect.get(key) or "")
+               for key in ("generation", "owner", "handoff_operation_id")):
+        return False
+    return (effect["handoff_operation_id"] != payload["operation_id"]
+            and effect["generation"] != binding["generation"])
+
+
+def settle(binary, binding, payload, env):
     if (payload["protocol"] != PROTOCOL or payload["action"] not in {"submit", "hold"}
             or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", binding["ticket"])
             or any(payload[key] != binding[key] for key in ("project", "ticket", "claim", "generation"))):
@@ -173,32 +219,39 @@ def settle(binary, binding, payload, env, *, recovering=False):
     contents = {key: value for key, value in payload.items() if key != "operation_id"}
     if operation != hashlib.sha256(encoded(contents).encode()).hexdigest():
         raise ValueError("invalid handoff operation ID")
-    route = f"/tasks/{binding['ticket']}/detached-review/receipts/{operation}"
-
-    def lookup():
-        return command(binary, env, "request", "GET", route)
-
-    if recovering:
-        result = lookup()
-        if result.returncode and "HTTP 404" in result.stderr:
-            result = None
-    else:
-        result = None
-    if result is None:
-        try:
-            result = command(binary, env, "turn-update", "--stdin", body=encoded(payload))
-        except subprocess.TimeoutExpired:
-            result = None
-        if result is None or result.returncode:
-            result = lookup()
-    if result.returncode:
-        raise ValueError("the service did not acknowledge detached handoff")
-    receipt = json.loads(result.stdout)
+    route = f"/tasks/{binding['ticket']}/detached-review"
     expected = {"task_id": binding["ticket"], "claim_id": binding["claim"],
                 "generation": binding["generation"], "revision": payload["revision"],
-                "operation_id": operation,
+                "operation_id": operation, "owner": binding["signer"],
+                "artifact_head": payload.get("artifact_head"), "next_owner": payload.get("next_owner"),
                 "state": "awaiting_review" if payload["action"] == "submit" else "held"}
-    if payload["action"] == "submit":
-        expected["artifact_head"] = payload["artifact_head"]
-    if receipt.get("released") is not True or any(receipt.get(k) != v for k, v in expected.items()):
-        raise ValueError("detached handoff receipt does not acknowledge this exact lease release")
+
+    def validate(result):
+        receipt = json.loads(result.stdout)
+        if (receipt.get("released") is not True
+                or any(receipt.get(k) != v for k, v in expected.items())):
+            raise ValueError("detached handoff receipt does not acknowledge this exact lease release")
+
+    def submit():
+        try:
+            return command(binary, env, "turn-update", "--stdin", body=encoded(payload))
+        except subprocess.TimeoutExpired:
+            return None
+
+    result = submit()
+    if result is not None and result.returncode == 0:
+        validate(result)
+        return
+    witness = command(binary, env, "request", "GET", f"{route}/receipts/{operation}")
+    if witness.returncode:
+        if http_error(result, 409) and http_error(witness, 404) and stale(binary, binding, payload, env, route):
+            raise StaleHandoff("signed status confirms this handoff no longer owns a live claim")
+        raise ValueError("the service did not acknowledge detached handoff")
+
+    # Readback proves the server effect, but only exact bridge replay retires
+    # the old lease in local CLI custody. Do not dispatch before it succeeds.
+    validate(witness)
+    result = submit()
+    if result is None or result.returncode:
+        raise ValueError("detached handoff was acknowledged remotely; local lease retirement is still pending")
+    validate(result)

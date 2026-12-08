@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from detached_handoff import ENABLED, PROTOCOL, arm, load as load_handoff, settle, supported
+from detached_handoff import ENABLED, PROTOCOL, StaleHandoff, arm, load as load_handoff, settle, supported
 from intake import CONTEXT, HOST, RESUME, DIGEST, read_context, read_result, save_payload, session_receipt, startup_marker
 from lease_heartbeat import exit_receipt
 from turn_binding import read_binding
@@ -41,6 +41,19 @@ def clean(binding):
         state.rmdir()
 
 
+
+def settle_bound(binary, binding, bound, handoff, env):
+    try:
+        settle(binary, bound, handoff, env)
+    except StaleHandoff as error:
+        retained = binding.parent
+        archive = retained.with_name(retained.name.replace("claim-", "stale-", 1))
+        if archive.exists():
+            raise ValueError("stale handoff archive already exists") from error
+        retained.rename(archive)
+        raise StaleHandoff(f"{error}; quarantined original evidence in {archive}") from error
+
+
 def run_worker(binary, directory, max_tickets, preflight, launch):
     os.umask(0o077)
     subprocess.run(
@@ -63,8 +76,8 @@ def run_worker(binary, directory, max_tickets, preflight, launch):
         handoff = load_handoff(retained, armed=True)
         if handoff:
             bound = read_binding(retained, activity=True)
-            settle(binary, bound, handoff, {**os.environ, "TIXOLOGY_TURN_BINDING": str(retained)},
-                   recovering=True)
+            settle_bound(binary, retained, bound, handoff,
+                         {**os.environ, "TIXOLOGY_TURN_BINDING": str(retained)})
             clean(retained)
     while max_tickets is None or launched < max_tickets:
         preflight()
@@ -118,7 +131,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch):
                             raise ValueError("detached handoff requires acknowledged prior turn delivery")
                         earlier.append(retained)
                 arm(binding, handoff)
-                settle(binary, bound, handoff, turn_env)
+                settle_bound(binary, binding, bound, handoff, turn_env)
                 for retained in earlier:
                     clean(retained)
             else:
@@ -130,7 +143,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch):
         except BaseException:
             if binding.exists():
                 print(f"Worker stopped. Retained binding {binding}. Review the exit receipt and signed tix status before resuming with the same signer.", file=sys.stderr)
-            elif not any(state.iterdir()):
+            elif state.is_dir() and not any(state.iterdir()):
                 state.rmdir()
             raise
         clean(binding)
