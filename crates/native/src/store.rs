@@ -1830,6 +1830,302 @@ mod scheduler_tests {
         assert_eq!(changes.try_recv(), Err(mpsc::TryRecvError::Empty));
     }
 
+    #[test]
+    fn rdf_part_indexes_a_set_before_commit() {
+        use tixology::rdf::packing::pack_v1;
+
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        migrate(&mut connection).unwrap();
+        let db = Sqlite(&connection);
+        let operator = "a".repeat(64);
+        let mut sequence = 0u64;
+        let mut post = |route: &str, body: &[u8]| {
+            sequence += 1;
+            tixology_domain::dispatch_project(
+                &db,
+                &Request {
+                    method: "POST".into(),
+                    route: route.into(),
+                    body: body.to_vec(),
+                    principal: operator.clone(),
+                    event_id: format!("{sequence:064x}"),
+                    operator: operator.clone(),
+                    valid_until: i64::MAX,
+                    now: 1,
+                },
+                "fixture",
+                1_000_000,
+            )
+            .unwrap()
+            .body
+        };
+        post(
+            "/bootstrap",
+            json!({"recipient":operator}).to_string().as_bytes(),
+        );
+        let statement = "_:b0 <urn:predicate> <urn:object> .\n";
+        let graph = statement.repeat(2);
+        let mut parts = Vec::new();
+        let manifest = pack_v1(&graph, None, |part| {
+            parts.push(part.to_vec());
+            Ok(())
+        })
+        .unwrap();
+        let manifest = hex::encode(manifest.encode());
+        let mut ids = Vec::new();
+        for source in ["one", "two"] {
+            let stage = post(
+                "/imports/rdf-stage",
+                json!({
+                    "destination":"/spec/", "source":source, "expected_version":0,
+                    "manifest":manifest,
+                })
+                .to_string()
+                .as_bytes(),
+            );
+            let id = stage["id"].as_str().unwrap();
+            ids.push(id.to_owned());
+            let route = format!("/imports/rdf-stage/{id}/parts/0");
+            post(&route, &parts[0]);
+            post(&route, &parts[0]);
+        }
+        let indexed = db.query(
+            "SELECT count(DISTINCT revision) AS revisions, count(*) AS assertions
+             FROM rdf_assertions WHERE object='<urn:object>' AND predicate='urn:predicate'",
+            &[],
+        );
+        assert_eq!(
+            indexed,
+            Ok(vec![json!({"revisions":2,"assertions":2})]),
+            "the two stages must own separate assertion sets with no duplicate rows"
+        );
+        assert_eq!(
+            db.query("SELECT count(*) AS parts FROM rdf_part_content", &[])
+                .unwrap(),
+            [json!({"parts":1})]
+        );
+        let receipt = post(&format!("/imports/rdf-stage/{}/commit", ids[0]), b"{}");
+        assert_eq!(receipt["version"], 1);
+        post(&format!("/imports/rdf-stage/{}/abort", ids[1]), b"{}");
+        assert_eq!(
+            db.query(
+                "SELECT source, version FROM rdf_assertions
+                 JOIN rdf_index_revisions ON id=revision WHERE version IS NOT NULL",
+                &[],
+            )
+            .unwrap(),
+            [json!({"source":"one","version":1})],
+        );
+        assert_eq!(
+            db.query("SELECT count(*) AS copies FROM rdf_publication_parts", &[])
+                .unwrap(),
+            [json!({"copies":0})],
+        );
+        let selected = post(
+            "/imports/rdf-stage/read",
+            br#"{"destination":"/spec/","source":"one","version":1,"part":0}"#,
+        );
+        assert_eq!(selected["turtle"], graph);
+        assert_eq!(
+            db.query(
+                "SELECT count(*) AS pending FROM rdf_index_revisions WHERE retired=1",
+                &[]
+            ),
+            Ok(vec![json!({"pending":1})]),
+        );
+        let history = db.query(
+            "SELECT sequence,destination,source,version FROM rdf_source_head_history ORDER BY sequence",
+            &[],
+        );
+        assert_eq!(
+            history,
+            Ok(vec![json!({
+                "sequence":1,"destination":"/spec/","source":"one","version":1,
+            })])
+        );
+        assert_eq!(
+            db.query("SELECT value FROM rdf_publication_sequence", &[])
+                .unwrap(),
+            [json!({"value":1})],
+        );
+        connection
+            .execute_batch(
+                "INSERT INTO rdf_source_head_history VALUES(0,'/spec/','one',0);
+             UPDATE rdf_publication_sequence SET value=5000;",
+            )
+            .unwrap();
+        post(
+            "/imports/rdf-stage",
+            json!({
+                "destination":"/spec/","source":"sweep","expected_version":0,
+                "manifest":"54495852444631310000000000000000",
+            })
+            .to_string()
+            .as_bytes(),
+        );
+        assert_eq!(
+            db.query("SELECT sequence FROM rdf_source_head_history", &[])
+                .unwrap(),
+            [json!({"sequence":1})],
+        );
+    }
+
+    #[test]
+    fn rdf_backfill_resumes_after_reopening_schema_44_project() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("project.sqlite3");
+        let mut connection = Connection::open(&path).unwrap();
+        for sql in &MIGRATIONS[..44] {
+            connection.execute_batch(sql).unwrap();
+        }
+        let graph = (0..300)
+            .map(|i| format!("_:old <urn:predicate> <urn:object:{i}> .\n"))
+            .collect::<String>();
+        connection
+            .execute(
+                "INSERT INTO import_graphs(destination,source,document,version)
+             VALUES('/spec/','legacy',?1,4)",
+                [&graph],
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 44).unwrap();
+        migrate(&mut connection).unwrap();
+
+        let operator = "a".repeat(64);
+        let call = |db: &dyn Db, route: &str, body: Value, event: char| {
+            tixology_domain::dispatch_project(
+                db,
+                &Request {
+                    method: "POST".into(),
+                    route: route.into(),
+                    body: body.to_string().into_bytes(),
+                    principal: operator.clone(),
+                    event_id: event.to_string().repeat(64),
+                    operator: operator.clone(),
+                    valid_until: i64::MAX,
+                    now: 1,
+                },
+                "fixture",
+                1_000_000,
+            )
+            .unwrap()
+            .body
+        };
+        call(
+            &Sqlite(&connection),
+            "/bootstrap",
+            json!({"recipient":operator}),
+            'a',
+        );
+        let begin = |db: &dyn Db, operation: &str, event| {
+            call(
+                db,
+                "/imports/rdf-stage",
+                json!({
+                    "destination":"/spec/","source":"scratch",
+                    "expected_version":0,"manifest":"54495852444631310000000000000000","operation":operation,
+                }),
+                event,
+            )
+        };
+        begin(&Sqlite(&connection), "first", 'b');
+        let progress = "SELECT ready,count(*) AS assertions FROM rdf_index_revisions
+            JOIN rdf_assertions ON revision=id WHERE source='legacy' GROUP BY ready";
+        assert_eq!(
+            Sqlite(&connection).query(progress, &[]).unwrap(),
+            [json!({"ready":0,"assertions":256})],
+        );
+        drop(connection);
+        let connection = Connection::open(&path).unwrap();
+        let second = begin(&Sqlite(&connection), "second", 'c');
+        call(
+            &Sqlite(&connection),
+            &format!(
+                "/imports/rdf-stage/{}/abort",
+                second["id"].as_str().unwrap()
+            ),
+            json!({}),
+            'e',
+        );
+        assert_eq!(
+            Sqlite(&connection).query(progress, &[]).unwrap(),
+            [json!({"ready":1,"assertions":300})],
+        );
+        connection
+            .execute_batch(
+                "CREATE TRIGGER corrupt_fixture_assertion AFTER INSERT ON rdf_assertions
+             WHEN NEW.subject='_:bad'
+             BEGIN
+                 INSERT OR IGNORE INTO rdf_assertions(revision,subject,predicate,object)
+                 VALUES(NEW.revision,'<urn:extra>','urn:predicate','<urn:extra>');
+             END;
+             INSERT INTO import_graphs(destination,source,document,version)
+             VALUES('/spec/','parity','_:bad <urn:predicate> <urn:object> .\n',1);",
+            )
+            .unwrap();
+        call(
+            &Sqlite(&connection),
+            "/imports/rdf-stage",
+            json!({
+                "destination":"/spec/","source":"other-scratch","expected_version":0,
+                "manifest":"54495852444631310000000000000000",
+            }),
+            'd',
+        );
+        assert_eq!(
+            Sqlite(&connection)
+                .query(
+                    "SELECT failure FROM rdf_backfill_pending WHERE source='parity'",
+                    &[]
+                )
+                .unwrap(),
+            [json!({"failure":"RDF backfill part failed parity verification"})],
+        );
+        connection
+            .execute_batch(
+                "INSERT INTO import_graphs(destination,source,document,version,staged)
+             VALUES('/spec/','corrupt','',1,1);
+             INSERT INTO rdf_publications(destination,source,version,bytes,parts,links,published_at)
+             VALUES('/spec/','corrupt',1,1,1,'[]',1);
+             INSERT INTO rdf_publication_parts(destination,source,version,part,turtle)
+             VALUES('/spec/','corrupt',1,0,CAST(X'FF' AS TEXT));",
+            )
+            .unwrap();
+        assert_eq!(
+            call(
+                &Sqlite(&connection),
+                "/imports",
+                json!({
+                    "destination":"/spec/","source":"unrelated","format":"turtle",
+                    "content":"<urn:subject> <urn:predicate> <urn:object> .",
+                }),
+                'f'
+            )["created"],
+            1,
+        );
+        assert_eq!(
+            Sqlite(&connection)
+                .query(
+                    "SELECT failure FROM rdf_backfill_pending WHERE source='corrupt'",
+                    &[],
+                )
+                .unwrap(),
+            [json!({"failure":"RDF backfill source failed parity verification"})],
+        );
+        assert_eq!(
+            Sqlite(&connection)
+                .query(
+                    "SELECT version,document FROM import_graphs WHERE source='legacy'",
+                    &[]
+                )
+                .unwrap(),
+            [json!({"version":4,"document":graph})],
+        );
+    }
+
     #[cfg(feature = "workflow-role-preview")]
     #[test]
     fn project_timer_leaves_old_builder_wake_schema_for_lazy_migration() {

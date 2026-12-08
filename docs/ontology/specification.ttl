@@ -579,7 +579,7 @@ i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
 t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>;
 r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication,
-  :geasProjectionQualification.
+  :geasProjectionQualification, :immutableRdfRevisionIndex.
 
 :geasProjectionQualification a k:;
 u: :rdfImports;
@@ -598,7 +598,7 @@ u: :rdfImports;
 l: 'Publish large Turtle sources in resumable signed parts';
 c: 'The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.';
 c: 'Staged specifications require current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, destination, source and exact publication input. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.';
-c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. A new stage can replace its own expired record and sweep up to 15 other expired records. Expired records awaiting cleanup do not count against active quotas.';
+c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. A new stage can replace its own expired record and sweep other expired records in a bounded batch. On schema 46, each begin reclaims at most one stage with legacy part rows and up to 15 expired records without legacy part rows. Expired records and stale automatic uploads awaiting cleanup do not count against active quotas.';
 c: 'Claim intake describes a staged source by destination, source, version and delivery bounds. Install agent-turn 0.11.0 with staged read support before activating a staged canonical specification. Workers can read that exact version on demand through signed part requests. The receiver rechecks sequence, identity, size and current authority. Claim and prompt snapshots remain bounded and the helper emits the graph after all accepted parts arrive. Active and pinned publication revisions remain reachable. Unpinned superseded revisions have a 30-day grace period.';
 c: 'The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries.';
 i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
@@ -606,7 +606,22 @@ i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:004
 t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
   qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
 t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
-r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange.
+r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange, :immutableRdfRevisionIndex.
+
+:migrations r:seeAlso :immutableRdfRevisionIndex.
+
+:immutableRdfRevisionIndex a k:;
+u: :rdfImports;
+l: 'Immutable RDF source revisions and restartable assertion indexing';
+c: 'Schema 46 stores ordered N-Triples parts by source revision. It shares identical content bytes within the project and scopes blank labels to each revision. The assertion index records subject, predicate and object with an inverse index by object and predicate. A complete staged index can become the source revision in the same transaction as publication.';
+c: 'The optional reservation allows up to 128 MiB of charged bytes, 262,144 charged assertions and 4,096 revision rows per project. Mixed and legacy-only uploads can still commit through legacy storage at index capacity. Signed exports and exact-version reads use compatible stored data during backfill and continue to apply current read scope.';
+c: 'An RDF mutation can advance one backfill part. The cursor and batch commit together. Compare reconstructed ordered parts with the source before switching reads. A replacement invalidates pending work for the former head. Malformed legacy parts can record a backfill failure while an unrelated write still commits. Retired optional index rows and unreferenced part bytes are collected in bounded batches.';
+c: 'A head change advances the project publication sequence independently of the optional journal. The journal retains at most 16,384 entries. It can omit an entry at capacity while authoritative writes, reads and pending backfill continue. A sequence gap means the optional journal has no entry for that change.';
+i: m:0046_rdf_revision_index.sql, d:imports\/rdf_index.rs, d:imports\/rdf_backfill.rs,
+  d:imports\/rdf.rs, d:imports\/stage.rs;
+t: qa:rdf_revision_index.py, qa:run.py, <crates/domain/tests/authority/rdf_stage.rs>,
+  <crates/native/src/store.rs>, <qa/fixtures/restore_workflow_schema_25.sql>;
+r:seeAlso :resumableRdfPublication, :immutableRdfRevisionIndexChange, :migrations.
 
 :deterministicTurtleEncoding a k:;
 u: :rdfImports;
@@ -675,7 +690,7 @@ i: cl:dashboard.rs;
 t: ct:dashboard.rs;
 r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning,
   :cliWorkflowCatalog, :workflowProjectActivation, :workflowProjectPackageAdmission,
-  :phasedCoordinatorGuidance, :localAgentActivityDashboard.
+  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :lostTixInvestigation.
 
 :localAgentActivityDashboard a k:;
 u: :agentWorkflows;
@@ -698,7 +713,18 @@ i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased
   h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
 t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
 r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches,
-  :phasedProjectWorkerDefaultChange, <https://github.com/Epiphytic/tixology/pull/87/files>.
+  :phasedProjectWorkerDefaultChange, :lostTixInvestigation, <https://github.com/Epiphytic/tixology/pull/87/files>.
+
+:lostTixInvestigation a k:;
+u: :agentWorkflows;
+l: 'Investigate and recover each lost tix';
+c: 'Open an investigation tix on dev when a stopped worker leaves no eligible next role or an expected handoff lacks a durable receipt. Link the affected tix, workflow version, run ID, last confirmed transition and expected next role. Add evidence to an existing investigation for the same incident.';
+c: 'Reconstruct the transition from debug logs, claim generation, the exit record and signed receipts. Remove secrets and lease tokens from the evidence. Record the root cause. Preserve worker changes and recover through the authorized workflow. Verify the next role can receive the tix or confirm the terminal state.';
+c: 'Reproduce the failure in a handoff test. Correct the plugin or transition code. Test successful handoff, failure, recovery and a single effect on replay. Close after independent review, passing tests and a verified handoff with the corrected workflow on dev.';
+c: 'At each hourly check, compare signed receipts and observed worker activity with the previous check. Include each required review, approval and integration role. Investigate each new loss and dispatch eligible work within the phase limit.';
+i: <AGENTS.md#recover-a-lost-tix>;
+t: q:repository_ontology.rs;
+r:seeAlso :phasedCoordinatorGuidance, :workflowPluginQualification, :queueRecoveryGuidance, :lostTixInvestigationChange.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;
@@ -1686,9 +1712,9 @@ u: :agentWorkflows;
 l: 'Give each role actionable first input';
 c: 'At startup and after a role handoff, the first input gives the agent its role, assignment or queue and the signed commands to find the next relevant information. It names available tix and proposal IDs, explains which result fields to inspect and how to proceed from an empty page or queue. Claimed work points to assignment, current status, later comments, authorized specification and pinned rules. Reviewer, approver, coordinator and integrator guidance uses each role’s independent signer and scope.';
 c: 'Qualification observes the actual first input of a fresh host, executes the advertised reads under its scoped signer and includes missing or unreadable evidence. Signed snapshot assembly and hook startup records support diagnosis.';
-c: 'A generic supervised Codex worker receives exactly tix claim-next --wait as its first user input. Omit a custom prompt to select this entry point. The worker launch probes CLI support before claiming. The developer context gives project and revision, available phase and historical decision pointers, and private snapshot selectors for pinned rules and the authorized repository specification. It points to the canonical specification source when present, reports missing or unreadable sources explicitly, and keeps the complete authorized material in a private mode 0600 file.';
+c: 'A generic supervised Codex worker receives exactly tix claim-next --wait as its first user input. Omit a custom prompt to select this entry point. The worker launch probes CLI support before claiming. The developer context gives project and revision, available phase and historical decision pointers, and private snapshot selectors for pinned rules and the authorized repository specification. It points to the canonical specification source when present, reports missing or unreadable sources explicitly, and keeps the complete authorized material in a private mode 0600 file. The compact project metadata drops nonprintable characters before applying its text limit.';
 c: 'In agent-turn 0.13.0, generic worker input gives the on-demand reader for an authorized staged canonical specification. An inline canonical specification uses the private snapshot selector. A negotiated detached-review-v1 claim also gives the commands to prepare review and hold.';
-c: 'Under an inherited turn binding, claim-next reads the exact active assignment under the current signer through signed status, task, context and ontology intake reads. It checks the project, signer, claim and generation, effective revision and consistent read scope across pages. Its read-only response omits lease custody material and leaves the lease and queue unchanged. An explicit request to create another binding is rejected. Unbound claim-next still claims or waits for eligible work.';
+c: 'Under an inherited turn binding, claim-next reads the exact active assignment under the current signer through signed status, task, context and ontology intake reads. It checks the project, signer, claim and generation, effective revision and consistent read scope across pages. Its read-only response identifies the view as bound and omits lease custody material. It records task context without adding a lease resume and leaves the lease and queue unchanged. An explicit request to create another binding is rejected. Unbound claim-next still claims or waits for eligible work.';
 c: 'For a verified tix, reviewer and integrator guidance gives the signed detached-review read when there is no explicit legacy review turn ID. An explicit legacy turn ID selects its exact review-readiness read.';
 c: 'The role guidance helper builds read-only command lists for a reviewer, approver, coordinator, integrator or ontology reviewer from already verified role inputs. A signed proposal inspection supplies guidance for that exact proposal. A launcher using the helper includes the guidance in the first input and supplies the signed evidence itself when the independent host has no signing session.';
 i: <AGENTS.md#give-each-workflow-agent-its-next-tix-commands>, h:scripts\/intake.py, h:scripts\/intake-hook.py,
@@ -1809,9 +1835,10 @@ t: qa:run.py, ct:scoped_defaults.rs, qa:worktree_identities.py, qa:secret-servic
 :executionTraces a k:;
 u: :cli;
 l: 'Private execution traces';
-c: 'Opt-in traces scope to Git common directory, canonical origin and project. Spans omit arguments, bodies and credentials. Help and version count without output changes. Disable retains and purge deletes. Inspect shows ring caps: 4,096 events, 64 MiB, 14 days, 8 KiB per event and 128 KiB per prompt. Export aggregates by default; private export includes prompts. Collector errors preserve ordinary work. Cursor batches feed a private 512 MiB SQLite archive with atomic checkpoints, deduplication, overrun gaps, expiry and separate purge.';
+c: 'Opt-in traces scope to Git common directory, canonical origin and project. Spans omit arguments, bodies and credentials. Help and version count without output changes. Disable retains and purge deletes. Inspect shows ring caps: 4,096 events, 64 MiB, 14 days, 8 KiB per event and 128 KiB per prompt. Export aggregates by default; private export includes prompts. Collector errors preserve ordinary work. The local bound-claim capability probe leaves the event count unchanged. A bound assignment read records task context without adding a claim or resume event. Cursor batches feed a private 512 MiB SQLite archive with atomic checkpoints, deduplication, overrun gaps, expiry and separate purge.';
 i: cl:main.rs,cl:agent.rs,cl:execution_trace.rs,cl:trace_store.rs,cl:scope_config.rs,qa:trace_archive.py;
-t: ct:trace.rs,cl:trace_store.rs,qa:trace_cost.py,qa:test_trace_archive.py.
+t: ct:trace.rs,cl:trace_store.rs,qa:trace_cost.py,qa:test_trace_archive.py,qa:bound_claim_next.py;
+r:seeAlso :workflowRoleStartupIntake.
 
 :agentTraceInputs a k:;
 u: :hostTurnHooks;
@@ -1853,7 +1880,7 @@ r:seeAlso :executionTraces,:agentTraceInputs,:recoveryReports;
 l: 'Execution timing and coverage reports';
 c: 'Ring reports group observed calls and tix timing by phase, host and workflow with hourly counts, nearest-rank timings and known losses. Archive reports omit prompts and hash tix and claim IDs. Queue, active and unobserved activity stay unknown.';
 i: cl:trace_report.rs,cl:execution_trace.rs;
-t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py.
+t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py,qa:bound_claim_next.py.
 
 :cliHttpRecovery a k:;
 u: :cli;
