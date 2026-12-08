@@ -74,7 +74,8 @@ To replace a specification intentionally, use `--policy trust_import`.
 Publish changed history under a fresh source name.
 
 Retry the same input and options to resume upload or recover a commit receipt
-for seven days. A project admits up to eight unfinished stages, with at most
+for seven days. To make a deliberate new attempt with the same content, supply
+a fresh `--operation ID` after checking the current source. A project admits up to eight unfinished stages, with at most
 two per signing identity. To free a slot before expiry, the original signer
 can cancel an unfinished stage with
 `tix request POST /imports/rdf-stage/STAGE_ID/abort`.

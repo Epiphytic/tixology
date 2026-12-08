@@ -435,3 +435,153 @@ fn staged_rdf_collects_expired_unpinned_versions_but_retains_history_and_pins() 
         );
     }
 }
+
+#[test]
+fn staged_rdf_filters_local_terms_on_paged_reads_and_fences_subject_scope() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("staged-reader", "root-spec", CHILD, DEST, &["read"]),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"private-task","path":"/task/private-task/","title":"Scoped task"}),
+        201,
+    );
+    let (manifest, parts) = packed(
+        "_:link <urn:mentions> <urn:tixology:node:alpha:private-task> .\n_:link <urn:also> <urn:public> .",
+    );
+    let draft = upload(
+        &mut host,
+        ROOT,
+        json!({"destination":DEST,"source":"mixed",
+        "expected_version":0,"manifest":manifest}),
+        parts,
+    );
+    host.invoke(ROOT, "POST", &format!("{draft}/commit"), Value::Null, 200);
+    let selector = json!({"destination":DEST,"source":"mixed","version":1,"part":0});
+    let public = host.invoke(
+        CHILD,
+        "POST",
+        "/imports/rdf-stage/read",
+        selector.clone(),
+        200,
+    );
+    let full = host.invoke(ROOT, "POST", "/imports/rdf-stage/read", selector, 200);
+    assert_eq!(public["turtle"], "_:b0 <urn:also> <urn:public> .\n");
+    assert!(full["turtle"].as_str().unwrap().contains("private-task"));
+
+    let (manifest, parts) = packed("<urn:tixology:node:alpha:private-task> <urn:p> <urn:o> .");
+    let draft = upload(
+        &mut host,
+        ROOT,
+        json!({"destination":DEST,"source":"out-of-scope",
+        "expected_version":0,"manifest":manifest}),
+        parts,
+    );
+    host.invoke(ROOT, "POST", &format!("{draft}/commit"), Value::Null, 403);
+    assert_eq!(
+        host.invoke(
+            ROOT,
+            "POST",
+            "/imports/rdf-stage/version",
+            json!({"destination":DEST,"source":"out-of-scope"}),
+            200
+        )["version"],
+        0
+    );
+}
+
+#[test]
+fn staged_rdf_expiration_and_cancellation_free_owner_capacity() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, _) = packed("<urn:s> <urn:p> <urn:o> .");
+    let begin = |source: &str| json!({"destination":DEST,"source":source,"expected_version":0,"manifest":manifest});
+    let first = host.invoke(ROOT, "POST", BASE, begin("first"), 200);
+    let second = host.invoke(ROOT, "POST", BASE, begin("second"), 200);
+    host.invoke(ROOT, "POST", BASE, begin("third"), 429);
+    let first_route = format!("{BASE}/{}", first["id"].as_str().unwrap());
+    host.invoke(
+        ROOT,
+        "POST",
+        &format!("{first_route}/abort"),
+        Value::Null,
+        200,
+    );
+    host.invoke(ROOT, "POST", BASE, begin("third"), 200);
+    host.conn
+        .execute(
+            "UPDATE rdf_stages SET expires_at = 0 WHERE id=?1",
+            [second["id"].as_str().unwrap()],
+        )
+        .unwrap();
+    let second_route = format!("{BASE}/{}", second["id"].as_str().unwrap());
+    host.invoke(ROOT, "GET", &second_route, Value::Null, 404);
+    host.invoke(ROOT, "POST", BASE, begin("fourth"), 200);
+    assert_eq!(
+        host.conn
+            .query_row("SELECT count(*) FROM rdf_stages", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn staged_rdf_can_be_replaced_by_an_ordinary_ontology_edit() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "rdf-suggest",
+            "root-spec",
+            CHILD,
+            DEST,
+            &["read", "suggest"],
+        ),
+        201,
+    );
+    let (manifest, parts) = packed("<urn:first> <urn:p> <urn:o> .");
+    let initial = upload(
+        &mut host,
+        ROOT,
+        json!({"destination":DEST,"source":"edited",
+        "expected_version":0,"manifest":manifest}),
+        parts,
+    );
+    host.invoke(ROOT, "POST", &format!("{initial}/commit"), Value::Null, 200);
+    let proposal=host.invoke(CHILD,"POST","/proposals",json!({"kind":"ontology_edit","edits":[{
+        "destination":DEST,"source":"edited","expected_version":1,"content":"<urn:edited> <urn:p> <urn:o> ."
+    }]}),201);
+    let decision = format!("/proposals/{}/approve", proposal["id"].as_str().unwrap());
+    host.invoke(ROOT, "POST", &decision, Value::Null, 200);
+    let current = host.invoke(
+        ROOT,
+        "POST",
+        "/exports/turtle",
+        json!({"mode":"import",
+        "destination":DEST,"source":"edited"}),
+        200,
+    );
+    assert_eq!(current["version"], 2);
+    assert!(current["turtle"].as_str().unwrap().contains("urn:edited"));
+    let original = host.invoke(
+        ROOT,
+        "POST",
+        "/imports/rdf-stage/read",
+        json!({"destination":DEST,
+        "source":"edited","version":1,"part":0}),
+        200,
+    );
+    assert!(original["turtle"].as_str().unwrap().contains("urn:first"));
+}

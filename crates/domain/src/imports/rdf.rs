@@ -87,11 +87,11 @@ impl Operation<'_> {
         let version = edit.expected_version + 1;
         self.supersede_rdf_publication(&edit.destination, &edit.source)?;
         self.query(
-            "INSERT INTO import_graphs (destination, source, document, updated_at, version)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO import_graphs (destination, source, document, updated_at, version, staged)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0)
              ON CONFLICT (destination, source) DO UPDATE SET
                  document = excluded.document, updated_at = excluded.updated_at,
-                 version = excluded.version",
+                 version = excluded.version, staged = excluded.staged",
             &[
                 json!(edit.destination),
                 json!(edit.source),
