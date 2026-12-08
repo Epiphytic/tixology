@@ -5067,6 +5067,20 @@ ev: <pull/100>, <pull/100/files>, c:34b6dbb5caf10f6611b79562c3d80ee0fb8294c3,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b1/turns?after=769>,
   st:, ht:, ot:.
 
+:history :includes :lostTixInvestigationChange.
+
+:lostTixInvestigationChange a pr:;
+l: 'docs(workflow): investigate each lost tix';
+no: 99; :url <pull/99>; s: 'merged';
+m: c:6bbed39041de509d16f893e0babb465ca441377f; at: '2026-12-08T20:23:57Z'^^dt:;
+f: :reviewedWorkflowQueueRecoveryChange, :ordinaryWorkerHandoffReleaseChange;
+on: :lostTixInvestigation, :agentWorkflows, :phasedCoordinatorGuidance, :workflowPluginQualification, rg:;
+n: 'Require a dev investigation for each lost tix. Recover the tix through the authorized workflow and preserve the worker changes. Reconstruct the failure from redacted evidence. Reproduce it in a handoff fixture, correct it, and verify one effect on replay. Close after independent review, passing tests and a verified dev handoff.';
+n: 'Use the hourly check to compare signed receipts and observed worker activity across all required roles. Apply the incident rule to each new loss and dispatch eligible work within the phase limit.';
+v: 'The source is the repository procedure. Its closure criteria require tests and a verified dev handoff for each investigation.';
+ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
+  <blob/main/AGENTS.md#recover-a-lost-tix>, st:, ht:, ot:.
+
 :history :includes :codexHookUpgradeChange.
 
 :codexHookUpgradeChange a pr:;

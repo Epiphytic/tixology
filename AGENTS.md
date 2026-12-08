@@ -14,6 +14,18 @@ Before claiming in Codex, follow the [bound-session launch instructions](integra
 
 At dispatch, assign a shared `TIXOLOGY_RECOVERY_RUN_ID` and record the run start in Unix epoch milliseconds. After execution, including successful runs, the main agent runs `tix trace recovery-report --run-id "$TIXOLOGY_RECOVERY_RUN_ID"` for each participating checkout and project and checks `--local` for failures before target selection. Use `--since-ms START_MS` for workers started without a run ID. Check the report for recovered interruptions, repeated failures, exhausted waits, and uncertain writes. Reconcile uncertain writes against server receipts before retrying, and record recurring or unresolved problems on the supervising tix. Include the review outcome and any gaps in log coverage in the handoff.
 
+### Recover a lost tix
+
+Apply this rule each time a workflow plugin loses a tix. A tix is lost when the current worker has stopped and no eligible next role can take it, or when the expected handoff has no durable receipt.
+
+1. Open an investigation tix on dev. Link the affected tix, workflow version, run ID, last confirmed transition, and expected next role. If the same incident already has an investigation, add the new evidence there.
+2. Use the debug logs, claim generation, worker exit record, and signed server receipts to reconstruct the transition. Remove secrets and lease tokens from the evidence. Record the root cause in the investigation.
+3. Preserve the worker's changes. Recover the tix through the authorized workflow. Verify the next role can receive it or confirm its terminal state.
+4. Reproduce the failure in a handoff test. Correct the workflow plugin or its underlying transition code. Test the successful handoff and the failure and recovery paths. Verify that a repeated delivery has only one effect.
+5. Close the investigation after independent review, passing tests, and a verified handoff with the corrected workflow on dev.
+
+At each hourly check, compare signed receipts and actual worker activity with the previous check. Check all required roles, including review, approval, and integration. Apply the incident rule to each new loss. Dispatch eligible work within the phase limit.
+
 Tix imported from Beads are under `/task/beads/`, source `tracker`. The original Beads ID is in `document.id`. Use the native Tixology tix ID from `ready` or the claim for subsequent commands. Track new work directly on dev.
 
 The repository Turtle files remain the reviewed source for its ontologies. After merging a graph update, publish the changed file to dev and compare a Turtle export with the source graph. Reuse `/spec/repository/` sources `specification` and `vocabulary`. An intentional replacement of a reviewed specification requires an explicit conflict policy. Under `/history/repository/`, publish each changed history snapshot with a new source named `history-<short-merge-sha>`. The initial Beads field-change log is available there as `beads-events-05e1621`.
