@@ -163,6 +163,9 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps({'recorded': True}))\n"
             "    sys.exit(int(os.environ.get('TEST_TRACE_EXIT', '0')))\n"
             "calls = Path(os.environ['TEST_BINARY_LOG']).with_suffix('.claims')\n"
+            "if sys.argv[1:] == ['claim-next', '--capabilities']:\n"
+            "    if not os.environ.get('TEST_BOUND_CLAIM_READ'): sys.exit(2)\n"
+            "    print(json.dumps({'protocols': ['bound-claim-next-v1']})); sys.exit(0)\n"
             "if sys.argv[1] == 'claim-next':\n"
             "    assert '--wait' in sys.argv\n"
             "    path = Path(sys.argv[sys.argv.index('--turn-binding') + 1])\n"
@@ -1371,6 +1374,7 @@ print("host started")
             "        else: result = {}\n"
             "        if 'id' in request: print(json.dumps({'id': request['id'], 'result': result}), flush=True)\n"
             "    sys.exit(0)\n"
+            f"pathlib.Path({str(log.with_suffix('.launch'))!r}).write_text(json.dumps(sys.argv[1:]))\n"
             "sys.exit(99)\n"
         )
         codex.chmod(0o700)
@@ -1458,8 +1462,8 @@ print("host started")
 
     def test_codex_managed_prompt_and_sandbox_options(self):
         cases = (
-            (["-"], None, "inline prompt"),
-            ([], None, "inline prompt"),
+            (["-"], None, "does not read a prompt from stdin"),
+            ([], None, "read-only bound claim-next"),
             (["--", "-prompt"], None, "agent host failed"),
             (["resume", "--last"], None, "fresh local Codex exec"),
             (["--sandbox", "read-only", "--sandbox", "read-only"], "Fixture prompt", "single bounded"),
@@ -1470,6 +1474,16 @@ print("host started")
             with self.subTest(options=options, prompt=prompt):
                 result, _, _ = self.codex_worker_fixture(options, prompt=prompt)
                 self.assertIn(expected, result.stderr)
+
+    def test_generic_codex_worker_launches_only_after_one_supervisor_claim(self):
+        self.env["TEST_BOUND_CLAIM_READ"] = "1"
+        result, state, log = self.codex_worker_fixture([], prompt=None)
+        self.assertIn("agent host failed", result.stderr)  # Fixture host exits intentionally.
+        self.assertEqual(json.loads(log.with_suffix(".launch").read_text()),
+                         ["exec", "tix claim-next --wait"])
+        self.assertEqual(len(self.binary_log.with_suffix(".claims").read_text().splitlines()), 1)
+        [binding] = state.glob("*/binding.json")
+        self.assertEqual(json.loads(binding.read_text())["ticket"], "ticket-1")
 
     def test_session_no_prompt_only_for_managed_macos_codex(self):
         with mock.patch.object(sys, "path", [str(HOOK.parent), *sys.path]):

@@ -4964,6 +4964,39 @@ ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
   b:integrations\/agent-turn\/scripts\/phased-worker.sh, b:docs\/task-loop.md,
   qa:test_phased_worker.py, b:Makefile, st:, ht:, ot:.
 
+:history :includes :workflowRoleStartupIntakeChange.
+
+:workflowRoleStartupIntakeChange a pr:;
+l: 'fix(workflow): give each agent actionable Tix intake';
+no: 91; :url <pull/91>; s: 'open';
+f: :freshTixIntakeChange, :phasedProjectWorkerDefaultChange;
+on: :workflowRoleStartupIntake, :boundHostIntake, :supervisedWorkerLoop, :executionTraces, :executionTraceReports, :verification, :privateRunnerFleetRecovery, rg:;
+n: 'The first input and the input after handoff orient each agent to its own role and current work, give executable scoped reads and distinguish authorized project material from pinned work instructions. Qualification checks the actual first role input and validates the advertised commands.';
+v: 'A fresh supervised Codex CLI 0.174.0 fixture on the base used distinct random markers in the effective title, instructions and authorized repository Turtle. The first developer input and first model reply contained all three markers in two independent runs without model tool calls. The model proposed a bare tix status command in both runs. The CLI requires an explicit task ID.';
+n: 'A generic supervised Codex startup supplies the literal user command tix claim-next --wait and a developer message with project, revision and source pointers. The canonical repository specification selector excludes evidence overlays from that selected source and gives a separate listing for other readable sources. The full signed material stays in the private claim snapshot. A CLI capability check precedes the generic claim loop.';
+v: 'Run python3 qa/codex_first_prompt.py for Codex first-input checks with the current host CLI. The fixture checks the literal user command, the canonical repository source when an earlier source sorts first, the unavailable repository view with missing scope, private snapshot permissions and refusal when the CLI capability is missing.';
+n: 'Claim-next uses a read-only assignment path in a bound worker session. It checks the exact signed live claim and consistent authorized context pages, while the unbound supervisor retains its acquisition behavior.';
+v: 'Run python3 qa/bound_claim_next.py native or workerd with the built CLI and each supported local host. The signed two-agent fixture checks the bound reads and preservation of the lease and queue. The CLI unit cases check pagination and refusal of a superseded generation.';
+n: 'Return view bound and record task context for a bound assignment. Keep the local capability probe outside the execution trace. Remove nonprintable project metadata characters before rendering the first input.';
+v: 'The native fixture first recorded two claims and two false resumes. After the fix, native SQLite and local workerd each recorded two claims and zero resumes, and the capability probe left the event count unchanged. The Codex first-input suite passed four tests, including the project control-character case.';
+v: 'Independent supervised Codex CLI 0.174.0 runs observed tix claim-next --wait as the exact first caller user text, with no model tool calls. The developer guide was 753 bytes with repository access and 477 bytes without it. The granted selector retrieved the canonical named source despite an earlier evidence overlay. The denied guide reported the missing source. Executing the literal command separately in the same live worker broker returned the exact title, work instructions and generation with the same signed task status before and after.';
+n: 'The plugin provides role guidance for reviewer, approver, coordinator, integrator and ontology reviewer launches. Signed proposal inspection returns the read-only commands for its verified proposal. The role launch instructions describe how to include guidance using inputs known to the current signer.';
+v: 'Run python3 qa/test_role_guidance.py and python3 qa/test_review_apply.py. The cases exercise role-specific command rendering, explicit ticket and proposal values, detached-route constraints, export selection, and rejection of missing or invalid anchors. The Makefile unit target runs the role guidance suite.';
+v: 'In a separate fresh Codex fixture, a manually supplied reviewer card led the model to identify its exact assignment and select tix status with the assigned ID without using tools. The distinct reviewer signer could execute that read and received denial for a neighboring task.';
+n: 'Integrate the startup guide with staged ontology delivery and detached review. The agent-turn 0.13.0 manifests identify the compatible guide. The compact worker input includes the exact authorized staged canonical read command and negotiated review and hold preparation. Reviewer and integrator guidance uses signed detached-review for a verified tix when no legacy turn ID was supplied. An explicit legacy turn ID continues to select exact review readiness.';
+v: 'The Codex first-prompt fixture checks the staged canonical selector and negotiated review and hold commands. The role guidance fixture checks the detached-review route and legacy turn-scoped route.';
+n: 'Set TAR_OPTIONS to --no-same-owner for setup-node in the handoff job. Extracted directories use the runner owner so the rootless worker can remove its temporary tree.';
+v: 'The PR 89 hosted handoff job passed its tests. Its setup-node extraction left 1,112 subordinate-owned directories in the temporary tree and blocked worker cleanup. In the disposable GNU tar reproduction, default extraction preserved archive UID 1001. The fixed extraction used the extracting UID.';
+ev: <pull/91>, <pull/91/files>, c:bf03c43283acfe99a37dab883c514c9c9d0b492b,
+  <https://github.com/Epiphytic/tixology/actions/runs/48121505583/job/147673032336>, <blob/main/.github/workflows/workflow-handoffs.yml>, c:60028319f7f32998ce6f6bb0044a3cfe970708b7,
+  b:integrations\/agent-turn\/scripts\/role_guidance.py, b:integrations\/agent-turn\/scripts\/review-apply.py,
+  qa:codex_first_prompt.py, qa:agent_turn.py, qa:bound_claim_next.py, qa:test_role_guidance.py, qa:test_review_apply.py,
+  b:crates\/cli\/src\/agent.rs, b:crates\/cli\/src\/main.rs,
+  b:integrations\/agent-turn\/scripts\/intake.py, b:integrations\/agent-turn\/scripts\/intake-hook.py,
+  b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/codex_preflight.py,
+  b:Makefile, <blob/main/integrations/agent-turn/plugin.json>, <blob/main/integrations/agent-turn/.claude-plugin/plugin.json>,
+  <blob/main/AGENTS.md#give-each-workflow-agent-its-next-tix-commands>, st:, ht:, ot:.
+
 :history :includes :ordinaryWorkerHandoffReleaseChange.
 
 :ordinaryWorkerHandoffReleaseChange a pr:;
@@ -5051,7 +5084,8 @@ ev: <pull/96>, <pull/96/files>, c:e97b45e26ff692249b43bc1186613433a46119ce, <blo
 
 :immutableRdfRevisionIndexChange a pr:;
 l: 'feat(rdf): index immutable source revisions and backfill legacy graphs';
-no: 100; :url <pull/100>; s: 'open';
+no: 100; :url <pull/100>; s: 'merged';
+m: c:ab13cbf25ead22e47c04af5127d4baf01842d579; at: '2026-12-08T20:46:10Z'^^dt:;
 i: 'rdf-publication-b1', 'tixology-rdf44';
 f: :linkedRdfPublicationPlan, :stagePartValidationChange;
 on: :immutableRdfRevisionIndex, :rdfImports, :resumableRdfPublication, mg:, rg:;
@@ -5061,6 +5095,7 @@ n: 'Schema 46 follows the detached-review migration 45 from PR 89. The provision
 v: 'The signed revision-index fixture checked clean, mixed, legacy-only, schema 44 to 46 upgrade and full head-history cases on Native SQLite and local workerd. It covered restart during backfill, exact part and receipt replay, proposal replacement during backfill, and retained-version readback. At the history limit, three optional entries were omitted while signed writes continued to sequence 16387. After one row could be pruned, the next write recorded sequence 16388.';
 v: 'Independent Claude Opus review approved the provisional code after reproducing the history-limit failure and fix on both hosts. The reviewer also ran the full signed HTTP conformance suite.';
 ev: <pull/100>, <pull/100/files>, c:34b6dbb5caf10f6611b79562c3d80ee0fb8294c3,
+  <https://github.com/Epiphytic/tixology/actions/runs/48153793391/job/147787599979>,
   ms:0046_rdf_revision_index.sql, qa:rdf_revision_index.py, qa:run.py,
   <blob/main/crates/domain/src/imports/rdf_index.rs>,
   <blob/main/crates/domain/src/imports/rdf_backfill.rs>,

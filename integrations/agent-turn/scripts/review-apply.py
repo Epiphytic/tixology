@@ -14,6 +14,7 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
+from role_guidance import next_information
 from tix_command import RECOVERY_BUDGET, probe_options, tix_binary
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -134,6 +135,9 @@ class Recovery:
             "target": change["target_id"],
             "base_version": change["expected_version"],
             "outcome": proposal["outcome"],
+            "next_information": next_information(
+                "approver", task=change["target_id"], proposal=proposal_id,
+            ),
         }
 
     @contextmanager
