@@ -4,6 +4,10 @@ mod store;
 mod watch;
 mod x509;
 
+#[cfg(test)]
+#[path = "../../../qa/geas-native.rs"]
+mod geas_qualification;
+
 use std::{
     error::Error,
     future::IntoFuture,
