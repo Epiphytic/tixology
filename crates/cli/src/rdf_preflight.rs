@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     fs::File,
     io::{self, Cursor, Read, Seek, SeekFrom, Write},
 };
@@ -60,16 +61,13 @@ impl<Spool: Read + Seek> PreparedTurtle<Spool> {
     }
 }
 
-pub(crate) fn legacy_content(raw: String, base: Option<&str>) -> Result<String> {
+pub(crate) fn legacy_content<'a>(raw: &'a str, base: Option<&str>) -> Result<Option<Cow<'a, str>>> {
     if raw.len() > MAX_BODY {
-        // Validate the full input, including later syntax errors, before
-        // reporting that it needs a staged upload.
-        pack_v1(&raw, base, |_| Ok(()))?;
-        return Err("Turtle input exceeds the legacy 64 KiB request limit; larger publications require staged upload support".into());
+        return Ok(None);
     }
 
     let mut expanded = Vec::new();
-    let manifest = match pack_v1(&raw, base, |part| {
+    let manifest = match pack_v1(raw, base, |part| {
         // The old route needs the original Turtle unless an external base
         // was supplied. Even with a base, never retain more than an envelope.
         if base.is_some() && part.len() <= MAX_BODY - expanded.len() {
@@ -79,16 +77,16 @@ pub(crate) fn legacy_content(raw: String, base: Option<&str>) -> Result<String> 
     }) {
         Ok(manifest) => manifest,
         Err(PackError::BaseTooLong | PackError::OversizedStatement { .. }) => {
-            return legacy_unpacked(raw, base);
+            return legacy_unpacked(raw, base).map(Some);
         }
         Err(error) => return Err(error.into()),
     };
     let parts = manifest.parts();
     if parts.iter().map(|part| part.statements).sum::<u32>() > LEGACY_STATEMENTS {
-        return Err("legacy Turtle import allows up to 2048 emitted statements; larger publications require staged upload support".into());
+        return Ok(None);
     }
     if base.is_none() {
-        return Ok(raw);
+        return Ok(Some(Cow::Borrowed(raw)));
     }
 
     let bytes = parts
@@ -96,7 +94,7 @@ pub(crate) fn legacy_content(raw: String, base: Option<&str>) -> Result<String> 
         .map(|part| part.byte_length as usize)
         .sum::<usize>();
     if bytes > MAX_BODY {
-        return Err("Turtle import with resolved IRIs exceeds the legacy 64 KiB request limit; larger publications require staged upload support".into());
+        return Ok(None);
     }
     // N-Triples is valid Turtle and carries resolved IRIs to older servers.
     let mut prepared = PreparedTurtle {
@@ -107,7 +105,7 @@ pub(crate) fn legacy_content(raw: String, base: Option<&str>) -> Result<String> 
     for index in 0..prepared.manifest.parts().len() {
         output.extend(prepared.part(index)?.expect("index is within the manifest"));
     }
-    Ok(String::from_utf8(output)?)
+    Ok(Some(Cow::Owned(String::from_utf8(output)?)))
 }
 
 pub(crate) fn read_source(mut input: impl Read) -> Result<String> {
@@ -128,9 +126,9 @@ pub(crate) fn read_source(mut input: impl Read) -> Result<String> {
 /// Packing constraints are transport-specific. Previously supported small
 /// requests can still use the legacy route when a base or statement is too
 /// large for a v1 part.
-fn legacy_unpacked(raw: String, base: Option<&str>) -> Result<String> {
+fn legacy_unpacked<'a>(raw: &'a str, base: Option<&str>) -> Result<Cow<'a, str>> {
     let parser = TurtleV1::new(
-        &raw,
+        raw,
         base,
         Limits {
             statements: LEGACY_STATEMENTS as usize,
@@ -145,7 +143,11 @@ fn legacy_unpacked(raw: String, base: Option<&str>) -> Result<String> {
             expanded.push_str(&statement);
         }
     }
-    Ok(if base.is_some() { expanded } else { raw })
+    Ok(if base.is_some() {
+        Cow::Owned(expanded)
+    } else {
+        Cow::Borrowed(raw)
+    })
 }
 
 #[cfg(test)]

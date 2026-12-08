@@ -1,0 +1,240 @@
+//! Signed staged RDF upload using a reproducible manifest and immutable parts.
+
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    io::{self, Write},
+};
+
+use serde::Deserialize;
+
+use crate::{
+    CliError, Credentials, MAX_BODY, Method, Request, Result, Value, failure, input_error, json,
+    rdf_preflight::PreparedTurtle, response, unknown_outcome,
+};
+
+const ROUTE: &str = "/imports/rdf-stage";
+const PROTOCOL: &str = "rdf-stage-v1";
+
+pub(crate) struct StagedImport {
+    metadata: Value,
+    turtle: PreparedTurtle<File>,
+}
+
+struct Client<'a> {
+    origin: &'a str,
+    project: &'a str,
+    credentials: &'a Credentials,
+}
+
+impl Client<'_> {
+    fn query(&self, request: Request) -> std::result::Result<Value, CliError> {
+        let url = request
+            .url(self.origin, self.project)
+            .map_err(input_error)?;
+        let mut reply = response(request, url, self.credentials)?;
+        let body = reply.body_mut().read_to_vec().map_err(unknown_outcome)?;
+        serde_json::from_slice(&body).map_err(unknown_outcome)
+    }
+
+    fn capability(&self) -> std::result::Result<Value, CliError> {
+        let missing = || {
+            input_error(format!(
+                "this Turtle import needs {PROTOCOL}; upgrade the service, then retry with the same source"
+            ))
+        };
+        let capability = self
+            .query(Request::new(Method::GET, ROUTE, None))
+            .map_err(|error| {
+                let detail = error.1.to_string();
+                if detail.starts_with("HTTP 404 ") || detail.starts_with("HTTP 405 ") {
+                    missing()
+                } else {
+                    error
+                }
+            })?;
+        if capability["protocol"] != PROTOCOL {
+            return Err(missing());
+        }
+        Ok(capability)
+    }
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Staged,
+    Committed,
+}
+
+#[derive(Deserialize)]
+struct Status {
+    id: String,
+    state: State,
+    version: u64,
+    missing: BTreeSet<usize>,
+}
+
+impl Status {
+    fn verify(
+        value: &Value,
+        expected_id: Option<&str>,
+        part_count: usize,
+    ) -> std::result::Result<Self, CliError> {
+        let status: Self = serde_json::from_value(value.clone()).map_err(unknown_outcome)?;
+        if status.id.len() != 64
+            || !status
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            || expected_id.is_some_and(|expected| status.id != expected)
+            || status
+                .missing
+                .last()
+                .is_some_and(|index| *index >= part_count)
+            || (status.state == State::Committed && !status.missing.is_empty())
+        {
+            return Err(unknown_outcome("invalid staged RDF receipt"));
+        }
+        Ok(status)
+    }
+}
+
+fn resume_hint((code, error): CliError) -> CliError {
+    if code == 3 {
+        return (code, format!(
+            "{error}. Retry with the same destination, source, options and input bytes to resume; replay standard input when using '-'."
+        ).into());
+    }
+    (code, error)
+}
+
+impl StagedImport {
+    pub(crate) fn new(metadata: Value, turtle: PreparedTurtle<File>) -> Result<Self> {
+        if !metadata["destination"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("/spec/") || path.starts_with("/history/"))
+        {
+            return Err(
+                "multipart Turtle import requires a destination in /spec/ or /history/".into(),
+            );
+        }
+        Ok(Self { metadata, turtle })
+    }
+
+    pub(crate) fn publish(
+        mut self,
+        origin: &str,
+        project: &str,
+        credentials: &Credentials,
+    ) -> std::result::Result<(), CliError> {
+        let client = Client {
+            origin,
+            project,
+            credentials,
+        };
+        self.turtle.verify_spool().map_err(failure)?;
+        let capability = client.capability()?;
+        let parts = self.turtle.manifest.parts();
+        let totals = [
+            ("max_parts", parts.len() as u64),
+            (
+                "max_bytes",
+                parts.iter().map(|part| u64::from(part.byte_length)).sum(),
+            ),
+            (
+                "max_statements",
+                parts.iter().map(|part| u64::from(part.statements)).sum(),
+            ),
+            (
+                "max_part_bytes",
+                parts
+                    .iter()
+                    .map(|part| u64::from(part.byte_length))
+                    .max()
+                    .unwrap_or(0),
+            ),
+        ];
+        for (key, required) in totals {
+            let ceiling = capability[key]
+                .as_u64()
+                .filter(|limit| *limit > 0)
+                .ok_or_else(|| failure(format!("invalid {PROTOCOL} capability limit {key}")))?;
+            if required > ceiling {
+                return Err(input_error(format!(
+                    "multipart Turtle input exceeds the service {key} limit ({required} > {ceiling})"
+                )));
+            }
+        }
+        let version = client.query(Request::post(
+            format!("{ROUTE}/version"),
+            json!({
+                "destination": self.metadata["destination"], "source": self.metadata["source"],
+            }),
+        ))?["version"]
+            .as_u64()
+            .ok_or_else(|| failure("invalid staged RDF binding version"))?;
+        self.metadata["expected_version"] = version.into();
+        self.metadata["manifest"] = hex::encode(self.turtle.manifest.encode()).into();
+        let body = serde_json::to_vec(&self.metadata).map_err(input_error)?;
+        if body.len() > MAX_BODY {
+            return Err(input_error(
+                "multipart Turtle manifest exceeds the 64 KiB request limit",
+            ));
+        }
+        let result = self.upload(&client, body).map_err(resume_hint)?;
+        let mut output = io::stdout().lock();
+        writeln!(output, "{}", result.get("result").unwrap_or(&result)).map_err(unknown_outcome)
+    }
+
+    fn upload(
+        &mut self,
+        client: &Client<'_>,
+        body: Vec<u8>,
+    ) -> std::result::Result<Value, CliError> {
+        let count = self.turtle.manifest.parts().len();
+        let begin = client.query(Request::new(Method::POST, ROUTE, Some(body)))?;
+        let mut status = Status::verify(&begin, None, count)?;
+        if status.state == State::Committed {
+            return Ok(begin);
+        }
+        let id = std::mem::take(&mut status.id);
+        let version = status.version;
+        while let Some(index) = status.missing.first().copied() {
+            let previous = std::mem::take(&mut status.missing);
+            let part = self
+                .turtle
+                .part(index)
+                .map_err(failure)?
+                .ok_or_else(|| failure("part is absent from the verified Turtle spool"))?;
+            let mut request = Request::new(
+                Method::POST,
+                format!("{ROUTE}/{id}/parts/{index}"),
+                Some(part),
+            );
+            request.content_type = "application/n-triples";
+            let reply = client.query(request)?;
+            status = Status::verify(&reply, Some(&id), count)?;
+            if status.state == State::Committed {
+                return Ok(reply);
+            }
+            if status.version != version
+                || status.missing.contains(&index)
+                || !status.missing.is_subset(&previous)
+            {
+                return Err(unknown_outcome("staged RDF part was not acknowledged"));
+            }
+        }
+        let reply = client.query(Request::new(
+            Method::POST,
+            format!("{ROUTE}/{id}/commit"),
+            None,
+        ))?;
+        if Status::verify(&reply, Some(&id), count)?.state != State::Committed {
+            return Err(unknown_outcome(
+                "staged RDF publication was not acknowledged",
+            ));
+        }
+        Ok(reply)
+    }
+}

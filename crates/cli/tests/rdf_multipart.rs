@@ -1,0 +1,301 @@
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde_json::{Value, json};
+use tixology::rdf::packing::pack_v1;
+
+const URL: &str = "/projects/fixture/imports/rdf-stage";
+const SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000003";
+
+fn source() -> String {
+    // A compact Turtle document can still exceed the legacy statement limit.
+    "@prefix ex: <urn:example:> .\nex:s ex:p ".to_owned() + &vec!["ex:o"; 2050].join(",") + " .\n"
+}
+
+fn import(listener: &TcpListener, input: &str, stdin: bool) -> Output {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("source.ttl");
+    if !stdin {
+        std::fs::write(&path, input).unwrap();
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tixology"))
+        .current_dir(temp.path())
+        .env_clear()
+        .env("TIXOLOGY_SECRET_KEY", SECRET)
+        .env(
+            "TIXOLOGY_ORIGIN",
+            format!("http://{}", listener.local_addr().unwrap()),
+        )
+        .env("TIXOLOGY_PROJECT", "fixture")
+        .args([
+            "import",
+            "turtle",
+            "/spec/repository/",
+            "multipart-fixture",
+            if stdin { "-" } else { path.to_str().unwrap() },
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    if stdin {
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+    }
+    child.wait_with_output().unwrap()
+}
+
+fn receive(listener: &TcpListener, method: &str, route: &str) -> (TcpStream, Vec<u8>) {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("expected {method} {route}: {error}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut input = BufReader::new(&mut stream);
+    let mut line = String::new();
+    input.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), format!("{method} {route} HTTP/1.1"));
+    let mut length = 0;
+    let mut authorization = None;
+    let mut media_type = None;
+    loop {
+        line.clear();
+        input.read_line(&mut line).unwrap();
+        if line.trim().is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':').unwrap();
+        if name.eq_ignore_ascii_case("content-length") {
+            length = value.trim().parse().unwrap();
+        }
+        if name.eq_ignore_ascii_case("authorization") {
+            authorization = Some(value.trim().to_owned());
+        }
+        if name.eq_ignore_ascii_case("content-type") {
+            media_type = Some(value.trim().to_owned());
+        }
+    }
+    let mut body = vec![0; length];
+    input.read_exact(&mut body).unwrap();
+    if route.contains("/parts/") {
+        assert_eq!(media_type.as_deref(), Some("application/n-triples"));
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let verification = tixology_identity::verify(
+        &authorization.expect("scoped Nostr authorization"),
+        &format!("http://{}{route}", listener.local_addr().unwrap()),
+        method,
+        &body,
+        now,
+    )
+    .unwrap();
+    assert_eq!(
+        verification.principal,
+        "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+    );
+    (stream, body)
+}
+
+fn respond(mut stream: TcpStream, status: &str, value: Value) {
+    let body = value.to_string();
+    write!(stream,
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()).unwrap();
+}
+
+#[test]
+fn large_import_authenticates_capability_read_and_refuses_unsupported_server() {
+    let json_expands = format!("# {}\n<urn:s> <urn:p> <urn:o> .\n", "\\".repeat(33_000));
+    let raw_large = format!("# {}\n<urn:s> <urn:p> <urn:o> .\n", "x".repeat(66_000));
+    for input in [source(), json_expands, raw_large] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        thread::scope(|scope| {
+            let child = scope.spawn(|| import(&listener, &input, true));
+            let (stream, body) = receive(&listener, "GET", URL);
+            assert!(body.is_empty());
+            respond(stream, "404 Not Found", json!({"error":"route not found"}));
+            let output = child.join().unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                stderr.contains("upgrade the service") && stderr.contains("rdf-stage-v1"),
+                "{stderr}"
+            );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+    }
+}
+
+fn prelude(listener: &TcpListener, version: u64) -> Value {
+    let (socket, _) = receive(listener, "GET", URL);
+    respond(
+        socket,
+        "200 OK",
+        json!({
+            "protocol":"rdf-stage-v1", "max_parts":64, "max_part_bytes":49152,
+            "max_bytes":1048576, "max_statements":8192,
+        }),
+    );
+    let (socket, lookup) = receive(listener, "POST", &format!("{URL}/version"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&lookup).unwrap(),
+        json!({
+            "destination":"/spec/repository/", "source":"multipart-fixture",
+        })
+    );
+    respond(socket, "200 OK", json!({ "version":version }));
+    json!({"destination":"/spec/repository/","source":"multipart-fixture","expected_version":version})
+}
+
+fn stage(id: &str, version: u64, missing: &[usize]) -> Value {
+    json!({"id":id,"state":"staged","version":version,"missing":missing})
+}
+
+fn lose_response(mut socket: TcpStream) {
+    socket.write_all(
+        b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{",
+    ).unwrap();
+}
+
+#[test]
+fn stdin_fresh_process_resumes_lost_part_and_committed_response() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let input = source();
+    let mut parts = Vec::new();
+    let manifest = pack_v1(&input, None, |bytes| {
+        parts.push(bytes.to_vec());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(parts.len(), 9);
+    let id = "a".repeat(64);
+    let mut expected = prelude_request();
+
+    for invocation in 0..3 {
+        thread::scope(|scope| {
+            let child = scope.spawn(|| import(&listener, &input, invocation != 0));
+            let binding_version = u64::from(invocation == 2);
+            expected["expected_version"] =
+                prelude(&listener, binding_version)["expected_version"].clone();
+            expected["manifest"] = hex::encode(manifest.encode()).into();
+            let (socket, body) = receive(&listener, "POST", URL);
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+            let result =
+                json!({"destination":"/spec/repository/","source":"multipart-fixture","version":1});
+            let committed =
+                json!({"id":id,"state":"committed","version":1,"missing":[],"result":result});
+
+            if invocation == 2 {
+                respond(socket, "200 OK", committed);
+            } else {
+                let first = if invocation == 0 { 0 } else { 2 };
+                let missing = (first..parts.len()).collect::<Vec<_>>();
+                respond(socket, "200 OK", stage(&id, binding_version, &missing));
+                for (i, part) in parts.iter().enumerate().skip(first) {
+                    let (socket, body) =
+                        receive(&listener, "POST", &format!("{URL}/{id}/parts/{i}"));
+                    assert_eq!(&body, part);
+                    if invocation == 0 && i == 1 {
+                        lose_response(socket);
+                        break;
+                    }
+                    let remaining = (i + 1..parts.len()).collect::<Vec<_>>();
+                    respond(socket, "200 OK", stage(&id, 0, &remaining));
+                }
+                if invocation == 1 {
+                    let (socket, body) = receive(&listener, "POST", &format!("{URL}/{id}/commit"));
+                    assert!(body.is_empty());
+                    lose_response(socket);
+                }
+            }
+
+            let output = child.join().unwrap();
+            if invocation < 2 {
+                assert_eq!(output.status.code(), Some(3));
+                assert!(output.stdout.is_empty());
+                assert!(
+                    String::from_utf8(output.stderr)
+                        .unwrap()
+                        .contains("replay standard input")
+                );
+            } else {
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                    result
+                );
+            }
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+    }
+}
+
+fn prelude_request() -> Value {
+    json!({"destination":"/spec/repository/","source":"multipart-fixture"})
+}
+
+#[test]
+fn server_capability_limit_rejects_before_binding_lookup_or_any_upload() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    thread::scope(|scope| {
+        let child = scope.spawn(|| import(&listener, &source(), true));
+        let (socket, _) = receive(&listener, "GET", URL);
+        respond(
+            socket,
+            "200 OK",
+            json!({
+                "protocol":"rdf-stage-v1", "max_parts":1, "max_part_bytes":49152,
+                "max_bytes":1048576, "max_statements":8192,
+            }),
+        );
+        let output = child.join().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("max_parts limit (9 > 1)")
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    });
+}
