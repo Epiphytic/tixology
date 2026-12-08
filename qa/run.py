@@ -26,7 +26,7 @@ FEDERATED_CONFIG = fixture_json("federated-auth.json")
 
 
 @contextmanager
-def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG, *, executable=None, environment=None, crash_on_exit=False, workflow_role_preview=False):
+def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONFIG, *, executable=None, environment=None, crash_on_exit=False, workflow_role_preview=False, advertised_origin=None):
     manifest = ROOT / "crates/native/Cargo.toml"
     profile_args = ["--release"] if release else []
     profile_dir = "release" if release else "debug"
@@ -41,6 +41,7 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
         env={
             # Port zero selects a new origin. An enclosing fixture may export its own.
             **{name: value for name, value in server_env.items() if name != "TIXOLOGY_ORIGIN"},
+            **({"TIXOLOGY_ORIGIN": advertised_origin} if advertised_origin else {}),
             **({"TIXOLOGY_COLD_ROOT": cold_root} if cold_root else {}),
             "TIXOLOGY_JWT_CONFIG": JWT_CONFIG,
             "TIXOLOGY_FEDERATED_AUTH_CONFIG": federated_config,
@@ -64,7 +65,7 @@ def native(state, release=False, cold_root=None, federated_config=FEDERATED_CONF
 
 @contextmanager
 def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on_exit=False,
-           config=None, workflow_role_preview=False, operator=None):
+           config=None, workflow_role_preview=False, operator=None, advertised_origin=None):
     source = ROOT / "crates/worker/tests/local.py"
     spec = importlib.util.spec_from_file_location("local_worker", source)
     local = importlib.util.module_from_spec(spec)
@@ -86,6 +87,7 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
         with local.running(
             str(config or default_config), state, enabled=True, jwt_config=JWT_CONFIG,
             cold_root=cold_root, federated_config=federated_config, crash_on_exit=crash_on_exit,
+            advertised_origin=advertised_origin,
             **({"operator": operator} if operator is not None else {}),
         ) as port:
             yield f"http://127.0.0.1:{port}"
@@ -93,6 +95,7 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
 
 if __name__ == "__main__":
     from approval_tui import exercise as exercise_approval_terminal
+    from rdf_stage import exercise as exercise_rdf_stage, hosted as host_rdf_stage
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workflow-role-preview", action="store_true",
                         help="build both hosts with workflow preview and run managed workflow tests")
@@ -102,14 +105,20 @@ if __name__ == "__main__":
     subprocess.run(["cargo", "build", "--locked", "--manifest-path", cli_manifest], check=True)
     cli = str(cargo_target(cli_manifest) / "debug/tixology")
     for host in (native, worker):
-        with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state, host(state, workflow_role_preview=args.workflow_role_preview) as url:
-            print(f"Checking {host.__name__} at {url}", flush=True)
-            # Tix subprocesses run inside this checkout, which may be enrolled
-            # against a real service. Isolate the per-user binding registry.
-            client_env = {**os.environ, "XDG_CONFIG_HOME": str(Path(state) / "client-config"),
-                          "XDG_STATE_HOME": str(Path(state) / "client-state")}
-            exercise_approval_terminal(cli, url, client_env)
-            subprocess.run(
-                ["cargo", "test", "--locked", *features, "--manifest-path", ROOT / "qa/Cargo.toml"],
-                env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
-            )
+        with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state:
+            state = Path(state)
+            rdf_exports = state / "rdf-exports"
+            with host_rdf_stage(host, state / "rdf-server", workflow_role_preview=args.workflow_role_preview) as (proxy, origin, restart):
+                exercise_rdf_stage(cli, proxy, origin, restart, state / "rdf-client", rdf_exports)
+            with host(state / "suite", workflow_role_preview=args.workflow_role_preview) as url:
+                print(f"Checking {host.__name__} at {url}", flush=True)
+                # Tix subprocesses run inside this checkout, which may be enrolled
+                # against a real service. Isolate the per-user binding registry.
+                client_env = {**os.environ, "XDG_CONFIG_HOME": str(state / "client-config"),
+                              "XDG_STATE_HOME": str(state / "client-state")}
+                exercise_approval_terminal(cli, url, client_env)
+                subprocess.run(
+                    ["cargo", "test", "--locked", *features, "--manifest-path", ROOT / "qa/Cargo.toml"],
+                    env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli,
+                         "TIXOLOGY_TEST_RDF_STAGE_EXPORTS": str(rdf_exports)}, check=True,
+                )

@@ -67,6 +67,42 @@ fn original_beads_release_is_an_idempotent_seven_issue_import() {
 }
 
 #[test]
+fn staged_repository_exports_match_canonical_sources() {
+    let Some(exports) = std::env::var_os("TIXOLOGY_TEST_RDF_STAGE_EXPORTS") else {
+        return;
+    };
+    let directory = std::path::PathBuf::from(exports);
+    let graph = |content: &[u8]| {
+        RdfParser::from_format(RdfFormat::Turtle)
+            .for_slice(content)
+            .collect::<Result<HashSet<_>, _>>()
+            .unwrap()
+    };
+    for (name, source) in [
+        (
+            "history.ttl",
+            include_bytes!("../../docs/ontology/history.ttl").as_slice(),
+        ),
+        (
+            "specification.ttl",
+            include_bytes!("../../docs/ontology/specification.ttl").as_slice(),
+        ),
+        (
+            "worker-specification.ttl",
+            include_bytes!("../../docs/ontology/specification.ttl").as_slice(),
+        ),
+    ] {
+        let expected = graph(source);
+        let actual = graph(&std::fs::read(directory.join(name)).unwrap());
+        assert_eq!(expected.len(), actual.len(), "{name}");
+        assert!(
+            expected == actual,
+            "{name} must contain exactly the canonical graph"
+        );
+    }
+}
+
+#[test]
 fn repository_graphs_round_trip_as_turtle() {
     let p = Project::new();
     p.bootstrap();
