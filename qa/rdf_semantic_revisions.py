@@ -1,10 +1,12 @@
 """Check signed RDF revision comparison on disposable SQLite and workerd hosts."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import sqlite3
 import tempfile
+from threading import Barrier
 
 from rdf_revision_index import (
     DESTINATION, OPERATOR, ROUTE, build_signer, manifest, native, pack,
@@ -122,6 +124,37 @@ def named_boundary(post, samples):
     return {"statements": len(lines), "bytes": sum(map(len, original)), "parts": len(original)}
 
 
+
+def concurrent_replacement(post, samples):
+    source = "concurrent"
+    original = b'<urn:subject> <urn:predicate> "original" .\n'
+    assert post(stage(post, source, 0, [original]), {})["version"] == 1
+    replacements = [
+        b'<urn:subject> <urn:predicate> "left" .\n',
+        b'<urn:subject> <urn:predicate> "right" .\n',
+    ]
+    routes = [stage(post, source, 1, [part], policy="trust_import")
+              for part in replacements]
+    barrier = Barrier(len(routes))
+
+    def commit(route):
+        barrier.wait(timeout=10)
+        return post(route, {}, status=(200, 409), samples=samples)
+
+    with ThreadPoolExecutor(max_workers=len(routes)) as executor:
+        responses = list(executor.map(commit, routes))
+    winners = [index for index, result in enumerate(responses) if result.get("version") == 2]
+    assert len(winners) == 1, responses
+    winner = winners[0]
+    loser = 1 - winner
+    assert responses[loser]["error"]
+    assert read(post, source, 1)["turtle"].encode() == original
+    assert read(post, source, 2)["turtle"].encode() == replacements[winner]
+    assert read(post, source, 3, status=404)["error"]
+    assert post(routes[winner], {}) == responses[winner]
+    assert post(routes[loser], {}, status=409) == responses[loser]
+
+
 def check_rebuilt(open_host, state, post_at, first):
     with sqlite3.connect(project_db(state)) as db:
         assert db.execute("SELECT value FROM rdf_publication_sequence").fetchone() == (3,)
@@ -165,7 +198,7 @@ def check_rebuilt(open_host, state, post_at, first):
         assert read(post, "sibling", 1)["turtle"].encode() == visible
 
 
-CASES = (components, exhaustion, semantic_replay, named_boundary)
+CASES = (components, exhaustion, semantic_replay, named_boundary, concurrent_replacement)
 
 
 def exercise(host, open_host, signer, selected_case=None):

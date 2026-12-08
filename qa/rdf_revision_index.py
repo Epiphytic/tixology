@@ -50,6 +50,7 @@ def pack(lines):
 
 def signed_post(origin, signer, route, payload, status=200, samples=None, *,
                 secret=SECRET, discard_receipt=False):
+    accepted_statuses = (status,) if isinstance(status, int) else status
     addr = urlsplit(origin)
     body = json.dumps(payload).encode() if isinstance(payload, dict) else payload
     headers = {
@@ -62,12 +63,12 @@ def signed_post(origin, signer, route, payload, status=200, samples=None, *,
         conn.request("POST", PROJECT + route, body, headers)
         response = conn.getresponse()
         if discard_receipt:
-            assert response.status == status
+            assert response.status in accepted_statuses
             return None
         result = response.read()
         if samples is not None:
             samples.append((monotonic() - started) * 1000)
-        assert response.status == status, (route, response.status, result[:300])
+        assert response.status in accepted_statuses, (route, response.status, result[:300])
         return result if route == "/exports/turtle" else json.loads(result)
     finally:
         conn.close()
