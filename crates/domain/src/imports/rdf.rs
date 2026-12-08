@@ -84,7 +84,7 @@ impl Operation<'_> {
         edit: &RdfEdit,
         prepared: PreparedRdf,
     ) -> Result<Value, Failure> {
-        self.reserve_rdf_head_history()?;
+        self.prune_rdf_head_history()?;
         let version = edit.expected_version + 1;
         self.supersede_rdf_publication(&edit.destination, &edit.source)?;
         self.query(
@@ -145,7 +145,7 @@ impl Operation<'_> {
             return Err(conflict(&input.source, "history graphs are immutable"));
         }
         if outcome != Outcome::Skipped {
-            self.reserve_rdf_head_history()?;
+            self.prune_rdf_head_history()?;
             self.supersede_rdf_publication(&input.destination, &input.source)?;
             self.query(
                 "INSERT INTO import_graphs (destination, source, document, updated_at, staged)

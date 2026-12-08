@@ -295,6 +295,128 @@ def schema_version(db):
     return db.execute("PRAGMA user_version").fetchone()[0]
 
 
+def check_full_head_history(open_current, state, signer):
+    binding = {"destination": DESTINATION, "source": "retained"}
+    original = b'<urn:old> <urn:predicate> <urn:object> .\n'
+    replacement = b'<urn:new> <urn:predicate> <urn:object> .\n'
+    inline = {**binding, "source": "inline"}
+    legacy = b"".join(
+        f'<urn:subject:{i}> <urn:predicate> <urn:object> .\n'.encode()
+        for i in range(300)
+    )
+    inline_times, edit_times, stage_times = [], [], []
+
+    def publish(origin, version, part):
+        upload_id = signed_post(origin, signer, ROUTE, {
+            **binding, "expected_version": version, "manifest": manifest([part]),
+            "policy": "trust_import",
+        })["id"]
+        signed_post(origin, signer, f"{ROUTE}/{upload_id}/parts/0", part)
+        route = f"{ROUTE}/{upload_id}/commit"
+        receipt = signed_post(origin, signer, route, {}, samples=stage_times)
+        assert receipt["version"] == version + 1
+        assert signed_post(origin, signer, route, {}) == receipt
+
+    def read(origin, version, part):
+        assert signed_post(origin, signer, ROUTE + "/read", {
+            **binding, "version": version, "part": 0,
+        })["turtle"].encode() == part
+
+    def export(origin, source):
+        return signed_post(origin, signer, "/exports/turtle", {**source, "mode": "import"})
+
+    with open_current(state) as origin:
+        signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
+    db_path = project_db(state)
+    with sqlite3.connect(db_path) as db:
+        # Each tombstone is the most recent change for a distinct binding.
+        db.execute(
+            "WITH RECURSIVE counter(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM counter WHERE n<16383) "
+            "INSERT INTO rdf_source_head_history "
+            "SELECT n,?,'removed-'||n,NULL FROM counter", (DESTINATION,),
+        )
+        db.execute("UPDATE rdf_publication_sequence SET value=16383")
+
+    with open_current(state) as origin:
+        publish(origin, 0, original)
+        read(origin, 1, original)
+        assert export(origin, binding) == original
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT count(*) FROM rdf_source_head_history").fetchone() == (16384,)
+
+    second_signer = f"{2:064x}"
+    proposer = subprocess.check_output(
+        [signer, "pubkey"], env={**os.environ, "TIXOLOGY_SECRET_KEY": second_signer}, text=True,
+    ).strip()
+    with open_current(state) as origin:
+        assert signed_post(origin, signer, "/imports", {
+            **inline, "format": "turtle", "content": legacy.decode(),
+        }, samples=inline_times)["created"] == 1
+        assert set(export(origin, inline).splitlines()) == set(legacy.splitlines())
+        read(origin, 1, original)
+    with sqlite3.connect(db_path) as db:
+        assert db.execute(
+            "SELECT version,next_part FROM rdf_backfill_pending WHERE source='inline'"
+        ).fetchall() == [(1, 1)]
+
+    with open_current(state) as origin:
+        signed_post(origin, signer, "/grants", {
+            "id": "suggest-inline", "parent_id": "root-spec", "recipient": proposer,
+            "branch": DESTINATION, "actions": ["read", "suggest"], "delegable": False,
+        }, 201)
+        proposal = signed_post(origin, signer, "/proposals", {
+            "kind": "ontology_edit",
+            "edits": [{**inline, "expected_version": 1, "content": replacement.decode()}],
+        }, 201, secret=second_signer)
+        signed_post(origin, signer, f'/proposals/{proposal["id"]}/approve', {}, samples=edit_times)
+        assert export(origin, inline) == replacement
+        publish(origin, 1, replacement)
+        read(origin, 1, original)
+        read(origin, 2, replacement)
+        assert export(origin, binding) == replacement
+
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT count(*),max(sequence) FROM rdf_source_head_history").fetchone() == (
+            16384, 16384,
+        )
+        assert db.execute("SELECT value FROM rdf_publication_sequence").fetchone() == (16387,)
+        assert db.execute("SELECT source,version FROM import_graphs ORDER BY source").fetchall() == [
+            ("inline", 2), ("retained", 2),
+        ]
+        assert db.execute(
+            "SELECT version,ready FROM rdf_index_revisions WHERE source='inline' AND retired=0"
+        ).fetchall() == [(2, 1)]
+        assert db.execute(
+            "SELECT count(*) FROM rdf_backfill_pending WHERE source='inline'"
+        ).fetchone() == (0,)
+        # Make one old row eligible for pruning. The next write can use its space.
+        db.execute(
+            "UPDATE rdf_source_head_history SET source='retained',version=0 WHERE sequence=1"
+        )
+    with open_current(state) as origin:
+        assert signed_post(origin, signer, "/imports", {
+            **inline, "format": "turtle", "content": original.decode(), "policy": "trust_import",
+        })["updated"] == 1
+        assert export(origin, inline) == original
+        read(origin, 1, original)
+        read(origin, 2, replacement)
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT count(*) FROM rdf_source_head_history").fetchone() == (16384,)
+        assert db.execute(
+            "SELECT sequence,version FROM rdf_source_head_history WHERE source='inline'"
+        ).fetchall() == [(16388, 3)]
+    print(json.dumps({
+        "head_history_rows": 16384, "publication_sequence": 16388,
+        "history_resumed_at_sequence": 16388,
+        "omitted_head_entries": 3, "retained_versions_read": [1, 2],
+        "full_history_ms": {
+            "inline": round(inline_times[0], 2),
+            "edit": round(edit_times[0], 2),
+            "stage_commit": round(stage_times[1], 2),
+        },
+    }))
+
+
 def check_revision_cap(open_current, state, signer, legacy_only=False):
     first = b"".join(
         f'<urn:cap:{i:03d}> <urn:predicate> <urn:object> .\n'.encode()
@@ -407,6 +529,7 @@ if __name__ == "__main__":
     parser.add_argument("--previous-worker-config", type=Path)
     parser.add_argument("--signer", type=Path)
     parser.add_argument("--legacy-only-cap", action="store_true")
+    parser.add_argument("--full-head-history", action="store_true")
     args = parser.parse_args()
     signer = args.signer or build_signer()
     def open_current(state):
@@ -415,7 +538,9 @@ if __name__ == "__main__":
 
     previous = args.previous_native if args.host == "native" else args.previous_worker_config
     with tempfile.TemporaryDirectory(prefix="tix-rdf-revision-index-") as state:
-        if previous:
+        if args.full_head_history:
+            check_full_head_history(open_current, state, signer)
+        elif previous:
             def open_previous(path):
                 return (native(path, executable=previous) if args.host == "native"
                         else worker(path, config=previous))

@@ -95,11 +95,14 @@ CREATE TABLE rdf_backfill_pending (
 ) STRICT;
 CREATE INDEX rdf_backfill_ready ON rdf_backfill_pending(id) WHERE failure IS NULL;
 
+-- At capacity, omit the optional history row. Always advance the sequence
+-- and maintain the backfill queue. A gap can remain after space is available.
 CREATE TRIGGER rdf_source_head_insert AFTER INSERT ON import_graphs
 BEGIN
     UPDATE rdf_publication_sequence SET value=value+1;
     INSERT INTO rdf_source_head_history
-        SELECT value,NEW.destination,NEW.source,NEW.version FROM rdf_publication_sequence;
+        SELECT value,NEW.destination,NEW.source,NEW.version FROM rdf_publication_sequence
+        WHERE (SELECT count(*) FROM rdf_source_head_history)<16384;
     INSERT OR IGNORE INTO rdf_backfill_pending(destination,source,version)
         VALUES(NEW.destination,NEW.source,NEW.version);
 END;
@@ -109,7 +112,8 @@ WHEN OLD.version<>NEW.version
 BEGIN
     UPDATE rdf_publication_sequence SET value=value+1;
     INSERT INTO rdf_source_head_history
-        SELECT value,NEW.destination,NEW.source,NEW.version FROM rdf_publication_sequence;
+        SELECT value,NEW.destination,NEW.source,NEW.version FROM rdf_publication_sequence
+        WHERE (SELECT count(*) FROM rdf_source_head_history)<16384;
     DELETE FROM rdf_backfill_pending
         WHERE destination=OLD.destination AND source=OLD.source AND version=OLD.version;
     UPDATE rdf_index_revisions SET retired=1,ready=0,version=NULL
@@ -123,7 +127,8 @@ CREATE TRIGGER rdf_source_head_delete AFTER DELETE ON import_graphs
 BEGIN
     UPDATE rdf_publication_sequence SET value=value+1;
     INSERT INTO rdf_source_head_history
-        SELECT value,OLD.destination,OLD.source,NULL FROM rdf_publication_sequence;
+        SELECT value,OLD.destination,OLD.source,NULL FROM rdf_publication_sequence
+        WHERE (SELECT count(*) FROM rdf_source_head_history)<16384;
     DELETE FROM rdf_backfill_pending
         WHERE destination=OLD.destination AND source=OLD.source AND version=OLD.version;
     UPDATE rdf_index_revisions SET retired=1,ready=0,version=NULL

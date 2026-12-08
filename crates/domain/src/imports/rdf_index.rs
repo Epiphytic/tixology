@@ -9,7 +9,6 @@ const MAX_INDEX_BYTES: i64 = 128 * 1024 * 1024;
 const MAX_INDEX_ASSERTIONS: i64 = 256 * 1024;
 const MAX_INDEX_REVISIONS: i64 = 4096;
 const HEAD_HISTORY_WINDOW: i64 = 4096;
-const MAX_HEAD_HISTORY: i64 = 16384;
 
 impl Operation<'_> {
     pub(super) fn create_rdf_index(
@@ -52,23 +51,9 @@ impl Operation<'_> {
         Ok(id.to_owned())
     }
 
-    pub(super) fn reserve_rdf_head_history(&self) -> Result<(), Failure> {
-        self.prune_rdf_head_history()?;
-        if self
-            .query("SELECT count(*) AS count FROM rdf_source_head_history", &[])?
-            .pop()
-            .and_then(|row| row["count"].as_i64())
-            .ok_or_else(Failure::internal)?
-            >= MAX_HEAD_HISTORY
-        {
-            return Err(Failure::new(429, "RDF publication history quota exhausted"));
-        }
-        Ok(())
-    }
-
-    // Keep recent project history, each source's last change, and any version
+    // Keep recent project history, each source's last recorded change, and any version
     // with a retained publication or a live backfill cursor.
-    fn prune_rdf_head_history(&self) -> Result<(), Failure> {
+    pub(super) fn prune_rdf_head_history(&self) -> Result<(), Failure> {
         self.query(
             "DELETE FROM rdf_source_head_history WHERE sequence IN (
                 SELECT h.sequence FROM rdf_source_head_history h
