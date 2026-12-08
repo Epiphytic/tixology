@@ -94,7 +94,7 @@ The index is built on first run and cached automatically. If `semble` is not on 
 After successful verification, always push the feature branch and create a
 pull request against its base branch. Do not present the integration-options
 menu unless pushing or creating the pull request is impossible, or the user
-explicitly requests another outcome. For this repository, the maintainer authorizes merging a PR once Claude has reviewed the current changes, blocking findings are resolved, and required tests pass. Verify the PR head and use a head-conditional merge. Respect branch protection and explicit holds.
+explicitly requests another outcome. For this repository, the maintainer authorizes merging a PR once a reviewer has reviewed the current changes under the policy below, blocking findings are resolved, and required tests pass. Verify the PR head and use a head-conditional merge. Respect branch protection and explicit holds.
 
 ## Build and review preferences
 
@@ -104,7 +104,7 @@ Run credential integration tests in a disposable Linux Secret Service or an isol
 
 Use test-driven development. Run each new behavior test and observe the expected failure before implementing it. Verify observable claims with reproducible tests on SQLite and local workerd when both hosts are affected. Profile representative workloads and configured limits, and record commands, workload sizes, and measured results.
 
-Have Claude review the plan and each implementation phase in auto mode with access to run tests. Verify findings against the implementation, apply relevant fixes, and rerun the affected checks before continuing. Push validated work and open a pull request promptly. Apply the merge authorization in the branch finishing preference above.
+Use agy with Neon as the preferred reviewer for the plan and each implementation phase. Claude Code with Opus is also sufficient. Use one reviewer in auto mode with access to run tests. Record the reviewer, model, revision, and findings. Verify findings against the implementation, apply relevant fixes, and rerun the affected checks before continuing. Push validated work and open a pull request promptly. Apply the merge authorization in the branch finishing preference above.
 
 ## Qualify workflow packages and harness plugins
 

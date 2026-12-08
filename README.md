@@ -24,6 +24,12 @@ tix init
 
 The installer verifies the binary against the release commit and the Epiphytic build workflow. It installs `tix` and its alias `tixology` in `~/.local/bin`. Release binaries support Linux and macOS on x86-64 and ARM64. For Linux, use glibc 2.35 or later. To install from a source checkout, run `cargo install --locked --path crates/cli`.
 
+Run `bash setup.sh` again to upgrade the CLI. If Codex and Python 3 are available, setup lists new or changed hooks in an installed `agent-turn@tixology` plugin. If setup lists hooks for review, start a fresh Codex session and open `/hooks`. Review each listed hook before you trust it.
+
+To install or update the Codex plugin with the CLI, use `bash setup.sh --codex-plugin "$tix_repo"`. Set `tix_repo` to the absolute path of a clean checkout of the latest Tixology release. Setup verifies the CLI attestation and checks the marketplace and plugin files against the release commit. Setup checks the same files again after review. Add `--review-codex-hooks` to open Codex for review during setup. Exit Codex when done so setup can check the result.
+
+Setup keeps the verified CLI if the plugin fails its readiness check. Rerun the combined install command after review to verify the release again. To check the trust status of an existing plugin, run `bash setup.sh --check-codex-hooks` from the directory where you start the worker. Run `bash setup.sh --review-codex-hooks` in a terminal to open Codex for pending review and check again after exit. See the [agent plugin install guide](integrations/agent-turn/README.md#install).
+
 ## Start a project
 
 - Run the Rust service locally with SQLite. For Cloudflare, use a SQLite-backed Durable Object. See the [local server guide](crates/native/README.md), [Cloudflare setup](deploy/cloudflare/credentials.md), and [operations guide](docs/operations.md).

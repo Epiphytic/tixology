@@ -69,7 +69,7 @@ cat > "$sandbox/tools/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 repo=Epiphytic/tixology
-commit=0123456789abcdef0123456789abcdef01234567
+commit=${TEST_RELEASE_COMMIT:-0123456789abcdef0123456789abcdef01234567}
 tag_object=abcdef0123456789abcdef0123456789abcdef01
 case "$*" in
     "api --hostname github.com repos/$repo/releases/latest --jq .tag_name")
@@ -129,7 +129,7 @@ chmod +x "$sandbox/tools/uname" "$sandbox/tools/gh"
 
 : > "$sandbox/output"
 install_script() {
-    bash "$repo_root/setup.sh" > "$sandbox/output" 2>&1
+    bash "$repo_root/setup.sh" "$@" > "$sandbox/output" 2>&1
 }
 
 fail() {
@@ -200,4 +200,199 @@ install_script || fail 'Catalog failure should preserve successful installation'
 [[ $("$TIX_INSTALL_DIR/tix") == verified ]] || fail 'Catalog failure replaced the verified binary'
 [[ $(cat "$TEST_CATALOG_LOG") == "$expected_calls" ]] || fail 'Installer did not attempt the failing catalog upgrade'
 grep -q 'workflow catalog upgrade.*retry' "$sandbox/output" || fail 'Installer omitted the retry warning'
+# Use Codex's own trust statuses. A release signature authenticates tix, not a hook.
+export TEST_CODEX_LOG="$sandbox/codex-invocations"
+export TEST_CODEX_STATUS=modified
+export TEST_CODEX_PROJECT
+TEST_CODEX_PROJECT=$(pwd -P)
+export TEST_CODEX_PLUGIN="$sandbox/installed plugin"
+export TEST_CODEX_CHECKOUT="$sandbox/release checkout"
+mkdir -p "$TEST_CODEX_CHECKOUT/.agents/plugins" "$TEST_CODEX_CHECKOUT/integrations"
+cp "$repo_root/.agents/plugins/marketplace.json" "$TEST_CODEX_CHECKOUT/.agents/plugins/"
+cp -R "$repo_root/integrations/agent-turn" "$TEST_CODEX_CHECKOUT/integrations/"
+find "$TEST_CODEX_CHECKOUT" -type d -name __pycache__ -prune -exec rm -rf {} +
+git -C "$TEST_CODEX_CHECKOUT" init --quiet
+git -C "$TEST_CODEX_CHECKOUT" add .agents integrations
+git -C "$TEST_CODEX_CHECKOUT" -c core.hooksPath=/dev/null -c user.name=Fixture \
+    -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm fixture
+export TEST_RELEASE_COMMIT
+TEST_RELEASE_COMMIT=$(git -C "$TEST_CODEX_CHECKOUT" rev-parse HEAD)
+cp -R "$TEST_CODEX_CHECKOUT/integrations/agent-turn" "$TEST_CODEX_PLUGIN"
+export TEST_CODEX_HOME_CONTENT="$sandbox/original-config"
+export CODEX_HOME="$sandbox/codex home"
+mkdir -p "$CODEX_HOME"
+printf 'trust belongs to Codex\n' > "$TEST_CODEX_HOME_CONTENT"
+cp "$TEST_CODEX_HOME_CONTENT" "$CODEX_HOME/config.toml"
+cat > "$sandbox/tools/codex" <<'CODEX'
+#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with open(os.environ["TEST_CODEX_LOG"], "a") as log:
+    print(json.dumps(args), file=log)
+if args[:3] == ["plugin", "marketplace", "add"]:
+    root = os.environ.get("TEST_CODEX_MARKETPLACE", args[3])
+    print(json.dumps({"marketplaceName": "tixology", "installedRoot": root}))
+    sys.exit(0)
+if args == ["plugin", "add", "agent-turn@tixology", "--json"]:
+    print(json.dumps({
+        "pluginId": "agent-turn@tixology", "installedPath": os.environ["TEST_CODEX_PLUGIN"]
+    }))
+    sys.exit(0)
+if not args:
+    if os.environ.get("TEST_CODEX_DECLINE") != "yes":
+        Path(os.environ["TEST_CODEX_LOG"] + ".reviewed").touch()
+    if os.environ.get("TEST_CODEX_SWAP") == "yes":
+        with (Path(os.environ["TEST_CODEX_PLUGIN"]) / "plugin.json").open("a") as plugin:
+            plugin.write("\n")
+    sys.exit(0)
+assert args == ["app-server", "--listen", "stdio://"]
+if os.environ["TEST_CODEX_STATUS"] == "unsupported":
+    sys.exit(1)
+cwd = os.environ["TEST_CODEX_PROJECT"]
+assert os.path.realpath(os.getcwd()) == os.path.realpath(cwd)
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message["method"]
+    if method == "initialize":
+        result = {"userAgent": "test"}
+    elif method == "initialized":
+        continue
+    else:
+        assert method == "hooks/list" and message["params"] == {"cwds": [cwd]}
+        status = os.environ["TEST_CODEX_STATUS"]
+        if Path(os.environ["TEST_CODEX_LOG"] + ".reviewed").exists():
+            status = "trusted"
+        hook = {
+            "enabled": True,
+            "source": "plugin",
+            "pluginId": "agent-turn@tixology",
+            "trustStatus": status,
+            "eventName": "postToolUse",
+            "sourcePath": os.path.join(os.environ["TEST_CODEX_PLUGIN"], "hooks", "hooks.json"),
+        }
+        hooks = [
+            dict(hook, pluginId="unrelated@other", trustStatus="modified"),
+            dict(hook, enabled=False, trustStatus="modified"),
+        ]
+        if status != "absent":
+            hooks.extend(dict(hook, eventName=event) for event in (
+                "postToolUse", "sessionStart", "sessionStart", "userPromptSubmit", "subagentStart", "stop"
+            ))
+        errors = [{"path": "/hooks.json", "message": "fixture load error"}] if status == "load-error" else []
+        result = {"data": [{"cwd": cwd, "hooks": hooks, "errors": errors, "warnings": []}]}
+    print(json.dumps({"id": message["id"], "result": result}), flush=True)
+CODEX
+chmod +x "$sandbox/tools/codex"
+printf 'dirty checkout
+' >> "$TEST_CODEX_CHECKOUT/.agents/plugins/marketplace.json"
+if install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+    fail 'Explicit plugin installation accepted a dirty marketplace manifest'
+fi
+grep -q 'does not match the attested release' "$sandbox/output" ||
+    fail 'Installer did not identify the dirty marketplace manifest'
+[[ ! -e "$TEST_CODEX_LOG" ]] || fail 'Installer touched Codex with unverified marketplace bytes'
+git -C "$TEST_CODEX_CHECKOUT" restore .agents/plugins/marketplace.json
+marketplace="$TEST_CODEX_CHECKOUT/.agents/plugins/marketplace.json"
+cp "$marketplace" "$sandbox/marketplace copy"
+rm "$marketplace"
+ln -s "$sandbox/marketplace copy" "$marketplace"
+if install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+    fail 'Explicit plugin installation accepted a symlink to matching marketplace bytes'
+fi
+[[ ! -e "$TEST_CODEX_LOG" ]] || fail 'Installer touched Codex with a symlinked marketplace'
+rm "$marketplace"
+git -C "$TEST_CODEX_CHECKOUT" restore .agents/plugins/marketplace.json
+TEST_FAILURE=missing_attestation
+if install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+    fail 'Installation succeeded without attestation when installing the plugin'
+fi
+[[ ! -e "$TEST_CODEX_LOG" ]] || fail 'Installer touched Codex before CLI verification'
+TEST_FAILURE=
+install_script || fail 'CLI upgrade with a configured Codex plugin failed'
+grep -q 'postToolUse (modified)' "$sandbox/output" || fail 'CLI upgrade omitted the changed hook'
+grep -q '/hooks' "$sandbox/output" || fail 'CLI upgrade omitted native hook review instructions'
+! grep -q 'plugin.*add' "$TEST_CODEX_LOG" || fail 'CLI-only upgrade changed the installed plugin'
+cmp -s "$CODEX_HOME/config.toml" "$TEST_CODEX_HOME_CONTENT" || fail 'Installer wrote Codex trust'
+for TEST_CODEX_STATUS in trusted absent; do
+    install_script || fail "CLI upgrade with Codex status $TEST_CODEX_STATUS failed"
+    ! grep -q '/hooks' "$sandbox/output" || fail "CLI upgrade prompted for $TEST_CODEX_STATUS"
+done
+TEST_CODEX_STATUS=unsupported
+install_script || fail 'Unsupported Codex stopped the CLI-only upgrade'
+grep -q 'Codex hook readiness is unknown' "$sandbox/output" ||
+    fail 'Unsupported Codex did not report unknown hook readiness'
+if install_script --check-codex-hooks; then
+    fail 'Unsupported Codex reported trusted hooks'
+fi
+TEST_CODEX_STATUS=untrusted
+if install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+    fail 'Unattended plugin installation reported readiness with untrusted hooks'
+fi
+[[ $("$TIX_INSTALL_DIR/tix") == verified ]] || fail 'Pending review lost the verified CLI'
+grep -q -- '--check-codex-hooks' "$sandbox/output" || fail 'Installer omitted the status retry command'
+grep -q 'postToolUse (untrusted)' "$sandbox/output" || fail 'Plugin installation omitted the new hook'
+grep -q 'plugin.*marketplace.*add' "$TEST_CODEX_LOG" || fail 'Explicit installation omitted marketplace registration'
+grep -q 'plugin.*add.*agent-turn@tixology' "$TEST_CODEX_LOG" || fail 'Explicit installation omitted the Tixology plugin'
+if install_script --check-codex-hooks; then
+    fail 'Explicit check reported untrusted hooks ready'
+fi
+for TEST_CODEX_STATUS in absent unknown load-error; do
+    if install_script --check-codex-hooks; then
+        fail "Explicit check reported $TEST_CODEX_STATUS hooks ready"
+    fi
+done
+TEST_CODEX_STATUS=untrusted
+if TEST_CODEX_MARKETPLACE="$sandbox" install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+    fail 'Explicit plugin installation accepted a different marketplace'
+fi
+grep -q 'did not select the requested Tixology marketplace' "$sandbox/output" ||
+    fail 'Installer did not identify the marketplace mismatch'
+touch "$TEST_CODEX_PLUGIN/stale"
+if install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+    fail 'Explicit plugin installation accepted a stale cache'
+fi
+grep -q 'installed Codex plugin differs from the attested release' "$sandbox/output" ||
+    fail 'Installer did not identify the stale cache'
+rm "$TEST_CODEX_PLUGIN/stale"
+export TEST_SETUP_SCRIPT="$repo_root/setup.sh"
+review_in_terminal() {
+    python3 - <<'PTY' > "$sandbox/output" 2>&1
+import os
+import pty
+import sys
+
+status = pty.spawn(["bash", os.environ["TEST_SETUP_SCRIPT"], "--review-codex-hooks"])
+sys.exit(os.waitstatus_to_exitcode(status))
+PTY
+}
+if TEST_CODEX_DECLINE=yes review_in_terminal; then
+    fail 'Leaving Codex without consent reported hooks ready'
+fi
+if TEST_CODEX_SWAP=yes python3 - <<'PTY' > "$sandbox/output" 2>&1
+import os
+import pty
+import sys
+
+status = pty.spawn([
+    "bash", os.environ["TEST_SETUP_SCRIPT"], "--codex-plugin", os.environ["TEST_CODEX_CHECKOUT"],
+    "--review-codex-hooks",
+])
+sys.exit(os.waitstatus_to_exitcode(status))
+PTY
+then
+    fail 'Explicit plugin installation reported ready after a consent-time cache change'
+fi
+grep -q 'differs from the attested release' "$sandbox/output" ||
+    fail 'Installer did not identify the consent-time cache change'
+rm "$TEST_CODEX_LOG.reviewed"
+cp "$TEST_CODEX_CHECKOUT/integrations/agent-turn/plugin.json" "$TEST_CODEX_PLUGIN/plugin.json"
+review_in_terminal || fail 'Opt-in Codex review did not recheck trust'
+[[ -f "$TEST_CODEX_LOG.reviewed" ]] || fail 'Explicit review did not open Codex'
+install_script --check-codex-hooks || fail 'Trusted plugin hooks did not pass the check'
+cmp -s "$CODEX_HOME/config.toml" "$TEST_CODEX_HOME_CONTENT" || fail 'Installer trusted new hooks'
+
 printf 'Installer checks passed\n'
