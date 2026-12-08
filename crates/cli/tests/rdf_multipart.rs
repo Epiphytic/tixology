@@ -18,6 +18,16 @@ fn source() -> String {
 }
 
 fn import(listener: &TcpListener, input: &str, stdin: bool) -> Output {
+    import_to(listener, input, stdin, "/spec/repository/", &[])
+}
+
+fn import_to(
+    listener: &TcpListener,
+    input: &str,
+    stdin: bool,
+    destination: &str,
+    flags: &[&str],
+) -> Output {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("source.ttl");
     if !stdin {
@@ -35,10 +45,11 @@ fn import(listener: &TcpListener, input: &str, stdin: bool) -> Output {
         .args([
             "import",
             "turtle",
-            "/spec/repository/",
+            destination,
             "multipart-fixture",
             if stdin { "-" } else { path.to_str().unwrap() },
         ])
+        .args(flags)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -131,14 +142,18 @@ fn respond(mut stream: TcpStream, status: &str, value: Value) {
 fn large_import_authenticates_capability_read_and_refuses_unsupported_server() {
     let json_expands = format!("# {}\n<urn:s> <urn:p> <urn:o> .\n", "\\".repeat(33_000));
     let raw_large = format!("# {}\n<urn:s> <urn:p> <urn:o> .\n", "x".repeat(66_000));
-    for input in [source(), json_expands, raw_large] {
+    for (input, status) in [
+        (source(), "404 Not Found"),
+        (json_expands, "405 Method Not Allowed"),
+        (raw_large, "200 OK"),
+    ] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         thread::scope(|scope| {
             let child = scope.spawn(|| import(&listener, &input, true));
             let (stream, body) = receive(&listener, "GET", URL);
             assert!(body.is_empty());
-            respond(stream, "404 Not Found", json!({"error":"route not found"}));
+            respond(stream, status, json!({"error":"no staged protocol"}));
             let output = child.join().unwrap();
             assert!(!output.status.success());
             assert!(output.stdout.is_empty());
@@ -273,29 +288,118 @@ fn prelude_request() -> Value {
 
 #[test]
 fn server_capability_limit_rejects_before_binding_lookup_or_any_upload() {
+    let mut caps = json!({
+        "protocol":"rdf-stage-v1", "max_parts":1, "max_part_bytes":49152,
+        "max_bytes":1048576, "max_statements":8192,
+    });
+    for (key, status, message) in [
+        ("max_parts", 2, "max_parts limit (9 > 1)"),
+        (
+            "max_bytes",
+            1,
+            "invalid rdf-stage-v1 capability limit max_bytes",
+        ),
+    ] {
+        if key == "max_bytes" {
+            caps["max_parts"] = 64.into();
+            caps.as_object_mut().unwrap().remove(key);
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        thread::scope(|scope| {
+            let child = scope.spawn(|| import(&listener, &source(), true));
+            let (socket, _) = receive(&listener, "GET", URL);
+            respond(socket, "200 OK", caps.clone());
+            let output = child.join().unwrap();
+            assert_eq!(output.status.code(), Some(status));
+            assert!(String::from_utf8(output.stderr).unwrap().contains(message));
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+    }
+}
+
+#[test]
+fn a_history_operation_explicitly_stages_small_turtle_and_only_changes_begin_identity() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
+    const DESTINATION: &str = "/history/repository/";
+    const INPUT: &str = "<urn:s> <urn:p> <urn:o> .\n";
     thread::scope(|scope| {
-        let child = scope.spawn(|| import(&listener, &source(), true));
+        let child = scope.spawn(|| {
+            import_to(
+                &listener,
+                INPUT,
+                true,
+                DESTINATION,
+                &["--operation", "manual-replay"],
+            )
+        });
         let (socket, _) = receive(&listener, "GET", URL);
         respond(
             socket,
             "200 OK",
             json!({
-                "protocol":"rdf-stage-v1", "max_parts":1, "max_part_bytes":49152,
-                "max_bytes":1048576, "max_statements":8192,
+                "protocol":"rdf-stage-v1", "max_parts":64, "max_part_bytes":49152,
+                "max_bytes":2097152, "max_statements":8192,
             }),
         );
+        let expected = json!({"destination":DESTINATION,"source":"multipart-fixture"});
+        let (socket, body) = receive(&listener, "POST", &format!("{URL}/version"));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+        respond(socket, "200 OK", json!({"version":0}));
+        let (socket, body) = receive(&listener, "POST", URL);
+        let manifest = pack_v1(INPUT, None, |_| Ok(())).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({
+                "destination":DESTINATION,"source":"multipart-fixture","expected_version":0,
+                "manifest":hex::encode(manifest.encode()),"operation":"manual-replay",
+            })
+        );
+        respond(
+            socket,
+            "200 OK",
+            json!({"id":"a".repeat(64),"state":"committed","version":1,"missing":[]}),
+        );
         let output = child.join().unwrap();
-        assert_eq!(output.status.code(), Some(2));
         assert!(
-            String::from_utf8(output.stderr)
-                .unwrap()
-                .contains("max_parts limit (9 > 1)")
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(
             listener.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
         );
     });
+}
+
+#[test]
+fn invalid_scope_or_oversized_begin_fails_without_any_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let out = import_to(&listener, &source(), true, "/task/not-ontology/", &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("requires a destination")
+    );
+    let large_manifest = "@prefix ex: <urn:example:> .\nex:s ex:p ".to_owned()
+        + &"ex:o,".repeat(830 * 256 - 1)
+        + "ex:o .";
+    let out = import(&listener, &large_manifest, true);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("manifest exceeds the 64 KiB request limit")
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }

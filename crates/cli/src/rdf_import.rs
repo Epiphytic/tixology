@@ -110,7 +110,7 @@ fn resume_hint((code, error): CliError) -> CliError {
 }
 
 impl StagedImport {
-    pub(crate) fn new(metadata: Value, turtle: PreparedTurtle<File>) -> Result<Self> {
+    pub(crate) fn new(mut metadata: Value, turtle: PreparedTurtle<File>) -> Result<Self> {
         if !metadata["destination"]
             .as_str()
             .is_some_and(|path| path.starts_with("/spec/") || path.starts_with("/history/"))
@@ -118,6 +118,12 @@ impl StagedImport {
             return Err(
                 "multipart Turtle import requires a destination in /spec/ or /history/".into(),
             );
+        }
+        // Bound the exact begin envelope without a remote version lookup.
+        metadata["expected_version"] = i64::MAX.into();
+        metadata["manifest"] = hex::encode(turtle.manifest.encode()).into();
+        if serde_json::to_vec(&metadata)?.len() > MAX_BODY {
+            return Err("multipart Turtle manifest exceeds the 64 KiB request limit".into());
         }
         Ok(Self { metadata, turtle })
     }
@@ -172,16 +178,11 @@ impl StagedImport {
                 "destination": self.metadata["destination"], "source": self.metadata["source"],
             }),
         ))?["version"]
-            .as_u64()
+            .as_i64()
+            .filter(|version| *version >= 0)
             .ok_or_else(|| failure("invalid staged RDF binding version"))?;
         self.metadata["expected_version"] = version.into();
-        self.metadata["manifest"] = hex::encode(self.turtle.manifest.encode()).into();
         let body = serde_json::to_vec(&self.metadata).map_err(input_error)?;
-        if body.len() > MAX_BODY {
-            return Err(input_error(
-                "multipart Turtle manifest exceeds the 64 KiB request limit",
-            ));
-        }
         let result = self.upload(&client, body).map_err(resume_hint)?;
         let mut output = io::stdout().lock();
         writeln!(output, "{}", result.get("result").unwrap_or(&result)).map_err(unknown_outcome)
