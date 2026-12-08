@@ -150,7 +150,7 @@ def command(binary, env, *args, body=None):
                           capture_output=True, timeout=30)
 
 
-def supported(binary, binding, env):
+def bridge_supported(binary, env):
     local = command(binary, env, "turn-update", "--capabilities")
     if local.returncode:
         return False
@@ -159,9 +159,12 @@ def supported(binary, binding, env):
     except ValueError:
         return False
     protocols = capabilities.get("protocols") if isinstance(capabilities, dict) else None
-    if not isinstance(protocols, list) or PROTOCOL not in protocols:
-        return False
+    return isinstance(protocols, list) and PROTOCOL in protocols
 
+
+def supported(binary, binding, env):
+    if not bridge_supported(binary, env):
+        return False
     route = f"/tasks/{binding['ticket']}/detached-review"
     result = command(binary, env, "request", "GET", route)
     if result.returncode:
@@ -219,6 +222,8 @@ def settle(binary, binding, payload, env):
     contents = {key: value for key, value in payload.items() if key != "operation_id"}
     if operation != hashlib.sha256(encoded(contents).encode()).hexdigest():
         raise ValueError("invalid handoff operation ID")
+    if not bridge_supported(binary, env):
+        raise ValueError("Retained handoff requires a CLI with detached-review-v1 support. Reinstall the reviewed CLI before retrying.")
     route = f"/tasks/{binding['ticket']}/detached-review"
     expected = {"task_id": binding["ticket"], "claim_id": binding["claim"],
                 "generation": binding["generation"], "revision": payload["revision"],

@@ -1032,6 +1032,20 @@ if death == "after-stop":
         self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
         self.assertFalse(any(p["ticket"] != "ticket-1" for _, p in self.deliveries()))
 
+    def test_downgraded_cli_retains_pending_handoff_until_bridge_available(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_KILL_PARENT"] = "1"
+        first, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(first.returncode, 0)
+        self.env.pop("TEST_HANDOFF_KILL_PARENT")
+        self.env["TEST_STOCK_HANDOFF_CLI"] = "1"
+        previous_deliveries = self.deliveries()
+        blocked, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("CLI with detached-review-v1 support", blocked.stderr)
+        self.assertEqual(self.deliveries(), previous_deliveries)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+
     def test_new_service_does_not_enable_detach_with_stock_cli(self):
         self.detached_handoff()
         self.env["TEST_STOCK_HANDOFF_CLI"] = "1"
