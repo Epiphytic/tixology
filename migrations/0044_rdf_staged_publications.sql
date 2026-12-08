@@ -3,6 +3,8 @@ ALTER TABLE import_graphs ADD COLUMN staged INTEGER NOT NULL DEFAULT 0 CHECK (st
 CREATE TABLE rdf_stages (
     id TEXT PRIMARY KEY NOT NULL,
     owner TEXT NOT NULL,
+    intent TEXT NOT NULL,
+    automatic INTEGER NOT NULL CHECK (automatic IN (0,1)),
     destination TEXT NOT NULL,
     source TEXT NOT NULL,
     expected_version INTEGER NOT NULL CHECK (expected_version >= 0),
@@ -16,6 +18,8 @@ CREATE TABLE rdf_stages (
     CHECK ((version IS NULL) = (result IS NULL))
 ) STRICT;
 CREATE INDEX rdf_stages_expiry ON rdf_stages(expires_at);
+CREATE INDEX rdf_stages_current_replay ON rdf_stages(owner,intent,version)
+    WHERE automatic=1 AND version IS NOT NULL;
 CREATE TABLE rdf_stage_parts (
     stage_id TEXT NOT NULL REFERENCES rdf_stages(id) ON DELETE CASCADE,
     part INTEGER NOT NULL CHECK (part >= 0),

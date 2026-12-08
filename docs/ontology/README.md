@@ -73,9 +73,11 @@ source version. The default policy still rejects a changed existing source.
 To replace a specification intentionally, use `--policy trust_import`.
 Publish changed history under a fresh source name.
 
-Retry the same input and options to resume upload or recover a commit receipt
-for seven days. To make a deliberate new attempt with the same content, supply
-a fresh `--operation ID` after checking the current source. A project admits up to eight unfinished stages, with at most
+Retry the same input and options to resume upload or recover an active commit
+receipt for seven days. A retry without an operation ID checks the current
+source version and restarts a superseded upload. If an explicit
+`--operation ID` has been superseded, use a fresh ID after checking the
+current source. The old staging status can still report the historical receipt. A project admits up to eight unfinished stages, with at most
 two per signing identity. To free a slot before expiry, the original signer
 can cancel an unfinished stage with
 `tix request POST /imports/rdf-stage/STAGE_ID/abort`.

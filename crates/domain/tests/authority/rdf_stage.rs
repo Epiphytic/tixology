@@ -585,3 +585,91 @@ fn staged_rdf_can_be_replaced_by_an_ordinary_ontology_edit() {
     );
     assert!(original["turtle"].as_str().unwrap().contains("urn:first"));
 }
+
+fn replace_legacy(host: &mut Host, source: &str, iri: &str) {
+    host.invoke(
+        ROOT,
+        "POST",
+        "/imports",
+        json!({
+            "destination":DEST,"source":source,"format":"turtle","policy":"trust_import",
+            "content":format!("<urn:{iri}> <urn:p> <urn:o> .")
+        }),
+        200,
+    );
+}
+
+#[test]
+fn staged_rdf_automatic_replay_respects_the_current_graph_head() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, parts) = packed("<urn:original> <urn:p> <urn:o> .");
+    let begin = |version| {
+        json!({"destination":DEST,"source":"restore","expected_version":version,
+        "manifest":manifest,"policy":"trust_import"})
+    };
+    let first = upload(&mut host, ROOT, begin(0), parts.clone());
+    let committed = host.invoke(ROOT, "POST", &format!("{first}/commit"), Value::Null, 200);
+    assert_eq!(committed["version"], 1);
+    assert_eq!(host.invoke(ROOT, "POST", BASE, begin(0), 200), committed);
+    assert_eq!(host.invoke(ROOT, "POST", BASE, begin(1), 200), committed);
+    replace_legacy(&mut host, "restore", "intervening");
+    let resumed = upload(&mut host, ROOT, begin(2), parts);
+    assert_ne!(resumed, first);
+    let restored = host.invoke(ROOT, "POST", &format!("{resumed}/commit"), Value::Null, 200);
+    assert_eq!(restored["version"], 3);
+    assert_eq!(restored["active"], true);
+    let current = host.invoke(
+        ROOT,
+        "POST",
+        "/exports/turtle",
+        json!({"mode":"import",
+        "destination":DEST,"source":"restore"}),
+        200,
+    );
+    assert!(current["turtle"].as_str().unwrap().contains("urn:original"));
+}
+
+#[test]
+fn staged_rdf_automatic_retry_reclaims_stale_partial_stage() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, parts) = packed("<urn:expected> <urn:p> <urn:o> .");
+    let begin = |version| {
+        json!({"destination":DEST,"source":"resume","expected_version":version,
+        "manifest":manifest,"policy":"trust_import"})
+    };
+    let first = upload(&mut host, ROOT, begin(0), parts.clone());
+    replace_legacy(&mut host, "resume", "intervening");
+    host.invoke(ROOT, "POST", &format!("{first}/commit"), Value::Null, 409);
+    let next = upload(&mut host, ROOT, begin(1), parts);
+    assert_ne!(next, first);
+    assert_eq!(
+        host.invoke(ROOT, "POST", &format!("{next}/commit"), Value::Null, 200)["version"],
+        2
+    );
+    host.invoke(ROOT, "GET", &first, Value::Null, 404);
+}
+
+#[test]
+fn staged_rdf_explicit_operation_cannot_report_obsolete_publication_as_current() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let (manifest, parts) = packed("<urn:initial> <urn:p> <urn:o> .");
+    let (other, _) = packed("<urn:other> <urn:p> <urn:o> .");
+    let begin = |version, manifest: &str| {
+        json!({"destination":DEST,"source":"explicit",
+        "expected_version":version,"manifest":manifest,"operation":"one","policy":"trust_import"})
+    };
+    let stage = upload(&mut host, ROOT, begin(0, &manifest), parts);
+    host.invoke(ROOT, "POST", BASE, begin(0, &other), 409);
+    let result = host.invoke(ROOT, "POST", &format!("{stage}/commit"), Value::Null, 200);
+    assert_eq!(result["active"], true);
+    replace_legacy(&mut host, "explicit", "intervening");
+    host.invoke(ROOT, "POST", BASE, begin(2, &manifest), 409);
+    host.invoke(ROOT, "POST", &format!("{stage}/commit"), Value::Null, 409);
+    let historical = host.invoke(ROOT, "GET", &stage, Value::Null, 200);
+    assert_eq!(historical["version"], 1);
+    assert_eq!(historical["active_version"], 2);
+    assert_eq!(historical["active"], false);
+}

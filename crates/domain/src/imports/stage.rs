@@ -59,6 +59,7 @@ pub(crate) struct StagedRdfContext {
 #[derive(Deserialize)]
 struct Stage {
     id: String,
+    intent: String,
     destination: String,
     source: String,
     manifest: String,
@@ -161,7 +162,7 @@ impl Operation<'_> {
             return Err(not_found());
         }
         self.query(
-            "SELECT id, destination, source, manifest, expected_version, policy,
+            "SELECT id, intent, destination, source, manifest, expected_version, policy,
               updated_at, expires_at, version, result FROM rdf_stages
               WHERE id = ?1 AND owner = ?2 AND expires_at > ?3",
             &[json!(id), json!(self.req.principal), json!(self.req.now)],
@@ -189,8 +190,10 @@ impl Operation<'_> {
             let result: Value =
                 serde_json::from_str(stage.result.as_deref().ok_or_else(Failure::internal)?)
                     .map_err(|_| Failure::internal())?;
+            let active_version = self.import_version(&stage.destination, &stage.source)?;
             return Ok(
                 json!({"id":stage.id,"state":"committed","version":version,"missing":[],
+                "active": version == active_version, "active_version": active_version,
                 "expires_at":stage.expires_at,"result":result}),
             );
         }
@@ -230,32 +233,74 @@ impl Operation<'_> {
         let parsed = manifest(&input.manifest)?;
         let policy = input.policy.unwrap_or(Policy::ConflictOnChange);
         let updated_at = input.updated_at.as_deref().map(parse_time).transpose()?;
-        let id = format!(
-            "{:x}",
-            Sha256::digest(
-                json!([
-                    PROTOCOL,
-                    self.project,
-                    self.req.principal,
-                    input.destination,
-                    input.source,
-                    input.manifest,
-                    policy,
-                    updated_at,
-                    input.operation
-                ])
-                .to_string()
-            )
-        );
+        let binding = json!([
+            PROTOCOL,
+            self.project,
+            self.req.principal,
+            input.destination,
+            input.source
+        ]);
+        let hash = |value: Value| format!("{:x}", Sha256::digest(value.to_string()));
+        let intent = hash(json!([binding, input.manifest, policy, updated_at]));
+        let automatic = input.operation.is_none();
+        let active = self.import_version(&input.destination, &input.source)?;
+        let id = if let Some(operation) = &input.operation {
+            let id = hash(json!([binding, "explicit", operation]));
+            if let Some(stage) = self.stage(&id)? {
+                if stage.intent != intent {
+                    return Err(conflict(
+                        &input.source,
+                        "RDF operation names different publication content",
+                    ));
+                }
+                if stage.version.unwrap_or(stage.expected_version) != active {
+                    return Err(conflict(
+                        &input.source,
+                        "RDF operation was superseded; use a new operation with the current source version",
+                    ));
+                }
+                return self.stage_response(&stage);
+            }
+            id
+        } else {
+            // Recover a lost response using either the original CAS base or the
+            // version returned by the CLI's fresh lookup. An older superseded
+            // receipt never represents the current import.
+            let retry = self
+                .query(
+                    "SELECT id FROM rdf_stages
+                 WHERE owner=?1 AND intent=?2 AND version=?3 AND automatic=1
+                 AND expires_at>?4 AND (?5=version OR ?5=expected_version)
+                 ORDER BY expires_at DESC,id LIMIT 1",
+                    &[
+                        json!(self.req.principal),
+                        json!(intent),
+                        json!(active),
+                        json!(self.req.now),
+                        json!(input.expected_version),
+                    ],
+                )?
+                .pop();
+            if let Some(row) = retry {
+                let id = row["id"].as_str().ok_or_else(Failure::internal)?;
+                return self.rdf_stage_status(id);
+            }
+            hash(json!([intent, "automatic", input.expected_version]))
+        };
+        if active != input.expected_version {
+            return Err(conflict(&input.source, "RDF source version changed"));
+        }
         if let Some(stage) = self.stage(&id)? {
             return self.stage_response(&stage);
         }
-        if self.import_version(&input.destination, &input.source)? != input.expected_version {
-            return Err(conflict(&input.source, "RDF source version changed"));
-        }
 
         self.query(
-            "DELETE FROM rdf_stages WHERE expires_at <= ?1",
+            "DELETE FROM rdf_stages WHERE expires_at <= ?1 OR (
+                automatic=1 AND version IS NULL AND expected_version<>coalesce((
+                    SELECT version FROM import_graphs current
+                    WHERE current.destination=rdf_stages.destination AND current.source=rdf_stages.source
+                ),0)
+            )",
             &[json!(self.req.now)],
         )?;
         self.reap_unpinned_rdf_publications()?;
@@ -284,9 +329,11 @@ impl Operation<'_> {
             .checked_add(TTL)
             .ok_or_else(Failure::internal)?;
         self.query(
-            "INSERT INTO rdf_stages (id,owner,destination,source,expected_version,manifest,policy,updated_at,bytes,expires_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            &[json!(id),json!(self.req.principal),json!(input.destination),json!(input.source),
+            "INSERT INTO rdf_stages (id,owner,intent,automatic,destination,source,expected_version,manifest,policy,updated_at,bytes,expires_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            &[json!(id),json!(self.req.principal),
+                json!(intent),
+                json!(u8::from(automatic)),json!(input.destination),json!(input.source),
               json!(input.expected_version),json!(input.manifest),json!(serde_json::to_string(&policy)
                   .map_err(|_|Failure::internal())?),json!(updated_at),json!(transport_bytes(&parsed)),json!(expires)],
         )?;
@@ -322,10 +369,17 @@ impl Operation<'_> {
     pub(crate) fn commit_rdf_stage(&self, id: &str) -> Result<Value, Failure> {
         self.parse_empty()?;
         let stage = self.owned_stage(id)?;
-        if stage.version.is_some() {
+        let active = self.import_version(&stage.destination, &stage.source)?;
+        if let Some(version) = stage.version {
+            if version != active {
+                return Err(conflict(
+                    &stage.source,
+                    "RDF publication receipt is no longer active",
+                ));
+            }
             return self.stage_response(&stage);
         }
-        if self.import_version(&stage.destination, &stage.source)? != stage.expected_version {
+        if active != stage.expected_version {
             return Err(conflict(&stage.source, "RDF source version changed"));
         }
 
