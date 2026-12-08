@@ -13,7 +13,7 @@ from time import monotonic
 from run import native, worker
 
 SCRIPT = Path(__file__).resolve().parents[1] / "integrations/beads-sync/sync.py"
-PROJECT = "beads-sync-test"
+PROJECT = "-beads-sync-test"
 
 
 def exercise(origin, root, cli):
@@ -36,7 +36,7 @@ def exercise(origin, root, cli):
         return result.stdout
 
     def tix(*args, actor=1, body=None):
-        return command(["tix", "--origin", origin, "--project", PROJECT, *args], actor=actor, body=body)
+        return command(["tix", "--origin", origin, f"--project={PROJECT}", *args], actor=actor, body=body)
 
     def request(method, path, body):
         return json.loads(tix("request", method, path, "--json", "-", body=body))

@@ -141,7 +141,7 @@ def poll(config, check=False):
     report = dict.fromkeys(("current", "updated", "pending", "failed"), 0)
 
     def tix(*args, body=None):
-        return call(["tix", "--origin", config["origin"], "--project", config["project"], *args], None, body)
+        return call(["tix", "--origin", config["origin"], f"--project={config['project']}", *args], None, body)
 
     def bd(*args):
         return call(["bd", "--sandbox", "--json", "--dolt-auto-commit=on", *args], config["tracker"])

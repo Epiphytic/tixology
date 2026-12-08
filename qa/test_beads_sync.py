@@ -27,7 +27,7 @@ class SyncTests(unittest.TestCase):
     def test_snapshot_replay_after_unavailable_tracker_and_uncertain_create(self):
         with TemporaryDirectory() as directory:
             config = {
-                "enabled": True, "origin": "http://localhost:8080", "project": "mirror",
+                "enabled": True, "origin": "http://localhost:8080", "project": "-mirror",
                 "scope": "/task/sync/", "tracker": directory, "prefix": "bd",
             }
             node = self.node("native", "/task/sync/native/", "Created elsewhere")
@@ -38,9 +38,10 @@ class SyncTests(unittest.TestCase):
 
             def command(args, cwd, body=None):
                 if args[0] == "tix":
+                    self.assertIn("--project=-mirror", args)
                     if "export" in args:
                         return {"@graph": [node, outside]}
-                    self.assertEqual(args[-1], "native")
+                    self.assertEqual(args[-3:], ["status", "--", "native"])
                     return {"id": "native", "path": "/task/sync/native/", "status": "completed"}
                 self.assertEqual(Path(cwd), Path(directory))
                 if not state["available"]:
