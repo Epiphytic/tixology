@@ -112,7 +112,7 @@ def configuration(path):
 
 def reconcile(tix, bd, node, issue_id, identity, current, check):
     task = field(node, "id")
-    status = tix("status", task)
+    status = tix("status", "--", task)
     if status["id"] != task or status["path"] != field(node, "path") or status["status"] not in STATUSES:
         raise SyncError("task status does not match the export")
     title = field(node, "title")

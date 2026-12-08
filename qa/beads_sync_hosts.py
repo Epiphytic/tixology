@@ -66,7 +66,7 @@ def exercise(origin, root, cli):
         "destination": "/task/sync/imported/", "source": "tracker", "format": "beads",
         "content": json.dumps({"id": "qa-imported,legacy", "title": "Title from import", "status": "open"}),
     })
-    request("POST", "/nodes", {"id": "native", "path": "/task/sync/native/", "title": "Initial title",
+    request("POST", "/nodes", {"id": "-native", "path": "/task/sync/-native/", "title": "Initial title",
                               "document": {"private": "excluded-document-sentinel"}})
     request("POST", "/nodes", {"id": "outside", "path": "/task/other/", "title": "Outside scope"})
     assert sync("--once") is None
@@ -91,9 +91,9 @@ def exercise(origin, root, cli):
     assert first["qa-imported,legacy"]["title"] == "Title from import"
 
     # Commit through a different signer from the read-only worker.
-    request("PUT", "/nodes/native", {"expected_version": 1, "title": "Revised title"})
-    claim = request("POST", "/tasks/native/claim", {"lease_seconds": 60})
-    request("POST", "/tasks/native/complete", {"token": claim["token"]})
+    request("PUT", "/nodes/-native", {"expected_version": 1, "title": "Revised title"})
+    claim = request("POST", "/tasks/-native/claim", {"lease_seconds": 60})
+    request("POST", "/tasks/-native/complete", {"token": claim["token"]})
     bd("--sandbox", "update", "--title=Independent edit", "--notes=Keep these notes", native_id)
     assert sync("--check", expect=1)["pending"] == 1
     assert sync("--once")["updated"] == 1

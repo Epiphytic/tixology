@@ -5089,12 +5089,16 @@ l: 'feat(integrations): add opt-in Beads sync';
 no: 102; :url <pull/102>; s: 'open';
 i: 'optional-beads-sync';
 on: :outboundBeadsSync, :tasks, :beadsImports, rg:;
-n: 'Add a separate worker with an explicit project and tracker configuration. Read the current Tix snapshot and reconcile the selected scope. Keep tracker calls outside the Tix write path. This record includes both ontology updates and the merge details for PR 99.';
+n: 'Add a separate worker with an explicit project and tracker configuration. Read the current Tix snapshot and reconcile the selected scope. Keep tracker calls outside the Tix write path. Pass the task ID to tix status after an argument terminator. A valid task ID that starts with a hyphen is then read as a literal ID and not as an option. This record includes both ontology updates and the merge details for PR 100.';
 v: 'Run python3 -B -m unittest qa.test_beads_sync. Six tests cover disabled configurations, tracker failure, lost create response, replay, issue identity, and Beads edits. The 51-tix test checks that a failed lookup for 50 issues does not stop later work.';
 v: 'Run qa/beads_sync_hosts.py with a built tix CLI and a disposable Beads tracker. The signed fixture exercises native SQLite and local Workerd. It checks scope, field limits, completion, replay, and a write by a different client. It also checks tracker recovery and an imported issue ID that contains a comma.';
 v: 'The signed report for candidate 78db41bfd04d6ecec71ed1ea18e08cc21c0fe561 records six focused Python tests and two in-scope issues plus one out-of-scope task on each host. Native SQLite took 11.56 seconds and local Workerd took 19.91 seconds.';
+v: 'The review of candidate dceb3de3105bb5744f24b35b89ec66ec262cc075 requested changes in signed comment 876. On disposable signed SQLite, the service accepted the task ID -qualifier. The command tix status -qualifier failed with an unexpected argument. The command tix status -- -qualifier returned the open task.';
+v: 'Signed comment 880 records the correction. Before the correction, qa/beads_sync_hosts.py with the native task ID -native failed on native SQLite because the check did not report the expected two pending issues. That run stopped before local Workerd. After the correction, the fixture passed on native SQLite in 10.82 seconds and on local Workerd in 38.66 seconds. The six focused Python tests and git diff --check also passed.';
 ev: <pull/102>, <pull/102/files>, c:78db41bfd04d6ecec71ed1ea18e08cc21c0fe561,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=848>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=875>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=879>,
   <blob/main/integrations/beads-sync/sync.py>, <blob/main/README.md>, <blob/main/integrations/beads-sync/README.md>,
   qa:test_beads_sync.py, qa:beads_sync_hosts.py, st:, ht:, ot:.
 
@@ -5105,6 +5109,7 @@ on: :outboundBeadsSync;
 n: 'Read the committed Tix snapshot again after tracker failure. Use deterministic native issue IDs and verify the associated external reference before changes. Use the verified original ID for imported tix. Give Tix control of the title and status in Beads. Preserve other issue fields.';
 n: 'Skip an issue if two or more tasks map to it. Report missing imported issues. Remove Tix environment variables from Beads commands.';
 n: 'Limit each group lookup to 50 issue IDs. Use an exact lookup when the ID contains a comma. Continue with later lookups after a failure.';
+n: 'Put an argument terminator before the task ID in each tix status command. Task IDs can start with a hyphen, and the command must not read such an ID as an option.';
 ev: <blob/main/integrations/beads-sync/sync.py>, qa:test_beads_sync.py, qa:beads_sync_hosts.py.
 
 :history :includes :codexHookUpgradeChange.
