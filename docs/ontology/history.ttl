@@ -4948,7 +4948,8 @@ ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
 
 :resumableRdfPublicationChange a pr:;
 l: 'feat(rdf): publish large ontologies in resumable bounded parts';
-no: 92; :url <pull/92>; s: 'open';
+no: 92; :url <pull/92>; s: 'merged';
+m: c:bef1f11020967043ff4ae580d9d90767356de04c;
 f: :linkedRdfPublicationPlan, :planRepeatableRdfUpload, :planAtomicRdfPublication;
 on: :resumableRdfPublication, :rdfImports, :currentOntologyIntake, :boundHostIntake, rg:;
 n: 'Reuse the deterministic manifest preflight to let ordinary signed Turtle imports resume after interrupted parts and lost commit replies. Stage source updates under current authority and publish one source revision under a version fence. Keep history append-only and record source version and delivery bounds in the claim view. The service and CLI distinguish a superseded receipt from successful publication of the currently active version.';
@@ -4967,3 +4968,33 @@ ev: <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/14724312
   b:integrations\/agent-turn\/scripts\/read-ontology.py, b:integrations\/agent-turn\/plugin.json,
   b:deploy\/cloudflare\/publish_ontology.py, <blob/main/deploy/cloudflare/tests/test_publish_ontology.py>,
   st:, ht:, ot:.
+
+c:bef1f11020967043ff4ae580d9d90767356de04c a :Commit;
+l: 'Merge resumable RDF publication';
+:committedAt '2026-12-08T06:50:58Z'^^dt:;
+in: :resumableRdfPublicationChange;
+n: 'The published pull request head and the squash commit on main have the same Git tree.';
+ev: <pull/92>, c:929c3b13ab235974f3649efb161e6a2c772ee988.
+
+:history :includes :geasProjectionQualificationChange.
+
+:geasProjectionQualificationChange a :Change;
+l: 'Qualify the pinned Geas projection';
+i: 'tixology-har';
+f: :linkedRdfPublicationPlan, :resumableRdfPublicationChange;
+on: :geasProjectionQualification, :rdfImports, :verification, rg:;
+n: 'Restore the signed native SQLite and local workerd Geas fixture and its report on the main revision that added resumable RDF publication. Extend the evidence checks to reject overlapping quote matches. Compare unique source matches with the immutable evidence record and test rejection of a different quote. Reconcile the merge of PR 92 in the same history update.';
+v: 'Run the fixture unit tests and the signed qualification commands in the report. All seven unit tests passed. The host checks compare graph equivalence, evidence, signed replay receipts and the source version after rejected replacement. A replay of equivalent compact Turtle under the default policy skips the import and keeps source version 1.';
+v: 'At 20 samples per measured operation, each host passed 341 signed requests. The full Turtle exports matched at 82,696 bytes. The original Geas export uses 63,889 bytes in the legacy request. Its lossless compact representation uses 34,366 request bytes.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-6d156a679c2a7bbfa0be0082494258c1ea2eeed40c0ac789e395cdd02a320249/turns?after=0>,
+  b:docs\/geas-projection-qualification.md, qa:fixtures\/geas-fluoridation.json,
+  qa:geas_fixture.py, qa:geas_qualification.py, qa:test_geas_qualification.py,
+  st:, ht:, ot:.
+
+:scopeGeasLegacyAndStagedPublication a d:;
+l: 'Use measured RDF limits to select the publication path';
+in: :geasProjectionQualificationChange;
+on: :geasProjectionQualification, :rdfImports, :resumableRdfPublication;
+n: 'Keep the pinned Geas export on the legacy import path while it fits the request and graph limits. A full-IRI export of the same graph exceeds the legacy request limit. Lossless prefix compaction measures the effect of serialization in the fixture. The repository history at 58aee62 contained 2,357 parsed triples and 353,859 expanded bytes. Repository graphs above the legacy graph limits require bounded staged publication.';
+ev: linkedRdfPlan:, c:58aee621324f66667dcd9d75fa985a611c3dfafe,
+  <pull/92>, b:docs\/geas-projection-qualification.md, qa:geas_qualification.py.
