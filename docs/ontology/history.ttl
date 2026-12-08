@@ -5044,3 +5044,18 @@ on: :geasProjectionQualification, :rdfImports, :resumableRdfPublication;
 n: 'Keep the pinned Geas export on the legacy import path while it fits the request and graph limits. A full-IRI export of the same graph exceeds the legacy request limit. Lossless prefix compaction measures the effect of serialization in the fixture. The repository history at 58aee62 contained 2,357 parsed triples and 353,859 expanded bytes. Repository graphs above the legacy graph limits require bounded staged publication.';
 ev: linkedRdfPlan:, c:58aee621324f66667dcd9d75fa985a611c3dfafe,
   <pull/92>, b:docs\/geas-projection-qualification.md, qa:geas_qualification.py.
+
+:history :includes :codexDisposableDeliveryChange.
+
+:codexDisposableDeliveryChange a pr:;
+l: 'test(qa): qualify disposable Codex provider delivery';
+no: 95; :url <pull/95>; s: 'merged';
+m: c:b72411122a716831a8c424d133706e0114eecefd; at: '2026-12-08T17:24:55Z'^^dt:;
+i: 'phase-p-host-delivery-contract';
+f: :hostDeliveryContractPr;
+on: :codexDisposableProviderDelivery, :hostDeliveryQualification, :verification, rg:;
+n: 'Exercise a disposable Codex CLI with synthetic inputs at its loopback provider. Qualify ordered allowlisted inputs and explicit parent and child correlation under this configuration. Managed-provider delivery, authenticated retries, full child context and overhead remain open.';
+n: 'Disable plugins for the disposable run. Cap the request before reading its content. Record omitted spans around an approved fixture line as redacted. Retain only a Boolean match for the exact synthetic handoff marker.';
+ev: c:664c68b11e1d45e9cb6d66983c5934b36f864889;
+v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI 0.174.0 runs each received three requests in 648 to 677 ms including startup and shutdown.';
+ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
