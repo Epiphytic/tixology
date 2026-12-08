@@ -285,8 +285,9 @@ class Outbox:
         """, (kind, json.dumps(body), now, run))
 
     def record(self, run, events, now):
+        """Return whether the observations were enqueued for this run."""
         if not events:
-            return
+            return True
         with self.database() as database:
             database.execute("BEGIN IMMEDIATE")
             binding = database.execute("""
@@ -295,13 +296,14 @@ class Outbox:
                 WHERE runs.id = ? AND runs.outcome IS NULL AND queue.kind = 'registration'
             """, (run,)).fetchone()
             if not binding:
-                return
+                return False
             if not self.make_room(database):
                 self.gap(database, *binding, now, len(events))
-                return
+                return False
             for kind, observations in groupby(events, key=lambda event: event[0]):
                 self.event_batch(database, run, kind, observations, now)
             database.execute("UPDATE runs SET last_seen = max(last_seen, ?) WHERE id = ?", (now, run))
+        return True
 
     def end(self, run, outcome, *, now=None):
         now = int(time.time() if now is None else now)
@@ -504,6 +506,7 @@ class HostRun:
         self.run = run
         self.capture = None
         self.files = None
+        self.capture_gaps_enqueued = True
         self.stopped = threading.Event()
         self.thread = threading.Thread(target=self.deliver, daemon=True)
 
@@ -546,18 +549,18 @@ class HostRun:
                 continue
 
     def finish(self, status):
-        collected = True
+        collected = self.capture_gaps_enqueued
         self.stopped.set()
         if self.files is not None:
             try:
-                self.files.close()
+                collected = self.files.close() and collected
             except (OSError, sqlite3.Error):
                 collected = False
                 print("Tixology file activity could not finish collection.", file=sys.stderr)
         if self.capture is not None:
             try:
-                self.capture.close(final=True)
-            except OSError:
+                collected = self.capture.close(final=True) and collected
+            except (OSError, sqlite3.Error):
                 collected = False
                 print("Tixology Git activity could not finish collection.", file=sys.stderr)
         if status is not None:
@@ -633,8 +636,9 @@ def begin_host(binary, command, binding, env):
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
             now = int(time.time())
             try:
-                outbox.record(run, [gap("unavailable", now, 1)], now)
+                host_run.capture_gaps_enqueued = outbox.record(run, [gap("unavailable", now, 1)], now)
             except (OSError, sqlite3.Error):
+                host_run.capture_gaps_enqueued = False
                 print("Tixology Git activity is unavailable.", file=sys.stderr)
         try:
             real_git = host_run.capture.real if host_run.capture is not None else None
@@ -646,8 +650,10 @@ def begin_host(binary, command, binding, env):
             ) else "native watcher unavailable"
             print(f"Tixology file activity: {message}.", file=sys.stderr)
             try:
-                outbox.record(run, [gap("unavailable", now, 1)], now)
+                enqueued = outbox.record(run, [gap("unavailable", now, 1)], now)
+                host_run.capture_gaps_enqueued = enqueued and host_run.capture_gaps_enqueued
             except (OSError, sqlite3.Error):
+                host_run.capture_gaps_enqueued = False
                 print("Tixology file activity could not record the coverage gap.", file=sys.stderr)
         return host_run
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):

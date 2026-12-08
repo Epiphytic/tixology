@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
-from activity import Outbox
+from activity import HostRun, Outbox
 from file_activity import Batches, CONTROL, Capture, PathPolicy, interval, request_flush
 
 
@@ -261,6 +261,58 @@ class FileActivity(unittest.TestCase):
             self.assertIsNone(request_flush(control, time.monotonic() + 2))
         self.assertTrue(request_flush(control, time.monotonic() + 2))
         self.assertEqual(paths(outbox, run), ["retained"])
+
+    def test_handoff_waits_for_final_file_activity_to_reach_the_outbox(self):
+        helper = self.helper(['{"op":"modify","path":"final"}', '{"flushed":true}'])
+        target = ("https://example.invalid", "b" * 64, "p")
+        for failed_writes in (1, 2):
+            with self.subTest(failed_writes=failed_writes):
+                outbox = Outbox(self.root.parent / f"outbox-{failed_writes}", "a" * 32)
+                run = outbox.begin(*target, "a", "c" * 64, "codex")
+                host = HostRun(outbox, helper, target, self.env.copy(), run)
+                host.files = Capture(helper, self.root, host.env, outbox, run)
+                writes = iter([sqlite3.OperationalError("busy")] * failed_writes)
+                record = outbox.record
+
+                def attempt(*args):
+                    failure = next(writes, None)
+                    if failure is not None:
+                        raise failure
+                    return record(*args)
+
+                with patch.object(outbox, "record", side_effect=attempt), \
+                     patch("activity.send_action", return_value=("accepted", None)):
+                    host.files.thread.start()
+                    self.assertIs(host.finish(0), failed_writes == 1)
+                self.assertEqual(paths(outbox, run), ["final"] if failed_writes == 1 else [])
+
+    def test_collector_failure_cannot_be_reported_as_enqueued(self):
+        helper = self.helper(['{"flushed":true}'])
+        target = ("https://example.invalid", "b" * 64, "p")
+        outbox = Outbox(self.root.parent / "outbox", "a" * 32)
+        run = outbox.begin(*target, "a", "c" * 64, "codex")
+        host = HostRun(outbox, helper, target, self.env.copy(), run)
+        host.files = Capture(helper, self.root, host.env, outbox, run)
+        with patch("file_activity.select.select", side_effect=OSError("collector failed")), \
+             patch("threading.excepthook") as failed, \
+             patch("activity.send_action", return_value=("accepted", None)):
+            host.files.thread.start()
+            host.files.thread.join(2)
+            failed.assert_called_once()
+            self.assertFalse(host.finish(0))
+
+    def test_capacity_overflow_does_not_acknowledge_final_observations(self):
+        helper = self.helper(['{"op":"modify","path":"final"}', '{"flushed":true}'])
+        target = ("https://example.invalid", "b" * 64, "p")
+        outbox = Outbox(self.root.parent / "outbox", "a" * 32)
+        run = outbox.begin(*target, "a", "c" * 64, "codex")
+        host = HostRun(outbox, helper, target, self.env.copy(), run)
+        host.files = Capture(helper, self.root, host.env, outbox, run)
+        with patch.object(outbox, "make_room", return_value=False), \
+             patch("activity.send_action", return_value=("accepted", None)):
+            self.assertFalse(host.finish(0))
+        with outbox.database() as db:
+            self.assertEqual(db.execute("SELECT count FROM overflow").fetchall(), [(1,)])
 
     def test_unconfirmed_native_fence_retains_observations_and_marks_gap(self):
         helper = self.helper(['{"op":"modify","path":"sample"}', '{"gap":"unavailable"}',
