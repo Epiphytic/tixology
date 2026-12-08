@@ -1,4 +1,18 @@
 -- Test fixture for projects with no managed role attempts.
+-- Remove the immutable revision index before restoring publication schema 44.
+DROP TRIGGER IF EXISTS rdf_source_head_insert;
+DROP TRIGGER IF EXISTS rdf_source_head_update;
+DROP TRIGGER IF EXISTS rdf_source_head_delete;
+DROP TRIGGER IF EXISTS rdf_index_publication_collect;
+DROP TRIGGER IF EXISTS rdf_index_stage_retire;
+DROP TABLE IF EXISTS rdf_assertions;
+DROP TABLE IF EXISTS rdf_index_parts;
+DROP TABLE IF EXISTS rdf_part_content;
+DROP TABLE IF EXISTS rdf_index_revisions;
+DROP TABLE IF EXISTS rdf_backfill_pending;
+DROP TABLE IF EXISTS rdf_backfill_scan;
+DROP TABLE IF EXISTS rdf_source_head_history;
+DROP TABLE IF EXISTS rdf_publication_sequence;
 -- Restore the original watch view before removing schema 45 review storage.
 DROP VIEW task_watch_state;
 CREATE VIEW task_watch_state AS
