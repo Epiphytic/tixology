@@ -222,7 +222,7 @@ def brief_value(value):
     """Render only short explicit metadata, without control characters."""
     if not isinstance(value, str) or not value.strip():
         return None
-    cleaned = " ".join(value.split())
+    cleaned = "".join(character for character in " ".join(value.split()) if character.isprintable())
     return cleaned.encode()[:160].decode("utf-8", errors="ignore")
 
 

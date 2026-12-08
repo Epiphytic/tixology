@@ -127,7 +127,8 @@ class CodexFirstPrompt(unittest.TestCase):
                 "context": {"rules": []},
                 "intake": {"project_ontologies": [], "specifications": [], "decisions": []},
             })
-            text = worker_content(context, {"ticket": "probe", "project": "fixture"})
+            text = worker_content(context, {"ticket": "probe", "project": "fix\x1bture"})
+            self.assertIn("Current project: fixture", text)
             self.assertIn("Linked phase: phase-1", text)
             self.assertIn("no authorized repository source", text)
             self.assertIn("no verified decision link", text)

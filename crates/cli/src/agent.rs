@@ -536,7 +536,11 @@ pub(crate) fn dispatch(
                 let claim = read_bound_claim(&binding, origin, project, &principal, |route| {
                     c.query(Request::new(Method::GET, route, None))
                 })?;
-                execution_trace::claim(&claim);
+                execution_trace::task_context(
+                    field(&claim["task"], "id")?,
+                    claim["claim_id"].as_str(),
+                    claim["revision"].as_u64(),
+                );
                 print_json(&claim)?;
                 return Ok(None);
             }
@@ -776,7 +780,7 @@ fn read_bound_claim(
     Ok(json!({
         "task":task,"claim_id":claim,"generation":generation,"expires_at":expires,
         "revision":revision,"pending_revision":context["pending_revision"],
-        "resumed":true,"context":context,"intake":intake,"intake_route":intake_route,
+        "view":"bound","context":context,"intake":intake,"intake_route":intake_route,
         "notice":"Read-only view of the current turn binding."
     }))
 }

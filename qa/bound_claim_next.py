@@ -17,12 +17,15 @@ def exercise(origin, directory, cli):
     env.update(TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT=PROJECT,
                XDG_CONFIG_HOME=str(directory / "config"), XDG_STATE_HOME=str(directory / "state"))
 
+    checkout = directory / "checkout"
+    subprocess.run(["git", "init", "-q", checkout], check=True, env=env)
+
     def call(actor, args, *, payload=None, binding=None, ok=True):
         scoped = {**env, "TIXOLOGY_SECRET_KEY": f"{actor:064x}"}
         if binding is not None:
             scoped["TIXOLOGY_TURN_BINDING"] = str(binding)
         result = subprocess.run(
-            [cli, *args], cwd=directory, env=scoped, input=json.dumps(payload) if payload else None,
+            [cli, *args], cwd=checkout, env=scoped, input=json.dumps(payload) if payload else None,
             capture_output=True, text=True, timeout=30,
         )
         assert (result.returncode == 0) == ok, result.stderr
@@ -43,9 +46,12 @@ def exercise(origin, directory, cli):
              "actions": actions, "delegable": False})
 
     send(1, "POST", "/bootstrap", {"recipient": call(1, ["pubkey"]).strip()})
+    call(1, ["trace", "enable"])
+    before_probe = json.loads(call(1, ["trace", "report"]))["coverage"]["events"]
     assert json.loads(call(1, ["claim-next", "--capabilities"])) == {
         "protocols": ["bound-claim-next-v1"],
     }
+    after_probe = json.loads(call(1, ["trace", "report"]))["coverage"]["events"]
     for actor, scope in ((2, "alpha"), (3, "beta")):
         grant(actor, f"{scope}-tasks", f"/task/{scope}/", "root-task", ["read", "claim", "suggest"])
         grant(actor, f"{scope}-specs", f"/spec/repository/{scope}/", "root-spec", ["read", "suggest"])
@@ -69,6 +75,7 @@ def exercise(origin, directory, cli):
             "generation": claim["generation"]}))
         before = send(actor, "GET", f"/tasks/{first}/status")
         bound = json.loads(call(actor, ["claim-next", "--wait"], binding=binding))
+        assert bound["view"] == "bound" and "resumed" not in bound
         assert "token" not in bound and claim["token"] not in json.dumps(bound)
         assert all(bound[field] == claim[field] for field in ("claim_id", "generation", "expires_at"))
         assert bound["task"]["id"] == first and bound["revision"] == claim["revision"]
@@ -83,6 +90,10 @@ def exercise(origin, directory, cli):
              {"token": claim["token"], "revision": claim["revision"]})
         call(actor, ["claim-next", "--wait"], binding=binding, ok=False)
         assert send(actor, "GET", f"/tasks/{successor}/status")["status"] == "open"
+    attempts = json.loads(call(1, ["trace", "report"]))["tasks"]
+    assert attempts["observed_attempts"] == 2, attempts
+    assert attempts["resumed"] == 0, attempts
+    assert before_probe == after_probe, (before_probe, after_probe)
 
 
 if __name__ == "__main__":

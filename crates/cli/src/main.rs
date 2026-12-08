@@ -1289,11 +1289,17 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
-    if let Command::TurnUpdate {
-        capabilities: true, ..
-    } = &options.command
-    {
-        let capabilities = json!({"protocols": [agent::DETACHED_REVIEW_PROTOCOL]});
+    let protocol = match &options.command {
+        Command::TurnUpdate {
+            capabilities: true, ..
+        } => Some(agent::DETACHED_REVIEW_PROTOCOL),
+        Command::ClaimNext {
+            capabilities: true, ..
+        } => Some("bound-claim-next-v1"),
+        _ => None,
+    };
+    if let Some(protocol) = protocol {
+        let capabilities = json!({"protocols": [protocol]});
         return match writeln!(io::stdout().lock(), "{capabilities}") {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
@@ -1392,17 +1398,6 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
-    if let Command::ClaimNext {
-        capabilities: true, ..
-    } = options.command
-    {
-        return writeln!(
-            io::stdout().lock(),
-            "{}",
-            json!({"protocols":["bound-claim-next-v1"]})
-        )
-        .map_err(failure);
-    }
     if let Command::Workflow(WorkflowCommand::Catalog(command)) = &options.command {
         return workflow_catalog::run(command, &options);
     }
