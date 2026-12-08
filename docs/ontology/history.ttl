@@ -5244,13 +5244,15 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :history :includes :slot3RetainedHostExitQualification.
 
-:slot3RetainedHostExitQualification a :Change;
-l: 'Test recovery after a clean host exit without a named successor';
+:slot3RetainedHostExitQualification a pr:;
+l: 'test(workflow): verify held handoff recovery after a clean host exit';
+no: 105; :url <pull/105>; s: 'open';
 i: 'pool-slot3-retained-host-exit-20261208-6c5718c4';
 f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange;
 on: :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, :verification, rg:;
 n: 'The worker exited with review_required. The coordinator supplied the hold successor in signed decision 976. The coordinator verified the held state at revision 1 for the original claim generation. Slot 3 then started the next assignment.';
 v: 'Run python3 -B -m unittest qa.agent_turn.AgentTurn.test_clean_exit_without_successor_recovers_same_claim_and_replays_hold. The fixture uses the launcher, hooks and a Git checkpoint with a simulated service. It checks that an exit without a prepared handoff keeps the original binding and sends no release. A fresh host uses the same claim generation with the named successor. After loss of the first response, the supervisor sends the same hold again and accepts the matching receipt.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
+ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
