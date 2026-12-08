@@ -399,10 +399,12 @@ review_in_terminal || fail 'Opt-in Codex review did not recheck trust'
 install_script --check-codex-hooks || fail 'Trusted plugin hooks did not pass the check'
 cmp -s "$CODEX_HOME/config.toml" "$TEST_CODEX_HOME_CONTENT" || fail 'Installer trusted new hooks'
 
-if TEST_CODEX_HOOK_SOURCE="$TEST_CODEX_PLUGIN/hooks/hooks.json" TEST_CODEX_PLUGIN= \
-    install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
-    fail 'Plugin install reported readiness with an empty installed path'
-fi
+for invalid_path in '' $'\n'; do
+    if TEST_CODEX_HOOK_SOURCE="$TEST_CODEX_PLUGIN/hooks/hooks.json" TEST_CODEX_PLUGIN="$invalid_path" \
+        install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+        fail 'Plugin install reported readiness without a usable installed path'
+    fi
+done
 
 cp -R "$TEST_CODEX_PLUGIN" "$sandbox/copied plugin"
 if TEST_CODEX_PLUGIN="$sandbox/copied plugin" install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then

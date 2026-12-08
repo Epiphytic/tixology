@@ -276,7 +276,8 @@ sys.exit(0 if value["marketplaceName"] == "tixology" and root == Path(sys.argv[1
 import json, sys
 value = json.load(sys.stdin)
 path = value.get("installedPath")
-if value["pluginId"] != "agent-turn@tixology" or not isinstance(path, str) or not path:
+if (value["pluginId"] != "agent-turn@tixology" or not isinstance(path, str)
+        or not path or "\n" in path or "\0" in path):
     sys.exit(1)
 print(path)
 ' <<< "$result") || fail "The CLI is installed, but Codex did not return the Tixology plugin location."
