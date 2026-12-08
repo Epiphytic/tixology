@@ -95,6 +95,7 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
 
 if __name__ == "__main__":
     from approval_tui import exercise as exercise_approval_terminal
+    from bound_claim_next import exercise as exercise_bound_claim_next
     from rdf_stage import exercise as exercise_rdf_stage, hosted as host_rdf_stage
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workflow-role-preview", action="store_true",
@@ -123,6 +124,7 @@ if __name__ == "__main__":
                 client_env = {**os.environ, "XDG_CONFIG_HOME": str(state / "client-config"),
                               "XDG_STATE_HOME": str(state / "client-state")}
                 exercise_approval_terminal(cli, url, client_env)
+                exercise_bound_claim_next(url, state, cli)
                 subprocess.run(
                     ["cargo", "test", "--locked", *features, "--manifest-path", ROOT / "qa/Cargo.toml"],
                     env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,

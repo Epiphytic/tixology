@@ -97,6 +97,13 @@ class RecoveryTest(unittest.TestCase):
         reviewed = self.recovery.inspect(PROPOSAL)
         return self.recovery.apply(PROPOSAL, reviewed["digest"])
 
+    def test_inspect_delivers_exact_scoped_read_guidance(self):
+        reviewed = self.recovery.inspect(PROPOSAL)
+        self.assertIn(f"tix approvals show {PROPOSAL}", reviewed["next_information"])
+        self.assertIn("tix read task", reviewed["next_information"])
+        self.assertNotIn("private proposal text", reviewed["next_information"])
+        self.assertEqual(self.fixture.writes, 0)
+
     def test_only_approval_disables_native_recovery_in_its_subprocess(self):
         result = subprocess.CompletedProcess([], 0, stdout="{}", stderr="")
         with patch.dict(os.environ, {"TIXOLOGY_RECOVERY_BUDGET_MS": "750", "TIX_TEST_MARKER": "kept"}):

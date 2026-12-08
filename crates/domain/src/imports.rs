@@ -13,6 +13,8 @@ use crate::{
 
 mod beads;
 mod rdf;
+mod rdf_backfill;
+mod rdf_index;
 mod stage;
 pub(super) use rdf::{PreparedRdf, RdfEdit};
 #[cfg(test)]

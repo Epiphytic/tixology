@@ -277,7 +277,7 @@ i: d:provision.rs, d:proposals.rs,
   d:tasks.rs, m:0003_tasks.sql;
 t: ac:, wp:, q:tasks.rs, q:cli.rs,
   at:;
-r:seeAlso :taskPriority, :deterministicClaimConformanceChange, doc:task-loop.md.
+r:seeAlso :taskPriority, :deterministicClaimConformanceChange, :outboundBeadsSync, doc:task-loop.md.
 
 :handoff a k:;
 u: :tasks;
@@ -530,6 +530,9 @@ u: :release;
 l: 'Reproducible verification and profiling';
 c: 'make check runs format checks, Rust tests and Clippy, then local Worker storage and fixture overlap checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. Agent workflow cases exercise same-signer resume, concurrent worker contention, scoped provisioning and revocation, authorized context pagination, proposal review and watch-driven readiness. Release checks exercise disposable worker collection with Linux Secret Service on the Epiphytic runner fleet. Host tests cover hook parsing, retries, signing preflight and fresh launches. Keychain fixtures require explicit opt-in and a macOS VM. Reload and compare Codex plugin copies even for same-version edits. Test in a fresh host. Claude loads the plugin directory directly. make profile measures authenticated native and Worker requests, with a federated mode for warm verification, pinned-key rotation and artifact size. Fixtures also measure native and Workerd HTTPS refresh and native warm mTLS. The QA guide records release conditions and workloads, including separate tix, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The deployment fixture uses the CLI to issue working epochs and exercises signed cross-project grant ancestry, revocation, watch delivery and cold-root recovery across host restarts on native SQLite and local workerd. The local workerd fixture also checks three-page catch-up across restarts, including rejection of a divergent ledger revision. The separate capacity profile measures fresh project bootstrap and 32 signed reads at 128 and 2,048 live deployment grants. The Linux setup fixture uses a disposable credential store and Terraform stand-ins to verify named-site provisioning and retry behavior. It then uses the generated cold and working keys to sign epoch issuance, project bootstrap and reads, and revocation against a native SQLite server. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and independent review. The release-check workflow uses pull_request for changes to selected paths targeting main. Its Epiphytic self-hosted job compares the head and base repository IDs. Checkout uses the exact head SHA, contents: read and disabled credential persistence. GitHub separately requires approval for workflows from all external contributors. Release checks exercise installer admission and failure paths, including missing, malformed or GitHub-hosted runner provenance, version selection and retry behavior, and source installation and version output for both CLI names. Linux release checks run init twice and compare both CLI names’ public keys under disposable Secret Service.';
 c: 'Signed task conformance tests contention with eight simultaneous claims on one tix under a 300-second lease. A separate short lease case waits for signed open status, checks stale completion before and after same-signer reclaim, and verifies completion with the new token. Native SQLite and local workerd run both cases.';
+c: 'The hosted handoff job sets TAR_OPTIONS to --no-same-owner for setup-node so the rootless runner owns the extracted paths and can remove its temporary tree.';
+i: <.github/workflows/workflow-handoffs.yml>;
+r:seeAlso :privateRunnerFleetRecovery;
 c: 'Review the plan and each implementation phase with one reviewer in auto mode with access to run tests. Prefer agy with Neon. Claude Code with Opus is also sufficient. Record the reviewer, model, revision and findings. Verify findings, apply relevant fixes and rerun affected checks before continuing.';
 c: 'Changes to the agent-turn plugin or its test file can start release checks. Release checks run the agent-turn test suite with umask 0002. The binding fixtures set file mode 0600 explicitly.';
 c: 'For a pull request from the same repository that changes a selected file, the release-check workflow runs the locked Turtle preflight tests on Linux and macOS for x86-64 and ARM64. The job checks out the exact pull request head.';
@@ -566,7 +569,22 @@ l: 'Beads tix materialization and dependency ownership';
 c: "Import a single issue, an issue array or an issue-per-line JSONL file under the task tree. Each request accepts up to 512 issues and 2,048 dependency entries and rejects duplicate JSON object keys. Match an external issue ID within its project, destination and source. Derive its opaque native ID with a namespace-separated SHA-256 digest over the length-prefixed identity tuple and place it directly below the destination. Unrelated ID or path collisions return 409. Preserve issue fields and dependency metadata, materialize blocking dependencies, and retain the original completion timestamp alongside the scheduler's second-precision completion time. Missing issues leave existing tix in place. An explicit dependency list replaces that issue's imported links, and omission preserves them. Native edges retain independent provenance. Resolve same-source issues before exact native tix IDs, check target visibility and filter dependency metadata on reads and exports. If that filter removes dependencies, any displayed dependency_count reflects the visible entries. Actual writes require no active lease on the affected tix and preserve dependency readiness and acyclicity. For a natively completed tix, a closed Beads revision can update source fields and retain its own closed_at while the scheduler keeps the native completion time. An import that would apply an open source revision to a natively completed tix returns 409.";
 i: d:imports\/beads.rs, d:forest.rs,
   d:tasks.rs, m:0006_imports.sql;
-t: at:, q:imports.rs.
+t: at:, q:imports.rs;
+r:seeAlso :outboundBeadsSync.
+
+:outboundBeadsSync a k:;
+u: :tasks;
+l: 'Optional outbound Beads sync';
+c: 'A separate worker reconciles readable tix in a configured project and task scope with one Beads tracker. The project configuration must set enabled to true. If the configuration file is absent or disabled, the worker exits before it calls Tix or Beads. Tix writes and Beads imports do not start the worker.';
+c: 'The worker reads committed titles and current tix status through signed Tix commands. It passes the configured project ID in the same argument as the --project option. It passes the task ID after an argument terminator in the status command. These commands accept valid project and task IDs that start with a hyphen. It maps completed tix to closed Beads issues and other supported states to open. It updates only the title and status of an existing issue. Tix supplies the values for those two fields.';
+c: 'The worker verifies the configured import source before it uses an original Beads issue ID. It reports a missing imported issue as a failure. For native tix, it derives a stable issue ID and an external reference. It rejects a native issue ID whose external reference does not match. If more than one tix maps to an issue, the worker reports failures and skips that issue.';
+c: 'The worker removes Tix environment variables from Beads commands. Task documents and lease data stay out of the data sent to Beads.';
+c: 'The worker looks up issue IDs in groups of at most 50. It looks up an imported ID with a comma separately. If one lookup fails, the worker continues with the other groups.';
+c: 'The worker uses a current snapshot on each poll. Multiple changes between polls can give one Beads update. The check mode reports differences without Beads writes. The worker reports counts for current, updated, pending and failed tix.';
+i: <integrations/beads-sync/sync.py>, d:export.rs, d:tasks.rs, d:imports\/beads.rs;
+t: qa:test_beads_sync.py, qa:beads_sync_hosts.py;
+r:seeAlso :beadsImports, :optionalBeadsSyncChange, <README.md>, <integrations/beads-sync/README.md>,
+  <https://github.com/Epiphytic/tixology/pull/102/files>.
 
 :rdfImports a k:;
 u: :imports;
@@ -576,7 +594,7 @@ i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
 t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>;
 r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication,
-  :geasProjectionQualification.
+  :geasProjectionQualification, :immutableRdfRevisionIndex.
 
 :geasProjectionQualification a k:;
 u: :rdfImports;
@@ -595,7 +613,7 @@ u: :rdfImports;
 l: 'Publish large Turtle sources in resumable signed parts';
 c: 'The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.';
 c: 'Staged specifications require current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, destination, source and exact publication input. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.';
-c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. A new stage can replace its own expired record and sweep up to 15 other expired records. Expired records awaiting cleanup do not count against active quotas.';
+c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. A new stage can replace its own expired record and sweep other expired records in a bounded batch. On schema 46, each begin reclaims at most one stage with legacy part rows and up to 15 expired records without legacy part rows. Expired records and stale automatic uploads awaiting cleanup do not count against active quotas.';
 c: 'Claim intake describes a staged source by destination, source, version and delivery bounds. Install agent-turn 0.11.0 with staged read support before activating a staged canonical specification. Workers can read that exact version on demand through signed part requests. The receiver rechecks sequence, identity, size and current authority. Claim and prompt snapshots remain bounded and the helper emits the graph after all accepted parts arrive. Active and pinned publication revisions remain reachable. Unpinned superseded revisions have a 30-day grace period.';
 c: 'The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries.';
 i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
@@ -603,7 +621,22 @@ i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:004
 t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
   qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
 t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
-r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange.
+r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange, :immutableRdfRevisionIndex.
+
+:migrations r:seeAlso :immutableRdfRevisionIndex.
+
+:immutableRdfRevisionIndex a k:;
+u: :rdfImports;
+l: 'Immutable RDF source revisions and restartable assertion indexing';
+c: 'Schema 46 stores ordered N-Triples parts by source revision. It shares identical content bytes within the project and scopes blank labels to each revision. The assertion index records subject, predicate and object with an inverse index by object and predicate. A complete staged index can become the source revision in the same transaction as publication.';
+c: 'The optional reservation allows up to 128 MiB of charged bytes, 262,144 charged assertions and 4,096 revision rows per project. Mixed and legacy-only uploads can still commit through legacy storage at index capacity. Signed exports and exact-version reads use compatible stored data during backfill and continue to apply current read scope.';
+c: 'An RDF mutation can advance one backfill part. The cursor and batch commit together. Compare reconstructed ordered parts with the source before switching reads. A replacement invalidates pending work for the former head. Malformed legacy parts can record a backfill failure while an unrelated write still commits. Retired optional index rows and unreferenced part bytes are collected in bounded batches.';
+c: 'A head change advances the project publication sequence independently of the optional journal. The journal retains at most 16,384 entries. It can omit an entry at capacity while authoritative writes, reads and pending backfill continue. A sequence gap means the optional journal has no entry for that change.';
+i: m:0046_rdf_revision_index.sql, d:imports\/rdf_index.rs, d:imports\/rdf_backfill.rs,
+  d:imports\/rdf.rs, d:imports\/stage.rs;
+t: qa:rdf_revision_index.py, qa:run.py, <crates/domain/tests/authority/rdf_stage.rs>,
+  <crates/native/src/store.rs>, <qa/fixtures/restore_workflow_schema_25.sql>;
+r:seeAlso :resumableRdfPublication, :immutableRdfRevisionIndexChange, :migrations.
 
 :deterministicTurtleEncoding a k:;
 u: :rdfImports;
@@ -1683,12 +1716,28 @@ r:seeAlso :taskActionEvidence, :boundFileActivityChange.
 :boundHostIntake a k:;
 u: :hostTurnHooks;
 l: 'Supply current authorized context at bound host startup';
-c: 'Bound manual and supervised launches assemble the effective assignment, readable pinned execution rules and current authorized ontology, source versions, specifications and relevant decisions before starting the host. The launcher uses the claim signer and checks the project, tix, live claim, revision and read scope across the signed reads. It stops before host launch on failed or inconsistent reads or a serialized payload over 192 KiB. The private payload excludes the lease token, secret catalog and historical graph snapshots. Codex SessionStart supplies the full payload as additional context. Antigravity SessionStart supplies it as an ephemeral message. Claude Code receives it through a private appended system prompt file. Startup instructions direct the model to verify tix status, treat the current ontology as project data and follow pinned execution rules until the acknowledged revision changes. A manual resume requires an exact host session or conversation ID from a private startup receipt matching the same host and live project, tix and claim binding. The launcher refreshes intake and compares the digest of current ontology and pinned rules with the receipt before resuming. A changed snapshot requires a fresh host session. Managed workers start fresh host sessions.';
+c: 'Bound manual and supervised launches assemble the effective assignment, readable pinned execution rules and current authorized ontology, source versions, specifications and relevant decisions before starting the host. The launcher uses the claim signer and checks the project, tix, live claim, revision and read scope across the signed reads. It stops before host launch on failed or inconsistent reads or a serialized payload over 192 KiB. The private payload excludes the lease token, secret catalog and historical graph snapshots. For custom Codex prompts, SessionStart supplies the full payload as additional context. Generic supervised Codex startup uses the role intake guidance. Antigravity SessionStart supplies it as an ephemeral message. Claude Code receives it through a private appended system prompt file. Startup instructions direct the model to verify tix status, treat the current ontology as project data and follow pinned execution rules until the acknowledged revision changes. A manual resume requires an exact host session or conversation ID from a private startup receipt matching the same host and live project, tix and claim binding. The launcher refreshes intake and compares the digest of current ontology and pinned rules with the receipt before resuming. A changed snapshot requires a fresh host session. Managed workers start fresh host sessions.';
 i: h:scripts\/agent-launch.py, h:scripts\/worker_loop.py, h:scripts\/intake.py, h:scripts\/intake-hook.py,
   h:scripts\/turn-update.py, h:hooks.json, h:hooks\/hooks.json;
 c: 'For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker.';
 t: qa:agent_turn.py, ac:;
-r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :freshTixIntakeChange, :resumableRdfPublication.
+r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntake, :freshTixIntakeChange, :resumableRdfPublication.
+
+:workflowRoleStartupIntake a k:;
+u: :agentWorkflows;
+l: 'Give each role actionable first input';
+c: 'At startup and after a role handoff, the first input gives the agent its role, assignment or queue and the signed commands to find the next relevant information. It names available tix and proposal IDs, explains which result fields to inspect and how to proceed from an empty page or queue. Claimed work points to assignment, current status, later comments, authorized specification and pinned rules. Reviewer, approver, coordinator and integrator guidance uses each role’s independent signer and scope.';
+c: 'Qualification observes the actual first input of a fresh host, executes the advertised reads under its scoped signer and includes missing or unreadable evidence. Signed snapshot assembly and hook startup records support diagnosis.';
+c: 'A generic supervised Codex worker receives exactly tix claim-next --wait as its first user input. Omit a custom prompt to select this entry point. The worker launch probes CLI support before claiming. The developer context gives project and revision, available phase and historical decision pointers, and private snapshot selectors for pinned rules and the authorized repository specification. It points to the canonical specification source when present, reports missing or unreadable sources explicitly, and keeps the complete authorized material in a private mode 0600 file. The compact project metadata drops nonprintable characters before applying its text limit.';
+c: 'In agent-turn 0.13.0, generic worker input gives the on-demand reader for an authorized staged canonical specification. An inline canonical specification uses the private snapshot selector. A negotiated detached-review-v1 claim also gives the commands to prepare review and hold.';
+c: 'Under an inherited turn binding, claim-next reads the exact active assignment under the current signer through signed status, task, context and ontology intake reads. It checks the project, signer, claim and generation, effective revision and consistent read scope across pages. Its read-only response identifies the view as bound and omits lease custody material. It records task context without adding a lease resume and leaves the lease and queue unchanged. An explicit request to create another binding is rejected. Unbound claim-next still claims or waits for eligible work.';
+c: 'For a verified tix, reviewer and integrator guidance gives the signed detached-review read when there is no explicit legacy review turn ID. An explicit legacy turn ID selects its exact review-readiness read.';
+c: 'The role guidance helper builds read-only command lists for a reviewer, approver, coordinator, integrator or ontology reviewer from already verified role inputs. A signed proposal inspection supplies guidance for that exact proposal. A launcher using the helper includes the guidance in the first input and supplies the signed evidence itself when the independent host has no signing session.';
+i: <AGENTS.md#give-each-workflow-agent-its-next-tix-commands>, h:scripts\/intake.py, h:scripts\/intake-hook.py,
+  h:scripts\/agent-launch.py, h:scripts\/codex_preflight.py, h:scripts\/role_guidance.py, cl:agent.rs, cl:main.rs, h:scripts\/review-apply.py,
+  h:README.md\#give-a-scoped-role-its-next-tix-commands;
+t: qa:codex_first_prompt.py, qa:agent_turn.py, qa:bound_claim_next.py, qa:test_role_guidance.py, qa:test_review_apply.py;
+r:seeAlso :boundHostIntake, :currentOntologyIntake, :supervisedWorkerLoop, :resumableRdfPublication, :ordinaryDetachedWorkerHandoff, :workflowRoleStartupIntakeChange.
 
 :workerCredentialLifecycle a k:;
 u: :signingProfiles;
@@ -1804,9 +1853,10 @@ t: qa:run.py, ct:scoped_defaults.rs, qa:worktree_identities.py, qa:secret-servic
 :executionTraces a k:;
 u: :cli;
 l: 'Private execution traces';
-c: 'Opt-in traces scope to Git common directory, canonical origin and project. Spans omit arguments, bodies and credentials. Help and version count without output changes. Disable retains and purge deletes. Inspect shows ring caps: 4,096 events, 64 MiB, 14 days, 8 KiB per event and 128 KiB per prompt. Export aggregates by default; private export includes prompts. Collector errors preserve ordinary work. Cursor batches feed a private 512 MiB SQLite archive with atomic checkpoints, deduplication, overrun gaps, expiry and separate purge.';
+c: 'Opt-in traces scope to Git common directory, canonical origin and project. Spans omit arguments, bodies and credentials. Help and version count without output changes. Disable retains and purge deletes. Inspect shows ring caps: 4,096 events, 64 MiB, 14 days, 8 KiB per event and 128 KiB per prompt. Export aggregates by default; private export includes prompts. Collector errors preserve ordinary work. The local bound-claim capability probe leaves the event count unchanged. A bound assignment read records task context without adding a claim or resume event. Cursor batches feed a private 512 MiB SQLite archive with atomic checkpoints, deduplication, overrun gaps, expiry and separate purge.';
 i: cl:main.rs,cl:agent.rs,cl:execution_trace.rs,cl:trace_store.rs,cl:scope_config.rs,qa:trace_archive.py;
-t: ct:trace.rs,cl:trace_store.rs,qa:trace_cost.py,qa:test_trace_archive.py.
+t: ct:trace.rs,cl:trace_store.rs,qa:trace_cost.py,qa:test_trace_archive.py,qa:bound_claim_next.py;
+r:seeAlso :workflowRoleStartupIntake.
 
 :agentTraceInputs a k:;
 u: :hostTurnHooks;
@@ -1848,7 +1898,7 @@ r:seeAlso :executionTraces,:agentTraceInputs,:recoveryReports;
 l: 'Execution timing and coverage reports';
 c: 'Ring reports group observed calls and tix timing by phase, host and workflow with hourly counts, nearest-rank timings and known losses. Archive reports omit prompts and hash tix and claim IDs. Queue, active and unobserved activity stay unknown.';
 i: cl:trace_report.rs,cl:execution_trace.rs;
-t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py.
+t: cl:trace_report.rs,ct:trace.rs,qa:trace_cost.py,qa:bound_claim_next.py.
 
 :cliHttpRecovery a k:;
 u: :cli;
