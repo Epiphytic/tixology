@@ -300,7 +300,11 @@ impl Operation<'_> {
         if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
             return Err(not_found());
         }
-        let revision = revision.parse::<i64>().map_err(|_| not_found())?;
+        let revision = if revision == "effective" {
+            self.effective_work_revision(id)?.ok_or_else(not_found)?
+        } else {
+            revision.parse::<i64>().map_err(|_| not_found())?
+        };
         let mut result = self.visible_revision(&self.revision_row(id, revision)?)?;
         result["completion"] = self
             .query(

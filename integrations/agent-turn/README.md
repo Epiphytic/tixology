@@ -168,8 +168,13 @@ the observed host exit status, and the last confirmed renewal time. If the
 launcher was killed before it recorded an exit, the receipt can still show
 `running`. Check the process and signed `tix status TICKET_ID` before relying
 on that record. An ordinary host exit calls for review. Completion still
-requires an explicit verified update and signed status. A managed worker
-keeps its binding and exit receipt when those checks fail.
+requires an explicit verified update and signed status. A supervised loop
+can also confirm a direct `tix complete` after a clean host exit. It reads
+the signed completion of the effective work revision under the original
+claim generation and signer. If an informational Stop update was rejected after that completion,
+the supervisor keeps it and the exit receipt in a private `completed-*`
+directory before starting the next tix. Failed state transitions and unclear
+completion keep the binding available for review.
 
 To recover an unfinished tix after the signing session ends, verify the
 original tix status and use the same scoped signer to obtain a new binding

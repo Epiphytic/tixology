@@ -54,6 +54,28 @@ def settle_bound(binary, binding, bound, handoff, env):
         raise StaleHandoff(f"{error}; quarantined original evidence in {archive}") from error
 
 
+def confirm_completion(binary, binding, revision, updates, env):
+    """Confirm completion and report whether any informational updates need retaining."""
+    ticket = binding["ticket"]
+    unaccepted = any(update["delivery"] != "accepted" for update in updates)
+    terminal_hook = updates and updates[-1]["state"] == "completed" and not unaccepted
+    if not terminal_hook:
+        if (any(update["state"] is not None for update in updates)
+                or not binding.get("generation") or not binding.get("signer")
+                or type(revision) is not int or revision < 1):
+            raise ValueError("the host did not finish with acknowledged completion")
+        work = read_result([binary, "request", "GET", f"/tasks/{ticket}/revision/effective"], env=env)
+        completion = work.get("completion")
+        effective = work.get("revision")
+        if (type(effective) is not int or effective < revision or not isinstance(completion, dict)
+                or completion.get("generation") != binding["generation"]
+                or completion.get("owner") != binding["signer"]):
+            raise ValueError("the host did not finish with acknowledged completion")
+    if read_result([binary, "status", ticket], env=env)["status"] != "completed":
+        raise ValueError("the service did not confirm completion")
+    return unaccepted
+
+
 def run_worker(binary, directory, max_tickets, preflight, launch):
     os.umask(0o077)
     subprocess.run(
@@ -84,6 +106,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch):
         state = Path(tempfile.mkdtemp(prefix="claim-", dir=directory))
         binding = state / "binding.json"
         context = state / "context.json"
+        preserve_updates = False
         try:
             claim = read_result(
                 [binary, "claim-next", "--wait", "--lease-seconds", "900", "--turn-binding", binding],
@@ -135,17 +158,20 @@ def run_worker(binary, directory, max_tickets, preflight, launch):
                 for retained in earlier:
                     clean(retained)
             else:
-                if (not updates or updates[-1]["state"] != "completed"
-                        or any(update["delivery"] != "accepted" for update in updates)):
-                    raise ValueError("the host did not finish with acknowledged completion")
-                if read_result([binary, "status", ticket])["status"] != "completed":
-                    raise ValueError("the service did not confirm completion")
+                preserve_updates = confirm_completion(binary, bound, revision, updates, turn_env)
+                if preserve_updates:
+                    archive = state.with_name(state.name.replace("claim-", "completed-", 1))
+                    if archive.exists():
+                        raise ValueError("completed claim archive already exists")
+                    state.rename(archive)
+                    print(f"Completion confirmed. Retained undelivered turn updates in {archive}.", file=sys.stderr)
         except BaseException:
             if binding.exists():
                 print(f"Worker stopped. Retained binding {binding}. Review the exit receipt and signed tix status before resuming with the same signer.", file=sys.stderr)
             elif state.is_dir() and not any(state.iterdir()):
                 state.rmdir()
             raise
-        clean(binding)
+        if not preserve_updates:
+            clean(binding)
         launched += 1
     return 0
