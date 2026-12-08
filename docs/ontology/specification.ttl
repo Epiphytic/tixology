@@ -277,7 +277,7 @@ i: d:provision.rs, d:proposals.rs,
   d:tasks.rs, m:0003_tasks.sql;
 t: ac:, wp:, q:tasks.rs, q:cli.rs,
   at:;
-r:seeAlso :taskPriority, :deterministicClaimConformanceChange, doc:task-loop.md.
+r:seeAlso :taskPriority, :deterministicClaimConformanceChange, :outboundBeadsSync, doc:task-loop.md.
 
 :handoff a k:;
 u: :tasks;
@@ -569,7 +569,22 @@ l: 'Beads tix materialization and dependency ownership';
 c: "Import a single issue, an issue array or an issue-per-line JSONL file under the task tree. Each request accepts up to 512 issues and 2,048 dependency entries and rejects duplicate JSON object keys. Match an external issue ID within its project, destination and source. Derive its opaque native ID with a namespace-separated SHA-256 digest over the length-prefixed identity tuple and place it directly below the destination. Unrelated ID or path collisions return 409. Preserve issue fields and dependency metadata, materialize blocking dependencies, and retain the original completion timestamp alongside the scheduler's second-precision completion time. Missing issues leave existing tix in place. An explicit dependency list replaces that issue's imported links, and omission preserves them. Native edges retain independent provenance. Resolve same-source issues before exact native tix IDs, check target visibility and filter dependency metadata on reads and exports. If that filter removes dependencies, any displayed dependency_count reflects the visible entries. Actual writes require no active lease on the affected tix and preserve dependency readiness and acyclicity. For a natively completed tix, a closed Beads revision can update source fields and retain its own closed_at while the scheduler keeps the native completion time. An import that would apply an open source revision to a natively completed tix returns 409.";
 i: d:imports\/beads.rs, d:forest.rs,
   d:tasks.rs, m:0006_imports.sql;
-t: at:, q:imports.rs.
+t: at:, q:imports.rs;
+r:seeAlso :outboundBeadsSync.
+
+:outboundBeadsSync a k:;
+u: :tasks;
+l: 'Optional outbound Beads sync';
+c: 'A separate worker reconciles readable tix in a configured project and task scope with one Beads tracker. The project configuration must set enabled to true. If the configuration file is absent or disabled, the worker exits before it calls Tix or Beads. Tix writes and Beads imports do not start the worker.';
+c: 'The worker reads committed titles and current tix status through signed Tix commands. It passes the configured project ID in the same argument as the --project option. It passes the task ID after an argument terminator in the status command. These commands accept valid project and task IDs that start with a hyphen. It maps completed tix to closed Beads issues and other supported states to open. It updates only the title and status of an existing issue. Tix supplies the values for those two fields.';
+c: 'The worker verifies the configured import source before it uses an original Beads issue ID. It reports a missing imported issue as a failure. For native tix, it derives a stable issue ID and an external reference. It rejects a native issue ID whose external reference does not match. If more than one tix maps to an issue, the worker reports failures and skips that issue.';
+c: 'The worker removes Tix environment variables from Beads commands. Task documents and lease data stay out of the data sent to Beads.';
+c: 'The worker looks up issue IDs in groups of at most 50. It looks up an imported ID with a comma separately. If one lookup fails, the worker continues with the other groups.';
+c: 'The worker uses a current snapshot on each poll. Multiple changes between polls can give one Beads update. The check mode reports differences without Beads writes. The worker reports counts for current, updated, pending and failed tix.';
+i: <integrations/beads-sync/sync.py>, d:export.rs, d:tasks.rs, d:imports\/beads.rs;
+t: qa:test_beads_sync.py, qa:beads_sync_hosts.py;
+r:seeAlso :beadsImports, :optionalBeadsSyncChange, <README.md>, <integrations/beads-sync/README.md>,
+  <https://github.com/Epiphytic/tixology/pull/102/files>.
 
 :rdfImports a k:;
 u: :imports;
