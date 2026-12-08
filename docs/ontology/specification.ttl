@@ -672,7 +672,7 @@ i: cl:dashboard.rs;
 t: ct:dashboard.rs;
 r:seeAlso :workflowPackageValidation, :workflowPackageEvaluation, :workflowRuntimePinning,
   :cliWorkflowCatalog, :workflowProjectActivation, :workflowProjectPackageAdmission,
-  :phasedCoordinatorGuidance, :localAgentActivityDashboard.
+  :phasedCoordinatorGuidance, :localAgentActivityDashboard, :lostTixInvestigation.
 
 :localAgentActivityDashboard a k:;
 u: :agentWorkflows;
@@ -695,7 +695,18 @@ i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased
   h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
 t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
 r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches,
-  :phasedProjectWorkerDefaultChange, <https://github.com/Epiphytic/tixology/pull/87/files>.
+  :phasedProjectWorkerDefaultChange, :lostTixInvestigation, <https://github.com/Epiphytic/tixology/pull/87/files>.
+
+:lostTixInvestigation a k:;
+u: :agentWorkflows;
+l: 'Investigate and recover each lost tix';
+c: 'Open an investigation tix on dev when a stopped worker leaves no eligible next role or an expected handoff lacks a durable receipt. Link the affected tix, workflow version, run ID, last confirmed transition and expected next role. Add evidence to an existing investigation for the same incident.';
+c: 'Reconstruct the transition from debug logs, claim generation, the exit record and signed receipts. Remove secrets and lease tokens from the evidence. Record the root cause. Preserve worker changes and recover through the authorized workflow. Verify the next role can receive the tix or confirm the terminal state.';
+c: 'Reproduce the failure in a handoff test. Correct the plugin or transition code. Test successful handoff, failure, recovery and a single effect on replay. Close after independent review, passing tests and a verified handoff with the corrected workflow on dev.';
+c: 'At each hourly check, compare signed receipts and observed worker activity with the previous check. Include each required review, approval and integration role. Investigate each new loss and dispatch eligible work within the phase limit.';
+i: <AGENTS.md#recover-a-lost-tix>;
+t: q:repository_ontology.rs;
+r:seeAlso :phasedCoordinatorGuidance, :workflowPluginQualification, :queueRecoveryGuidance, :lostTixInvestigationChange.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;

@@ -4936,7 +4936,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :predeterminedTreeSubmitFixtureChange a pr:;
 l: 'test(workflow): exercise declared submit handoff fixtures';
-no: 90; :url <pull/90>; s: 'open';
+no: 90; :url <pull/90>; s: 'merged';
+m: c:82d07ad89dd72470edb2e7747e799fc243e345a2; at: '2026-12-08T18:21:51Z'^^dt:;
 f: :workflowBoundaryFixtureDeclarationChange;
 on: :workflowBoundaryFixtureDeclarations, :workflowPluginQualification, rg:;
 n: 'Add a separate Turtle file for the submit fixture declarations. The test uses the same transition in the shipped package. The shipped package keeps its digest.';
@@ -4967,7 +4968,8 @@ ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
 
 :ordinaryWorkerHandoffReleaseChange a pr:;
 l: 'fix(workflow): release ordinary builders on acknowledged role handoff';
-no: 89; :url <pull/89>; s: 'open';
+no: 89; :url <pull/89>; s: 'merged';
+m: c:3e9041e2c0cb5aacbc15941ac00ba99dced5a0af; at: '2026-12-08T20:02:00Z'^^dt:;
 f: :poolClaimantHandoffChange, :phasedProjectWorkerDefaultChange;
 on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :supervisedWorkerLoop, :claimedTicketRevisions, :hostTurnHooks, :queue, mg:, rg:;
 n: 'The retained-claim review path records readiness for the exact artifact but leaves the original builder claim active. The new ordinary handoff gives the supervisor a separate release condition for review or an evidenced hold.';
@@ -5024,7 +5026,8 @@ ev: <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/14724312
 
 :deterministicClaimConformanceChange a pr:;
 l: 'test(tasks): separate claim contention from lease expiry';
-no: 98; :url <pull/98>; s: 'open';
+no: 98; :url <pull/98>; s: 'merged';
+m: c:068c0e13bb50f7934a58311c54f9e80b76a8f728; at: '2026-12-08T20:10:15Z'^^dt:;
 i: 'deterministic-race-lease-conformance';
 on: :tasks, :queue, :leaseRecovery, :verification, rg:;
 n: 'Separate signed claim contention from expiration in the shared host fixture. Request a 300-second lease in each of eight concurrent attempts by two signers. For expiration, wait for signed status to report open, then reclaim with the same signer to test the generation fence. Limit diagnostics to the fixture signer index, response status, generation and expiry.';
@@ -5043,6 +5046,19 @@ on: :resumableRdfPublication, :rdfImports, rg:;
 n: 'Validate part syntax and manifest statement counts before storing new parts. Reserve one expiry cleanup slot for the deterministic ID of the requested stage so an expired upload can restart while older expired records await cleanup.';
 v: 'The signed staged_parts_reject_bad_ntriples_and_wrong_counts_before_storage regression covers native SQLite and local workerd. The stage authority tests cover the expiry batch and exact-ID retry. The signed publication exercise exported equivalent repository graphs on both hosts.';
 ev: <pull/96>, <pull/96/files>, c:e97b45e26ff692249b43bc1186613433a46119ce, <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/domain/tests/authority/rdf_stage.rs>, <blob/main/qa/tests/imports.rs>, qa:rdf_stage.py, st:, ht:, ot:.
+
+:history :includes :lostTixInvestigationChange.
+
+:lostTixInvestigationChange a pr:;
+l: 'docs(workflow): investigate each lost tix';
+no: 99; :url <pull/99>; s: 'open';
+f: :reviewedWorkflowQueueRecoveryChange, :ordinaryWorkerHandoffReleaseChange;
+on: :lostTixInvestigation, :agentWorkflows, :phasedCoordinatorGuidance, :workflowPluginQualification, rg:;
+n: 'Require a dev investigation for each lost tix. Recover the tix through the authorized workflow and preserve the worker changes. Reconstruct the failure from redacted evidence. Reproduce it in a handoff fixture, correct it, and verify one effect on replay. Close after independent review, passing tests and a verified dev handoff.';
+n: 'Use the hourly check to compare signed receipts and observed worker activity across all required roles. Apply the incident rule to each new loss and dispatch eligible work within the phase limit.';
+v: 'The source is the repository procedure. Its closure criteria require tests and a verified dev handoff for each investigation.';
+ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
+  <blob/main/AGENTS.md#recover-a-lost-tix>, st:, ht:, ot:.
 
 :history :includes :codexHookUpgradeChange.
 
