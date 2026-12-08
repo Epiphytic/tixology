@@ -2265,7 +2265,8 @@ l: 'Authorize head-conditional merges after review and required tests';
 in: :reviewedWorkflowQueueRecoveryChange;
 on: :reviewedPullRequestIntegration, v:;
 n: 'Repository authorization applies after Claude reviews the current changes, blocking findings are resolved and required tests pass. Confirm the remote head, condition the merge on it and honor branch protection and explicit holds.';
-ev: b:AGENTS.md\#branch-finishing-preference, b:AGENTS.md\#build-and-review-preferences.
+ev: <blob/e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63/AGENTS.md#branch-finishing-preference>,
+  <blob/e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63/AGENTS.md#build-and-review-preferences>.
 
 :history :includes :devTestDeploymentChange.
 
@@ -4948,7 +4949,8 @@ ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
 
 :resumableRdfPublicationChange a pr:;
 l: 'feat(rdf): publish large ontologies in resumable bounded parts';
-no: 92; :url <pull/92>; s: 'open';
+no: 92; :url <pull/92>; s: 'merged';
+m: c:bef1f11020967043ff4ae580d9d90767356de04c; at: '2026-12-08T06:50:59Z'^^dt:;
 f: :linkedRdfPublicationPlan, :planRepeatableRdfUpload, :planAtomicRdfPublication;
 on: :resumableRdfPublication, :rdfImports, :currentOntologyIntake, :boundHostIntake, rg:;
 n: 'Reuse the deterministic manifest preflight to let ordinary signed Turtle imports resume after interrupted parts and lost commit replies. Stage source updates under current authority and publish one source revision under a version fence. Keep history append-only and record source version and delivery bounds in the claim view. The service and CLI distinguish a superseded receipt from successful publication of the currently active version.';
@@ -4967,3 +4969,25 @@ ev: <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/14724312
   b:integrations\/agent-turn\/scripts\/read-ontology.py, b:integrations\/agent-turn\/plugin.json,
   b:deploy\/cloudflare\/publish_ontology.py, <blob/main/deploy/cloudflare/tests/test_publish_ontology.py>,
   st:, ht:, ot:.
+
+:history :includes :codexHookUpgradeChange.
+
+:codexHookUpgradeChange a pr:;
+l: 'feat(install): handle Codex hook trust during upgrades';
+no: 93; :url <pull/93>; s: 'open';
+on: :codexHookUpgradeReview, :cliInstaller, hooks:, :verification, :reviewedPullRequestIntegration, rg:;
+n: 'Use the installed Codex hook status to distinguish enabled agent-turn hooks awaiting a user review. Leave trust changes in the Codex /hooks interface. Keep plugin installation explicit and perform it only after the CLI has been verified and installed. Verify the marketplace and installed copy against the Git tree identified by the verified CLI release commit before trusting the combined installation result. Recheck the complete hook manifest after optional interactive review or on a separate status check.';
+n: 'The reviewer guidance prefers agy with Neon and also accepts Claude Code with Opus. Use one reviewer in auto mode with access to run tests and record the reviewer, model, revision and findings. The head-conditional merge policy refers to this guidance.';
+v: 'Run bash -n setup.sh qa/installer.sh and bash qa/installer.sh. The isolated installer fixture checks attestation before Codex invocation, reports changed hooks without changing trust, stays quiet for trusted or absent hooks on a CLI-only upgrade, reports unknown readiness when Codex cannot answer, rejects changed or symlinked marketplace files and stale or changed plugin copies, and checks pending and trusted outcomes after an interactive terminal review. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the reconciled graphs.';
+ev: <pull/93>, <pull/93/files>, c:674df9de216c52d3b243a6c48b446a96f9a484ba, c:3c353b8a80ccd9c8ee486742689c7ba6e0b47489, c:68e4d75d654627e44812c5da65de567f2c291949,
+  <blob/main/AGENTS.md#build-and-review-preferences>, <blob/main/setup.sh>, qa:installer.sh,
+  <blob/main/integrations/agent-turn/README.md#install>, st:, ht:, ot:.
+
+:applyCurrentRepositoryReviewerPolicy a d:;
+l: 'Use a preferred reviewer and record review evidence';
+in: :codexHookUpgradeChange;
+on: :verification, :reviewedPullRequestIntegration;
+:supersedes :implementationReviewWorkflow, :authorizeReviewedPullRequestMerge;
+n: 'Prefer agy with Neon for the plan and implementation phases. Claude Code with Opus also satisfies review. Use one reviewer in auto mode with access to run tests. Record the reviewer, model, revision and findings. The current review, resolved blocking findings and passing required tests govern the authorization to merge the exact reviewed head.';
+ev: c:674df9de216c52d3b243a6c48b446a96f9a484ba,
+  <blob/674df9de216c52d3b243a6c48b446a96f9a484ba/AGENTS.md#build-and-review-preferences>.
