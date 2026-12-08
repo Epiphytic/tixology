@@ -574,7 +574,7 @@ c: 'The reviewed repository publication command reads exact files from current m
 i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
   h:scripts\/intake.py, h:scripts\/read-ontology.py, h:README.md\#read-a-staged-repository-ontology, <deploy/cloudflare/publish_ontology.py>;
 t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
-  qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>;
+  qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
 r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange.
 
 :deterministicTurtleEncoding a k:;
