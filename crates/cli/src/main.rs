@@ -388,6 +388,9 @@ enum Command {
     ClaimNext {
         #[arg(long)]
         wait: bool,
+        /// Report local claim-next protocol support without signing or network access
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds"])]
+        capabilities: bool,
         /// Write public hook binding and save lease in the native keystore
         #[arg(long)]
         turn_binding: Option<std::path::PathBuf>,
@@ -1344,6 +1347,17 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if let Command::ClaimNext {
+        capabilities: true, ..
+    } = options.command
+    {
+        return writeln!(
+            io::stdout().lock(),
+            "{}",
+            json!({"protocols":["bound-claim-next-v1"]})
+        )
+        .map_err(failure);
+    }
     if let Command::Workflow(WorkflowCommand::Catalog(command)) = &options.command {
         return workflow_catalog::run(command, &options);
     }
@@ -1484,10 +1498,10 @@ fn run(
         lifecycle::attach(options.profile.as_deref(), pid)?;
         return Ok(());
     }
-    if matches!(
-        options.command,
-        Command::ClaimNext { wait: true, .. } | Command::Approvals { wait: true, .. }
-    ) {
+    if matches!(options.command, Command::Approvals { wait: true, .. })
+        || (matches!(options.command, Command::ClaimNext { wait: true, .. })
+            && env::var_os("TIXOLOGY_TURN_BINDING").is_none())
+    {
         lifecycle::attach(options.profile.as_deref(), std::process::id())?;
     }
     if !starting_session

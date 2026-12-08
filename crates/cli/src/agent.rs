@@ -166,39 +166,13 @@ impl Client<'_> {
         }
         let id = field(&claim["task"], "id")?.to_owned();
         validate_id(&id).map_err(failure)?;
-        let context = &mut claim["context"];
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(cursor) = context["next_cursor"].as_str() {
-            if !cursor
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
-                || !seen.insert(cursor.to_owned())
-            {
-                return Err(failure("invalid or repeated context cursor"));
-            }
-            let mut page = self.query(Request::new(
+        paginate_context(&mut claim["context"], |cursor| {
+            self.query(Request::new(
                 Method::GET,
                 format!("/tasks/{id}/context?cursor={cursor}"),
                 None,
-            ))?;
-            for group in [
-                "project_ontologies",
-                "specifications",
-                "rules",
-                "decisions",
-                "notes",
-                "effective_grants",
-            ] {
-                if let Some(items) = page[group].as_array_mut() {
-                    let prior = context[group]
-                        .as_array_mut()
-                        .ok_or_else(|| failure("invalid context page"))?;
-                    prior.append(items);
-                }
-            }
-            context["next_cursor"] = page["next_cursor"].take();
-        }
-        Ok(())
+            ))
+        })
     }
 
     fn update_lease(
@@ -543,7 +517,27 @@ pub(crate) fn dispatch(
             wait,
             lease_seconds,
             turn_binding,
+            capabilities: _,
         } => {
+            if let Some(path) = env::var_os("TIXOLOGY_TURN_BINDING") {
+                if turn_binding.is_some() || path == "-" || path.is_empty() {
+                    return Err(input_error(
+                        "use the existing turn binding for a read-only claim view",
+                    ));
+                }
+                let binding: Value =
+                    serde_json::from_slice(&read_json(Path::new(&path)).map_err(input_error)?)
+                        .map_err(input_error)?;
+                let principal = credentials
+                    .working_principal(project)
+                    .map_err(input_error)?;
+                let claim = read_bound_claim(&binding, origin, project, &principal, |route| {
+                    c.query(Request::new(Method::GET, route, None))
+                })?;
+                execution_trace::claim(&claim);
+                print_json(&claim)?;
+                return Ok(None);
+            }
             let binding_owner = turn_binding
                 .as_ref()
                 .map(|_| credentials.working_principal(project))
@@ -619,6 +613,138 @@ pub(crate) fn dispatch(
         other => return Ok(Some(other)),
     }
     Ok(None)
+}
+
+fn paginate_context(
+    context: &mut Value,
+    mut next_page: impl FnMut(&str) -> Output<Value>,
+) -> Output<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    while !context["next_cursor"].is_null() {
+        let cursor = field(context, "next_cursor")?;
+        if cursor.is_empty()
+            || !cursor
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+            || !seen.insert(cursor.to_owned())
+        {
+            return Err(failure("invalid or repeated context cursor"));
+        }
+        let mut page = next_page(cursor)?;
+        for group in [
+            "project_ontologies",
+            "specifications",
+            "rules",
+            "decisions",
+            "notes",
+            "effective_grants",
+        ] {
+            if let Some(items) = page[group].as_array_mut() {
+                let prior = context[group]
+                    .as_array_mut()
+                    .ok_or_else(|| failure("invalid context page"))?;
+                prior.append(items);
+            }
+        }
+        context["next_cursor"] = page["next_cursor"].take();
+    }
+    Ok(())
+}
+
+fn read_bound_claim(
+    binding: &Value,
+    origin: &str,
+    project: &str,
+    principal: &str,
+    mut read: impl FnMut(&str) -> Output<Value>,
+) -> Output<Value> {
+    let ticket = field(binding, "ticket")?;
+    let claim = field(binding, "claim")?;
+    validate_id(ticket).map_err(input_error)?;
+    let sha256 =
+        |value: &str| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if binding["project"] != project
+        || !sha256(claim)
+        || binding.get("origin").is_some_and(|value| value != origin)
+        || binding
+            .get("signer")
+            .is_some_and(|value| value != principal)
+    {
+        return Err(input_error(
+            "turn binding does not match this signing scope",
+        ));
+    }
+
+    let status_route = format!("/tasks/{ticket}/status");
+    let check_status = |status: &Value| -> Output<(String, i64)> {
+        let generation = field(status, "generation")?;
+        if status["id"] != ticket
+            || status["status"] != "claimed"
+            || status["claimant"] != principal
+            || !sha256(generation)
+            || binding
+                .get("generation")
+                .is_some_and(|value| value != generation)
+        {
+            return Err(input_error("turn binding is no longer the current claim"));
+        }
+        let expires = status["expires_at"]
+            .as_i64()
+            .ok_or_else(|| failure("missing lease deadline"))?;
+        Ok((generation.to_owned(), expires))
+    };
+    let (generation, _) = check_status(&read(&status_route)?)?;
+    let intake_route = format!("/tasks/{ticket}/intake");
+    let mut intake = read(&intake_route)?;
+    let revision = intake["revision"]
+        .as_u64()
+        .filter(|value| *value > 0)
+        .ok_or_else(|| failure("missing bound work revision"))?;
+    let scope = field(&intake, "scope_digest")?.to_owned();
+    let check_page = |page: &Value, intake: bool| {
+        if page["project"] != project
+            || page["revision"] != revision
+            || page["scope_digest"] != scope
+            || (intake && (page["ticket"] != ticket || page["claim_id"] != claim))
+        {
+            return Err(input_error(
+                "claim or scope changed during signed context reads",
+            ));
+        }
+        if page.get("next_cursor").is_none() {
+            return Err(failure("missing context pagination metadata"));
+        }
+        Ok(())
+    };
+    check_page(&intake, true)?;
+    let task = read(&format!("/nodes/{ticket}"))?;
+    if task["id"] != ticket {
+        return Err(failure("unexpected task in signed read"));
+    }
+    let context_route = format!("/tasks/{ticket}/context");
+    let mut context = read(&context_route)?;
+    check_page(&context, false)?;
+    for (route, data, is_intake) in [
+        (&context_route, &mut context, false),
+        (&intake_route, &mut intake, true),
+    ] {
+        paginate_context(data, |cursor| {
+            let page = read(&format!("{route}?cursor={cursor}"))?;
+            check_page(&page, is_intake)?;
+            Ok(page)
+        })?;
+    }
+    check_page(&read(&intake_route)?, true)?;
+    let (latest_generation, expires) = check_status(&read(&status_route)?)?;
+    if latest_generation != generation {
+        return Err(input_error("claim changed during signed context reads"));
+    }
+    Ok(json!({
+        "task":task,"claim_id":claim,"generation":generation,"expires_at":expires,
+        "revision":revision,"pending_revision":context["pending_revision"],
+        "resumed":true,"context":context,"intake":intake,"intake_route":intake_route,
+        "notice":"Read-only view of the current turn binding."
+    }))
 }
 
 fn turn_update_request(id: &str, mut input: Value, token: String) -> Output<Request> {
@@ -977,5 +1103,60 @@ mod queue_snapshot_tests {
                 .contains("claim response lost")
         );
         assert_eq!(attempts, 1);
+    }
+}
+
+#[cfg(test)]
+mod bound_claim_tests {
+    use super::*;
+
+    #[test]
+    fn bound_claim_reads_exact_paginated_context_and_never_returns_a_token() {
+        let identity = "scope";
+        let claim = "a".repeat(64);
+        let generation = "b".repeat(64);
+        let binding = json!({"project":"fixture","ticket":"job","claim":claim,
+                             "signer":identity,"generation":generation,"origin":"http://localhost:1"});
+        let result = read_bound_claim(&binding, "http://localhost:1", "fixture", identity, |route| {
+            let value = match route {
+                "/tasks/job/status" => json!({"id":"job","status":"claimed","claimant":identity,
+                    "generation":generation,"expires_at":900}),
+                "/nodes/job" => json!({"id":"job","document":{"description":"Build"}}),
+                "/tasks/job/context" => json!({"project":"fixture","revision":2,"scope_digest":"scope",
+                    "project_ontologies":[1],"next_cursor":"page.two"}),
+                "/tasks/job/context?cursor=page.two" => json!({"project":"fixture","revision":2,"scope_digest":"scope",
+                    "project_ontologies":[2],"next_cursor":null}),
+                "/tasks/job/intake" => json!({"project":"fixture","ticket":"job","claim_id":claim,
+                    "revision":2,"scope_digest":"scope","project_ontologies":[3],"next_cursor":"page.next"}),
+                "/tasks/job/intake?cursor=page.next" => json!({"project":"fixture","ticket":"job","claim_id":claim,
+                    "revision":2,"scope_digest":"scope","project_ontologies":[4],"next_cursor":null}),
+                _ => panic!("unexpected route: {route}"),
+            };
+            Ok(value)
+        }).unwrap();
+        assert_eq!(result["context"]["project_ontologies"], json!([1, 2]));
+        assert_eq!(result["intake"]["project_ontologies"], json!([3, 4]));
+        assert_eq!(result["expires_at"], 900);
+        assert_eq!(result["claim_id"], claim);
+        assert_eq!(result["generation"], generation);
+        assert!(result.get("token").is_none());
+    }
+
+    #[test]
+    fn bound_claim_rejects_superseded_generation_before_reading_context() {
+        let binding = json!({"project":"fixture","ticket":"job","claim":"a".repeat(64),
+                             "generation":"b".repeat(64),"signer":"scope","origin":"http://localhost:1"});
+        let result = read_bound_claim(
+            &binding,
+            "http://localhost:1",
+            "fixture",
+            "scope",
+            |route| {
+                assert_eq!(route, "/tasks/job/status");
+                Ok(json!({"id":"job","status":"claimed","claimant":"scope",
+                      "generation":"c".repeat(64),"expires_at":900}))
+            },
+        );
+        assert!(result.is_err());
     }
 }
