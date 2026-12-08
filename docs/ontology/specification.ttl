@@ -725,9 +725,13 @@ u: :workflowPackageValidation;
 l: 'Boundary fixture declarations for workflow transitions';
 c: 'A Turtle transition can have zero or more w:boundaryFixture values. The validator accepts only fixture IRIs from the workflow vocabulary. It rejects other values and declarations on resources other than transitions.';
 c: 'The package exposes the fixture types for each transition. The package digest and the contract digest include the fixture triples. Changes to statement order and duplicate statements within the limits keep the same digest. Existing packages without fixture declarations keep their digests.';
+c: 'A separate test file declares handoffSuccess and staleRevision for submit-transition in the shipped predetermined-tree package. The test reads the declarations with the package. It then checks the transition in the original package.';
 i: <crates/workflow/src/lib.rs>, <crates/workflow/README.md#boundary-fixture-declarations>;
-t: <crates/workflow/tests/workflow_package.rs>;
-r:seeAlso :workflowPluginQualification, :workflowBoundaryFixtureDeclarationChange.
+t: <crates/workflow/tests/workflow_package.rs>,
+  <crates/workflow/tests/declared_handoff_conformance.rs>,
+  <crates/workflow/tests/fixtures/predetermined-tree-submit.ttl>;
+r:seeAlso :workflowPluginQualification, :workflowBoundaryFixtureDeclarationChange,
+  :predeterminedTreeSubmitFixtureChange.
 
 :workflowPackageEvaluation a k:;
 u: :agentWorkflows;
@@ -1928,9 +1932,11 @@ r:seeAlso :phasedCoordinatorGuidance, :reviewedWorkflowQueueRecoveryChange.
 u: :agentWorkflows;
 l: 'Workflow package and harness plugin conformance';
 c: 'The conformance tests require a named path and expected version and digest for each shipped Turtle package. They check both intake paths through terminal closeout, including the next state, adapter operation and required evidence. They check each combination of the phase readiness, current revision and reviewer independence inputs for each transition. They check denial for an incorrect role, an out-of-order event, an automatic event or missing evidence. The host tests run the launcher and Stop hook with a controlled CLI. They check host death before and after Stop, retry of a pending payload and no repeat delivery after local acknowledgement. They use private binding files with mode 0600, including when release checks run with umask 0002.';
+c: 'The declared submit fixtures check the handoff from artifact-ready to ontology-ready. They check the operation, evidence, stale revision denial, incorrect role denial and denial of a submit event in the next state.';
 c: 'The draft runtime has separate signed CLI tests on native SQLite and local workerd for artifact approval and receipt replay. The CLI checks the exact local Git commits and patch before it signs the review. W2c plans complete qualification of durable per-tix state, lease-generation checks for package transitions and replay with server receipts on both hosts. The planned suite covers fresh-process replay after interruption at commit, reply and notification boundaries. It covers disconnect, duplicate delivery, stale revisions, expired leases and both settings for optional gates. It compares authoritative state, exact revision, successor role, queue membership and counts of evidence records and receipts across Rust transitions and supported adapters. The W2b activation check for shipped and user-supplied packages and plugins remains planned. It requires declared states, roles and test fixtures for role boundaries. W5 plans the full qualification suite and a Lean pilot that compares model and Rust traces for a unique next role, exclusion of stale leases and idempotent replay under explicit assumptions.';
 i: <AGENTS.md#qualify-workflow-packages-and-harness-plugins>, <crates/workflow/README.md>, rc:, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot;
-t: <crates/workflow/tests/handoff_conformance.rs>, qa:agent_turn.py, q:repository_ontology.rs, w2Review:qa\/tests\/workflow_runtime.rs;
+t: <crates/workflow/tests/handoff_conformance.rs>, <crates/workflow/tests/declared_handoff_conformance.rs>,
+  qa:agent_turn.py, q:repository_ontology.rs, w2Review:qa\/tests\/workflow_runtime.rs;
 c: 'The preview.3 harness uses signed HTTP requests on both host types and verifies review with the real CLI and local Git. It checks exact signed evidence across upgrades from schema 26 and schema 27. The signed profile checks the attempt limit, old receipt fences and recovery across six host restart boundaries.';
 t: q:workflow_role_preview.rs, qa:workflow_role_preview.py, qa:workflow_rework_profile.py;
 c: 'The preview.6 harness tests signed pre-intake authorization, independent intake and inherited review and rework on native SQLite and local workerd. It replays the original results after three host deaths and checks the version 30 upgrade with an earlier pin.';
