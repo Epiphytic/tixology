@@ -130,7 +130,8 @@ c: 'Version 37 adds immutable phase progress epochs, coverage reviewer designati
 c: 'Version 38 adds the partial grant index for scoped builder readiness. Version 39 adds an exact enrollment grant wake version, one current deadline ticket per builder attempt and an index for due tickets. Both hosts install the schema. The upgrade backfills outstanding preview.11 deadlines and leaves existing grant versions at zero. Opt-in host maintenance processes the deadlines.';
 c: 'Version 40 adds structured review readiness fields and indexes to the existing task turn update ledger. Historical turn updates keep their prior public shape. Version 41 stores one independent review disposition and at most one completion consumption for each readiness receipt. Version 42 stores time-limited reviewer acquisitions and binds decisions to the reviewer generation.';
 c: 'Version 43 adds reviewed task coverage designations, decisions and settlements. Both hosts apply the storage schema. The signed coverage routes require the workflow preview build.';
-i: m:0039_workflow_builder_direct_wake.sql, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql, m:0043_workflow_task_coverage.sql;
+c: 'Version 45 adds ordinary detached review checkpoints and operation receipts. Both hosts install the schema and project the checkpoint in signed task status and watch. The shared historical upgrade fixture restores the previous watch view and removes review storage before replay.';
+i: m:0039_workflow_builder_direct_wake.sql, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql, m:0043_workflow_task_coverage.sql, m:0045_detached_claim_review.sql;
 t: dt:workflow_builder_direct_wake_storage.rs, qa:workflow_builder_direct_wake_preview.py;
 i: w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql, w2PhaseCoverage:crates\/domain\/src\/lib.rs;
 t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_coverage.rs,
@@ -276,7 +277,7 @@ i: d:provision.rs, d:proposals.rs,
   d:tasks.rs, m:0003_tasks.sql;
 t: ac:, wp:, q:tasks.rs, q:cli.rs,
   at:;
-r:seeAlso :taskPriority, doc:task-loop.md.
+r:seeAlso :taskPriority, :deterministicClaimConformanceChange, doc:task-loop.md.
 
 :handoff a k:;
 u: :tasks;
@@ -288,7 +289,7 @@ t: q:tasks.rs, at:, q:watch.rs.
 :queue a k:;
 u: :tasks;
 l: 'Ordered ready queue and atomic claims';
-  r:seeAlso :acknowledgeClaimedTicketRevisions, :proposePoolReadGrants, :phaseAcceptanceGates, :taskPriority, :workflowLegacyFencing;
+  r:seeAlso :acknowledgeClaimedTicketRevisions, :proposePoolReadGrants, :phaseAcceptanceGates, :taskPriority, :workflowLegacyFencing, :deterministicClaimConformanceChange;
 c: 'GET /tasks/ready selects eligible tix by descending priority and ascending canonical path, with a page limit of 100. The optional after path cursor uses that task path and its current priority within the caller’s queue scope, or seeks after the path within each priority if the path is missing or outside the scope. Reprioritization between requests can move entries across the page boundary. New work requires recorded acceptance, satisfied inherited phase prerequisites, read and claim authority, a matching assignee when assigned, completed tix dependencies, and neither completion nor a live lease. POST /tasks/claim-next resumes the oldest eligible live claim of the current signer when one exists. Otherwise it chooses and claims new eligible work atomically in ready queue order. No work returns JSON null. POST /tasks/{id}/claim selects a specific tix. Concurrent claim attempts permit at most one live lease. Assignment alone starts no lease.';
 i: d:tasks.rs, m:0003_tasks.sql, <https://github.com/Epiphytic/tixology/blob/cc8e8df5117fc39bb05c13cb22a38f5d1e0c49e0/migrations/0016_task_priority.sql>;
 t: ac:, wp:, q:tasks.rs, q:workflow_runtime.rs,
@@ -322,7 +323,7 @@ t: w2PhaseCoverage:crates\/domain\/tests\/workflow_integration_storage\/phase_co
 :leaseRecovery a k:;
 u: :tasks;
 l: 'Lease expiry, fencing and completion';
-  r:seeAlso :acknowledgeClaimedTicketRevisions, :fenceSecretDeliveryAndCustody;
+  r:seeAlso :acknowledgeClaimedTicketRevisions, :fenceSecretDeliveryAndCustody, :deterministicClaimConformanceChange;
 c: 'Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive. New acquisitions rotate token and public generation. Completion checks the exact accepted revision and retains its pinned context. Spec edits or history appends attributed to a tix supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines. Claim-bound turn updates are fenced by the original lease incarnation and signer.';
 i: d:tasks.rs, d:authority.rs,
   d:forest.rs, d:history.rs, n:store.rs,
@@ -441,7 +442,17 @@ c: 'When the probe succeeds with both markers, setup runs tix workflow catalog u
 i: <setup.sh>, <README.md#install-and-initialize-the-cli>,
   <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/setup.sh>, <https://github.com/Epiphytic/tixology/blob/c6243ff17b90a8a0e1edcaf4387b052b2193615a/crates/workflow/README.md#approve-compatible-updates>;
 t: qa:installer.sh, <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/qa/installer.sh>, rc:;
-r:seeAlso :cliWorkflowCatalogConsent, :w2bInitialSourceInventoryChange.
+r:seeAlso :cliWorkflowCatalogConsent, :w2bInitialSourceInventoryChange, :codexHookUpgradeReview.
+
+:codexHookUpgradeReview a k:;
+u: :cliInstaller;
+l: 'Codex hook review after CLI installation';
+c: 'After installing the verified CLI, setup can ask Codex for hook status in the current working directory. It lists enabled untrusted or modified hooks from agent-turn@tixology and directs the operator to start a fresh Codex session and open /hooks. If Codex is installed but the check cannot run, setup reports that hook readiness is unknown and still completes the CLI update. The operator reviews the definition and makes any trust decision in Codex. Setup leaves existing hook trust in place.';
+c: 'With --codex-plugin and an explicit local Tixology checkout, setup registers that marketplace and installs agent-turn@tixology after CLI installation. It compares the marketplace and every plugin file with the Git tree of the attested CLI release commit before installation and verifies the installed copy again after the readiness check. The operator reviews hook commands in Codex separately. Setup without the option keeps the installed plugin as it is.';
+c: 'An explicit plugin installation or --check-codex-hooks requires Codex to load the complete enabled plugin hook manifest and report the hooks trusted. Failure to establish readiness leaves the verified CLI installed. Rerunning the combined installation after review checks the release again. --review-codex-hooks can also open Codex in an interactive terminal for the operator to review hooks. Setup checks readiness again after that session exits.';
+i: <setup.sh>, <README.md#install-and-initialize-the-cli>, h:README.md\#install;
+t: qa:installer.sh, rc:;
+r:seeAlso :hostTurnHooks, :codexHookUpgradeChange.
 
 :cli a k:;
 u: :release;
@@ -517,7 +528,12 @@ t: recoveryProtocol:crates\/cli\/src\/setup.rs, ct:init.rs, ct:http.rs,
 :verification a k:;
 u: :release;
 l: 'Reproducible verification and profiling';
-c: 'make check runs format checks, Rust tests and Clippy, then local Worker storage and fixture overlap checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. Agent workflow cases exercise same-signer resume, concurrent worker contention, scoped provisioning and revocation, authorized context pagination, proposal review and watch-driven readiness. Release checks exercise disposable worker collection with Linux Secret Service on the Epiphytic runner fleet. Host tests cover hook parsing, retries, signing preflight and fresh launches. Keychain fixtures require explicit opt-in and a macOS VM. Reload and compare Codex plugin copies even for same-version edits. Test in a fresh host. Claude loads the plugin directory directly. make profile measures authenticated native and Worker requests, with a federated mode for warm verification, pinned-key rotation and artifact size. Fixtures also measure native and Workerd HTTPS refresh and native warm mTLS. The QA guide records release conditions and workloads, including separate tix, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The deployment fixture uses the CLI to issue working epochs and exercises signed cross-project grant ancestry, revocation, watch delivery and cold-root recovery across host restarts on native SQLite and local workerd. The local workerd fixture also checks three-page catch-up across restarts, including rejection of a divergent ledger revision. The separate capacity profile measures fresh project bootstrap and 32 signed reads at 128 and 2,048 live deployment grants. The Linux setup fixture uses a disposable credential store and Terraform stand-ins to verify named-site provisioning and retry behavior. It then uses the generated cold and working keys to sign epoch issuance, project bootstrap and reads, and revocation against a native SQLite server. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and Claude review. The release-check workflow uses pull_request for changes to selected paths targeting main. Its Epiphytic self-hosted job compares the head and base repository IDs. Checkout uses the exact head SHA, contents: read and disabled credential persistence. GitHub separately requires approval for workflows from all external contributors. Release checks exercise installer admission and failure paths, including missing, malformed or GitHub-hosted runner provenance, version selection and retry behavior, and source installation and version output for both CLI names. Linux release checks run init twice and compare both CLI names’ public keys under disposable Secret Service.';
+c: 'make check runs format checks, Rust tests and Clippy, then local Worker storage and fixture overlap checks and the shared native and workerd HTTP conformance fixture. The fixture covers signed requests, project isolation, recursive delegation and recovery, lease races, format equivalence, scoped memory, watches and JWT. Agent workflow cases exercise same-signer resume, concurrent worker contention, scoped provisioning and revocation, authorized context pagination, proposal review and watch-driven readiness. Release checks exercise disposable worker collection with Linux Secret Service on the Epiphytic runner fleet. Host tests cover hook parsing, retries, signing preflight and fresh launches. Keychain fixtures require explicit opt-in and a macOS VM. Reload and compare Codex plugin copies even for same-version edits. Test in a fresh host. Claude loads the plugin directory directly. make profile measures authenticated native and Worker requests, with a federated mode for warm verification, pinned-key rotation and artifact size. Fixtures also measure native and Workerd HTTPS refresh and native warm mTLS. The QA guide records release conditions and workloads, including separate tix, export, search and watch measurements. The signed dual-host import fixture covers import policies, replay, grant filtering, scheduler integration and Turtle equivalence. The import profile records signed create and replay latency and process RSS for representative and decoded-limit workloads. The Linux signing fixture uses a disposable Secret Service session and native SQLite host, and measures pubkey latency for stored and environment credentials. The deployment fixture uses the CLI to issue working epochs and exercises signed cross-project grant ancestry, revocation, watch delivery and cold-root recovery across host restarts on native SQLite and local workerd. The local workerd fixture also checks three-page catch-up across restarts, including rejection of a divergent ledger revision. The separate capacity profile measures fresh project bootstrap and 32 signed reads at 128 and 2,048 live deployment grants. The Linux setup fixture uses a disposable credential store and Terraform stand-ins to verify named-site provisioning and retry behavior. It then uses the generated cold and working keys to sign epoch issuance, project bootstrap and reads, and revocation against a native SQLite server. The repository tracks phases in Beads, isolates Rust implementation by worktree, and requires test-driven development, reproducible checks and independent review. The release-check workflow uses pull_request for changes to selected paths targeting main. Its Epiphytic self-hosted job compares the head and base repository IDs. Checkout uses the exact head SHA, contents: read and disabled credential persistence. GitHub separately requires approval for workflows from all external contributors. Release checks exercise installer admission and failure paths, including missing, malformed or GitHub-hosted runner provenance, version selection and retry behavior, and source installation and version output for both CLI names. Linux release checks run init twice and compare both CLI names’ public keys under disposable Secret Service.';
+c: 'Signed task conformance tests contention with eight simultaneous claims on one tix under a 300-second lease. A separate short lease case waits for signed open status, checks stale completion before and after same-signer reclaim, and verifies completion with the new token. Native SQLite and local workerd run both cases.';
+c: 'The hosted handoff job sets TAR_OPTIONS to --no-same-owner for setup-node so the rootless runner owns the extracted paths and can remove its temporary tree.';
+i: <.github/workflows/workflow-handoffs.yml>;
+r:seeAlso :privateRunnerFleetRecovery;
+c: 'Review the plan and each implementation phase with one reviewer in auto mode with access to run tests. Prefer agy with Neon. Claude Code with Opus is also sufficient. Record the reviewer, model, revision and findings. Verify findings, apply relevant fixes and rerun affected checks before continuing.';
 c: 'Changes to the agent-turn plugin or its test file can start release checks. Release checks run the agent-turn test suite with umask 0002. The binding fixtures set file mode 0600 explicitly.';
 c: 'For a pull request from the same repository that changes a selected file, the release-check workflow runs the locked Turtle preflight tests on Linux and macOS for x86-64 and ARM64. The job checks out the exact pull request head.';
 i: rc:, gs:test_workflows.py,
@@ -558,11 +574,39 @@ t: at:, q:imports.rs.
 :rdfImports a k:;
 u: :imports;
 l: 'Source-owned RDF assertions and scoped Turtle export';
-c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Graph matching allows up to 65,536 search steps. The CLI validates the document before submitting a signed Turtle import.";
+c: "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each legacy import request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Large sources may use resumable staged publication. Graph matching allows up to 65,536 search steps. The CLI validates the document before submitting a signed Turtle import.";
 i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
 t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>;
-r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding.
+r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication,
+  :geasProjectionQualification.
+
+:geasProjectionQualification a k:;
+u: :rdfImports;
+l: 'Signed qualification of a pinned Geas topic';
+c: 'Build the public Geas fluoridation fixture from a pinned Git revision and a fixed clock. Compare the export and source digests with the fixture manifest. Follow both claims to their source versions and check the exact quote and digest against each immutable evidence record. Reject a quote with multiple matches, including overlapping matches, or a quote that differs from the evidence record.';
+c: 'Send the same signed import, replay and export requests through the native SQLite and local workerd handlers. Replay equivalent compact Turtle against the source created from the original serialization. Check the skipped receipt and confirm that export still returns version 1. Compare the exported graphs with the original graph. Measure the JSON request, expanded graph and source blobs separately. Check the request, triple, expanded-byte, blank-node and local-reference limits. Confirm that a rejected replacement leaves the prior source version available.';
+i: qa:geas_fixture.py, qa:geas_qualification.py, qa:geas-native.rs,
+  <qa/fixtures/geas-workerd.capnp>, <qa/fixtures/geas-workerd.mjs>;
+c: 'At 2,048 statements, the direct import and CLI both accept the graph. At 2,049 distinct statements, the direct route returns HTTP 413. The CLI stages the graph and exports all 2,049 triples. Both entry points accept 256 distinct blank nodes and reject 257.';
+t: q:cli.rs, qa:test_geas_qualification.py, <qa/fixtures/geas-fluoridation.json>,
+  doc:geas-projection-qualification.md;
+r:seeAlso :resumableRdfPublication, :geasProjectionQualificationChange, :verification.
+
+:resumableRdfPublication a k:;
+u: :rdfImports;
+l: 'Publish large Turtle sources in resumable signed parts';
+c: 'The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.';
+c: 'Staged specifications require current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, destination, source and exact publication input. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.';
+c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. A new stage can replace its own expired record and sweep up to 15 other expired records. Expired records awaiting cleanup do not count against active quotas.';
+c: 'Claim intake describes a staged source by destination, source, version and delivery bounds. Install agent-turn 0.11.0 with staged read support before activating a staged canonical specification. Workers can read that exact version on demand through signed part requests. The receiver rechecks sequence, identity, size and current authority. Claim and prompt snapshots remain bounded and the helper emits the graph after all accepted parts arrive. Active and pinned publication revisions remain reachable. Unpinned superseded revisions have a 30-day grace period.';
+c: 'The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries.';
+i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
+  h:scripts\/intake.py, h:scripts\/read-ontology.py, h:README.md\#read-a-staged-repository-ontology, <deploy/cloudflare/publish_ontology.py>;
+t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
+  qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
+t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
+r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange.
 
 :deterministicTurtleEncoding a k:;
 u: :rdfImports;
@@ -584,7 +628,7 @@ t: ct:rdf_packing.rs.
 :rdfPublicationPreflightV1 a k:;
 u: :deterministicTurtleEncoding;
 l: 'Local Turtle publication preflight and part replay';
-c: 'Read a complete UTF-8 Turtle file or stdin within a 64 MiB raw source limit and pack the resolved statements under the v1 limits. Offline preflight retains encoded parts in a private anonymous temporary file that closes on exit. Preparing a legacy request uses bounded memory without opening that file. Report malformed Turtle with the parser location and oversized statements by emitted statement number. The preflight option prints the ordered manifest and SHA-256 of the original bytes as hexadecimal JSON fields without selecting credentials or contacting the server. The prepared input exposes its parts by index, checks the SHA-256 of each read against that manifest entry and rejects changed bytes. Offline preflight verifies all spooled parts before printing its result. A fresh process supplied the same input bytes and base reproduces the manifest and the ordered packed part bytes. Ordinary imports preflight locally before sending a signed legacy request. When the raw source fits the legacy request limit, a base or a statement above the v1 packing limit uses legacy validation and remains subject to the legacy envelope and processing limits.';
+c: 'Read a complete UTF-8 Turtle file or stdin within a 64 MiB raw source limit and pack the resolved statements under the v1 limits. Offline preflight retains encoded parts in a private anonymous temporary file that closes on exit. Preparing a legacy request uses bounded memory without opening that file. Report malformed Turtle with the parser location and oversized statements by emitted statement number. The preflight option prints the ordered manifest and SHA-256 of the original bytes as hexadecimal JSON fields without selecting credentials or contacting the server. The prepared input exposes its parts by index, checks the SHA-256 of each read against that manifest entry and rejects changed bytes. Offline preflight verifies all spooled parts before printing its result. A fresh process supplied the same input bytes and base reproduces the manifest and the ordered packed part bytes. Ordinary imports preflight locally before choosing the signed legacy or staged path. When the raw source fits the legacy request limit, a base or a statement above the v1 packing limit uses legacy validation and remains subject to the legacy envelope and processing limits.';
 i: cl:main.rs, cl:rdf_preflight.rs, <src/rdf/packing.rs>;
 t: cl:rdf_preflight.rs, ct:rdf_preflight.rs, ct:http.rs, q:cli.rs, rc:;
 r:seeAlso :orderedRdfPackingV1, :rdfImports.
@@ -686,9 +730,13 @@ u: :workflowPackageValidation;
 l: 'Boundary fixture declarations for workflow transitions';
 c: 'A Turtle transition can have zero or more w:boundaryFixture values. The validator accepts only fixture IRIs from the workflow vocabulary. It rejects other values and declarations on resources other than transitions.';
 c: 'The package exposes the fixture types for each transition. The package digest and the contract digest include the fixture triples. Changes to statement order and duplicate statements within the limits keep the same digest. Existing packages without fixture declarations keep their digests.';
+c: 'A separate test file declares handoffSuccess and staleRevision for submit-transition in the shipped predetermined-tree package. The test reads the declarations with the package. It then checks the transition in the original package.';
 i: <crates/workflow/src/lib.rs>, <crates/workflow/README.md#boundary-fixture-declarations>;
-t: <crates/workflow/tests/workflow_package.rs>;
-r:seeAlso :workflowPluginQualification, :workflowBoundaryFixtureDeclarationChange.
+t: <crates/workflow/tests/workflow_package.rs>,
+  <crates/workflow/tests/declared_handoff_conformance.rs>,
+  <crates/workflow/tests/fixtures/predetermined-tree-submit.ttl>;
+r:seeAlso :workflowPluginQualification, :workflowBoundaryFixtureDeclarationChange,
+  :predeterminedTreeSubmitFixtureChange.
 
 :workflowPackageEvaluation a k:;
 u: :agentWorkflows;
@@ -1208,7 +1256,8 @@ r:seeAlso :workflowPhaseChildPreview, :cliWorkflowSingleParentIntegrationPreview
   :cliWorkflowChangedHeadPreview, :cliWorkflowTerminalCloseoutPreview, :w2cPhaseChildPreviewChange,
   <https://github.com/Epiphytic/tixology/pull/75/files>.
 
-:workflowRuntimePinning r:seeAlso :workflowReviewedCoveredBySettlementPreview.
+:workflowRuntimePinning t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
+r:seeAlso :workflowReviewedCoveredBySettlementPreview, :legacyWorkflowUpgradeFixtureChange.
 
 :workflowReviewedCoveredBySettlementPreview a k:;
 u: :workflowRuntimePinning;
@@ -1568,13 +1617,14 @@ l: 'Claim-bound turn updates from agent host hooks';
 c: 'POSIX launchers use signed-in Codex, Claude Code or Antigravity, Python and Tix. Launch pins Tix, preflights one signer and registers the host PID. The CLI atomically replaces public bindings in private Unix files (0600 before umask). Signed updates bind signer, tix, claim and turn. Identical replays recover the outcome after token retirement. New updates require a live token. Completion requires explicit state and the acknowledged revision. Peer comments use a cursor. The local outbox retries transient failures and reports rejection. Prompts and transcripts stay local. Stop and explicit outbox retry pass a diminishing time budget to child delivery attempts. Delivery tries the private outbox flock without blocking and backs off within the same deadline. At zero it tries the lock once. Exhaustion keeps the frozen payload pending for explicit retry. The local recovery-status mode reports aggregate contended, recovered and exhausted lock counts without payloads or raw diagnostics. Counter writes do not wait for a busy SQLite database, so these counts are lower bounds and an omitted counter does not alter the pending delivery. Comment polling shares its shorter budget with child requests and suppresses transient output in the host callback.';
 c: 'Before signing POST /tasks/{id}/turn, the CLI removes the local project, ticket, generation, origin and signer fields. It preserves the claim reference and turn update fields and inserts the lease token from the local keystore.';
 c: 'If delivery stops before local acknowledgement, explicit retry sends the same pending payload. Explicit retry skips a locally acknowledged delivery.';
+c: 'The six Codex hook handlers use distinct Tix status messages for turn outcome, comments, session start, claimed context, prompt activity and subagent start.';
   r:seeAlso :verification, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
-i: <AGENTS.md>, h:README.md, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
+i: <AGENTS.md>, h:README.md, h:hooks\/hooks.json, recoveryFollowup:integrations\/agent-turn\/scripts\/tix_command.py,
   recoveryLockCounters:integrations\/agent-turn\/scripts\/turn-update.py, cliRecovery:integrations\/agent-turn\/scripts\/trace_context.py,
   d:tasks.rs, cl:agent.rs;
 t: qa:worktree_identities.py, qa:plugin_discovery.py, qa:agent_turn.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:, cl:agent.rs, qa:credential_gc.py, rc:.
 
-:hostTurnHooks r:seeAlso :claimantArtifactReviewReadiness.
+:hostTurnHooks r:seeAlso :claimantArtifactReviewReadiness, :codexHookUpgradeReview.
 
 :claimantArtifactReviewReadiness a k:;
 u: :hostTurnHooks;
@@ -1629,7 +1679,7 @@ i: h:scripts\/agent-launch.py, h:scripts\/worker_loop.py, h:scripts\/intake.py, 
   h:scripts\/turn-update.py, h:hooks.json, h:hooks\/hooks.json;
 c: 'For bound launches, the startup hook records a private marker for the current launch. Stop delivery and a successful host exit require the marker.';
 t: qa:agent_turn.py, ac:;
-r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntake, :freshTixIntakeChange.
+r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntake, :freshTixIntakeChange, :resumableRdfPublication.
 
 :workflowRoleStartupIntake a k:;
 u: :agentWorkflows;
@@ -1637,13 +1687,15 @@ l: 'Give each role actionable first input';
 c: 'At startup and after a role handoff, the first input gives the agent its role, assignment or queue and the signed commands to find the next relevant information. It names available tix and proposal IDs, explains which result fields to inspect and how to proceed from an empty page or queue. Claimed work points to assignment, current status, later comments, authorized specification and pinned rules. Reviewer, approver, coordinator and integrator guidance uses each role’s independent signer and scope.';
 c: 'Qualification observes the actual first input of a fresh host, executes the advertised reads under its scoped signer and includes missing or unreadable evidence. Signed snapshot assembly and hook startup records support diagnosis.';
 c: 'A generic supervised Codex worker receives exactly tix claim-next --wait as its first user input. Omit a custom prompt to select this entry point. The worker launch probes CLI support before claiming. The developer context gives project and revision, available phase and historical decision pointers, and private snapshot selectors for pinned rules and the authorized repository specification. It points to the canonical specification source when present, reports missing or unreadable sources explicitly, and keeps the complete authorized material in a private mode 0600 file.';
+c: 'In agent-turn 0.13.0, generic worker input gives the on-demand reader for an authorized staged canonical specification. An inline canonical specification uses the private snapshot selector. A negotiated detached-review-v1 claim also gives the commands to prepare review and hold.';
 c: 'Under an inherited turn binding, claim-next reads the exact active assignment under the current signer through signed status, task, context and ontology intake reads. It checks the project, signer, claim and generation, effective revision and consistent read scope across pages. Its read-only response omits lease custody material and leaves the lease and queue unchanged. An explicit request to create another binding is rejected. Unbound claim-next still claims or waits for eligible work.';
+c: 'For a verified tix, reviewer and integrator guidance gives the signed detached-review read when there is no explicit legacy review turn ID. An explicit legacy turn ID selects its exact review-readiness read.';
 c: 'The role guidance helper builds read-only command lists for a reviewer, approver, coordinator, integrator or ontology reviewer from already verified role inputs. A signed proposal inspection supplies guidance for that exact proposal. A launcher using the helper includes the guidance in the first input and supplies the signed evidence itself when the independent host has no signing session.';
 i: <AGENTS.md#give-each-workflow-agent-its-next-tix-commands>, h:scripts\/intake.py, h:scripts\/intake-hook.py,
   h:scripts\/agent-launch.py, h:scripts\/codex_preflight.py, h:scripts\/role_guidance.py, cl:agent.rs, cl:main.rs, h:scripts\/review-apply.py,
   h:README.md\#give-a-scoped-role-its-next-tix-commands;
 t: qa:codex_first_prompt.py, qa:agent_turn.py, qa:bound_claim_next.py, qa:test_role_guidance.py, qa:test_review_apply.py;
-r:seeAlso :boundHostIntake, :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntakeChange.
+r:seeAlso :boundHostIntake, :currentOntologyIntake, :supervisedWorkerLoop, :resumableRdfPublication, :ordinaryDetachedWorkerHandoff, :workflowRoleStartupIntakeChange.
 
 :workerCredentialLifecycle a k:;
 u: :signingProfiles;
@@ -1668,14 +1720,32 @@ r:seeAlso :workerCredentialLifecycle, :poolLeaseKeyLifetimeChange, <https://gith
 :supervisedWorkerLoop a k:;
 u: :agentWorkflows;
 l: 'Start a fresh headless session after acknowledged completion';
-c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed tix read checks before turn launch. Each claimed tix receives freshly assembled authorized intake and its public claim binding. Completion preparation applies to that binding. A successful exit, acknowledged outbox completion and completed service status gate removal of tix state and launch of a fresh process. Incomplete bindings, including after a failed intake, remain available for recovery. An optional count bounds the loop.';
+c: 'The supervisor takes a profile, pinned identity or enrolled worktree and an absolute private state directory. One signing session spans its claim wait, hosts and hooks. Managed Codex workers must pass the executor preflight before claiming and the bound signer, lease and signed tix read checks before turn launch. Each claimed tix receives freshly assembled authorized intake and its public claim binding. Completion preparation applies to that binding. A successful exit and signed completed status gate launch of a fresh process. The supervisor also verifies acknowledged terminal delivery or reads the signed completion for the effective revision and original generation and signer. Incomplete bindings, including after a failed intake, remain available for recovery. An optional count bounds the loop.';
 c: 'While a bound host is attached, the launcher renews its lease under the original signing session within bounded request deadlines. On an incomplete exit the supervisor retains the binding and available private exit record for review with signed tix status.';
+c: 'After clean direct CLI completion, the supervisor reads the authorized effective revision. The signed completion must match the original generation and signer, and the effective revision must be at least the original claim revision. Unaccepted informational updates retain their outcome in a private completed-claim archive. A pending or rejected state change or a different completion generation keeps the binding for recovery.';
 c: 'A host killed before or after Stop leaves its original binding and exit record. The supervisor makes no successor claim, even when Stop received acknowledgement for completion.';
 r:seeAlso :managedCodexSignerPreflight, :boundHostIntake, :boundHostActivity, :boundHostLeaseRenewal;
 i: h:scripts\/worker_loop.py,
   h:scripts\/agent-launch.py, h:scripts\/turn-update.py,
   h:README.md\#run-a-headless-worker;
-t: qa:agent_turn.py, qa:live_agent_turn.py.
+t: qa:agent_turn.py, qa:live_agent_turn.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh.
+
+:supervisedWorkerLoop r:seeAlso :ordinaryDetachedWorkerHandoff.
+
+:ordinaryDetachedWorkerHandoff a k:;
+u: :agentWorkflows;
+l: 'Release the ordinary builder after an acknowledged handoff';
+c: 'For a supported ordinary claim, the supervised launcher requires detached-review-v1 from both the local CLI capability command and signed service discovery. The local command works without project resolution, a signer or network access. The worker can prepare review with an exact artifact head or prepare a hold with a named successor and evidence. Under this capability, review-ready prepares a release for the supervisor. Preparation stores a stable operation ID under the private bound generation and work revision. A CLI or service without the capability retains the established claim review path.';
+c: 'The supervisor requires a clean host exit, acknowledged informational Stop, and durable enqueue and acknowledged delivery of final activity before arming the stored release. A final file write that fails transiently gets one retry of the deferred batch. Failed final enqueue or abnormal collector termination leaves the handoff unarmed. Durably recorded and delivered coverage gaps account for unavailable observation. It submits the exact operation and verifies a durable receipt for the same task, claim, generation and revision. The slot starts a fresh host only after that acknowledgement. A crash before arming retains the binding. On restart, the same signer replays the exact armed operation through the CLI so successful acknowledgement also retires the old local lease custody. A matching signed receipt readback can authorize another exact replay. If release conflicts, the exact receipt is absent, and fresh signed task and role status exclude the original generation and effect, the launcher quarantines the original local evidence and stops that invocation. Ambiguous failures remain armed. If the restarted CLI lacks the transport capability, the launcher preserves the armed operation, sends no release and stops before dispatch.';
+c: 'For fresh submission, the service checks current claim authority, the signed ordinary task lease, exact token, claim generation, current work revision and handoff selector. It records the role checkpoint and receipt, releases the old lease and projects the new status in the same operation. Signed receipt lookup uses the stable operation ID, original signer, current read authority and the authority for the recorded role action. Exact replay uses the same operation ID. Awaiting review, reviewing, held and accepted tasks stay outside builder claims. Work under an existing managed workflow pin retains its separate lifecycle.';
+c: 'An independent scoped approver can acquire a review lease for the exact checkpoint. The reviewer uses its current review generation to accept or request changes. Changes requested restore builder eligibility through a new claim. Review expiry restores review eligibility. A named successor with scoped read and write authority can resume an evidenced hold. An authorized coordinator can recover a hold if the named authority was revoked. Accepted review awaits an independent scoped integrator. Closeout binds the exact artifact, work revision and signed merge evidence. The integrator verifies the repository evidence outside the service. The signed role queue returns pages in task path order within current read and role scopes and uses the last returned canonical task path as the continuation cursor.';
+c: 'A configured private shared checkpoint directory enables a self-contained Git bundle for the selected commit from a clean worktree. The default cap is 256 MiB. A configured cap must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository, then adds the bundle location and SHA-256 to the signed evidence. Keep that directory available to the authorized reviewer and integrator.';
+i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_loop.py, h:scripts\/agent-launch.py,
+  h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
+  h:README.md, cl:agent.rs, d:task_detached_review.rs, m:0045_detached_claim_review.sql;
+t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>;
+r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
+  <https://github.com/Epiphytic/tixology/pull/89/files>.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
@@ -1701,6 +1771,7 @@ t: qa:agent_turn.py, qa:codex_preflight_contract.py.
 u: :tasks;
 l: 'Claim revision acknowledgment and force takeover';
 c: 'Acquisition pins the exact tix and readable specifications. The holder edits with current write access, revision and lease token. The narrowest live claim grant, then stable ID, fixes the authorization ancestry, including projected deployment grants. A writer on that live chain can supersede a proposal or withdraw their own. Revoking its recorded author authority retires a pending proposal without blocking the holder. The holder must acknowledge the exact pending revision before another edit or completion. Ordinary peers can append comments through the turn cursor. Force requires read, write and claim, plus reassignment authority when the assignee changes. It revokes affected handoff grants, rechecks eligibility and rotates token and generation. The archive exposes authorized, paginated tix and context snapshots.';
+c: 'An authorized signed read of /tasks/{id}/revision/effective selects the effective work revision and its completion record. It uses the same read authority and filtering as the numbered revision route.';
 c: 'Under the workflow-role-preview feature, revision readback can use the applied preview.9 receipt as completion evidence for the exact revision. That completion evidence identifies the attempt and the closeout and integration events.';
 i: <crates/domain/src/workflow_integration_preview/closeout.rs>;
 t: <crates/domain/tests/workflow_integration_storage/closeout.rs>, qa:workflow_closeout_preview.py;
@@ -1754,16 +1825,24 @@ r:seeAlso :hostDeliveryQualification.
 :hostDeliveryQualification a k:;
 u: :verification;
 l: 'Synthetic qualification of ordered host request inputs';
-c: 'The in-memory QA fixture projects decoded synthetic request events in system and message order, associates child attempts with an explicit handoff map, preserves separate request attempt IDs, and retains only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps. Phase P still requires an authentic Claude child join and pre-persistence redaction evidence from a first receiver, plus qualifying assembled delivery evidence for Codex.';
+c: 'The in-memory QA fixture projects decoded synthetic request events in system and message order, associates child attempts with an explicit handoff map, preserves separate request attempt IDs, and retains only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps. Phase P still requires an authentic Claude child join and pre-persistence redaction evidence from a first receiver, plus qualifying assembled delivery evidence for managed Codex providers. The disposable Codex provider probe qualifies a synthetic parent and child run.';
 i: qa:host_delivery_contract.py;
 t: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md;
-r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery,:claudeOtlpMetadataPreflight.
+r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery,:claudeOtlpMetadataPreflight, :codexDisposableProviderDelivery.
+
+:codexDisposableProviderDelivery a k:;
+u: :hostDeliveryQualification;
+l: 'Observe a disposable Codex provider request';
+c: 'Run Codex with a loopback Responses provider and synthetic inputs. Match a child thread and turn to its parent thread and turn. Preserve approved input text in delivery order with SHA-256 digests. Bound the incoming request before reading it. Mark each omitted document span around an approved fixture line. Redact tool payloads and the opaque child handoff before encoding. Verify the exact synthetic handoff marker and retain only its Boolean match. Report incremental input and missing correlation as gaps. The probe qualifies the disposable provider only.';
+i: qa:codex_delivery_probe.py, qa:host_delivery_contract.py;
+t: qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md;
+r:seeAlso :codexDisposableDeliveryChange.
 
 :claudeOtlpMetadataPreflight a k:;
 u: :hostDeliveryQualification;
 l: 'Claude Code metadata-only OTLP preflight';
 c: 'The QA preflight starts a disposable Claude Code session and sets its launcher content logging flags to off. Managed settings can override launcher flags. A receiver on 127.0.0.1 processes OTLP logs in memory. The preflight requires a successful session and a user_prompt event with the random probe marker. It rejects recognized body events and unredacted content attributes in matching records. It rejects unknown attributes on the matching user_prompt event. It discards session output and received event data.';
-c: 'Keep inline request bodies disabled until an authorized disposable profile or host permits loopback export and the metadata preflight succeeds. Phase P requires Claude parent and child request evidence with a verified handoff and redaction before persistence. Codex requires evidence of assembled requests before raw persistence. The Phase P exit gate also requires completion, retry, timing, and profiling overhead evidence from real host runs. Phase 0 starts after the Phase P exit gate passes.';
+c: 'Keep inline request bodies disabled until an authorized disposable profile or host permits loopback export and the metadata preflight succeeds. Phase P requires Claude parent and child request evidence with a verified handoff and redaction before persistence. Managed Codex delivery requires evidence of assembled requests before raw persistence. The Phase P exit gate also requires completion, retry, timing, and profiling overhead evidence from real host runs. Phase 0 starts after the Phase P exit gate passes.';
 i: qa:claude_delivery_preflight.py;
 t: qa:test_claude_delivery_preflight.py, qa:host-delivery-contract.md;
 r:seeAlso :requireClaudeOtlpMetadataPreflight.
@@ -1868,7 +1947,7 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :rdfImports r:seeAlso :planRepeatableRdfUpload, :planAtomicRdfPublication.
 :reviewedProposals r:seeAlso :planAtomicRdfPublication.
 :context r:seeAlso :planDepthLimitedRdfRetrieval.
-:currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval.
+:currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval, :resumableRdfPublication.
 
 
 :agentWorkflows r:seeAlso :queueRecoveryGuidance, :workflowPluginQualification.
@@ -1894,9 +1973,11 @@ r:seeAlso :phasedCoordinatorGuidance, :reviewedWorkflowQueueRecoveryChange.
 u: :agentWorkflows;
 l: 'Workflow package and harness plugin conformance';
 c: 'The conformance tests require a named path and expected version and digest for each shipped Turtle package. They check both intake paths through terminal closeout, including the next state, adapter operation and required evidence. They check each combination of the phase readiness, current revision and reviewer independence inputs for each transition. They check denial for an incorrect role, an out-of-order event, an automatic event or missing evidence. The host tests run the launcher and Stop hook with a controlled CLI. They check host death before and after Stop, retry of a pending payload and no repeat delivery after local acknowledgement. They use private binding files with mode 0600, including when release checks run with umask 0002.';
+c: 'The declared submit fixtures check the handoff from artifact-ready to ontology-ready. They check the operation, evidence, stale revision denial, incorrect role denial and denial of a submit event in the next state.';
 c: 'The draft runtime has separate signed CLI tests on native SQLite and local workerd for artifact approval and receipt replay. The CLI checks the exact local Git commits and patch before it signs the review. W2c plans complete qualification of durable per-tix state, lease-generation checks for package transitions and replay with server receipts on both hosts. The planned suite covers fresh-process replay after interruption at commit, reply and notification boundaries. It covers disconnect, duplicate delivery, stale revisions, expired leases and both settings for optional gates. It compares authoritative state, exact revision, successor role, queue membership and counts of evidence records and receipts across Rust transitions and supported adapters. The W2b activation check for shipped and user-supplied packages and plugins remains planned. It requires declared states, roles and test fixtures for role boundaries. W5 plans the full qualification suite and a Lean pilot that compares model and Rust traces for a unique next role, exclusion of stale leases and idempotent replay under explicit assumptions.';
 i: <AGENTS.md#qualify-workflow-packages-and-harness-plugins>, <crates/workflow/README.md>, rc:, queueRecoveryPlan:\#plugin-conformance-and-proof-pilot;
-t: <crates/workflow/tests/handoff_conformance.rs>, qa:agent_turn.py, q:repository_ontology.rs, w2Review:qa\/tests\/workflow_runtime.rs;
+t: <crates/workflow/tests/handoff_conformance.rs>, <crates/workflow/tests/declared_handoff_conformance.rs>,
+  qa:agent_turn.py, q:repository_ontology.rs, w2Review:qa\/tests\/workflow_runtime.rs;
 c: 'The preview.3 harness uses signed HTTP requests on both host types and verifies review with the real CLI and local Git. It checks exact signed evidence across upgrades from schema 26 and schema 27. The signed profile checks the attempt limit, old receipt fences and recovery across six host restart boundaries.';
 t: q:workflow_role_preview.rs, qa:workflow_role_preview.py, qa:workflow_rework_profile.py;
 c: 'The preview.6 harness tests signed pre-intake authorization, independent intake and inherited review and rework on native SQLite and local workerd. It replays the original results after three host deaths and checks the version 30 upgrade with an earlier pin.';
@@ -1912,10 +1993,10 @@ r:seeAlso :queueRecoveryGuidance, :workflowPackageEvaluation, :workflowBoundaryF
 :reviewedPullRequestIntegration a k:;
 u: :verification;
 l: 'Authorization to merge a reviewed pull request';
-c: 'The maintainer authorizes a GitHub pull request merge after Claude reviews the current changes, blocking findings are resolved and required tests pass. Verify the remote pull request head and make the merge conditional on that head. Respect branch protection and explicit holds.';
+c: 'The maintainer authorizes a GitHub pull request merge after the current changes receive review under the repository verification policy, blocking findings are resolved and required tests pass. Verify the remote pull request head and make the merge conditional on that head. Respect branch protection and explicit holds.';
 i: <AGENTS.md#branch-finishing-preference>, <AGENTS.md#build-and-review-preferences>;
 t: q:repository_ontology.rs;
-r:seeAlso :authorizeReviewedPullRequestMerge.
+r:seeAlso :authorizeReviewedPullRequestMerge, :applyCurrentRepositoryReviewerPolicy.
 
 :workflowRuntimePinning r:seeAlso :workflowBuilderRoleLeasePreview.
 

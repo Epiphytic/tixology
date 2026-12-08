@@ -17,8 +17,12 @@ class RoleGuidance(unittest.TestCase):
         self.assertIn(f"tix request GET /tasks/build-1/review-readiness/{REVIEW_TURN}", result)
         self.assertNotIn("approvals", result)
 
-    def test_legacy_reviewer_has_no_detached_hint(self):
-        self.assertNotIn("review-readiness", next_information("reviewer", task="build-1"))
+    def test_reviewer_and_integrator_without_turn_id_read_detached_review(self):
+        for role in ("reviewer", "integrator"):
+            with self.subTest(role=role):
+                result = next_information(role, task="build-1")
+                self.assertIn("tix request GET /tasks/build-1/detached-review", result)
+                self.assertNotIn("review-readiness", result)
 
     def test_approver_reads_exact_proposal_and_current_target(self):
         result = next_information("approver", task="build-1", proposal="proposal-1")

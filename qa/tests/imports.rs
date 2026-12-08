@@ -67,6 +67,42 @@ fn original_beads_release_is_an_idempotent_seven_issue_import() {
 }
 
 #[test]
+#[ignore = "requires the signed exports produced by qa/rdf_stage.py"]
+fn staged_repository_exports_match_canonical_sources() {
+    let exports = std::env::var_os("TIXOLOGY_TEST_RDF_STAGE_EXPORTS")
+        .expect("use qa/run.py or supply the output directory from qa/rdf_stage.py");
+    let directory = std::path::PathBuf::from(exports);
+    let graph = |content: &[u8]| {
+        RdfParser::from_format(RdfFormat::Turtle)
+            .for_slice(content)
+            .collect::<Result<HashSet<_>, _>>()
+            .unwrap()
+    };
+    for (name, source) in [
+        (
+            "history.ttl",
+            include_bytes!("../../docs/ontology/history.ttl").as_slice(),
+        ),
+        (
+            "specification.ttl",
+            include_bytes!("../../docs/ontology/specification.ttl").as_slice(),
+        ),
+        (
+            "worker-specification.ttl",
+            include_bytes!("../../docs/ontology/specification.ttl").as_slice(),
+        ),
+    ] {
+        let expected = graph(source);
+        let actual = graph(&std::fs::read(directory.join(name)).unwrap());
+        assert_eq!(expected.len(), actual.len(), "{name}");
+        assert!(
+            expected == actual,
+            "{name} must contain exactly the canonical graph"
+        );
+    }
+}
+
+#[test]
 fn repository_graphs_round_trip_as_turtle() {
     let p = Project::new();
     p.bootstrap();
@@ -760,4 +796,57 @@ fn signed_workflow_review_preserves_the_reviewed_import_revision() {
     import(&source, 409);
     let node = p.check(1, "GET", &format!("/nodes/{id}"), None, 200);
     assert_eq!(node["title"], "Reviewed title");
+}
+
+#[test]
+fn staged_parts_reject_bad_ntriples_and_wrong_counts_before_storage() {
+    use sha2::{Digest, Sha256};
+
+    let p = Project::new();
+    p.bootstrap();
+    let base = "/imports/rdf-stage";
+    let statement = b"<urn:s> <urn:p> <urn:o> .\n";
+    let duplicate = [statement.as_slice(), statement.as_slice()].concat();
+    let mut outcomes = Vec::new();
+    for (source, part, declared, status) in [
+        ("bad-syntax", b"<urn:s> <urn:p> .\n".as_slice(), 1u32, 400),
+        ("too-few-lines", statement.as_slice(), 2, 400),
+        ("too-many-lines", duplicate.as_slice(), 1, 400),
+        ("duplicate-lines", duplicate.as_slice(), 2, 200),
+    ] {
+        let mut manifest = b"TIXRDF11".to_vec();
+        manifest.extend(0u32.to_be_bytes()); // No external base.
+        manifest.extend(1u32.to_be_bytes()); // One part.
+        manifest.extend((part.len() as u32).to_be_bytes());
+        manifest.extend(declared.to_be_bytes());
+        manifest.extend(Sha256::digest(part));
+        let encoded = manifest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let stage = p.check(
+            1,
+            "POST",
+            base,
+            Some(json!({"destination":"/spec/repository/","source":source,
+                       "expected_version":0,"manifest":encoded})),
+            200,
+        );
+        let upload = format!("{base}/{}", stage["id"].as_str().unwrap());
+        let route = format!("{upload}/parts/0");
+        let auth = p.signed(1, "POST", &route, part);
+        let (actual, result) = p.send("POST", &route, part, Some(&auth));
+        let expected_missing = if status == 200 { json!([]) } else { json!([0]) };
+        let missing = p.check(1, "GET", &upload, None, 200)["missing"].clone();
+        outcomes.push((source, actual, status, missing, expected_missing, result));
+        p.check(1, "POST", &format!("{upload}/abort"), None, 200);
+    }
+    assert!(
+        outcomes
+            .iter()
+            .all(|(_, actual, status, missing, expected, _)| {
+                actual == status && missing == expected
+            }),
+        "{outcomes:?}"
+    );
 }

@@ -32,6 +32,10 @@ enum Status {
     Open,
     Claimed,
     Completed,
+    AwaitingReview,
+    Reviewing,
+    Held,
+    Accepted,
 }
 
 impl Status {
@@ -40,6 +44,10 @@ impl Status {
             Self::Open => "open",
             Self::Claimed => "claimed",
             Self::Completed => "completed",
+            Self::AwaitingReview => "awaiting_review",
+            Self::Reviewing => "reviewing",
+            Self::Held => "held",
+            Self::Accepted => "accepted",
         }
     }
 }
@@ -90,6 +98,10 @@ impl WatchFilter {
                         "open" => Status::Open,
                         "claimed" => Status::Claimed,
                         "completed" => Status::Completed,
+                        "awaiting_review" => Status::AwaitingReview,
+                        "reviewing" => Status::Reviewing,
+                        "held" => Status::Held,
+                        "accepted" => Status::Accepted,
                         _ => return Err(Failure::bad_request("invalid watch status")),
                     });
                 }
@@ -286,7 +298,7 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
     let queue_schema = db
         .query(
             "SELECT name FROM sqlite_schema
-         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins')",
+         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins', 'task_detached_review')",
             &[],
         )
         .map_err(|_| Failure::internal())?;
@@ -310,12 +322,20 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         } else {
             ""
         };
+        let detached_gate = if queue_schema
+            .iter()
+            .any(|row| row["name"] == "task_detached_review")
+        {
+            concat!(" AND ", crate::tasks::detached_review_gate!())
+        } else {
+            ""
+        };
         rows.extend(
             db.query(
                 &format!(
                     "SELECT n.id, n.path, 'ready' AS status
              FROM task_queue_dirty changed JOIN nodes n ON n.id = changed.task_id
-             WHERE n.task_open = 1 {gate}{workflow_gate}
+             WHERE n.task_open = 1 {gate}{workflow_gate}{detached_gate}
                AND NOT EXISTS (SELECT 1 FROM task_leases l WHERE l.task_id = n.id)
                AND NOT EXISTS (
                    SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id

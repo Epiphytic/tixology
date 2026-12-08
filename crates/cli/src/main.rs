@@ -11,6 +11,7 @@ mod init;
 mod keystore;
 mod lifecycle;
 mod oidc;
+mod rdf_import;
 mod rdf_preflight;
 mod recovery_budget;
 mod retry;
@@ -347,6 +348,9 @@ enum Command {
         /// Validate Turtle locally and print its v1 manifest and raw SHA-256
         #[arg(long)]
         preflight: bool,
+        /// Give a deliberate new multipart Turtle publication a distinct retry identity
+        #[arg(long, conflicts_with = "preflight")]
+        operation: Option<String>,
     },
     /// Export the readable graph using a JSON selection file (- for stdin)
     Export {
@@ -380,7 +384,7 @@ enum Command {
         #[arg(long, required_unless_present = "task")]
         branch: Option<String>,
         /// Stream only events with this status
-        #[arg(long, value_parser = ["open", "claimed", "completed"])]
+        #[arg(long, value_parser = ["open", "claimed", "completed", "awaiting_review", "reviewing", "held", "accepted"])]
         status: Option<String>,
     },
     /// Claim the next available task
@@ -451,8 +455,15 @@ enum Command {
     Subagent(agent::SubagentCommand),
     /// Apply an authenticated hook update from standard input
     TurnUpdate {
-        #[arg(long, required = true)]
+        #[arg(
+            long,
+            required_unless_present = "capabilities",
+            conflicts_with = "capabilities"
+        )]
         stdin: bool,
+        /// Print supported hook protocols without selecting a signer
+        #[arg(long)]
+        capabilities: bool,
     },
     /// Assign a task to a new principal
     Reassign { id: String, assignee: String },
@@ -522,6 +533,7 @@ struct Request {
     method: Method,
     route: String,
     body: Option<Zeroizing<Vec<u8>>>,
+    content_type: &'static str,
 }
 
 const WORKFLOW_ACTIVATIONS: &str = "/workflow/activations";
@@ -579,6 +591,7 @@ impl Request {
             method,
             route: route.into(),
             body: body.map(Zeroizing::new),
+            content_type: "application/json",
         }
     }
 
@@ -905,6 +918,7 @@ impl Command {
 
 enum ImportPreparation {
     Request(Request),
+    Stage(rdf_import::StagedImport),
     Preflight(Value),
 }
 
@@ -919,6 +933,7 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
         updated_at,
         base,
         preflight,
+        operation,
     } = command
     else {
         return Ok(None);
@@ -936,8 +951,21 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
     if *preflight && format != "turtle" {
         return Err("--preflight requires turtle input".into());
     }
+    if operation.is_some() && format != "turtle" {
+        return Err("--operation requires turtle input".into());
+    }
 
-    let content = if format == "turtle" {
+    let mut metadata = json!({"destination": destination, "source": source});
+    if let Some(value) = policy {
+        metadata["policy"] = value.as_str().into();
+    }
+    if let Some(value) = updated_at {
+        metadata["updated_at"] = value.as_str().into();
+    }
+    let mut envelope = metadata.clone();
+    envelope["format"] = format.as_str().into();
+
+    if format == "turtle" {
         let raw = rdf_preflight::read_source(input_reader(file)?)?;
         if *preflight {
             let mut prepared = rdf_preflight::PreparedTurtle::pack(&raw, base.as_deref())?;
@@ -947,29 +975,36 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
                 "raw_sha256": hex::encode(raw_sha256(raw.as_bytes())?),
             }))));
         }
-        rdf_preflight::legacy_content(raw, base.as_deref())?
-    } else {
-        String::from_utf8(read_input(file)?)?
-    };
-    let mut envelope =
-        json!({"format": format, "destination": destination, "source": source, "content": content});
+        if operation.is_none()
+            && let Some(content) = rdf_preflight::legacy_content(&raw, base.as_deref())?
+        {
+            envelope["content"] = content.as_ref().into();
+            let body = serde_json::to_vec(&envelope)?;
+            if body.len() <= MAX_BODY {
+                return Ok(Some(ImportPreparation::Request(Request::new(
+                    Method::POST,
+                    "/imports",
+                    Some(body),
+                ))));
+            }
+        }
+        let packed = rdf_preflight::PreparedTurtle::pack(&raw, base.as_deref())?;
+        if let Some(operation) = operation {
+            validate_id(operation)?;
+            metadata["operation"] = operation.as_str().into();
+        }
+        return rdf_import::StagedImport::new(metadata, packed)
+            .map(ImportPreparation::Stage)
+            .map(Some);
+    }
+
+    envelope["content"] = String::from_utf8(read_input(file)?)?.into();
     if *sync {
         envelope["sync"] = true.into();
     }
-    if let Some(value) = policy {
-        envelope["policy"] = value.as_str().into();
-    }
-    if let Some(value) = updated_at {
-        envelope["updated_at"] = value.as_str().into();
-    }
     let body = serde_json::to_vec(&envelope)?;
     if body.len() > MAX_BODY {
-        return Err(if base.is_some() {
-            "Turtle import envelope with resolved IRIs exceeds 64 KiB"
-        } else {
-            "import envelope exceeds 64 KiB"
-        }
-        .into());
+        return Err("import envelope exceeds 64 KiB".into());
     }
     Ok(Some(ImportPreparation::Request(Request::new(
         Method::POST,
@@ -1119,7 +1154,7 @@ fn http_exchange(
                 match request.body.as_ref() {
                     Some(body) => agent.run(
                         outgoing
-                            .header(CONTENT_TYPE, "application/json")
+                            .header(CONTENT_TYPE, request.content_type)
                             .body(body.as_slice())
                             .map_err(input_error)?,
                     ),
@@ -1254,6 +1289,16 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::TurnUpdate {
+        capabilities: true, ..
+    } = &options.command
+    {
+        let capabilities = json!({"protocols": [agent::DETACHED_REVIEW_PROTOCOL]});
+        return match writeln!(io::stdout().lock(), "{capabilities}") {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     if let Command::ActivityWatchFiles { root, git_dir } = &options.command {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let result = activity_watch_files::run(root, git_dir.as_deref());
@@ -1378,8 +1423,7 @@ fn run(
         Some(ImportPreparation::Preflight(report)) => {
             return writeln!(io::stdout().lock(), "{report}").map_err(failure);
         }
-        Some(ImportPreparation::Request(request)) => Some(request),
-        None => None,
+        other => other,
     };
     #[cfg(not(target_os = "macos"))]
     if let Command::Session(session::Control::Run {
@@ -1689,9 +1733,16 @@ fn run(
             options.profile.as_deref().or(site_profile.as_deref()),
         );
     }
-    if let Some(request) = import {
-        let url = request.url(&origin, &project).map_err(input_error)?;
-        return send(request, url, &credentials);
+    match import {
+        Some(ImportPreparation::Request(request)) => {
+            let url = request.url(&origin, &project).map_err(input_error)?;
+            return send(request, url, &credentials);
+        }
+        Some(ImportPreparation::Stage(upload)) => {
+            return upload.publish(&origin, &project, &credentials);
+        }
+        Some(ImportPreparation::Preflight(_)) => unreachable!("preflight already returned"),
+        None => {}
     }
     let command = agent::dispatch(options.command, &origin, &project, &credentials)?;
     let Some(command) = command else {
@@ -1836,6 +1887,7 @@ mod agent_command_tests {
             vec!["approve", "p1"],
             vec!["suggest", "-"],
             vec!["turn-update", "--stdin"],
+            vec!["turn-update", "--capabilities"],
             vec![
                 "subagent",
                 "new",

@@ -20,6 +20,57 @@ PLUGIN = Path(__file__).resolve().parents[1] / "integrations/agent-turn"
 HOOK = PLUGIN / "scripts/turn-update.py"
 
 
+class LargeOntologyIntake(unittest.TestCase):
+    def test_staged_ontology_uses_signed_part_reads_without_prompt_data(self):
+        with tempfile.TemporaryDirectory() as state:
+            state = Path(state)
+            context = state / "context.json"
+            route = "/imports/rdf-stage/read"
+            turtle = '<urn:large:subject> <urn:large:predicate> "staged content" .\n'
+            source = {
+                "destination": "/spec/repository/", "source": "specification", "version": 7,
+                "delivery": {"protocol": "rdf-stage-v1", "route": route, "parts": 2,
+                             "bytes": 2 * len(turtle.encode())},
+            }
+            binary = state / "tix"
+            binary.write_text(
+                f"#!{sys.executable}\n"
+                "import json, os, sys\n"
+                f"assert sys.argv[1:] == ['request', 'POST', {route!r}, '--json', '-']\n"
+                "query = json.load(sys.stdin)\n"
+                f"assert query == dict(destination={source['destination']!r}, source='specification', "
+                "version=7, part=query['part'])\n"
+                "if query['part'] == 1 and os.getenv('TEST_DENY_LAST'):\n"
+                "    sys.exit(1)\n"
+                f"print(json.dumps(dict(**query, turtle={turtle!r}, "
+                "next_part=1 if query['part'] == 0 else None)))\n"
+            )
+            binary.chmod(0o700)
+            env = {**os.environ, "PYTHONPATH": str(PLUGIN / "scripts"),
+                   "TIXOLOGY_CLAIM_CONTEXT": str(context), "TIXOLOGY_TURN_BINARY": str(binary)}
+            payload = {"task": {"id": "job"}, "context": {},
+                       "intake": {"project_ontologies": [source], "decisions": [], "specifications": []}}
+            prepared = subprocess.run(
+                [sys.executable, "-c",
+                 "import json, sys; from pathlib import Path; from intake import save_payload, start_content; "
+                 "path = Path(sys.argv[1]); save_payload(path, json.load(sys.stdin)); print(start_content(path))",
+                 context],
+                input=json.dumps(payload), env=env, capture_output=True, text=True, check=True,
+            )
+            self.assertIn("read-ontology.py", prepared.stdout)
+            self.assertNotIn("staged content", prepared.stdout)
+            self.assertEqual(context.stat().st_mode & 0o777, 0o600)
+            command = [sys.executable, PLUGIN / "scripts/read-ontology.py",
+                       "--destination", "/spec/repository/", "specification"]
+            accepted = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertEqual(accepted.stdout, turtle * 2)
+            denied = subprocess.run(command, env={**env, "TEST_DENY_LAST": "1"},
+                                    capture_output=True, text=True)
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertEqual(denied.stdout, "")
+
+
 class AgentTurn(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -55,6 +106,9 @@ class AgentTurn(unittest.TestCase):
             "    os.execvpe(command[0], command, {**os.environ, 'TEST_SESSION_ACTIVE': '1', 'TIXOLOGY_SESSION_SOCKET': '/fake', 'TIXOLOGY_SESSION_CAPABILITY': 'fake'})\n"
             "if os.environ.get('TEST_REQUIRE_SESSION') and sys.argv[1:3] != ['credentials', 'workspace']:\n"
             "    assert os.environ.get('TEST_SESSION_ACTIVE') == '1'\n"
+            "if sys.argv[1:] == ['turn-update', '--capabilities']:\n"
+            "    if os.environ.get('TEST_STOCK_HANDOFF_CLI'): sys.exit(2)\n"
+            "    print(json.dumps({'protocols': ['detached-review-v1']})); sys.exit(0)\n"
             "if sys.argv[1:] == ['pubkey']:\n"
             "    print('a' * 64)\n"
             "    sys.exit(0)\n"
@@ -72,7 +126,7 @@ class AgentTurn(unittest.TestCase):
             "        print(json.dumps({'binding': body}))\n"
             "    else:\n"
             "        event = body['events'][0]\n"
-            "        if event['type'] == 'run_end' and os.environ.get('TEST_ACTIONS_COMPLETE'):\n"
+            "        if event['type'] == 'run_end' and (os.environ.get('TEST_ACTIONS_COMPLETE') or os.environ.get('TEST_HANDOFF_REJECT_FLUSH')):\n"
             "            print('tix: HTTP 409 Conflict', file=sys.stderr)\n"
             "            print(json.dumps({'code': 'action_stale_claim'}), file=sys.stderr)\n"
             "            sys.exit(1)\n"
@@ -116,14 +170,28 @@ class AgentTurn(unittest.TestCase):
             "    assert '--wait' in sys.argv\n"
             "    path = Path(sys.argv[sys.argv.index('--turn-binding') + 1])\n"
             "    with calls.open('a') as log: print(path, file=log)\n"
-            "    ticket = 'ticket-' + str(len(calls.read_text().splitlines()))\n"
+            "    resumed = bool(os.environ.get('TEST_RESUME_FIRST'))\n"
+            "    ticket = 'ticket-1' if resumed else 'ticket-' + str(len(calls.read_text().splitlines()))\n"
             "    binding = dict(project='p', ticket=ticket, claim=ticket)\n"
             "    if os.environ.get('TEST_ACTIONS_LOG'):\n"
             "        binding.update(origin='https://example.invalid', signer='a' * 64, generation='b' * 64)\n"
             "    path.write_text(json.dumps(binding))\n"
             "    path.chmod(0o600)\n"
-            "    print(json.dumps(dict(task=dict(id=ticket), claim_id=ticket, revision=1, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
+            "    print(json.dumps(dict(task=dict(id=ticket), claim_id=ticket, revision=1, resumed=resumed, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
             "    sys.exit(0)\n"
+            "if sys.argv[1:3] == ['request', 'GET'] and sys.argv[3].endswith('/detached-review'):\n"
+            "    if not os.environ.get('TEST_DETACHED_HANDOFF'):\n"
+            "        print('tix: HTTP 404', file=sys.stderr); sys.exit(1)\n"
+            "    status = dict(protocol='detached-review-v1', supported=True, state=None, task_id=sys.argv[3].split('/')[2])\n"
+            "    if os.environ.get('TEST_HANDOFF_STALE_EFFECT'): status.update(generation='b' * 64, owner='a' * 64, state='held', handoff_operation_id='c' * 64)\n"
+            "    print(json.dumps(status)); sys.exit(0)\n"
+            "if sys.argv[1:3] == ['request', 'GET'] and '/detached-review/receipts/' in sys.argv[3]:\n"
+            "    receipt = calls.with_suffix('.release')\n"
+            "    if not receipt.exists():\n"
+            "        print('tix: HTTP 404', file=sys.stderr); sys.exit(1)\n"
+            "    value = json.loads(receipt.read_text())\n"
+            "    assert value['operation_id'] == sys.argv[3].split('/')[-1]\n"
+            "    print(json.dumps(value)); sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and '/revision/' in sys.argv[3]:\n"
             "    ticket = sys.argv[3].split('/')[2]\n"
             "    print(json.dumps(dict(revision=1, task=dict(id=ticket, title='Effective assignment'))))\n"
@@ -175,7 +243,8 @@ class AgentTurn(unittest.TestCase):
             "if sys.argv[1] == 'status':\n"
             "    rows = [json.loads(row)[1] for row in Path(os.environ['TEST_BINARY_LOG']).read_text().splitlines()]\n"
             "    done = any(row['ticket'] == sys.argv[2] and row.get('state') == 'completed' for row in rows)\n"
-            "    print(json.dumps(dict(status='completed' if done else 'claimed')))\n"
+            "    print(json.dumps(dict(id=sys.argv[2], status='completed' if done else 'claimed', claimant='a' * 64,\n"
+            "        generation=('f' if os.environ.get('TEST_HANDOFF_STALE_GENERATION') else 'b') * 64)))\n"
             "    sys.exit(0)\n"
             "assert sys.argv[1:] == ['turn-update', '--stdin']\n"
             "if os.environ.get('TEST_ACTIONS_COMPLETE'):\n"
@@ -191,6 +260,23 @@ class AgentTurn(unittest.TestCase):
             "    if update.get('state') == 'completed' and os.environ.get('TEST_REVIEW_STATE') in ('deferred', 'pre_merge'):\n"
             "        sys.exit(1)\n"
             "    print(json.dumps([profile, update]), file=output)\n"
+            "if update.get('protocol') == 'detached-review-v1':\n"
+            "    value = dict(released=True, task_id=update['ticket'], claim_id=update['claim'],\n"
+            "        generation=update['generation'], revision=update['revision'], operation_id=update['operation_id'],\n"
+            "        state='awaiting_review' if update['action']=='submit' else 'held')\n"
+            "    value.update(owner='a' * 64, artifact_head=update.get('artifact_head'), next_owner=update.get('next_owner'))\n"
+            "    if os.environ.get('TEST_HANDOFF_FALSE_RECEIPT'): value['generation']='f'*64\n"
+            "    if os.environ.get('TEST_HANDOFF_CONFLICT'):\n"
+            "        print('tix: HTTP 409 Conflict', file=sys.stderr); sys.exit(1)\n"
+            "    receipt = calls.with_suffix('.release')\n"
+            "    first = not receipt.exists()\n"
+            "    if not first: assert json.loads(receipt.read_text()) == value\n"
+            "    receipt.write_text(json.dumps(value))\n"
+
+            "    if os.environ.get('TEST_HANDOFF_KILL_PARENT'): os.kill(os.getppid(), signal.SIGKILL)\n"
+            "    if first and os.environ.get('TEST_HANDOFF_LOST_RESPONSE'): sys.exit(3)\n"
+            "    if os.environ.get('TEST_HANDOFF_NO_RETIREMENT'): sys.exit(3)\n"
+            "    print(json.dumps(value)); sys.exit(0)\n"
             "if os.environ.get('TEST_KILL_DELIVERY_HOOK'): os.kill(os.getppid(), signal.SIGKILL)\n"
             "time.sleep(float(os.environ.get('TEST_DELAY', '0')))\n"
             "sys.exit(int(os.environ.get('TEST_EXIT_STATUS', '0')))\n"
@@ -670,9 +756,9 @@ class AgentTurn(unittest.TestCase):
         lifecycle = [json.loads(line) for line in self.lifecycle_log.read_text().splitlines()]
         self.assertEqual(lifecycle, [["attach", "--pid", host_pid.read_text()], ["gc"]])
 
-    def worker_loop(self, complete, *, activity=False, fast_heartbeats=False, death=None):
+    def worker_loop(self, complete, *, activity=False, fast_heartbeats=False, death=None, state_dir=None, max_tickets=2):
         launcher = HOOK.with_name("agent-launch.py")
-        state_dir = Path(tempfile.mkdtemp(prefix="worker-", dir=self.directory))
+        state_dir = state_dir or Path(tempfile.mkdtemp(prefix="worker-", dir=self.directory))
         fake_host = self.directory / ("claude" if activity else "fake-host.py")
         fake_host.write_text(f"#!{sys.executable}\n" + """
 import json, os, signal, subprocess, sys
@@ -714,7 +800,13 @@ if os.environ.get("TEST_HEARTBEATS"):
     os.kill(os.getpid(), signal.SIGKILL)
 if death == "before-stop":
     os.kill(os.getpid(), signal.SIGKILL)
-if action == "complete":
+if os.environ.get("TEST_DETACHED_HANDOFF") and ticket == "ticket-1":
+    mode = os.environ["TEST_DETACHED_HANDOFF"]
+    operation = "review-ready" if mode == "alias" else f"prepare-{mode}-handoff"
+    assert context["handoff_protocol"] == "detached-review-v1"
+    subprocess.run([sys.executable, hook, operation, "a" * (64 if mode == "hold" else 40),
+                    "Verified fixture evidence."], check=True)
+elif action == "complete":
     subprocess.run([sys.executable, hook, "prepare-completion", "Verified fixture."], check=True)
 subprocess.run([sys.executable, hook, "stop"], text=True, check=True,
                input=json.dumps(dict(hook_event_name="Stop", turn_id=str(os.getpid()))))
@@ -727,9 +819,9 @@ if death == "after-stop":
             fake_host.chmod(0o700)
             command = [fake_host]
             cwd = self.directory / "repo"
-            cwd.mkdir()
+            cwd.mkdir(exist_ok=True)
             subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
-        args = ["--loop", state_dir, "--max-tickets", "2", "--",
+        args = ["--loop", state_dir, "--max-tickets", str(max_tickets), "--",
                 *command, HOOK, "complete" if complete else "comment"]
         launch = [sys.executable, launcher]
         if fast_heartbeats:
@@ -905,6 +997,183 @@ if death == "after-stop":
         ])
         self.assertNotEqual(payloads[0]["turn_id"], payloads[1]["turn_id"])
         self.assertEqual(list(state_dir.iterdir()), [])
+
+    def test_detached_checkpoint_contains_only_exact_head_and_can_be_imported(self):
+        sys.path.insert(0, str(HOOK.parent))
+        from detached_handoff import checkpoint
+
+        work = self.directory / "artifact"
+        archive = self.directory / "archive"
+        target = self.directory / "reviewer"
+        for directory in (work, target):
+            directory.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=directory, check=True)
+        archive.mkdir(mode=0o700)
+        (work / "tracked").write_text("exact reviewed change")
+        subprocess.run(["git", "add", "tracked"], cwd=work, check=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "-qm", "checkpoint"], cwd=work, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+        locator = checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+        bundle = archive / "t" / ("a" * 64) / f"{head}.bundle"
+        self.assertIn(str(bundle), locator)
+        subprocess.run(["git", "bundle", "unbundle", str(bundle)], cwd=target, check=True, capture_output=True)
+        self.assertEqual(subprocess.check_output(["git", "cat-file", "-t", head], cwd=target, text=True).strip(), "commit")
+        self.assertEqual(checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head), locator)
+        content = bundle.read_bytes()
+        bundle.write_bytes(content[:-12])
+        with self.assertRaisesRegex(ValueError, "could not create or verify"):
+            checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+        bundle.write_bytes(content)
+        (work / "uncommitted").write_text("excluded private work")
+        with self.assertRaisesRegex(ValueError, "clean"):
+            checkpoint(archive, work, {"ticket": "t", "generation": "a" * 64}, head)
+
+    def detached_handoff(self, mode="review"):
+        self.env.update(TEST_DETACHED_HANDOFF=mode, TEST_ACTIONS_LOG=str(self.directory / "actions.jsonl"),
+                        XDG_STATE_HOME=str(self.directory / "local-state"))
+
+    def test_worker_loop_waits_for_detached_release_then_starts_fresh_successor(self):
+        self.detached_handoff()
+        result, _ = self.worker_loop(complete=True, activity=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        messages = [p for _, p in self.deliveries()]
+        self.assertEqual([row["ticket"] for row in messages], ["ticket-1", "ticket-1", "ticket-2"])
+        stop, release, next_turn = messages
+        self.assertNotIn("state", stop)
+        self.assertEqual(release["protocol"], "detached-review-v1")
+        self.assertEqual(release["action"], "submit")
+        self.assertEqual(next_turn["state"], "completed")
+
+    def test_supervised_review_ready_prepares_negotiated_handoff(self):
+        self.detached_handoff("alias")
+        result, _ = self.worker_loop(complete=True, activity=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([p.get("action") for _, p in self.deliveries()], [None, "submit", None])
+
+    def test_worker_loop_accepts_exact_hold_after_lost_response(self):
+        self.detached_handoff("hold")
+        self.env["TEST_HANDOFF_LOST_RESPONSE"] = "1"
+        result, _ = self.worker_loop(complete=True, activity=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stop, release, replay, next_turn = [payload for _, payload in self.deliveries()]
+        self.assertEqual(release, replay)
+        self.assertEqual(release["action"], "hold")
+        self.assertEqual(release["next_owner"], "a" * 64)
+        self.assertEqual(next_turn["ticket"], "ticket-2")
+
+    def test_worker_loop_recovers_accepted_release_after_supervisor_death(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_KILL_PARENT"] = "1"
+        failed, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+        self.assertEqual([p["ticket"] for _, p in self.deliveries()], ["ticket-1", "ticket-1"])
+        self.env.pop("TEST_HANDOFF_KILL_PARENT")
+        restarted, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        self.assertEqual([p["ticket"] for _, p in self.deliveries()], ["ticket-1", "ticket-1", "ticket-1", "ticket-2"])
+        first, replay = [p for _, p in self.deliveries() if p.get("protocol")]
+        self.assertEqual(first, replay)
+        self.assertFalse(list(directory.iterdir()))
+
+    def test_remote_receipt_alone_does_not_unlock_successor(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_NO_RETIREMENT"] = "1"
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("local lease retirement is still pending", result.stderr)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+        self.assertFalse(any(p["ticket"] != "ticket-1" for _, p in self.deliveries()))
+
+    def test_downgraded_cli_retains_pending_handoff_until_bridge_available(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_KILL_PARENT"] = "1"
+        first, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(first.returncode, 0)
+        self.env.pop("TEST_HANDOFF_KILL_PARENT")
+        self.env["TEST_STOCK_HANDOFF_CLI"] = "1"
+        previous_deliveries = self.deliveries()
+        blocked, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("CLI with detached-review-v1 support", blocked.stderr)
+        self.assertEqual(self.deliveries(), previous_deliveries)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+
+    def test_new_service_does_not_enable_detach_with_stock_cli(self):
+        self.detached_handoff()
+        self.env["TEST_STOCK_HANDOFF_CLI"] = "1"
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(p.get("protocol") for _, p in self.deliveries()))
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+
+    def test_definitive_stale_handoff_is_quarantined_before_any_successor(self):
+        self.detached_handoff()
+        self.env.update(TEST_HANDOFF_CONFLICT="1", TEST_HANDOFF_STALE_GENERATION="1")
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("quarantined", result.stderr)
+        self.assertEqual(len(list(directory.glob("stale-*/binding.json"))), 1)
+        self.assertFalse(list(directory.glob("claim-*/binding.json")))
+        self.assertFalse(any(p["ticket"] != "ticket-1" for _, p in self.deliveries()))
+        self.env.pop("TEST_HANDOFF_CONFLICT")
+        restarted, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(restarted.returncode, 0, restarted.stderr)
+        self.assertEqual(self.deliveries()[-1][1]["ticket"], "ticket-2")
+        self.assertEqual(len(list(directory.glob("stale-*/binding.json"))), 1)
+
+    def test_ambiguous_conflict_retains_armed_intent_and_blocks_restart(self):
+        self.detached_handoff()
+        self.env.update(TEST_HANDOFF_CONFLICT="1", TEST_HANDOFF_STALE_GENERATION="1",
+                        TEST_HANDOFF_STALE_EFFECT="1")
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(list(directory.glob("stale-*")))
+        restarted, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertNotEqual(restarted.returncode, 0)
+        self.assertFalse(any(p["ticket"] != "ticket-1" for _, p in self.deliveries()))
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+
+    def test_worker_loop_never_releases_after_prepared_host_crash(self):
+        self.detached_handoff()
+        result, directory = self.worker_loop(complete=True, activity=True, death="after-stop")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+        self.assertFalse(any(p.get("protocol") for _, p in self.deliveries()))
+
+    def test_worker_loop_restarts_same_claim_after_crash_before_release(self):
+        self.detached_handoff()
+        first, directory = self.worker_loop(complete=True, activity=True, death="after-stop")
+        self.assertNotEqual(first.returncode, 0)
+        self.assertFalse(any(p.get("protocol") for _, p in self.deliveries()))
+        self.env["TEST_RESUME_FIRST"] = "1"
+        second, _ = self.worker_loop(complete=True, activity=True, state_dir=directory, max_tickets=1)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        messages = [p for _, p in self.deliveries()]
+        self.assertEqual([p["ticket"] for p in messages], ["ticket-1"] * 3)
+        first_stop, second_stop, release = messages
+        self.assertEqual(first_stop["claim"], release["claim"])
+        self.assertNotEqual(first_stop["turn_id"], second_stop["turn_id"])
+        self.assertEqual(release["generation"], "b" * 64)
+
+    def test_worker_loop_never_releases_after_action_flush_rejection(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_REJECT_FLUSH"] = "1"
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires acknowledged activity delivery", result.stderr)
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
+        self.assertFalse(any(p.get("protocol") for _, p in self.deliveries()))
+
+    def test_worker_loop_never_dispatches_after_wrong_release_receipt(self):
+        self.detached_handoff()
+        self.env["TEST_HANDOFF_FALSE_RECEIPT"] = "1"
+        result, directory = self.worker_loop(complete=True, activity=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not acknowledge this exact lease release", result.stderr)
+        self.assertEqual([p["ticket"] for _, p in self.deliveries()], ["ticket-1", "ticket-1"])
+        self.assertEqual(len(list(directory.glob("claim-*/binding.json"))), 1)
 
     def test_worker_loop_keeps_claim_when_review_blocks_completion(self):
         for review_state in ("deferred", "pre_merge"):

@@ -52,6 +52,7 @@ class CodexFirstPrompt(unittest.TestCase):
                 "task": {"id": "probe", "title": "TASK-FIRST-MARKER-8ee712",
                          "document": {"description": "INSTRUCTIONS-FIRST-MARKER-5ae083"}},
                 "revision": 4,
+                "handoff_protocol": "detached-review-v1",
                 "context": {"revision": 4, "rules": ["RULE-FIRST-MARKER-25f4b2"]},
                 "intake": {"revision": 4, "specifications": [], "decisions": [],
                            "project_ontologies": [
@@ -59,7 +60,10 @@ class CodexFirstPrompt(unittest.TestCase):
                                 "turtle": "# Earlier evidence is not the canonical repository specification"},
                                {"destination": "/spec/repository/", "source": "specification", "version": 4,
                                 "turtle": "# ONTOLOGY-FIRST-MARKER-f9217e\n" + "# " + "x" * 150_000 +
-                                          "\n# ONTOLOGY-TAIL-MARKER-3c65aa"}
+                                          "\n# ONTOLOGY-TAIL-MARKER-3c65aa"},
+                               {"destination": "/spec/repository/", "source": "staged-evidence", "version": 3,
+                                "delivery": {"protocol": "rdf-stage-v1", "route": "/imports/rdf-stage/read",
+                                             "parts": 4, "bytes": 150000}},
                            ]},
             })
             env = {"PATH": os.environ["PATH"], "HOME": directory, "CODEX_HOME": directory,
@@ -99,6 +103,9 @@ class CodexFirstPrompt(unittest.TestCase):
                 self.assertFalse(any(marker in argument for argument in command))
             self.assertIn('select(.source == "specification") | .turtle', intake)
             self.assertNotIn("aaa-evidence", intake)
+            self.assertIn('read-ontology.py" --destination /spec/repository/ -- staged-evidence', intake)
+            self.assertIn("prepare-review-handoff FULL_GIT_SHA", intake)
+            self.assertIn("prepare-hold-handoff NEXT_OWNER", intake)
             snapshot = json.loads(context.read_text())
             canonical = next(s for s in snapshot["intake"]["project_ontologies"]
                              if s["destination"] == "/spec/repository/" and s["source"] == "specification")
@@ -127,6 +134,27 @@ class CodexFirstPrompt(unittest.TestCase):
             self.assertNotIn(".project_ontologies[]", text)
             self.assertEqual(context.stat().st_mode & 0o777, 0o600)
 
+
+    def test_worker_includes_negotiated_handoff_and_staged_repository_reader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            context = Path(directory) / "context.json"
+            save_payload(context, {
+                "task": {"id": "probe"},
+                "revision": 1,
+                "context": {"rules": []},
+                "intake": {"decisions": [], "project_ontologies": [{
+                    "destination": "/spec/repository/", "source": "specification", "version": 3,
+                    "delivery": {"protocol": "rdf-stage-v1", "route": "/imports/rdf-stage/read",
+                                 "parts": 4, "bytes": 150000},
+                }]},
+                "handoff_protocol": "detached-review-v1",
+            })
+            text = worker_content(context, {"ticket": "probe", "project": "fixture"})
+            self.assertIn("Current repository specification:", text)
+            self.assertIn('read-ontology.py" --destination /spec/repository/ -- specification', text)
+            self.assertIn("prepare-review-handoff", text)
+            self.assertIn("prepare-hold-handoff", text)
+            self.assertNotIn("no authorized repository source", text)
 
     def test_generic_bootstrap_requires_a_cli_that_reads_existing_binding(self):
         with tempfile.TemporaryDirectory() as directory:

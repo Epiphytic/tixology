@@ -190,8 +190,13 @@ the observed host exit status, and the last confirmed renewal time. If the
 launcher was killed before it recorded an exit, the receipt can still show
 `running`. Check the process and signed `tix status TICKET_ID` before relying
 on that record. An ordinary host exit calls for review. Completion still
-requires an explicit verified update and signed status. A managed worker
-keeps its binding and exit receipt when those checks fail.
+requires an explicit verified update and signed status. A supervised loop
+can also confirm a direct `tix complete` after a clean host exit. It reads
+the signed completion of the effective work revision under the original
+claim generation and signer. If an informational Stop update was rejected after that completion,
+the supervisor keeps it and the exit receipt in a private `completed-*`
+directory before starting the next tix. Failed state transitions and unclear
+completion keep the binding available for review.
 
 To recover an unfinished tix after the signing session ends, verify the
 original tix status and use the same scoped signer to obtain a new binding.
@@ -442,15 +447,38 @@ python3 "$plugin/scripts/agent-launch.py" --loop "$HOME/.local/state/tixology/wo
   'Read $TIXOLOGY_CLAIM_CONTEXT and check the status of the tix. Complete the work and verify the result. When it is done, call python3 "$TIXOLOGY_TURN_HOOK" prepare-completion "Summarize the verified result here." Then finish the turn.'
 ```
 
-The supervisor waits using `claim-next --wait` and provides the context for
-each tix using the same signed intake reads as a manual launch. The agent explicitly prepares completion for its current
-binding after verifying the work. The Stop hook records the prepared result.
-The supervisor checks the local outbox and authoritative tix status before
-claiming a successor and starting a fresh host process. It retains an
-incomplete claim's binding, context and exit receipt for review. After successful
-delivery it removes its own state files for that tix. The signer stays attached
-to the supervisor across host sessions. Use `--max-tickets N` before `--` to
-stop after a finite number of accepted completions.
+The supervisor waits using `claim-next --wait` and reads signed intake. For an
+ordinary claim on a server advertising `detached-review-v1`, intake directs the
+worker to prepare independent review or an explicit hold:
+
+```sh
+python3 "$TIXOLOGY_TURN_HOOK" prepare-review-handoff FULL_GIT_SHA "Verification evidence"
+python3 "$TIXOLOGY_TURN_HOOK" prepare-hold-handoff NEXT_OWNER_PUBLIC_KEY "Reason for the hold"
+```
+
+Choose the operation that applies. In a negotiated ordinary worker session,
+`review-ready` also prepares the review handoff. Older servers and
+non-supervised hosts retain the existing signed readiness route. Use
+`prepare-completion` only when completing the tix.
+
+An operator can set `TIXOLOGY_HANDOFF_CHECKPOINTS` to a private shared archive
+that the independent reviewing host can access. Preparing a handoff then
+requires a clean checkout and stores a self-contained bundle for the selected
+commit and its reachable history. The hook verifies the bundle in an empty
+Git repository and includes its locator and SHA-256 in signed evidence.
+`TIXOLOGY_HANDOFF_CHECKPOINT_MAX_BYTES` sets the per-bundle maximum, which
+defaults to 256 MiB. Use a dedicated, access-controlled archive and retain
+bundles until the independent reviewer and any successor no longer need them.
+
+The worker submits a prepared handoff after the host exits successfully and
+the activity and Stop deliveries are acknowledged. It starts a fresh host
+only after the signed service receipt confirms release of the exact prior
+claim. If the reply is lost, the worker looks up the exact durable receipt.
+A worker restart reconciles that operation before admitting additional work.
+A crash, unacknowledged delivery, or ordinary Stop leaves the claim available
+for recovery. The signer stays attached to the supervisor across sessions.
+Use `--max-tickets N` before `--` to stop after a finite number of accepted
+completions or handoffs.
 
 When a managed worker invokes `codex exec` directly, the launcher checks the scoped
 signer and runs a signed read in Codex's configured command executor before
@@ -532,3 +560,22 @@ A fresh Codex session uses a suggest-only profile and runs `tix suggest`. A fres
 ### Review recovery after a build
 
 The coordinator passes the same `TIXOLOGY_RECOVERY_RUN_ID` to all workers. It reviews both project and checkout-local journals after execution, even after a successful phase. The [phase dependency review skill](skills/phase-dependency-review/SKILL.md#review-recovery-after-execution) includes the commands. With the worker’s turn binding selected, `scripts/turn-update.py recovery-status` reports outbox lock counts. The existing `status` command shows each row’s delivery state.
+
+## Read a staged repository ontology
+
+Install agent-turn 0.11.0 or later on workers before publishing the canonical
+specification as staged RDF. Staged intake carries source metadata. Older
+plugins cannot follow its staged reader automatically. Existing small sources
+continue to supply inline Turtle.
+
+The launcher lists on-demand reads for the sources in its signed private claim
+context. A typical command for the canonical repository specification is
+
+```sh
+python3 "${TIXOLOGY_TURN_HOOK%/*}/read-ontology.py" --destination /spec/repository/ -- specification
+```
+
+The helper reads the exact version recorded in the assignment and authenticates
+each part with the current worker signer. It prints the reassembled visible
+Turtle after all parts are checked. An inaccessible or unavailable revision
+exits with an error before producing the graph.

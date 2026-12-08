@@ -11,6 +11,7 @@ import tempfile
 
 from activity import begin_host
 from codex_preflight import require_bound_claim_read, signing_preflight, worker_command
+from detached_handoff import load as load_handoff
 from intake import (
     CONTEXT, HOSTS, WORKER_BOOTSTRAP, launch_environment, prepare_command, read_context, read_result,
     require_startup, resume_target, save_payload,
@@ -80,6 +81,7 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
     handlers = {signum: signal.signal(signum, forward)
                 for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)}
     status = None
+    activity_flushed = True
     try:
         if activity is not None:
             activity.start()
@@ -98,7 +100,7 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
             os.close(read_fd)
             heartbeat.record("review_required", child.pid, child.poll())
         if activity is not None:
-            activity.finish(status)
+            activity_flushed = activity.finish(status)
         for signum, handler in handlers.items():
             signal.signal(signum, handler)
         try:
@@ -112,6 +114,9 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
             print("Credential cleanup is pending. Run tix credentials gc.", file=sys.stderr)
     if status == 0 and env is not None:
         require_startup(env)
+        if binding is not None and load_handoff(path):
+            if not activity_flushed or (activity is None and Path(activity_host[0]).name in {"codex", "claude"}):
+                raise ValueError("detached handoff requires acknowledged activity delivery")
     return status if status >= 0 else 128 - status
 
 

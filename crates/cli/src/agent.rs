@@ -11,6 +11,8 @@ fn committed_lease_error(_: CliError) -> CliError {
 
 const QUEUE_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(30);
 
+pub(super) const DETACHED_REVIEW_PROTOCOL: &str = "detached-review-v1";
+
 #[derive(Subcommand)]
 pub(crate) enum QueueCommand {
     List {
@@ -586,6 +588,22 @@ pub(crate) fn dispatch(
             validate_id(&id).map_err(input_error)?;
             let reference = field(&input, "claim")?.to_owned();
             let completed = input["state"] == "completed";
+            let detached = input["protocol"] == DETACHED_REVIEW_PROTOCOL;
+            let release_match = detached.then(|| {
+                [
+                    "generation",
+                    "revision",
+                    "operation_id",
+                    "artifact_head",
+                    "next_owner",
+                ]
+                .map(|field| (field, input[field].clone()))
+            });
+            let release_state = if input["action"] == "hold" {
+                "held"
+            } else {
+                "awaiting_review"
+            };
             execution_trace::task_context(&id, Some(&reference), input["revision"].as_u64());
             let token = keystore::load_lease(origin, project, &reference)?;
             let result = c.query(turn_update_request(
@@ -593,7 +611,23 @@ pub(crate) fn dispatch(
                 input,
                 token.as_deref().cloned().unwrap_or_default(),
             )?)?;
-            if completed {
+            if let Some(expected) = release_match {
+                if result["released"] != true
+                    || result["task_id"] != id
+                    || result["claim_id"] != reference
+                    || result["state"] != release_state
+                    || expected
+                        .iter()
+                        .any(|(field, value)| result[*field] != *value)
+                {
+                    return Err(unknown_outcome(
+                        "detached handoff receipt does not match request",
+                    ));
+                }
+                secrets_runtime::evict_active(origin, project, credentials);
+                lifecycle::retire_lease(origin, project, &reference)
+                    .map_err(committed_lease_error)?;
+            } else if completed {
                 execution_trace::completion(&result, true);
                 secrets_runtime::evict_active(origin, project, credentials);
                 lifecycle::retire_lease(origin, project, &reference)
@@ -753,11 +787,29 @@ fn turn_update_request(id: &str, mut input: Value, token: String) -> Output<Requ
         .ok_or_else(|| input_error("expected turn update object"))?;
     fields.remove("project");
     fields.remove("ticket");
-    // Claim binding metadata is local to the CLI and agent launcher.
-    fields.remove("generation");
     fields.remove("origin");
     fields.remove("signer");
     fields.insert("token".into(), Value::String(token));
+    if let Some(protocol) = fields.remove("protocol") {
+        if protocol != DETACHED_REVIEW_PROTOCOL {
+            return Err(input_error("unsupported hook handoff protocol"));
+        }
+        let action = match fields.remove("action").as_ref().and_then(Value::as_str) {
+            Some("submit") => "submit",
+            Some("hold") => "hold",
+            _ => return Err(input_error("invalid detached hook handoff action")),
+        };
+        let claim = fields
+            .remove("claim")
+            .ok_or_else(|| input_error("missing claim binding"))?;
+        fields.insert("claim_id".into(), claim);
+        return Ok(Request::post(
+            format!("/tasks/{id}/detached-review/{action}"),
+            input,
+        ));
+    }
+    // Generation is local launcher metadata in the legacy turn protocol.
+    fields.remove("generation");
     Ok(Request::post(format!("/tasks/{id}/turn"), input))
 }
 
@@ -791,6 +843,25 @@ fn turn_update_with_claim_binding_sends_only_server_fields() {
             "revision": 2,
         })
     );
+}
+
+#[cfg(test)]
+#[test]
+fn explicit_detached_review_keeps_generation_and_uses_native_token() {
+    let input = json!({
+        "protocol":"detached-review-v1","action":"submit","project":"fixture","ticket":"first",
+        "claim":"claim-reference","generation":"f".repeat(64),"revision":2,
+        "operation_id":"submission","artifact_head":"a".repeat(40),"evidence":"Verified QA",
+        "token":"untrusted caller token",
+    });
+    let request = turn_update_request("first", input, "native-token".into()).unwrap();
+    assert_eq!(request.route, "/tasks/first/detached-review/submit");
+    let body: Value = serde_json::from_slice(&request.body.unwrap()).unwrap();
+    assert_eq!(body["token"], "native-token");
+    assert_eq!(body["claim_id"], "claim-reference");
+    assert_eq!(body["generation"], "f".repeat(64));
+    assert!(body.get("protocol").is_none());
+    assert!(body.get("claim").is_none());
 }
 
 fn write_reference(path: &Path, value: &Value) -> Output<()> {

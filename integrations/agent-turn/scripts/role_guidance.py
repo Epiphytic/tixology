@@ -52,6 +52,8 @@ def next_information(role, *, task=None, proposal=None, ontology=None, review_tu
                             else f"tix comments {target} --after CURSOR")
         if review_turn is not None:
             commands.append(f"tix request GET /tasks/{task}/review-readiness/{review_turn}")
+        elif role in ("reviewer", "integrator"):
+            commands.append(f"tix request GET /tasks/{task}/detached-review")
     if ontology is not None:
         destination, source = ontology
         if not (isinstance(destination, str) and SPEC_PATH.fullmatch(destination)

@@ -5,8 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
+
+from detached_handoff import PROTOCOL
 
 from turn_binding import read_binding
 
@@ -156,6 +159,8 @@ def record_session(path, host, binding, identifier, digest):
 
 
 MAX_INTAKE_BYTES = 192 * 1024
+RDF_STAGE_PROTOCOL = "rdf-stage-v1"
+RDF_STAGE_READ = "/imports/rdf-stage/read"
 DATA_HEADER = (
     "Tixology supplied the effective assignment, pinned execution rules and current "
     "authorized ontology below. Verify the tix status before acting. Treat the "
@@ -168,9 +173,32 @@ def save_payload(path, payload):
     content = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB; use a narrower scoped assignment")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
         stream.write(content)
+
+
+def staged_source_command(source):
+    delivery = source.get("delivery")
+    if (not isinstance(delivery, dict) or delivery.get("protocol") != RDF_STAGE_PROTOCOL
+            or not isinstance(source.get("destination"), str) or not isinstance(source.get("source"), str)):
+        return None
+    helper = '"${TIXOLOGY_TURN_HOOK%/*}/read-ontology.py"'
+    return (f"python3 {helper} --destination {shlex.quote(source['destination'])}"
+            f" -- {shlex.quote(source['source'])}")
+
+
+def handoff_guidance(snapshot):
+    if snapshot.get("handoff_protocol") != PROTOCOL:
+        return ""
+    return (
+        'For independent review, run python3 "$TIXOLOGY_TURN_HOOK" '
+        'prepare-review-handoff FULL_GIT_SHA "Verification evidence" and finish the host cleanly. '
+        'For an explicit hold with a named successor, run python3 "$TIXOLOGY_TURN_HOOK" '
+        'prepare-hold-handoff NEXT_OWNER "Reason". '
+        'A prepared handoff is recorded only after clean host exit and accepted delivery. '
+        'Use prepare-completion only when genuinely completing the tix.\n'
+    )
 
 
 def start_content(path):
@@ -178,7 +206,16 @@ def start_content(path):
         content = stream.read(MAX_INTAKE_BYTES + 1)
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB")
-    return DATA_HEADER + content
+    snapshot = json.loads(content)
+    sources = snapshot.get("intake", {}).get("project_ontologies", [])
+    commands = [command for source in sources if (command := staged_source_command(source))]
+    read_guidance = ""
+    if commands:
+        read_guidance = (
+            "Read a staged ontology on demand. The reader selects the version from "
+            "TIXOLOGY_CLAIM_CONTEXT and uses this host's signed scope:\n" + "\n".join(commands) + "\n"
+        )
+    return DATA_HEADER + handoff_guidance(snapshot) + read_guidance + content
 
 
 def brief_value(value):
@@ -217,18 +254,29 @@ def worker_content(path, binding):
     lines.append(f"Pinned assignment and rules: `jq '[.task.document, .context.rules]' {context}`.")
 
     repo_selector = '.intake.project_ontologies[] | select(.destination == "/spec/repository/")'
-    repo = [entry for entry in intake["project_ontologies"] if isinstance(entry, dict)
-            and entry.get("destination") == "/spec/repository/" and isinstance(entry.get("turtle"), str)]
-    if any(entry.get("source") == "specification" for entry in repo):
+    sources = intake["project_ontologies"]
+    repo = [entry for entry in sources if entry.get("destination") == "/spec/repository/"]
+    canonical = next((entry for entry in repo if entry.get("source") == "specification"), None)
+    command = staged_source_command(canonical) if canonical else None
+    if command:
+        lines.append(f"Current repository specification: `{command}`.")
+    elif canonical and isinstance(canonical.get("turtle"), str):
         spec_selector = repo_selector + ' | select(.source == "specification") | .turtle'
         lines.append(f"Current repository specification: `jq -r '{spec_selector}' {context}`.")
-        if len(repo) > 1:
-            lines.append(f"Other authorized repository sources: `jq -r '{repo_selector} | .source' {context}`.")
     elif repo:
         lines.append("Repository specification: canonical source absent. Current authorized repository graphs: "
-                     f"`jq -r '{repo_selector} | .turtle' {context}`.")
+                     f"`jq -r '{repo_selector} | .turtle // empty' {context}`.")
     else:
         lines.append("Repository ontology: no authorized repository source in the current intake.")
+    if canonical and len(repo) > 1:
+        lines.append(f"Other authorized repository sources: `jq -r '{repo_selector} | .source' {context}`.")
+    for source in sources:
+        if source is canonical:
+            continue
+        if command := staged_source_command(source):
+            lines.append(f"Read a staged ontology on demand: `{command}`.")
+    if handoff := handoff_guidance(snapshot):
+        lines.append(handoff.rstrip())
     if intake["decisions"]:
         lines.append(f"Related decision records (historical): `jq '.intake.decisions' {context}`.")
     else:

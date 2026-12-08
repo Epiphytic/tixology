@@ -285,8 +285,9 @@ class Outbox:
         """, (kind, json.dumps(body), now, run))
 
     def record(self, run, events, now):
+        """Return whether the observations were enqueued for this run."""
         if not events:
-            return
+            return True
         with self.database() as database:
             database.execute("BEGIN IMMEDIATE")
             binding = database.execute("""
@@ -295,13 +296,14 @@ class Outbox:
                 WHERE runs.id = ? AND runs.outcome IS NULL AND queue.kind = 'registration'
             """, (run,)).fetchone()
             if not binding:
-                return
+                return False
             if not self.make_room(database):
                 self.gap(database, *binding, now, len(events))
-                return
+                return False
             for kind, observations in groupby(events, key=lambda event: event[0]):
                 self.event_batch(database, run, kind, observations, now)
             database.execute("UPDATE runs SET last_seen = max(last_seen, ?) WHERE id = ?", (now, run))
+        return True
 
     def end(self, run, outcome, *, now=None):
         now = int(time.time() if now is None else now)
@@ -325,6 +327,20 @@ class Outbox:
             return database.execute("""
                 SELECT kind, delivery, reason FROM queue WHERE run = ? ORDER BY sequence
             """, (run,)).fetchall()
+
+    def unaccepted_for_claim(self, run):
+        with self.database() as database:
+            return database.execute("""
+                SELECT 1 FROM runs current
+                JOIN queue start ON start.run = current.id AND start.kind = 'registration'
+                JOIN runs prior ON prior.origin = current.origin AND prior.signer = current.signer
+                    AND prior.project = current.project AND prior.task = current.task
+                JOIN queue registration ON registration.run = prior.id AND registration.kind = 'registration'
+                JOIN queue pending ON pending.run = prior.id AND pending.delivery != 'accepted'
+                WHERE current.id = ?
+                AND json_extract(start.body, '$.generation') = json_extract(registration.body, '$.generation')
+                LIMIT 1
+            """, (run,)).fetchone() is not None
 
     def flush(self, origin, signer, project, send, *, run=None, deadline=None):
         if run is None:
@@ -490,6 +506,7 @@ class HostRun:
         self.run = run
         self.capture = None
         self.files = None
+        self.capture_gaps_enqueued = True
         self.stopped = threading.Event()
         self.thread = threading.Thread(target=self.deliver, daemon=True)
 
@@ -532,30 +549,39 @@ class HostRun:
                 continue
 
     def finish(self, status):
+        collected = self.capture_gaps_enqueued
         self.stopped.set()
         if self.files is not None:
             try:
-                self.files.close()
+                collected = self.files.close() and collected
             except (OSError, sqlite3.Error):
+                collected = False
                 print("Tixology file activity could not finish collection.", file=sys.stderr)
         if self.capture is not None:
             try:
-                self.capture.close(final=True)
-            except OSError:
+                collected = self.capture.close(final=True) and collected
+            except (OSError, sqlite3.Error):
+                collected = False
                 print("Tixology Git activity could not finish collection.", file=sys.stderr)
         if status is not None:
             try:
                 outcome = "success" if status == 0 else "interrupted" if status < 0 else "failure"
                 self.outbox.end(self.run, outcome)
             except (OSError, sqlite3.Error):
+                collected = False
                 print("Tixology activity could not record the observed exit.", file=sys.stderr)
         if self.thread.is_alive():
             self.thread.join(FLUSH_SECONDS)
         try:
             deliver_until(self.outbox, self.binary, self.target, self.env,
                           time.monotonic() + FLUSH_SECONDS, run=self.run)
+            rows = self.outbox.deliveries(self.run)
+            prior_unaccepted = self.outbox.unaccepted_for_claim(self.run)
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
             print("Tixology activity delivery is pending.", file=sys.stderr)
+            return False
+        return (collected and not self.thread.is_alive() and not prior_unaccepted and bool(rows)
+                and all(delivery == "accepted" for _, delivery, _ in rows))
 
 
 def begin_host(binary, command, binding, env):
@@ -610,8 +636,9 @@ def begin_host(binary, command, binding, env):
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
             now = int(time.time())
             try:
-                outbox.record(run, [gap("unavailable", now, 1)], now)
+                host_run.capture_gaps_enqueued = outbox.record(run, [gap("unavailable", now, 1)], now)
             except (OSError, sqlite3.Error):
+                host_run.capture_gaps_enqueued = False
                 print("Tixology Git activity is unavailable.", file=sys.stderr)
         try:
             real_git = host_run.capture.real if host_run.capture is not None else None
@@ -623,8 +650,10 @@ def begin_host(binary, command, binding, env):
             ) else "native watcher unavailable"
             print(f"Tixology file activity: {message}.", file=sys.stderr)
             try:
-                outbox.record(run, [gap("unavailable", now, 1)], now)
+                enqueued = outbox.record(run, [gap("unavailable", now, 1)], now)
+                host_run.capture_gaps_enqueued = enqueued and host_run.capture_gaps_enqueued
             except (OSError, sqlite3.Error):
+                host_run.capture_gaps_enqueued = False
                 print("Tixology file activity could not record the coverage gap.", file=sys.stderr)
         return host_run
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):

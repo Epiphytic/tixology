@@ -415,7 +415,7 @@ impl Operation<'_> {
         content: &str,
     ) -> Result<Value, Failure> {
         let mut item: Value = serde_json::from_str(content).map_err(|_| Failure::internal())?;
-        if kind == "project_ontologies" {
+        if kind == "project_ontologies" && item.get("delivery").is_none() {
             let turtle = item["turtle"].as_str().ok_or_else(Failure::internal)?;
             item["turtle"] = json!(self.visible_rdf_snapshot(turtle)?);
         }
@@ -430,7 +430,7 @@ impl Operation<'_> {
     ) -> Result<Vec<Value>, Failure> {
         let mut entries = Vec::new();
         let graph_bindings = self.query(
-            "SELECT destination, source FROM import_graphs g
+            "SELECT destination, source, version, staged FROM import_graphs g
              WHERE (destination = '/spec/' OR destination GLOB '/spec/project/*'
                 OR destination GLOB '/spec/repository/*' OR destination GLOB '/spec/rules/*')
                AND EXISTS (
@@ -451,9 +451,19 @@ impl Operation<'_> {
                 .as_str()
                 .ok_or_else(Failure::internal)?;
             let source = graph["source"].as_str().ok_or_else(Failure::internal)?;
-            let mut export = self.export_rdf(destination, source)?;
-            let turtle = export["turtle"].as_str().ok_or_else(Failure::internal)?;
-            rdf_links.extend(self.rdf_spec_links(turtle)?);
+            let version = graph["version"].as_i64().ok_or_else(Failure::internal)?;
+            let mut export = if graph["staged"] == 1 {
+                let metadata = self
+                    .staged_rdf_context(destination, source, version)?
+                    .ok_or_else(Failure::internal)?;
+                rdf_links.extend(metadata.links);
+                metadata.item
+            } else {
+                let export = self.export_rdf(destination, source)?;
+                let turtle = export["turtle"].as_str().ok_or_else(Failure::internal)?;
+                rdf_links.extend(self.rdf_spec_links(turtle)?);
+                export
+            };
             export["destination"] = json!(destination);
             export["source"] = json!(source);
             entries.push(json!({"kind":"project_ontologies",

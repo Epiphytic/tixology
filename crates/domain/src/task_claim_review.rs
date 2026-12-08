@@ -99,6 +99,16 @@ impl Operation<'_> {
             .pop())
     }
 
+    pub(super) fn has_current_claim_review_readiness(
+        &self,
+        id: &str,
+        generation: &str,
+    ) -> Result<bool, Failure> {
+        Ok(self
+            .latest_readiness(id)?
+            .is_some_and(|row| row["generation"] == generation))
+    }
+
     fn readiness_claim_is_current(&self, id: &str, ready: &Value) -> Result<bool, Failure> {
         let mut leases = self.query(
             "SELECT token FROM task_leases

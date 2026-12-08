@@ -212,6 +212,7 @@ class Capture:
         self.overlap = False
         self.lost_since = None
         self.stopped = threading.Event()
+        self.poll_finished = False
         self.thread = threading.Thread(target=self.poll, daemon=True)
         self.shim = tempfile.TemporaryDirectory(prefix="git-", dir=self.directory)
         self.running = None
@@ -238,16 +239,17 @@ class Capture:
     def poll(self):
         while not self.stopped.wait(INTERVAL):
             self.sample()
+        self.poll_finished = True
 
     def close(self, *, final=False):
         self.stopped.set()
         if self.thread.is_alive():
             self.thread.join()
-        if final:
-            self.sample(final=True)
         try:
+            enqueued = not final or self.sample(final=True)
             if self.presence is not None:
                 self.presence.close()
+            return enqueued and (self.thread.ident is None or self.poll_finished)
         finally:
             for fd in (self.head_lock, self.repo_lock, self.running):
                 if fd is not None:
@@ -279,16 +281,18 @@ class Capture:
         if self.lost_since is not None:
             events.insert(0, gap("unavailable", now, 1, since=self.lost_since))
         try:
-            self.outbox.record(self.run, events, now)
+            enqueued = self.outbox.record(self.run, events, now)
         except (OSError, sqlite3.Error):
             # The next usable observation cannot span the lost sample.
             self.head = self.refs = None
             if self.lost_since is None:
                 self.lost_since = now
-        else:
+            return False
+        if enqueued:
             self.lost_since = None
             if available:
                 self.failed_since = None
+        return enqueued
 
     def observations(self, now, present):
         metadata = self.checkout.stat()
