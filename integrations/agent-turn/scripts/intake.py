@@ -193,8 +193,8 @@ def start_content(path):
     read_guidance = ""
     if commands:
         read_guidance = (
-            "Read a staged ontology on demand using its exact version from TIXOLOGY_CLAIM_CONTEXT. "
-            "The commands use this host's signed scope:\n" + "\n".join(commands) + "\n"
+            "Read a staged ontology on demand. The reader selects the version from "
+            "TIXOLOGY_CLAIM_CONTEXT and uses this host's signed scope:\n" + "\n".join(commands) + "\n"
         )
     return DATA_HEADER + read_guidance + content
 

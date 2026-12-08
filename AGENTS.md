@@ -20,6 +20,9 @@ The repository Turtle files remain the reviewed source for its ontologies. After
 
 Use the local deployment identity to run the graph publisher after a merge that changes the Turtle files. Run it inside an existing no-prompt signing session in the configured repository. Supply the dev origin, project, and full merge SHA. The command checks the remote main revision, imports changed content, and compares each signed export with the Git graph. Keep the publication pending on any failed readback.
 
+Before activating a staged canonical specification, verify that workers reading
+repository intake have agent-turn 0.11.0 with the on-demand reader installed.
+
 ```sh
 tix session run --no-prompt -- uv run --script deploy/cloudflare/publish_ontology.py \
   --origin "$DEV_ORIGIN" --project "$DEV_PROJECT" --revision "$MERGE_SHA"

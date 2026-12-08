@@ -110,6 +110,12 @@ if __name__ == "__main__":
             rdf_exports = state / "rdf-exports"
             with host_rdf_stage(host, state / "rdf-server", workflow_role_preview=args.workflow_role_preview) as (proxy, origin, restart):
                 exercise_rdf_stage(cli, proxy, origin, restart, state / "rdf-client", rdf_exports)
+            subprocess.run(
+                ["cargo", "test", "--locked", "--manifest-path", ROOT / "qa/Cargo.toml",
+                 "--test", "imports", "staged_repository_exports_match_canonical_sources",
+                 "--", "--ignored"],
+                env={**os.environ, "TIXOLOGY_TEST_RDF_STAGE_EXPORTS": str(rdf_exports)}, check=True,
+            )
             with host(state / "suite", workflow_role_preview=args.workflow_role_preview) as url:
                 print(f"Checking {host.__name__} at {url}", flush=True)
                 # Tix subprocesses run inside this checkout, which may be enrolled
@@ -119,6 +125,5 @@ if __name__ == "__main__":
                 exercise_approval_terminal(cli, url, client_env)
                 subprocess.run(
                     ["cargo", "test", "--locked", *features, "--manifest-path", ROOT / "qa/Cargo.toml"],
-                    env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli,
-                         "TIXOLOGY_TEST_RDF_STAGE_EXPORTS": str(rdf_exports)}, check=True,
+                    env={**client_env, "TIXOLOGY_TEST_URL": url, "TIXOLOGY_TEST_CLI": cli}, check=True,
                 )

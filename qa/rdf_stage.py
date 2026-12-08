@@ -190,7 +190,7 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
             samples.append((time.monotonic() - start) * 1000)
             assert result["task"]["id"] == actor and target.exists()
         return {"requests": len(samples), "median_ms": round(statistics.median(samples), 2),
-                "p95_ms": round(max(samples), 2)}
+                "max_ms": round(max(samples), 2)}
 
     prior = intake_reads()
     before_claims = fresh_claims("before", 10)

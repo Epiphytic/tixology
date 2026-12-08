@@ -67,10 +67,10 @@ fn original_beads_release_is_an_idempotent_seven_issue_import() {
 }
 
 #[test]
+#[ignore = "requires the signed exports produced by qa/rdf_stage.py"]
 fn staged_repository_exports_match_canonical_sources() {
-    let Some(exports) = std::env::var_os("TIXOLOGY_TEST_RDF_STAGE_EXPORTS") else {
-        return;
-    };
+    let exports = std::env::var_os("TIXOLOGY_TEST_RDF_STAGE_EXPORTS")
+        .expect("use qa/run.py or supply the output directory from qa/rdf_stage.py");
     let directory = std::path::PathBuf::from(exports);
     let graph = |content: &[u8]| {
         RdfParser::from_format(RdfFormat::Turtle)
