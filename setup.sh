@@ -6,12 +6,36 @@ fail() {
     exit 1
 }
 
-codex_hook_status() {
-    python3 - "$1" "$2" <<'PYTHON'
-from collections import Counter
-import json
+codex_path_check() {
+    {
+        cat <<'PYTHON'
 import os
 from pathlib import Path
+
+
+def cache_path(path, home, real_home):
+    # Codex can report the configured home or its resolved path.
+    if home in path.parents:
+        path = real_home / path.relative_to(home)
+    if real_home not in path.parents or path != path.resolve(strict=True):
+        raise ValueError("Redirected Codex cache path")
+    return path
+
+
+def codex_homes():
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").absolute()
+    return home, home.resolve(strict=True)
+
+
+PYTHON
+        cat
+    } | python3 - "$@"
+}
+
+codex_hook_status() {
+    codex_path_check "$1" "$2" <<'PYTHON'
+from collections import Counter
+import json
 import select
 import shlex
 import subprocess
@@ -75,16 +99,15 @@ try:
     if strict == "yes":
         if entry["errors"] or not hooks:
             raise ValueError("Expected enabled Codex hooks")
-        sources = {Path(hook["sourcePath"]) for hook in hooks}
+        home, real_home = codex_homes()
+        sources = {cache_path(Path(hook["sourcePath"]), home, real_home) for hook in hooks}
         if len(sources) != 1:
             raise ValueError("Unexpected plugin hook sources")
         manifest = sources.pop()
-        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve(strict=True)
         root = manifest.parent.parent
-        if (root.parent != home / "plugins/cache/tixology/agent-turn"
+        if (root.parent != real_home / "plugins/cache/tixology/agent-turn"
                 or manifest != root / "hooks/hooks.json"
-                or manifest != manifest.resolve(strict=True)
-                or (installed and root != Path(installed))):
+                or (installed and root != cache_path(Path(installed), home, real_home))):
             raise ValueError("Unexpected installed plugin path")
         metadata = root / "plugin.json"
         if metadata != metadata.resolve(strict=True) or not metadata.is_file():
@@ -170,10 +193,8 @@ codex_readiness() {
 }
 
 verify_codex_release() {
-    python3 - "$@" <<'PYTHON'
+    codex_path_check "$@" <<'PYTHON'
 import json
-import os
-from pathlib import Path
 import stat
 import subprocess
 import sys
@@ -241,13 +262,14 @@ try:
         raise ValueError("Missing marketplace or hook manifest")
     verify_plugin(plugin, expected)
     if cache:
-        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve(strict=True)
+        home, real_home = codex_homes()
         version = json.loads(expected[Path("plugin.json")])["version"]
         if not version or Path(version).name != version or version in (".", ".."):
             raise ValueError("Invalid plugin version")
-        if Path(cache) != home / "plugins/cache/tixology/agent-turn" / version:
+        cache = cache_path(Path(cache), home, real_home)
+        if cache != real_home / "plugins/cache/tixology/agent-turn" / version:
             raise ValueError("Unexpected Codex cache path")
-        verify_plugin(Path(cache), expected)
+        verify_plugin(cache, expected)
 except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
     sys.exit(1)
 PYTHON

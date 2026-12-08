@@ -399,6 +399,57 @@ review_in_terminal || fail 'Opt-in Codex review did not recheck trust'
 install_script --check-codex-hooks || fail 'Trusted plugin hooks did not pass the check'
 cmp -s "$CODEX_HOME/config.toml" "$TEST_CODEX_HOME_CONTENT" || fail 'Installer trusted new hooks'
 
+(
+    unset CODEX_HOME
+    TEST_REAL_HOME="$HOME"
+    TEST_HOME_ALIAS="$sandbox/home alias"
+    ln -s "$TEST_REAL_HOME" "$TEST_HOME_ALIAS"
+    export HOME="$TEST_HOME_ALIAS"
+    cache_suffix="plugins/cache/tixology/agent-turn/$plugin_version"
+    real_plugin="$TEST_REAL_HOME/.codex/$cache_suffix"
+    alias_plugin="$TEST_HOME_ALIAS/.codex/$cache_suffix"
+    mkdir -p "$(dirname "$real_plugin")"
+    cp -R "$TEST_CODEX_PLUGIN" "$real_plugin"
+
+    for installed_path in "$alias_plugin" "$real_plugin"; do
+        for hook_root in "$alias_plugin" "$real_plugin"; do
+            TEST_CODEX_PLUGIN="$installed_path" TEST_CODEX_HOOK_SOURCE="$hook_root/hooks/hooks.json" \
+                install_script --codex-plugin "$TEST_CODEX_CHECKOUT" ||
+                fail "Plugin install rejected HOME alias with install path $installed_path and hook source $hook_root"
+            TEST_CODEX_HOOK_SOURCE="$hook_root/hooks/hooks.json" install_script --check-codex-hooks ||
+                fail "Standalone check rejected HOME alias with hook source $hook_root"
+        done
+    done
+
+    mv "$real_plugin" "$sandbox/redirected version"
+    ln -s "$sandbox/redirected version" "$real_plugin"
+    for plugin_path in "$alias_plugin" "$real_plugin"; do
+        if TEST_CODEX_PLUGIN="$plugin_path" install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+            fail "Plugin install accepted a linked cache version at $plugin_path"
+        fi
+        if TEST_CODEX_HOOK_SOURCE="$plugin_path/hooks/hooks.json" install_script --check-codex-hooks; then
+            fail "Standalone check accepted a linked cache version at $plugin_path"
+        fi
+    done
+)
+
+for metadata_field in name version; do
+    python3 - "$TEST_CODEX_PLUGIN/plugin.json" "$metadata_field" <<'METADATA'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+metadata = json.loads(path.read_text())
+metadata[sys.argv[2]] = "mismatch"
+path.write_text(json.dumps(metadata))
+METADATA
+    if install_script --check-codex-hooks; then
+        fail "Standalone check accepted mismatched plugin metadata $metadata_field"
+    fi
+    cp "$TEST_CODEX_CHECKOUT/integrations/agent-turn/plugin.json" "$TEST_CODEX_PLUGIN/plugin.json"
+done
+
 for invalid_path in '' $'\n'; do
     if TEST_CODEX_HOOK_SOURCE="$TEST_CODEX_PLUGIN/hooks/hooks.json" TEST_CODEX_PLUGIN="$invalid_path" \
         install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
