@@ -16,6 +16,8 @@ CONTEXT = "TIXOLOGY_CLAIM_CONTEXT"
 HOST = "TIXOLOGY_INTAKE_HOST"
 RESUME = "TIXOLOGY_INTAKE_RESUME"
 DIGEST = "TIXOLOGY_INTAKE_SNAPSHOT"
+WORKER = "TIXOLOGY_INTAKE_WORKER"
+WORKER_BOOTSTRAP = "tix claim-next --wait"
 GROUPS = ("project_ontologies", "specifications", "decisions")
 
 
@@ -118,7 +120,7 @@ def resume_target(command):
     return explicit[0]
 
 
-def launch_environment(command, path, *, managed, env=None):
+def launch_environment(command, path, *, managed, bootstrap=False, env=None):
     host = Path(command[0]).name
     resume = resume_target(command)
     if managed and resume is not None:
@@ -136,7 +138,8 @@ def launch_environment(command, path, *, managed, env=None):
         digest = receipt.get("digest", "")
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("the requested conversation has no verified tix intake")
-    return {**(os.environ if env is None else env), HOST: host, RESUME: resume or "", DIGEST: digest}
+    return {**(os.environ if env is None else env), HOST: host, RESUME: resume or "",
+            DIGEST: digest, WORKER: "1" if bootstrap else ""}
 
 
 def record_session(path, host, binding, identifier, digest):
@@ -165,7 +168,8 @@ def save_payload(path, payload):
     content = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB; use a narrower scoped assignment")
-    with path.open("x", encoding="utf-8") as stream:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(content)
 
 
@@ -175,6 +179,61 @@ def start_content(path):
     if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB")
     return DATA_HEADER + content
+
+
+def brief_value(value):
+    """Render only short explicit metadata, without control characters."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    cleaned = " ".join(value.split())
+    return cleaned.encode()[:160].decode("utf-8", errors="ignore")
+
+
+def worker_content(path, binding):
+    """Point a supervised Codex worker at its verified assignment and sources."""
+    with path.open(encoding="utf-8") as stream:
+        content = stream.read(MAX_INTAKE_BYTES + 1)
+    if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
+        raise ValueError("intake context exceeds 192 KiB")
+    snapshot = json.loads(content)
+    task, intake = snapshot["task"], snapshot["intake"]
+    ticket = binding["ticket"]
+    revision = snapshot["revision"]
+    if (task.get("id") != ticket or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ticket)
+            or type(revision) is not int or revision < 1):
+        raise ValueError("worker assignment does not match the bound ticket revision")
+
+    project = brief_value(binding["project"])
+    context = '"$TIXOLOGY_CLAIM_CONTEXT"'
+    lines = [
+        f"Current project: {project}. Effective assignment revision: {revision}.",
+        "Run the startup command in this worktree to read the assignment already bound by the supervisor.",
+    ]
+    phase = task.get("phase_id")
+    if isinstance(phase, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", phase):
+        lines.append(f"Linked phase: {phase}. Consult the current tix for its detailed phase scope.")
+    else:
+        lines.append("Phase: no verified phase ID in the claim snapshot. See the current tix.")
+    lines.append(f"Pinned assignment and rules: `jq '[.task.document, .context.rules]' {context}`.")
+
+    repo_selector = '.intake.project_ontologies[] | select(.destination == "/spec/repository/")'
+    repo = [entry for entry in intake["project_ontologies"] if isinstance(entry, dict)
+            and entry.get("destination") == "/spec/repository/" and isinstance(entry.get("turtle"), str)]
+    if any(entry.get("source") == "specification" for entry in repo):
+        spec_selector = repo_selector + ' | select(.source == "specification") | .turtle'
+        lines.append(f"Current repository specification: `jq -r '{spec_selector}' {context}`.")
+        if len(repo) > 1:
+            lines.append(f"Other authorized repository sources: `jq -r '{repo_selector} | .source' {context}`.")
+    elif repo:
+        lines.append("Repository specification: canonical source absent. Current authorized repository graphs: "
+                     f"`jq -r '{repo_selector} | .turtle' {context}`.")
+    else:
+        lines.append("Repository ontology: no authorized repository source in the current intake.")
+    if intake["decisions"]:
+        lines.append(f"Related decision records (historical): `jq '.intake.decisions' {context}`.")
+    else:
+        lines.append("Related ADR: no verified decision link in the current intake.")
+    return "\n".join(lines)
 
 
 def prepare_command(command, env):

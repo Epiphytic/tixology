@@ -327,9 +327,15 @@ every page of the current authorized ontology using the same signer as the
 claim. The host starts after the signed reads succeed and match its project,
 tix, live claim and effective revision. The host receives the effective
 assignment, all pages of authorized ontology, their source versions and the
-rules for the effective revision in its startup context. Codex and Antigravity
-use their startup hooks. Claude Code receives the data via its appended
-prompt file. The private data at `TIXOLOGY_CLAIM_CONTEXT` excludes lease tokens,
+rules for the effective revision. A generic Codex worker starts with
+`tix claim-next --wait`. In a supervised launch, this command reads the
+assignment already bound by the supervisor. The startup hook gives selectors
+for the complete private snapshot and authorized repository specification,
+with separate labels for the current assignment and historical decisions.
+A worker starting manually without a claim uses the same command to wait in
+its enrolled worktree. Other bound Codex and Antigravity launches use their regular
+startup hooks. Claude Code receives the data via its appended prompt file.
+The private data at `TIXOLOGY_CLAIM_CONTEXT` excludes lease tokens,
 secret catalogs and historical copies of the project ontology. The launcher
 rejects a payload above 192 KiB before starting the host. If the startup hook
 is unavailable, the launcher reports the failure and the Stop hook leaves the
@@ -449,8 +455,10 @@ When a managed worker invokes `codex exec` directly, the launcher checks the sco
 signer and runs a signed read in Codex's configured command executor before
 each claim. After the claim, it checks the inherited binding and lease and
 reads the assigned tix through that executor before starting the turn.
-Use an inline prompt and run from the enrolled worktree. Supported options
-include `-c`, `--enable`, `--disable`, `--strict-config`, `--ephemeral`,
+Run from the enrolled worktree. Omit the inline prompt to use the generic
+`tix claim-next --wait` bootstrap. It requires a CLI that supports read-only
+claim retrieval from the supervisor's binding. An explicit inline prompt
+keeps the ordinary launch behavior. Supported options include `-c`, `--enable`, `--disable`, `--strict-config`, `--ephemeral`,
 `--json`, and the read-only and workspace-write sandbox selections. The
 launcher stops on options it cannot mirror, including a separate configuration
 profile, a working-directory override, and a prompt read from stdin. On macOS,

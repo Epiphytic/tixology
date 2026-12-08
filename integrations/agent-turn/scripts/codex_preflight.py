@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import threading
 
+from intake import WORKER_BOOTSTRAP
 from turn_binding import read_binding
 
 
@@ -16,7 +17,7 @@ class SigningPreflightBlocked(ValueError):
         )
 
 
-def probe_command(host):
+def invocation(host):
     # Only copy options whose meaning in the app server matches local Codex exec.
     config = []
     sandbox = None
@@ -32,7 +33,7 @@ def probe_command(host):
         if arg in ("--", "-") or not arg.startswith("-"):
             # An explicit separator lets a prompt start with a hyphen.
             prompt = next(args, None) if arg == "--" else arg
-            if next(args, None) is not None:
+            if prompt is None or next(args, None) is not None:
                 raise SigningPreflightBlocked("ambiguous Codex arguments")
             break
 
@@ -58,11 +59,37 @@ def probe_command(host):
             raise SigningPreflightBlocked("unsupported Codex options")
     if not exec_seen:
         raise SigningPreflightBlocked("a fresh local Codex exec is required")
-    if not prompt or prompt == "-":
-        raise SigningPreflightBlocked("a managed Codex loop requires an inline prompt")
+    if prompt in ("", "-"):
+        raise SigningPreflightBlocked("a managed Codex loop does not read a prompt from stdin")
     if sandbox:
         config.extend(("-c", f"sandbox_mode={json.dumps(sandbox)}"))
-    return [host[0], "app-server", "--listen", "stdio://", *config]
+    return [host[0], "app-server", "--listen", "stdio://", *config], prompt
+
+
+def worker_command(host):
+    _, prompt = invocation(host)
+    return [*host, WORKER_BOOTSTRAP] if prompt is None else host
+
+
+
+def require_bound_claim_read(binary):
+    try:
+        probe = subprocess.run([binary, "claim-next", "--capabilities"], check=True, text=True,
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        features = json.loads(probe.stdout)
+        protocols = features.get("protocols") if isinstance(features, dict) else None
+        if isinstance(protocols, list) and "bound-claim-next-v1" in protocols:
+            return
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    raise SigningPreflightBlocked("generic workers require a CLI with read-only bound claim-next")
+
+
+def probe_command(host):
+    command, prompt = invocation(host)
+    if prompt is None:
+        raise SigningPreflightBlocked("a managed Codex loop requires an inline prompt")
+    return command
 
 
 def exchange(process, method, params=None, request_id=None):
