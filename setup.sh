@@ -115,15 +115,22 @@ PYTHON
 
 codex_readiness() {
     local strict=$1 installed=$2 review=$3 status=0
-    if command -v codex >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
-        codex_hook_status "$strict" "$installed" || status=$?
+    if command -v codex >/dev/null 2>&1; then
+        if command -v python3 >/dev/null 2>&1; then
+            codex_hook_status "$strict" "$installed" || status=$?
+        else
+            status=1
+        fi
+        if [[ "$strict" == no && "$status" == 1 ]]; then
+            printf 'tix setup: Codex hook readiness is unknown. Open /hooks in Codex to check.\n' >&2
+        fi
     else
         status=1
     fi
     if [[ "$status" == 2 && "$review" == yes ]]; then
         if [[ -t 0 && -t 1 ]]; then
             printf 'Opening Codex. Open /hooks to review agent-turn@tixology. Exit Codex to check the result.\n'
-            if codex; then
+            if PYTHONDONTWRITEBYTECODE=1 codex; then
                 status=0
                 codex_hook_status "$strict" "$installed" || status=$?
             else
@@ -139,10 +146,90 @@ codex_readiness() {
     fi
 }
 
+verify_codex_release() {
+    python3 - "$@" <<'PYTHON'
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+
+checkout, revision, cache = sys.argv[1:]
+checkout = Path(checkout)
+marketplace = checkout / ".agents/plugins/marketplace.json"
+plugin = checkout / "integrations/agent-turn"
+
+
+def git(*args):
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", str(checkout), *args],
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def require_real_path(path):
+    if path != path.resolve(strict=True):
+        raise ValueError("Symlink in a release path")
+
+
+def verify_plugin(root, expected):
+    require_real_path(root)
+    found = set()
+    for directory, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = Path(directory) / name
+            if path.is_symlink():
+                raise ValueError("Symlink in the plugin")
+        for name in files:
+            path = Path(directory) / name
+            key = path.relative_to(root)
+            if key not in expected or not stat.S_ISREG(path.stat().st_mode):
+                raise ValueError("Unexpected plugin file")
+            if path.read_bytes() != expected[key]:
+                raise ValueError("Changed plugin file")
+            found.add(key)
+    if found != expected.keys():
+        raise ValueError("Missing plugin files")
+
+
+try:
+    require_real_path(marketplace)
+    expected = {}
+    entries = git(
+        "ls-tree", "-rz", revision, "--", ".agents/plugins/marketplace.json",
+        "integrations/agent-turn",
+    ).split(b"\0")
+    marketplace_found = False
+    for entry in filter(None, entries):
+        metadata, filename = entry.split(b"\t", 1)
+        mode, kind, oid = metadata.split()
+        if kind != b"blob" or mode not in (b"100644", b"100755"):
+            raise ValueError("Unsupported file in the release tree")
+        path = checkout / os.fsdecode(filename)
+        content = git("cat-file", "blob", oid.decode())
+        if path == marketplace:
+            marketplace_found = True
+            if marketplace.read_bytes() != content:
+                raise ValueError("Changed marketplace")
+        else:
+            expected[path.relative_to(plugin)] = content
+    if not marketplace_found or Path("hooks/hooks.json") not in expected:
+        raise ValueError("Missing marketplace or hook manifest")
+    verify_plugin(plugin, expected)
+    if cache:
+        verify_plugin(Path(cache), expected)
+except (OSError, ValueError, subprocess.SubprocessError):
+    sys.exit(1)
+PYTHON
+}
+
 install_codex_plugin() {
-    local checkout=$1 result installed
-    command -v codex >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 ||
-        fail "The CLI is installed. Install Codex and Python 3 to install the agent-turn plugin."
+    local checkout=$1 revision=$2 result installed
+    command -v codex >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 &&
+        command -v git >/dev/null 2>&1 ||
+        fail "The CLI is installed. Install Codex, Git and Python 3 to install the agent-turn plugin."
+    verify_codex_release "$checkout" "$revision" "" ||
+        fail "The CLI is installed, but the marketplace or plugin checkout does not match the attested release. Use a checkout of $revision."
     result=$(codex plugin marketplace add "$checkout" --json) ||
         fail "The CLI is installed, but the Codex marketplace registration failed."
     python3 -c '
@@ -163,8 +250,8 @@ if value["pluginId"] != "agent-turn@tixology":
     sys.exit(1)
 print(Path(value["installedPath"]).resolve(strict=True))
 ' <<< "$result") || fail "The CLI is installed, but Codex did not return the Tixology plugin location."
-    diff -qr -x __pycache__ "$checkout/integrations/agent-turn" "$installed" >/dev/null ||
-        fail "The CLI is installed, but the installed Codex plugin differs from the checkout. Refresh the plugin in Codex and rerun setup."
+    verify_codex_release "$checkout" "$revision" "$installed" ||
+        fail "The CLI is installed, but the installed Codex plugin differs from the attested release. Refresh the plugin in Codex and rerun setup."
     printf '%s\n' "$installed"
 }
 
@@ -281,8 +368,15 @@ main() {
         fi
     fi
     if [[ -n "$codex_checkout" ]]; then
-        installed_plugin=$(install_codex_plugin "$codex_checkout") || exit 1
-        codex_readiness yes "$installed_plugin" "$review_codex"
+        installed_plugin=$(install_codex_plugin "$codex_checkout" "$object_sha") || exit 1
+        local readiness=0
+        codex_readiness yes "$installed_plugin" "$review_codex" || readiness=$?
+        verify_codex_release "$codex_checkout" "$object_sha" "$installed_plugin" ||
+            fail "The CLI is installed, but the marketplace checkout or installed Codex plugin differs from the attested release."
+        if [[ "$readiness" != 0 ]]; then
+            printf 'tix setup: rerun "bash setup.sh --codex-plugin CHECKOUT" to verify the release again after review.\n' >&2
+            return "$readiness"
+        fi
     else
         codex_readiness no "" no
     fi

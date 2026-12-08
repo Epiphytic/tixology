@@ -26,9 +26,9 @@ The installer verifies the binary against the release commit and the Epiphytic b
 
 Run `bash setup.sh` again to upgrade the CLI. If Codex and Python 3 are available, setup lists new or changed hooks in an installed `agent-turn@tixology` plugin. If setup lists hooks for review, start a fresh Codex session and open `/hooks`. Review each listed hook before you trust it.
 
-To install or update the Codex plugin with the CLI, use `bash setup.sh --codex-plugin "$tix_repo"`. Set `tix_repo` to the absolute path of a Tixology checkout that you control. The release attestation covers the CLI binary. Review the plugin from the checkout separately. Add `--review-codex-hooks` to open Codex for review during setup. Exit Codex when done so setup can check the result.
+To install or update the Codex plugin with the CLI, use `bash setup.sh --codex-plugin "$tix_repo"`. Set `tix_repo` to the absolute path of a clean checkout of the latest Tixology release. Setup verifies the CLI attestation and checks the marketplace and plugin files against the release commit. Setup checks the same files again after review. Add `--review-codex-hooks` to open Codex for review during setup. Exit Codex when done so setup can check the result.
 
-Setup keeps the verified CLI if the plugin fails its readiness check. Run `bash setup.sh --check-codex-hooks` from the directory where you start the worker. Run `bash setup.sh --review-codex-hooks` in a terminal to open Codex for pending review and check again after exit. See the [agent plugin install guide](integrations/agent-turn/README.md#install).
+Setup keeps the verified CLI if the plugin fails its readiness check. Rerun the combined install command after review to verify the release again. To check the trust status of an existing plugin, run `bash setup.sh --check-codex-hooks` from the directory where you start the worker. Run `bash setup.sh --review-codex-hooks` in a terminal to open Codex for pending review and check again after exit. See the [agent plugin install guide](integrations/agent-turn/README.md#install).
 
 ## Start a project
 

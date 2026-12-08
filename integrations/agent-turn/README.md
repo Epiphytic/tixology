@@ -14,7 +14,7 @@ From the configured operator checkout, run `"$plugin/scripts/phased-worker.sh" O
 
 Use a POSIX host with Python 3. Install a Tixology CLI that supports `claim-next --turn-binding`, `heartbeat`, `turn-update`, `credentials`, and `session run`. Sign in to the agent host. Use an authenticated Tixology keychain profile.
 
-Set `tix_repo` to the absolute path of a Tixology checkout that you control. Keep the launch settings under your control. To install or update the signed CLI and the Codex plugin in one operation, run `bash "$tix_repo/setup.sh" --codex-plugin "$tix_repo"`. To install only the plugin, run the commands for your agent host.
+Set `tix_repo` to the absolute path of a Tixology checkout that you control. Keep the launch settings under your control. Run the commands for your agent host.
 
 ```sh
 plugin="$tix_repo/integrations/agent-turn"
@@ -30,7 +30,7 @@ claude --plugin-dir "$plugin"
 agy plugin install "$plugin"
 ```
 
-- **Codex.** Start a fresh session after you install or update the plugin. Open `/hooks` to review the commands before you trust them. Codex records each trust decision in `/hooks`. Run `bash "$tix_repo/setup.sh" --check-codex-hooks` from the worker directory to check that all installed plugin hooks are enabled and trusted. Add `--review-codex-hooks` to the combined CLI and plugin install command to open Codex for pending review. Exit Codex to check the result. The [hook manifest](hooks/hooks.json) lists SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop. Review each change before you trust a new hook definition.
+- **Codex.** Use `/hooks` to review the commands before you trust them. The [hook manifest](hooks/hooks.json) lists SessionStart, UserPromptSubmit, SubagentStart, PostToolUse, and Stop. Review each change before you trust a new hook definition.
 - **Claude Code.** Start the host with `--plugin-dir` to load the hooks.
 - **Antigravity.** The installer reads the plugin's root hook configuration and installs the `tixology-turn` hook.
 
