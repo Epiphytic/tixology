@@ -599,6 +599,7 @@ i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:004
   h:scripts\/intake.py, h:scripts\/read-ontology.py, h:README.md\#read-a-staged-repository-ontology, <deploy/cloudflare/publish_ontology.py>;
 t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
   qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
+t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
 r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange.
 
 :deterministicTurtleEncoding a k:;
@@ -1245,7 +1246,8 @@ r:seeAlso :workflowPhaseChildPreview, :cliWorkflowSingleParentIntegrationPreview
   :cliWorkflowChangedHeadPreview, :cliWorkflowTerminalCloseoutPreview, :w2cPhaseChildPreviewChange,
   <https://github.com/Epiphytic/tixology/pull/75/files>.
 
-:workflowRuntimePinning r:seeAlso :workflowReviewedCoveredBySettlementPreview.
+:workflowRuntimePinning t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
+r:seeAlso :workflowReviewedCoveredBySettlementPreview, :legacyWorkflowUpgradeFixtureChange.
 
 :workflowReviewedCoveredBySettlementPreview a k:;
 u: :workflowRuntimePinning;

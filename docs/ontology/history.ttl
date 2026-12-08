@@ -5004,7 +5004,8 @@ ev: <pull/92>, c:929c3b13ab235974f3649efb161e6a2c772ee988.
 
 :geasProjectionQualificationChange a pr:;
 l: 'test(qa): qualify the pinned Geas projection on both hosts';
-no: 94; :url <pull/94>; s: 'open';
+no: 94; :url <pull/94>; s: 'merged';
+m: c:4af5490e04ac115d75ff3026b99520c0b6006fcf; at: '2026-12-08T17:20:37Z'^^dt:;
 ev: <pull/94/files>, c:52d1fdcc1967444ef0ef3441fd447ae59882680f;
 i: 'tixology-har';
 f: :linkedRdfPublicationPlan, :resumableRdfPublicationChange;
@@ -5026,3 +5027,16 @@ on: :geasProjectionQualification, :rdfImports, :resumableRdfPublication;
 n: 'Keep the pinned Geas export on the legacy import path while it fits the request and graph limits. A full-IRI export of the same graph exceeds the legacy request limit. Lossless prefix compaction measures the effect of serialization in the fixture. The repository history at 58aee62 contained 2,357 parsed triples and 353,859 expanded bytes. Repository graphs above the legacy graph limits require bounded staged publication.';
 ev: linkedRdfPlan:, c:58aee621324f66667dcd9d75fa985a611c3dfafe,
   <pull/92>, b:docs\/geas-projection-qualification.md, qa:geas_qualification.py.
+
+:history :includes :legacyWorkflowUpgradeFixtureChange.
+
+:legacyWorkflowUpgradeFixtureChange a pr:;
+l: 'test(qa): restore pre-publication schema in upgrade fixtures';
+no: 97; :url <pull/97>; s: 'open';
+f: :resumableRdfPublicationChange, :geasProjectionQualificationChange;
+on: :resumableRdfPublication, :workflowRuntimePinning, :verification, rg:;
+n: 'The shared historical workflow fixture removes the migration 44 publication tables, index and staged column before replaying newer migrations. The fixture removes dependent objects first. This change updates test setup and records the merge of PR 94.';
+v: 'The native schema_25_upgrade_preserves_legacy_artifact_and_guards_attempt_state test failed with a duplicate staged column before the fixture change and passed afterward. The workerd SQLite storage fixture uses the same restoration SQL.';
+ev: <pull/97>, <pull/97/files>, c:464b3d857bbe3795a41715215be11d364b68140f,
+  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+  b:crates\/native\/src\/store.rs, <blob/main/crates/worker/tests/local.py>, <blob/main/migrations/0044_rdf_staged_publications.sql>, st:, ht:.
