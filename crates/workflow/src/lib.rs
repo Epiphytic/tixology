@@ -359,6 +359,43 @@ pub enum EventKind {
     Automatic,
 }
 
+/// A package-declared test scenario for a transition's handoff.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum BoundaryFixture {
+    HandoffSuccess,
+    WorkerDeathBeforeCommit,
+    WorkerDeathAfterCommitBeforeReply,
+    WorkerDeathAfterNotificationBeforeClaim,
+    DisconnectAndReplay,
+    DuplicateDelivery,
+    StaleRevision,
+    ExpiredLease,
+    ApprovalGateEnabled,
+    ApprovalGateDisabled,
+}
+
+impl BoundaryFixture {
+    fn parse(iri: &str) -> Result<Self, ValidationError> {
+        match iri.strip_prefix(WORKFLOW_VOCABULARY) {
+            Some("handoffSuccess") => Ok(Self::HandoffSuccess),
+            Some("workerDeathBeforeCommit") => Ok(Self::WorkerDeathBeforeCommit),
+            Some("workerDeathAfterCommitBeforeReply") => {
+                Ok(Self::WorkerDeathAfterCommitBeforeReply)
+            }
+            Some("workerDeathAfterNotificationBeforeClaim") => {
+                Ok(Self::WorkerDeathAfterNotificationBeforeClaim)
+            }
+            Some("disconnectAndReplay") => Ok(Self::DisconnectAndReplay),
+            Some("duplicateDelivery") => Ok(Self::DuplicateDelivery),
+            Some("staleRevision") => Ok(Self::StaleRevision),
+            Some("expiredLease") => Ok(Self::ExpiredLease),
+            Some("approvalGateEnabled") => Ok(Self::ApprovalGateEnabled),
+            Some("approvalGateDisabled") => Ok(Self::ApprovalGateDisabled),
+            _ => Err(ValidationError::Schema),
+        }
+    }
+}
+
 type GuardMask = u16;
 
 const PHASE_READY: GuardMask = 1;
@@ -413,6 +450,7 @@ pub struct Transition {
     next: String,
     event_kind: EventKind,
     evidence: BTreeSet<Evidence>,
+    boundary_fixtures: BTreeSet<BoundaryFixture>,
     operation: Option<AdapterOperation>,
     require_true: GuardMask,
     require_false: GuardMask,
@@ -433,6 +471,10 @@ impl Transition {
 
     pub fn evidence(&self) -> &BTreeSet<Evidence> {
         &self.evidence
+    }
+
+    pub fn boundary_fixtures(&self) -> &BTreeSet<BoundaryFixture> {
+        &self.boundary_fixtures
     }
 
     pub fn operation(&self) -> Option<AdapterOperation> {
@@ -570,6 +612,11 @@ impl Package {
                 .iter()
                 .map(|iri| Evidence::parse(iri))
                 .collect::<Result<_, _>>()?;
+            let boundary_fixtures = node
+                .iris("boundaryFixture")?
+                .iter()
+                .map(|iri| BoundaryFixture::parse(iri))
+                .collect::<Result<_, _>>()?;
             let operation = match node.iris("operation")?.as_slice() {
                 [] => None,
                 [iri] => Some(AdapterOperation::parse(iri)?),
@@ -613,6 +660,7 @@ impl Package {
                 next,
                 event_kind,
                 evidence,
+                boundary_fixtures,
                 operation,
                 require_true,
                 require_false,
