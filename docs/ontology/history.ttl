@@ -4936,7 +4936,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :predeterminedTreeSubmitFixtureChange a pr:;
 l: 'test(workflow): exercise declared submit handoff fixtures';
-no: 90; :url <pull/90>; s: 'open';
+no: 90; :url <pull/90>; s: 'merged';
+m: c:82d07ad89dd72470edb2e7747e799fc243e345a2; at: '2026-12-08T18:21:51Z'^^dt:;
 f: :workflowBoundaryFixtureDeclarationChange;
 on: :workflowBoundaryFixtureDeclarations, :workflowPluginQualification, rg:;
 n: 'Add a separate Turtle file for the submit fixture declarations. The test uses the same transition in the shipped package. The shipped package keeps its digest.';
@@ -4967,7 +4968,8 @@ ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
 
 :ordinaryWorkerHandoffReleaseChange a pr:;
 l: 'fix(workflow): release ordinary builders on acknowledged role handoff';
-no: 89; :url <pull/89>; s: 'open';
+no: 89; :url <pull/89>; s: 'merged';
+m: c:3e9041e2c0cb5aacbc15941ac00ba99dced5a0af; at: '2026-12-08T20:02:00Z'^^dt:;
 f: :poolClaimantHandoffChange, :phasedProjectWorkerDefaultChange;
 on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :supervisedWorkerLoop, :claimedTicketRevisions, :hostTurnHooks, :queue, mg:, rg:;
 n: 'The retained-claim review path records readiness for the exact artifact but leaves the original builder claim active. The new ordinary handoff gives the supervisor a separate release condition for review or an evidenced hold.';
@@ -5024,7 +5026,8 @@ ev: <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/14724312
 
 :deterministicClaimConformanceChange a pr:;
 l: 'test(tasks): separate claim contention from lease expiry';
-no: 98; :url <pull/98>; s: 'open';
+no: 98; :url <pull/98>; s: 'merged';
+m: c:068c0e13bb50f7934a58311c54f9e80b76a8f728; at: '2026-12-08T20:10:15Z'^^dt:;
 i: 'deterministic-race-lease-conformance';
 on: :tasks, :queue, :leaseRecovery, :verification, rg:;
 n: 'Separate signed claim contention from expiration in the shared host fixture. Request a 300-second lease in each of eight concurrent attempts by two signers. For expiration, wait for signed status to report open, then reclaim with the same signer to test the generation fence. Limit diagnostics to the fixture signer index, response status, generation and expiry.';
@@ -5043,6 +5046,26 @@ on: :resumableRdfPublication, :rdfImports, rg:;
 n: 'Validate part syntax and manifest statement counts before storing new parts. Reserve one expiry cleanup slot for the deterministic ID of the requested stage so an expired upload can restart while older expired records await cleanup.';
 v: 'The signed staged_parts_reject_bad_ntriples_and_wrong_counts_before_storage regression covers native SQLite and local workerd. The stage authority tests cover the expiry batch and exact-ID retry. The signed publication exercise exported equivalent repository graphs on both hosts.';
 ev: <pull/96>, <pull/96/files>, c:e97b45e26ff692249b43bc1186613433a46119ce, <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/domain/tests/authority/rdf_stage.rs>, <blob/main/qa/tests/imports.rs>, qa:rdf_stage.py, st:, ht:, ot:.
+
+:history :includes :immutableRdfRevisionIndexChange.
+
+:immutableRdfRevisionIndexChange a pr:;
+l: 'feat(rdf): index immutable source revisions and backfill legacy graphs';
+no: 100; :url <pull/100>; s: 'open';
+i: 'rdf-publication-b1', 'tixology-rdf44';
+f: :linkedRdfPublicationPlan, :stagePartValidationChange;
+on: :immutableRdfRevisionIndex, :rdfImports, :resumableRdfPublication, mg:, rg:;
+n: 'Keep parts and assertions by source revision. Reuse identical part bytes within a project. Promote complete staged indexes with the source head. Continue publication through the existing storage when the optional index reservation is full. Advance legacy backfill in restartable batches and preserve signed reads during migration.';
+n: 'Track publication sequence separately from the bounded source-head journal. When pruning cannot free an entry at the journal limit, the write advances the publication sequence and maintains pending backfill. A gap records the absence of an optional journal entry.';
+n: 'Schema 46 follows the detached-review migration 45 from PR 89. The provisional review and signed upgrade fixture already used the same migration 45 SQL. The product diff on merged main is byte-identical to the independently reviewed diff.';
+v: 'The signed revision-index fixture checked clean, mixed, legacy-only, schema 44 to 46 upgrade and full head-history cases on Native SQLite and local workerd. It covered restart during backfill, exact part and receipt replay, proposal replacement during backfill, and retained-version readback. At the history limit, three optional entries were omitted while signed writes continued to sequence 16387. After one row could be pruned, the next write recorded sequence 16388.';
+v: 'Independent Claude Opus review approved the provisional code after reproducing the history-limit failure and fix on both hosts. The reviewer also ran the full signed HTTP conformance suite.';
+ev: <pull/100>, <pull/100/files>, c:34b6dbb5caf10f6611b79562c3d80ee0fb8294c3, c:c006fc430b98a9b73503e818464c9849d2aeb258,
+  ms:0046_rdf_revision_index.sql, qa:rdf_revision_index.py, qa:run.py,
+  <blob/main/crates/domain/src/imports/rdf_index.rs>,
+  <blob/main/crates/domain/src/imports/rdf_backfill.rs>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b1/turns?after=769>,
+  st:, ht:, ot:.
 
 :history :includes :codexHookUpgradeChange.
 
