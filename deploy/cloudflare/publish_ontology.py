@@ -75,7 +75,8 @@ def publish(args):
         def upload():
             require_current_main(repo, revision)
             policy = "conflict_on_change" if immutable else "trust_import"
-            subprocess.run([*cli, "import", "turtle", destination, source, "-", "--policy", policy],
+            subprocess.run([*cli, "import", "turtle", destination, source, "-", "--policy", policy,
+                            "--operation", revision],
                            input=raw, stdout=subprocess.DEVNULL, check=True)
 
         result = reconcile(raw, export, upload, immutable)
