@@ -5020,6 +5020,18 @@ ev: <https://github.com/Epiphytic/tixology/actions/runs/47997131988/job/14724312
   b:deploy\/cloudflare\/publish_ontology.py, <blob/main/deploy/cloudflare/tests/test_publish_ontology.py>,
   st:, ht:, ot:.
 
+:history :includes :deterministicClaimConformanceChange.
+
+:deterministicClaimConformanceChange a pr:;
+l: 'test(tasks): separate claim contention from lease expiry';
+no: 98; :url <pull/98>; s: 'open';
+i: 'deterministic-race-lease-conformance';
+on: :tasks, :queue, :leaseRecovery, :verification, rg:;
+n: 'Separate signed claim contention from expiration in the shared host fixture. Request a 300-second lease in each of eight concurrent attempts by two signers. For expiration, wait for signed status to report open, then reclaim with the same signer to test the generation fence. Limit diagnostics to the fixture signer index, response status, generation and expiry.';
+v: 'Run the locked tasks conformance suite against disposable Native SQLite and local workerd hosts. All six cases passed on each host. The contention case returned one HTTP 200 and seven HTTP 409 responses with signed status matching the winning lease. Both hosts returned HTTP 409 for the old token before and after same-signer reclaim. The current token completed the tix.';
+ev: <pull/98>, <pull/98/files>, c:1f8f929f9932014895c6f9d347d4ccbd3466b032,
+  <blob/main/qa/tests/tasks.rs>, <blob/main/qa/run.py>, st:, ht:, ot:.
+
 :history :includes :stagePartValidationChange.
 
 :stagePartValidationChange a pr:;
