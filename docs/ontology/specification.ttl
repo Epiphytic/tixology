@@ -580,7 +580,8 @@ c: 'The worker looks up issue IDs in groups of at most 50. It looks up an import
 c: 'The worker uses a current snapshot on each poll. Multiple changes between polls can give one Beads update. The check mode reports differences without Beads writes. The worker reports counts for current, updated, pending and failed tix.';
 i: <integrations/beads-sync/sync.py>, d:export.rs, d:tasks.rs, d:imports\/beads.rs;
 t: qa:test_beads_sync.py, qa:beads_sync_hosts.py;
-r:seeAlso :beadsImports, :optionalBeadsSyncChange, <README.md>, <integrations/beads-sync/README.md>.
+r:seeAlso :beadsImports, :optionalBeadsSyncChange, <README.md>, <integrations/beads-sync/README.md>,
+  <https://github.com/Epiphytic/tixology/pull/102/files>.
 
 :rdfImports a k:;
 u: :imports;
@@ -590,7 +591,7 @@ i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
 t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>;
 r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication,
-  :geasProjectionQualification.
+  :geasProjectionQualification, :immutableRdfRevisionIndex.
 
 :geasProjectionQualification a k:;
 u: :rdfImports;
@@ -609,7 +610,7 @@ u: :rdfImports;
 l: 'Publish large Turtle sources in resumable signed parts';
 c: 'The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.';
 c: 'Staged specifications require current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, destination, source and exact publication input. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.';
-c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. A new stage can replace its own expired record and sweep up to 15 other expired records. Expired records awaiting cleanup do not count against active quotas.';
+c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. A new stage can replace its own expired record and sweep other expired records in a bounded batch. On schema 46, each begin reclaims at most one stage with legacy part rows and up to 15 expired records without legacy part rows. Expired records and stale automatic uploads awaiting cleanup do not count against active quotas.';
 c: 'Claim intake describes a staged source by destination, source, version and delivery bounds. Install agent-turn 0.11.0 with staged read support before activating a staged canonical specification. Workers can read that exact version on demand through signed part requests. The receiver rechecks sequence, identity, size and current authority. Claim and prompt snapshots remain bounded and the helper emits the graph after all accepted parts arrive. Active and pinned publication revisions remain reachable. Unpinned superseded revisions have a 30-day grace period.';
 c: 'The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries.';
 i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
@@ -617,7 +618,22 @@ i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:004
 t: ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
   qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
 t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
-r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange.
+r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange, :immutableRdfRevisionIndex.
+
+:migrations r:seeAlso :immutableRdfRevisionIndex.
+
+:immutableRdfRevisionIndex a k:;
+u: :rdfImports;
+l: 'Immutable RDF source revisions and restartable assertion indexing';
+c: 'Schema 46 stores ordered N-Triples parts by source revision. It shares identical content bytes within the project and scopes blank labels to each revision. The assertion index records subject, predicate and object with an inverse index by object and predicate. A complete staged index can become the source revision in the same transaction as publication.';
+c: 'The optional reservation allows up to 128 MiB of charged bytes, 262,144 charged assertions and 4,096 revision rows per project. Mixed and legacy-only uploads can still commit through legacy storage at index capacity. Signed exports and exact-version reads use compatible stored data during backfill and continue to apply current read scope.';
+c: 'An RDF mutation can advance one backfill part. The cursor and batch commit together. Compare reconstructed ordered parts with the source before switching reads. A replacement invalidates pending work for the former head. Malformed legacy parts can record a backfill failure while an unrelated write still commits. Retired optional index rows and unreferenced part bytes are collected in bounded batches.';
+c: 'A head change advances the project publication sequence independently of the optional journal. The journal retains at most 16,384 entries. It can omit an entry at capacity while authoritative writes, reads and pending backfill continue. A sequence gap means the optional journal has no entry for that change.';
+i: m:0046_rdf_revision_index.sql, d:imports\/rdf_index.rs, d:imports\/rdf_backfill.rs,
+  d:imports\/rdf.rs, d:imports\/stage.rs;
+t: qa:rdf_revision_index.py, qa:run.py, <crates/domain/tests/authority/rdf_stage.rs>,
+  <crates/native/src/store.rs>, <qa/fixtures/restore_workflow_schema_25.sql>;
+r:seeAlso :resumableRdfPublication, :immutableRdfRevisionIndexChange, :migrations.
 
 :deterministicTurtleEncoding a k:;
 u: :rdfImports;

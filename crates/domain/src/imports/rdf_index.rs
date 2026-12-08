@@ -1,0 +1,290 @@
+use oxrdf::Triple;
+use oxttl::NTriplesParser;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{Failure, Operation};
+
+const MAX_INDEX_BYTES: i64 = 128 * 1024 * 1024;
+const MAX_INDEX_ASSERTIONS: i64 = 256 * 1024;
+const MAX_INDEX_REVISIONS: i64 = 4096;
+const HEAD_HISTORY_WINDOW: i64 = 4096;
+
+impl Operation<'_> {
+    pub(super) fn create_rdf_index(
+        &self,
+        id: &str,
+        stage: Option<&str>,
+        destination: &str,
+        source: &str,
+        version: Option<i64>,
+    ) -> Result<String, Failure> {
+        if let Some(stage) = stage
+            && let Some(row) = self
+                .query(
+                    "SELECT id FROM rdf_index_revisions WHERE stage_id=?1",
+                    &[json!(stage)],
+                )?
+                .pop()
+        {
+            return row["id"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(Failure::internal);
+        }
+        let added = self.query(
+            "INSERT INTO rdf_index_revisions(id,stage_id,destination,source,version)
+             SELECT ?1,?2,?3,?4,?5 WHERE (SELECT count(*) FROM rdf_index_revisions)<?6
+             RETURNING id",
+            &[
+                json!(id),
+                json!(stage),
+                json!(destination),
+                json!(source),
+                json!(version),
+                json!(MAX_INDEX_REVISIONS),
+            ],
+        )?;
+        if added.is_empty() {
+            return Err(Failure::new(429, "RDF revision storage quota exhausted"));
+        }
+        Ok(id.to_owned())
+    }
+
+    // Keep recent project history, each source's last recorded change, and any version
+    // with a retained publication or a live backfill cursor.
+    pub(super) fn prune_rdf_head_history(&self) -> Result<(), Failure> {
+        self.query(
+            "DELETE FROM rdf_source_head_history WHERE sequence IN (
+                SELECT h.sequence FROM rdf_source_head_history h
+                WHERE h.sequence <= (SELECT value-?1 FROM rdf_publication_sequence)
+                AND h.sequence < (
+                    SELECT newest.sequence FROM rdf_source_head_history newest
+                    WHERE newest.destination=h.destination AND newest.source=h.source
+                    ORDER BY newest.sequence DESC LIMIT 1
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM rdf_publications p WHERE p.destination=h.destination
+                    AND p.source=h.source AND p.version=h.version
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM rdf_backfill_pending b WHERE b.destination=h.destination
+                    AND b.source=h.source AND b.version=h.version AND b.failure IS NULL
+                )
+                ORDER BY h.sequence LIMIT 16
+             )",
+            &[json!(HEAD_HISTORY_WINDOW)],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn sweep_rdf_index(&self) -> Result<(), Failure> {
+        self.prune_rdf_head_history()?;
+        let Some(row) = self
+            .query(
+                "SELECT id FROM rdf_index_revisions WHERE retired=1 ORDER BY id LIMIT 1",
+                &[],
+            )?
+            .pop()
+        else {
+            return Ok(());
+        };
+        let args = [row["id"].clone()];
+        // The part trigger can delete at most one content row per reference.
+        // One sweep deletes at most 24 + 24 + 24 + 1 index rows.
+        self.query(
+            "DELETE FROM rdf_assertions WHERE revision=?1 AND (subject,predicate,object) IN (
+                SELECT subject,predicate,object FROM rdf_assertions WHERE revision=?1
+                ORDER BY subject,predicate,object LIMIT 24
+             )",
+            &args,
+        )?;
+        self.query(
+            "DELETE FROM rdf_index_parts WHERE revision=?1 AND part IN (
+                SELECT part FROM rdf_index_parts WHERE revision=?1 ORDER BY part LIMIT 24
+             )",
+            &args,
+        )?;
+        self.query(
+            "DELETE FROM rdf_index_revisions WHERE id=?1
+                AND NOT EXISTS (SELECT 1 FROM rdf_index_parts WHERE revision=?1)
+                AND NOT EXISTS (SELECT 1 FROM rdf_assertions WHERE revision=?1)",
+            &args,
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn rdf_index_has_capacity(
+        &self,
+        add_revision: bool,
+        bytes: usize,
+        rows: usize,
+    ) -> Result<bool, Failure> {
+        let row = self
+            .query(
+                "SELECT count(*)+?1<=?2
+                 AND coalesce(sum(bytes),0)<=?3-?4
+                 AND coalesce(sum(assertions),0)<=?5-?6 AS available
+             FROM rdf_index_revisions",
+                &[
+                    json!(u8::from(add_revision)),
+                    json!(MAX_INDEX_REVISIONS),
+                    json!(MAX_INDEX_BYTES),
+                    json!(index_charge(bytes, rows)),
+                    json!(MAX_INDEX_ASSERTIONS),
+                    json!(rows),
+                ],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        Ok(row["available"] == 1)
+    }
+
+    pub(super) fn index_rdf_part(
+        &self,
+        revision: &str,
+        part: usize,
+        content: &str,
+        statements: usize,
+    ) -> Result<(), Failure> {
+        let triples = parse_rdf_part(content, statements)?;
+        if !self.rdf_index_has_capacity(false, content.len(), statements)? {
+            return Err(Failure::new(429, "RDF revision storage quota exhausted"));
+        }
+        self.store_rdf_index_part(revision, part, content, &triples)
+    }
+
+    pub(super) fn store_rdf_index_part(
+        &self,
+        revision: &str,
+        part: usize,
+        content: &str,
+        triples: &[Triple],
+    ) -> Result<(), Failure> {
+        self.query(
+            "UPDATE rdf_index_revisions SET bytes=bytes+?2,assertions=assertions+?3 WHERE id=?1",
+            &[
+                json!(revision),
+                json!(index_charge(content.len(), triples.len())),
+                json!(triples.len()),
+            ],
+        )?;
+        let digest = format!("{:x}", Sha256::digest(content));
+        self.query(
+            "INSERT INTO rdf_part_content(digest,turtle) VALUES(?1,?2)
+             ON CONFLICT(digest) DO NOTHING",
+            &[json!(digest), json!(content)],
+        )?;
+        self.query(
+            "INSERT INTO rdf_index_parts(revision,part,digest) VALUES(?1,?2,?3)",
+            &[json!(revision), json!(part), json!(digest)],
+        )?;
+        self.index_rdf_assertions(revision, part, triples)
+    }
+
+    pub(super) fn rebuild_rdf_assertions(
+        &self,
+        revision: &str,
+        part: usize,
+        content: &str,
+        statements: usize,
+    ) -> Result<(), Failure> {
+        let triples = parse_rdf_part(content, statements)?;
+        self.index_rdf_assertions(revision, part, &triples)
+    }
+
+    pub(super) fn verify_rdf_index_part(
+        &self,
+        revision: &str,
+        part: usize,
+        content: &str,
+    ) -> Result<(), Failure> {
+        // Backfill reuses exact bytes and blank labels. Validate the asserted
+        // set per batch, including duplicate statements across part boundaries.
+        let graph = super::rdf::read_graph(content)?;
+        let rows = assertion_rows(graph.iter());
+        if !self
+            .query(
+                "SELECT 1 FROM rdf_index_parts part JOIN rdf_part_content data USING(digest)
+             WHERE part.revision=?1 AND part.part=?2 AND data.turtle=?3
+             AND (
+                 SELECT count(*) FROM rdf_assertions WHERE revision=?1 AND first_part=?2
+             ) = (
+                 SELECT count(*) FROM json_each(?4) triple WHERE NOT EXISTS (
+                     SELECT 1 FROM rdf_assertions prior WHERE revision=?1 AND first_part<?2
+                         AND subject=triple.value->>0 AND predicate=triple.value->>1
+                         AND object=triple.value->>2
+                 )
+             ) AND NOT EXISTS (
+                 SELECT 1 FROM json_each(?4) triple WHERE NOT EXISTS (
+                     SELECT 1 FROM rdf_assertions assertion WHERE revision=?1
+                         AND subject=triple.value->>0 AND predicate=triple.value->>1
+                         AND object=triple.value->>2
+                 )
+             )",
+                &[
+                    json!(revision),
+                    json!(part),
+                    json!(content),
+                    json!(rows.to_string()),
+                ],
+            )?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        Err(Failure::bad_request(
+            "RDF backfill part failed parity verification",
+        ))
+    }
+
+    fn index_rdf_assertions(
+        &self,
+        revision: &str,
+        part: usize,
+        triples: &[Triple],
+    ) -> Result<(), Failure> {
+        let rows = assertion_rows(triples.iter());
+        self.query(
+            "INSERT INTO rdf_assertions(revision,subject,predicate,object,first_part)
+             SELECT ?1, value->>0, value->>1, value->>2, ?3 FROM json_each(?2) WHERE true
+             ON CONFLICT(revision,subject,predicate,object) DO NOTHING",
+            &[json!(revision), json!(rows.to_string()), json!(part)],
+        )?;
+        Ok(())
+    }
+}
+
+fn assertion_rows<'a>(triples: impl Iterator<Item = &'a Triple>) -> Value {
+    Value::Array(
+        triples
+            .map(|triple| {
+                json!([
+                    triple.subject.to_string(),
+                    triple.predicate.as_str(),
+                    triple.object.to_string(),
+                ])
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn parse_rdf_part(content: &str, statements: usize) -> Result<Vec<Triple>, Failure> {
+    let triples = NTriplesParser::new()
+        .for_slice(content.as_bytes())
+        .take(statements + 1)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| Failure::bad_request("invalid staged N-Triples part"))?;
+    if triples.len() != statements {
+        return Err(Failure::bad_request(
+            "RDF part statement count does not match manifest",
+        ));
+    }
+    Ok(triples)
+}
+
+fn index_charge(bytes: usize, rows: usize) -> usize {
+    // Charge for transport, assertion B-trees and SQLite page overhead.
+    // Duplicate statements and content sharing do not reduce the reservation.
+    bytes * 8 + rows * 512
+}

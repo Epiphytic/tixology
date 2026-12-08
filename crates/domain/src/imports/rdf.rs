@@ -84,6 +84,7 @@ impl Operation<'_> {
         edit: &RdfEdit,
         prepared: PreparedRdf,
     ) -> Result<Value, Failure> {
+        self.prune_rdf_head_history()?;
         let version = edit.expected_version + 1;
         self.supersede_rdf_publication(&edit.destination, &edit.source)?;
         self.query(
@@ -100,12 +101,17 @@ impl Operation<'_> {
                 json!(version),
             ],
         )?;
+        self.sweep_rdf_index()?;
+        self.advance_rdf_backfill()?;
         Ok(json!({"destination":edit.destination,"source":edit.source,"version":version}))
     }
 
     pub(super) fn import_rdf(&self, input: Import) -> Result<Value, Failure> {
         let incoming = parse_graph(&input.content)?;
-        self.apply_import_graph(input, &incoming, false)
+        let result = self.apply_import_graph(input, &incoming, false)?;
+        self.sweep_rdf_index()?;
+        self.advance_rdf_backfill()?;
+        Ok(result)
     }
 
     pub(super) fn apply_import_graph(
@@ -139,6 +145,7 @@ impl Operation<'_> {
             return Err(conflict(&input.source, "history graphs are immutable"));
         }
         if outcome != Outcome::Skipped {
+            self.prune_rdf_head_history()?;
             self.supersede_rdf_publication(&input.destination, &input.source)?;
             self.query(
                 "INSERT INTO import_graphs (destination, source, document, updated_at, staged)
@@ -272,11 +279,17 @@ impl Operation<'_> {
             serde_json::from_value(row).map_err(|_| Failure::internal())?;
         if staged {
             let rows = self.query(
-                "SELECT publication.parts, data.turtle
-                 FROM rdf_publications publication LEFT JOIN rdf_publication_parts data
-                   USING(destination,source,version)
-                 WHERE publication.destination = ?1 AND publication.source = ?2 AND publication.version = ?3
-                 ORDER BY data.part",
+                "SELECT publication.parts, coalesce(content.turtle,legacy.turtle) AS turtle
+                 FROM rdf_publications publication
+                 LEFT JOIN rdf_index_revisions revision ON revision.destination=publication.destination
+                     AND revision.source=publication.source AND revision.version=publication.version AND revision.transport_ready=1
+                 LEFT JOIN rdf_index_parts part ON part.revision=revision.id
+                 LEFT JOIN rdf_part_content content ON content.digest=part.digest
+                 LEFT JOIN rdf_publication_parts legacy ON legacy.destination=publication.destination
+                     AND legacy.source=publication.source AND legacy.version=publication.version
+                     AND revision.id IS NULL
+                 WHERE publication.destination=?1 AND publication.source=?2 AND publication.version=?3
+                 ORDER BY coalesce(part.part,legacy.part)",
                 &[json!(destination), json!(source), json!(stored.version)],
             )?;
             let count = rows
@@ -292,7 +305,45 @@ impl Operation<'_> {
                     .push_str(part["turtle"].as_str().ok_or_else(Failure::internal)?);
             }
         }
+        if !staged
+            && let Some(document) = self.indexed_inline_rdf(destination, source, stored.version)?
+        {
+            stored.document = document;
+        }
         Ok(Some(stored))
+    }
+
+    fn indexed_inline_rdf(
+        &self,
+        destination: &str,
+        source: &str,
+        version: i64,
+    ) -> Result<Option<String>, Failure> {
+        let rows = self.query(
+            "SELECT revision.parts, content.turtle FROM rdf_index_revisions revision
+             LEFT JOIN rdf_index_parts part ON part.revision=revision.id
+             LEFT JOIN rdf_part_content content ON content.digest=part.digest
+             WHERE revision.destination=?1 AND revision.source=?2 AND revision.version=?3
+                 AND revision.ready=1 ORDER BY part.part",
+            &[json!(destination), json!(source), json!(version)],
+        )?;
+        let Some(count) = rows.first().and_then(|row| row["parts"].as_u64()) else {
+            return Ok(None);
+        };
+        if count == 0 {
+            return Ok(Some(String::new()));
+        }
+        if rows.len() != count as usize {
+            return Ok(None);
+        }
+        let mut document = String::new();
+        for row in rows {
+            let Some(part) = row["turtle"].as_str() else {
+                return Ok(None);
+            };
+            document.push_str(part);
+        }
+        Ok(Some(document))
     }
 
     fn check_graph_terms(&self, graph: &HashSet<Triple>, destination: &str) -> Result<(), Failure> {
