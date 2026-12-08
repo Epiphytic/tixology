@@ -573,7 +573,20 @@ c: "A Turtle source owns one graph in its destination branch. A replacement remo
 i: d:imports\/rdf.rs, d:export.rs, cl:main.rs,
   n:main.rs, w:lib.rs, m:0006_imports.sql;
 t: wt:local.py, q:imports.rs, q:cli.rs, <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>;
-r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication.
+r:seeAlso :scopedKnowledgePlan, :deterministicTurtleEncoding, :resumableRdfPublication,
+  :geasProjectionQualification.
+
+:geasProjectionQualification a k:;
+u: :rdfImports;
+l: 'Signed qualification of a pinned Geas topic';
+c: 'Build the public Geas fluoridation fixture from a pinned Git revision and a fixed clock. Compare the export and source digests with the fixture manifest. Follow both claims to their source versions and check the exact quote and digest against each immutable evidence record. Reject a quote with multiple matches, including overlapping matches, or a quote that differs from the evidence record.';
+c: 'Send the same signed import, replay and export requests through the native SQLite and local workerd handlers. Replay equivalent compact Turtle against the source created from the original serialization. Check the skipped receipt and confirm that export still returns version 1. Compare the exported graphs with the original graph. Measure the JSON request, expanded graph and source blobs separately. Check the request, triple, expanded-byte, blank-node and local-reference limits. Confirm that a rejected replacement leaves the prior source version available.';
+i: qa:geas_fixture.py, qa:geas_qualification.py, qa:geas-native.rs,
+  <qa/fixtures/geas-workerd.capnp>, <qa/fixtures/geas-workerd.mjs>;
+c: 'At 2,048 statements, the direct import and CLI both accept the graph. At 2,049 distinct statements, the direct route returns HTTP 413. The CLI stages the graph and exports all 2,049 triples. Both entry points accept 256 distinct blank nodes and reject 257.';
+t: q:cli.rs, qa:test_geas_qualification.py, <qa/fixtures/geas-fluoridation.json>,
+  doc:geas-projection-qualification.md;
+r:seeAlso :resumableRdfPublication, :geasProjectionQualificationChange, :verification.
 
 :resumableRdfPublication a k:;
 u: :rdfImports;
