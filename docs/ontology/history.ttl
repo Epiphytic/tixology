@@ -4918,7 +4918,9 @@ ev: ms:0043_workflow_task_coverage.sql, qa:workflow_covered_by_preview.py.
 
 :workflowBoundaryFixtureDeclarationChange a pr:;
 l: 'feat(workflow): validate boundary fixture declarations';
-no: 88; :url <pull/88>; s: 'open';
+no: 88; :url <pull/88>; s: 'merged';
+m: c:af74e5799b4116fbcca81cef4baf78f5a58f98a1; at: '2026-12-08T02:46:16Z'^^dt:;
+ev: c:276df1afc0070af6f6a5decac3cc0ab6b87d9256;
 f: :workflowPackageValidatorChange, :reviewedWorkflowQueueRecoveryChange;
 on: :workflowBoundaryFixtureDeclarations, :workflowPackageValidation, :workflowPluginQualification, rg:;
 n: 'Add a closed list of fixture types to the Turtle workflow vocabulary. Store fixture types on each transition. Include the fixture declarations in both digests. Existing package declarations and digests stay the same. The fixture declarations identify tests for a handoff suite.';
@@ -4941,3 +4943,29 @@ v: 'Run python3 -m unittest discover -s qa -p test_phased_worker.py. The recordi
 ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
   b:integrations\/agent-turn\/scripts\/phased-worker.sh, b:docs\/task-loop.md,
   qa:test_phased_worker.py, b:Makefile, st:, ht:, ot:.
+
+:history :includes :workflowRoleStartupIntakeChange.
+
+:workflowRoleStartupIntakeChange a pr:;
+l: 'fix(workflow): give each agent actionable Tix intake';
+no: 91; :url <pull/91>; s: 'open';
+f: :freshTixIntakeChange, :phasedProjectWorkerDefaultChange;
+on: :workflowRoleStartupIntake, :boundHostIntake, :supervisedWorkerLoop, rg:;
+n: 'The first input and the input after handoff orient each agent to its own role and current work, give executable scoped reads and distinguish authorized project material from pinned work instructions. Qualification checks the actual first role input and validates the advertised commands.';
+v: 'A fresh supervised Codex CLI 0.174.0 fixture on the base used distinct random markers in the effective title, instructions and authorized repository Turtle. The first developer input and first model reply contained all three markers in two independent runs without model tool calls. The model proposed a bare tix status command in both runs. The CLI requires an explicit task ID.';
+n: 'A generic supervised Codex startup supplies the literal user command tix claim-next --wait and a developer message with project, revision and source pointers. The canonical repository specification selector excludes evidence overlays from that selected source and gives a separate listing for other readable sources. The full signed material stays in the private claim snapshot. A CLI capability check precedes the generic claim loop.';
+v: 'Run python3 qa/codex_first_prompt.py for Codex first-input checks with the current host CLI. The fixture checks the literal user command, the canonical repository source when an earlier source sorts first, the unavailable repository view with missing scope, private snapshot permissions and refusal when the CLI capability is missing.';
+n: 'Claim-next uses a read-only assignment path in a bound worker session. It checks the exact signed live claim and consistent authorized context pages, while the unbound supervisor retains its acquisition behavior.';
+v: 'Run python3 qa/bound_claim_next.py native or workerd with the built CLI and each supported local host. The signed two-agent fixture checks the bound reads and preservation of the lease and queue. The CLI unit cases check pagination and refusal of a superseded generation.';
+v: 'Independent supervised Codex CLI 0.174.0 runs observed tix claim-next --wait as the exact first caller user text, with no model tool calls. The developer guide was 753 bytes with repository access and 477 bytes without it. The granted selector retrieved the canonical named source despite an earlier evidence overlay. The denied guide reported the missing source. Executing the literal command separately in the same live worker broker returned the exact title, work instructions and generation with the same signed task status before and after.';
+n: 'The plugin provides role guidance for reviewer, approver, coordinator, integrator and ontology reviewer launches. Signed proposal inspection returns the read-only commands for its verified proposal. The role launch instructions describe how to include guidance using inputs known to the current signer.';
+v: 'Run python3 qa/test_role_guidance.py and python3 qa/test_review_apply.py. The cases exercise role-specific command rendering, explicit ticket and proposal values, detached-route constraints, export selection, and rejection of missing or invalid anchors. The Makefile unit target runs the role guidance suite.';
+v: 'In a separate fresh Codex fixture, a manually supplied reviewer card led the model to identify its exact assignment and select tix status with the assigned ID without using tools. The distinct reviewer signer could execute that read and received denial for a neighboring task.';
+ev: <pull/91>, <pull/91/files>, c:60028319f7f32998ce6f6bb0044a3cfe970708b7,
+  b:integrations\/agent-turn\/scripts\/role_guidance.py, b:integrations\/agent-turn\/scripts\/review-apply.py,
+  qa:codex_first_prompt.py, qa:agent_turn.py, qa:bound_claim_next.py, qa:test_role_guidance.py, qa:test_review_apply.py,
+  b:crates\/cli\/src\/agent.rs, b:crates\/cli\/src\/main.rs,
+  b:integrations\/agent-turn\/scripts\/intake.py, b:integrations\/agent-turn\/scripts\/intake-hook.py,
+  b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/codex_preflight.py,
+  b:Makefile,
+  <blob/main/AGENTS.md#give-each-workflow-agent-its-next-tix-commands>, st:, ht:, ot:.
