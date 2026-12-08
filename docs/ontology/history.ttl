@@ -5051,7 +5051,8 @@ ev: <pull/96>, <pull/96/files>, c:e97b45e26ff692249b43bc1186613433a46119ce, <blo
 
 :lostTixInvestigationChange a pr:;
 l: 'docs(workflow): investigate each lost tix';
-no: 99; :url <pull/99>; s: 'open';
+no: 99; :url <pull/99>; s: 'merged';
+m: c:6bbed39041de509d16f893e0babb465ca441377f; at: '2026-12-08T20:23:57Z'^^dt:;
 f: :reviewedWorkflowQueueRecoveryChange, :ordinaryWorkerHandoffReleaseChange;
 on: :lostTixInvestigation, :agentWorkflows, :phasedCoordinatorGuidance, :workflowPluginQualification, rg:;
 n: 'Require a dev investigation for each lost tix. Recover the tix through the authorized workflow and preserve the worker changes. Reconstruct the failure from redacted evidence. Reproduce it in a handoff fixture, correct it, and verify one effect on replay. Close after independent review, passing tests and a verified dev handoff.';
@@ -5073,6 +5074,19 @@ v: 'Run bash -n setup.sh qa/installer.sh and bash qa/installer.sh. The isolated 
 ev: <pull/93>, <pull/93/files>, c:674df9de216c52d3b243a6c48b446a96f9a484ba, c:3c353b8a80ccd9c8ee486742689c7ba6e0b47489, c:68e4d75d654627e44812c5da65de567f2c291949,
   <blob/main/AGENTS.md#build-and-review-preferences>, <blob/main/setup.sh>, qa:installer.sh,
   <blob/main/integrations/agent-turn/README.md#install>, st:, ht:, ot:.
+
+:history :includes :codexHookCacheContinuityChange.
+
+:codexHookCacheContinuityChange a :Change;
+l: 'Codex cache file checks for hook readiness';
+f: :codexHookUpgradeChange;
+on: :codexHookUpgradeReview, :cliInstaller, rg:;
+n: 'Setup does checks of the native Codex cache path, hook manifest and scripts. During an explicit installation, setup makes sure that Codex gives the path of the release version directory. The install instructions give the procedure for plugin replacement and the readiness check after an update.';
+n: 'In Codex CLI v0.174.0, a marketplace update during a turn removed the approved 0.11.0 plugin files. The Stop hook failed because its script was missing. The 0.12.0 hooks required review in the next session. Wait for active turns to complete. Close each Codex session that uses the plugin before you replace it.';
+v: 'Run bash -n setup.sh qa/installer.sh and bash qa/installer.sh. The installer fixture checks the version directory, a missing install path, a copied cache outside CODEX_HOME, symbolic links, and a missing hook script. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the graphs.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=841>,
+  <blob/main/setup.sh>, qa:installer.sh, <blob/main/README.md#install-and-initialize-the-cli>,
+  <blob/main/integrations/agent-turn/README.md#update-or-recover-the-codex-plugin>, st:, ht:, ot:.
 
 :applyCurrentRepositoryReviewerPolicy a d:;
 l: 'Use a preferred reviewer and record review evidence';

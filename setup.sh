@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shlex
 import subprocess
 import sys
 import time
@@ -74,13 +75,35 @@ try:
     if strict == "yes":
         if entry["errors"] or not hooks:
             raise ValueError("Expected enabled Codex hooks")
-        sources = {Path(hook["sourcePath"]).resolve() for hook in hooks}
+        sources = {Path(hook["sourcePath"]) for hook in hooks}
         if len(sources) != 1:
             raise ValueError("Unexpected plugin hook sources")
         manifest = sources.pop()
-        if installed and manifest != (Path(installed) / "hooks" / "hooks.json").resolve():
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve(strict=True)
+        root = manifest.parent.parent
+        if (root.parent != home / "plugins/cache/tixology/agent-turn"
+                or manifest != root / "hooks/hooks.json"
+                or manifest != manifest.resolve(strict=True)
+                or (installed and root != Path(installed))):
             raise ValueError("Unexpected installed plugin path")
+        metadata = root / "plugin.json"
+        if metadata != metadata.resolve(strict=True) or not metadata.is_file():
+            raise ValueError("Unexpected plugin metadata path")
+        plugin = json.loads(metadata.read_text())
+        if plugin["name"] != "agent-turn" or plugin["version"] != root.name:
+            raise ValueError("Unexpected installed plugin version")
         definitions = json.loads(manifest.read_text())["hooks"]
+        for groups in definitions.values():
+            for group in groups:
+                for handler in group["hooks"]:
+                    interpreter, script, *_ = shlex.split(handler["command"])
+                    prefix = "${CLAUDE_PLUGIN_ROOT}/scripts/"
+                    if interpreter != "python3" or not script.startswith(prefix):
+                        raise ValueError("Unexpected plugin hook command")
+                    script = root / "scripts" / script[len(prefix):]
+                    if (script.parent != root / "scripts"
+                            or not script.is_file() or script != script.resolve(strict=True)):
+                        raise ValueError("Missing or redirected plugin hook script")
         expected = Counter({
             event.lower(): sum(len(group["hooks"]) for group in groups)
             for event, groups in definitions.items()
@@ -148,6 +171,7 @@ codex_readiness() {
 
 verify_codex_release() {
     python3 - "$@" <<'PYTHON'
+import json
 import os
 from pathlib import Path
 import stat
@@ -217,8 +241,14 @@ try:
         raise ValueError("Missing marketplace or hook manifest")
     verify_plugin(plugin, expected)
     if cache:
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve(strict=True)
+        version = json.loads(expected[Path("plugin.json")])["version"]
+        if not version or Path(version).name != version or version in (".", ".."):
+            raise ValueError("Invalid plugin version")
+        if Path(cache) != home / "plugins/cache/tixology/agent-turn" / version:
+            raise ValueError("Unexpected Codex cache path")
         verify_plugin(Path(cache), expected)
-except (OSError, ValueError, subprocess.SubprocessError):
+except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
     sys.exit(1)
 PYTHON
 }
@@ -236,7 +266,7 @@ install_codex_plugin() {
 import json, sys
 from pathlib import Path
 value = json.load(sys.stdin)
-root = Path(value["installedRoot"]).resolve(strict=True)
+root = Path(value["installedRoot"])
 sys.exit(0 if value["marketplaceName"] == "tixology" and root == Path(sys.argv[1]) else 1)
 ' "$checkout" <<< "$result" ||
         fail "The CLI is installed, but Codex did not select the requested Tixology marketplace."
@@ -244,11 +274,11 @@ sys.exit(0 if value["marketplaceName"] == "tixology" and root == Path(sys.argv[1
         fail "The CLI is installed, but the Codex plugin install failed."
     installed=$(python3 -c '
 import json, sys
-from pathlib import Path
 value = json.load(sys.stdin)
-if value["pluginId"] != "agent-turn@tixology":
+path = value.get("installedPath")
+if value["pluginId"] != "agent-turn@tixology" or not isinstance(path, str) or not path:
     sys.exit(1)
-print(Path(value["installedPath"]).resolve(strict=True))
+print(path)
 ' <<< "$result") || fail "The CLI is installed, but Codex did not return the Tixology plugin location."
     verify_codex_release "$checkout" "$revision" "$installed" ||
         fail "The CLI is installed, but the installed Codex plugin differs from the attested release. Refresh the plugin in Codex and rerun setup."
