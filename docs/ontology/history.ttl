@@ -5060,7 +5060,7 @@ n: 'Track publication sequence separately from the bounded source-head journal. 
 n: 'Schema 46 follows the detached-review migration 45 from PR 89. The provisional review and signed upgrade fixture already used the same migration 45 SQL. The product diff on merged main is byte-identical to the independently reviewed diff.';
 v: 'The signed revision-index fixture checked clean, mixed, legacy-only, schema 44 to 46 upgrade and full head-history cases on Native SQLite and local workerd. It covered restart during backfill, exact part and receipt replay, proposal replacement during backfill, and retained-version readback. At the history limit, three optional entries were omitted while signed writes continued to sequence 16387. After one row could be pruned, the next write recorded sequence 16388.';
 v: 'Independent Claude Opus review approved the provisional code after reproducing the history-limit failure and fix on both hosts. The reviewer also ran the full signed HTTP conformance suite.';
-ev: <pull/100>, <pull/100/files>, c:34b6dbb5caf10f6611b79562c3d80ee0fb8294c3, c:c006fc430b98a9b73503e818464c9849d2aeb258,
+ev: <pull/100>, <pull/100/files>, c:34b6dbb5caf10f6611b79562c3d80ee0fb8294c3,
   ms:0046_rdf_revision_index.sql, qa:rdf_revision_index.py, qa:run.py,
   <blob/main/crates/domain/src/imports/rdf_index.rs>,
   <blob/main/crates/domain/src/imports/rdf_backfill.rs>,
