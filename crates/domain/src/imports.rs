@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use chrono::DateTime;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -13,11 +13,12 @@ use crate::{
 
 mod beads;
 mod rdf;
+mod stage;
 pub(super) use rdf::{PreparedRdf, RdfEdit};
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Policy {
     ConflictOnChange,

@@ -525,3 +525,22 @@ A fresh Codex session uses a suggest-only profile and runs `tix suggest`. A fres
 ### Review recovery after a build
 
 The coordinator passes the same `TIXOLOGY_RECOVERY_RUN_ID` to all workers. It reviews both project and checkout-local journals after execution, even after a successful phase. The [phase dependency review skill](skills/phase-dependency-review/SKILL.md#review-recovery-after-execution) includes the commands. With the worker’s turn binding selected, `scripts/turn-update.py recovery-status` reports outbox lock counts. The existing `status` command shows each row’s delivery state.
+
+## Read a staged repository ontology
+
+Install agent-turn 0.11.0 or later on workers before publishing the canonical
+specification as staged RDF. Staged intake carries source metadata. Older
+plugins cannot follow its staged reader automatically. Existing small sources
+continue to supply inline Turtle.
+
+The launcher lists on-demand reads for the sources in its signed private claim
+context. A typical command for the canonical repository specification is
+
+```sh
+python3 "${TIXOLOGY_TURN_HOOK%/*}/read-ontology.py" --destination /spec/repository/ -- specification
+```
+
+The helper reads the exact version recorded in the assignment and authenticates
+each part with the current worker signer. It prints the reassembled visible
+Turtle after all parts are checked. An inaccessible or unavailable revision
+exits with an error before producing the graph.

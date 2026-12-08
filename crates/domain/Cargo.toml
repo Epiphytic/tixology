@@ -9,7 +9,7 @@ workflow-role-preview = ["tixology-workflow/workflow-role-preview"]
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-tixology = { path = "../.." }
+tixology = { path = "../..", features = ["rdf"] }
 tixology-workflow = { path = "../workflow" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

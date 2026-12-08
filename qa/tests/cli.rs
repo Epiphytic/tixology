@@ -206,7 +206,7 @@ fn cli_turtle_external_base_preserves_graph_equality_on_replay() {
 }
 
 #[test]
-fn cli_turtle_limits_match_legacy_import_route() {
+fn cli_turtle_stages_above_legacy_statement_limit_and_preserves_blank_node_limit() {
     let project = format!(
         "cli-rdf-limits-{}",
         SystemTime::now()
@@ -216,51 +216,84 @@ fn cli_turtle_limits_match_legacy_import_route() {
     );
     rdf_cli(&project, &["bootstrap"], b"", 0);
 
-    for (name, statement, boundary, diagnostic) in [
-        (
-            "statements",
-            "<urn:s> <urn:p> <urn:o> .\n",
-            2_048,
-            "emitted statements",
-        ),
-        (
-            "blank-nodes",
-            "[] <urn:p> <urn:o> .\n",
-            256,
-            "distinct blank nodes",
-        ),
-    ] {
+    let destination = "/spec/docs/";
+    for (name, boundary) in [("statements", 2_048), ("blank-nodes", 256)] {
         for count in [boundary, boundary + 1] {
-            let accepted = count == boundary;
-            let content = statement.repeat(count);
-            let output = rdf_cli(
-                &project,
-                &["import", "turtle", "/spec/docs/", name, "-"],
-                content.as_bytes(),
-                if accepted { 0 } else { 2 },
-            );
+            let source = format!("{name}-{count}");
+            let content = if name == "statements" {
+                (0..count).fold(String::new(), |mut turtle, index| {
+                    use std::fmt::Write;
+                    writeln!(turtle, "<urn:s{index}> <urn:p> <urn:o> .").unwrap();
+                    turtle
+                })
+            } else {
+                "[] <urn:p> <urn:o> .\n".repeat(count)
+            };
             let body = json!({
                 "format": "turtle",
-                "destination": "/spec/docs/",
-                "source": format!("{name}-direct"),
+                "destination": destination,
+                "source": format!("direct-{source}"),
                 "content": content,
             });
             let direct = rdf_cli(
                 &project,
                 &["request", "POST", "/imports", "--json", "-"],
                 body.to_string().as_bytes(),
-                if accepted { 0 } else { 1 },
+                if count == boundary { 0 } else { 1 },
             );
-            if accepted {
-                for success in [output, direct] {
-                    let result: Value = serde_json::from_slice(&success.stdout).unwrap();
-                    assert_eq!(result["created"], 1);
-                }
+            if count == boundary {
+                let receipt: Value = serde_json::from_slice(&direct.stdout).unwrap();
+                assert_eq!(receipt["created"], 1);
             } else {
-                let stderr = String::from_utf8(output.stderr).unwrap();
-                assert!(stderr.contains(diagnostic), "{stderr}");
                 let stderr = String::from_utf8(direct.stderr).unwrap();
-                assert!(stderr.contains("413"), "{stderr}");
+                assert!(
+                    stderr.contains("413")
+                        && stderr.contains("RDF graph exceeds processing limits"),
+                    "{stderr}"
+                );
+            }
+
+            let cli_rejects = name == "blank-nodes" && count > boundary;
+            let output = rdf_cli(
+                &project,
+                &["import", "turtle", destination, &source, "-"],
+                content.as_bytes(),
+                if cli_rejects { 2 } else { 0 },
+            );
+            if cli_rejects {
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                assert!(stderr.contains("distinct blank nodes"), "{stderr}");
+                continue;
+            }
+            let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(receipt["created"], 1);
+
+            if count > boundary {
+                let selection = json!({
+                    "destination": destination, "source": source, "version": 1, "part": 0,
+                });
+                let part = rdf_cli(
+                    &project,
+                    &["request", "POST", "/imports/rdf-stage/read", "--json", "-"],
+                    selection.to_string().as_bytes(),
+                    0,
+                );
+                let part: Value = serde_json::from_slice(&part.stdout).unwrap();
+                assert_eq!(part["version"], 1);
+                assert_eq!(part["next_part"], 1);
+
+                let selection = json!({"mode":"import","destination":destination,"source":source});
+                let export = rdf_cli(
+                    &project,
+                    &["export", "turtle", "-"],
+                    selection.to_string().as_bytes(),
+                    0,
+                );
+                let triples = oxrdfio::RdfParser::from_format(oxrdfio::RdfFormat::Turtle)
+                    .for_slice(&export.stdout)
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                assert_eq!(triples.len(), count);
             }
         }
     }

@@ -138,6 +138,8 @@ For signature-verification costs in isolation, run `cargo test --release --locke
 
 ## Scoped import profile
 
+The [Phase 0 Geas qualification](../docs/geas-projection-qualification.md) pins a real RDF export and its evidence, exercises both hosts at their import limits, and records the multipart decision.
+
 Run `python3 qa/profile.py --imports --samples 10` from the repository root. Each signed create uses a fresh source binding followed by an identical replay. The Beads inputs contain independent open issues. The Turtle inputs contain distinct triples with named subjects. Each workload gets one warm-up pair and ten timed pairs using the existing loopback signing harness. The table reports median and p95 wall time in milliseconds on macOS 26.6 arm64 at `c23073b`.
 
 | Input | SQLite create | SQLite replay | Local workerd create | Local workerd replay |
