@@ -403,3 +403,44 @@ fn invalid_scope_or_oversized_begin_fails_without_any_request() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn superseded_commit_is_rejected_on_begin_and_part_status() {
+    let input = source();
+    let id = "a".repeat(64);
+    for during_part in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        thread::scope(|scope| {
+            let child = scope.spawn(|| import(&listener, &input, true));
+            prelude(&listener, 2);
+            let (begin, _) = receive(&listener, "POST", URL);
+            let committed = if during_part {
+                respond(begin, "200 OK", stage(&id, 1, &[0]));
+                receive(&listener, "POST", &format!("{URL}/{id}/parts/0")).0
+            } else {
+                begin
+            };
+            respond(
+                committed,
+                "200 OK",
+                json!({
+                    "id":id,"state":"committed","version":1,"missing":[],
+                    "active":false,"active_version":2,"result":{"version":1},
+                }),
+            );
+            let output = child.join().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                stderr.contains("superseded") && stderr.contains("--operation"),
+                "{stderr}"
+            );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        });
+    }
+}

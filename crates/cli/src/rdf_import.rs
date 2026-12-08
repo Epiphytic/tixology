@@ -73,6 +73,8 @@ struct Status {
     state: State,
     version: u64,
     missing: BTreeSet<usize>,
+    active: Option<bool>,
+    active_version: Option<u64>,
 }
 
 impl Status {
@@ -95,6 +97,17 @@ impl Status {
             || (status.state == State::Committed && !status.missing.is_empty())
         {
             return Err(unknown_outcome("invalid staged RDF receipt"));
+        }
+        if status.state == State::Committed
+            && (status.active == Some(false)
+                || status
+                    .active_version
+                    .is_some_and(|version| version != status.version))
+        {
+            return Err(failure(format!(
+                "committed RDF receipt for version {} was superseded; use a new --operation ID only if you intend to publish again",
+                status.version
+            )));
         }
         Ok(status)
     }
