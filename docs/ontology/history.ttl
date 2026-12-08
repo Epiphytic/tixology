@@ -4918,7 +4918,9 @@ ev: ms:0043_workflow_task_coverage.sql, qa:workflow_covered_by_preview.py.
 
 :workflowBoundaryFixtureDeclarationChange a pr:;
 l: 'feat(workflow): validate boundary fixture declarations';
-no: 88; :url <pull/88>; s: 'open';
+no: 88; :url <pull/88>; s: 'merged';
+m: c:af74e5799b4116fbcca81cef4baf78f5a58f98a1; at: '2026-12-08T02:46:16Z'^^dt:;
+ev: c:276df1afc0070af6f6a5decac3cc0ab6b87d9256;
 f: :workflowPackageValidatorChange, :reviewedWorkflowQueueRecoveryChange;
 on: :workflowBoundaryFixtureDeclarations, :workflowPackageValidation, :workflowPluginQualification, rg:;
 n: 'Add a closed list of fixture types to the Turtle workflow vocabulary. Store fixture types on each transition. Include the fixture declarations in both digests. Existing package declarations and digests stay the same. The fixture declarations identify tests for a handoff suite.';
@@ -4941,3 +4943,21 @@ v: 'Run python3 -m unittest discover -s qa -p test_phased_worker.py. The recordi
 ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
   b:integrations\/agent-turn\/scripts\/phased-worker.sh, b:docs\/task-loop.md,
   qa:test_phased_worker.py, b:Makefile, st:, ht:, ot:.
+
+:history :includes :resumableRdfPublicationChange.
+
+:resumableRdfPublicationChange a pr:;
+l: 'feat(rdf): publish large ontologies in resumable bounded parts';
+no: 92; :url <pull/92>; s: 'open';
+f: :linkedRdfPublicationPlan, :planRepeatableRdfUpload, :planAtomicRdfPublication;
+on: :resumableRdfPublication, :rdfImports, :currentOntologyIntake, :boundHostIntake, rg:;
+n: 'Reuse the deterministic manifest preflight to let ordinary signed Turtle imports resume after interrupted parts and lost commit replies. Stage source updates under current authority and publish one source revision under a version fence. Keep history append-only and record source version and delivery bounds in the claim view.';
+n: 'Expose a signed read for each authorized part of an immutable source version. Keep graph contents outside the launcher prompt and read the complete version on demand. The reviewed-main helper verifies signed export equivalence before reporting each repository binding.';
+v: 'Run python3 qa/run.py. The real signed Native SQLite and local workerd fixtures publish scratch history first and test replay after reordering. They interrupt the specification after durable part acceptance and restart the host, resume with a fresh stdin process, and lose the recorded commit response before replaying again. The old source stays visible until commit, unrelated signers cannot read stage state, and the scoped worker retrieves the published version. The Rust fixture compares both exports and the launcher reader output with the repository graphs.';
+v: 'For the base af74e57 corpus, packed specification had 2,893 emissions in 14 parts and history had 5,789 in 25. The end-to-end fixtures transferred raw parts as large as 49,150 bytes. In five fresh scoped claims before and after activation, native median latency changed from 76.2 to 66.67 ms and local workerd from 60.21 to 60.52 ms. The first signed intake response measured 985 and 1,027 serialized JSON bytes, and local claim context was 396 bytes. A separate local Workerd run through a native signing session accepted 14 canonical specification parts and two escaped UTF-8 test parts.';
+ev: <pull/92>, <pull/92/files>, c:464304df6b283941782dd95a8f105f9eaa82e798,
+  b:crates\/cli\/src\/rdf_import.rs, b:crates\/domain\/src\/imports\/stage.rs,
+  ms:0044_rdf_staged_publications.sql, qa:rdf_stage.py, b:qa\/tests\/imports.rs, qa:agent_turn.py,
+  b:integrations\/agent-turn\/scripts\/read-ontology.py,
+  b:deploy\/cloudflare\/publish_ontology.py, <blob/main/deploy/cloudflare/tests/test_publish_ontology.py>,
+  st:, ht:, ot:.
