@@ -61,7 +61,32 @@ Beads accepts an issue, an array of issues, or one issue per line. Use `-` as th
 | `trust_tixology` | Keep the existing record. Create missing records. |
 | `last_updated` | Keep the later record. Reject differing content if a clock is missing or tied. This is the Beads `--sync` default. |
 
-An explicit `--policy` overrides the sync default. Beads supplies its own `updated_at`. For Turtle, supply the graph revision with `--updated-at 2026-12-03T12:00:00Z` to participate in clock comparisons. Each request signs a JSON envelope containing the destination, source name, format and UTF-8 content. Relative Turtle IRIs require an in-document base or an absolute `--base` IRI. With `--base`, the CLI sends resolved statements. The 64 KiB request limit includes JSON escaping and any expansion from resolving IRIs. Give each Turtle file its own source name to replace and export its assertions independently.
+An explicit `--policy` overrides the sync default. Beads supplies its own `updated_at`. For Turtle, supply the graph revision with `--updated-at 2026-12-03T12:00:00Z` to participate in clock comparisons. Relative Turtle IRIs require an in-document base or an absolute `--base` IRI. With `--base`, the CLI sends resolved statements. The 64 KiB request limit includes JSON escaping and any expansion from resolving IRIs. Give each Turtle file its own source name to replace and export its assertions independently.
+
+A Turtle file that exceeds the single-request limit can use signed staged
+publication on a supporting service. Staging accepts up to 2 MiB of emitted
+N-Triples, 8,192 statements, and 64 parts. Individual parts fit in 48 KiB.
+Staging needs read and write access to a specification destination or read and
+append access to a history destination. A source revision becomes visible
+when all parts validate and an atomic commit succeeds against the expected
+source version. The default policy still rejects a changed existing source.
+To replace a specification intentionally, use `--policy trust_import`.
+Publish changed history under a fresh source name.
+
+Retry the same input and options to resume upload or recover a commit receipt
+for seven days. A project admits up to eight unfinished stages, with at most
+two per signing identity. To free a slot before expiry, the original signer
+can cancel an unfinished stage with
+`tix request POST /imports/rdf-stage/STAGE_ID/abort`.
+
+A claimed tix includes a versioned source reference for staged specification
+graphs. The ordinary Turtle export reads the current source. To read a
+particular version, sign `POST /imports/rdf-stage/read` with the destination,
+source, version, and zero-based part number. Follow `next_part` to the last
+part. Both reads filter assertions using the reader's current grants.
+Active source revisions and retained task-revision pins keep their parts.
+A superseded version with no retained pin stays available for at least 30 days,
+after which a new stage may collect it.
 
 Imported owner and path fields remain source data. Tixology derives native tix IDs and paths from the project, destination, source and issue ID. Only Beads `blocks` relationships affect scheduling. A `closed` issue requires `closed_at`. Other source statuses remain in the document and map to an open native tix. An active lease prevents content changes. Under `/history/`, append a new revision as a new Turtle source. An existing history source accepts identical replays and policy skips.
 
