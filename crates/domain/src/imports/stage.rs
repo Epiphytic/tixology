@@ -1,10 +1,12 @@
-use oxttl::NTriplesParser;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tixology::rdf::packing::{MAX_PART_BYTES, ManifestV1, pack_v1};
 
-use super::{Import, Policy, conflict, parse_time, rdf::read_graph, validate_binding};
+use super::{
+    Import, Policy, conflict, parse_time, rdf::read_graph, rdf_index::parse_rdf_part,
+    validate_binding,
+};
 use crate::{
     Failure, Operation,
     authority::{APPEND, READ, WRITE},
@@ -23,7 +25,7 @@ const MAX_OPEN_PER_PROJECT: i64 = 8;
 const MAX_RECEIPTS_PER_PROJECT: i64 = 1024;
 const STAGE_GC_BATCH: usize = 16;
 const ARCHIVE_GRACE: i64 = 30 * 24 * 60 * 60;
-const ARCHIVE_GC_BATCH: usize = 16;
+const ARCHIVE_GC_BATCH: usize = 1;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -202,7 +204,9 @@ impl Operation<'_> {
         let count = manifest(&stage.manifest)?.parts().len();
         let mut present = vec![false; count];
         for row in self.query(
-            "SELECT part FROM rdf_stage_parts WHERE stage_id = ?1",
+            "SELECT part FROM rdf_stage_parts WHERE stage_id=?1
+             UNION SELECT part FROM rdf_index_parts
+                WHERE revision=(SELECT id FROM rdf_index_revisions WHERE stage_id=?1)",
             &[json!(stage.id)],
         )? {
             let index = row["part"].as_u64().ok_or_else(Failure::internal)? as usize;
@@ -296,33 +300,43 @@ impl Operation<'_> {
             return self.stage_response(&stage);
         }
 
-        // A retry can reuse its expired deterministic ID even when there
-        // are enough older receipts to fill the regular sweep.
+        // Only one stage with legacy parts can be reclaimed per begin.
+        // Receipts and stages with only the new index can detach in O(1).
         self.query(
-            "DELETE FROM rdf_stages WHERE id=?1 AND expires_at<=?2",
+            "DELETE FROM rdf_stages WHERE id=coalesce(
+                (SELECT id FROM rdf_stages WHERE id=?1 AND expires_at<=?2),
+                (SELECT expired.id FROM rdf_stages expired WHERE expired.expires_at<=?2
+                 AND EXISTS (SELECT 1 FROM rdf_stage_parts WHERE stage_id=expired.id)
+                 ORDER BY expired.expires_at,expired.id LIMIT 1),
+                (SELECT stale.id FROM rdf_stages stale WHERE stale.automatic=1
+                 AND stale.version IS NULL AND stale.expected_version<>coalesce((
+                     SELECT current.version FROM import_graphs current
+                     WHERE current.destination=stale.destination AND current.source=stale.source
+                 ),0) ORDER BY stale.id LIMIT 1)
+             )",
             &[json!(id), json!(self.req.now)],
         )?;
         self.query(
             "DELETE FROM rdf_stages WHERE id IN (
-                SELECT id FROM rdf_stages WHERE expires_at<=?1 ORDER BY expires_at LIMIT ?2
+                SELECT expired.id FROM rdf_stages expired WHERE expired.expires_at<=?1
+                AND NOT EXISTS (SELECT 1 FROM rdf_stage_parts WHERE stage_id=expired.id)
+                ORDER BY expired.expires_at,expired.id LIMIT ?2
             )",
             &[json!(self.req.now), json!(STAGE_GC_BATCH - 1)],
         )?;
-        self.query(
-            "DELETE FROM rdf_stages WHERE expires_at>?1 AND
-                automatic=1 AND version IS NULL AND expected_version<>coalesce((
-                    SELECT version FROM import_graphs current
-                    WHERE current.destination=rdf_stages.destination AND current.source=rdf_stages.source
-                ),0)",
-            &[json!(self.req.now)],
-        )?;
         self.reap_unpinned_rdf_publications()?;
+        self.sweep_rdf_index()?;
         let quotas = self
             .query(
                 "SELECT count(*) AS receipts,
                 count(*) FILTER (WHERE version IS NULL) AS open,
                 count(*) FILTER (WHERE version IS NULL AND owner = ?1) AS owned
-             FROM rdf_stages WHERE expires_at>?2",
+             FROM rdf_stages live WHERE expires_at>?2 AND (
+                automatic=0 OR version IS NOT NULL OR expected_version=coalesce((
+                    SELECT version FROM import_graphs current
+                    WHERE current.destination=live.destination AND current.source=live.source
+                ),0)
+             )",
                 &[json!(self.req.principal), json!(self.req.now)],
             )?
             .pop()
@@ -350,6 +364,7 @@ impl Operation<'_> {
               json!(input.expected_version),json!(input.manifest),json!(serde_json::to_string(&policy)
                   .map_err(|_|Failure::internal())?),json!(updated_at),json!(transport_bytes(&parsed)),json!(expires)],
         )?;
+        self.advance_rdf_backfill()?;
         self.rdf_stage_status(&id)
     }
 
@@ -370,27 +385,81 @@ impl Operation<'_> {
         let content = std::str::from_utf8(&self.req.body)
             .map_err(|_| Failure::bad_request("RDF part is not UTF-8"))?;
         if stage.version.is_none() {
-            let count_mismatch =
-                || Failure::bad_request("RDF part statement count does not match manifest");
-            let declared = descriptor.statements as usize;
-            let mut count = 0;
-            for statement in NTriplesParser::new().for_slice(content.as_bytes()) {
-                statement.map_err(|_| Failure::bad_request("invalid staged N-Triples part"))?;
-                count += 1;
-                if count > declared {
-                    return Err(count_mismatch());
-                }
-            }
-            if count != declared {
-                return Err(count_mismatch());
-            }
-            self.query(
-                "INSERT INTO rdf_stage_parts(stage_id,part,turtle) VALUES(?1,?2,?3)
-                ON CONFLICT(stage_id,part) DO NOTHING",
-                &[json!(id), json!(index), json!(content)],
-            )?;
+            self.store_staged_rdf_part(&stage, index, content, descriptor.statements as usize)?;
         }
         self.stage_response(&stage)
+    }
+
+    fn store_staged_rdf_part(
+        &self,
+        stage: &Stage,
+        part: usize,
+        content: &str,
+        statements: usize,
+    ) -> Result<(), Failure> {
+        let revision = self.find_stage_index(&stage.id)?;
+        if !self
+            .query(
+                "SELECT 1 FROM rdf_index_parts WHERE revision=?1 AND part=?2",
+                &[json!(revision), json!(part)],
+            )?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        let triples = parse_rdf_part(content, statements)?;
+        if !self
+            .query(
+                "SELECT 1 FROM rdf_stage_parts WHERE stage_id=?1 AND part=?2",
+                &[json!(stage.id), json!(part)],
+            )?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        if !self.rdf_index_has_capacity(revision.is_none(), content.len(), statements)? {
+            self.query(
+                "INSERT INTO rdf_stage_parts(stage_id,part,turtle) VALUES(?1,?2,?3)",
+                &[json!(stage.id), json!(part), json!(content)],
+            )?;
+            return Ok(());
+        }
+        let revision = match revision {
+            Some(revision) => revision,
+            None => self.create_stage_index(stage)?,
+        };
+        self.store_rdf_index_part(&revision, part, content, &triples)
+    }
+
+    fn find_stage_index(&self, stage_id: &str) -> Result<Option<String>, Failure> {
+        self.query(
+            "SELECT id FROM rdf_index_revisions WHERE stage_id=?1",
+            &[json!(stage_id)],
+        )?
+        .pop()
+        .map(|row| {
+            row["id"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(Failure::internal)
+        })
+        .transpose()
+    }
+
+    fn create_stage_index(&self, stage: &Stage) -> Result<String, Failure> {
+        let id = format!(
+            "{:x}",
+            Sha256::digest(
+                json!(["staged RDF revision", stage.id, self.req.event_id,]).to_string()
+            )
+        );
+        self.create_rdf_index(
+            &id,
+            Some(&stage.id),
+            &stage.destination,
+            &stage.source,
+            None,
+        )
     }
 
     pub(crate) fn commit_rdf_stage(&self, id: &str) -> Result<Value, Failure> {
@@ -411,9 +480,15 @@ impl Operation<'_> {
         }
 
         let expected = manifest(&stage.manifest)?;
+        let revision = self.find_stage_index(id)?;
         let uploads = self.query(
-            "SELECT turtle FROM rdf_stage_parts WHERE stage_id = ?1 ORDER BY part",
-            &[json!(id)],
+            "SELECT part,turtle FROM rdf_index_parts JOIN rdf_part_content USING(digest)
+             WHERE revision=?2
+             UNION ALL
+             SELECT old.part,old.turtle FROM rdf_stage_parts old WHERE stage_id=?1 AND NOT EXISTS (
+                 SELECT 1 FROM rdf_index_parts WHERE revision=?2 AND part=old.part
+             ) ORDER BY part",
+            &[json!(id), json!(revision)],
         )?;
         if uploads.len() != expected.parts().len() {
             return Err(conflict(&stage.source, "RDF publication has missing parts"));
@@ -443,7 +518,13 @@ impl Operation<'_> {
         )?;
         let version = self.import_version(&stage.destination, &stage.source)?;
         if version != stage.expected_version {
-            self.archive_rdf_publication(&stage, id, version, &expected, &document)?;
+            self.archive_rdf_publication(
+                &stage,
+                revision.as_deref(),
+                version,
+                &expected,
+                &document,
+            )?;
         }
         self.query(
             "UPDATE rdf_stages SET version=?2,result=?3 WHERE id=?1",
@@ -453,13 +534,17 @@ impl Operation<'_> {
             "DELETE FROM rdf_stage_parts WHERE stage_id=?1",
             &[json!(id)],
         )?;
+        self.query(
+            "UPDATE rdf_index_revisions SET stage_id=NULL,retired=1 WHERE stage_id=?1",
+            &[json!(id)],
+        )?;
         self.rdf_stage_status(id)
     }
 
     fn archive_rdf_publication(
         &self,
         stage: &Stage,
-        id: &str,
+        revision: Option<&str>,
         version: i64,
         manifest: &ManifestV1,
         document: &str,
@@ -485,14 +570,39 @@ impl Operation<'_> {
                 json!(self.req.now),
             ],
         )?;
+        let promoted = self.query(
+            "UPDATE rdf_index_revisions SET stage_id=NULL,version=?2,ready=1,transport_ready=1,parts=?3
+             WHERE id=?1 AND (SELECT count(*) FROM rdf_index_parts WHERE revision=?1)=?3
+             RETURNING id",
+            &[
+                json!(revision),
+                json!(version),
+                json!(manifest.parts().len()),
+            ],
+        )?;
+        if !promoted.is_empty() {
+            self.query(
+                "DELETE FROM rdf_backfill_pending WHERE destination=?1 AND source=?2 AND version=?3",
+                &[json!(stage.destination),json!(stage.source),json!(version)],
+            )?;
+            return Ok(());
+        }
+        // A pre-upgrade or quota-limited upload can contain legacy parts.
+        // Publish through the existing archive until the full index is ready.
         self.query(
             "INSERT INTO rdf_publication_parts(destination,source,version,part,turtle)
-          SELECT ?2,?3,?4,part,turtle FROM rdf_stage_parts WHERE stage_id=?1",
+          SELECT ?2,?3,?4,part,turtle FROM rdf_index_parts JOIN rdf_part_content USING(digest)
+          WHERE revision=?1
+          UNION ALL
+          SELECT ?2,?3,?4,old.part,old.turtle FROM rdf_stage_parts old WHERE stage_id=?5 AND NOT EXISTS (
+              SELECT 1 FROM rdf_index_parts WHERE revision=?1 AND part=old.part
+          )",
             &[
-                json!(id),
+                json!(revision),
                 json!(stage.destination),
                 json!(stage.source),
                 json!(version),
+                json!(stage.id),
             ],
         )?;
         Ok(())
@@ -543,12 +653,28 @@ impl Operation<'_> {
         if !(1..=9_007_199_254_740_991).contains(&read.version) || read.part >= MAX_PARTS {
             return Err(Failure::bad_request("invalid published RDF part selector"));
         }
-        let row=self.query(
-            "SELECT data.turtle, publication.parts
-             FROM rdf_publication_parts data JOIN rdf_publications publication USING(destination,source,version)
-             WHERE destination=?1 AND source=?2 AND version=?3 AND part=?4",
-            &[json!(read.destination),json!(read.source),json!(read.version),json!(read.part)],
-        )?.pop().ok_or_else(not_found)?;
+        let row = self
+            .query(
+                "SELECT coalesce(content.turtle, legacy.turtle) AS turtle, publication.parts
+             FROM rdf_publications publication
+             LEFT JOIN rdf_index_revisions revision ON revision.destination=publication.destination
+                 AND revision.source=publication.source AND revision.version=publication.version AND revision.transport_ready=1
+             LEFT JOIN rdf_index_parts part ON part.revision=revision.id AND part.part=?4
+             LEFT JOIN rdf_part_content content ON content.digest=part.digest
+             LEFT JOIN rdf_publication_parts legacy ON legacy.destination=publication.destination
+                 AND legacy.source=publication.source AND legacy.version=publication.version
+                 AND legacy.part=?4
+             WHERE publication.destination=?1 AND publication.source=?2 AND publication.version=?3
+                 AND coalesce(content.turtle,legacy.turtle) IS NOT NULL",
+                &[
+                    json!(read.destination),
+                    json!(read.source),
+                    json!(read.version),
+                    json!(read.part),
+                ],
+            )?
+            .pop()
+            .ok_or_else(not_found)?;
         let turtle =
             self.visible_rdf_part(row["turtle"].as_str().ok_or_else(Failure::internal)?)?;
         let parts = row["parts"].as_u64().ok_or_else(Failure::internal)? as usize;
