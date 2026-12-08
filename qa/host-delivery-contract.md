@@ -107,22 +107,27 @@ The mock binds to loopback, returns a synthetic native `spawn_agent` tool call,
 then supplies fixture responses to the child and the parent continuation.
 The first receiver allows up to eight requests of 1 MiB each. It keeps the
 reduced records in memory and prints only a summary. The CLI's session output
-goes to the null device. No rollout tracing or telemetry export is enabled by
-the probe.
+goes to the null device. The probe disables plugins and analytics and leaves
+rollout tracing and telemetry export off in its disposable settings. Run it
+where managed configuration permits that isolation.
 
-The reducer preserves the positions of approved fixture lines and submissions
-and computes SHA-256 over their exact UTF-8 text. It checks the child-to-parent
+The reducer preserves the order of the parent rule and submission and computes
+SHA-256 over their exact UTF-8 text. It marks a rule extracted from a larger
+document and marks omitted spans in that document. Tool definitions are outside
+the ordered-input evidence. It checks the child-to-parent
 link using the thread and turn IDs from `x-codex-turn-metadata`. Receipt numbers
 identify observations within this fixture. The provider does not establish a
 host inference attempt ID. The HTTP turn metadata was observed on CLI 0.174.0.
 The custom provider configuration is documented. The observed header fields
-need rechecking on upgrades. The native child request carries the handoff in an
-opaque `agent_message` block. The reducer marks that block as redacted, along
-with parent tool arguments and output. It reports a gap for requests referencing
+need rechecking on upgrades, along with the `multi_agent_v2` flag, native
+`collaboration.spawn_agent` tool schema and mock SSE sequence. The receiver
+checks that the child's `agent_message` includes the exact synthetic marker
+inside its `encrypted_content` block. It retains a Boolean match and a redaction
+marker. Parent tool arguments and output are redacted too. It reports a gap for requests referencing
 prior context through a response or conversation ID.
 
 Five runs of `python3 -B qa/codex_delivery_probe.py` on CLI 0.174.0 each
-observed three requests in 618–670 ms wall time. This includes CLI launch and
+observed three requests in 648–677 ms wall time. This includes CLI launch and
 listener shutdown.
 
 This exercises the real CLI request path to a mock provider. Managed-provider

@@ -93,6 +93,22 @@ def _codex_id(value):
         return False
 
 
+def _codex_text_blocks(role, value, public_text):
+    lines = value.splitlines()
+    if value in public_text or not any(line in public_text for line in lines):
+        yield from _blocks(role, value, public_text)
+        return
+    previous_redacted = False
+    for line in lines:
+        projected, = _blocks(role, line, public_text)
+        redacted = "redacted" in projected
+        if not redacted:
+            yield projected | {"extracted": True}
+        elif not previous_redacted:
+            yield projected
+        previous_redacted = redacted
+
+
 def _codex_blocks(body, public_text):
     if "instructions" in body:
         yield from _blocks("system", body["instructions"], public_text)
@@ -110,19 +126,12 @@ def _codex_blocks(body, public_text):
             continue
         for block in item["content"]:
             if block["type"] in {"input_text", "output_text"}:
-                value = block["text"]
-                # Codex wraps AGENTS.md in a generated document block. Only
-                # fixture lines are eligible for output, never the wrapper.
-                approved = [value] if value in public_text else [
-                    line for line in value.splitlines() if line in public_text
-                ]
-                for text in approved or [value]:
-                    yield from _blocks(role, text, public_text)
+                yield from _codex_text_blocks(role, block["text"], public_text)
             else:
                 yield {"role": role, "redacted": "unapproved_block"}
 
 
-def observe_codex_request(raw_body, turn_metadata, public_text):
+def observe_codex_request(raw_body, turn_metadata, public_text, *, fixture_handoff=None):
     """Project a disposable Responses request without saving its source."""
     if len(raw_body) > MAX_CODEX_BODY_BYTES:
         return {"gap": "body_limit"}
@@ -152,6 +161,13 @@ def observe_codex_request(raw_body, turn_metadata, public_text):
         if not isinstance(body.get("input"), list):
             return {"gap": "invalid_body"}
         record["blocks"] = list(_codex_blocks(body, public_text))
+        if fixture_handoff is not None and "parent_turn" in record:
+            record["fixture_handoff_matches"] = any(
+                block["type"] == "encrypted_content"
+                and block.get("encrypted_content") == fixture_handoff
+                for item in body["input"] if item["type"] == "agent_message"
+                for block in item["content"]
+            )
     except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         return {"gap": "invalid_body"}
     return record

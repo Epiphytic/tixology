@@ -8,6 +8,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from codex_delivery_probe import HANDOFF
+
 import host_delivery_contract as contract
 
 
@@ -62,6 +64,35 @@ class CodexDeliveryProbe(unittest.TestCase):
         self.assertEqual(record["parent_turn"], (PARENT, TURN))
         self.assertEqual(record["root_turn_id"], TURN)
 
+    def test_rule_extracted_from_wrapper_marks_omitted_text(self):
+        record = self.project({"input": [
+            {"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": f"wrapper\n{RULE}\n{SECRET}"},
+            ]},
+        ]})
+        self.assertEqual(record["blocks"], [
+            {"role": "user", "redacted": "unapproved_text"},
+            {"role": "user", "text": RULE, "extracted": True,
+             "sha256": hashlib.sha256(RULE.encode()).hexdigest()},
+            {"role": "user", "redacted": "unapproved_text"},
+        ])
+        self.assertNotIn(SECRET, json.dumps(record))
+
+    def test_only_matching_child_handoff_sets_fixture_evidence(self):
+        metadata = PARENT_META | {"thread_id": CHILD, "turn_id": CHILD_TURN,
+                                  "thread_source": "subagent", "parent_thread_id": PARENT,
+                                  "parent_turn_id": TURN}
+        for handoff in [HANDOFF, SECRET]:
+            with self.subTest(matches=handoff == HANDOFF):
+                body = {"input": [{"type": "agent_message", "content": [
+                    {"type": "encrypted_content", "encrypted_content": handoff},
+                ]}]}
+                record = contract.observe_codex_request(
+                    json.dumps(body).encode(), json.dumps(metadata), {RULE}, fixture_handoff=HANDOFF
+                )
+                self.assertIs(record["fixture_handoff_matches"], handoff == HANDOFF)
+                self.assertNotIn(handoff, json.dumps(record))
+
     def test_missing_incremental_context_and_malformed_input_are_gaps(self):
         for body, gap in [
             ({"input": [], "previous_response_id": "prior"}, "incremental_input"),
@@ -84,6 +115,7 @@ class CodexDeliveryProbe(unittest.TestCase):
         self.assertTrue(report["linked_child"])
         self.assertTrue(report["rule_precedes_submission"])
         self.assertTrue(report["tool_payloads_redacted"])
+        self.assertTrue(report["handoff_matched"])
         self.assertTrue(report["handoff_redacted"])
         self.assertNotIn(SECRET, result.stdout)
         self.assertEqual(result.stderr, "")
