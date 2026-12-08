@@ -4968,7 +4968,8 @@ ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
 
 :workflowRoleStartupIntakeChange a pr:;
 l: 'fix(workflow): give each agent actionable Tix intake';
-no: 91; :url <pull/91>; s: 'open';
+no: 91; :url <pull/91>; s: 'merged';
+m: c:f49e6f2f9fadccc7892d2176916ddbf39efd7c79; at: '2026-12-08T22:13:30Z'^^dt:;
 f: :freshTixIntakeChange, :phasedProjectWorkerDefaultChange;
 on: :workflowRoleStartupIntake, :boundHostIntake, :supervisedWorkerLoop, :executionTraces, :executionTraceReports, :verification, :privateRunnerFleetRecovery, rg:;
 n: 'The first input and the input after handoff orient each agent to its own role and current work, give executable scoped reads and distinguish authorized project material from pinned work instructions. Qualification checks the actual first role input and validates the advertised commands.';
@@ -4987,7 +4988,10 @@ n: 'Integrate the startup guide with staged ontology delivery and detached revie
 v: 'The Codex first-prompt fixture checks the staged canonical selector and negotiated review and hold commands. The role guidance fixture checks the detached-review route and legacy turn-scoped route.';
 n: 'Set TAR_OPTIONS to --no-same-owner for setup-node in the handoff job. Extracted directories use the runner owner so the rootless worker can remove its temporary tree.';
 v: 'The PR 89 hosted handoff job passed its tests. Its setup-node extraction left 1,112 subordinate-owned directories in the temporary tree and blocked worker cleanup. In the disposable GNU tar reproduction, default extraction preserved archive UID 1001. The fixed extraction used the extracting UID.';
+v: 'The squash commit and the reviewed head bdad889 have the same Git tree. All six hosted checks passed. Signed pool note 966 records the dev publication and the comparison of signed exports for all three repository sources.';
 ev: <pull/91>, <pull/91/files>, c:bf03c43283acfe99a37dab883c514c9c9d0b492b,
+  c:bdad889c4c0f16f4b0bbcfe773fdfcbe450fd08b,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=965>,
   <https://github.com/Epiphytic/tixology/actions/runs/48121505583/job/147673032336>, <blob/main/.github/workflows/workflow-handoffs.yml>, c:60028319f7f32998ce6f6bb0044a3cfe970708b7,
   b:integrations\/agent-turn\/scripts\/role_guidance.py, b:integrations\/agent-turn\/scripts\/review-apply.py,
   qa:codex_first_prompt.py, qa:agent_turn.py, qa:bound_claim_next.py, qa:test_role_guidance.py, qa:test_review_apply.py,
@@ -5101,6 +5105,66 @@ ev: <pull/100>, <pull/100/files>, c:34b6dbb5caf10f6611b79562c3d80ee0fb8294c3,
   <blob/main/crates/domain/src/imports/rdf_backfill.rs>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b1/turns?after=769>,
   st:, ht:, ot:.
+
+c:ab13cbf25ead22e47c04af5127d4baf01842d579 a :Commit;
+l: 'Merge immutable RDF revision index';
+:committedAt '2026-12-08T20:46:10Z'^^dt:;
+in: :immutableRdfRevisionIndexChange;
+n: 'The final pull request head 509f053 and the squash commit on main have the same Git tree.';
+v: 'Signed note 850 records the B1 dev rollout of this exact merge revision.';
+v: 'After the B1 dev rollout, a separate signer exported the full canonical specification from dev. The export and the specification at this merge commit each had 3,058 triples, and the two graphs were RDF-isomorphic. Signed note 862 records this scoped parity of 3,058 triples.';
+ev: <pull/100>, c:509f053674d6449761988b1f8fd7117118cea64d,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b1/turns?after=849>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=861>.
+
+:history :includes :semanticRdfRevisionComparisonChange.
+
+:semanticRdfRevisionComparisonChange a pr:;
+l: 'fix(rdf): compare semantic revisions deterministically';
+no: 104; :url <pull/104>; s: 'open';
+i: 'rdf-publication-b2';
+f: :immutableRdfRevisionIndexChange;
+on: :rdfImports, :immutableRdfRevisionIndex, :resumableRdfPublication, rg:;
+n: 'PR 104 opened from ab13cbf. Integration with the PR 91 merge keeps both the bound claim check and the RDF comparison cases in the default QA runner.';
+n: 'Compare named statements as a set. Then group the blank-node statements into connected components and match each component to one isomorphic component of the other graph. A component that the identity mapping preserves needs no search. A shared weighted step budget covers all components. Long terms use more steps. Sort the statements of each blank node so that early rejection and budget exhaustion do not depend on hash order.';
+n: 'When every committed stage part is indexed and the active source version has a ready index revision, compare the named assertions of the two index revisions in ordered pages of 256 rows. Otherwise compare the parsed graphs. Both paths use the same blank-component check and budget.';
+n: 'When a duplicate assertion occurs in more than one part, the index keeps the lowest part number, independently of the part arrival order.';
+n: 'The fixture signer build uses CARGO_TARGET_DIR when it is set. The revision-index fixture opens the stopped workerd database read-write, because the database can be in WAL mode without its -wal and -shm files. The user guide describes equivalent graph replay, the comparison limits and the HTTP 413 response.';
+v: 'The signed native SQLite RED run on the baseline at schema 46 reproduced two failures. A replacement with 256 blank nodes in disconnected components returned HTTP 413 instead of version 2. A duplicate assertion stored an incorrect first_part after the parts arrived in reverse order. The first GREEN run of the three focused cases passed. Commit samples were 37.48 and 43.24 ms for the replacement with 256 blank nodes, 173.79 ms for deliberate exhaustion, and 49.00, 37.88 and 23.27 ms for creation, semantic replay and empty replacement.';
+v: 'The signed exhaustion test was not a baseline failure. It failed against an interim candidate that changed the HTTP 413 body. The candidate restores RDF graph exceeds processing limits. The fixture then marks the active index revision unavailable and retries the same candidate to check the fallback path. The active source version stays at 1.';
+v: 'The default qa/run.py path runs qa/rdf_semantic_revisions.py on native SQLite and local workerd before the other runtime suites. The --rdf-semantic-only option runs only these cases. The fixture also checks a named-statement boundary of 8,192 statements, where a reordered replay is skipped and a difference in the last statement returns HTTP 409.';
+v: 'Signed worker notes 887 and 888 record the final focused run. The qa/run.py --rdf-semantic-only command ran all four cases on native SQLite and on local workerd in 83.43 s. The exact staged snapshot of this run matches the product diff published at 25fa90d. At the boundary of 8,192 named statements, 1,949,696 bytes and 40 parts, the equivalent replay took 246.52 ms on native SQLite and 77.68 ms on local workerd. A change to the final key returned a conflict. On both hosts, the HTTP 413 response kept the active source version on the indexed path and on the fallback path.';
+v: 'After the code review found a coverage gap, the supervisor added a signed concurrent replacement case to PR 104. Two staged updates were signed for the same source version. Exactly one became version 2 and the other received HTTP 409. Version 1 stayed, version 3 was absent, and the replays of the winner and the loser did not change the source. The case passed on native SQLite and on local workerd. The signed local timings were 19.18 and 37.88 ms on native SQLite and 6.53 and 8.86 ms on local workerd.';
+v: 'Signed B2 note 921 records independent review of head a5ac3b2. The focused QA runner passed five cases on each host. The reviewer repeated the concurrent replacement checks on both hosts and ran the locked ontology test.';
+ev: <pull/104>, <pull/104/files>, c:25fa90d7c417cc42061ea34de938b01c3e6207c6,
+  c:a5ac3b23b8c3a00972ef59167d533b3050d89320,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=920>,
+  c:b4405c6b7f53cf624dd93a861b446afe150b0b60,
+  qa:rdf_semantic_revisions.py, qa:run.py, qa:rdf_revision_index.py,
+  <blob/main/crates/domain/src/imports/rdf.rs>, <blob/main/crates/domain/src/imports/rdf_index.rs>,
+  <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/native/scripts/signing.py>,
+  <blob/main/docs/ontology/README.md>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=852>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=886>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=903>,
+  st:, ht:, ot:.
+
+:keepRdfLimitDiagnosticOnComparisonExhaustion a d:;
+l: 'Keep the existing RDF limit response when graph comparison exhausts its budget';
+in: :semanticRdfRevisionComparisonChange;
+on: :rdfImports, :resumableRdfPublication;
+n: 'Return HTTP 413 with RDF graph exceeds processing limits when the comparison needs more than its blank-node or step limit. Keep the active source version and its assertions. Existing clients can continue to use the same response body.';
+ev: <blob/main/docs/ontology/README.md>, qa:rdf_semantic_revisions.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=866>.
+
+:compareIndexedNamedAssertionsFirst a d:;
+l: 'Compare indexed named assertions and keep an equivalent parsed-graph fallback';
+in: :semanticRdfRevisionComparisonChange;
+on: :immutableRdfRevisionIndex, :rdfImports;
+n: 'Use the index revisions for the named assertions only when both revisions are complete. Keep blank-node matching on the parsed graphs. Use the parsed-graph comparison when either index is unavailable, with the same result and the same budget.';
+ev: <blob/main/crates/domain/src/imports/rdf_index.rs>, <blob/main/crates/domain/src/imports/stage.rs>,
+  qa:rdf_semantic_revisions.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=870>.
 
 :history :includes :lostTixInvestigationChange.
 

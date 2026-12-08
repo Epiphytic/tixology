@@ -73,6 +73,14 @@ source version. The default policy still rejects a changed existing source.
 To replace a specification intentionally, use `--policy trust_import`.
 Publish changed history under a fresh source name.
 
+The service skips an equivalent RDF graph and keeps its source version.
+Different statement orders, duplicate statements, and different blank-node
+labels can describe the same RDF graph. The service compares up to 256 blank
+nodes per graph. The comparison can use up to 65,536 weighted search steps.
+Long RDF terms use more steps. If the comparison needs more steps than the
+limit, the service returns HTTP 413 with `RDF graph exceeds processing limits`.
+The active source version and its assertions stay in effect.
+
 Retry the same input and options to resume upload or recover an active commit
 receipt for seven days. A retry without an operation ID checks the current
 source version and restarts a superseded upload. If an explicit
