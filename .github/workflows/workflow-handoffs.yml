@@ -48,8 +48,7 @@ jobs:
           fi
       - if: steps.changes.outputs.run == 'true'
         run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+          bash .github/scripts/install-ci-deps.sh \
             build-essential ca-certificates curl dbus-daemon git gnome-keyring \
             libsecret-tools libssl-dev pkg-config python3
 

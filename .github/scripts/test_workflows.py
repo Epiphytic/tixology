@@ -2,6 +2,9 @@
 
 from fnmatch import fnmatchcase
 from pathlib import Path
+import os
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -66,6 +69,50 @@ class ReleaseWorkflows(unittest.TestCase):
         checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.head.sha }}")
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
+
+    def test_bel_jobs_share_the_ubuntu_dependency_setup(self):
+        for filename, name in (("release-checks.yml", "install"), ("workflow-handoffs.yml", "handoffs")):
+            with self.subTest(job=name):
+                steps = workflow(filename)["jobs"][name]["steps"]
+                checkout = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@"))
+                self.assertIn("git ca-certificates", steps[0]["run"])
+                self.assertTrue(any(
+                    step.get("run", "").startswith("bash .github/scripts/install-ci-deps.sh ")
+                    for step in steps[checkout + 1:]
+                ))
+
+    def test_handoff_workflow_changes_trigger_the_shared_dependency_check(self):
+        paths = workflow("release-checks.yml")["on"]["pull_request"]["paths"]
+        self.assertIn(".github/workflows/workflow-handoffs.yml", paths)
+
+    def test_ci_dependency_download_uses_bounded_retries_and_time(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sources = root / "ubuntu.sources"
+            sources.write_text("URIs: http://security.ubuntu.com/ubuntu/\n")
+            (root / "apt-get").write_text("#!/bin/bash\nexit 0\n")
+            (root / "timeout").write_text(
+                '#!/bin/bash\nprintf "%s\\n" "$@" > "$TIMEOUT_ARGS"\n'
+            )
+            for command in ("apt-get", "timeout"):
+                (root / command).chmod(0o755)
+            receipt = root / "timeout-args"
+            subprocess.run(
+                ["bash", str(WORKFLOWS.parent / "scripts/install-ci-deps.sh"), "fixture"],
+                env={
+                    **os.environ,
+                    "CI_APT_SOURCES": str(sources),
+                    "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                    "TIMEOUT_ARGS": str(receipt),
+                },
+                check=True,
+            )
+            args = receipt.read_text().splitlines()
+            with self.subTest("retry budget"):
+                self.assertIn("Acquire::Retries=2", args)
+            with self.subTest("download deadline"):
+                self.assertEqual(args[:3], ["--kill-after=5s", "15m", "apt-get"])
+                self.assertIn("--download-only", args)
 
     def test_compiled_inputs_trigger_the_dependency_check(self):
         paths = workflow("release-checks.yml")["on"]["pull_request"]["paths"]

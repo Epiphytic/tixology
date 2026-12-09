@@ -533,7 +533,9 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps(workspace))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1] == 'credentials':\n"
-            "    if sys.argv[2] == 'gc': time.sleep(float(os.environ.get('TEST_GC_DELAY', '0')))\n"
+            "    if sys.argv[2] == 'gc' and os.environ.get('TEST_BLOCK_GC'):\n"
+            "        print('started', flush=True)\n"
+            "        sys.stdin.read()\n"
             "    with open(os.environ['TEST_LIFECYCLE_LOG'], 'a') as output:\n"
             "        print(json.dumps(sys.argv[2:]), file=output)\n"
             "    sys.exit(0)\n"
@@ -1132,14 +1134,81 @@ class AgentTurn(unittest.TestCase):
         next_check = self.invoke(mode="comments")
         self.assertIn("1 new informational comment", next_check.stdout)
 
-    def test_timed_out_cleanup_keeps_confirmed_completion_accepted(self):
-        result = self.invoke(TIXOLOGY_RECOVERY_BUDGET_MS="500", TEST_GC_DELAY="1",
-                             TIXOLOGY_TURN_STATE="completed")
+    def invoke_with_cleanup_clock(self, after_delivery):
+        # Advance the hook clock after the real fixture CLI confirms the turn.
+        # Give the fixture process its own watchdog, independent of that clock.
+        command = """
+import runpy, select, subprocess, sys, time
+from pathlib import Path
+hook, after_delivery = sys.argv[1:]
+sys.path.insert(0, str(Path(hook).parent))
+now = 10.0
+time.monotonic = lambda: now
+run = subprocess.run
+
+def run_child(args, **options):
+    global now
+    if args[1:2] == ["turn-update"]:
+        result = run(args, **{**options, "timeout": 5})
+        now += float(after_delivery)
+        return result
+    if args[1:] == ["credentials", "gc"]:
+        # Keep the child blocked on stdin after it logs its budget and signals
+        # startup. Trigger the timeout at that point without a scheduler race.
+        assert options.pop("timeout") == 0.25
+        assert options.pop("check") is False
+        options.update(stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        with subprocess.Popen(args, **options) as child:
+            try:
+                assert select.select([child.stdout], [], [], 5)[0], "GC did not start"
+                assert child.stdout.readline() == b"started\\n"
+                now += 0.25
+                child.wait(timeout=0)
+            finally:
+                child.kill()
+        raise AssertionError("GC exited before the deadline")
+    return run(args, **options)
+
+subprocess.run = run_child
+sys.argv = [hook, "stop"]
+runpy.run_path(hook, run_name="__main__")
+"""
+        return subprocess.run(
+            [sys.executable, "-c", command, str(HOOK), str(after_delivery)],
+            input=json.dumps(self.codex), cwd=self.directory,
+            env={**self.env, "TIXOLOGY_RECOVERY_BUDGET_MS": "500",
+                 "TIXOLOGY_TURN_STATE": "completed", "TEST_BLOCK_GC": "1"},
+            capture_output=True, text=True, timeout=15,
+        )
+
+    def assert_cleanup_pending_after_accepted_completion(self, result):
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Credential cleanup is pending.", result.stderr)
-        self.assertLess(int(self.child_budgets("credentials")[0]),
-                        int(self.child_budgets("turn-update")[0]))
-        self.assertEqual(json.loads(self.invoke(mode="status").stdout)[0]["delivery"], "accepted")
+        self.assertEqual(result.stderr.count("Credential cleanup is pending."), 1)
+        self.assertFalse(self.lifecycle_log.exists())
+        accepted = [{"turn_id": "codex:codex-turn-1", "state": "completed", "delivery": "accepted"}]
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout), accepted)
+        deliveries = self.deliveries()
+        self.assertEqual(len(deliveries), 1)
+        self.assertEqual(deliveries[0][1]["state"], "completed")
+        budgets = self.child_budgets("credentials")
+        retry = self.invoke(mode="retry", TIXOLOGY_RECOVERY_BUDGET_MS="0")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertEqual(retry.stderr, "")
+        self.assertEqual(self.deliveries(), deliveries)
+        self.assertEqual(self.child_budgets("credentials"), budgets)
+        self.assertEqual(json.loads(self.invoke(mode="status").stdout), accepted)
+
+    def test_expired_cleanup_does_not_spawn_gc(self):
+        result = self.invoke_with_cleanup_clock(after_delivery=0.5)
+        self.assert_cleanup_pending_after_accepted_completion(result)
+        self.assertEqual(self.child_budgets("turn-update"), ["450"])
+        self.assertEqual(self.child_budgets("credentials"), [])
+
+    def test_timed_out_cleanup_keeps_confirmed_completion_accepted(self):
+        result = self.invoke_with_cleanup_clock(after_delivery=0.25)
+        self.assert_cleanup_pending_after_accepted_completion(result)
+        self.assertEqual(self.child_budgets("turn-update"), ["450"])
+        self.assertEqual(self.child_budgets("credentials"), ["225"])
 
     def test_action_required_comments_error_is_immediate_and_sanitized(self):
         result = self.invoke(mode="comments", TEST_COMMENTS_FAILURE="2")
