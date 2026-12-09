@@ -5707,6 +5707,31 @@ ev: <pull/93>, <pull/93/files>, c:674df9de216c52d3b243a6c48b446a96f9a484ba, c:3c
 
 :history :includes :codexHookCacheContinuityChange.
 
+:history :includes :codexHookTrustErrorEvidenceChange.
+
+:codexHookTrustErrorEvidenceChange a pr:;
+l: 'test(plugin): identify native hook trust errors across upgrades';
+no: 121; :url <pull/121>; s: 'merged';
+m: c:e956c16ce39bc8dbdf77ca3f85fd6da0fb58180c; at: '2026-12-09T14:01:23Z'^^dt:; ev: <pull/121/files>, c:4fd7ff84ee8e8bdd8556875709f6e5f042495224;
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
+i: 'codex-plugin-cache-upgrade-continuity';
+f: :nativeCodexHookUpgradeQualification, :codexHookCacheContinuityChange;
+on: :codexHookUpgradeReview, :verification, rg:;
+n: 'PR 121 records the native observations and diagnostic from base dd364f6.';
+n: 'Add the --trace-hook-launch option to qa/codex_hook_upgrade.py. The option sets RUST_LOG to codex_hooks::engine::command_runner=trace and LOG_FORMAT to json for the native host and shows its standard error. Without the option, the fixture discards standard error as before. The option adds diagnostics only. It changes no hook selection, receipt check or continuity result.';
+n: 'The QA guide states that continuity requires Stop and PostToolUse to complete once each from the original approved release after the upgrade. In a fresh session, the changed hooks must require review and complete after native approval.';
+n: 'This change records evidence only. It contains no correction of hook continuity. On macOS, Codex CLI 0.174.0 and 0.175.0 passed the fresh-session checks and failed the continuity check. Both original hooks reported No such file or directory (os error 2). The command runner trace gave hook.command_outcome=trust_error. The host checks the content of the removed original cache directory before it starts the hook command. A separate Codex home for the active session kept both original hooks complete. The upstream defect remains open, and the continuity hold remains in effect.';
+n: 'This ontology update also records the verified merge commits and times of PR 105 and PR 110.';
+v: 'Run python3 qa/test_codex_hook_upgrade.py. The unit tests check that each original hook completes once from the expected manifest and that only the known missing-file result qualifies as the host failure. No unit test checks the --trace-hook-launch output. The trust_error result comes from the signed native observations below, not from a test assertion. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, qa:README.md,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1143>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1213>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1240>,
+  <https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/hooks/src/engine/command_runner.rs#L230-L294>,
+  <https://github.com/openai/codex/issues/31383>,
+  <pull/105>, <pull/110>, st:, ht:, ot:.
+
 :codexHookCacheContinuityChange a pr:;
 l: 'fix(installer): verify hook readiness after plugin upgrades';
 no: 103; :url <pull/103>; s: 'merged';

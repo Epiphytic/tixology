@@ -312,7 +312,15 @@ The fixture uses a scripted process in place of the model. It starts the product
 
 Use a checkout that contains Git revisions `82d07ad` and `3e9041e`. Install Python 3.12 or later, tmux, and the Codex CLI. Run `python3 qa/test_codex_hook_upgrade.py` to test the terminal selection and receipt checks.
 
-Run `python3 qa/codex_hook_upgrade.py` to test installation and recovery on the native host. The test creates a temporary Codex home. It installs plugin version 0.11.0 and upgrades it to 0.12.0 in the same cache. It verifies each installation against its Git revision. It uses a private tmux session for native hook review and a loopback provider for the model. The test does the upgrade while the provider holds a request. Read the reported result for the in-flight turn. Run `python3 qa/codex_hook_upgrade.py --require-continuity` to require its original Stop and PostToolUse hooks to complete. Codex CLI 0.174.0 fails this last check when it removes the previous cache during the upgrade.
+Run `python3 qa/codex_hook_upgrade.py` to test installation and recovery on the native host. The test creates a temporary Codex home. It installs plugin version 0.11.0 and upgrades it to 0.12.0 in the same cache. It verifies each installation against its Git revision. It uses a private tmux session for native hook review and a loopback provider for the model. The test does the upgrade while the provider holds a request.
+
+Run `python3 qa/codex_hook_upgrade.py --require-continuity --trace-hook-launch` to test continuity and show the native command runner trace. For continuity, Stop and PostToolUse must each complete once from the original approved release after the upgrade. In a fresh session, the changed hooks must require review and complete after native approval.
+
+On macOS, Codex CLI 0.174.0 and 0.175.0 pass the fresh-session checks. The continuity check fails for both versions. Both original hooks report `No such file or directory (os error 2)` and the trace gives `hook.command_outcome=trust_error`. The same failure occurs with `codex plugin marketplace upgrade tixology` on a Git marketplace. It also occurs with `setup.sh --codex-plugin` and the installer test's synthetic release and GitHub responses. A test hook that uses a system executable to check the session working directory gives the same result.
+
+The Codex installer removes the old plugin directory. The active session still uses this directory for its native content check. The check fails before Codex starts the hook shell. A stable command path only changes what Codex can run after the check. `PLUGIN_ROOT` points to the installed plugin directory. `PLUGIN_DATA` points to writable data and has no effect on which directory Codex checks. [Codex hooks](https://learn.chatgpt.com/docs/hooks) · [Codex command runner](https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/hooks/src/engine/command_runner.rs#L230-L294) · [Codex issue 31383](https://github.com/openai/codex/issues/31383)
+
+In a control test, the active session used a separate Codex home. Both original hooks completed while the other home received the update. The continuity check requires an update to the active session's cache.
 
 ## Bel handoff retry
 
