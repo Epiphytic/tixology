@@ -288,10 +288,7 @@ def provision(binding,scope,owner,issuer,parent_id,*,authorized=None,release=Non
                 return
             if not expected.exists():
                 write(expected,grant)
-            if release is None:
-                actual=signed("delegate","-",payload=grant)
-            else:
-                actual=signed("request","POST","/grants?replay=exact","--json","-",payload=grant)
+            actual=signed("request","POST","/grants?replay=exact","--json","-",payload=grant)
             if (not all(actual.get(k)==v for k,v in grant.items() if k!="actions")
                 or set(actual.get("actions",[]))!=set(grant["actions"]) or actual.get("issuer")!=issuer):
                 raise RuntimeError("scoped grant differs from expected")

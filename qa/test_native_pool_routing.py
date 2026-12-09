@@ -169,6 +169,20 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(self.readbacks, ["reviewer", "operations"])
         self.assertEqual(self.detached_readbacks, ["reviewer", "operations"])
 
+    def test_live_claim_recovers_committed_grant_after_response_loss(self):
+        self.turn["comment"] += "\nClaim generation: " + self.generation
+        self.lose_response = True
+        self.scan()
+        self.assertFalse(self.route.exists())
+        self.assertEqual(len(self.grants), 1)
+
+        self.scan()
+        self.assertTrue(self.route.exists())
+        self.assertEqual(self.calls[0], self.calls[1])
+        self.assertEqual(len(self.grants), 2)
+        self.assertEqual(self.readbacks, ["reviewer", "operations"])
+        self.assertEqual(self.detached_readbacks, [])
+
     def test_retry_after_disconnect_before_grant_commit(self):
         self.release()
         self.fail_before_grant = True
