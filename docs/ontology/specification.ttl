@@ -237,11 +237,20 @@ t: it:spiffe.rs, it:federated.rs, nt:http.rs, n:x509\/loopback.rs, q:jwt.rs, qa:
 :delegation a k:;
 u: :authority;
 l: 'Root grants, delegation and revocation';
-r:seeAlso :proposePoolReadGrants;
+r:seeAlso :proposePoolReadGrants, :exactProjectGrantReplay;
 c: 'In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr, JWT or SPIFFE principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Roots of the task tree grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective.';
 i: d:authority.rs, m:0002_authority.sql;
 t: pp:, de:, at:,
   q:http.rs, q:jwt.rs.
+
+:exactProjectGrantReplay a k:;
+u: :delegation;
+l: 'Recover an exact project grant after an interrupted reply';
+c: 'POST /grants?replay=exact lets an authorized issuer recover an exact live grant when a reply is lost. The request uses the same grant ID and grant parameters.';
+c: 'The service verifies the issuer and current parent grant authority. An exact replay returns the existing grant with HTTP 201. A conflict returns HTTP 409. POST /grants continues to return HTTP 409 for a duplicate ID.';
+i: d:authority.rs;
+t: q:grant_replay.rs, q:detached_claim_review.rs, qa:test_native_pool_routing.py;
+r:seeAlso :detachedReviewRoleEnrollment, :detachedReviewRoleEnrollmentChange.
 
 :federatedPools a k:;
 u: :delegation;
@@ -761,7 +770,7 @@ c: 'From the configured project, the repository supervisor runs scripts/phased-w
 i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased-worker.sh,
   h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
 t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
-r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches,
+r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :nativePoolTixProposalRecheck, :watches,
   :phasedProjectWorkerDefaultChange, :lostTixInvestigation, :retainedReviewClaimsEvidenceChange,
   <https://github.com/Epiphytic/tixology/pull/87/files>.
 
@@ -1638,7 +1647,39 @@ i: recoveryFollowup:integrations\/agent-turn\/scripts\/build-observer.py,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
 t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, recoveryFollowup:qa\/test_build_observer.py, qa:test_build_observer.py;
-r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes.
+r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes, :observeSignedNativeSlotCapacity.
+
+:observeSignedNativeSlotCapacity a k:;
+u: :observeScopedBuildActivity;
+l: 'Check signed native slot capacity before a queue wake';
+c: 'The operator patch checks each of the three configured native slots with its own signer. Count a slot as occupied when signed task status agrees with its local binding and shows a live claim for the same signer and generation. This check includes claims that use other task branches and claims that continue after the host exits for review.';
+c: 'A current claim wait needs signed completion or an exact signed release for the preceding claim to show idle capacity. A release can show idle capacity when the tix is open, awaiting review, in review, held or accepted. Compare local evidence before and after the signed read to detect a slot change.';
+c: 'Missing, stale or contradictory evidence gives unknown capacity. The sentry checks slot capacity again before a queue wake. The queue wake requires an idle sample no more than 60 seconds old. Check process and lease incidents during periodic observation.';
+i: <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>, <integrations/native-pool/README.md>;
+t: qa:test_native_pool_slot_capacity.py;
+r:seeAlso :signedNativeSlotCapacityChange, :detachedReviewRoleEnrollmentChange, :observeScopedNativeQueueEligibility,
+  :observeNativeBoundHostLiveness.
+
+:observeScopedNativeQueueEligibility a k:;
+u: :observeSignedNativeSlotCapacity;
+l: 'Check scoped eligibility before a native queue wake';
+c: 'An open tix at least three minutes old can trigger a queue wake when its ID appears in the signed ready pages of the same slot whose capacity was verified idle. Follow the ready cursor as needed. Accept a sample no more than 60 seconds old. The sentry rechecks the specific tix and the idle slot before waking it.';
+c: 'A quarantined tix absent from that slot’s signed ready list cannot trigger the queue wake. Read failures and stale or contradictory samples suppress queue wakes. Periodic process and lease monitoring continues. A missing host exit receipt leaves the host state unknown.';
+i: <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>;
+t: qa:test_native_pool_slot_capacity.py;
+r:seeAlso :scopedNativeQueueEligibilityChange, :observeNativeBoundHostLiveness.
+
+:observeNativeBoundHostLiveness a k:;
+u: :observeSignedNativeSlotCapacity;
+l: 'Check the bound host process for native slot alerts';
+c: 'On the first receipt write, the launcher reads the child process user ID and start time. The plugin and monitor normalize this identity with LC_ALL=C and TZ=UTC. Process matching uses the one-second resolution of lstart. Later running receipts, including lease renewals, and the terminal receipt keep the same process_start value. An unavailable initial identity keeps the value null.';
+c: 'The observer and sentry classify a review_required receipt as exited without checking the PID. For a running receipt, an absent or zombie process is exited. A live process with a different identity is exited. A live process with the recorded identity is running. A missing or unreadable receipt, an unavailable process read, or a live PID with no recorded identity gives unknown liveness.';
+c: 'Use liveness for process alerts. Signed claim occupancy, lease alerts and scoped queue eligibility still use their existing evidence.';
+i: h:scripts\/lease_heartbeat.py, h:scripts\/process_identity.py, h:scripts\/build-observer.py,
+  <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>,
+  <integrations/native-pool/README.md>;
+t: qa:agent_turn.py, qa:test_native_pool_slot_capacity.py;
+r:seeAlso :nativeBoundHostReceiptIdentityChange, :observeScopedNativeQueueEligibility, :supervisedWorkerLoop.
 
 
 :claimResume a k:;
@@ -1685,7 +1726,17 @@ i: d:proposals.rs, d:authority.rs,
 t: qa:live_agent_workflow.py, qa:approval_tui.py, qa:approval_recovery.py, pp:,
   wp:;
 c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
-r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake.
+r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake, :nativePoolTixProposalRecheck.
+
+:nativePoolTixProposalRecheck a k:;
+u: :reviewedProposals;
+l: 'Repeat checks for pending native pool tix proposals';
+c: 'The native pool setup helper adds the monitor public key that the coordinator gives to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The helper keeps the other entries.';
+c: 'The operator patch uses the current reviewer configuration for each intake check. It checks a pending proposal again after a local deferral. If enrollment or a signed read becomes available, the reviewer can make a new independent assessment without a process restart. An evidence deferral can stay in effect while the proposal and evidence stay the same.';
+c: 'Before approval, the reviewer reads the proposal again and repeats the authorization, target version and evidence checks. It reads the signed outcome after the approval attempt. After a settled outcome, duplicate notifications cause no additional assessment or approval.';
+i: <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
+t: qa:test_native_pool_listener.py, q:repository_ontology.rs;
+r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange.
 
 :recoverReviewedTicketEdit a k:;
 u: :reviewedProposals;
@@ -1848,10 +1899,24 @@ i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
   qa:agent_turn.py\#L1075;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
+  :detachedReviewRoleEnrollment,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
   <https://github.com/Epiphytic/tixology/pull/89/files>,
   :legacyChangesRequestedDetachedHoldChange, <https://github.com/Epiphytic/tixology/pull/101/files>.
+
+:detachedReviewRoleEnrollment a k:;
+u: :ordinaryDetachedWorkerHandoff;
+l: 'Enroll native pool roles after detached review release';
+c: 'The native pool routing listener uses a signed detached review release after the worker lease ends. It can enroll the reviewer and operations roles when the progress turns contain no generation marker.';
+c: 'The listener compares the signed task path and current detached review record with the original claim. It compares the operation, owner, claim, generation, revision and artifact with the release receipt.';
+c: 'The listener compares the signed review queue with the retained claim scope. The scope stays available after the slot starts new work. The original worker signer reads the release receipt. Fresh enrollment requires awaiting_review or reviewing status.';
+c: 'The listener uses the existing grant authority for the exact task leaf. It gives the reviewer read and approve access. It gives operations read and write access. The two roles use different identities. The grants prevent further delegation.';
+c: 'The listener publishes the route after it verifies both role grants and confirms that the release is current. A retry uses the same grant IDs. On both ordinary and detached routes, the listener requests exact grant replay. If the grant commits but its reply is lost, the listener can verify the existing grant and complete the route.';
+c: 'During retirement, the listener checks the exact grant ID. It can stop the role keeper after the service confirms that a grant is absent if the listener has no record of grant issuance.';
+i: <integrations/native-pool/project-routing-listener.py>, d:task_detached_review.rs;
+t: qa:test_native_pool_routing.py, q:detached_claim_review.rs;
+r:seeAlso :exactProjectGrantReplay, :detachedReviewRoleEnrollmentChange.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
@@ -2211,5 +2276,31 @@ t: <../ef837ede240f33b8dff0d77acd5acf10961521ca/qa/workflow_builder_direct_wake_
 :workflowPhaseChildPreview r:seeAlso :workflowBuilderReadyPreview.
 :workflowPluginQualification r:seeAlso :workflowBuilderReadyPreview.
 :migrations r:seeAlso :workflowBuilderReadyPreview.
+
+:stackIntegrationEvidenceVerification a k:;
+c: 'The verifier requires the complete set of seven retained main release attempts. The retained readiness and hold must identify the pinned claim generation and revision. The signed DEV export must name the designated reviewer, distinct from the proposer.';
+u: :verification;
+l: 'Verify the retained evidence for the reviewed PR 79 stack integration';
+c: 'Run python3 qa/stack_integration_evidence.py to check the retained records offline. The command reads the pins in pins.json and the GitHub receipts in github.json. For each pinned PR, the check requires the pinned head, merge, merge time and main base. It requires the merge parents, the same tree at head and merge, merge ancestry of the artifact base and the exact changed path set and count. The Release checks workflow must be the same at the first parent and the head and must have 20 pull request path rules. No changed path can match these rules. The head must have zero check runs and zero commit statuses.';
+c: 'For each pinned main release run attempt, the check requires a push to main with .github/workflows/release.yml and the pinned SHA and attempt. Runs for PRs 78 and 79 must succeed with select successful and build and publish skipped. Each other pinned attempt must fail with select successful, publish skipped, the x86_64 Linux build successful and the other three builds failed. Missing or additional jobs cause a failure.';
+c: 'For each historical release run attempt, the recorded build tag must agree with the pinned version. The record must show no exact tag reference for v0.22.0 through v0.25.0. With --github, the check reads the TAG entry from the successful Linux x86_64 build log for each attempt. It checks for the four exact tag references in GitHub.';
+c: 'The check reads tix-provenance.json. The retained service review must be at readiness 697 for the PR 79 head, with decision changes_requested and no consumption. The hold must be supported and held for the same generation and revision. Each signed record at sequence 831 and 838 must have kind comment and the coordinator key as its owner.';
+c: 'The check compares the DEV readback with SHA-256 fe82b2f22590ef55abcbe15b3787ebab074254554b20326a68038bbca2fa92d0. The approved edit content must be equal to the readback and have 27 distinct lines. The approval must create /spec/repository/, source stack-pr79-qualified-evidence-0612e111, version 1. Each default host receipt must identify a clean checkout of the PR 79 head and tree, the exact test command, exit 0 and the pinned log digest. Each log must contain one passing test. Each phase-wake receipt must have its pinned digest, the PR 79 head, exit 0 and the SHA-256 of the PR 79 phase fixture.';
+c: 'Add --github to compare the retained GitHub receipts with read-only GitHub API responses. Add --dev-readback FILE to check a separately obtained signed export. Add --transcripts DIR to compare the SHA-256 of the two archived review transcripts with the recorded digests. The command reports how many digests agree.';
+c: 'The --default-hosts CHECKOUT mode requires a clean checkout at the exact PR 79 head and tree. It keeps only toolchain variables and uses temporary build, configuration, state, cache and npm cache directories. It refuses stale build output. It builds the Worker with the pinned default command worker-build --release --locked before the local listener starts. It runs the default admission test on Native SQLite and local Workerd. It prints a receipt for each host with the artifact name, binary SHA-256 and clean checkout result. It fails if the test changes the checkout.';
+c: 'Specify --host-receipts DIR with --default-hosts CHECKOUT to save the new receipts and their logs. Use --verify-host-receipts DIR to check the new receipts against their paired logs. The offline check requires the canonical log digests for the retained fixtures. A failed check exits with status 1.';
+i: qa:stack_integration_evidence.py, qa:fixtures\/stack-integration-evidence\/README.md, qa:fixtures\/stack-integration-evidence\/pins.json, qa:fixtures\/stack-integration-evidence\/github.json,
+  qa:fixtures\/stack-integration-evidence\/tix-provenance.json, qa:fixtures\/stack-integration-evidence\/local-code-reviews.json, qa:fixtures\/stack-integration-evidence\/dev-approval.json, qa:fixtures\/stack-integration-evidence\/dev-readback.ttl,
+  qa:fixtures\/stack-integration-evidence\/default-native.json, qa:fixtures\/stack-integration-evidence\/default-native.log, qa:fixtures\/stack-integration-evidence\/default-worker.json, qa:fixtures\/stack-integration-evidence\/default-worker.log,
+  qa:fixtures\/stack-integration-evidence\/phase-native.json, qa:fixtures\/stack-integration-evidence\/phase-worker.json;
+t: qa:test_stack_integration_evidence.py;
+r:seeAlso :workflowBuilderScopeWakePreview, :workflowRuntimePinning, :cliReleasePublication,
+  :stackIntegrationEvidenceChange, :stackIntegrationEvidenceReviewCorrection,
+  :retainHistoricalReleaseFailures, <https://github.com/Epiphytic/tixology/pull/119/files>.
+
+:verification r:seeAlso :stackIntegrationEvidenceVerification.
+:workflowBuilderScopeWakePreview r:seeAlso :stackIntegrationEvidenceVerification.
+:workflowRuntimePinning r:seeAlso :stackIntegrationEvidenceVerification.
+:cliReleasePublication r:seeAlso :stackIntegrationEvidenceVerification.
 
 :taskQueueCompletionSummary r:seeAlso <https://github.com/Epiphytic/tixology/pull/120/files>.
