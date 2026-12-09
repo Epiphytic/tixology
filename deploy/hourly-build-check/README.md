@@ -144,7 +144,8 @@ argument list of the test command for `argv` without a shell wrapper.
 
 The observer requires one assignment for that readiness. The test must
 start after the assignment and within the activity window. It must pass
-in the checkout of the current host and show test output. The observer
+in the slot's primary checkout or a checkout registered by the administrator
+for that exact slot, signer and claim generation, and show test output. The observer
 checks the live process and signed lease again before it counts the
 worker. The readiness receipt remains pending.
 

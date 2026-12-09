@@ -5575,6 +5575,7 @@ n: 'The scoped worker submitted the change under operation b3ba249b3bfefe2f56e52
 i: 'hourly-verify-enrolled-build-activity';
 f: :hourlyBuildSupervisionChange;
 on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision, rg:;
+n: 'Independent review of the combined milestone and checkout code at 90fd966 found that the milestone contract still described only the primary worktree. The observer also accepts the exact assigned test in an administrator-registered checkout for the current slot, signer and generation. Tests from an unrelated binding, before assignment or outside the freshness window cannot count as this later work.';
 n: 'The previous hourly build check used test output from the slot worktree. It did not use test output from a separate checkout for the same tix.';
 n: 'Independent review of cff619ca found that the recovery coordinator could write to the registration file in the hourly state directory. The signed successor assignment authorizes a correction based on 85ec3ca.';
 v: 'Run python3 -B qa/hourly_strict_occupancy.py. The fixture uses output from a test command in a temporary Git checkout. The hourly build check counts one productive slot for duplicate output from the current claim. It rejects output from a checkout with no registration or a previous claim generation. The fixture also includes symbolic links, a different Git directory inode and slot worktree output without registration.';
@@ -5620,7 +5621,7 @@ i: 'pool-slot2-host-exit-20261209-21c98edc';
 f: :hourlyBuildSupervisionChange;
 on: :hourlyBuildSupervision, :hourlyDistinctMilestoneWork;
 n: 'The slot 2 claim had current review readiness 1211. Coordinator comment 1299 assigned separate work. Worker update 1309 reported the tested artifact for that assignment. The hourly check treated the entire claim generation as pending review.';
-n: 'Use a signed declaration from the configured coordinator to identify the pending readiness, separate milestone and exact test. Count only a successful test that the live host started after the assignment in the bound worktree. Keep review readiness in the signed record.';
+n: 'Use a signed declaration from the configured coordinator to identify the pending readiness, separate milestone and exact test. Count only a successful test that the live host started after the assignment in a checkout bound to that claim. Keep review readiness in the signed record.';
 v: 'Run python3 -B qa/hourly_strict_occupancy.py. Check that later work can count during an undisposed review. Check that ambiguous assignments, polling, stale tests and unrelated tests leave the slot unresolved.';
 v: 'Run python3 -B qa/hourly_build_supervision.py. The coordinator fixture starts a worker process and reads its test output. A worker that waits for review leaves the result unresolved. A worker that passes the test for a separate signed assignment can meet the occupancy check.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-host-exit-20261209-21c98edc/turns?after=1312>,

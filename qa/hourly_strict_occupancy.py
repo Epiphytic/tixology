@@ -1,9 +1,11 @@
 """Acceptance checks for the hourly occupancy and activity gates."""
 
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -406,6 +408,24 @@ class ActivityContractTests(unittest.TestCase):
             spec.loader.exec_module(module)
             pool = object.__new__(module.Pool)
 
+            authority = "d" * 64
+            turn = "review-ready:" + "a" * 64
+            digest = hashlib.sha256(shlex.join(command).encode()).hexdigest()
+            readiness = dict(task_id=binding["ticket"], owner=binding["signer"], turn_id=turn,
+                             claim_id=binding["claim"], review_ready={"generation": GEN},
+                             sequence=1, recorded_at=NOW - 20)
+
+            def milestone_pending(activity, assigned_at):
+                assignment = dict(task_id=binding["ticket"], owner=authority, kind="comment", sequence=2,
+                                  recorded_at=assigned_at, comment=f"HOURLY MILESTONE {turn} verify {digest}")
+                def read_milestone(*args):
+                    if args == ("comments", binding["ticket"], "--after", "0"):
+                        return {"updates": [readiness, assignment], "next_cursor": None}
+                    self.assertEqual(args, ("request", "GET", f"/tasks/{binding['ticket']}/review-readiness/{turn}"))
+                    return dict(readiness, generation=GEN, current=True, disposition=None)
+                return module.waiting_for_review(read_milestone, binding, NOW - 60, authority=authority,
+                                                 activity=activity or {}, now=NOW)
+
             cases = [
                 (enrolled, binding, GEN, [registration], "operator", 1),
                 (sibling, binding, GEN, [registration], "operator", 0),
@@ -459,6 +479,9 @@ class ActivityContractTests(unittest.TestCase):
                                   signed=dict(worker(1)["signed"], generation=generation), command_at=None)
                     result = hourly.assess(snapshot(dict(row, **(activity or {})), now=NOW))
                     self.assertEqual(result["productivity"], expected)
+                    if observed_binding == binding and generation == GEN:
+                        self.assertEqual(milestone_pending(activity, NOW - 10), not expected)
+                        self.assertTrue(milestone_pending(activity, NOW - 1))
 
             registrations.unlink(missing_ok=True)
             registrations.write_text(json.dumps([registration]))
