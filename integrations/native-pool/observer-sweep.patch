@@ -1,0 +1,325 @@
+--- a/observe.py
++++ b/observe.py
+@@ -2,6 +2,7 @@
+ import datetime, fcntl, json, os, pathlib, signal, subprocess, sys, time
+ from threading import Event, Thread
+ from health_signals import handoff_signal
++from observer_sweep import classify, read_tickets, ReadOutages, READ_ERRORS, READS_DEGRADED
+ from slot_capacity import host_alive, observe_slots, queue_alerts, queue_candidates
+
+ D=pathlib.Path(__file__).resolve().parent
+@@ -22,9 +23,9 @@
+     tmp=D/'latest.tmp'
+     tmp.write_text(json.dumps({'at':stamp(),**value},indent=2)+'\n')
+     tmp.replace(D/'latest.json')
+-def read(*args, data=None):
+-    p=subprocess.run([*TIX,*args],input=data,capture_output=True,text=True,timeout=20)
+-    if p.returncode: raise RuntimeError(f'{args[0]} exited {p.returncode}')
++def read(*args, data=None, timeout=20):
++    p=subprocess.run([*TIX,*args],input=data,capture_output=True,text=True,timeout=timeout)
++    p.check_returncode()
+     return json.loads(p.stdout)
+ def watch():
+     while active.is_set():
+@@ -73,6 +74,8 @@
+ (D/'observer.pid').write_text(str(os.getpid()))
+ Thread(target=watch,daemon=True).start()
+ since={};previous={};last_alert={};last_activity={};cursors={};review_wait={}
++resume=None
++read_outages = ReadOutages()
+ while active.is_set():
+     now=time.time()
+     try:
+@@ -86,20 +89,30 @@
+                 claims.setdefault(b.get('ticket'),set()).add(b.get('claim'))
+         for role in ['implementation','operations']:
+             reviewer_keys.add(json.loads((POOL/'review'/role/'identity.json').read_text())['public_key'])
+-        for tid in ids:
+-            row=read('status',tid)
++        samples, resume = read_tickets(sorted(set(ids)), cursors, read, resume)
++        alerts.extend(read_outages.observe(samples, time.monotonic()))
++        for tid, sample in samples.items():
++            if 'status_error' in sample:
++                states[tid] = {'status': 'unknown', 'status_error': sample['status_error']}
++                continue
++            row = sample['status']
++            observed = sample['status_sampled_at']
+             state=row['status']
+             prev=previous.get(tid,{})
+             if (state,row.get('generation'))!=(prev.get('status'),prev.get('generation')):
+-                since[tid]=now
++                since[tid]=observed
+                 review_wait.pop(tid,None)
+             if state=='claimed' and row.get('expires_at')!=prev.get('expires_at'):
+-                last_activity[tid]=now
+-            age=int(now-since.get(tid,now)); ttl=row.get('expires_at',0)-int(now)
+-            states[tid]={'status':state,'age_s':age}
+-            if state=='claimed':states[tid]['lease_remaining_s']=ttl
+-            page=read('comments',tid,'--after',str(cursors.get(tid,0)))
+-            for update in page.get('updates',[]):
++                last_activity[tid]=observed
++            age=int(observed-since.get(tid,observed))
++            ttl=row['expires_at']-int(observed) if state == 'claimed' else None
++            states[tid]={'status':state,'age_s':age,
++                         'status_sampled_at':sample['status_sampled_at']}
++            states[tid]['comments_complete'] = sample.get('comments_complete', False)
++            if 'comments_error' in sample:
++                states[tid]['comments_error'] = sample['comments_error']
++            if state=='claimed':states[tid].update(lease_remaining_s=ttl, lease_expires_at=row['expires_at'])
++            for update in sample.get('comments', []):
+                 cursors[tid]=max(cursors.get(tid,0),update['sequence'])
+                 signal_kind=handoff_signal(row,update,claims.get(tid,set()),reviewer_keys)
+                 if signal_kind=='submitted':
+@@ -108,7 +121,7 @@
+                 if signal_kind=='answered':
+                     review_wait.pop(tid,None)
+             if state=='completed':review_wait.pop(tid,None)
+-            if tid in review_wait:
++            if tid in review_wait and states[tid]['comments_complete']:
+                 wait_s=int(now-review_wait[tid]);states[tid]['review_wait_s']=wait_s
+                 if wait_s>=900:alerts.append((tid,'review_handoff_pending_15min'))
+             if state=='claimed' and ttl<=60:alerts.append((tid,'lease_near_expiry'))
+@@ -116,9 +129,12 @@
+             if prev.get('status')=='claimed' and state=='open':alerts.append((tid,'claim_reopened'))
+             previous[tid]=row
+         slots = observe_slots(POOL, guardian, queue_candidates(states))
+-        alerts.extend(queue_alerts(states, slots.values(), time.time()))
++        checked = time.time()
++        alerts.extend(queue_alerts(states, slots.values(), checked))
++        if any('status_error' in row or not row['comments_complete'] for row in states.values()):
++            alerts.append((BRANCH, READS_DEGRADED))
+         for slot, evidence in slots.items():
+-            if evidence['state'] == 'occupied' and evidence['expires_at'] - time.time() <= 60:
++            if evidence['state'] == 'occupied' and 0 < evidence['expires_at'] - checked <= 60:
+                 alerts.append((slot, 'lease_near_expiry'))
+         r=roles()
+         for role,info in r.items():
+@@ -128,5 +144,8 @@
+                 record('alerts.ndjson',{'id':tid,'reason':why});last_alert[(tid,why)]=now
+         snap={'tix':states,'roles':r,'alerts':alerts,'slot_capacity':slots}
+         snapshot(snap);record('health.ndjson',snap)
+-    except Exception as e:record('alerts.ndjson',{'reason':'observation_failed','detail':str(e)[:110]})
++    except READ_ERRORS as error:
++        record('alerts.ndjson', {'reason': 'observation_failed', 'category': classify(error)})
++    except Exception:
++        record('alerts.ndjson', {'reason': 'observation_failed', 'category': 'local_error'})
+     wake.wait(60);wake.clear()
+--- a/sentry.py
++++ b/sentry.py
+@@ -2,7 +2,8 @@
+ from pathlib import Path
+ from datetime import datetime,timezone
+ import fcntl,json,os,shutil,subprocess,sys,time
+-from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots
++from observer_sweep import READS_DEGRADED, SNAPSHOT_MAX_AGE, READ_OUTAGE_REASONS, SWEEP_DEFERRED
++from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots, queue_candidates
+
+ D=Path(__file__).resolve().parent
+ pool=D.parent
+@@ -14,19 +15,42 @@
+     if not isinstance(pid,int) or pid<2:return False
+     r=subprocess.run(['/bin/ps','-p',str(pid),'-o','stat='],capture_output=True,text=True)
+     return r.returncode==0 and bool(r.stdout.strip()) and not r.stdout.strip().startswith('Z')
++QUEUE_PREFIX = QUEUE_ALERT + ' '
++READ_OUTAGE_PREFIXES = tuple(reason + ' ' for reason in READ_OUTAGE_REASONS.values())
++
++
++def current_queue_candidates(snapshot, now):
++    open_tickets = queue_candidates(snapshot['tix'])
++    return {subject for subject, reason in snapshot['alerts']
++            if reason == QUEUE_ALERT and subject in open_tickets
++            and type(sampled := snapshot['tix'][subject].get('status_sampled_at')) in (int, float)
++            and 0 <= now - sampled < float('inf')}
++
++
++def fresh_snapshot(now, mtime):
++    return 0 <= now - mtime <= SNAPSHOT_MAX_AGE
++
++
++def snapshot_version(stat):
++    return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
++
++
+ def problems(now,snapshot,snapshot_mtime,slot_rows,capacity=()):
+     found=set()
+-    if now-snapshot_mtime>180:return {'observer_silent'}
+-    eligible = eligible_tickets(capacity, now)
++    if not fresh_snapshot(now, snapshot_mtime):return {'observer_silent'}
++    queue = current_queue_candidates(snapshot, now) & eligible_tickets(capacity, now)
+     for subject,reason in snapshot['alerts']:
+-        if reason == QUEUE_ALERT and subject not in eligible:continue
++        if reason == READS_DEGRADED:continue
++        if reason == QUEUE_ALERT and subject not in queue:continue
+         found.add(reason+' '+subject)
+     for slot,info in slot_rows.items():
+         if not info['supervised']:found.add('builder_supervisor_missing '+slot)
+         if info['claimed'] and info['host_alive'] is False:found.add('bound_host_exited '+slot)
+         if info['claimed'] and info['host_alive'] and info['silent']>900:found.add('no_observed_host_output_15min '+slot)
+     return found
+-def details(snapshot, capacity):
++def details(snapshot, capacity, now=None):
++    if now is None:
++        now = time.time()
+     rows={}
+     for s in sorted(pool.glob('slot-*')):
+         p=s/'supervisor.pid'
+@@ -38,9 +62,11 @@
+             if binding_path:
+                 b = json.loads(binding_path.read_text())
+                 evidence = capacity.get(s.name, {})
+-                claimed = (evidence.get('state') == 'occupied'
++                row = snapshot['tix'].get(b.get('ticket'), {})
++                claimed = (evidence.get('state') == 'occupied' and evidence['expires_at'] > now
+                            or (evidence.get('state') in {None, 'unknown'}
+-                               and snapshot['tix'].get(b.get('ticket'), {}).get('status') == 'claimed'))
++                               and row.get('status') == 'claimed'
++                               and row.get('lease_expires_at', 0) > now))
+                 receipt = binding_path.with_suffix('.json.exit.json')
+                 if receipt.exists():
+                     host = host_alive(json.loads(receipt.read_text()))
+@@ -54,7 +80,9 @@
+     assert problems(1000,snap,999,{})==set()
+     assert problems(1000,snap,800,{})=={'observer_silent'}
+     assert problems(1000,snap,999,{'slot-1':{'supervised':True,'claimed':True,'host_alive':False,'silent':0}})=={'bound_host_exited slot-1'}
+-    snap['alerts'] = [('open-task', QUEUE_ALERT), ('slot-1', 'lease_near_expiry')]
++    snap = {'tix': {'open-task': {'status': 'open', 'age_s': 180, 'status_sampled_at': 1000}},
++            'alerts': [('open-task', QUEUE_ALERT), ('slot-1', 'lease_near_expiry')],
++            'slot_capacity': {'slot-1': {'state': 'occupied'}}}
+     idle = {'state': 'idle', 'sampled_at': 1000}
+     occupied = {'state': 'occupied', 'expires_at': 1050}
+     assert problems(1000,snap,999,{},[occupied]*3) == {'lease_near_expiry slot-1'}
+@@ -64,6 +92,8 @@
+     idle['ready'] = ['open-task']
+     assert problems(1000,snap,999,{},[idle,occupied,{'state':'unknown'}]) == {
+         QUEUE_ALERT+' open-task', 'lease_near_expiry slot-1'}
++    assert current_queue_candidates(snap, 1000) == {'open-task'}
++    assert current_queue_candidates(snap, 1061) == {'open-task'}
+     assert problems(1061,snap,1060,{},[idle]) == {'lease_near_expiry slot-1'}
+
+     from tempfile import TemporaryDirectory
+@@ -75,11 +105,12 @@
+         binding.parent.mkdir(parents=True)
+         binding.write_text(json.dumps({'ticket': 'claimed-task'}))
+         (fixture_pool / 'slot-2/supervisor.pid').write_text('42')
+-        snapshot = {'tix': {'claimed-task': {'status': 'claimed'}}, 'alerts': []}
++        snapshot = {'tix': {'claimed-task': {'status': 'claimed', 'age_s': 0, 'status_sampled_at': 1000,
++                         'lease_expires_at': 1060}}, 'alerts': []}
+         with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
+             sys.modules[__name__], 'alive', lambda pid: pid == 42
+         ):
+-            rows = details(snapshot, {'slot-2': {'state': 'unknown'}})
++            rows = details(snapshot, {'slot-2': {'state': 'unknown'}}, 1000)
+         assert rows['slot-2']['claimed'], rows
+         assert problems(1000, snapshot, 999, rows) == set(), rows
+         assert rows['slot-2']['host_alive'] is None, rows
+@@ -99,39 +130,81 @@
+                 sys.modules[__name__], 'host_alive',
+                 lambda value: classifier(value, lambda pid: start),
+             ):
+-                rows = details(snapshot, {'slot-2': {'state': 'occupied'}})
++                rows = details(snapshot, {'slot-2': {'state': 'occupied', 'expires_at': 1060}}, 1000)
+             assert rows['slot-2']['claimed'], rows
+             assert rows['slot-2']['host_alive'] is expected, rows
+             assert problems(1000, snapshot, 999, rows) == (
+                 {'bound_host_exited slot-2'} if expected is False else set()
+             ), rows
+-    print('13 health classifier checks passed');sys.exit()
++    print('15 health classifier checks passed');sys.exit()
+ import guardian
+
+ os.umask(0o077)
+ lock=(D/'sentry.lock').open('a')
+ fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ (D/'sentry.pid').write_text(str(os.getpid()))
+-started={};handled={};investigation=None
++started={};first_queue_sample={};handled={};investigation=None
++read_outages_handled = set()
++retried_snapshot = False
+ while not (D/'stop').exists():
+     now=time.time()
+     try:
+         f=D/'latest.json'
+         with f.open() as stream:
+             snap = json.load(stream)
+-            sampled = os.fstat(stream.fileno()).st_mtime
++            version = os.fstat(stream.fileno())
++        sampled = version.st_mtime
+         capacity = snap.get('slot_capacity', {})
+         wake_capacity = ()
+-        candidates = {subject for subject, reason in snap['alerts'] if reason == QUEUE_ALERT}
+-        if candidates and now - sampled <= 180:
+-            capacity = observe_slots(pool, guardian, candidates)
+-            wake_capacity = capacity.values()
++        deferred = set()
++        probe_started = time.time()
++        if fresh_snapshot(probe_started, sampled):
++            candidates = current_queue_candidates(snap, probe_started)
++            # A budget skip has no status result. Only keep a pending alert
++            # through the skip if signed idle and ready evidence still agree.
++            deferred = {subject for subject, row in snap['tix'].items()
++                        if row.get('status_error') == SWEEP_DEFERRED
++                        and QUEUE_PREFIX + subject in first_queue_sample}
++            if candidates or deferred:
++                capacity = observe_slots(pool, guardian, candidates | deferred)
++                wake_capacity = [row for row in capacity.values()
++                                 if row['state'] == 'idle' and row['sampled_at'] >= probe_started]
++        rows = details(snap, capacity, time.time())
+         checked = time.time()
+-        rows = details(snap, capacity)
+         flags = problems(checked,snap,sampled,rows,wake_capacity)
+-        for key in flags:started.setdefault(key,now)
+-        started={k:v for k,v in started.items() if k in flags}
+-        triggered=sorted(k for k,v in started.items() if now-v>=60 and now-handled.get(k,0)>1800)
++        queue_samples = {QUEUE_PREFIX + subject: snap['tix'][subject]['status_sampled_at']
++                         for subject in current_queue_candidates(snap, checked)
++                         if QUEUE_PREFIX + subject in flags}
++        still_pending = flags.copy()
++        if fresh_snapshot(checked, sampled):
++            still_pending.update(QUEUE_PREFIX + subject
++                                 for subject in deferred & eligible_tickets(wake_capacity, checked))
++        started = {key: value for key, value in started.items() if key in still_pending}
++        first_queue_sample = {key: value for key, value in first_queue_sample.items()
++                              if key in still_pending}
++        if snapshot_version(f.stat()) != snapshot_version(version):
++            # Keep the negative checks. Confirm positive checks on the replacement.
++            if retried_snapshot:
++                retried_snapshot = False
++                time.sleep(60)
++            else:
++                retried_snapshot = True
++            continue
++
++        retried_snapshot = False
++        for key in flags:
++            started.setdefault(key, checked)
++        for key, sample in queue_samples.items():
++            first_queue_sample.setdefault(key, sample)
++        read_outages = {key for key in flags if key.startswith(READ_OUTAGE_PREFIXES)}
++        if fresh_snapshot(checked, sampled):
++            read_outages_handled.intersection_update(read_outages)
++        triggered = sorted((read_outages - read_outages_handled) | {
++            key for key, since in started.items()
++            if key in flags and key not in read_outages
++            and checked - since >= 60 and checked - handled.get(key, 0) > 1800
++            and (key not in queue_samples or queue_samples[key] > first_queue_sample[key])
++        })
+         if investigation and investigation.poll() is not None:
+             append('investigations.ndjson',{'event':'finished','exit':investigation.returncode})
+             investigation=None
+@@ -140,8 +213,14 @@
+             log=(D/('incident-'+str(int(now))+'.log')).open('w')
+             investigation=subprocess.Popen([shutil.which('codex') or '/opt/homebrew/bin/codex','exec','-m','gpt-6.2-sol','-s','danger-full-access','-C','/Users/newuser/repos/tixology','-'],stdin=subprocess.PIPE,stdout=log,stderr=log,start_new_session=True,text=True)
+             investigation.stdin.write(prompt);investigation.stdin.close();log.close()
+-            for key in triggered:handled[key]=now
++            read_outages_handled.update(read_outages.intersection(triggered))
++            for key in set(triggered) - read_outages:handled[key]=checked
+             append('investigations.ndjson',{'event':'started','reasons':triggered,'pid':investigation.pid})
+         append('supervision.ndjson',{'alerts':sorted(flags),'active_investigation':investigation.pid if investigation else None})
+-    except (OSError,ValueError,KeyError) as e:append('supervision.ndjson',{'error':type(e).__name__})
++    except (OSError,ValueError,KeyError) as e:
++        retried_snapshot = False
++        for key in first_queue_sample:
++            started.pop(key, None)
++        first_queue_sample.clear()
++        append('supervision.ndjson',{'error':type(e).__name__})
+     time.sleep(60)
