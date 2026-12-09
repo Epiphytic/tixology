@@ -5540,33 +5540,36 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 
 :history :includes :workflowPreviewHostFeatureDiagnosticChange.
 
-:workflowPreviewHostFeatureDiagnosticChange a :Change;
-l: 'Give the required host feature for stored workflow preview steps';
+:workflowPreviewHostFeatureDiagnosticChange a pr:;
+l: 'fix(workflow): report the required feature for archived workflow steps';
+no: 134; :url <pull/134>; s: 'open';
 i: 'workflow-handoffs-2a';
 f: :w2cBuilderRoleLeasePreviewChange;
 on: :workflowRuntimePinning, :workflowTaskAuthorizationPreview, :workflowPluginQualification, rg:;
 n: 'The signed status response for a stored preview pin on a default host gives required_host_feature with value workflow-role-preview on each current step. The response also gives the preview_host_required reason and the declared operation. Both repository ontology graphs describe this change.';
-ev: b:crates\/domain\/src\/workflow_packages.rs, qa:workflow_preview_downgrade.py, qa:workflow_task_authorization_preview.py, st:, ht:, ot:;
+ev: <pull/134/files>, b:crates\/domain\/src\/workflow_packages.rs, qa:workflow_preview_downgrade.py, qa:workflow_task_authorization_preview.py, st:, ht:, ot:;
 v: 'Run qa/workflow_preview_downgrade.py on native SQLite and local workerd with the preview and default hosts. The test starts the default host with storage from the preview host. It makes sure that the current steps give the reason and required host feature.';
 v: 'Run qa/workflow_task_authorization_preview.py on native SQLite and local workerd. The test uses preview.6 with a task authorization gate and preview.3 with no gate. The preview.3 case expects 409 from the authorization route. It makes sure that signed phase intake gives one receipt and an exact retry gives the same receipt.'.
 
 :history :includes :workflowRoleHoldQualificationChange.
 
-:workflowRoleHoldQualificationChange a :Change;
-l: 'Qualify holds for review and integration roles';
+:workflowRoleHoldQualificationChange a pr:;
+l: 'test(workflow): qualify holds for review and integration roles';
+no: 135; :url <pull/135>; s: 'open';
 i: 'workflow-handoffs-2a';
 f: :workflowLifecycleQualificationChange;
 on: :workflowRoleHoldQualification, :workflowLifecycleQualification, rg:;
 n: 'Give the new hold paths a separate qualification version. Keep the published package digests.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1384>,
+ev: <pull/135/files>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1384>,
   b:crates\/workflow\/tests\/fixtures\/predetermined-tree-role-hold.ttl,
   b:crates\/workflow\/tests\/lifecycle_conformance.rs, st:, ht:, ot:;
 v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance. The test uses confirmed and unconfirmed hold states. It checks denial for an incorrect role, a late acknowledgment, or a fenced lease generation. It checks that the original role can return to its prior stage with a new lease. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
 
 :history :includes :workflowLifecyclePreviewPackagesChange.
 
-:workflowLifecyclePreviewPackagesChange a :Change;
-l: 'Qualify two versioned workflow lifecycle packages';
+:workflowLifecyclePreviewPackagesChange a pr:;
+l: 'feat(workflow): qualify single-digest lifecycle preview packages';
+no: 138; :url <pull/138>; s: 'open';
 i: 'workflow-handoffs-2a';
 f: :workflowRoleHoldQualificationChange;
 on: :workflowLifecyclePreviewPackages, :workflowLifecycleQualification, :workflowPackageEvaluation, rg:;
@@ -5574,7 +5577,7 @@ n: 'Use a separate version 0.3.0-preview Turtle package for each intake. Keep th
 n: 'Enable the shared preview parser when the CLI build enables workflow-role-preview. Keep preview guard validation disabled in the default CLI build.';
 n: 'The preview packages have no live adapter registration. On a preview host, the managed admission route rejects the version before intake. A project version still requires an approved adapter contract. Host lease disposition, checkpoint storage and notifications remain outside these tests.';
 n: 'This change records the package contract and the test evidence in both repository ontology graphs.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1396>,
+ev: <pull/138/files>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1396>,
   b:crates\/workflow\/packages\/predetermined-tree-lifecycle-preview.ttl,
   b:crates\/workflow\/packages\/suggestion-pool-lifecycle-preview.ttl,
   b:crates\/workflow\/src\/lib.rs, b:crates\/domain\/src\/workflow_packages.rs,
@@ -5586,14 +5589,29 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :history :includes :workflowLifecycleAdmissionRollbackChange.
 
-:workflowLifecycleAdmissionRollbackChange a :Change;
-l: 'Test workflow lifecycle package admission refusal on both hosts';
+:workflowLifecycleAdmissionRollbackChange a pr:;
+l: 'test(workflow): verify rollback when lifecycle admission is refused';
+no: 141; :url <pull/141>; s: 'open';
 i: 'workflow-handoffs-2a';
 f: :workflowLifecyclePreviewPackagesChange;
 on: :workflowLifecycleAdmissionRollback, :workflowLifecyclePreviewPackages, :workflowRuntimePinning, rg:;
 n: 'Use the exact two version 0.3.0-preview package files from the PR 138 revision. Pin the built-in workflow to a tix before the refusal test. Record a signed phase receipt for that tix.';
 n: 'Use disposable Native SQLite and local Workerd. Compare the signed workflow status, work revision and ready queue on the two hosts.';
 n: 'The two repository ontology graphs record the scope and evidence for this admission test.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1433>,
+ev: <pull/141/files>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1433>,
   c:ebc8ad90fcb919beff059f0f6328d82d4349c585, qa:test_lifecycle_admission_rollback.py, st:, ht:, ot:;
 v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_admission_rollback.py -v. The test examines the signed status, project tables and task watch after each refusal. A subsequent signed claim makes sure that the task watch sends notifications.'.
+
+:history :includes :workflowLifecycleDefaultAdmissionChange.
+
+:workflowLifecycleDefaultAdmissionChange a :Change;
+l: 'Test lifecycle workflow package refusal on default hosts';
+i: 'workflow-handoffs-2a';
+f: :workflowLifecycleAdmissionRollbackChange;
+on: :workflowLifecycleDefaultAdmission, :workflowLifecyclePreviewPackages, :workflowProjectPackageAdmission,
+  :workflowProjectActivation, :workflowRuntimePinning, rg:;
+n: 'Use the exact predetermined-tree and suggestion-pool version 0.3.0-preview package files from PR 138. Start native SQLite and local workerd with their default builds.';
+n: 'This change records default-host verification in both repository ontology graphs. It also records the open PR associations for four existing W2a changes.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1448>,
+  c:ebc8ad90fcb919beff059f0f6328d82d4349c585, qa:test_lifecycle_default_admission.py, st:, ht:, ot:;
+v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_default_admission.py -v. The test compares signed tix, queue and activation reads and project tables before and after package admission, activation and explicit acceptance attempts. A subsequent ordinary claim checks that the tix is still eligible.'.
