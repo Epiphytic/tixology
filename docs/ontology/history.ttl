@@ -5919,6 +5919,8 @@ ev: <blob/main/deploy/native-pool/reviewer-registration.patch>,
 l: 'Stop the verified reviewer process group before restart';
 in: :nativePoolImplementationReviewerRegistrationChange;
 :supersedes :stopVerifiedReviewerProcesses;
+v: 'Independent macOS verification used real ps and passed eight restart cases at 6d25ad4b. With the leader present and after leader exit, the verified group and descendant workloads exited and an unrelated same-user group remained live. Separate preflight qualification passed six registration and 29 artifact cases. The retained-readiness canary awaits a supported admission path.';
+ev: c:6d25ad4ba29a7952ce0de5f23a0ef5020cf12cec, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1561>;
 on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
 n: 'Check the recorded process identities before the restart command sends SIGTERM to the process group. Use the registered reviewer process if the signing session leader has exited. Wait for the process group to stop. If the wait limit expires, report an error. Start a replacement only after the process group stops.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1553>,
