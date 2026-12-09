@@ -129,7 +129,8 @@ class Fixture:
         if ready.returncode != 1 or "requires review of agent-turn@tixology hooks" not in ready.stderr:
             raise AssertionError("Installer did not report hooks requiring native review")
         tmux = ["tmux", "-S", str(self.root / "tmux.sock"), "-f", "/dev/null"]
-        codex = ["codex", "--no-daemon", "-c", 'model_provider="fixture"',
+        codex = ["codex", "--no-daemon", "-c", "analytics.enabled=false",
+                 "-c", "check_for_update_on_startup=false", "-c", 'model_provider="fixture"',
                  "-c", 'model_providers.fixture.name="fixture"',
                  "-c", 'model_providers.fixture.base_url="http://127.0.0.1:1/v1"']
         self.command([*tmux, "new-session", "-d", "-s", "review", "-x", "140", "-y", "50", *codex])
@@ -184,6 +185,25 @@ class Responses(BaseHTTPRequestHandler):
         pass
 
 
+def next_message(responses, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Codex did not finish the operation before its deadline")
+    try:
+        return responses.get(timeout=remaining)
+    except queue.Empty as error:
+        raise TimeoutError("Codex did not reply before its deadline") from error
+
+
+def stop_process(proc, timeout):
+    proc.terminate()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=timeout)
+
+
 @contextmanager
 def client(fixture, url):
     cmd = ["codex", "app-server", "--listen", "stdio://", "-c", 'model_provider="fixture"',
@@ -209,7 +229,8 @@ def client(fixture, url):
             proc.stdin.write(json.dumps(request) + "\n")
             proc.stdin.flush()
             if request_id is not None:
-                while (message := responses.get(timeout=60)) is not None:
+                deadline = time.monotonic() + 60
+                while (message := next_message(responses, deadline)) is not None:
                     if message.get("id") == request_id:
                         return message["result"]
                 raise RuntimeError("Codex exited before its reply")
@@ -219,7 +240,7 @@ def client(fixture, url):
             send("initialized", {})
             yield send, responses
         finally:
-            proc.terminate()
+            stop_process(proc, 5)
 
 
 @contextmanager
@@ -244,7 +265,8 @@ def native_host(fixture):
                         during_request()
                     server.proceed.set()
                     hooks = []
-                    while (message := responses.get(timeout=60)) is not None:
+                    deadline = time.monotonic() + 60
+                    while (message := next_message(responses, deadline)) is not None:
                         if message.get("method") == "hook/completed":
                             hooks.append(message["params"]["run"])
                         if message.get("method") == "turn/completed":

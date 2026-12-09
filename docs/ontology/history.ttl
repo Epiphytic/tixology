@@ -5268,6 +5268,8 @@ no: 106; :url <pull/106>; s: 'open';
 f: :codexHookCacheContinuityChange;
 on: :codexHookUpgradeReview, :cliInstaller, :verification, rg:;
 n: 'The fixture installs the 0.11.0 plugin in a temporary Codex home. It checks the files against the reviewed Git tree. It reviews hooks in the native terminal. While a local provider holds an active request, the fixture updates the same cache to 0.12.0. It checks the replacement files and observes the original turn and a fresh turn.';
+v: 'The handoff workflow runs five deterministic fixture tests. A sentinel failure returned exit 17 from the test step. The tests include the fixture deadline and termination of a subprocess that ignores SIGTERM. The native exercise with two ordinary turns and one active turn across two versions took 3.10 seconds.';
+ev: <blob/main/.github/workflows/workflow-handoffs.yml>;
 v: 'On Codex CLI 0.174.0 the ordinary review and fresh turn recovery passed. The original PostToolUse and Stop commands failed when the previous cache directory was removed. The --require-continuity option fails in this case. The fixture does not change the behavior of the marketplace.';
 ev: <pull/106/files>, c:82d07ad89dd72470edb2e7747e799fc243e345a2, c:3e9041e2c0cb5aacbc15941ac00ba99dced5a0af,
   qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, qa:README.md,

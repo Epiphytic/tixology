@@ -1,7 +1,12 @@
 from pathlib import Path
+import queue
+import signal
+import subprocess
+import sys
+import time
 import unittest
 
-from codex_hook_upgrade import require_turn, review_selection, span_result
+from codex_hook_upgrade import next_message, require_turn, review_selection, span_result, stop_process
 
 
 class ReviewSelection(unittest.TestCase):
@@ -37,6 +42,23 @@ Hooks can run outside the sandbox after you trust them.
         for unexpected in ([post], [post, failed, failed], [post, {**failed, "entries": []}]):
             with self.subTest(unexpected=unexpected), self.assertRaises(AssertionError):
                 span_result(unexpected, source)
+
+    def test_notification_backlog_cannot_extend_the_deadline(self):
+        notifications = queue.Queue()
+        notifications.put({"method": "thread/updated"})
+        with self.assertRaises(TimeoutError):
+            next_message(notifications, time.monotonic() - 1)
+
+    def test_shutdown_reaps_a_process_that_ignores_termination(self):
+        command = [sys.executable, "-u", "-c",
+                   "import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready'); signal.pause()"]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertEqual(process.stdout.readline().strip(), "ready")
+                stop_process(process, .1)
+                self.assertEqual(process.poll(), -signal.SIGKILL)
+            finally:
+                process.kill()
 
 
 if __name__ == "__main__":
