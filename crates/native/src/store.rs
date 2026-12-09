@@ -822,7 +822,7 @@ mod scheduler_tests {
                 Ok(original.clone()),
                 "historical claim lookup after upgrading schema {old_version}"
             );
-            assert_eq!(schema_version(&current).unwrap(), 52);
+            assert_eq!(schema_version(&current).unwrap(), MIGRATIONS.len() as u32);
             assert_eq!(
                 call(&mut current, &direct, None, OWNER).unwrap().body,
                 original
@@ -873,7 +873,7 @@ mod scheduler_tests {
             .execute_batch("DROP INDEX task_detached_release_receipts_by_claim")
             .unwrap();
         migrate(&mut connection).unwrap();
-        assert_eq!(schema_version(&connection).unwrap(), 52);
+        assert_eq!(schema_version(&connection).unwrap(), MIGRATIONS.len() as u32);
         let index: String = connection.query_row(
             "SELECT sql FROM sqlite_schema WHERE name = 'task_detached_release_receipts_by_claim'",
             [], |row| row.get(0),
