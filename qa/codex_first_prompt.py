@@ -55,6 +55,10 @@ class CodexFirstPrompt(unittest.TestCase):
                 "handoff_protocol": "detached-review-v1",
                 "context": {"revision": 4, "rules": ["RULE-FIRST-MARKER-25f4b2"]},
                 "intake": {"revision": 4, "specifications": [], "decisions": [],
+                           "detached_review_feedback": {
+                               "artifact_head": "b" * 40,
+                               "builder_feedback": "SCOPED-FEEDBACK-MARKER",
+                           },
                            "project_ontologies": [
                                {"destination": "/spec/repository/", "source": "aaa-evidence", "version": 1,
                                 "turtle": "# Earlier evidence is not the canonical repository specification"},
@@ -105,6 +109,8 @@ class CodexFirstPrompt(unittest.TestCase):
             self.assertNotIn("aaa-evidence", intake)
             self.assertIn('read-ontology.py" --destination /spec/repository/ -- staged-evidence', intake)
             self.assertIn("prepare-review-handoff FULL_GIT_SHA", intake)
+            self.assertIn("jq '.intake.detached_review_feedback'", intake)
+            self.assertNotIn("SCOPED-FEEDBACK-MARKER", intake)
             self.assertIn("prepare-hold-handoff NEXT_OWNER", intake)
             snapshot = json.loads(context.read_text())
             canonical = next(s for s in snapshot["intake"]["project_ontologies"]

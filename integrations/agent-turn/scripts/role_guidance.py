@@ -66,6 +66,16 @@ def next_information(role, *, task=None, proposal=None, ontology=None, review_tu
     if not commands:
         raise ValueError("workflow role has no verified scope")
     guidance = "\n".join(f"- `{command}`" for command in commands)
+    if role == "reviewer" and task and review_turn is None:
+        guidance += (
+            "\nFor a detached changes_requested decision, check builder_feedback_supported in the "
+            "detached review read. If true, give the next builder the requested changes in "
+            "builder_feedback. Put private review details in evidence. If the capability is absent, "
+            "omit builder_feedback and report that builder feedback delivery is unavailable. "
+            "Use the handoff_operation_id and review_generation from your current review acquisition. "
+            f"Submit the authorized decision JSON on standard input to "
+            f"`tix request POST /tasks/{task}/detached-review/decision --json -`."
+        )
     return (f"\n{PURPOSES[role]} Start with the signed evidence already available. "
             "If the scoped session exposes Tix, fetch missing evidence with these read-only commands. "
             "Use the returned cursor for CURSOR. If evidence remains inaccessible, report the gap.\n"

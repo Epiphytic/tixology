@@ -61,6 +61,8 @@ def read_context(binary, binding, env, *, view, revision=None, scope=None):
             snapshot = {"revision": revision, **{group: [] for group in groups}}
             if view == "context":
                 snapshot["scope_digest"] = scope
+            elif "detached_review_feedback" in page:
+                snapshot["detached_review_feedback"] = page["detached_review_feedback"]
         for group in groups:
             items = page.get(group)
             if not isinstance(items, list):
@@ -208,6 +210,17 @@ def handoff_guidance(snapshot):
     )
 
 
+def feedback_guidance(intake):
+    feedback = intake.get("detached_review_feedback")
+    if not feedback:
+        return ""
+    command = 'jq \'.intake.detached_review_feedback\' "$TIXOLOGY_CLAIM_CONTEXT"'
+    if feedback.get("status") == "not_recorded":
+        return (f"Read the reviewed artifact and decision identity with `{command}`. "
+                "Ask the coordinator for the requested changes before starting rework.\n")
+    return f"Read the requested changes and reviewed artifact with `{command}`.\n"
+
+
 def start_content(path):
     with path.open(encoding="utf-8") as stream:
         content = stream.read(MAX_INTAKE_BYTES + 1)
@@ -222,7 +235,7 @@ def start_content(path):
             "Read a staged ontology on demand. The reader selects the version from "
             "TIXOLOGY_CLAIM_CONTEXT and uses this host's signed scope:\n" + "\n".join(commands) + "\n"
         )
-    return DATA_HEADER + handoff_guidance(snapshot) + read_guidance + content
+    return DATA_HEADER + handoff_guidance(snapshot) + feedback_guidance(snapshot.get("intake", {})) + read_guidance + content
 
 
 def brief_value(value):
@@ -284,6 +297,8 @@ def worker_content(path, binding):
             lines.append(f"Read a staged ontology on demand: `{command}`.")
     if handoff := handoff_guidance(snapshot):
         lines.append(handoff.rstrip())
+    if feedback := feedback_guidance(intake):
+        lines.append(feedback.rstrip())
     if intake["decisions"]:
         lines.append(f"Related decision records (historical): `jq '.intake.decisions' {context}`.")
     else:

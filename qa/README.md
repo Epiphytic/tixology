@@ -105,7 +105,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 qa/installed_command_upgrade.py fixture \
 ```
 
 The `fixture` mode uses the installed launcher with a fixed Codex JSONL response and a CLI fixture.
-It checks that the 0.13.5 installation keeps the predecessor's claim binding and activity records.
+It checks that the candidate installation keeps the 0.13.4 claim binding and activity records. Both candidate manifests must name the same newer version.
 It checks stdout bytes, command redaction, duplicate removal, disabled capture and rejection of an incorrect generation.
 Use `install` in place of `fixture` to check only the installation and version change.
 
