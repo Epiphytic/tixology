@@ -1,5 +1,11 @@
 # Repository instructions
 
+## Clean up after each task
+
+Remove temporary files, directories, Git worktrees, and other artifacts you create during builds, tests, reviews, or any other work. Apply this rule inside and outside the repository, including after a failed or interrupted run. Remove each item as soon as its last user finishes. After a PR merges, remove its worktrees with `git worktree remove` and verify the result with `git worktree list`.
+
+Before removal, check for uncommitted work and for processes or scheduled jobs that still use the item. Preserve user files, requested deliverables, and required evidence. If an item must stay temporarily, record its path, the reason, and who will remove it when that dependency ends.
+
 ## Write documentation in Simplified Technical English
 
 Use ASD-STE100 for all project documentation. Apply its writing rules and dictionary when you write or revise text. Use the same technical name for the same item. Give one instruction per sentence. Keep commands, identifiers, and quoted output exact. During review, check the approved meaning of each word and the use of project-specific technical names. Use the [official ASD-STE100 standard](https://www.asd-ste100.org/assets/files/ASD-STE100_ISSUE9.pdf).
