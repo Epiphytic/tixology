@@ -323,7 +323,13 @@ The CLI opens the dashboard in the system browser on `127.0.0.1`.
 Stop the CLI to close the dashboard session.
 
 The phase view shows up to 128 readable tix and their visible prerequisites.
-Open a tix to see its status, accepted comments and timeline.
+The phase view shows the latest completed command that the service supplies for each tix.
+Open a tix to see its status, accepted comments, timeline and command history.
+Select **Older commands** to read an older page of command history.
+If a page is no longer available, select **Newest commands**.
+When the dashboard is visible and current, it starts a periodic read about five seconds after the last read is complete.
+A status change can cause an earlier read.
+Allow more time for the service to respond and for the browser to show the result.
 Select **Agent runs** to see the accepted run history.
 The viewer shows the current claimant, claim generation and lease expiry when the status response supplies these values.
 The service supplies these values only for an active claim with valid authority.
