@@ -784,7 +784,17 @@ i: <deploy/hourly-build-check/check.sh>, <deploy/hourly-build-check/observe.py>,
   <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/supervision.py>,
   <deploy/hourly-build-check/cron-check.py>, <deploy/hourly-build-check/install.py>;
 t: qa:hourly_build_supervision.py, qa:hourly_build_fixture.py, qa:hourly_strict_occupancy.py;
-r:seeAlso :hourlyBuildSupervisionChange, :supervisedWorkerLoop, :lostTixInvestigation, :phasedCoordinatorGuidance, :leaseRecovery.
+r:seeAlso :hourlyBuildSupervisionChange, :hourlyVerifierWatchdog, :supervisedWorkerLoop, :lostTixInvestigation, :phasedCoordinatorGuidance, :leaseRecovery.
+
+:hourlyVerifierWatchdog a k:;
+u: :hourlyBuildSupervision;
+l: 'Set the cron interval for the hourly build check';
+c: 'The watchdog crontab tool reads the current crontab snapshot. It selects the watchdog entry by its exact command. Provision adds the watchdog entry if it is absent. Upgrade changes only the minute field from 12 to 2-59/5. Restore uses the watchdog entry in the saved crontab snapshot. If the saved crontab snapshot has no watchdog entry, restore removes the provisioned watchdog entry. The tool keeps unrelated crontab data. It rejects duplicate watchdog entries and unexpected watchdog schedules.';
+c: 'The watchdog checks when the hourly build check is due. After a successful result, the next launch is due in the next clock hour. After an incomplete result, the launch is due at the recorded retry time. The watchdog uses launchctl kickstart without the -k option.';
+i: <deploy/hourly-build-check/watchdog-crontab.py>, <deploy/hourly-build-check/cron-check.py>,
+  <deploy/hourly-build-check/supervision.py>, <deploy/hourly-build-check/README.md>;
+t: qa:hourly_watchdog.py;
+r:seeAlso :hourlyVerifierWatchdogUpgradeChange, :keepOneHourlyVerifierWatchdog.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;

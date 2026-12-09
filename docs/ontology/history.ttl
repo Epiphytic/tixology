@@ -5563,3 +5563,26 @@ on: :hourlyBuildSupervision, :lostTixInvestigation;
 n: 'One productive slot does not show that the pool is full. Keep a partly filled pool unresolved and retry recovery. Accept an idle pool only after signed readback shows that the full task root is completed.';
 ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/native_pool.py>,
   qa:hourly_strict_occupancy.py.
+
+:history :includes :hourlyVerifierWatchdogUpgradeChange.
+
+:hourlyVerifierWatchdogUpgradeChange a :Change;
+l: 'Set the retry cadence of the existing hourly build watchdog';
+i: 'hourly-verifier-watchdog-upgrade';
+f: :hourlyBuildSupervisionChange;
+on: :hourlyVerifierWatchdog, :hourlyBuildSupervision, rg:;
+n: 'The watchdog entry ran once an hour at minute 12. A retry could become due between scheduled starts. The tool changes the watchdog entry to 2-59/5. The existing hourly build check code controls when the check starts.';
+n: 'The tool uses crontab snapshots to prepare the new crontab. Restore keeps unrelated data from the current crontab snapshot. The fixture checks the crontab data and uses a substitute launchctl command.';
+v: 'Run python3 -B qa/hourly_watchdog.py. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verifier-watchdog-upgrade>,
+  <blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+  <blob/main/deploy/hourly-build-check/cron-check.py>,
+  <blob/main/deploy/hourly-build-check/README.md>, qa:hourly_watchdog.py, st:, ht:, ot:.
+
+:keepOneHourlyVerifierWatchdog a d:;
+l: 'Use the existing watchdog and the existing launchd job';
+in: :hourlyVerifierWatchdogUpgradeChange;
+on: :hourlyVerifierWatchdog;
+n: 'Change only the frequency of the existing watchdog entry. Keep the retry time from the hourly build check. The watchdog uses launchctl kickstart without the -k option.';
+ev: <blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+  <blob/main/deploy/hourly-build-check/cron-check.py>, qa:hourly_watchdog.py.
