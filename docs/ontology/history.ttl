@@ -5351,7 +5351,6 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 :detachedReviewRoleEnrollmentChange a pr:;
 l: 'fix(workflow): verify pool capacity and route detached reviews';
 no: 107; :url <pull/107>; s: 'open';
-f: :scopedNativeQueueEligibilityChange;
 on: :observeScopedNativeQueueEligibility;
 n: 'This PR integrates the scoped queue wake correction and records the merge commits and times for PRs 109 and 111.';
 v: 'Eight cases passed on native SQLite and eight on local workerd. The two operator test groups passed 25 and 12 cases.';
@@ -5441,6 +5440,7 @@ ev: b:deploy\/native-pool\/reviewer-intake.patch, qa:test_native_pool_listener.p
 :scopedNativeQueueEligibilityChange a :Change;
 l: 'Check the idle slot signer for native queue eligibility';
 i: 'pool-observer-quarantined-ready-eligibility';
+in: :detachedReviewRoleEnrollmentChange;
 f: :signedNativeSlotCapacityChange;
 on: :observeScopedNativeQueueEligibility, :observeSignedNativeSlotCapacity, rg:;
 n: 'The sentry reported a quarantined open tix that the idle slot signer could not claim. The observer and sentry now require the same tix ID in that slot’s signed ready pages.';
