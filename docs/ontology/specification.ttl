@@ -1836,12 +1836,27 @@ i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_
   h:scripts\/activity.py, h:scripts\/file_activity.py, h:scripts\/git_activity_capture.py,
   h:README.md, cl:agent.rs, d:task_detached_review.rs, d:task_claim_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, q:claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>,
-  qa:agent_turn.py\#L1075;
+  qa:agent_turn.py\#L1112;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
   :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange,
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
   <https://github.com/Epiphytic/tixology/pull/89/files>,
-  :legacyChangesRequestedDetachedHoldChange, <https://github.com/Epiphytic/tixology/pull/101/files>.
+  :legacyChangesRequestedDetachedHoldChange, <https://github.com/Epiphytic/tixology/pull/101/files>,
+  :rejectedDetachedReviewRecovery.
+
+:rejectedDetachedReviewRecovery a k:;
+u: :ordinaryDetachedWorkerHandoff;
+l: 'Recover an armed submission for a rejected legacy review head';
+c: 'The service checks for exact receipt replay first. For a fresh submission with the exact active lease, the service returns the specific legacy rejection for the rejected artifact head and its work revision. This rejection applies after a coordinator proposes a new revision and after the holder acknowledges it.';
+c: 'The coordinator proposes a new revision with a different artifact head in task.document.artifact_head. The current lease holder acknowledges that proposal with tix ack. The launcher checks the exact claim ID and generation and the effective revision. The proposal generation must match the current claim generation. A pending revision blocks recovery.';
+c: 'A pending revision also blocks release for the armed replacement. If the author withdraws the pending revision, the holder can replay the exact replacement for the still-effective revision under the same lease.';
+c: 'The operator selects the armed operation, the acknowledged revision and the replacement artifact head with --recover-review-handoff. Recovery requires HTTP 409 for the exact legacy rejection and HTTP 404 for the exact receipt lookup. An accepted receipt or an uncertain result keeps the original operation armed.';
+c: 'The launcher starts a fresh host for the same claim and the acknowledged revision. The host prepares the authorized head. The launcher requires a clean exit and acknowledged activity. It repeats the recovery checks before it replaces the local armed operation. The same local transaction checks that the service accepted the informational Stop from this attempt after the fresh host prepared the replacement. The signed replacement evidence identifies the original operation. A private recovery record preserves the original intent, the proof and the proposed replacement. The new signed receipt confirms release of the exact claim.';
+i: d:task_detached_review.rs, d:task_revisions.rs, h:scripts\/agent-launch.py,
+  h:scripts\/worker_loop.py, h:scripts\/detached_handoff.py, h:scripts\/intake.py, h:scripts\/turn-update.py,
+  h:README.md\#recover-an-armed-submission-for-a-rejected-legacy-head;
+t: q:claim_review.rs\#L508, qa:agent_turn.py, qa:agent_turn.py\#L1292;
+r:seeAlso :claimedTicketRevisions, :supervisedWorkerLoop, :rejectedDetachedReviewRecoveryChange.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;
@@ -1868,13 +1883,14 @@ u: :tasks;
 l: 'Claim revision acknowledgment and force takeover';
 c: 'Acquisition pins the exact tix and readable specifications. The holder edits with current write access, revision and lease token. The narrowest live claim grant, then stable ID, fixes the authorization ancestry, including projected deployment grants. A writer on that live chain can supersede a proposal or withdraw their own. Revoking its recorded author authority retires a pending proposal without blocking the holder. The holder must acknowledge the exact pending revision before another edit or completion. Ordinary peers can append comments through the turn cursor. Force requires read, write and claim, plus reassignment authority when the assignee changes. It revokes affected handoff grants, rechecks eligibility and rotates token and generation. The archive exposes authorized, paginated tix and context snapshots.';
 c: 'An authorized signed read of /tasks/{id}/revision/effective selects the effective work revision and its completion record. It uses the same read authority and filtering as the numbered revision route.';
+c: 'Signed revision reads show proposal_generation for a coordinator proposal. An effective proposal with the current claim generation supplies evidence that the lease holder acknowledged that revision.';
 c: 'Under the workflow-role-preview feature, revision readback can use the applied preview.9 receipt as completion evidence for the exact revision. That completion evidence identifies the attempt and the closeout and integration events.';
 i: <crates/domain/src/workflow_integration_preview/closeout.rs>;
 t: <crates/domain/tests/workflow_integration_storage/closeout.rs>, qa:workflow_closeout_preview.py;
-r:seeAlso :workflowTerminalCloseoutPreview;
+r:seeAlso :workflowTerminalCloseoutPreview, :rejectedDetachedReviewRecovery;
 i: m:0011_claim_revisions.sql, d:task_revisions.rs,
   d:context.rs, d:tasks.rs, cl:claim_commands.rs;
-t: q:claimed_revisions.rs, dt:authority\/claimed_revisions.rs,
+t: q:claimed_revisions.rs, q:claim_review.rs, dt:authority\/claimed_revisions.rs,
   ac:, q:imports.rs, de:, q:cli.rs.
 
 :scopedSecretManagement a k:;
@@ -2047,7 +2063,8 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :currentOntologyIntake r:seeAlso :planDepthLimitedRdfRetrieval, :resumableRdfPublication.
 
 
-:agentWorkflows r:seeAlso :queueRecoveryGuidance, :workflowPluginQualification, :ordinaryDetachedWorkerHandoff.
+:agentWorkflows r:seeAlso :queueRecoveryGuidance, :workflowPluginQualification, :ordinaryDetachedWorkerHandoff,
+  :rejectedDetachedReviewRecovery.
 :phaseAcceptanceGates r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
 :workflowPackageEvaluation r:seeAlso :qualifyReviewedRoleTransitionsBeforeRestart.
 :handoff r:seeAlso :queueRecoveryGuidance.

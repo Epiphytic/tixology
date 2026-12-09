@@ -4986,7 +4986,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :workflowLifecycleQualificationChange a pr:;
 l: 'feat(workflow): qualify typed lifecycle transition selection';
-no: 110; :url <pull/110>; s: 'open';
+no: 110; :url <pull/110>; s: 'merged';
+m: c:dd364f68b651d88397f98970a25145b39d4de4d2; at: '2026-12-09T07:35:23Z'^^dt:;
 ev: <pull/110/files>, c:612cffc57540b34ef204743d4e20678224771af0, c:cb3b97125bf130c210249db9e71ccd110886ef6f;
 v: 'The lifecycle_conformance tests check the pure transition selector. Passing selection does not start a native SQLite or workerd host.';
 f: :predeterminedTreeSubmitFixtureChange;
@@ -5497,7 +5498,8 @@ ev: <pull/106/files>, c:1f217256ce4955da3ff7f97f9d95a1328257fd06, c:82d07ad89dd7
 
 :slot3RetainedHostExitQualification a pr:;
 l: 'test(workflow): verify held handoff recovery after a clean host exit';
-no: 105; :url <pull/105>; s: 'open';
+no: 105; :url <pull/105>; s: 'merged';
+m: c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e; at: '2026-12-09T07:07:58Z'^^dt:;
 i: 'pool-slot3-retained-host-exit-20261208-6c5718c4';
 f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange;
 on: :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, :verification, rg:;
@@ -5508,4 +5510,28 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <actions/runs/48190800943>, <actions/runs/48190800712>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
-  qa:agent_turn.py\#L1075, st:, ht:, ot:.
+  qa:agent_turn.py\#L1112, st:, ht:, ot:.
+
+:history :includes :rejectedDetachedReviewRecoveryChange.
+
+:rejectedDetachedReviewRecoveryChange a :Change;
+l: 'Recover an armed submission after a legacy review rejection';
+i: 'pool-slot1-detached-receipt-held-20261209-e420cb1b';
+f: :legacyChangesRequestedDetachedHoldChange, :slot1DetachedReplayEvidenceChange, :slot3RetainedHostExitQualification;
+on: :rejectedDetachedReviewRecovery, :ordinaryDetachedWorkerHandoff, :supervisedWorkerLoop,
+  :claimedTicketRevisions, :agentWorkflows, rg:;
+n: 'The slot 1 incident concerns a new claim of the same tix at revision 2. Its armed submission selected the head from the prior changes-requested decision. The service rejected the submission and kept the new claim. The worker continued to replay the armed operation after the coordinator proposed revision 3.';
+n: 'Keep the original operation and the prior review decision available for audit. Require the exact active lease, the specific legacy rejection and an absent exact receipt. Use the existing signed revision acknowledgment to authorize a different artifact head on the same claim.';
+n: 'Give each recovery attempt its own Stop reference after the host prepares the replacement. Check that the service accepted that Stop in the local transaction that arms the replacement. Include the original operation ID in the signed replacement evidence.';
+n: 'The launcher records the original operation, the checks and the proposed replacement in a private file before it replaces the armed operation. This file records the evidence for the replacement. Use the signed replacement receipt to verify release.';
+n: 'This change also records the verified merge commits and times of PR 105 and PR 110.';
+v: 'Run rejected_head_replay_keeps_exact_lease_until_acknowledged_replacement from the claim_review suite with TIXOLOGY_TEST_URL set to the disposable native SQLite host. Repeat with local workerd. Before the fix, the fixture received a generic revision conflict after the coordinator proposal. After the fix, both hosts passed the claim_review, claimed_revisions and detached_claim_review suites. Each host passed 15 tests.';
+v: 'The focused test passed on both hosts with a pending revision 4. The revision 3 submission returns HTTP 409 while revision 4 is pending. Its receipt lookup returns HTTP 404. After the coordinator withdraws revision 4, the same lease can submit the exact revision 3 replacement. The prior review decision stays in effect for its original head.';
+v: 'Run the rejected review recovery cases in qa.agent_turn with the plugin from this checkout. The cases use the existing local outbox format and a simulated service. They check a host crash, exact replacement replay after response loss, an uncertain transport result, missing acknowledgment, artifact head selection and protection of an accepted original operation.';
+v: 'The test_worker_recovery_requires_a_stop_from_its_fresh_host case checks that the original operation stays armed if the fresh host sends no Stop or sends a Stop before it prepares the replacement.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-receipt-held-20261209-e420cb1b/turns?after=0>,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2, <pull/101>,
+  b:crates\/domain\/src\/task_detached_review.rs, b:crates\/domain\/src\/task_revisions.rs,
+  b:integrations\/agent-turn\/scripts\/agent-launch.py, b:integrations\/agent-turn\/scripts\/worker_loop.py,
+  b:integrations\/agent-turn\/scripts\/detached_handoff.py, b:integrations\/agent-turn\/scripts\/turn-update.py,
+  b:integrations\/agent-turn\/README.md, qa:agent_turn.py, qa:agent_turn.py\#L1292, test:claim_review.rs\#L508, st:, ht:, ot:.

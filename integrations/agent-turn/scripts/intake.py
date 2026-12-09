@@ -191,6 +191,13 @@ def staged_source_command(source):
 def handoff_guidance(snapshot):
     if snapshot.get("handoff_protocol") != PROTOCOL:
         return ""
+    if recovery := snapshot.get("review_recovery"):
+        head = recovery["artifact_head"]
+        return (
+            'Verify the authorized replacement head and run python3 "$TIXOLOGY_TURN_HOOK" '
+            f'prepare-review-handoff {head} "Verification evidence". '
+            'Finish the host cleanly after the Stop update is accepted.\n'
+        )
     return (
         'For independent review, run python3 "$TIXOLOGY_TURN_HOOK" '
         'prepare-review-handoff FULL_GIT_SHA "Verification evidence" and finish the host cleanly. '
