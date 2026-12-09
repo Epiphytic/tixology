@@ -6074,16 +6074,19 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 l: 'Record evidence for the Bel handoff retry';
 i: 'bel-supervisor-update-drain-verification';
 f: :runnerFleetRecoveryAuthorityChange;
-on: :belHandoffRetryEvidence, :belPackageRestartFixture, :belHeldJobFixture, :privateRunnerFleetRecovery, rg:;
+on: :belHandoffRetryEvidence, :belPackageRestartFixture, :belHeldJobFixture, :belOfflineSupervisorFixture, :privateRunnerFleetRecovery, rg:;
 n: 'On December 9, 2026, job 148307604785 passed its SQLite and Workerd handoff tests before an automatic package update restarted bel-ci-supervisor.service at 13:13:58 UTC. GitHub recorded four skipped cleanup steps and a failed job. Job 148325371060 is the second attempt on the same Git revision with the Bel runner labels.';
-n: 'Add a check for the exact job records. Add a separate procedure and package restart fixture for the supervisor restart policy. The fixture replaces a test shared library through APT in a disposable Ubuntu guest. Compare the systemd invocation IDs of the Bel supervisor and a control service. The installer owner supplies the upstream change. The upstream change and its Linux acceptance tests are pending at this reconciliation.';
-n: 'The test workflow holds the main action and post action at separate points. The installer execution requires an isolated test GitHub App installation, test repository, runner group and Linux worker transport. The disposable guest job is pending.';
+n: 'Add a check for the exact job records. Add a separate procedure and package restart fixture for the supervisor restart policy. Run unattended-upgrade against a signed local APT origin in a disposable Ubuntu virtual machine. Compare the systemd invocation IDs of the Bel supervisor and a control service. Require a qualification marker for this boot and a fixture unit drop-in. The installer owner supplies the upstream change. Its virtual machine acceptance tests are pending at this reconciliation.';
+n: 'Use the upstream installer and supervisor with local registration and worker transport adapters for the offline procedure. The worker holds its active and post-job phases separately. The optional GitHub test workflow holds its main action and post action separately. That test requires an isolated test GitHub App installation, test repository, runner group and Linux worker transport. The GitHub test is pending.';
 n: 'This change also records the GitHub merge commits and times for PR 112, PR 113, PR 116 and PR 129.';
 v: 'Run python3 -m unittest discover -s qa -p test_bel_handoff_rerun.py. Seven tests with synthetic job records passed. With the GitHub REST records for the two jobs, the check accepted the original failure evidence and reported the queued retry as pending.';
 v: 'Run python3 -m unittest discover -s qa -p test_bel_package_restart.py. Five tests with synthetic service records passed. Execution with the Ubuntu package and systemd remains pending.';
+v: 'Run the offline supervisor test against the upstream scripts at d2286b91f86be965b73f4bf72527351bb968ecc7. The local test acquired admission, held the same lease through the post phase, and released it after the worker reported cleanup. This run used the local adapters on macOS.';
 v: 'Run python3 -m unittest discover -s qa -p test_bel_workload.py. One test with two local Node processes passed. It checks that each action phase waits for its release and writes its completion marker after release.';
-ev: c:755d6a19e8f8123d05fb0c2c36c32b7fe049090c,
+v: 'Set BEL_UPSTREAM_RUNNERS to the upstream scripts/runners directory. Run python3 -m unittest discover -s qa -p test_bel_offline_supervisor.py. This test checks the local worker and upstream broker through the post-job phase. The virtual machine test separately checks the installer, unattended-upgrade, systemd and restart policy.';
+ev: c:755d6a19e8f8123d05fb0c2c36c32b7fe049090c, c:4650a31b14ce7dc18b8867f766d15581e5dbd51b,
   qa:bel_handoff_rerun.py, qa:test_bel_handoff_rerun.py, qa:bel_package_restart.py, qa:test_bel_package_restart.py, qa:test_bel_workload.py,
+  qa:bel_offline_supervisor.py, qa:test_bel_offline_supervisor.py, <blob/main/qa/README.md#offline-supervisor-and-held-workload>,
   <blob/main/qa/fixtures/bel-handoff-workload/.github/workflows/bel-update.yml>,
   <blob/main/qa/fixtures/bel-handoff-workload/.github/actions/hold/action.yml>,
   <blob/main/qa/fixtures/bel-handoff-workload/.github/actions/hold/hold.cjs>,
@@ -6096,6 +6099,6 @@ ev: c:755d6a19e8f8123d05fb0c2c36c32b7fe049090c,
 :checkBelRetryAndRestartIndependently a d:;
 l: 'Use separate tests for the retry and the restart policy';
 in: :belSupervisorUpdateDrainVerificationChange;
-on: :belHandoffRetryEvidence, :belPackageRestartFixture, :belHeldJobFixture, :privateRunnerFleetRecovery;
+on: :belHandoffRetryEvidence, :belPackageRestartFixture, :belHeldJobFixture, :belOfflineSupervisorFixture, :privateRunnerFleetRecovery;
 n: 'Check the GitHub retry for successful cleanup. Test the installer and restart policy in a disposable Linux guest. Compare package, service and job records for the baseline and the installer change.';
 ev: <blob/main/qa/README.md#bel-handoff-retry>, <blob/main/qa/README.md#bel-supervisor-restart-policy>.
