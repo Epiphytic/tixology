@@ -14,6 +14,9 @@ locally. Existing project authorization and task commands continue to govern
 live tix. Registering an operation name describes a step for an adapter.
 It does not invoke that operation.
 
+See the [workflow operating inventory](operating-inventory.md) for the
+package operations, agent-turn hooks, skills and task-loop procedures.
+
 ## Boundary fixture declarations
 
 Use `w:boundaryFixture` on a transition to declare a handoff test.
