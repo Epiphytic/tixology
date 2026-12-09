@@ -1929,7 +1929,7 @@ c: 'Before rollover changes the checkout, it checks the same signed reassignment
 c: 'The rollover plan binds the successor claim and Git target. Rollover uses that plan to continue after an interruption following the checkout change.';
 i: <integrations/native-pool/expired_reassignment.py>, <integrations/native-pool/expired-reassignment.patch>;
 t: qa:test_native_pool_expired_reassignment.py;
-r:seeAlso :nativePoolExpiredReassignedCheckoutChange, :ordinaryDetachedWorkerHandoff,
+r:seeAlso <https://github.com/Epiphytic/tixology/pull/145/files>, :nativePoolExpiredReassignedCheckoutChange, :ordinaryDetachedWorkerHandoff,
   :observeNativeBoundHostLiveness, :claimResume.
 
 :ordinaryDetachedWorkerHandoff a k:;

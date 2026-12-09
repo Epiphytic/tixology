@@ -5369,10 +5369,13 @@ ev: <blob/main/docs/native-pool-supervisor-recovery.md>, c:1abc02dcfb8080edfbd5b
 
 :history :includes :nativePoolExpiredReassignedCheckoutChange.
 
-:nativePoolExpiredReassignedCheckoutChange a :Change;
+:nativePoolExpiredReassignedCheckoutChange a pr:;
+no: 145; :url <pull/145>; s: 'open';
+v: 'All eight expiry and reassignment cases passed on native SQLite in 11.267 seconds and local workerd in 16.292 seconds. The retained checkout attribution fixture also passed. Live rollout and verification remain pending.';
+ev: <pull/145/files>, c:ac78f9781f0c5d58bbd0f33e546083f0839fc1cf, c:f48fbc4f09055516b53ac48e013b890c13327d94;
 v: 'Signed worker submission 1499 identifies f48fbc4f as the source for the expiry, reassignment and retained-host fixtures. Sequences 1489 and 1491 document the live observation that motivated the retained-host check. Submission records fixture qualification; deployment of those patches requires separate evidence.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1498>;
-l: 'Recover a native builder checkout after claim expiry and reassignment';
+l: 'fix(pool): recover checkouts after claim expiry and reassignment';
 i: 'pool-expired-reassigned-checkout-recovery';
 f: :nativePoolSupervisorTimeoutIncidentChange, :nativeBoundHostReceiptIdentityChange;
 on: :recoverExpiredReassignedNativeCheckout, :observeRetainedNativeCheckoutHost, :observeNativeBoundHostLiveness,
