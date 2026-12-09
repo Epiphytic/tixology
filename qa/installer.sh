@@ -100,6 +100,9 @@ case "$*" in
         shift 3
         [[ "$TEST_FAILURE" != missing_attestation ]] || exit 1
         cmp -s "$artifact" "$TEST_RELEASE_ASSET" || exit 1
+        if [[ "$TEST_FAILURE" == session_starts_during_attestation ]]; then
+            touch "$TEST_CODEX_LOG.active"
+        fi
         identity="--hostname github.com --repo $repo --cert-identity https://github.com/$repo/.github/workflows/release.yml@refs/heads/main"
         source="--source-ref refs/heads/main --source-digest $commit"
         [[ "$#" == 16 && "${*:1:15}" == "$identity --cert-oidc-issuer https://token.actions.githubusercontent.com $source --format json --jq" ]] || exit 1
@@ -291,6 +294,43 @@ for line in sys.stdin:
     print(json.dumps({"id": message["id"], "result": result}), flush=True)
 CODEX
 chmod +x "$sandbox/tools/codex"
+cat > "$sandbox/tools/lsof" <<'LSOF'
+#!/usr/bin/env bash
+activity=${TEST_CODEX_ACTIVITY:-idle}
+[[ ! -e "$TEST_CODEX_LOG.active" ]] || activity=active
+case "$activity" in
+    active) printf 'p123\0\nfcwd\0n%s\0\nf10\0n%s/logs.sqlite\0\n' "$PWD" "$CODEX_HOME" ;;
+    uncertain) printf 'Cannot inspect open files.\n' >&2; exit 1 ;;
+    idle) exit 1 ;;
+esac
+LSOF
+chmod +x "$sandbox/tools/lsof"
+cp "$TIX_INSTALL_DIR/tix" "$sandbox/before-deferral"
+rm "$TEST_CATALOG_LOG"
+for activity in active uncertain; do
+    if TEST_CODEX_ACTIVITY="$activity" install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+        fail "Plugin setup succeeded with activity status $activity"
+    fi
+    grep -q 'Codex plugin upgrade deferred' "$sandbox/output" ||
+        fail "Installer did not report deferral with activity status $activity"
+    [[ ! -e "$TEST_CODEX_LOG" && ! -e "$TEST_CATALOG_LOG" ]] ||
+        fail "Deferral invoked Codex or the installed CLI"
+    cmp -s "$TIX_INSTALL_DIR/tix" "$sandbox/before-deferral" ||
+        fail "Deferral replaced the installed CLI"
+done
+TEST_FAILURE=session_starts_during_attestation
+if install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+    fail 'Plugin setup missed a session that started during attestation'
+fi
+grep -q 'Exit Codex sessions' "$sandbox/output" ||
+    fail 'Plugin setup did not defer when a session started during attestation'
+[[ ! -e "$TEST_CODEX_LOG" && ! -e "$TEST_CATALOG_LOG" ]] ||
+    fail 'Late deferral invoked Codex or the installed CLI'
+cmp -s "$TIX_INSTALL_DIR/tix" "$sandbox/before-deferral" ||
+    fail 'Late deferral replaced the installed CLI'
+rm "$TEST_CODEX_LOG.active"
+TEST_FAILURE=
+: > "$TEST_CATALOG_LOG"
 printf 'dirty checkout
 ' >> "$TEST_CODEX_CHECKOUT/.agents/plugins/marketplace.json"
 if install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then

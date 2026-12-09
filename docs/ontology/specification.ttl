@@ -454,7 +454,7 @@ c: 'The optional Codex plugin installation does a check of the copy in the versi
 i: <setup.sh>, <README.md#install-and-initialize-the-cli>,
   <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/setup.sh>, <https://github.com/Epiphytic/tixology/blob/c6243ff17b90a8a0e1edcaf4387b052b2193615a/crates/workflow/README.md#approve-compatible-updates>;
 t: qa:installer.sh, <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/qa/installer.sh>, rc:;
-r:seeAlso :cliWorkflowCatalogConsent, :w2bInitialSourceInventoryChange, :codexHookUpgradeReview.
+r:seeAlso :cliWorkflowCatalogConsent, :w2bInitialSourceInventoryChange, :codexHookUpgradeReview, :codexPluginActiveSessionDeferral.
 
 :codexHookUpgradeReview a k:;
 u: :cliInstaller;
@@ -469,7 +469,19 @@ i: <setup.sh>, <README.md#install-and-initialize-the-cli>, h:README.md\#install,
 t: qa:installer.sh, rc:;
 c: 'The native upgrade fixture checks the installed bytes and the hook status before and after a marketplace update. It reports the original turn separately from the fresh turn. Its continuity option requires the original PostToolUse and Stop hooks to complete.';
 t: qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, <.github/workflows/workflow-handoffs.yml>;
-r:seeAlso :hostTurnHooks, :codexHookUpgradeChange, :codexHookCacheContinuityChange, :nativeCodexHookUpgradeQualification.
+r:seeAlso :hostTurnHooks, :codexHookUpgradeChange, :codexHookCacheContinuityChange, :nativeCodexHookUpgradeQualification, :codexPluginActiveSessionDeferral.
+
+:codexPluginActiveSessionDeferral a k:;
+u: :codexHookUpgradeReview;
+l: 'Deferral of Codex plugin replacement during an active session';
+c: 'If the agent-turn@tixology cache path exists, setup uses lsof to find open files in the resolved Codex home. A symbolic link to the Codex home gives the same resolved path. This check uses Codex processes that belong to the account that runs setup.';
+c: 'If a Codex process has such a file open, setup stops with a diagnostic before it changes the installation. Setup also stops if it cannot do the check.';
+c: 'Setup locks the resolved Codex home before it downloads the release. A second setup process for that home stops with a diagnostic. After release verification, setup checks for active Codex sessions again immediately before it registers the marketplace.';
+c: 'Native Codex sessions can start during setup because they do not use the installer lock. Keep other Codex sessions that use this Codex home closed during the installation.';
+c: 'Exit the Codex session before you run setup again. Review the new hooks in a fresh Codex session when Codex requests review.';
+i: <setup.sh>, <README.md#install-and-initialize-the-cli>;
+t: qa:installer.sh, qa:codex_hook_upgrade.py, qa:README.md\#native-codex-plugin-upgrades;
+r:seeAlso :codexPluginActiveSessionDeferralChange.
 
 :cli a k:;
 u: :release;

@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import select
 import shutil
 import subprocess
 import tarfile
@@ -109,6 +110,11 @@ class Fixture:
         return cache / "hooks/hooks.json"
 
     def review(self, manifest, expected_status):
+        with self.review_session(manifest, expected_status):
+            pass
+
+    @contextmanager
+    def review_session(self, manifest, expected_status):
         # Only the locally installed, byte-verified Git snapshot is enabled in this new home.
         groups = json.loads(manifest.read_text())["hooks"]
         root = str(manifest.parent.parent)
@@ -128,30 +134,65 @@ class Fixture:
         ready = self.command(["bash", ROOT / "setup.sh", "--check-codex-hooks"], check=False)
         if ready.returncode != 1 or "requires review of agent-turn@tixology hooks" not in ready.stderr:
             raise AssertionError("Installer did not report hooks requiring native review")
-        tmux = ["tmux", "-S", str(self.root / "tmux.sock"), "-f", "/dev/null"]
+        with self.terminal_session() as (_, master, stream, screen):
+            until = time.monotonic() + 30
+            while time.monotonic() < until:
+                if select.select([master], [], [], .1)[0]:
+                    stream.feed(os.read(master, 65536))
+                if review_selection("\n".join(screen.display), count):
+                    time.sleep(.3)
+                    os.write(master, b"\x1b[B")
+                    break
+            else:
+                raise AssertionError(f"Missing expected {count}-hook native review prompt")
+            while time.monotonic() < until:
+                if select.select([master], [], [], .1)[0]:
+                    stream.feed(os.read(master, 65536))
+                if any(line.strip() == "› 2. Trust all and continue" for line in screen.display):
+                    os.write(master, b"\r")
+                    break
+            else:
+                raise AssertionError("Native review did not select trust")
+            while time.monotonic() < until:
+                if self.command(["bash", ROOT / "setup.sh", "--check-codex-hooks"], check=False).returncode == 0:
+                    yield
+                    return
+                if select.select([master], [], [], .1)[0]:
+                    stream.feed(os.read(master, 65536))
+            raise AssertionError("Native installer readiness did not pass after review")
+
+    @contextmanager
+    def terminal_session(self):
+        import pyte
+        from ptyprocess import PtyProcess
+
         codex = ["codex", "--no-daemon", "-c", "analytics.enabled=false",
                  "-c", "check_for_update_on_startup=false", "-c", 'model_provider="fixture"',
                  "-c", 'model_providers.fixture.name="fixture"',
                  "-c", 'model_providers.fixture.base_url="http://127.0.0.1:1/v1"']
-        self.command([*tmux, "new-session", "-d", "-s", "review", "-x", "140", "-y", "50", *codex])
+        screen = pyte.Screen(140, 50)
+        stream = pyte.ByteStream(screen)
+        proc = PtyProcess.spawn(codex, cwd=self.workspace, env=dict(self.env, TERM="screen"), dimensions=(50, 140))
+        master = proc.fileno()
         try:
-            until = time.monotonic() + 30
-            while time.monotonic() < until:
-                screen = self.command([*tmux, "capture-pane", "-pt", "review"]).stdout
-                keys = review_selection(screen, count)
-                if keys:
-                    self.command([*tmux, "send-keys", "-t", "review", *keys])
-                    break
-                time.sleep(.1)
-            else:
-                raise AssertionError(f"Missing expected {count}-hook native review prompt: {screen}")
-            while time.monotonic() < until:
-                if self.command(["bash", ROOT / "setup.sh", "--check-codex-hooks"], check=False).returncode == 0:
-                    return
-                time.sleep(.1)
-            raise AssertionError("Native installer readiness did not pass after review")
+            yield proc.pid, master, stream, screen
         finally:
-            self.command([*tmux, "kill-server"], check=False)
+            proc.close(force=True)
+
+    @contextmanager
+    def active_terminal(self):
+        with self.terminal_session() as (pid, master, stream, _):
+            deadline = time.monotonic() + 15
+            prefix = b"n" + os.fsencode(self.home) + b"/"
+            while time.monotonic() < deadline:
+                opened = subprocess.run(["lsof", "-nP", "-p", str(pid), "-F0n"],
+                                        capture_output=True, timeout=5)
+                if any(field.startswith(prefix) for field in opened.stdout.split(b"\0")):
+                    yield
+                    return
+                if select.select([master], [], [], .1)[0]:
+                    stream.feed(os.read(master, 65536))
+            raise AssertionError("Codex terminal did not open files in its home")
 
 
 class Responses(BaseHTTPRequestHandler):
@@ -309,10 +350,136 @@ def exercise(directory, require_continuity):
         print("The in-flight turn also completed both hooks from its original installation.")
 
 
+def exercise_installer(directory):
+    fixture = Fixture(directory)
+    checkout = fixture.market
+    subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", str(ROOT), str(checkout)],
+                   check=True)
+    fixture.command(["git", "-C", checkout, "checkout", "--quiet", "--detach", PREVIOUS])
+    previous = fixture.install(PREVIOUS)
+    fixture.command(["git", "-C", checkout, "checkout", "--quiet", "--detach", NEXT])
+    tools = fixture.root / "tools"
+    tools.mkdir()
+    gh = tools / "gh"
+    gh.write_text("""#!/bin/sh
+set -eu
+case "$*" in
+    "api "*"/releases/latest "*) echo v1.2.3 ;;
+    "api "*"/git/ref/tags/v1.2.3 "*) printf 'commit\t%s\n' "$FIXTURE_REVISION" ;;
+    "release download "*)
+        for output do :; done
+        printf '#!/bin/sh\nexit 2\n' > "$output" ;;
+    "attestation verify "*)
+        [ -z "${FIXTURE_REJECT:-}" ] || exit 1
+        if [ -n "${FIXTURE_PAUSE:-}" ]; then
+            touch "$FIXTURE_PAUSE.ready"
+            while [ ! -f "$FIXTURE_PAUSE.go" ]; do sleep 0.05; done
+        fi
+        echo true ;;
+    *) exit 1 ;;
+esac
+""")
+    gh.chmod(0o755)
+    install_dir = fixture.root / "bin"
+    revision = fixture.command(["git", "-C", checkout, "rev-parse", "HEAD"]).stdout.strip()
+    fixture.env.update(PATH=f"{tools}:{fixture.env['PATH']}",
+                       TIX_INSTALL_DIR=str(install_dir), FIXTURE_REVISION=revision)
+    setup = ["bash", ROOT / "setup.sh", "--codex-plugin", checkout]
+    config = fixture.home / "config.toml"
+    plugins = fixture.home / "plugins"
+    current = fixture.home / "plugins/cache/tixology/agent-turn" / json.loads(
+        (checkout / "integrations/agent-turn/plugin.json").read_text()
+    )["version"] / "hooks/hooks.json"
+
+    def require_deferral(command):
+        before = config.read_bytes(), fixture.inventory(plugins)
+        result = fixture.command(command, check=False)
+        if result.returncode != 1 or "Codex plugin upgrade deferred" not in result.stderr:
+            raise AssertionError(f"Installer did not defer a live upgrade: {result.stderr}")
+        if before != (config.read_bytes(), fixture.inventory(plugins)) or install_dir.exists():
+            raise AssertionError("Deferral changed the installation")
+
+    alias = fixture.root / "codex home alias"
+    alias.symlink_to(fixture.home, target_is_directory=True)
+    with fixture.review_session(previous, "untrusted"):
+        require_deferral(["env", f"CODEX_HOME={alias}", *setup])
+    with native_host(fixture) as turn:
+        require_turn(turn(), previous)
+        require_turn(turn(lambda: require_deferral(setup)), previous)
+    other_root = fixture.root / "other"
+    other_root.mkdir()
+    other = Fixture(other_root)
+    other_previous = other.install(PREVIOUS)
+    pause = fixture.root / "attestation"
+    before = config.read_bytes(), fixture.inventory(plugins)
+    with subprocess.Popen(
+        setup, cwd=fixture.workspace, env=dict(fixture.env, FIXTURE_PAUSE=str(pause)),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    ) as installer:
+        try:
+            deadline = time.monotonic() + 10
+            while not pause.with_suffix(".ready").exists():
+                if installer.poll() is not None or time.monotonic() >= deadline:
+                    raise AssertionError("Installer did not reach attestation")
+                time.sleep(0.05)
+            rival = fixture.command(["env", f"CODEX_HOME={alias}", "FIXTURE_REJECT=1", *setup], check=False)
+            unrelated = fixture.command(
+                ["env", f"CODEX_HOME={other.home}", "FIXTURE_REJECT=1", *setup], check=False
+            )
+            if unrelated.returncode != 1 or "Attestation verification failed" not in unrelated.stderr:
+                raise AssertionError(f"Installer blocked a writer for a different home: {unrelated.stderr}")
+            with other.review_session(other_previous, "untrusted"):
+                with fixture.active_terminal(), native_host(fixture) as turn:
+                    require_turn(turn(), previous)
+
+                    def resume_install():
+                        pause.with_suffix(".go").touch()
+                        _, stderr = installer.communicate(timeout=30)
+                        if installer.returncode != 1 or "Exit Codex sessions" not in stderr:
+                            raise AssertionError(f"Installer missed the session started during attestation: {stderr}")
+
+                    require_turn(turn(resume_install), previous)
+            if rival.returncode != 1 or "another setup" not in rival.stderr:
+                raise AssertionError(f"A second installer entered the same home: {rival.stderr}")
+            if before != (config.read_bytes(), fixture.inventory(plugins)) or install_dir.exists():
+                raise AssertionError("Late deferral changed the installation")
+        finally:
+            pause.with_suffix(".go").touch()
+            if installer.poll() is None:
+                stop_process(installer, 5)
+
+    with other.active_terminal():
+        for _ in range(2):
+            result = fixture.command(setup, check=False)
+            if result.returncode != 1 or "requires review of agent-turn@tixology hooks" not in result.stderr:
+                raise AssertionError(f"Upgrade failed to reach native review: {result.stderr}")
+    fixture.review(current, "modified")
+    fixture.command(setup)
+    with native_host(fixture) as turn:
+        require_turn(turn(), current)
+    fixture.command(["git", "-C", checkout, "checkout", "--quiet", "--detach", PREVIOUS])
+    fixture.env["FIXTURE_REVISION"] = fixture.command(
+        ["git", "-C", checkout, "rev-parse", "HEAD"]
+    ).stdout.strip()
+    result = fixture.command(setup, check=False)
+    if result.returncode:
+        if "requires review of agent-turn@tixology hooks" not in result.stderr:
+            raise AssertionError(f"Rollback failed: {result.stderr}")
+        fixture.review(previous, "modified")
+        fixture.command(setup)
+    with native_host(fixture) as turn:
+        require_turn(turn(), previous)
+    print("Verified installer deferral, original hooks, upgrade retry, fresh native review, and rollback.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-continuity", action="store_true",
                         help="also require both hooks of the in-flight turn to complete from the original installation")
+    parser.add_argument("--installer", action="store_true", help="exercise setup.sh with live Codex hosts")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="tix-upgrade-", dir="/tmp") as tmp:
-        exercise(Path(tmp), args.require_continuity)
+        if args.installer:
+            exercise_installer(Path(tmp))
+        else:
+            exercise(Path(tmp), args.require_continuity)

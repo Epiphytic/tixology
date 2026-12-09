@@ -275,15 +275,81 @@ except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
 PYTHON
 }
 
+codex_upgrade_preflight() {
+    local status=0
+    command -v python3 >/dev/null 2>&1 ||
+        fail "Install Python 3 to check for active Codex sessions."
+    python3 - <<'PYTHON' || status=$?
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+try:
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+    cache = home / "plugins/cache/tixology/agent-turn"
+    try:
+        cache.lstat()
+    except FileNotFoundError:
+        sys.exit(0)
+
+    # Native Codex hosts keep files open in their home for the session.
+    # Read only open-file names. Use NUL fields to preserve spaces and newlines.
+    scan = subprocess.run(
+        ["lsof", "-nP", "-a", "-u", str(os.getuid()), "-c", "/^codex/i", "-F0n"],
+        capture_output=True, timeout=5,
+    )
+    if scan.stderr or scan.returncode not in (0, 1):
+        sys.exit(1)
+    prefix = b"n" + os.fsencode(home).rstrip(b"/") + b"/"
+    if any(field.startswith(prefix) for field in scan.stdout.split(b"\0")):
+        sys.exit(2)
+    # lsof returns 1 with no output if it found no matching process.
+    if scan.returncode == 1 and scan.stdout:
+        sys.exit(1)
+except (OSError, RuntimeError, subprocess.SubprocessError):
+    sys.exit(1)
+PYTHON
+    case "$status" in
+        0) ;;
+        2) fail "Codex plugin upgrade deferred. Exit Codex sessions that use this Codex home, then run setup again." ;;
+        *) fail "Codex plugin upgrade deferred. Cannot check for active Codex sessions. Make sure lsof is available, then run setup again." ;;
+    esac
+}
+
+lock_codex_home() {
+    local home=${CODEX_HOME:-"${HOME:?Set HOME or CODEX_HOME}/.codex"} status=0
+    mkdir -p -- "$home" || fail "Cannot create the Codex home."
+    # Keep the directory descriptor open in this shell through the update.
+    exec 9<"$home" || fail "Cannot open the Codex home."
+    python3 - <<'PYTHON' || status=$?
+import fcntl
+import sys
+
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(2)
+PYTHON
+    case "$status" in
+        0) ;;
+        2) fail "Codex plugin upgrade deferred. Wait for another setup process for this Codex home to finish, then run setup again." ;;
+        *) fail "Codex plugin upgrade deferred. Cannot lock the Codex home." ;;
+    esac
+}
+
 install_codex_plugin() {
     local checkout=$1 revision=$2 result installed
     command -v codex >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 &&
         command -v git >/dev/null 2>&1 ||
-        fail "The CLI is installed. Install Codex, Git and Python 3 to install the agent-turn plugin."
+        fail "Install Codex, Git and Python 3 to install the agent-turn plugin."
     verify_codex_release "$checkout" "$revision" "" ||
-        fail "The CLI is installed, but the marketplace or plugin checkout does not match the attested release. Use a checkout of $revision."
-    result=$(codex plugin marketplace add "$checkout" --json) ||
-        fail "The CLI is installed, but the Codex marketplace registration failed."
+        fail "The marketplace or plugin checkout does not match the attested release. Use a checkout of $revision."
+    # Native Codex does not take the setup lock. Check after verification,
+    # immediately before the first marketplace or cache write.
+    codex_upgrade_preflight
+    result=$(codex plugin marketplace add "$checkout" --json 9<&-) ||
+        fail "The Codex marketplace registration failed."
     python3 -c '
 import json, sys
 from pathlib import Path
@@ -291,9 +357,9 @@ value = json.load(sys.stdin)
 root = Path(value["installedRoot"])
 sys.exit(0 if value["marketplaceName"] == "tixology" and root == Path(sys.argv[1]) else 1)
 ' "$checkout" <<< "$result" ||
-        fail "The CLI is installed, but Codex did not select the requested Tixology marketplace."
-    result=$(codex plugin add agent-turn@tixology --json) ||
-        fail "The CLI is installed, but the Codex plugin install failed."
+        fail "Codex did not select the requested Tixology marketplace."
+    result=$(codex plugin add agent-turn@tixology --json 9<&-) ||
+        fail "The Codex plugin install failed."
     installed=$(python3 -c '
 import json, sys
 value = json.load(sys.stdin)
@@ -302,9 +368,9 @@ if (value["pluginId"] != "agent-turn@tixology" or not isinstance(path, str)
         or not path or "\n" in path or "\0" in path):
     sys.exit(1)
 print(path)
-' <<< "$result") || fail "The CLI is installed, but Codex did not return the Tixology plugin location."
+' <<< "$result") || fail "Codex did not return the Tixology plugin location."
     verify_codex_release "$checkout" "$revision" "$installed" ||
-        fail "The CLI is installed, but the installed Codex plugin differs from the attested release. Refresh the plugin in Codex and rerun setup."
+        fail "The installed Codex plugin differs from the attested release. Refresh the plugin in Codex and rerun setup."
     printf '%s\n' "$installed"
 }
 
@@ -382,20 +448,25 @@ main() {
         esac
     done
 
-    mkdir -p "$install_dir" || fail "Cannot create $install_dir. Choose a writable TIX_INSTALL_DIR."
+    if [[ -n "$codex_checkout" ]]; then
+        codex_upgrade_preflight
+        lock_codex_home
+    fi
+
     [[ ! -d "$install_dir/tix" && ! -d "$install_dir/tixology" ]] ||
         fail "An installation path in $install_dir is a directory. Choose another TIX_INSTALL_DIR."
-    # Staging under the destination keeps the final replacement on one filesystem.
-    stage=$(mktemp -d "$install_dir/.tix-install.XXXXXXXX") ||
-        fail "Cannot create a staging directory in $install_dir. Choose a writable TIX_INSTALL_DIR."
-    trap 'rm -rf "$stage"' EXIT
+    # Keep downloads outside the final installation until the plugin guard passes.
+    download_stage=$(mktemp -d "${TMPDIR:-/tmp}/.tix-download.XXXXXXXX") ||
+        fail "Cannot create a download directory."
+    stage=
+    trap 'rm -rf -- "$download_stage"; if [[ -n "$stage" ]]; then rm -rf -- "$stage"; fi' EXIT
     trap 'exit 1' HUP INT TERM
 
-    gh release download "$tag" --repo "$host/$repo" --pattern "$asset" --output "$stage/$asset" ||
+    gh release download "$tag" --repo "$host/$repo" --pattern "$asset" --output "$download_stage/$asset" ||
         fail "Cannot download $asset from $tag. Check that the release includes the asset and your credentials can read it."
     # Require the runner environment from a verified signing certificate.
     local self_hosted
-    self_hosted=$(gh attestation verify "$stage/$asset" \
+    self_hosted=$(gh attestation verify "$download_stage/$asset" \
         --hostname "$host" \
         --repo "$repo" \
         --cert-identity "https://$host/$repo/.github/workflows/release.yml@$source_ref" \
@@ -408,6 +479,15 @@ main() {
     [[ "$self_hosted" == true ]] ||
         fail "No verified attestation for $asset at $tag ($object_sha) came from a self-hosted runner."
 
+    if [[ -n "$codex_checkout" ]]; then
+        installed_plugin=$(install_codex_plugin "$codex_checkout" "$object_sha") || exit 1
+    fi
+
+    mkdir -p "$install_dir" || fail "Cannot create $install_dir. Choose a writable TIX_INSTALL_DIR."
+    # Stage the verified binary on the destination filesystem for replacement.
+    stage=$(mktemp -d "$install_dir/.tix-install.XXXXXXXX") ||
+        fail "Cannot create a staging directory in $install_dir. Choose a writable TIX_INSTALL_DIR."
+    cp "$download_stage/$asset" "$stage/$asset" || fail "Cannot stage the verified binary."
     chmod 0755 "$stage/$asset" || fail "Cannot make the verified binary executable."
     ln -s tix "$stage/tixology" || fail "Cannot prepare the tixology alias."
     mv -f "$stage/tixology" "$install_dir/tixology" || fail "Cannot install the tixology alias in $install_dir."
@@ -421,9 +501,8 @@ main() {
         fi
     fi
     if [[ -n "$codex_checkout" ]]; then
-        installed_plugin=$(install_codex_plugin "$codex_checkout" "$object_sha") || exit 1
         local readiness=0
-        codex_readiness yes "$installed_plugin" "$review_codex" || readiness=$?
+        codex_readiness yes "$installed_plugin" "$review_codex" 9<&- || readiness=$?
         verify_codex_release "$codex_checkout" "$object_sha" "$installed_plugin" ||
             fail "The CLI is installed, but the marketplace checkout or installed Codex plugin differs from the attested release."
         if [[ "$readiness" != 0 ]]; then
