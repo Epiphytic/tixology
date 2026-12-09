@@ -237,11 +237,20 @@ t: it:spiffe.rs, it:federated.rs, nt:http.rs, q:jwt.rs, qa:spiffe_session.py.
 :delegation a k:;
 u: :authority;
 l: 'Root grants, delegation and revocation';
-r:seeAlso :proposePoolReadGrants;
+r:seeAlso :proposePoolReadGrants, :exactProjectGrantReplay;
 c: 'In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr, JWT or SPIFFE principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Roots of the task tree grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective.';
 i: d:authority.rs, m:0002_authority.sql;
 t: pp:, de:, at:,
   q:http.rs, q:jwt.rs.
+
+:exactProjectGrantReplay a k:;
+u: :delegation;
+l: 'Recover an exact project grant after an interrupted reply';
+c: 'POST /grants?replay=exact lets an authorized issuer recover an exact live grant when a reply is lost. The request uses the same grant ID and grant parameters.';
+c: 'The service verifies the issuer and current parent grant authority. An exact replay returns the existing grant with HTTP 201. A conflict returns HTTP 409. POST /grants continues to return HTTP 409 for a duplicate ID.';
+i: d:authority.rs;
+t: q:grant_replay.rs, q:detached_claim_review.rs, qa:test_native_pool_routing.py;
+r:seeAlso :detachedReviewRoleEnrollment, :detachedReviewRoleEnrollmentChange.
 
 :federatedPools a k:;
 u: :delegation;
@@ -727,7 +736,7 @@ c: 'From the configured project, the repository supervisor runs scripts/phased-w
 i: doc:task-loop.md\#phased-coordinator-approach, <README.md>, h:scripts\/phased-worker.sh,
   h:skills\/phase-dependency-review\/SKILL.md, h:skills\/worktree-setup\/SKILL.md;
 t: q:repository_ontology.rs, qa:test_phased_worker.py, <Makefile>;
-r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :watches,
+r:seeAlso :phaseAcceptanceGates, :queue, :handoff, :claimResume, :reviewedProposals, :nativePoolTixProposalRecheck, :watches,
   :phasedProjectWorkerDefaultChange, :lostTixInvestigation, <https://github.com/Epiphytic/tixology/pull/87/files>.
 
 :lostTixInvestigation a k:;
@@ -1585,7 +1594,17 @@ i: recoveryFollowup:integrations\/agent-turn\/scripts\/build-observer.py,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
   <../cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>;
 t: <../cba387d1610950495cc5f84454555ee9aa8c74d2/qa/test_build_observer.py>, recoveryFollowup:qa\/test_build_observer.py, qa:test_build_observer.py;
-r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes.
+r:seeAlso <../../pull/37>, :agentWorkflows, :reviewedProposals, :nodes, :observeSignedNativeSlotCapacity.
+
+:observeSignedNativeSlotCapacity a k:;
+u: :observeScopedBuildActivity;
+l: 'Check signed native slot capacity before a queue wake';
+c: 'The operator patch checks each of the three configured native slots with its own signer. Count a slot as occupied when signed task status agrees with its local binding and shows a live claim for the same signer and generation. This check includes claims that use other task branches and claims that continue after the host exits for review.';
+c: 'A current claim wait needs signed completion or an exact signed release for the preceding claim to show idle capacity. A release can show idle capacity when the tix is open, awaiting review, in review, held or accepted. Compare local evidence before and after the signed read to detect a slot change.';
+c: 'Missing, stale or contradictory evidence gives unknown capacity. The sentry checks slot capacity again before a queue wake. The queue wake requires an idle sample no more than 60 seconds old. Check process and lease incidents during periodic observation.';
+i: <integrations/native-pool/slot_capacity.py>, <integrations/native-pool/monitor.patch>, <integrations/native-pool/README.md>;
+t: qa:test_native_pool_slot_capacity.py;
+r:seeAlso :signedNativeSlotCapacityChange.
 
 
 :claimResume a k:;
@@ -1632,7 +1651,17 @@ i: d:proposals.rs, d:authority.rs,
 t: qa:live_agent_workflow.py, qa:approval_tui.py, qa:approval_recovery.py, pp:,
   wp:;
 c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
-r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake.
+r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake, :nativePoolTixProposalRecheck.
+
+:nativePoolTixProposalRecheck a k:;
+u: :reviewedProposals;
+l: 'Repeat checks for pending native pool tix proposals';
+c: 'The native pool setup helper adds the monitor public key that the coordinator gives to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The helper keeps the other entries.';
+c: 'The operator patch uses the current reviewer configuration for each intake check. It checks a pending proposal again after a local deferral. If enrollment or a signed read becomes available, the reviewer can make a new independent assessment without a process restart. An evidence deferral can stay in effect while the proposal and evidence stay the same.';
+c: 'Before approval, the reviewer reads the proposal again and repeats the authorization, target version and evidence checks. It reads the signed outcome after the approval attempt. After a settled outcome, duplicate notifications cause no additional assessment or approval.';
+i: <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
+t: qa:test_native_pool_listener.py, q:repository_ontology.rs;
+r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange.
 
 :recoverReviewedTicketEdit a k:;
 u: :reviewedProposals;
@@ -1786,7 +1815,21 @@ i: h:scripts\/detached_handoff.py, h:scripts\/turn-update.py, h:scripts\/worker_
   h:README.md, cl:agent.rs, d:task_detached_review.rs, m:0045_detached_claim_review.sql;
 t: qa:agent_turn.py, qa:file_activity.py, qa:git_activity.py, qa:agent_activity.py, qa:ordinary_handoff.py, qa:ordinary-handoff.sh, q:detached_claim_review.rs, <crates/cli/tests/turn_capabilities.rs>, <.github/workflows/workflow-handoffs.yml>;
 r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordinaryWorkerHandoffReleaseChange,
+  :detachedReviewRoleEnrollment,
   <https://github.com/Epiphytic/tixology/pull/89/files>.
+
+:detachedReviewRoleEnrollment a k:;
+u: :ordinaryDetachedWorkerHandoff;
+l: 'Enroll native pool roles after detached review release';
+c: 'The native pool routing listener uses a signed detached review release after the worker lease ends. It can enroll the reviewer and operations roles when the progress turns contain no generation marker.';
+c: 'The listener compares the signed task path and current detached review record with the original claim. It compares the operation, owner, claim, generation, revision and artifact with the release receipt.';
+c: 'The listener compares the signed review queue with the retained claim scope. The scope stays available after the slot starts new work. The original worker signer reads the release receipt. Fresh enrollment requires awaiting_review or reviewing status.';
+c: 'The listener uses the existing grant authority for the exact task leaf. It gives the reviewer read and approve access. It gives operations read and write access. The two roles use different identities. The grants prevent further delegation.';
+c: 'The listener publishes the route after it verifies both role grants and confirms that the release is current. A retry uses the same grant IDs.';
+c: 'During retirement, the listener checks the exact grant ID. It can stop the role keeper after the service confirms that a grant is absent if the listener has no record of grant issuance.';
+i: <integrations/native-pool/project-routing-listener.py>, d:task_detached_review.rs;
+t: qa:test_native_pool_routing.py, q:detached_claim_review.rs;
+r:seeAlso :exactProjectGrantReplay, :detachedReviewRoleEnrollmentChange.
 
 :boundHostLeaseRenewal a k:;
 u: :hostTurnHooks;

@@ -4968,7 +4968,8 @@ ev: <pull/87/files>, c:22903260cea5b3076007f675faf3c559f9e8f0e3,
 
 :workflowRoleStartupIntakeChange a pr:;
 l: 'fix(workflow): give each agent actionable Tix intake';
-no: 91; :url <pull/91>; s: 'open';
+no: 91; :url <pull/91>; s: 'merged';
+m: c:f49e6f2f9fadccc7892d2176916ddbf39efd7c79; at: '2026-12-08T22:13:30Z'^^dt:;
 f: :freshTixIntakeChange, :phasedProjectWorkerDefaultChange;
 on: :workflowRoleStartupIntake, :boundHostIntake, :supervisedWorkerLoop, :executionTraces, :executionTraceReports, :verification, :privateRunnerFleetRecovery, rg:;
 n: 'The first input and the input after handoff orient each agent to its own role and current work, give executable scoped reads and distinguish authorized project material from pinned work instructions. Qualification checks the actual first role input and validates the advertised commands.';
@@ -5120,7 +5121,8 @@ ev: <pull/99>, <pull/99/files>, c:1d44dffaa84d00fd7021ed941f6836b1ad589428,
 
 :optionalBeadsSyncChange a pr:;
 l: 'feat(integrations): add opt-in Beads sync';
-no: 102; :url <pull/102>; s: 'open';
+no: 102; :url <pull/102>; s: 'merged';
+m: c:9f6d591ddacf146575cec80525a6c6fccb9f4076; at: '2026-12-08T23:02:19Z'^^dt:;
 i: 'optional-beads-sync';
 on: :outboundBeadsSync, :tasks, :beadsImports, rg:;
 n: 'Add a separate worker with an explicit project and tracker configuration. Read the current Tix snapshot and reconcile the selected scope. Keep tracker calls outside the Tix write path. Pass the task ID to tix status after an argument terminator. A valid task ID that starts with a hyphen is then read as a literal ID and not as an option. This record includes both ontology updates and the merge details for PR 100.';
@@ -5239,3 +5241,83 @@ n: 'Disable plugins for the disposable run. Cap the request before reading its c
 ev: c:664c68b11e1d45e9cb6d66983c5934b36f864889;
 v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI 0.174.0 runs each received three requests in 648 to 677 ms including startup and shutdown.';
 ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
+
+:history :includes :detachedReviewRoleEnrollmentChange.
+
+:detachedReviewRoleEnrollmentChange a :Change;
+l: 'Enroll independent roles after detached review release';
+i: 'pool-detached-role-enrollment-on-release';
+f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
+on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff, :exactProjectGrantReplay, :delegation, :lostTixInvestigation, rg:;
+n: 'The candidate records a detached review release for optional-beads-sync generation b224251c and operation 7489bda1. It identifies turns 891 and 894 as progress records without a generation marker. The listener required a live claim and a legacy readiness record or a generation marker. The candidate reports that the reviewer and operations grants were absent after release.';
+n: 'The candidate records restoration of both roles for the exact leaf and a signed review decision for changes. For generation c30fdaa6, the candidate identifies the marker in turn 909 as evidence that the listener enrolled both roles before release.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_routing. The candidate reports that the release-between-scans fixture failed on the previous listener because the active route was absent. It reports 11 passing tests in 0.08 s. The fixture checks a disconnect before the grant commit and a lost reply after the commit.';
+v: 'The fixture verifies both role grants and the role readbacks. It tests denial for a different scope, claim or receipt. It tests denial after reassignment and after a review decision. It also verifies the existing route and the live generation-marker path.';
+n: 'Retire a role after an interrupted grant request when the service confirms that the grant ID is absent and the local grant record does not exist. The listener can then stop the role keeper and continue retirement.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_routing qa.test_native_pool_slot_capacity. The integration worktree passed 18 tests. The retirement test checks a grant that did not commit before the route became stale.';
+v: 'Set TIXOLOGY_TEST_URL to a disposable Native SQLite or local Workerd host. Run cargo test --locked --manifest-path qa/Cargo.toml --test grant_replay. The candidate reports HTTP 409 for exact replay on the Native SQLite base and passing tests in 0.42 s on Native SQLite and 0.30 s on local Workerd.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test detached_claim_review independent_roles_enroll_and_read_back_after_detached_release with the same disposable host. This test checks late grant enrollment, exact replay and independent review. The candidate reports passes in 0.69 s on Native SQLite and 0.45 s on local Workerd.';
+ev: c:dde00732350e590b701260b8d298b8294f33cc44, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=890>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=908>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-detached-role-enrollment-on-release/turns?after=929>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-detached-role-enrollment-on-release/turns?after=935>,
+  <blob/main/integrations/native-pool/project-routing-listener.py>, qa:test_native_pool_routing.py,
+  <blob/main/crates/domain/src/authority.rs>, test:grant_replay.rs, test:detached_claim_review.rs,
+  st:, ht:, ot:.
+
+:requireCurrentSignedReleaseForDetachedRoleEnrollment a d:;
+l: 'Use the current signed release for detached role enrollment';
+in: :detachedReviewRoleEnrollmentChange;
+on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff;
+n: 'Use the signed release receipt for the original claim. Compare it with the current detached review record before the listener issues a grant. Use the existing exact leaf scope and the existing reviewer and operations grant actions. Keep the same grant IDs for a retry.';
+ev: <blob/main/integrations/native-pool/project-routing-listener.py>, qa:test_native_pool_routing.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>.
+
+:recoverExactProjectGrantAfterReplyLoss a d:;
+l: 'Recover the same project grant after a lost reply';
+in: :detachedReviewRoleEnrollmentChange;
+on: :exactProjectGrantReplay, :delegation, :detachedReviewRoleEnrollment;
+n: 'Use the same grant ID and parameters for a retry. Require current parent grant authority. Return the existing grant only when the issuer and grant parameters agree.';
+ev: <blob/main/crates/domain/src/authority.rs>, test:grant_replay.rs,
+  test:detached_claim_review.rs, qa:test_native_pool_routing.py.
+
+:history :includes :signedNativeSlotCapacityChange.
+
+:signedNativeSlotCapacityChange a :Change;
+l: 'Check native slot capacity before waking for open work';
+i: 'pool-observer-signed-capacity-undercount';
+f: :scopedBuildObservationChange, :lostTixInvestigationChange;
+on: :observeSignedNativeSlotCapacity, :observeScopedBuildActivity, rg:;
+n: 'Use a signed task status read from each slot signer to check its current claim across task branches. A retained review claim occupies a slot. Require current local claim-wait evidence and signed settlement of the preceding claim to establish idle capacity. Treat missing or stale evidence as unknown. Keep periodic checks and process and lease alerts.';
+n: 'Supply an operator patch for the private observer and sentry. Application to the live monitor remains with the operator.';
+n: 'Check the exact release receipt when signed status shows awaiting_review, reviewing, held or accepted. Task status alone gives no proof of idle capacity for these states.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_slot_capacity. Six tests passed on the integration worktree. The detached release test checks each of the four review and hold states with and without a release receipt.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the capability, evidence and history links in both graphs.';
+ev: c:06603d20096fe5dcd75d479393df48a76e0323c0, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-capacity-undercount>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch,
+  b:integrations\/native-pool\/README.md, qa:test_native_pool_slot_capacity.py, st:, ht:, ot:.
+
+:history :includes :nativePoolTixProposalRecheckChange.
+
+:nativePoolTixProposalRecheckChange a :Change;
+l: 'Repeat intake checks after a native pool tix proposal deferral';
+i: 'reviewer-retry-deferred-intake';
+on: :nativePoolTixProposalRecheck, :reviewedProposals, :phasedCoordinatorGuidance, rg:;
+n: 'The candidate records proposer_not_enrolled for monitor proposal 325661f7. On later queue reads, the reviewer skipped the proposal because its ID was in the seen set.';
+n: 'Supply the operator patch and the setup helper for the monitor public key. The dev canary remains pending. The candidate reports that the reviewer session returned Operation not permitted before the dev read.';
+v: 'Apply the patch to a disposable copy of the private listener. Set NATIVE_POOL_LISTENER to the path of the patched copy. Run python3 -B -m unittest qa.test_native_pool_listener.';
+v: 'The isolated listener fixture simulates the reviewer commands. It tests monitor enrollment after a deferral, read recovery and duplicate notification after settlement. It also tests a change to enrollment or target version before approval.';
+v: 'The fixture checks a new assessment after an evidence change and a signed outcome read after loss of the approval response. The setup test checks repeated enrollment and the exact monitor scope.';
+ev: c:e62caacb7967203ef953f4d37f8613bb7c96d4ae, <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=957>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=958>,
+  b:deploy\/native-pool\/enroll-monitor.py, b:deploy\/native-pool\/reviewer-intake.patch,
+  b:deploy\/native-pool\/README.md, qa:test_native_pool_listener.py, st:, ht:, ot:.
+
+:recheckPendingNativePoolTixProposals a d:;
+l: 'Use current intake evidence for each pending tix proposal';
+in: :nativePoolTixProposalRecheckChange;
+on: :nativePoolTixProposalRecheck, :reviewedProposals;
+n: 'A recoverable intake deferral leaves the proposal eligible for a new assessment. A signed settled outcome ends local assessment of that proposal. A new approval attempt uses the current proposal, authorization, target version and evidence.';
+ev: b:deploy\/native-pool\/reviewer-intake.patch, qa:test_native_pool_listener.py.
