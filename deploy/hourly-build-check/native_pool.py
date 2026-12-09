@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import ctypes
 from datetime import datetime
 import errno
+from hashlib import sha256
 from urllib.parse import unquote, urlsplit
 import importlib
 import json
@@ -192,8 +193,7 @@ def verify_host(processes, broker_pid, receipt, binding, binding_path, environme
     return "live", host, actual
 
 
-def work_command(command, worktree=None):
-    """Return the category of a direct build, test, or diagnostic command."""
+def direct_command_words(command):
     if isinstance(command, list) and all(isinstance(part, str) for part in command):
         command = shlex.join(command)
     if not isinstance(command, str):
@@ -208,7 +208,16 @@ def work_command(command, worktree=None):
         return None
     exe, args = Path(words[0]).name, words[1:]
     if exe in {"bash", "sh", "zsh"} and len(args) == 2 and args[0] in {"-c", "-lc"}:
-        return work_command(args[1], worktree)
+        return direct_command_words(args[1])
+    return words
+
+
+def work_command(command, worktree=None):
+    """Return the category of a direct build, test, or diagnostic command."""
+    words = direct_command_words(command)
+    if not words:
+        return None
+    exe, args = Path(words[0]).name, words[1:]
     for arg in args:
         if (re.search(r"[$`\n]", arg) or arg and all(c in ";&|()<>" for c in arg)
                 or arg in {"--version", "--help", "-V", "-h"}):
@@ -352,6 +361,9 @@ def transcript_activity(path, worktree, birth, now, enrolled=None):
             if (operation and isinstance(output, str) and OUTPUT[operation].search(output)
                     and (latest is None or stamp > latest["command_at"])):
                 latest = {"command_at": stamp, "operation": operation}
+                if operation == "test" and item["status"] == "completed" and item["exit_code"] == 0:
+                    command = shlex.join(direct_command_words(item["command"]))
+                    latest.update(test_sha256=sha256(command.encode()).hexdigest(), test_started_at=started / 1000)
         except (AttributeError, KeyError, OverflowError, OSError, TypeError, ValueError):
             continue
     return latest
@@ -634,21 +646,30 @@ exec "$@" --debug request GET "$route"
                 observed_at=observed_at, state="incomplete" if summary["remaining"] else "complete")
 
 
-def waiting_for_review(read, binding, since):
+def waiting_for_review(read, binding, since, *, authority=None, activity=None, now=None):
     """Check the exact current structured readiness and the legacy signed marker."""
     cursor = 0
     readiness = None
     legacy = False
+    assignments = []
     for _ in range(10):
         page = read("comments", binding["ticket"], "--after", str(cursor))
         if not isinstance(page["updates"], list):
             raise ValueError("invalid signed comments")
         for item in page["updates"]:
-            if item.get("task_id") != binding["ticket"] or item.get("owner") != binding["signer"]:
+            if item.get("task_id") != binding["ticket"]:
+                continue
+            if (isinstance(authority, str) and KEY.fullmatch(authority) and item.get("owner") == authority
+                    and authority != binding["signer"] and item.get("kind") == "comment"):
+                for line in (item.get("comment") or "").splitlines():
+                    fields = line.split()
+                    if fields[:2] == ["HOURLY", "MILESTONE"]:
+                        assignments.append((item, fields[2:]))
+            if item.get("owner") != binding["signer"]:
                 continue
             if ((item.get("review_ready") or {}).get("generation") == binding["generation"]
                     and item.get("claim_id") == binding["claim"]):
-                readiness = item["turn_id"]
+                readiness = item
             if (item.get("kind") == "comment" and type(item.get("recorded_at")) is int
                     and item["recorded_at"] >= since
                     and re.match(r"^READY FOR REVIEW(?:\s|$)", item.get("comment") or "")):
@@ -663,16 +684,37 @@ def waiting_for_review(read, binding, since):
         raise ValueError("signed comments coverage incomplete")
     if readiness is None:
         return legacy
-    if not re.fullmatch(r"review-ready:[a-f0-9]{64}", readiness):
+    readiness_id = readiness["turn_id"]
+    if not re.fullmatch(r"review-ready:[a-f0-9]{64}", readiness_id):
         raise ValueError("invalid review readiness ID")
-    receipt = read("request", "GET", f"/tasks/{binding['ticket']}/review-readiness/{readiness}")
+    receipt = read("request", "GET", f"/tasks/{binding['ticket']}/review-readiness/{readiness_id}")
     if (receipt["task_id"], receipt["owner"], receipt["claim_id"], receipt["generation"],
             receipt["turn_id"]) != (binding["ticket"], binding["signer"], binding["claim"],
-                                    binding["generation"], readiness):
+                                    binding["generation"], readiness_id):
         raise ValueError("review readiness mismatch")
     if receipt.get("current") is not True:
         raise ValueError("review readiness changed")
-    return (receipt["disposition"] or {}).get("decision") != "changes_requested"
+    disposition = receipt["disposition"]
+    if disposition is not None:
+        return disposition.get("decision") != "changes_requested"
+    if legacy or not activity or now is None:
+        return True
+    matches = [(item, fields) for item, fields in assignments if fields[:1] == [readiness_id]]
+    if len(matches) != 1:
+        return True
+    item, fields = matches[0]
+    if len(fields) != 3 or not TICKET.fullmatch(fields[1]) or not KEY.fullmatch(fields[2]):
+        return True
+    sequence, stamp = item.get("sequence"), item.get("recorded_at")
+    ready_sequence, ready_stamp = readiness.get("sequence"), readiness.get("recorded_at")
+    started, finished = activity.get("test_started_at"), activity.get("command_at")
+    return not (
+        all(type(value) is int for value in (sequence, stamp, ready_sequence, ready_stamp))
+        and sequence > ready_sequence and stamp >= ready_stamp
+        and type(started) in (int, float) and type(finished) in (int, float)
+        and max(stamp + 1, since, now - COMMAND_WINDOW) <= started <= finished <= now
+        and activity.get("test_sha256") == fields[2]
+    )
 
 
 class Pool:
@@ -966,8 +1008,11 @@ class Pool:
                     return row, settled
                 activity = self.activity(read, host, actual, binding, slot)
                 if activity:
-                    row.update(activity)
-                    if waiting_for_review(read, binding, host["birth"]):
+                    row.update(command_at=activity["command_at"], operation=activity["operation"])
+                    authority = self.config.get("milestone_assignment_author")
+                    if waiting_for_review(read, binding, host["birth"],
+                                          authority=authority,
+                                          activity=activity, now=time.time()):
                         row["role_work"] = "claim_review_pending"
                 # Re-read both the signed claim and the process after collecting
                 # activity. Avoid certifying a process that changed during a read.

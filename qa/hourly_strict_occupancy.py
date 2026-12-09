@@ -263,6 +263,50 @@ class StrictOccupancyTests(unittest.TestCase):
                 self.assertTrue(hasattr(native, "waiting_for_review"), "signed readiness reader absent")
                 self.assertEqual(native.waiting_for_review(read, BINDING, NOW - 60), waiting)
 
+    def test_pending_readiness_requires_exact_later_milestone_and_fresh_test(self):
+        authority = "d" * 64
+        digest = "e" * 64
+        readiness = {
+            "task_id": "build", "owner": OWNER, "turn_id": "review-ready:" + "a" * 64,
+            "claim_id": BINDING["claim"], "review_ready": {"generation": GEN},
+            "sequence": 1, "recorded_at": NOW - 50,
+        }
+        assignment = {
+            "task_id": "build", "owner": authority, "kind": "comment",
+            "sequence": 2, "recorded_at": NOW - 40,
+            "comment": f"HOURLY MILESTONE {readiness['turn_id']} workflow-inventory {digest}",
+        }
+        test = {"test_sha256": digest, "test_started_at": NOW - 30, "command_at": NOW - 2}
+        cases = [
+            ("assigned", [assignment], test, None, False),
+            ("waiting", [], test, None, True),
+            ("ambiguous", [assignment, dict(assignment, sequence=3)], test, None, True),
+            ("poll only", [assignment], {}, None, True),
+            ("legacy marker", [assignment, dict(readiness, kind="comment", review_ready=None,
+                                                 comment="READY FOR REVIEW")], test, None, True),
+            ("stale", [assignment], dict(test, command_at=NOW - 3000), None, True),
+            ("started before assignment", [assignment], dict(test, test_started_at=NOW - 41), None, True),
+            ("same timestamp second", [assignment], dict(test, test_started_at=NOW - 39.5), None, True),
+            ("unrelated test", [assignment], dict(test, test_sha256="f" * 64), None, True),
+            ("unrelated ticket", [dict(assignment, task_id="other")], test, None, True),
+            ("wrong authority", [dict(assignment, owner=OWNER)], test, None, True),
+            ("deferred", [assignment], test, {"decision": "deferred"}, True),
+            ("older assignment", [dict(assignment, sequence=0)], test, None, True),
+            ("unrelated readiness", [dict(assignment, comment=assignment["comment"].replace("a" * 64, "b" * 64))],
+             test, None, True),
+        ]
+        for label, assignments, evidence, disposition, waiting in cases:
+            with self.subTest(label=label):
+                def read(*args):
+                    if args == ("comments", "build", "--after", "0"):
+                        return {"updates": [readiness, *assignments], "next_cursor": None}
+                    self.assertEqual(args, ("request", "GET", "/tasks/build/review-readiness/" + readiness["turn_id"]))
+                    return {**readiness, "generation": GEN, "current": True, "disposition": disposition}
+
+                self.assertEqual(native.waiting_for_review(
+                    read, BINDING, NOW - 60, authority=authority, activity=evidence, now=NOW,
+                ), waiting)
+
     def test_upgraded_watchdog_rejects_legacy_success(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)
@@ -466,15 +510,22 @@ class ActivityContractTests(unittest.TestCase):
                                  aggregated_output="running 1 test\ntest task_case ... ok\ntest result: ok.",
                              )),
             )
-            for fields in ({}, {"cwd": root.as_uri()}, {"aggregated_output": ""},
+            wrapped = {"command": ["/bin/bash", "-lc", "cargo  test --test builder"]}
+            failed = {"status": "failed", "exit_code": 1}
+            for fields in ({}, wrapped, failed, {"cwd": root.as_uri()}, {"aggregated_output": ""},
                            {"cwd": "file://other-host" + root.as_posix()}, {"cwd": "/another/worktree"},
                            {"command": ["cargo", "test", "--manifest-path=/another/worktree/Cargo.toml"]}):
                 with self.subTest(fields=fields):
                     item = dict(event["payload"]["item"], **fields)
                     record = dict(event, payload=dict(event["payload"], item=item))
                     path.write_text(json.dumps(record) + "\n")
-                    valid = not fields or fields == {"cwd": root.as_uri()}
+                    valid = fields in ({}, wrapped, failed, {"cwd": root.as_uri()})
                     expected = {"command_at": 1_796_802_784.114, "operation": "test"} if valid else None
+                    if valid and fields != failed:
+                        expected.update(
+                            test_sha256="eff8a265dc7e2583274d539866a90a19725b6ce686929e4a0d67d0f0b3cc0d41",
+                            test_started_at=1_796_802_783.105,
+                        )
                     self.assertEqual(native.transcript_activity(path, root.resolve(), NOW - 200, NOW), expected)
             path.write_text(json.dumps(event) + "\n")
             self.assertIsNone(native.transcript_activity(path, root.resolve(), 1_796_802_783.2, NOW))

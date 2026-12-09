@@ -3,6 +3,7 @@
 from copy import deepcopy
 from pathlib import Path
 import subprocess
+from hashlib import sha256
 import json
 import os
 import shlex
@@ -181,7 +182,8 @@ class EvidenceTests(unittest.TestCase):
                     event("cargo test", "failed", 5, 127)]
             trace.write_text("".join(json.dumps(row) + "\n" for row in rows))
             self.assertEqual(native.transcript_activity(trace, root.resolve(), NOW, NOW + 5),
-                             {"command_at": NOW + 2, "operation": "test"})
+                             {"command_at": NOW + 2, "operation": "test", "test_started_at": NOW + 1.95,
+                              "test_sha256": sha256(b"cargo test").hexdigest()})
 
     def test_match_rollout_through_exact_stdout_and_thread_birth(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -318,8 +320,8 @@ class OperatorTests(unittest.TestCase):
                     successor.stdout.close()
 
     def test_normal_coordinator_entry_point_with_scoped_fixture(self):
-        for noop in (True, False):
-            with self.subTest(noop=noop), tempfile.TemporaryDirectory() as directory:
+        for noop, readiness_state in ((True, None), (False, None), (False, "waiting"), (False, "assigned")):
+            with self.subTest(noop=noop, readiness=readiness_state), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
                 state = root / "state"
                 state.mkdir()
@@ -344,6 +346,19 @@ class OperatorTests(unittest.TestCase):
                                             generation=binding["generation"], expires_at=int(time.time()) + 900)
                     for binding in (old, new)
                 }
+                authority = "a" * 64
+                readiness_id = "review-ready:" + "b" * 64
+                stamp = int(time.time()) - 3
+                readiness = dict(task_id="next", owner=OWNER, claim_id=new["claim"],
+                                 turn_id=readiness_id, sequence=1, recorded_at=stamp - 1,
+                                 review_ready={"generation": new["generation"]})
+                test_command = shlex.join([sys.executable, "-B", "-m", "unittest", "test_checkout"])
+                digest = sha256(test_command.encode()).hexdigest()
+                assignment = dict(task_id="next", owner=authority, kind="comment", sequence=2, recorded_at=stamp,
+                                  comment=f"HOURLY MILESTONE {readiness_id} artifact-test {digest}")
+                updates = [readiness] if readiness_state else []
+                if readiness_state == "assigned":
+                    updates.append(assignment)
                 signed_path = root / "signed.json"
                 sign(signed_path, dict(status=statuses, successor=new,
                                        ready=[dict(id="next", path="/task/fixture/next/", status="ready")]))
@@ -377,13 +392,17 @@ class OperatorTests(unittest.TestCase):
                         if args == ("ready",):
                             return data["ready"]
                         if args == ("comments", "next", "--after", "0"):
-                            return {"updates": [], "next_cursor": None}
+                            return {"updates": updates, "next_cursor": None}
+                        if args == ("request", "GET", f"/tasks/next/review-readiness/{readiness_id}"):
+                            return {**readiness, "current": True, "generation": new["generation"],
+                                    "disposition": None}
                         if args == ("request", "GET", "/tasks/build/revision/effective"):
                             return {"task": {"id": "build"}, "completion": data["completion"]}
                         raise ValueError("unexpected fixture signed read")
 
                 pool = object.__new__(native.Pool)
                 pool.state, pool.root, pool.guardian = state, slot.parent, Guardian()
+                pool.config = {"milestone_assignment_author": authority}
                 pool.executable = actual_info(os.getpid())["executable"]
                 pool.check_signer = lambda identity: self.assertEqual(identity["public_key"], OWNER)
                 process_file = root / "broker.json"
@@ -414,10 +433,11 @@ class OperatorTests(unittest.TestCase):
                     try:
                         result = hourly.cycle(state, observation, coordinator, finish=coordinator.finish)
                         self.assertEqual(hourly.read_json(state / "observed.json")["slots"][0]["host_state"], "dead")
-                        self.assertEqual(result["state"], "unresolved" if noop else "productive")
+                        expected = "unresolved" if noop or readiness_state == "waiting" else "productive"
+                        self.assertEqual(result["state"], expected)
                         self.assertEqual(result["operator_exit"], 0)
                         self.assertEqual((root / "operator-calls").read_text().splitlines(), ["coordinator"])
-                        self.assertIn("unresolved" if noop else "productive", (state / "latest.md").read_text())
+                        self.assertIn(expected, (state / "latest.md").read_text())
                         if noop:
                             self.assertFalse(process_file.exists())
                             self.assertEqual(hourly.read_json(state / "observed-post.json")["slots"][0]["host_state"], "dead")

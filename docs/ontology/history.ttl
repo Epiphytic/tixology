@@ -5611,6 +5611,26 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolle
   <blob/main/deploy/hourly-build-check/README.md>,
   <blob/main/deploy/hourly-build-check/native_pool.py>, qa:hourly_strict_occupancy.py.
 
+:history :includes :hourlyDistinctMilestoneWorkChange.
+
+:hourlyDistinctMilestoneWorkChange a pr:;
+l: 'fix(ops): verify newly assigned work while a prior submission awaits review';
+no: 130; :url <pull/130>; s: 'merged'; m: c:d766a7617c5f5fc10dd11dd7355ecc5ba7784ee9; at: '2026-12-09T09:25:13Z'^^dt:; n: 'PR 130 merged into the PR 116 hourly supervision branch.'; ev: <pull/130/files>, <pull/116>, c:b906aaaf8e18754461d70d35d94c42a984568d1a;
+i: 'pool-slot2-host-exit-20261209-21c98edc';
+f: :hourlyBuildSupervisionChange;
+on: :hourlyBuildSupervision, :hourlyDistinctMilestoneWork;
+n: 'The slot 2 claim had current review readiness 1211. Coordinator comment 1299 assigned separate work. Worker update 1309 reported the tested artifact for that assignment. The hourly check treated the entire claim generation as pending review.';
+n: 'Use a signed declaration from the configured coordinator to identify the pending readiness, separate milestone and exact test. Count only a successful test that the live host started after the assignment in the bound worktree. Keep review readiness in the signed record.';
+v: 'Run python3 -B qa/hourly_strict_occupancy.py. Check that later work can count during an undisposed review. Check that ambiguous assignments, polling, stale tests and unrelated tests leave the slot unresolved.';
+v: 'Run python3 -B qa/hourly_build_supervision.py. The coordinator fixture starts a worker process and reads its test output. A worker that waits for review leaves the result unresolved. A worker that passes the test for a separate signed assignment can meet the occupancy check.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-host-exit-20261209-21c98edc/turns?after=1312>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1210>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1298>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1308>,
+  c:54a7b414258bb1ada72f7a43b62ebcfa500d062e,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, <blob/main/deploy/hourly-build-check/README.md>,
+  qa:hourly_strict_occupancy.py, qa:hourly_build_supervision.py, st:, ht:.
+
 :history :includes :hourlyVerifierWatchdogUpgradeChange.
 
 :hourlyVerifierWatchdogUpgradeChange a pr:;
