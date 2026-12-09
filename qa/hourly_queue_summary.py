@@ -316,5 +316,191 @@ class CompletionTests(unittest.TestCase):
             subprocess.run([sys.executable, "-B", "-c", command, str(NOW)], cwd=target, check=True)
 
 
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        fixture = tempfile.TemporaryDirectory()
+        self.addCleanup(fixture.cleanup)
+        self.root = Path(fixture.name)
+        self.state = self.root / "state"
+        self.state.mkdir(mode=0o700)
+        self.config = self.state / "supervision-config.json"
+        self.legacy = (b'{ "queue_root":"/task/old/", "builder_capacity":7,\n'
+                       b'  "approval_roles":["operations"], "other":{"enabled":true} }\n\n')
+        self.installer = Path(native.__file__).with_name("install.py")
+        self.reader_args = self.options()
+
+    def options(self, **changes):
+        reader = READER | changes
+        return ["--queue-reader", *(reader[name] for name in
+                                    ("origin", "project", "profile", "public_key"))]
+
+    def run_installer(self, *args, prefix=(), target=None):
+        return subprocess.run([sys.executable, "-B", *prefix, self.installer, target or self.state, *args],
+                              capture_output=True, text=True, timeout=10)
+
+    def install(self, *args):
+        result = self.run_installer(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return Path(result.stdout.strip())
+
+    def test_fresh_opt_in_configures_reader_and_restore_removes_new_config(self):
+        self.install()
+        self.assertFalse(self.config.exists())
+        backup = self.install(*self.reader_args)
+        self.assertEqual(json.loads(self.config.read_bytes()), {"queue_reader": READER})
+        self.install("--restore", backup)
+        self.assertFalse(self.config.exists())
+
+    def test_upgrade_preserves_other_settings_and_restore_recovers_exact_bytes(self):
+        self.config.write_bytes(self.legacy)
+        backup = self.install(*self.reader_args)
+        self.assertEqual(json.loads(self.config.read_bytes()), json.loads(self.legacy) | {"queue_reader": READER})
+        self.install("--restore", backup)
+        self.assertEqual(self.config.read_bytes(), self.legacy)
+
+    def test_opt_in_replaces_only_the_previous_reader(self):
+        original = json.loads(self.legacy) | {"queue_reader": READER | {"profile": "old-reader"}}
+        self.config.write_text(json.dumps(original))
+        self.install(*self.reader_args)
+        self.assertEqual(json.loads(self.config.read_bytes()), original | {"queue_reader": READER})
+
+    def test_routine_install_and_restore_preserve_config_bytes(self):
+        prior = self.legacy
+        self.config.write_bytes(prior)
+        backup = self.install()
+        self.assertEqual(self.config.read_bytes(), prior)
+        self.config.write_bytes(prior + b"\n")
+        self.install("--restore", backup)
+        self.assertEqual(self.config.read_bytes(), prior + b"\n")
+
+    def test_repeat_opt_in_preserves_config_bytes_and_inode(self):
+        self.install(*self.reader_args)
+        prior = self.config.read_bytes()
+        inode = self.config.stat().st_ino
+        self.install(*self.reader_args)
+        self.assertEqual(self.config.read_bytes(), prior)
+        self.assertEqual(self.config.stat().st_ino, inode)
+
+    def test_invalid_reader_leaves_config_intact(self):
+        self.config.write_bytes(self.legacy)
+        for changes, error in (
+            ({"origin": READER["origin"] + "/"}, "origin"),
+            ({"origin": "https://tix.epiphytic.org"}, "origin"),
+            ({"project": "Tixology"}, "project"),
+            ({"profile": ""}, "profile"),
+            ({"profile": "reader/other"}, "profile"),
+            ({"profile": "x" * 129}, "profile"),
+            ({"public_key": "b" * 63}, "public key"),
+            ({"public_key": "B" * 64}, "public key"),
+            ({"public_key": "g" * 64}, "public key"),
+        ):
+            with self.subTest(changes=changes):
+                result = self.run_installer(*self.options(**changes))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"queue reader {error}", result.stderr)
+                self.assertEqual(self.config.read_bytes(), self.legacy)
+                self.assertFalse((self.state / "check.sh").exists())
+        misplaced_option = self.run_installer(*self.options(profile="-option"))
+        self.assertNotEqual(misplaced_option.returncode, 0)
+        self.assertIn("argument --queue-reader", misplaced_option.stderr)
+        self.assertEqual(self.config.read_bytes(), self.legacy)
+
+    def test_invalid_existing_config_leaves_bytes_intact(self):
+        for prior in (b"{", b"null", b"[]", b'{"builder_capacity":3,"builder_capacity":7}'):
+            with self.subTest(prior=prior):
+                self.config.write_bytes(prior)
+                result = self.run_installer(*self.reader_args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("invalid supervision configuration", result.stderr)
+                self.assertEqual(self.config.read_bytes(), prior)
+                self.assertFalse((self.state / "check.sh").exists())
+
+    def test_config_commit_failure_keeps_previous_config_and_managed_files(self):
+        self.config.write_bytes(self.legacy)
+        check = self.state / "check.sh"
+        check.write_bytes(b"previous check\n")
+        # Run the real entry point and inject an error at the final filesystem operation.
+        run_with_failed_replace = """
+import os, runpy, sys
+from pathlib import Path
+sys.argv.pop(0)
+installer = sys.argv[0]
+sys.path.insert(0, str(Path(installer).parent))
+replace = os.replace
+config = Path(sys.argv[1]).resolve() / "supervision-config.json"
+def fail_config_replace(source, target, *args, **kwargs):
+    if Path(target) == config:
+        raise OSError("fixture failed config commit")
+    return replace(source, target, *args, **kwargs)
+os.replace = fail_config_replace
+runpy.run_path(installer, run_name="__main__")
+"""
+        result = self.run_installer(*self.reader_args, prefix=("-c", run_with_failed_replace))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fixture failed config commit", result.stderr)
+        self.assertEqual(self.config.read_bytes(), self.legacy)
+        self.assertEqual(check.read_bytes(), b"previous check\n")
+        self.assertFalse((self.state / "native_pool.py").exists())
+
+    def test_opt_in_rejects_config_and_state_directory_symlinks(self):
+        destination = self.root / "external-config.json"
+        for dangling in (False, True):
+            with self.subTest(dangling=dangling):
+                if not dangling:
+                    destination.write_bytes(self.legacy)
+                self.config.symlink_to(destination)
+                try:
+                    result = self.run_installer(*self.reader_args)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("symbolic link", result.stderr)
+                    self.assertTrue(self.config.is_symlink())
+                    if dangling:
+                        self.assertFalse(destination.exists())
+                    else:
+                        self.assertEqual(destination.read_bytes(), self.legacy)
+                finally:
+                    if not dangling:
+                        destination.unlink()
+                    self.config.unlink()
+        alias = self.root / "alias"
+        alias.symlink_to(self.state)
+        result = self.run_installer(*self.reader_args, target=alias)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symbolic link", result.stderr)
+        self.assertFalse(self.config.exists())
+
+    def test_restore_rejects_symlink_at_config_destination(self):
+        backup = self.install(*self.reader_args)
+        destination = self.root / "external-config.json"
+        destination.write_bytes(self.legacy)
+        self.config.unlink()
+        self.config.symlink_to(destination)
+        result = self.run_installer("--restore", backup)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symbolic link", result.stderr)
+        self.assertTrue(self.config.is_symlink())
+        self.assertEqual(destination.read_bytes(), self.legacy)
+
+    def test_restore_rejects_symlink_or_modified_backup_config(self):
+        self.config.write_bytes(self.legacy)
+        backup = self.install(*self.reader_args)
+        installed = self.config.read_bytes()
+        backup_config = backup / self.config.name
+        destination = self.root / "external-config.json"
+        destination.write_bytes(self.legacy)
+        backup_config.unlink()
+        backup_config.symlink_to(destination)
+        result = self.run_installer("--restore", backup)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symbolic link", result.stderr)
+        self.assertEqual(self.config.read_bytes(), installed)
+        backup_config.unlink()
+        backup_config.write_bytes(self.legacy + b"\n")
+        result = self.run_installer("--restore", backup)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("configuration hash differs", result.stderr)
+        self.assertEqual(self.config.read_bytes(), installed)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -81,27 +81,26 @@ configuration changes. The `approval_roles` field lists the approved native
 role directories. The `builder_capacity` field gives the number of builder
 slots. Its default value is 3. Set this field to the native pool capacity.
 
-Set `queue_reader` in `supervision-config.json` to use the project queue
-summary. Use a native Nostr profile that belongs to the coordinator or to a
-reader with current READ access to `/task/`. Make sure that the job user can
-open the profile without a prompt.
+To use the project queue summary, add `--queue-reader` to the install
+command in step 3. Use the approved native Nostr profile and its public key.
+The profile must have current READ access to `/task/`. Make sure that the
+job user can open the profile without a prompt.
 
-```json
-{
-  "queue_reader": {
-    "origin": "https://tix.dev.epiphytic.org",
-    "project": "tixology",
-    "profile": "project-queue-reader",
-    "public_key": "<64 lowercase hexadecimal digits>"
-  }
-}
+```sh
+queue_reader_profile='APPROVED_PROFILE'
+queue_reader_public_key='APPROVED_PUBLIC_KEY'
+/usr/bin/python3 -B deploy/hourly-build-check/install.py "$state" \
+  --queue-reader https://tix.dev.epiphytic.org tixology \
+  "$queue_reader_profile" "$queue_reader_public_key"
 ```
 
-Replace the example profile and public key with the approved reader values.
-Keep other approved fields in the file. The installer keeps this file during
-installation and restore. On upgrade, add `queue_reader`. Keep the old
-`queue_root` field if you can restore a version that uses it. The new
-observer ignores `queue_root`.
+Replace `APPROVED_PROFILE` and `APPROVED_PUBLIC_KEY` with the approved values.
+The public key must have 64 lowercase hexadecimal digits. The installer
+sets `queue_reader` in `supervision-config.json`. It keeps the other fields,
+including `builder_capacity` and `queue_root`. The new observer ignores
+`queue_root`. A regular install without this option keeps the configuration
+file as it is. A repeat install with the same reader also keeps the file
+as it is.
 
 The observer gives the signing session and the request the dev origin and
 project. It checks the public key in the same session. The session and
@@ -144,3 +143,9 @@ Wait for the hourly job to stop. Use the backup path from the installer.
 
 The restore keeps the evidence from the last run. The backup contains the
 observation files from before installation for comparison.
+
+If the installer changed `queue_reader`, its backup records the previous
+configuration. Restore that backup to get the exact previous file. If the
+install created the configuration file, this restore removes the file.
+Backups from a regular install keep the current configuration in place
+during restore.
