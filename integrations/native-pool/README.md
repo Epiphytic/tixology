@@ -330,3 +330,54 @@ Verify both installations on disposable copies of their source directories.
 python3 qa/test_native_pool_observer_layout.py "$legacy_monitor" "$registered_monitor"
 python3 qa/test_native_pool_observer_sweep.py --monitor-dir "$legacy_monitor" --registered-monitor-dir "$registered_monitor"
 ```
+
+## Start a claim wait after a detached successor
+
+Use this recovery when the original lease has expired and the successor has
+submitted the same tix for detached review. Keep the original slot and its
+activity state. The immutable receipt must be readable with the successor
+signer. The current signed status must show the same task path and
+`awaiting_review`.
+
+Prepare a separate numbered slot outside the guardian's current builder roster.
+For a three-builder roster, use slot 4 or higher.
+For a five-builder roster, use slot 6 or higher.
+Use a clean checkout of the same Git repository. Use the original slot signer. Give the slot its own
+credential keeper and a private `activity-state` directory. Do not copy an
+activity outbox into this directory. The normal launcher starts the claim wait
+with this state directory.
+
+Stop the guardian before you install or run the recovery command. Use an
+approved runtime directory. Install the recovery command from this checkout.
+
+```sh
+python3 -B deploy/native-pool/install-detached-reassignment.py "$pool_dir"
+python3 -B "$pool_dir/detached_reassignment.py" --help
+```
+
+Use full values from the signed status, immutable receipt, and retained
+records. Supply the activity tix that owns the stale record. This can differ
+from the expired tix. Use the SHA-256 of the UTF-8 representation of the
+one-row SQLite result list, including its sequence, run, kind, body, time,
+delivery state, and reason. Keep the row body private. Run the command with
+`--check` to verify the evidence. Run the same command without `--check` to
+start the claim wait.
+
+Restart the guardian after the command exits. The reservation prevents the
+guardian from starting the original slot. If launch fails after reservation,
+check the new process and signed claim before any further attempt. Keep both
+reservations and the original evidence during that check.
+
+Run the installer with `--rollback` to remove the recovery code before
+activation. Rollback requires a stopped guardian and no launch reservations.
+
+Run the fixture below with a disposable server and CLI. Repeat it with
+`DETACHED_RECOVERY_TEST_HOST=workerd` for the local Worker. Set
+`DETACHED_RECOVERY_TEST_WORKER_CONFIG` if you use a prebuilt Worker bundle.
+
+```sh
+DETACHED_RECOVERY_TEST_HOST=native \
+DETACHED_RECOVERY_TEST_CLI="$test_cli" \
+DETACHED_RECOVERY_TEST_NATIVE="$test_native" \
+python3 -B -m unittest qa.test_native_pool_detached_reassignment
+```

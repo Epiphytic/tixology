@@ -1,0 +1,391 @@
+"""Exercise the detached successor recovery fences with fixed observations."""
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/native-pool"))
+import detached_reassignment as recovery
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.ticket = "old-task"
+        self.path = "/task/old-task/"
+        self.old = dict(ticket=self.ticket, path=self.path, owner="a" * 64,
+                        generation="b" * 64, expires_at=10)
+        self.expected = dict(owner="c" * 64, generation="d" * 64, claim_id="e" * 64,
+                             operation_id="f" * 64, artifact_head="1" * 40, revision=2)
+        self.status = dict(id=self.ticket, path=self.path, status="awaiting_review")
+        self.receipt = dict(self.expected, task_id=self.ticket, state="awaiting_review",
+                            handoff_operation_id=self.expected["operation_id"], released=True)
+        self.body = '{"run_id":"old-run","events":[]}'
+        self.database = self.root / "queue.sqlite3"
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.executescript("""
+                CREATE TABLE runs(id, origin, signer, project, task);
+                CREATE TABLE queue(sequence, run, kind, body, observed_at, delivery, reason);
+                CREATE TABLE overflow(count);
+            """)
+            db.execute("INSERT INTO runs VALUES (?,?,?,?,?)",
+                       ("old-run", recovery.ORIGIN, self.old["owner"], "tixology", "activity-task"))
+            db.executemany("INSERT INTO queue VALUES (?,?,?,?,?,?,?)", [
+                (1, "old-run", "run_start", "{}", 7, "accepted", None),
+                (2, "old-run", "run_end", self.body, 8, "undelivered", "action_stale_claim"),
+            ])
+
+    def check_receipt(self):
+        return recovery.exact_release(self.old, self.expected, self.status, self.receipt, 11)
+
+    def test_exact_successor(self):
+        self.assertTrue(self.check_receipt())
+        for field in ("owner", "generation", "claim_id", "operation_id", "artifact_head", "revision", "released"):
+            with self.subTest(field=field):
+                before = self.receipt.pop(field)
+                self.assertFalse(self.check_receipt())
+                self.receipt[field] = before
+        self.status["path"] = "/task/other/"
+        self.assertFalse(self.check_receipt())
+
+    def test_preserve_exact_row_and_refuse_other_unsettled_activity(self):
+        row = (2, "old-run", "run_end", self.body, 8, "undelivered", "action_stale_claim")
+        digest = sha256(repr([row]).encode()).hexdigest()
+        before = self.database.read_bytes()
+        self.assertTrue(recovery.preserved_activity(self.database, self.old["owner"], "activity-task", 2, digest))
+        self.assertEqual(self.database.read_bytes(), before)
+        self.assertFalse(recovery.preserved_activity(self.database, self.old["owner"], "activity-task", 2, "0" * 64))
+        self.assertFalse(recovery.preserved_activity(self.database, self.old["owner"], "wrong-task", 2, digest))
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO queue VALUES (3,'old-run','command','{}',9,'pending',NULL)")
+        self.assertFalse(recovery.preserved_activity(self.database, self.old["owner"], "activity-task", 2, digest))
+
+    def test_external_launcher_requires_matching_reservations(self):
+        origin = self.root / "slot-2"
+        destination = self.root / "slot-6"
+        for slot in (origin, destination):
+            slot.mkdir()
+        evidence = dict(original_slot=2, destination="slot-6", generation="b" * 64,
+                        signer="a" * 64, operation="f" * 64)
+        with self.assertRaises(ValueError):
+            recovery.launch_slot(self.root, destination, range(1, 6))
+        for slot in (origin, destination):
+            (slot / recovery.RESERVATION).write_text(json.dumps(evidence))
+        self.assertEqual(recovery.launch_slot(self.root, destination, range(1, 6)), 6)
+        with self.assertRaisesRegex(ValueError, "ordinary launch slot"):
+            recovery.launch_slot(self.root, destination, range(1, 7))
+        (origin / recovery.RESERVATION).write_text(json.dumps(evidence | {"operation": "e" * 64}))
+        with self.assertRaises(ValueError):
+            recovery.launch_slot(self.root, destination, range(1, 6))
+
+    def test_one_launch_even_if_response_is_lost(self):
+        calls = []
+        marker = self.root / "reservation"
+        def lost():
+            calls.append(1)
+            raise OSError("response lost")
+        with self.assertRaises(OSError):
+            recovery.launch_once(marker, {"generation": "b" * 64}, lost)
+        with self.assertRaises(FileExistsError):
+            recovery.launch_once(marker, {"generation": "b" * 64}, lost)
+        self.assertEqual(calls, [1])
+
+
+    def test_isolated_recovery_and_duplicate_refusal(self):
+        self.exercise_isolated_recovery(4)
+
+    def test_five_builder_roster(self):
+        self.exercise_isolated_recovery(6)
+
+    def exercise_isolated_recovery(self, destination_number):
+        guardian = Mock()
+        guardian.builder_numbers = None
+        if destination_number == 6:
+            guardian.builder_numbers = lambda pool: range(
+                1, json.loads((pool / "builder-roster.json").read_text())["builder_capacity"] + 1,
+            )
+            (self.root / "builder-roster.json").write_text('{"builder_capacity": 5}')
+        guardian.root = self.root.resolve()
+        old_slot, successor, destination = (
+            guardian.root / f"slot-{number}" for number in (2, 1, destination_number)
+        )
+        for directory in (old_slot, successor, destination):
+            directory.mkdir()
+        for slot in (old_slot, destination):
+            subprocess.run(["git", "init", "-q", str(slot / "work")], check=True)
+        subprocess.run([
+            "git", "-C", str(old_slot / "work"), "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+            "commit", "--allow-empty", "-qm", "Fixture checkout",
+        ], check=True)
+        state = destination / "activity-state"
+        state.mkdir(mode=0o700)
+        self.old.update(supervisor_pid=123, worktree=str(old_slot / "git"))
+        ledger = old_slot / "guardian-slot.json"
+        ledger.write_text(json.dumps(self.old))
+        (old_slot / "supervisor.pid").write_text("123")
+        (old_slot / "active.json").write_text("{}")
+        peer_number = 3 if destination_number == 4 else 5
+        guardian.selected.side_effect = lambda slot, number: {
+            "public_key": self.expected["owner"] if slot == successor or number == peer_number else self.old["owner"],
+        }
+        guardian.worktree_signature.side_effect = lambda slot: str(slot / "git")
+        guardian.clean_checkout.return_value = "2" * 40
+        guardian.runtime.return_value = ("tix", {})
+        guardian.expiry.activity_database.return_value = self.database
+        guardian.signed_status.return_value = self.status
+
+        def signed(identity, *args):
+            if args == ("pubkey",):
+                return identity["public_key"]
+            if "/receipts/" in args[-1]:
+                return self.receipt
+            return dict(self.receipt, protocol="detached-review-v1", supported=True)
+
+        guardian.signed_command.side_effect = signed
+        guardian.start_idle.return_value = 456
+        row = (2, "old-run", "run_end", self.body, 8, "undelivered", "action_stale_claim")
+        options = SimpleNamespace(
+            original_slot=2, destination_slot=destination_number, successor_slot=1,
+            original_head="2" * 40, generation=self.old["generation"],
+            successor_generation=self.expected["generation"], successor_owner=self.expected["owner"],
+            successor_claim=self.expected["claim_id"], successor_head=self.expected["artifact_head"],
+            operation=self.expected["operation_id"], revision=2, sequence=2,
+            activity_ticket="activity-task", row_sha256=sha256(repr([row]).encode()).hexdigest(),
+            check=True,
+        )
+        with self.assertRaisesRegex(ValueError, "different repository"):
+            recovery.recover(guardian, options, 11)
+        shutil.rmtree(destination / "work")
+        subprocess.run([
+            "git", "-C", str(old_slot / "work"), "worktree", "add", "-q", "--detach",
+            str(destination / "work"),
+        ], check=True)
+        identity = old_slot / "identity-original.json"
+        identity.write_text(json.dumps({"public_key": self.old["owner"]}))
+        preserved = (ledger, self.database, identity)
+        before = [path.read_bytes() for path in preserved]
+        if destination_number == 6:
+            for number in (4, 5):
+                ordinary = guardian.root / f"slot-{number}"
+                (ordinary / "work").mkdir(parents=True)
+                options.destination_slot = number
+                with self.assertRaisesRegex(ValueError, "outside guardian dispatch"):
+                    recovery.recover(guardian, options, 11)
+            options.destination_slot = destination_number
+            roster = self.root / "builder-roster.json"
+            roster.write_text("{")
+            with self.assertRaises(ValueError):
+                recovery.recover(guardian, options, 11)
+            roster.write_text('{"builder_capacity": 5}')
+            admitted = guardian.builder_numbers
+            guardian.builder_numbers = None
+            with self.assertRaises(ValueError):
+                recovery.recover(guardian, options, 11)
+            guardian.builder_numbers = admitted
+            guardian.signed_command.assert_not_called()
+        guardian.expiry.retired.return_value = False
+        with self.assertRaisesRegex(ValueError, "recovery fences"):
+            recovery.recover(guardian, options, 11)
+        guardian.expiry.retired.return_value = True
+        for busy in (destination / "supervisor.pid", old_slot / "coordinator-reservation.json",
+                     destination / "coordinator-reservation.json"):
+            busy.write_text("789")
+            with self.assertRaisesRegex(ValueError, "recovery fences"):
+                recovery.recover(guardian, options, 11)
+            busy.unlink()
+        peer = guardian.root / ("slot-3" if destination_number == 4 else "slot-5")
+        peer.mkdir(exist_ok=True)
+        (peer / "supervisor.pid").write_text("190")
+        (peer / "guardian-slot.json").write_text(json.dumps({
+            "supervisor_pid": 190, "supervisor_birth": "peer birth", "owner": self.old["owner"],
+        }))
+        guardian.expiry.process_birth.return_value = "peer birth"
+        with self.assertRaisesRegex(ValueError, "recovery fences"):
+            recovery.recover(guardian, options, 11)
+        (peer / "active.json").write_text("{}")
+        (peer / "guardian-slot.json").write_text(json.dumps({
+            "supervisor_pid": 190, "supervisor_birth": "peer birth", "owner": self.expected["owner"],
+        }))
+        recovery.recover(guardian, options, 11)
+        (peer / "supervisor.pid").unlink()
+        (peer / "identity-peer.json").write_text("{}")
+        selector = guardian.selected.side_effect
+        guardian.selected.side_effect = lambda slot, number: (
+            {"public_key": self.old["owner"]} if slot == peer else selector(slot, number)
+        )
+        with self.assertRaisesRegex(ValueError, "recovery fences"):
+            recovery.recover(guardian, options, 11)
+        guardian.selected.side_effect = selector
+        receipt = self.receipt
+        self.receipt = None
+        with self.assertRaisesRegex(ValueError, "successor release"):
+            recovery.recover(guardian, options, 11)
+        self.receipt = receipt
+        recovery.recover(guardian, options, 11)
+        guardian.start_idle.assert_not_called()
+        options.check = False
+        self.assertEqual(recovery.recover(guardian, options, 11)["supervisor_pid"], 456)
+        with self.assertRaisesRegex(ValueError, "recovery fences"):
+            recovery.recover(guardian, options, 11)
+        guardian.start_idle.assert_called_once_with(
+            destination, destination_number, {"public_key": self.old["owner"], "state": str(state)},
+        )
+        self.assertEqual([path.read_bytes() for path in preserved], before)
+
+
+class Installer(unittest.TestCase):
+    def test_install_repeat_separate_slot_fence_and_rollback(self):
+        repository = Path(__file__).resolve().parents[1]
+        installer = repository / "deploy/native-pool/install-detached-reassignment.py"
+        runtime = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        guardian = runtime / "guardian.py"
+        baseline = """from pathlib import Path
+root = Path(__file__).resolve().parent
+visited = []
+
+def tick(n,now):
+    slot=root/f'slot-{n}'
+    visited.append(slot.name)
+"""
+        guardian.write_text(baseline)
+        launcher = runtime / "launch.py"
+        launch_baseline = """from builder_roster import LEGACY_COUNT, admitted_slot, lock_launch
+number=admitted_slot(root,slot)
+if number>LEGACY_COUNT:
+    lock=lock_launch(slot)
+"""
+        launcher.write_text(launch_baseline)
+        shutil.copyfile(repository / "integrations/native-pool/expired_reassignment.py",
+                        runtime / "expired_reassignment.py")
+
+        def install(*args, check=True):
+            return subprocess.run(
+                [sys.executable, "-B", str(installer), str(runtime), *args],
+                capture_output=True, check=check,
+            )
+
+        install()
+        first = guardian.read_bytes()
+        first_launcher = launcher.read_bytes()
+        self.assertIn(b"number=launch_slot(root,slot,ordinary)", first_launcher)
+        self.assertIn(b"detached launch already published a supervisor", first_launcher)
+        install()
+        self.assertEqual(launcher.read_bytes(), first_launcher)
+        self.assertEqual(guardian.read_bytes(), first)
+        self.assertTrue((runtime / "detached_reassignment.py").is_file())
+        slot = runtime / "slot-2"
+        slot.mkdir()
+        reservation = slot / recovery.RESERVATION
+        reservation.write_text("partial reservation")
+        namespace = {"__file__": str(guardian)}
+        exec(compile(first, str(guardian), "exec"), namespace)
+        for number in (1, 2, 3):
+            namespace["tick"](number, 10)
+        self.assertEqual(namespace["visited"], ["slot-1", "slot-3"])
+        self.assertNotEqual(install("--rollback", check=False).returncode, 0)
+        self.assertEqual(guardian.read_bytes(), first)
+        reservation.unlink()
+        install("--rollback")
+        self.assertEqual(guardian.read_text(), baseline)
+        self.assertEqual(launcher.read_text(), launch_baseline)
+        self.assertFalse((runtime / "detached_reassignment.py").exists())
+
+
+class SignedRelease(unittest.TestCase):
+    def test_exact_receipt_and_next_ordinary_claim(self):
+        mode = os.environ.get("DETACHED_RECOVERY_TEST_HOST")
+        if not mode:
+            self.skipTest("select a disposable signed host")
+        from qa.run import native, worker
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        cli = Path(os.environ["DETACHED_RECOVERY_TEST_CLI"]).resolve(strict=True)
+        if mode == "native":
+            host = native(root / "server", executable=os.environ["DETACHED_RECOVERY_TEST_NATIVE"])
+        elif mode == "workerd":
+            host = worker(root / "server", config=os.environ.get("DETACHED_RECOVERY_TEST_WORKER_CONFIG"))
+        else:
+            self.fail("use native or workerd")
+        origin = self.enterContext(host)
+        env = {name: value for name, value in os.environ.items() if not name.startswith("TIXOLOGY_")}
+        env.update(TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT="tixology",
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"))
+
+        def call(actor, *args, body=None, cwd=root, check=True, isolated_state=None):
+            return subprocess.run(
+                [str(cli), *args], cwd=cwd,
+                env={**env, "TIXOLOGY_SECRET_KEY": f"{actor:064x}",
+                     **({"XDG_STATE_HOME": str(isolated_state)} if isolated_state else {})},
+                input=json.dumps(body) if body is not None else None,
+                capture_output=True, text=True, timeout=12, check=check,
+            )
+
+        def request(actor, method, route, body=None):
+            args = ("--json", "-") if body is not None else ()
+            return json.loads(call(actor, "request", method, route, *args, body=body).stdout)
+
+        signers = {actor: call(actor, "pubkey").stdout.strip() for actor in (1, 2, 3)}
+        request(1, "POST", "/bootstrap", {"recipient": signers[1]})
+        for ticket, priority in (("predecessor", 10), ("ordinary", 0)):
+            request(1, "POST", "/nodes", {
+                "id": ticket, "path": f"/task/recovery/{ticket}/", "title": ticket, "priority": priority,
+            })
+        for actor in (2, 3):
+            request(1, "POST", "/grants", {
+                "id": f"builder-{actor}", "parent_id": "root-task", "recipient": signers[actor],
+                "branch": "/task/recovery/", "actions": ["read", "claim", "suggest"], "delegable": False,
+            })
+        first = json.loads(call(2, "claim-next", "--lease-seconds", "2").stdout)
+        first_status = json.loads(call(2, "status", "predecessor").stdout)
+        time.sleep(max(0, first_status["expires_at"] + 1 - time.time()))
+        successor = json.loads(call(3, "claim-next", "--lease-seconds", "60").stdout)
+        self.assertEqual(first["task"]["id"], successor["task"]["id"])
+        self.assertEqual(successor["task"]["id"], "predecessor")
+        expected = dict(owner=signers[3], claim_id=successor["claim_id"],
+                        generation=successor["generation"], revision=successor["revision"],
+                        operation_id="f" * 64, artifact_head="1" * 40)
+        route = "/tasks/predecessor/detached-review"
+        submitted = request(3, "POST", f"{route}/submit", {
+            **{key: value for key, value in expected.items() if key != "owner"},
+            "token": successor["token"], "evidence": "Disposable recovery test",
+        })
+        receipt_route = f"{route}/receipts/{expected['operation_id']}"
+        receipt = request(3, "GET", receipt_route)
+        self.assertEqual(receipt, submitted)
+        denied = call(2, "request", "GET", receipt_route, check=False)
+        self.assertIn("HTTP 404", denied.stderr)
+        status = json.loads(call(2, "status", "predecessor").stdout)
+        old = dict(ticket="predecessor", owner=signers[2], generation=first["generation"],
+                   path=first_status["path"], expires_at=first_status["expires_at"])
+        self.assertTrue(recovery.exact_release(old, expected, status, receipt, int(time.time())))
+        checkout = root / "isolated"
+        repository = root / "repository"
+        subprocess.run(["git", "init", "-q", str(repository)], check=True)
+        subprocess.run([
+            "git", "-C", str(repository), "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+            "commit", "--allow-empty", "-qm", "Fixture checkout",
+        ], check=True)
+        subprocess.run([
+            "git", "-C", str(repository), "worktree", "add", "-q", "--detach", str(checkout),
+        ], check=True)
+        ordinary = json.loads(call(
+            2, "claim-next", "--lease-seconds", "60", cwd=checkout, isolated_state=root / "isolated-state",
+        ).stdout)
+        self.assertEqual(ordinary["task"]["id"], "ordinary")
+        self.assertFalse(ordinary["resumed"])
+
+
+if __name__ == "__main__":
+    unittest.main()
