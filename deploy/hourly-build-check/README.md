@@ -11,12 +11,21 @@ From the root of the repository, run these commands.
 ```sh
 /usr/bin/python3 -B qa/hourly_build_supervision.py
 /usr/bin/python3 -B qa/hourly_strict_occupancy.py
+/usr/bin/python3 -B qa/hourly_queue_summary.py
 cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology
 ```
 
 The Python tests use temporary state and local child processes. They check
 the configured slots, activity evidence, queue completion, recovery, and
 installation and rollback.
+
+To test the signed HTTP path, set `QUEUE_TEST_CLI` to the Tix CLI path.
+Set `QUEUE_TEST_OLD` and `QUEUE_TEST_CURRENT` to local SQLite service
+binaries from before and after the summary route. Run
+`/usr/bin/python3 -B qa/hourly_queue_summary.py`. The test starts two
+disposable services and uses fixture keys. It tests a signed 404 and a
+signed 403 where separate grants cover all existing task roots. It then
+tests a signed 200 after a grant for `/task/`.
 
 ## Install or update
 
@@ -72,13 +81,46 @@ configuration changes. The `approval_roles` field lists the approved native
 role directories. The `builder_capacity` field gives the number of builder
 slots. Its default value is 3. Set this field to the native pool capacity.
 
-The optional `queue_root` field gives the ID of the existing node at
-`/task/`. Use a native read identity with access to that node. The observer
-requests a signed export of the full subtree. It reads the signed status of
-each ticket, including the root. It checks that the same tickets remain in
-the export. When all tickets are complete, the check can report
-`queue_complete` and stop dispatch. When the observer cannot verify the
-full subtree, an empty ready list leaves the check unresolved.
+Set `queue_reader` in `supervision-config.json` to use the project queue
+summary. Use a native Nostr profile that belongs to the coordinator or to a
+reader with current READ access to `/task/`. Make sure that the job user can
+open the profile without a prompt.
+
+```json
+{
+  "queue_reader": {
+    "origin": "https://tix.dev.epiphytic.org",
+    "project": "tixology",
+    "profile": "project-queue-reader",
+    "public_key": "<64 lowercase hexadecimal digits>"
+  }
+}
+```
+
+Replace the example profile and public key with the approved reader values.
+Keep other approved fields in the file. The installer keeps this file during
+installation and restore. On upgrade, add `queue_reader`. Keep the old
+`queue_root` field if you can restore a version that uses it. The new
+observer ignores `queue_root`.
+
+The observer gives the signing session and the request the dev origin and
+project. It checks the public key in the same session. The session and
+`GET /tasks/queue-summary` have an eight-second limit in total. The request
+uses the configured reader. The request uses no builder credentials.
+
+Read `queue` in the observation. HTTP 401 or 403 gives `permission_denied`.
+HTTP 404 gives `endpoint_unavailable`. Check that dev has the summary route
+if the result is `endpoint_unavailable`. A missing reader gives
+`reader_not_configured`. These results leave queue completion unverified.
+
+A valid summary has HTTP 200, the exact scope `/task/`, and nonnegative
+integer counts. The total equals the completed count plus the remaining
+count. A valid summary with zero remaining includes a project with zero
+tickets. The check reports `queue_complete` only when the current host and
+role checks agree and there are no unresolved receipts. When the summary
+shows zero remaining and some evidence is still unresolved, the operator
+checks the existing work and receipts only. Earlier queue results cannot
+stop a new check after upgrade.
 
 An optional `human_block_author` field gives the public key of the
 maintainer who can identify a human-only hold. The observer requires a

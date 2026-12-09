@@ -18,7 +18,9 @@ LEASE_MARGIN = 45
 COMMAND_WINDOW = 20 * 60
 BACKOFF = (5 * 60, 15 * 60, 30 * 60, 60 * 60)
 HEALTHY = {"productive", "queue_complete"}
-VERIFICATION_VERSION = 2
+DEV = ("https://tix.dev.epiphytic.org", "tixology")
+QUEUE_WINDOW = 8
+VERIFICATION_VERSION = 3
 WORK_OPERATIONS = {"build", "edit", "test", "diagnostic"}
 BINDING_FIELDS = ("origin", "project", "ticket", "signer", "generation", "claim")
 CLAIM_ISSUES = {"claim_unverified", "claim_mismatch", "lease_not_fresh", "claimed_without_host"}
@@ -94,13 +96,23 @@ def valid_roster(roster):
             and len(set(roster)) == len(roster))
 
 
-def complete_queue(queue):
+def valid_queue_counts(queue):
+    return (queue.get("scope") == "/task/"
+            and all(type(queue.get(name)) is int and 0 <= queue[name] < 2**64
+                    for name in ("total", "completed", "remaining"))
+            and queue["total"] == queue["completed"] + queue["remaining"])
+
+
+def complete_queue(queue, sampled_at, now):
     return (isinstance(queue, dict) and queue.get("state") == "complete"
-            and queue.get("source") == "signed_task_root"
-            and type(queue.get("task_count")) is int and queue["task_count"] >= 0)
+            and queue.get("source") == "signed_queue_summary"
+            and (queue.get("origin"), queue.get("project")) == DEV
+            and valid_queue_counts(queue) and queue["remaining"] == 0
+            and finite_time(queue.get("observed_at")) and finite_time(sampled_at)
+            and queue["observed_at"] <= sampled_at <= now <= queue["observed_at"] + QUEUE_WINDOW)
 
 
-def assess(snapshot):
+def assess(snapshot, now=None):
     roster = snapshot.get("configured_slots")
     if not valid_roster(roster):
         roster = []
@@ -115,6 +127,8 @@ def assess(snapshot):
     pids = Counter(identity[0] for row in rows if (identity := live_identity(row)))
     duplicate_pids = {pid for pid, count in pids.items() if count > 1}
     queue = snapshot.get("queue", {"state": "unknown"})
+    sampled_at = snapshot["sampled_at"]
+    queue_complete = complete_queue(queue, sampled_at, sampled_at if now is None else now)
     issues = [] if roster else [{"slot": "pool", "reason": "no_slot_evidence"}]
     slots = {}
     evidence = []
@@ -132,7 +146,7 @@ def assess(snapshot):
                                  generation=signed["generation"], lease_valid=True,
                                  lease_expires_at=signed["expires_at"], host=dict(pid=pid, birth=birth),
                                  operation=row["operation"], command_at=row["command_at"]))
-        elif state != "idle" or not complete_queue(queue):
+        elif state != "idle" or not queue_complete:
             issue = {"slot": slot, "reason": state}
             if exact_binding(row.get("binding")) and (row.get("active_claim", True) or state == "handoff_role_pending"):
                 issue["binding"] = row["binding"]
@@ -147,9 +161,9 @@ def assess(snapshot):
     productive = len(evidence)
     state = "unresolved"
     if not issues:
-        if productive == len(roster):
+        if productive == len(roster) and not queue_complete:
             state = "productive"
-        elif not productive and complete_queue(queue):
+        elif not productive and queue_complete:
             state = "queue_complete"
         else:
             issues.append({"slot": "pool", "reason": "queue_observations_conflict"})
@@ -249,6 +263,8 @@ def kick_due(result, now):
     at = result.get("sampled_at")
     if result.get("verification_version") != VERIFICATION_VERSION or not finite_time(at) or at > now:
         return True
+    if result.get("state") == "queue_complete" and not complete_queue(result.get("queue"), at, at):
+        return True
     if result.get("state") in HEALTHY:
         return int(at) // 3600 < int(now) // 3600
     return now >= result.get("retry_after", 0)
@@ -276,8 +292,8 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
         prior = read_json(durable, {})
         before = observe()
         write_json(state / "observed.json", before)
-        initial = reconcile(prior.get("issues", []), before, assess(before))
         now = clock()
+        initial = reconcile(prior.get("issues", []), before, assess(before, now))
         if initial["state"] == "queue_complete":
             initial["sampled_at"] = before["sampled_at"]
             write_json(durable, initial)
@@ -290,24 +306,25 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
         run = uuid.uuid4().hex
         attempt = prior.get("attempt", 0) + 1 if initial["issues"] else 1
         retry = now + BACKOFF[min(attempt - 1, len(BACKOFF) - 1)]
+        dispatch_allowed = not complete_queue(initial["queue"], before["sampled_at"], now)
         result = dict(initial, state="unresolved", attempt=attempt, retry_after=retry,
                       sampled_at=before["sampled_at"], recovery_run_id=run,
                       recovery_started_ms=int(now * 1000), operation="observing")
         write_json(durable, result)
-        if publisher:
+        if publisher and dispatch_allowed:
             publisher()
         # Hold the lock through the operator even if the supervisor is interrupted.
         result["operation"] = "running"
         write_json(durable, result)
         try:
-            result["operator_exit"] = operator(dict(result, lock_fd=lock.fileno()))
+            result["operator_exit"] = operator(dict(result, lock_fd=lock.fileno(), dispatch_allowed=dispatch_allowed))
         except (subprocess.SubprocessError, OSError) as error:
             result["operator_error"] = type(error).__name__
         pending = initial["issues"]
         while True:
             after = observe()
             write_json(state / "observed-post.json", after)
-            final = reconcile(pending, after, assess(after))
+            final = reconcile(pending, after, assess(after, clock()))
             pending = final["issues"]
             if final["state"] == "unresolved":
                 retry = max(retry, after["sampled_at"] + BACKOFF[min(attempt - 1, len(BACKOFF) - 1)])
