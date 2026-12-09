@@ -1235,6 +1235,38 @@ on: :taskActionEvidence,wf:,rg:;
 n: 'The signed review of proposal 9b7652b6895bbe1136966743d55d13c5ad52ab304ceda79be65a235f1658d822 was approved by reviewer public signer 68e939a39ccf for proposer public signer 61dd151d8109. The receipt records version 5 of source specification at /spec/repository/. Preserve the five approved design assertions and link the delivered capability separately.';
 ev: <https://tix.dev.epiphytic.org/history/proposals/outcomes>, <pull/30/files>, <pull/35/files>, st:.
 
+:history :includes :taskCommandExecutionHistoryChange.
+
+:taskCommandExecutionHistoryChange a pr:;
+l: 'feat(actions): add scoped tix command execution history';
+no: 112; :url <pull/112>; s: 'open';
+n: 'An original reviewer reproduced a future completion timestamp remaining latest after a change of claim on both hosts. New appends check the server receipt clock after duplicate lookup. The latest query applies the same bound at the stored receipt time and preserves the raw record for paginated history and receipt replay.';
+v: 'Tests on native SQLite and local workerd first reproduced the invalid new append and the legacy future record displacing a successor after restart. Both checks passed after correction. Schema 44 to 47 upgrade and the command history index were verified on both hosts.';
+v: 'On SQLite 3.51.0 the filtered latest query used the command history index. Median query time was 0.010 ms over a 99,999-row ordinary workload and 16.394 ms over a 100,001-row legacy workload.';
+ev: c:96540464eef301e9d3484cac013cd053eecad069, c:77287ea949a8147e4b1e110c33c9486ba14367bd, qa:command_history_upgrade.py, test:command_executions.rs;
+ev: <pull/112/files>, c:9b1fad9b3a00b1a55a6cf7700ab2d65f17fd45ea;
+v: 'Two new behavior tests failed on the base. The original command history and action suites passed ten tests per host. After the receipt clock correction, four command history cases and eight action cases passed on each host. On SQLite with 125,000 actions and 1,000 repetitions per query, latest retrieval averaged 0.016 ms and a 21-row history page averaged 0.023 to 0.033 ms.';
+v: 'The upgrade test initially failed on its fixed schema 46 expectation. On native SQLite and local workerd, migration from 44 to 47 created the command history index. The legacy RDF backfill reached 256 assertions before restart and all 300 afterward. Beginning and aborting a second backfill took 60.23 ms on native SQLite and 61.30 ms on local workerd.';
+ev: c:3a099a740c71a5c5749c2d342ea4f27b57cffd04, qa:rdf_revision_index.py;
+v: 'The native schema 23 pin migration test reproduced a duplicate command history index after the fixture restored the older schema. The fixture now drops that index before replay. The migration test and all 17 active native unit tests passed.';
+ev: <blob/main/qa/fixtures/restore_workflow_schema_25.sql>, <pull/112/files>;
+i: 'dashboard-command-history-model';
+on: :taskCommandExecutionHistory, :taskActionEvidence, rg:;
+n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91, 102, 105, 109, 110 and 111.';
+v: 'Run python3 qa/run.py for the signed command execution tests on native SQLite and local Workerd. The tests cover equal completion times, repeated commands, idempotent writes, failures, signals, invalid input, denied access and claim replacement. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the graph links.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-model>,
+  <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/input.rs>,
+  <blob/main/crates/domain/src/actions/command_executions.rs>, ms:0047_command_execution_index.sql,
+  test:command_executions.rs, st:, ht:, ot:.
+
+:readCommandExecutionsFromActionEvidence a d:;
+l: 'Use signed action evidence as the source of command execution graphs';
+in: :taskCommandExecutionHistoryChange;
+on: :taskCommandExecutionHistory, :taskActionEvidence;
+n: 'Use each registered run to retain the originating claim. Use event and run IDs to distinguish repeated executions. Generate the graph from the same stored events that supply action evidence. Use a partial index to read commands in completion order. Use the server sequence for equal completion times.';
+ev: <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/command_executions.rs>,
+  ms:0047_command_execution_index.sql.
+
 :workflowHandoffPlan a pr:;
 l: 'docs: plan durable workflow handoffs and guide parallel dispatch';
 no: 31; :url <pull/31>; s: 'merged';
@@ -5229,6 +5261,61 @@ ev: <blob/main/crates/domain/src/imports/rdf_index.rs>, <blob/main/crates/domain
   qa:rdf_semantic_revisions.py,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=870>.
 
+:history :includes :boundedRdfStagingChange.
+
+:boundedRdfStagingChange a pr:;
+l: 'feat(api): stage RDF transfers under bounded project quotas';
+no: 114; :url <pull/114>; s: 'open';
+i: 'rdf-publication-c1';
+f: :semanticRdfRevisionComparisonChange, :immutableRdfRevisionIndexChange, :linkedRdfPublicationPlan,
+  :taskCommandExecutionHistoryChange;
+on: :resumableRdfPublication, :immutableRdfRevisionIndex, :migrations, :rdfImports, rg:;
+n: 'Phase C1 of the linked RDF publication plan. Bind staged rediscovery to the complete transfer identity, including mode, policy, update time, expected source version and the explicit operation. Give each new upload a random ID. Return the same HTTP 404 response for revoked, unreadable and missing uploads.';
+n: 'Reserve the declared part bytes and metadata at begin. Permit four open uploads for each principal and sixteen for each project, with project limits of 1,024 stage records and 256 MiB of reservation. Release the slots of obsolete automatic uploads for all principals, and keep their reservation until collection deletes them. Keep the existing synchronous publication limits at commit. Advertise the reservation limits and the manifest wire limits.';
+n: 'Give open uploads an idle deadline of 24 hours and committed receipts a deadline of seven days. Add the scoped advance route. Return HTTP 409 without renewal for a part, advance or commit request after the source version changed. Accept an exact replay of a signed part without a second write. Limit part request bodies to 49,152 bytes at ingress on both hosts. Collect expired uploads through native maintenance and the workerd alarm. Add mode proposal for specification stages under suggest authority, but reject its commit until a later phase.';
+n: 'Earlier published head b9d75a6 used migrations 47 through 49 on base 1a6bde2. Published PR 114 head 521016a includes the combined implementation at f674104 on PR 112 head 333612f. Command history occupies migration 47, C1 occupies migrations 48 through 50 and the expiry schema constant is 50. The PR 112 fixture removes the command history index before historical schema replay.';
+ev: c:f674104f60a3359c9e69c8d942d2f7089f5b471b, c:521016af1a30d21c6779699420e5be6625585608;
+n: 'An independent Claude Opus review of b8001f4 returned CHANGES_REQUIRED. It reproduced two regressions. Obsolete automatic uploads kept owner and project slots, and parts and advance renewed an upload that could never commit. It also found that the 64 MiB transfer limit was not reachable through the begin body, that migration 49 counted the hexadecimal base IRI as parts, that the IPC fixture used three-byte UTF-8, and that the reissued-grant behavior had no recorded deferral. It found the native schema 23 fixture failure that the PR 112 correction fixes. Commits 09b28f2 and b9d75a6 contain the corrections. Independent Claude Opus review approved the corrections at f674104.';
+v: 'At f674104 the import conformance suite passed 26 tests on native SQLite and 26 tests on local workerd. One fixture-gated export comparison was ignored on each host. The new cases cover the capabilities, obsolete slot release, the reservation at the declared data boundary, the local link limit and the source version fence.';
+v: 'At f674104 on each host, the expiry case reported an idle duration of 86,400 seconds and rediscovery after restart. The collection case removed 320 legacy part rows in four batches of 80. The revision-index upgrade from schema 44 to 50 kept 300 legacy assertions, with 256 before restart. The command history upgrade from schema 47 kept the raw record and its receipt and selected the successor as latest. The fresh CLI workflow published 1,271,719 bytes of history and 713,277 bytes of specification. The native schema 23 pin migration test passed with the corrected fixture.';
+v: 'On the C1 tree of published head b9d75a6, the upgrade case from schema 46 to 49 charged 1,511 bytes to both an upload created before the upgrade and a new upload, for a manifest with a nonempty base IRI. The obsolete case released a full reservation in four batches of 80 rows on each host. Two parts of 49,152 bytes of four-byte UTF-8 content were signed through the production signing IPC and stored exactly on each host. The independent reviewer also exercised obsolete reservations and four-byte signing IPC on native SQLite and workerd at f674104 and verified schema 47 to 50 on both hosts.';
+v: 'Earlier receipts at 3c9cc64 on base 1a6bde2 show each of the six original C1 import tests and the expiry and collection cases failing on the baseline. All of them passed after the change. The baseline reported an idle duration of 604,800 seconds, and 256 of 320 expired part rows remained after the deadline.';
+ev: <pull/114>, <pull/114/files>, <pull/112>, <pull/112/files>,
+  c:654b07544934fdcfd49e496c58cf6bbe3fcc2602, c:acc04c33cd8fb2828c4086eb3c5f3839fd74cdb8,
+  c:3c9cc64d3290497ae4478d88ed4de7ec858a31d0, c:09b28f216a8c4d568183b6904b6b05d74e3f29f6,
+  c:b9d75a6937da12fc9eea1409ab201314a6790089, c:333612f560cd460fdf632a3b72f21d7c679dbccc,
+  c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e,
+  <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/domain/src/imports/rdf_index.rs>,
+  <blob/main/crates/domain/src/lib.rs>, <blob/main/crates/domain/src/authority.rs>,
+  <blob/main/crates/domain/tests/authority/rdf_stage.rs>, <blob/main/src/rdf/packing.rs>,
+  <blob/main/crates/native/src/store.rs>, <blob/main/crates/worker/src/lib.rs>,
+  ms:0048_rdf_transfer_identity.sql, ms:0049_rdf_stage_reservations.sql, ms:0050_rdf_stage_expiry.sql,
+  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+  qa:rdf_stage_lifecycle.py, qa:rdf_revision_index.py, qa:rdf_semantic_revisions.py, qa:run.py, test:imports.rs,
+  <blob/main/crates/cli/src/session/tests.rs>, linkedRdfPlan:, st:, ht:, ot:.
+
+:reserveDeclaredRdfStageBytes a d:;
+l: 'Reserve declared RDF stage capacity at begin';
+in: :boundedRdfStagingChange;
+on: :resumableRdfPublication, :rdfImports;
+n: 'Charge the declared part bytes, part rows and stored metadata when the upload begins. Reject an upload before any part is written when the project cannot hold it. Keep the reservation of aborted, expired and obsolete uploads until collection deletes them, so that cleanup work cannot be used to exceed the project limit. Release the open-upload slot of an obsolete upload immediately, because it can never commit.';
+ev: <blob/main/crates/domain/src/imports/stage.rs>, ms:0049_rdf_stage_reservations.sql, test:imports.rs.
+
+:expireIdleRdfStagesInMaintenance a d:;
+l: 'Expire idle RDF stages and collect them in host maintenance';
+in: :boundedRdfStagingChange;
+on: :resumableRdfPublication, :immutableRdfRevisionIndex;
+f: :stagePartValidationChange;
+n: 'Replace the seven-day open stage lifetime with an idle deadline of 24 hours that authorized activity renews. Do not renew an upload after its source version changed. Keep the seven-day receipt deadline. Move collection from stage begin to native maintenance and the workerd alarm, with a fixed bound on rows for each batch.';
+ev: <blob/main/crates/domain/src/imports/stage.rs>, ms:0050_rdf_stage_expiry.sql, qa:rdf_stage_lifecycle.py.
+
+:keepSynchronousRdfCommitLimitsUntilC2 a d:;
+l: 'Keep the synchronous RDF commit limits until incremental validation';
+in: :boundedRdfStagingChange;
+on: :resumableRdfPublication;
+n: 'Check the existing publication limits at commit instead of at begin. A larger reservation can be staged, but commit stays in the bounded synchronous publisher. Advertise both limits so that a client can see the difference. Incremental validation, validation-generation checks for a reissued grant and publication fences are in phase C2. Proposal submission and separately retained proposals are in phase C3.';
+ev: <blob/main/crates/domain/src/imports/stage.rs>, linkedRdfPlan:.
+
 :history :includes :lostTixInvestigationChange.
 
 :lostTixInvestigationChange a pr:;
@@ -5460,38 +5547,6 @@ v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI
 ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
 
 
-:history :includes :taskCommandExecutionHistoryChange.
-
-:taskCommandExecutionHistoryChange a pr:;
-l: 'feat(actions): add scoped tix command execution history';
-no: 112; :url <pull/112>; s: 'open';
-n: 'An original reviewer reproduced a future completion timestamp remaining latest after a change of claim on both hosts. New appends check the server receipt clock after duplicate lookup. The latest query applies the same bound at the stored receipt time and preserves the raw record for paginated history and receipt replay.';
-v: 'Tests on native SQLite and local workerd first reproduced the invalid new append and the legacy future record displacing a successor after restart. Both checks passed after correction. Schema 44 to 47 upgrade and the command history index were verified on both hosts.';
-v: 'On SQLite 3.51.0 the filtered latest query used the command history index. Median query time was 0.010 ms over a 99,999-row ordinary workload and 16.394 ms over a 100,001-row legacy workload.';
-ev: c:96540464eef301e9d3484cac013cd053eecad069, c:77287ea949a8147e4b1e110c33c9486ba14367bd, qa:command_history_upgrade.py, test:command_executions.rs;
-ev: <pull/112/files>, c:9b1fad9b3a00b1a55a6cf7700ab2d65f17fd45ea;
-v: 'Two new behavior tests failed on the base. The original command history and action suites passed ten tests per host. After the receipt clock correction, four command history cases and eight action cases passed on each host. On SQLite with 125,000 actions and 1,000 repetitions per query, latest retrieval averaged 0.016 ms and a 21-row history page averaged 0.023 to 0.033 ms.';
-v: 'The upgrade test initially failed on its fixed schema 46 expectation. On native SQLite and local workerd, migration from 44 to 47 created the command history index. The legacy RDF backfill reached 256 assertions before restart and all 300 afterward. Beginning and aborting a second backfill took 60.23 ms on native SQLite and 61.30 ms on local workerd.';
-ev: c:3a099a740c71a5c5749c2d342ea4f27b57cffd04, qa:rdf_revision_index.py;
-v: 'The native schema 23 pin migration test reproduced a duplicate command history index after the fixture restored the older schema. The fixture now drops that index before replay. The migration test and all 17 active native unit tests passed.';
-ev: <blob/main/qa/fixtures/restore_workflow_schema_25.sql>, <pull/112/files>;
-i: 'dashboard-command-history-model';
-on: :taskCommandExecutionHistory, :taskActionEvidence, rg:;
-n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91, 102, 105, 109, 110 and 111.';
-v: 'Run python3 qa/run.py for the signed command execution tests on native SQLite and local Workerd. The tests cover equal completion times, repeated commands, idempotent writes, failures, signals, invalid input, denied access and claim replacement. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the graph links.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-model>,
-  <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/input.rs>,
-  <blob/main/crates/domain/src/actions/command_executions.rs>, ms:0047_command_execution_index.sql,
-  test:command_executions.rs, st:, ht:, ot:.
-
-:readCommandExecutionsFromActionEvidence a d:;
-l: 'Use signed action evidence as the source of command execution graphs';
-in: :taskCommandExecutionHistoryChange;
-on: :taskCommandExecutionHistory, :taskActionEvidence;
-n: 'Use each registered run to retain the originating claim. Use event and run IDs to distinguish repeated executions. Generate the graph from the same stored events that supply action evidence. Use a partial index to read commands in completion order. Use the server sequence for equal completion times.';
-ev: <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/command_executions.rs>,
-  ms:0047_command_execution_index.sql.
-
 :history :includes :detachedReviewRoleEnrollmentChange.
 
 :detachedReviewRoleEnrollmentChange a pr:;
@@ -5667,67 +5722,101 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
 
-:history :includes :boundedRdfStagingChange.
+:history :includes :stackIntegrationEvidenceChange.
 
-:boundedRdfStagingChange a pr:;
-l: 'feat(api): stage RDF transfers under bounded project quotas';
-no: 114; :url <pull/114>; s: 'open';
-i: 'rdf-publication-c1';
-f: :semanticRdfRevisionComparisonChange, :immutableRdfRevisionIndexChange, :linkedRdfPublicationPlan,
-  :taskCommandExecutionHistoryChange;
-on: :resumableRdfPublication, :immutableRdfRevisionIndex, :migrations, :rdfImports, rg:;
-n: 'Phase C1 of the linked RDF publication plan. Bind staged rediscovery to the complete transfer identity, including mode, policy, update time, expected source version and the explicit operation. Give each new upload a random ID. Return the same HTTP 404 response for revoked, unreadable and missing uploads.';
-n: 'Reserve the declared part bytes and metadata at begin. Permit four open uploads for each principal and sixteen for each project, with project limits of 1,024 stage records and 256 MiB of reservation. Release the slots of obsolete automatic uploads for all principals, and keep their reservation until collection deletes them. Keep the existing synchronous publication limits at commit. Advertise the reservation limits and the manifest wire limits.';
-n: 'Give open uploads an idle deadline of 24 hours and committed receipts a deadline of seven days. Add the scoped advance route. Return HTTP 409 without renewal for a part, advance or commit request after the source version changed. Accept an exact replay of a signed part without a second write. Limit part request bodies to 49,152 bytes at ingress on both hosts. Collect expired uploads through native maintenance and the workerd alarm. Add mode proposal for specification stages under suggest authority, but reject its commit until a later phase.';
-n: 'Earlier published head b9d75a6 used migrations 47 through 49 on base 1a6bde2. Published PR 114 head 521016a includes the combined implementation at f674104 on PR 112 head 333612f. Command history occupies migration 47, C1 occupies migrations 48 through 50 and the expiry schema constant is 50. The PR 112 fixture removes the command history index before historical schema replay.';
-ev: c:f674104f60a3359c9e69c8d942d2f7089f5b471b, c:521016af1a30d21c6779699420e5be6625585608;
-n: 'An independent Claude Opus review of b8001f4 returned CHANGES_REQUIRED. It reproduced two regressions. Obsolete automatic uploads kept owner and project slots, and parts and advance renewed an upload that could never commit. It also found that the 64 MiB transfer limit was not reachable through the begin body, that migration 49 counted the hexadecimal base IRI as parts, that the IPC fixture used three-byte UTF-8, and that the reissued-grant behavior had no recorded deferral. It found the native schema 23 fixture failure that the PR 112 correction fixes. Commits 09b28f2 and b9d75a6 contain the corrections. Independent Claude Opus review approved the corrections at f674104.';
-v: 'At f674104 the import conformance suite passed 26 tests on native SQLite and 26 tests on local workerd. One fixture-gated export comparison was ignored on each host. The new cases cover the capabilities, obsolete slot release, the reservation at the declared data boundary, the local link limit and the source version fence.';
-v: 'At f674104 on each host, the expiry case reported an idle duration of 86,400 seconds and rediscovery after restart. The collection case removed 320 legacy part rows in four batches of 80. The revision-index upgrade from schema 44 to 50 kept 300 legacy assertions, with 256 before restart. The command history upgrade from schema 47 kept the raw record and its receipt and selected the successor as latest. The fresh CLI workflow published 1,271,719 bytes of history and 713,277 bytes of specification. The native schema 23 pin migration test passed with the corrected fixture.';
-v: 'On the C1 tree of published head b9d75a6, the upgrade case from schema 46 to 49 charged 1,511 bytes to both an upload created before the upgrade and a new upload, for a manifest with a nonempty base IRI. The obsolete case released a full reservation in four batches of 80 rows on each host. Two parts of 49,152 bytes of four-byte UTF-8 content were signed through the production signing IPC and stored exactly on each host. The independent reviewer also exercised obsolete reservations and four-byte signing IPC on native SQLite and workerd at f674104 and verified schema 47 to 50 on both hosts.';
-v: 'Earlier receipts at 3c9cc64 on base 1a6bde2 show each of the six original C1 import tests and the expiry and collection cases failing on the baseline. All of them passed after the change. The baseline reported an idle duration of 604,800 seconds, and 256 of 320 expired part rows remained after the deadline.';
-ev: <pull/114>, <pull/114/files>, <pull/112>, <pull/112/files>,
-  c:654b07544934fdcfd49e496c58cf6bbe3fcc2602, c:acc04c33cd8fb2828c4086eb3c5f3839fd74cdb8,
-  c:3c9cc64d3290497ae4478d88ed4de7ec858a31d0, c:09b28f216a8c4d568183b6904b6b05d74e3f29f6,
-  c:b9d75a6937da12fc9eea1409ab201314a6790089, c:333612f560cd460fdf632a3b72f21d7c679dbccc,
-  c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e,
-  <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/domain/src/imports/rdf_index.rs>,
-  <blob/main/crates/domain/src/lib.rs>, <blob/main/crates/domain/src/authority.rs>,
-  <blob/main/crates/domain/tests/authority/rdf_stage.rs>, <blob/main/src/rdf/packing.rs>,
-  <blob/main/crates/native/src/store.rs>, <blob/main/crates/worker/src/lib.rs>,
-  ms:0048_rdf_transfer_identity.sql, ms:0049_rdf_stage_reservations.sql, ms:0050_rdf_stage_expiry.sql,
-  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
-  qa:rdf_stage_lifecycle.py, qa:rdf_revision_index.py, qa:rdf_semantic_revisions.py, qa:run.py, test:imports.rs,
-  <blob/main/crates/cli/src/session/tests.rs>, linkedRdfPlan:, st:, ht:, ot:.
+:stackIntegrationEvidenceChange a pr:;
+no: 119; :url <pull/119>; s: 'merged'; ev: <pull/119/files>, c:f7973c2515dee8c6ce8ef248eb0b42da0feb9919;
+m: c:c02564cc2b5692614c39e53744e19692d342a609; at: '2026-12-09T10:28:21Z'^^dt:;
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
+l: 'test(workflow): verify reviewed stack integration evidence';
+i: 'workflow-reviewed-stack-integration';
+f: :w2dBuilderScopeWakePreviewChange, :slot3RetainedHostExitQualification, :workflowLifecycleQualificationChange;
+on: :stackIntegrationEvidenceVerification, :workflowBuilderScopeWakePreview, :workflowRuntimePinning,
+  :cliReleasePublication, :verification, rg:;
+n: 'The change starts from main at dd364f68b651d88397f98970a25145b39d4de4d2 on branch docs/stack-integration-evidence-dec09. The signed evidence packet is in PR 119 at commit f7973c2.';
+n: 'At the reviewed head 4524c23, the packet had 15 new files. The SHA-256 of the sorted sha256 manifest of these files was 7ca61144d64afc8394e651dfbcca65526d4814a56dbf365e5acfab49346d452c. The verifier qa/stack_integration_evidence.py had SHA-256 1eade4cefa4798209a691a1236814574a87d433b49edabc2cdf4643bbc5a5b63. Its tests qa/test_stack_integration_evidence.py had SHA-256 c681b5a9558d7d935b913882d59615f0e0f0c5af6d2ffa665477dcc1466432cb. The pins had SHA-256 59130a16bcff6fc59342be87b5b2f404f4255c9088e692d489009a5232e6322d. The GitHub receipts had SHA-256 45036b2494fa67d644d1cd04df2817a21db74a835370e9c24c82828741c6fda3.';
+n: 'The packet supports the rework of workflow-reviewed-stack-integration in comment 1199. It adds the verifier, its tests and retained receipts under qa/fixtures/stack-integration-evidence. The fixture README describes each record and the reproduction commands. The retained service readback records the unconsumed changes_requested review at readiness 697 for revision 2 at the PR 79 head. It also records the supported hold 69afe1e873988321093b29453401868953043d2da3284dc238675d95a2c7853e for the same generation and revision. The prior verdict stays in effect. Only an authorized service transition can settle it.';
+n: 'PR 78 merged reviewed head 55250356f4f985ee0691bf415141ce4b20729080 as ce2494b297ddcee161e6a2169875200a7e8a8e6b at 2026-12-07T17:27:20Z, with first parent eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e. PR 79 merged reviewed head 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8 as 0612e111264573b3685f9e1bf30ae5643314b329 at 2026-12-07T17:44:26Z, with first parent ce2494b297ddcee161e6a2169875200a7e8a8e6b. Each reviewed head has the same tree as its merge. Both merges are ancestors of dd364f68b651d88397f98970a25145b39d4de4d2. The merges changed 15 and 6 paths. None of these paths matches the 20 Release checks pull request path rules. GitHub reports zero check runs and zero commit statuses on each reviewed head.';
+n: 'The packet pins seven main release run attempts. Runs 47878968636 for PR 78 and 47882382349 for PR 79 succeeded. In each, select succeeded and build and publish were skipped. Run 47867404617 attempts 1 and 2 for PR 50, and runs 47871283000, 47873668930 and 47875666696 for PRs 63, 65 and 77, failed. In each of these five attempts, select and the x86_64 Linux build succeeded, the other three builds failed and publish was skipped.';
+n: 'The retained receipts record one passing default_host_refuses_new_workflow_pins_and_keeps_ordinary_admission test on Native SQLite and on local Workerd. Both runs used a clean checkout of the exact PR 79 head and tree 720e8b5c45d3bae6278998ffbfa75d80b3da085b on 2026-12-08 between 20:35:13Z and 20:36:18Z. The retained signed phase-wake receipts record exit 0 on Native SQLite at 2026-12-07T23:28:07Z and on local Workerd at 2026-12-07T23:30:25Z. Both receipts identify the PR 79 phase fixture by SHA-256 01e6781e4eea5b87d2eb772187662a1424893c3c1e6b909b8f3e018c4013df7e. The local code review extracts record a Go result from claude-sonnet-5-5 for each exact head.';
+n: 'The retained DEV approval e8e051efdc89b3d28b8ba46f4a7e0546ccbcce4cea0db2587e62cc7614a49274 created /spec/repository/, source stack-pr79-qualified-evidence-0612e111, version 1. Its signed readback has 27 triples and SHA-256 fe82b2f22590ef55abcbe15b3787ebab074254554b20326a68038bbca2fa92d0. The readback cites the history graph at af74e5799b4116fbcca81cef4baf78f5a58f98a1.';
+v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_stack_integration_evidence.py. All 10 tests passed on the reviewed source. They check the local environment, the Worker build command, the Release checks path filter, the release job sets, the retained review, the readback bytes, the approved graph, both log digests, the exact checkout and the single passing test.';
+v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 qa/stack_integration_evidence.py. On the reviewed source it exited 0. It reported 2 PRs with 0 Release checks matches and 0 check runs or statuses, 7 release attempts with the expected jobs, 27 approved DEV triples, and 1 passing default admission test with a verified phase-wake receipt on each of 2 hosts.';
+v: 'Run PYTHONDONTWRITEBYTECODE=1 python3 qa/stack_integration_evidence.py --github. On 2026-12-09 the read-only GitHub responses were equal to the retained receipts and the command exited 0. The first attempt failed with a network timeout and exit 1. The repeated attempt passed.';
+v: 'The ontology review separately confirmed the PR 79 identity, the head check and status counts, and the jobs of the release runs with the GitHub API. It confirmed the merge parents, tree identity, path counts and phase fixture digest with Git, and the cited comments with signed dev readback.';
+v: 'Limitation: this review did not run --default-hosts or --dev-readback. The host results and the DEV export come from the retained receipts and bytes. Local build digests can change with compiler versions and paths.';
+ev: <blob/main/qa/stack_integration_evidence.py>, <blob/main/qa/test_stack_integration_evidence.py>,
+  <blob/main/qa/fixtures/stack-integration-evidence/README.md>,
+  <blob/main/qa/fixtures/stack-integration-evidence/pins.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/github.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/tix-provenance.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/local-code-reviews.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-native.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-native.log>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-worker.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/default-worker.log>,
+  <blob/main/qa/fixtures/stack-integration-evidence/phase-native.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/phase-worker.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/dev-approval.json>,
+  <blob/main/qa/fixtures/stack-integration-evidence/dev-readback.ttl>,
+  <pull/78>, <pull/79>, c:55250356f4f985ee0691bf415141ce4b20729080, c:ce2494b297ddcee161e6a2169875200a7e8a8e6b,
+  c:1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8, c:0612e111264573b3685f9e1bf30ae5643314b329,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2,
+  <actions/runs/47878968636>, <actions/runs/47882382349>, <actions/runs/47867404617/attempts/1>,
+  <actions/runs/47867404617/attempts/2>, <actions/runs/47871283000>, <actions/runs/47873668930>,
+  <actions/runs/47875666696>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=620>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=672>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=673>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=697>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=822>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=837>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1198>,
+  st:, ht:, ot:.
 
-:reserveDeclaredRdfStageBytes a d:;
-l: 'Reserve declared RDF stage capacity at begin';
-in: :boundedRdfStagingChange;
-on: :resumableRdfPublication, :rdfImports;
-n: 'Charge the declared part bytes, part rows and stored metadata when the upload begins. Reject an upload before any part is written when the project cannot hold it. Keep the reservation of aborted, expired and obsolete uploads until collection deletes them, so that cleanup work cannot be used to exceed the project limit. Release the open-upload slot of an obsolete upload immediately, because it can never commit.';
-ev: <blob/main/crates/domain/src/imports/stage.rs>, ms:0049_rdf_stage_reservations.sql, test:imports.rs.
+:retainHistoricalReleaseFailures a d:;
+l: 'Keep the four historical release failures and do not backfill them';
+in: :stackIntegrationEvidenceChange;
+on: :cliReleasePublication, :stackIntegrationEvidenceVerification;
+n: 'Coordinator-signed comment 831 records the 2026-12-08 maintainer decision to retain the failures for releases v0.22.0, v0.23.0, v0.24.0 and v0.25.0. Do not rerun runs 47867404617, 47871283000, 47873668930 or 47875666696. Do not backfill their tags or assets. Use newer releases through normal versioning. The audit keeps all four runs as failures. The PR 79 review and DEV handoff gates still apply.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=829>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=830>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-stack-historical-release-evidence/turns?after=815>,
+  <actions/runs/47867404617/attempts/1>, <actions/runs/47867404617/attempts/2>, <actions/runs/47871283000>,
+  <actions/runs/47873668930>, <actions/runs/47875666696>.
 
-:expireIdleRdfStagesInMaintenance a d:;
-l: 'Expire idle RDF stages and collect them in host maintenance';
-in: :boundedRdfStagingChange;
-on: :resumableRdfPublication, :immutableRdfRevisionIndex;
-f: :stagePartValidationChange;
-n: 'Replace the seven-day open stage lifetime with an idle deadline of 24 hours that authorized activity renews. Do not renew an upload after its source version changed. Keep the seven-day receipt deadline. Move collection from stage begin to native maintenance and the workerd alarm, with a fixed bound on rows for each batch.';
-ev: <blob/main/crates/domain/src/imports/stage.rs>, ms:0050_rdf_stage_expiry.sql, qa:rdf_stage_lifecycle.py.
+:history :includes :stackIntegrationEvidenceReviewCorrection.
 
-:keepSynchronousRdfCommitLimitsUntilC2 a d:;
-l: 'Keep the synchronous RDF commit limits until incremental validation';
-in: :boundedRdfStagingChange;
-on: :resumableRdfPublication;
-n: 'Check the existing publication limits at commit instead of at begin. A larger reservation can be staged, but commit stays in the bounded synchronous publisher. Advertise both limits so that a client can see the difference. Incremental validation, validation-generation checks for a reissued grant and publication fences are in phase C2. Proposal submission and separately retained proposals are in phase C3.';
-ev: <blob/main/crates/domain/src/imports/stage.rs>, linkedRdfPlan:.
+:stackIntegrationEvidenceReviewCorrection a :Change;
+l: 'Correct provenance and reproduce the checks for the PR 79 stack integration evidence';
+i: 'workflow-reviewed-stack-integration';
+in: :stackIntegrationEvidenceChange;
+f: :stackIntegrationEvidenceChange;
+on: :stackIntegrationEvidenceVerification, :verification, rg:;
+n: 'The independent Opus review stack-evidence-opus-dec09.txt examined PR 119 at head 4524c231b81d8d834ad8b77fd0732cc52924f903. The review has SHA-256 f851491fb6efebf09a289e252f3ced0ebde1f96ad451d63ddcc0b5e5ea1c5f88. It confirms the evidence for the three requests in review 697 and identifies four corrections for the packet. The service verdict for review 697 is changes_requested.';
+n: 'The signed readback stack-831-838-readback.json has SHA-256 ce6911b1b431f7922e26d40fb3507efb83e746521d21f673e33e2402d2eb8b5c. The coordinator key f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91 signed comments 831 and 838. Comment 831 records the maintainer decision. Comment 838 relays the independent Opus assessment. Comment 1193 gives the instruction to proceed with the previously authorized hold. Sequence 1195 belongs to pool-capacity-retained-review-claims.';
+n: 'Preserve the canonical host fixture log bytes and digests. Check new host receipts against their own logs. Verify the historical release versions and tag absence with read-only GitHub evidence. Use SHA-256 to check each private archived review transcript. The packet contains the transcript digests and provenance.';
+v: 'The first correction passed 15 unit checks and the offline packet verifier. Three additional tests reject an omitted release run, a changed retained generation or revision, and an export approved by its proposer. All 18 passed after the verifier correction. Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_stack_integration_evidence.py to check the coordinator signer fields, the historical version checks, the archive digest checks and the new host receipt format. Run python3 qa/stack_integration_evidence.py --github --transcripts DIR to compare the packet with the GitHub responses and private archive digests.';
+v: 'Run cargo test --offline --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.';
+ev: c:4524c231b81d8d834ad8b77fd0732cc52924f903, <pull/119/files>,
+  qa:stack_integration_evidence.py, qa:test_stack_integration_evidence.py,
+  qa:fixtures\/stack-integration-evidence\/README.md, qa:fixtures\/stack-integration-evidence\/tix-provenance.json,
+  qa:fixtures\/stack-integration-evidence\/local-code-reviews.json, qa:fixtures\/stack-integration-evidence\/github.json,
+  qa:fixtures\/stack-integration-evidence\/pins.json,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=829>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1192>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=1194>,
+  st:, ht:, ot:.
 
 :history :includes :taskQueueCompletionSummaryChange.
 
 :taskQueueCompletionSummaryChange a pr:;
 l: 'feat(domain): report project-wide ticket completion under signed read authority';
 no: 120; :url <pull/120>; s: 'merged';
-m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:; ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
+n: 'PR 120 merged into main as c310f7682c6ab5c2085eb095a8db5b83de6af74c at 2026-12-09T09:06:20Z.';
+ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
 f: :workflowLifecycleQualificationChange;
 on: :taskQueueCompletionSummary, :queue, :authority, :verification, rg:;
 n: 'PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.';
