@@ -215,6 +215,7 @@ impl Operation<'_> {
                 if event.observed_at <= self.req.now.saturating_sub(RETENTION) {
                     return Err(retired());
                 }
+                event.check_completion_clock(self.req.now)?;
                 new_bytes += bytes;
                 None
             };

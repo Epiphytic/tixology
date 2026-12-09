@@ -7,6 +7,7 @@ use serde::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use super::CLOCK_TOLERANCE;
 use crate::{Failure, validate_id};
 
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -388,6 +389,21 @@ impl Event {
         Ok(())
     }
 
+    pub(super) fn check_completion_clock(&self, now: i64) -> Result<(), Failure> {
+        if matches!(self.kind, Kind::CommandExecution) {
+            let completed_at_ms = self.payload.0["completed_at_ms"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?;
+            let latest_ms = now.saturating_add(CLOCK_TOLERANCE).saturating_mul(1000);
+            if completed_at_ms > latest_ms {
+                return Err(Failure::bad_request(
+                    "completed_at_ms is more than five minutes ahead of server time",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn payload_json(&self) -> Result<String, Failure> {
         canonical_json(&self.payload.0)
     }
@@ -397,6 +413,29 @@ impl Event {
         // Charge the whole canonical client record and the fixed receipt/index metadata.
         let bytes = canonical.len() as i64 + 256;
         Ok((format!("{:x}", Sha256::digest(canonical)), bytes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_clock_uses_an_inclusive_saturating_millisecond_limit() {
+        let mut event = Event {
+            event_id: "command".into(),
+            observed_at: 1,
+            kind: Kind::CommandExecution,
+            version: 1,
+            payload: StrictValue(json!({"completed_at_ms": 301_000})),
+        };
+        assert!(event.check_completion_clock(1).is_ok());
+        event.payload.0["completed_at_ms"] = json!(301_001);
+        assert_eq!(event.check_completion_clock(1).unwrap_err().status, 400);
+
+        event.payload.0["completed_at_ms"] = json!(MAX_SAFE_INTEGER);
+        assert!(event.check_completion_clock(i64::MAX / 1000).is_ok());
+        assert!(event.check_completion_clock(i64::MAX).is_ok());
     }
 }
 

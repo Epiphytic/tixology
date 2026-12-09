@@ -84,6 +84,77 @@ fn records(value: &Value) -> &[Value] {
 }
 
 #[test]
+fn far_future_completion_is_rejected_before_it_can_order_history() {
+    let p = setup();
+    let binding = register(&p, 2, "7aac8ccddeeff0123456");
+    let timestamp = now() * 1000;
+    let delayed = event("delayed", timestamp - 3_600_000, json!({"exit_code":0}));
+    let future = event("future", (1 << 53) - 1, json!({"exit_code":0}));
+    let rejected = append(&p, 2, &binding, &[delayed.clone(), future], 400);
+    assert_eq!(
+        rejected["error"],
+        "completed_at_ms is more than five minutes ahead of server time"
+    );
+    assert!(records(&p.check(3, "GET", HISTORY, None, 200)).is_empty());
+    assert!(
+        p.check(3, "GET", ACTIONS, None, 200)["actions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let receipt = append(&p, 2, &binding, std::slice::from_ref(&delayed), 200);
+
+    let next = p.check(
+        1,
+        "POST",
+        &format!("{TASK}/force"),
+        Some(json!({"lease_seconds":900})),
+        200,
+    );
+    let mut successor = binding.clone();
+    successor["generation"] = next["generation"].clone();
+    successor["run_id"] = json!(format!("{:012x}7aac8ccddeeff0123457", now() * 1000));
+    p.check(1, "POST", RUNS, Some(successor.clone()), 200);
+    let current = event("current", timestamp, json!({"exit_code":0}));
+    append(&p, 1, &successor, &[current], 200);
+
+    assert_eq!(append(&p, 2, &binding, &[delayed], 200), receipt);
+    let latest = p.check(3, "GET", LATEST, None, 200);
+    assert_eq!(records(&latest)[0]["event_id"], "current");
+    assert_eq!(records(&latest)[0]["generation"], next["generation"]);
+    let history = p.check(3, "GET", HISTORY, None, 200);
+    let rows = records(&history);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["event_id"], "delayed");
+    assert_eq!(rows[1]["completed_at_ms"], timestamp - 3_600_000);
+    assert_eq!(rows[1]["generation"], binding["generation"]);
+}
+
+#[test]
+fn accepts_completion_at_the_clock_tolerance() {
+    let p = setup();
+    let binding = register(&p, 2, "7aac8ccddeeff0123456");
+
+    for attempt in 0..5 {
+        let id = format!("boundary-{attempt}");
+        let server_second = now();
+        let timestamp = (server_second + 300) * 1000;
+        let at_boundary = event(&id, timestamp, json!({"exit_code":0}));
+        append(&p, 2, &binding, &[at_boundary], 200);
+        let actions = p.check(3, "GET", ACTIONS, None, 200);
+        let stored = actions["actions"].as_array().unwrap().last().unwrap();
+        assert_eq!(stored["event_id"], id);
+        // If the server crossed a second boundary, try again to exercise equality.
+        if stored["received_at"] == server_second {
+            let latest = p.check(3, "GET", LATEST, None, 200);
+            assert_eq!(records(&latest)[0]["completed_at_ms"], timestamp);
+            return;
+        }
+    }
+    panic!("could not append in the measured server second");
+}
+
+#[test]
 fn signed_command_history_orders_completed_executions_and_scopes_cursors() {
     let p = setup();
     let binding = register(&p, 2, "7aac8ccddeeff0123456");
