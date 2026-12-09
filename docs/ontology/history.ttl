@@ -2307,7 +2307,7 @@ ev: <blob/e8ceffc4c1214cc9ab9d59538ece3c4bf6d47d63/AGENTS.md#branch-finishing-pr
 :history :includes :loopbackSpiffeMtlsQualificationChange.
 
 :loopbackSpiffeMtlsQualificationChange a pr:;
-no: 115; :url <pull/115>; s: 'open';
+no: 115; :url <pull/115>; s: 'merged'; m: c:877984aab3a1426f5e46251a3bc506ef280ac01e; at: '2026-12-09T16:57:18Z'^^dt:;
 n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.';
 ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c;
 ev: <pull/115/files>;
@@ -4537,7 +4537,7 @@ ev: b:crates\/domain\/fixtures\/role-lease-hold-predetermined-tree.ttl,
 :history :includes :workflowPreviewHostFeatureDiagnosticChange.
 
 :workflowPreviewHostFeatureDiagnosticChange a pr:;
-no: 134; :url <pull/134>; s: 'open';
+no: 134; :url <pull/134>; s: 'merged'; m: c:66c6ccb96703dfc40e361204cdbe0d220d5b5f56; at: '2026-12-09T15:43:58Z'^^dt:;
 ev: <pull/134/files>, c:63b9551961481ae2d5800d7d20f75c8feaed2205;
 l: 'Give the required host feature for stored workflow preview steps';
 i: 'workflow-handoffs-2a';
@@ -5709,7 +5709,7 @@ ev: <pull/116>, c:b016790948d66c718f14f4ac36191eedfad690ea, <https://tix.dev.epi
 v: 'Fresh installation and upgrade through the ordinary hourly installer initially lost the retained-host reader. Integrating it into the installed source then exposed a regression in the registered-checkout descriptor fixture. After correction the retained-host and fresh/reinstall/rollback cases passed. The hourly suite ran 71 cases with one host-dependent skip.';
 n: 'Install retained-host observation from the version-controlled hourly native_pool.py. This replaces the earlier private observer patch. The enrollment check traverses the trusted descriptor chain before associating a retained checkout with an active claim.';
 ev: <https://github.com/Epiphytic/tixology/blob/f48fbc4f09055516b53ac48e013b890c13327d94/integrations/native-pool/retained-checkout-observer.patch>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-expired-reassigned-checkout-recovery/turns?after=1506>, b:deploy\/hourly-build-check\/install.py;
-no: 145; :url <pull/145>; s: 'open';
+no: 145; :url <pull/145>; s: 'merged'; m: c:8d00cebd166d0fb64e54602340a9c713ae9f7ec6; at: '2026-12-09T15:54:33Z'^^dt:;
 v: 'All eight expiry and reassignment cases passed on native SQLite in 11.267 seconds and local workerd in 16.292 seconds. The retained checkout attribution fixture also passed. Live rollout and verification remain pending.';
 ev: <pull/145/files>, c:ac78f9781f0c5d58bbd0f33e546083f0839fc1cf, c:f48fbc4f09055516b53ac48e013b890c13327d94;
 v: 'Signed worker submission 1499 identifies f48fbc4f as the source for the expiry, reassignment and retained-host fixtures. Sequences 1489 and 1491 document the live observation that motivated the retained-host check. Submission records fixture qualification; deployment of those patches requires separate evidence.';
@@ -6150,7 +6150,7 @@ ev: <pull/101/files>, c:4b5231f657c6bfb573f88999e4cc44085d30a0d5,
 
 :codexPluginActiveSessionDeferralChange a pr:;
 l: 'fix(installer): defer plugin upgrades during active Codex sessions';
-no: 131; :url <pull/131>; s: 'open'; ev: <pull/131/files>, c:6804d8d11e53548f7394042ae1fdab93af8acf04, c:49566014e6d2eb050de24d321832d34665076473;
+no: 131; :url <pull/131>; s: 'merged'; m: c:439404da1e223cdf059b9902ec4ad8b4c18fd107; at: '2026-12-09T18:46:56Z'^^dt:; ev: <pull/131/files>, c:6804d8d11e53548f7394042ae1fdab93af8acf04, c:49566014e6d2eb050de24d321832d34665076473;
 i: 'codex-plugin-install-active-session-continuity';
 v: 'After PR 121 landed, the unguarded strict control reported missing_original_cache on the same-cache upgrade. On the integrated installer path, --installer --require-continuity passed in the isolated native PTY with the original hooks, subsequent upgrade and rollback.';
 f: :nativeCodexHookUpgradeQualification;
@@ -6378,7 +6378,7 @@ ev: qa:bel_offline_supervisor.py, qa:test_bel_offline_supervisor.py,
 :history :includes :nativePoolImplementationReviewerRegistrationChange.
 
 :nativePoolImplementationReviewerRegistrationChange a pr:;
-no: 149; :url <pull/149>; s: 'open';
+no: 149; :url <pull/149>; s: 'merged'; m: c:f9a72acf335c66c51b8d07bc4b84d4b621e2dec6; at: '2026-12-09T18:46:11Z'^^dt:;
 v: 'Six private registration fixtures and 29 artifact review fixtures passed, along with the locked repository ontology test. Signed 1523 records the worker submission. A separate live sweep at 12:20:33 UTC observed one implementation reviewer alive.';
 ev: <pull/149/files>, c:a9b8c94566a15eb0cb8904ee4d9dd37714f6d2d6, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1522>;
 l: 'fix(pool): verify implementation reviewer registration and scope local intake';
@@ -6484,3 +6484,28 @@ in: :nativePoolReviewerRestartExitProbeChange;
 on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
 n: 'If a group probe returns EPERM, continue as if the group is still present. If a group can still be present and no registered process passes the identity checks, stop with the existing refusal error. After a successful SIGTERM call to a verified group, use the existing wait limit to check for ESRCH. If the command cannot confirm exit within the limit, stop with the existing timeout error before it starts a replacement.';
 ev: <blob/main/integrations/native-pool/reviewer_registration.py>, qa:test_native_pool_reviewer_restart.py.
+
+:history :includes :spiffeLoopbackEdgeEvidenceChange.
+
+:spiffeLoopbackEdgeEvidenceChange a pr:;
+n: 'PR 115 supplied the test-only loopback service on main at 877984aa. This qualification reports local client and server verification against that service.';
+ev: c:877984aab3a1426f5e46251a3bc506ef280ac01e;
+no: 151; :url <pull/151>; s: 'open';
+v: 'Signed original-ticket submission 1558 identifies fb1d0ef6 as the local qualification evidence; signed 1561 records the subsequent fixture verification. PR 115 merged the implementation fixture at 877984aa.';
+ev: <pull/151/files>, c:554a7f307f28d26e790f14162a8acc223d90848d, c:fb1d0ef6e3f64281b82bd00ea9acbc01fc7a631e, <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1560>;
+l: 'docs(qa): record the original SPIFFE loopback qualification';
+on: :spiffe, :verification, rg:;
+i: 'import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4', 'spiffe-loopback-mtls-test-service';
+n: 'Signed decision 1029 accepts the loopback qualification for this build. Cloudflare tests are optional for this build. The hosted handoffs check passed before PR 115 merged the local fixture at 877984aa.';
+n: 'The test-first evidence from companion comment 1181 records 11 expected failures before the fixture implementation and a separate expected failure for private file permissions.';
+n: 'The independent signed check in companion comment 1287 records 12 passing tests at 9052539f601279f8bed304e5bec17aa2b1bbe673. The X.509 module, loopback fixture and QA instructions are identical at 7326c68e880e4843b9656fd6130398144abc43de.';
+n: 'The original qualification recorded merges for PRs 112, 113, 116 and 129. The subsequent integration records the verified merge commits and times for PRs 115, 131, 134, 145 and 149.';
+v: 'Run cargo test --locked --manifest-path crates/native/Cargo.toml --bin tixology-native x509::loopback:: in a clean checkout of 7326c68e880e4843b9656fd6130398144abc43de. The suite passed all 12 tests in 0.07 seconds on macOS 26.6 arm64 with Rust 1.96.1.';
+v: 'Run three pairs of suites in parallel with a separate temporary directory for each process. All six suites passed all 12 tests. Each temporary directory was empty at exit. Each suite took 0.075 to 0.081 seconds of elapsed time.';
+ev: <pull/115/files>, c:9052539f601279f8bed304e5bec17aa2b1bbe673, c:7326c68e880e4843b9656fd6130398144abc43de,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1180>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1286>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1028>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>,
+  <blob/main/docs/spiffe-loopback-qualification.md>, st:, ht:, ot:.

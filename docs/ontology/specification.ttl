@@ -2565,3 +2565,7 @@ r:seeAlso :nativePoolSubmittedArtifactReview, :nativePoolImplementationReviewerR
   :nativePoolReviewerRestartExitProbeChange, :confirmReviewerProcessGroupExit;
 t: <deploy/native-pool/preflight-reviewer-registration.py>,
   qa:test_native_pool_reviewer_registration.py, qa:test_native_pool_reviewer_restart.py.
+
+:spiffe r:seeAlso <https://github.com/Epiphytic/tixology/pull/151/files>.
+:spiffe t: <https://github.com/Epiphytic/tixology/blob/7326c68e880e4843b9656fd6130398144abc43de/crates/native/src/x509/loopback.rs>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1286>, doc:spiffe-loopback-qualification.md.
