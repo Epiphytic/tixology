@@ -84,6 +84,97 @@ class StrictOccupancyTests(unittest.TestCase):
             )
             self.assertEqual(result["state"], "queue_complete")
 
+    def test_signed_successor_completes_old_issues_between_polls(self):
+        old = {**BINDING, "origin": native.DEV[0], "project": native.DEV[1]}
+        signed = {"id": "build", "path": "/task/build/", "status": "completed"}
+        completion = {"owner": "d" * 64, "generation": "e" * 64, "completed_at": NOW}
+        revision = {"task": {"id": "build"}, "completion": completion}
+        pool = object.__new__(native.Pool)
+        pool.guardian = type("Guardian", (), {"signed_release": lambda *_: None})()
+
+        for reason, changes, expected in (
+            ("lease_not_fresh", {}, "productive"),
+            ("handoff_role_pending", {}, "productive"),
+            ("claim_review_pending", {}, "productive"),
+            ("lease_not_fresh", {"task": {"id": "unrelated"}}, "unresolved"),
+            ("handoff_role_pending", {"completion": dict(completion, generation=GEN)}, "unresolved"),
+            ("lease_not_fresh", {"completion": dict(completion, owner="invalid")}, "unresolved"),
+            ("lease_not_fresh", {"completion": None}, "unresolved"),
+        ):
+            with self.subTest(reason=reason, changes=changes), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory)
+                row = current(binding=old, now=NOW - 3600, host_state="dead",
+                              signed=dict(current()["signed"], expires_at=NOW - 3600))
+                if reason == "handoff_role_pending":
+                    row["role_work"] = "awaiting_review"
+                if reason == "claim_review_pending":
+                    row["role_work"] = "claim_review_pending"
+                hourly.cycle(state, lambda: snapshot(row, now=NOW - 3600), lambda _: 0, lambda: NOW - 3600)
+
+                def read(*args):
+                    if args == ("status", "build"):
+                        return signed
+                    self.assertEqual(args, ("request", "GET", "/tasks/build/revision/effective"))
+                    return revision | changes
+
+                def observe():
+                    status = pool.signed_status(read, old["ticket"])
+                    receipt = pool.signed_settlement(read, status, old)
+                    return snapshot(*(worker(n) for n in range(1, 4)), now=NOW, configured_slots=SLOTS,
+                                    settled=[receipt] if receipt else [])
+
+                result = hourly.cycle(state, observe, lambda _: 0, lambda: NOW)
+                self.assertEqual(result["state"], expected)
+                self.assertEqual(hourly.read_json(state / "latest-check.json")["state"], expected)
+                self.assertEqual(result["productivity"], 3)
+                self.assertEqual([issue["reason"] for issue in result["issues"]],
+                                 [] if expected == "productive" else [reason])
+
+    def test_signed_live_claim_takeover_only_settles_claim_issues(self):
+        old = {**BINDING, "origin": native.DEV[0], "project": native.DEV[1]}
+        pool = object.__new__(native.Pool)
+        pool.guardian = type("Guardian", (), {"signed_release": lambda *_: None})()
+        signed = {"id": "build", "path": "/task/build/", "status": "claimed",
+                  "claimant": "d" * 64, "generation": "e" * 64, "expires_at": NOW + 600}
+        for reason, changes, expected in (
+            ("claimed_without_host", {}, "productive"),
+            ("claim_mismatch", {}, "productive"),
+            ("handoff_role_pending", {}, "unresolved"),
+            ("claim_review_pending", {}, "unresolved"),
+            ("duplicate_claim", {}, "unresolved"),
+            ("claimed_without_host", {"id": "other"}, "unresolved"),
+            ("claimed_without_host", {"generation": GEN}, "unresolved"),
+            ("claimed_without_host", {"claimant": "other"}, "unresolved"),
+            ("claimed_without_host", {"expires_at": NOW - 1}, "unresolved"),
+        ):
+            with self.subTest(reason=reason, changes=changes), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory)
+                issue = {"slot": "slot-1", "binding": old, "reason": reason, "since": NOW - 3600}
+                hourly.write_json(state / "latest-check.json", {"issues": [issue]})
+                with patch.object(native.time, "time", return_value=NOW):
+                    receipt = pool.signed_settlement(lambda *_: self.fail("unexpected request"), signed | changes, old)
+                observed = snapshot(*(worker(n) for n in range(1, 4)), now=NOW, configured_slots=SLOTS,
+                                    settled=[receipt] if receipt else [])
+                result = hourly.cycle(state, lambda: observed, lambda _: 0, lambda: NOW)
+                self.assertEqual(result["state"], expected)
+
+    def test_complete_queue_still_recovers_unsettled_binding(self):
+        idle = [dict(worker(n), binding=None, host=None, host_state="idle", command_at=None)
+                for n in range(1, 4)]
+        complete = {"state": "complete", "source": "signed_task_root", "task_count": 5}
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            old = dict(worker(1), host_state="dead")
+            hourly.cycle(state, lambda: snapshot(old, now=NOW), lambda _: 0, lambda: NOW)
+            now = NOW + 3600
+            before = snapshot(*idle, now=now, queue=complete)
+            after = dict(before, settled=[{**old["binding"], "kind": "completed"}])
+            views = iter([before, after])
+            result = hourly.cycle(state, lambda: next(views), lambda _: 0, lambda: now)
+            self.assertEqual(result["state"], "queue_complete")
+            self.assertEqual(result["operator_exit"], 0)
+            self.assertEqual(hourly.read_json(state / "latest-check.json")["issues"], [])
+
     def test_busy_cli_has_no_successful_inspection(self):
         with patch.object(deployment, "Pool"), patch.object(deployment, "cycle", return_value={"state": "busy"}), \
              patch.object(sys, "argv", ["observe.py", "--check"]):

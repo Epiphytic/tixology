@@ -5528,13 +5528,17 @@ n: 'Use the builder_capacity setting, with a default of 3, to set the configured
 n: 'Accept an idle pool only after a signed export of the full task root shows that each task is completed. Record non-secret evidence for each productive slot. Increment the verification version so that an earlier healthy result starts a new check.';
 n: 'Count only build, test, diagnostic and edit operations. A command must run in the slot worktree and its output must show that operation. A signed file change action must match the run, worktree, generation and signer.';
 n: 'Clear an unresolved claim when a productive replacement claim for the same tix shows a command after the problem started. The replacement host must start after the problem started. Do not clear it for progress on a different tix.';
+n: 'Review of 9fdb7e2 found that an issue could remain after the tix moved to a new claim generation between checks. The review also showed that an operator command could leave the hourly lock open in a background process.';
+n: 'Read the signed release receipt after a change of claim generation or task completion. Use the operation ID and revision of a retained armed handoff to find its receipt. Use signed evidence for the same tix when a new generation replaces or completes an old claim. Continue to process unresolved claims and handoffs when the queue is complete.';
+n: 'Keep the hourly lock in a separate process that waits for the recovery operator. Close the lock file descriptor when the operator starts. This lets the hourly lock remain in effect after the hourly check stops. It also lets the next check start after the operator exits, even when a background process is still active.';
 v: 'Run /usr/bin/python3 -B qa/hourly_build_supervision.py. The fixture runs the coordinator entry point and native pool observer with HMAC-authenticated service responses and temporary host processes. It checks that a stopped host is followed by an eligible successor with command evidence. It also checks for an unresolved result after the operator exits without a repair.';
 v: 'All 19 hourly supervision tests and all 19 strict occupancy tests passed on the signed candidate 3b8e2ee. Run /usr/bin/python3 -B qa/hourly_strict_occupancy.py. The tests check that an idle, human-blocked or review-pending slot keeps the result unresolved while two slots work. They check that a worker outside the configuration cannot fill a missing slot. They check that one process cannot fill two slots. They check that an empty ready queue needs a full signed task root readback. They check the non-secret evidence for each slot and the rejection of an earlier healthy result.';
+v: 'The review regression tests check a signed change of claim generation between checks. They check the exact release receipt after a change of claim generation. They check recovery with a complete queue and rejection of unrelated evidence. The lock test stops the hourly check with the operator active. It checks that manual observation and installation must wait until the operator exits. It checks that both can proceed while an operator background process remains active.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
 ev: <blob/main/deploy/hourly-build-check/install.py>, <blob/main/deploy/hourly-build-check/supervision.py>,
-  <blob/main/deploy/hourly-build-check/native_pool.py>,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, <blob/main/deploy/hourly-build-check/observe.py>,
   qa:hourly_build_supervision.py, qa:hourly_build_fixture.py, qa:hourly_strict_occupancy.py,
-  <pull/105>, <pull/110>, <pull/116/files>, st:, ht:, ot:.
+  <pull/105>, <pull/110>, <pull/116/files>, c:9fdb7e2a56d66220e8a9137afbdd48f1189b4637, st:, ht:, ot:.
 
 :verifyHourlyRecoveryResult a d:;
 l: 'Read current work evidence again after hourly recovery';

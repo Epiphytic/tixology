@@ -572,21 +572,49 @@ class Pool:
             raise ValueError("unexpected signed task scope")
         return {k: signed[k] for k in ("id", "path", "status", "claimant", "generation", "expires_at") if k in signed}
 
-    def signed_settlement(self, read, signed, binding):
+    def signed_settlement(self, read, signed, binding, *, path=None):
+        binding = binding_summary(binding)
         ticket = binding["ticket"]
-        if signed["status"] == "completed":
-            revision = read("request", "GET", f"/tasks/{ticket}/revision/effective")
-            completion = revision.get("completion") if revision else None
-            if (isinstance(completion, dict) and completion.get("owner") == binding["signer"]
-                    and completion.get("generation") == binding["generation"]):
-                return {**binding, "kind": "completed"}
-        if signed["status"] in {"open", "claimed", "awaiting_review", "reviewing", "held", "accepted"}:
-            release = self.guardian.signed_release(binding, lambda path: read("request", "GET", path))
-            if release:
-                kind = "released"
-                if signed["status"] == "held" and release["state"] == "held" and self.human_block(read, binding):
-                    kind = "human_blocked"
-                return {**binding, "kind": kind}
+        if signed["id"] != ticket:
+            return None
+        status = signed["status"]
+        completion_kind = None
+        if status == "completed":
+            revision = read("request", "GET", f"/tasks/{ticket}/revision/effective") or {}
+            completion = revision.get("completion")
+            task = revision.get("task")
+            if (isinstance(task, dict) and task.get("id") == ticket and isinstance(completion, dict)
+                    and KEY.fullmatch(completion.get("owner") or "")
+                    and KEY.fullmatch(completion.get("generation") or "")):
+                if completion["generation"] != binding["generation"]:
+                    completion_kind = "successor_completed"
+                elif completion["owner"] == binding["signer"]:
+                    completion_kind = "completed"
+
+        exact = binding
+        try:
+            if path is not None:
+                armed = self.guardian.armed(path, binding)
+                if armed:
+                    exact = {**binding, "operation_id": armed["operation_id"], "revision": armed["revision"]}
+            release = self.guardian.signed_release(exact, lambda route: read("request", "GET", route))
+        except OBSERVATION_ERRORS:
+            if completion_kind is None:
+                raise
+            release = None
+        if completion_kind:
+            return {**binding, "kind": completion_kind}
+        if (release and release.get("task_id") == ticket and release.get("claim_id") == binding["claim"]
+                and release.get("owner") == binding["signer"] and release.get("generation") == binding["generation"]):
+            kind = "released"
+            if status == "held" and release["state"] == "held" and self.human_block(read, binding):
+                kind = "human_blocked"
+            return {**binding, "kind": kind}
+        if (status == "claimed" and KEY.fullmatch(signed.get("claimant") or "")
+                and KEY.fullmatch(signed.get("generation") or "") and signed["generation"] != binding["generation"]
+                and type(signed.get("expires_at")) is int
+                and signed["expires_at"] > time.time()):
+            return {**binding, "kind": "successor_claimed"}
         return None
 
     def human_block(self, read, binding):
@@ -711,12 +739,29 @@ class Pool:
                     signed.get("claimant") == binding["signer"] and signed.get("generation") == binding["generation"]
                 ):
                     active.append((path, binding, signed))
-            for binding in pending + [item[1] for item in known]:
+            retained = {exact_binding(binding): (path, binding) for path, binding, _ in reversed(known)}
+            historical = {exact_binding(binding): binding for binding in pending}
+            missing = historical.keys() - retained.keys()
+            for path in reversed(paths):
+                if not missing:
+                    break
+                if path in candidates:
+                    continue
+                try:
+                    old = binding_summary(read_json(path))
+                except OBSERVATION_ERRORS:
+                    continue
+                key = exact_binding(old)
+                if key in missing:
+                    retained[key] = (path, old)
+                    missing.remove(key)
+            for key in dict.fromkeys((*historical, *retained)):
+                path, binding = retained[key] if key in retained else (None, historical[key])
                 ticket = binding["ticket"]
                 if ticket not in status_cache:
                     status_cache[ticket] = self.signed_status(read, ticket)
                 current_status = status_cache[ticket]
-                receipt = self.signed_settlement(read, current_status, binding)
+                receipt = self.signed_settlement(read, current_status, binding, path=path)
                 if receipt:
                     settled.append(receipt)
                 if current_status["status"] in {"awaiting_review", "reviewing", "held", "accepted"} and (
@@ -738,7 +783,10 @@ class Pool:
             row.update(binding=binding, ticket=binding["ticket"], signed=signed, status=signed["status"],
                        same_generation=signed.get("generation") == binding["generation"],
                        lease_expires=signed.get("expires_at"))
-            row["active_claim"] = signed["status"] == "claimed" or bool(observed)
+            row["active_claim"] = bool(observed) or (
+                signed["status"] == "claimed" and signed.get("claimant") == binding["signer"]
+                and signed.get("generation") == binding["generation"]
+            )
             row["human_block"] = any(item["kind"] == "human_blocked" and exact_binding(item) == exact_binding(binding)
                                      for item in settled)
             if signed["status"] in {"awaiting_review", "reviewing", "held", "accepted"} and not row["human_block"]:

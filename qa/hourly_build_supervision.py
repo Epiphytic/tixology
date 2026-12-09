@@ -359,6 +359,9 @@ class OperatorTests(unittest.TestCase):
                     def scoped_selector(self, _identity):
                         return ["--profile", "fixture"]
 
+                    def armed(self, _path, _binding):
+                        return None
+
                     def signed_release(self, _binding, _read):
                         return None
 
@@ -373,7 +376,7 @@ class OperatorTests(unittest.TestCase):
                         if args == ("comments", "next", "--after", "0"):
                             return {"updates": [], "next_cursor": None}
                         if args == ("request", "GET", "/tasks/build/revision/effective"):
-                            return {"completion": data["completion"]}
+                            return {"task": {"id": "build"}, "completion": data["completion"]}
                         raise ValueError("unexpected fixture signed read")
 
                 pool = object.__new__(native.Pool)
@@ -451,6 +454,124 @@ class OperatorTests(unittest.TestCase):
                 final = hourly.cycle(Path(directory), lambda: next(observed), lambda _: 0,
                                      lambda: NOW, wait=lambda: False)
                 self.assertEqual(final["state"], "queue_complete" if match else "unresolved")
+
+    def test_completed_ticket_reads_exact_release_and_rejects_unrelated_receipts(self):
+        old = {**BINDING, "origin": native.DEV[0], "project": native.DEV[1]}
+        signed = {"id": "build", "path": "/task/build/", "status": "completed"}
+        route = "/tasks/build/detached-review/receipts/" + "f" * 64
+        receipt = {"task_id": "build", "claim_id": CLAIM, "generation": GEN, "owner": OWNER,
+                   "operation_id": "f" * 64, "revision": 1, "released": True, "state": "awaiting_review"}
+        pool = object.__new__(native.Pool)
+        pool.guardian = type("Guardian", (), {"signed_release": lambda _, binding, read: read(route)})()
+        for changes, expected in (({}, "released"), ({"owner": "d" * 64}, None),
+                                  ({"task_id": "some-other-ticket"}, None), ({"claim_id": "e" * 64}, None)):
+            with self.subTest(changes=changes):
+                def read(*args):
+                    if args == ("request", "GET", "/tasks/build/revision/effective"):
+                        return {"task": {"id": "build"}, "completion": None}
+                    self.assertEqual(args, ("request", "GET", route))
+                    return receipt | changes
+                evidence = pool.signed_settlement(read, signed, old)
+                self.assertEqual(evidence and evidence["kind"], expected)
+
+    def test_retained_handoff_operation_finds_release_after_locator_rollover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            slot = root / "slot-1"
+            old = {**BINDING, "origin": native.DEV[0], "project": native.DEV[1]}
+            new = dict(old, signer="d" * 64, generation="e" * 64, claim="1" * 64)
+            old_path, new_path = (slot / "loop" / name / "binding.json" for name in ("claim-old", "claim-new"))
+            for index, (path, binding) in enumerate(((old_path, old), (new_path, new))):
+                path.parent.mkdir(parents=True)
+                hourly.write_json(path, binding)
+                os.utime(path, (NOW + index, NOW + index))
+            (slot / "supervisor.pid").write_text("109")
+            route = "/tasks/build/detached-review"
+            operation = "f" * 64
+            release = {"task_id": "build", "claim_id": CLAIM, "generation": GEN, "owner": OWNER,
+                       "operation_id": operation, "revision": 1, "released": True, "state": "awaiting_review"}
+
+            class Guardian:
+                def selected(self, *_):
+                    return {"public_key": new["signer"]}
+
+                def signed_command(self, _identity, *args):
+                    if args == ("ready",):
+                        return []
+                    if args == ("status", "build"):
+                        return {"id": "build", "path": "/task/build/", "status": "completed"}
+                    if args == ("request", "GET", "/tasks/build/revision/effective"):
+                        return {"task": {"id": "build"}, "completion": None}
+                    if args == ("request", "GET", route):
+                        return {"owner": new["signer"], "generation": new["generation"], "claim_id": new["claim"]}
+                    if args == ("request", "GET", f"{route}/receipts/{operation}"):
+                        return release
+                    raise ValueError("unexpected signed read")
+
+                def armed(self, path, binding):
+                    if path == old_path and binding == old:
+                        return {"operation_id": operation, "revision": 1}
+                    return None
+
+                def signed_release(self, exact, read):
+                    if "operation_id" in exact:
+                        return read(f"{route}/receipts/{exact['operation_id']}")
+                    read(route)
+                    return None
+
+            pool = object.__new__(native.Pool)
+            pool.root, pool.guardian = root, Guardian()
+            pool.check_signer = lambda _: None
+            _, settled = pool.observe_slot(1, {}, {}, [old])
+            self.assertIn({**old, "kind": "released"}, settled)
+
+    def test_operator_descendant_cannot_hold_hourly_lock_after_supervisor_death(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            (state / "instructions.txt").write_text("fixture\n")
+            (state / "operator").write_text(
+                "#!/bin/sh\ncat >/dev/null\nsleep 25 &\necho $! > descendant\n"
+                "while [ ! -f finish ]; do sleep 0.02; done\n"
+            )
+            (state / "operator").chmod(0o700)
+            script = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import observe, supervision
+state = Path.cwd()
+observe.CODEX = str(state / "operator")
+def inspect():
+    return {"sampled_at": 20000, "slots": [], "configured_slots": []}
+supervision.cycle(state, inspect, observe.Coordinator(state, None))
+"""
+            installer = Path(deployment.__file__).with_name("install.py")
+            with subprocess.Popen([sys.executable, "-B", "-c", script, str(installer.parent)],
+                                  cwd=state, start_new_session=True) as process:
+                descendant = None
+                try:
+                    deadline = time.monotonic() + 8
+                    while not (state / "descendant").exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    descendant = int((state / "descendant").read_text())
+                    process.kill()
+                    process.wait(timeout=3)
+                    self.assertFalse(deployment.observe_only(state, lambda: self.fail("operator still running")))
+                    busy = subprocess.run([sys.executable, "-B", installer, state], capture_output=True, text=True)
+                    self.assertIn("the hourly check is running", busy.stderr)
+                    (state / "finish").touch()
+                    deadline = time.monotonic() + 3
+                    while not deployment.observe_only(state, lambda: {"after": True}):
+                        if time.monotonic() >= deadline:
+                            self.fail("background descendant retained the hourly lock")
+                        time.sleep(0.01)
+                    os.kill(descendant, 0)
+                    subprocess.run([sys.executable, "-B", installer, state], check=True, capture_output=True)
+                    self.assertEqual(hourly.read_json(state / "observed.json"), {"after": True})
+                finally:
+                    (state / "finish").touch()
+                    if descendant is not None:
+                        os.kill(descendant, signal.SIGTERM)
 
     def test_concurrent_run_holds_operator_lock(self):
         with tempfile.TemporaryDirectory() as directory:

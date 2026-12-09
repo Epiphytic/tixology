@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import time
 
 from native_pool import DEV, OBSERVATION_ERRORS, Pool
@@ -39,7 +40,8 @@ Use only the configured builder slots. Each slot needs a distinct worker with a
 current signed claim and attributable build, edit, test or diagnosis. Recheck
 eligibility for each shortfall. Leave a gated or human-only slot incomplete.
 Do not create work to fill a slot. Stop dispatch when the signed inventory
-confirms completion of the entire task queue.
+confirms completion of the entire task queue. Reconcile any pending receipts
+for that queue without launching new work.
 """
 
 
@@ -111,6 +113,28 @@ def trace_summary(state, result, pool):
     write_json(state / "recovery-trace.json", {"run_id": run_id, "checkouts": summaries})
 
 
+def hold_operator_lock(lock_fd, args):
+    """Keep the inherited lock until the operator exits, even if the caller exits."""
+    with os.fdopen(lock_fd, "w"), subprocess.Popen(args, close_fds=True, start_new_session=True) as process:
+        try:
+            code = process.wait(timeout=45 * 60)
+        except subprocess.TimeoutExpired:
+            # Signal only the operator group. Native workers have their own guards.
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.wait(timeout=5)
+            except ProcessLookupError:
+                pass
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+            return 124
+        return code if code >= 0 else 128 - code
+
+
 class Coordinator:
     def __init__(self, state, pool):
         self.state = state
@@ -127,26 +151,13 @@ class Coordinator:
                 "-c", "sandbox_workspace_write.network_access=true", "-C", str(REPO),
                 "--add-dir", str(self.state.parent), "--output-last-message", str(self.report), "-"]
         env = {**os.environ, "TIXOLOGY_RECOVERY_RUN_ID": result["recovery_run_id"]}
+        lock_fd = result["lock_fd"]
+        holder = [sys.executable, "-B", str(Path(__file__).resolve()), "--hold-operator-lock", str(lock_fd)]
         with (self.state / "latest.stderr").open("w") as errors, subprocess.Popen(
-            args, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors,
-            text=True, start_new_session=True, pass_fds=(result["lock_fd"],),
+            [*holder, *args], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors,
+            text=True, start_new_session=True, pass_fds=(lock_fd,),
         ) as process:
-            try:
-                process.communicate(instructions, timeout=45 * 60)
-            except subprocess.TimeoutExpired:
-                # Only stop this coordinator group. Detached native jobs remain
-                # supervised by their own guards and are inspected on readback.
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    process.wait(timeout=5)
-                except ProcessLookupError:
-                    pass
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                raise
+            process.communicate(instructions)
             return process.returncode
 
     def finish(self, result):
@@ -215,4 +226,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--hold-operator-lock"]:
+        raise SystemExit(hold_operator_lock(int(sys.argv[2]), sys.argv[3:]))
     raise SystemExit(main())

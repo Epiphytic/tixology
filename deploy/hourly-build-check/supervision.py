@@ -21,6 +21,7 @@ HEALTHY = {"productive", "queue_complete"}
 VERIFICATION_VERSION = 2
 WORK_OPERATIONS = {"build", "edit", "test", "diagnostic"}
 BINDING_FIELDS = ("origin", "project", "ticket", "signer", "generation", "claim")
+CLAIM_ISSUES = {"claim_unverified", "claim_mismatch", "lease_not_fresh", "claimed_without_host"}
 
 
 def exact_binding(binding):
@@ -186,32 +187,44 @@ def issue_key(issue):
 
 def reconcile(prior, snapshot, result):
     pending = {issue_key(item): item for item in prior}
-    receipts = {exact_binding(receipt): receipt["kind"] for receipt in snapshot.get("settled", [])
-                if exact_binding(receipt) and receipt.get("kind") in {"completed", "released", "human_blocked"}}
+    receipts = {}
+    for receipt in snapshot.get("settled", []):
+        binding = exact_binding(receipt)
+        if binding and receipt.get("kind") in {
+            "completed", "released", "human_blocked", "successor_claimed", "successor_completed",
+        }:
+            receipts.setdefault(binding, set()).add(receipt["kind"])
     rows = {row["slot"]: row for row in snapshot["slots"] if row["slot"] in result["configured_slots"]}
     productive_rows = [row for row in rows.values() if result["slot_states"][row["slot"]] == "productive"]
     for key, item in pending.copy().items():
         slot, binding, _ = key
+        kinds = receipts.get(binding, set())
         if item["reason"] == "handoff_role_pending":
-            cleared = receipts.get(binding) in {"completed", "human_blocked"}
+            cleared = bool(kinds & {"completed", "human_blocked", "successor_completed"})
         elif item["reason"] == "claim_review_pending" and binding:
-            cleared = binding in receipts or any(exact_binding(worker["binding"]) == binding
-                                                 for worker in productive_rows)
+            cleared = bool(kinds - {"successor_claimed"}) or any(
+                exact_binding(worker["binding"]) == binding for worker in productive_rows
+            )
         elif binding:
             # A signed claim for the same ticket can replace an expired one.
             # The productive row already proves the new signed generation and
             # excludes duplicate bindings. Unrelated progress cannot settle it.
-            cleared = binding in receipts or any(
-                worker["command_at"] >= item["since"]
-                and exact_binding(worker["binding"])[:3] == binding[:3]
-                and (exact_binding(worker["binding"]) == binding
-                     or worker["host"]["birth"] >= item["since"])
-                for worker in productive_rows
+            cleared = (
+                bool(kinds - {"successor_claimed"})
+                or "successor_claimed" in kinds and item["reason"] in CLAIM_ISSUES
+                or any(
+                    worker["command_at"] >= item["since"]
+                    and exact_binding(worker["binding"])[:3] == binding[:3]
+                    and (exact_binding(worker["binding"]) == binding
+                         or worker["binding"]["generation"] != binding[4] and worker["host"]["birth"] >= item["since"])
+                    for worker in productive_rows
+                )
             )
         elif item.get("eligible"):
             cleared = (any(worker["command_at"] >= item["since"] and worker["binding"]["ticket"] in item["eligible"]
                            for worker in productive_rows)
-                       or any(ticket[2] in item["eligible"] for ticket in receipts))
+                       or any(ticket[2] in item["eligible"] and kinds - {"successor_claimed"}
+                              for ticket, kinds in receipts.items()))
         else:
             current = result["slot_states"].get(slot)
             cleared = (result["slot_states"].get(slot) == "productive"
@@ -265,10 +278,8 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
         write_json(state / "observed.json", before)
         initial = reconcile(prior.get("issues", []), before, assess(before))
         now = clock()
-        if complete_queue(initial["queue"]):
+        if initial["state"] == "queue_complete":
             initial["sampled_at"] = before["sampled_at"]
-            if initial["state"] == "unresolved":
-                initial["retry_after"] = now + BACKOFF[0]
             write_json(durable, initial)
             return initial
         new_shortfall = prior.get("state") in HEALTHY and initial["state"] == "unresolved"
@@ -302,7 +313,7 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
                 retry = max(retry, after["sampled_at"] + BACKOFF[min(attempt - 1, len(BACKOFF) - 1)])
             result.update(final, sampled_at=after["sampled_at"], operation="observed", retry_after=retry)
             write_json(durable, result)
-            if complete_queue(final["queue"]) or final["state"] in HEALTHY or not wait():
+            if final["state"] in HEALTHY or not wait():
                 break
         if finish:
             finish(result)
