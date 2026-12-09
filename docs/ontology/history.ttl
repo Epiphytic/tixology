@@ -5521,11 +5521,20 @@ f: :nativePoolSupervisorTimeoutIncidentChange, :slot3RetainedHostExitQualificati
 on: :hourlyBuildSupervision, :agentWorkflows, :lostTixInvestigation, :verification, rg:;
 n: 'Add repository files for the existing hourly build check. Keep the scoped coordinator as the recovery operator. Compare signed tix status with the local claim, the bound host and command activity before recovery. Read the service and the host again after recovery. Keep unresolved conditions across runs. Record pre-recovery and post-recovery summaries.';
 n: 'This change includes both ontology updates and the GitHub merge records for PR 105 and PR 110.';
+n: 'Read host processes from the operating system process table. A failed process probe gives an unresolved result. Use the hourly lock for a manual observation.';
+n: 'Read command evidence from the completed command items in the host transcript. Find the transcript from the open files of the host. If that fails, match the thread marker in the slot event output to one session record. That record must have the slot worktree directory and a start time between the host start and the observation.';
+n: 'Read the recovery report for the repository with the hourly run ID. Read the report for other checkouts from the recovery start time. Count unresolved and repeated recovered failures in the summary. Classify more than one active binding in a slot as a duplicate claim.';
+n: 'Use the builder_capacity setting, with a default of 3, to set the configured slots. Require productive work in each configured slot. Each slot must have a distinct live host. Classify an idle, human-blocked, review-pending or missing slot as a shortfall. A shortfall after a healthy result starts recovery at once.';
+n: 'Accept an idle pool only after a signed export of the full task root shows that each task is completed. Record non-secret evidence for each productive slot. Increment the verification version so that an earlier healthy result starts a new check.';
+n: 'Count only build, test, diagnostic and edit operations. A command must run in the slot worktree and its output must show that operation. A signed file change action must match the run, worktree, generation and signer.';
+n: 'Clear an unresolved claim when a productive replacement claim for the same tix shows a command after the problem started. The replacement host must start after the problem started. Do not clear it for progress on a different tix.';
 v: 'Run /usr/bin/python3 -B qa/hourly_build_supervision.py. The fixture runs the coordinator entry point and native pool observer with HMAC-authenticated service responses and temporary host processes. It checks that a stopped host is followed by an eligible successor with command evidence. It also checks for an unresolved result after the operator exits without a repair.';
+v: 'All 19 hourly supervision tests and all 19 strict occupancy tests passed on the signed candidate 3b8e2ee. Run /usr/bin/python3 -B qa/hourly_strict_occupancy.py. The tests check that an idle, human-blocked or review-pending slot keeps the result unresolved while two slots work. They check that a worker outside the configuration cannot fill a missing slot. They check that one process cannot fill two slots. They check that an empty ready queue needs a full signed task root readback. They check the non-secret evidence for each slot and the rejection of an earlier healthy result.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
 ev: <blob/main/deploy/hourly-build-check/install.py>, <blob/main/deploy/hourly-build-check/supervision.py>,
   <blob/main/deploy/hourly-build-check/native_pool.py>,
-  qa:hourly_build_supervision.py, qa:hourly_build_fixture.py, <pull/105>, <pull/110>, <pull/116/files>, st:, ht:, ot:.
+  qa:hourly_build_supervision.py, qa:hourly_build_fixture.py, qa:hourly_strict_occupancy.py,
+  <pull/105>, <pull/110>, <pull/116/files>, st:, ht:, ot:.
 
 :verifyHourlyRecoveryResult a d:;
 l: 'Read current work evidence again after hourly recovery';
@@ -5534,3 +5543,18 @@ on: :hourlyBuildSupervision, :lostTixInvestigation;
 n: 'Use the existing recovery entry point to keep the signing and approval controls. Read the current work evidence again before a recovery decision.';
 ev: <blob/main/deploy/hourly-build-check/check.sh>,
   <blob/main/deploy/hourly-build-check/supervision.py>, qa:hourly_build_supervision.py, qa:hourly_build_fixture.py.
+
+:countCompletedHostCommands a d:;
+l: 'Count only completed work commands from the live host as work';
+in: :hourlyBuildSupervisionChange;
+on: :hourlyBuildSupervision;
+n: 'A tool call request does not show that a command ran. Use a completed or failed build, test or diagnostic command item with an exit code, the slot worktree and output that shows the operation. Exclude lease renewal, status polling, version, help, compound and declined commands.';
+ev: <blob/main/deploy/hourly-build-check/native_pool.py>, qa:hourly_build_supervision.py, qa:hourly_strict_occupancy.py.
+
+:requireEveryConfiguredSeat a d:;
+l: 'Require productive work in each configured hourly slot';
+in: :hourlyBuildSupervisionChange;
+on: :hourlyBuildSupervision, :lostTixInvestigation;
+n: 'One productive slot does not show that the pool is full. Keep a partly filled pool unresolved and retry recovery. Accept an idle pool only after signed readback shows that the full task root is completed.';
+ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/native_pool.py>,
+  qa:hourly_strict_occupancy.py.
