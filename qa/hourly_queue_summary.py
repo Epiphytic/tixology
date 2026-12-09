@@ -402,7 +402,7 @@ class InstallerTests(unittest.TestCase):
                 self.assertFalse((self.state / "check.sh").exists())
         misplaced_option = self.run_installer(*self.options(profile="-option"))
         self.assertNotEqual(misplaced_option.returncode, 0)
-        self.assertIn("argument --queue-reader", misplaced_option.stderr)
+        self.assertRegex(misplaced_option.stderr, r"error: (argument --queue-reader|queue reader profile)")
         self.assertEqual(self.config.read_bytes(), self.legacy)
 
     def test_invalid_existing_config_leaves_bytes_intact(self):
