@@ -7,6 +7,7 @@ use serde::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use super::CLOCK_TOLERANCE;
 use crate::{Failure, validate_id};
 
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -111,6 +112,7 @@ pub(super) enum Kind {
     RunEnd,
     GitRefUpdate,
     GitCommand,
+    CommandExecution,
     FileBatch,
     CoverageGap,
 }
@@ -122,6 +124,7 @@ impl Kind {
             Self::RunEnd => "run_end",
             Self::GitRefUpdate => "git_ref_update",
             Self::GitCommand => "git_command",
+            Self::CommandExecution => "command_execution",
             Self::FileBatch => "file_batch",
             Self::CoverageGap => "coverage_gap",
         }
@@ -182,6 +185,46 @@ struct GitCommand {
     #[serde(rename = "ref")]
     reference: Option<String>,
     head: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandExecution {
+    command: String,
+    completed_at_ms: i64,
+    #[serde(default, deserialize_with = "non_null")]
+    exit_code: Option<u32>,
+    #[serde(default, deserialize_with = "non_null")]
+    signal: Option<u32>,
+    #[serde(default, deserialize_with = "non_null")]
+    duration_ms: Option<i64>,
+}
+
+fn non_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+impl CommandExecution {
+    fn valid(self) -> bool {
+        self.command.len() <= 1024
+            && !self.command.trim().is_empty()
+            && !self.command.chars().any(|c| {
+                c.is_control()
+                    || matches!(
+                        c,
+                        '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                            | '\u{2066}'..='\u{206f}'
+                    )
+            })
+            && safe_time(self.completed_at_ms)
+            && self.duration_ms.is_none_or(safe_time)
+            && matches!(
+                (self.exit_code, self.signal),
+                (Some(_), None) | (None, Some(1..))
+            )
+    }
 }
 
 #[derive(Deserialize)]
@@ -308,6 +351,9 @@ impl Event {
                         } = command;
                         reference.as_deref().is_none_or(git_ref) && valid_oid(head.as_deref())
                     }),
+                Kind::CommandExecution => {
+                    serde_json::from_value(payload.clone()).is_ok_and(CommandExecution::valid)
+                }
                 Kind::FileBatch => {
                     serde_json::from_value::<FileBatch>(payload.clone()).is_ok_and(|batch| {
                         !batch.changes.is_empty()
@@ -343,6 +389,21 @@ impl Event {
         Ok(())
     }
 
+    pub(super) fn check_completion_clock(&self, now: i64) -> Result<(), Failure> {
+        if matches!(self.kind, Kind::CommandExecution) {
+            let completed_at_ms = self.payload.0["completed_at_ms"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?;
+            let latest_ms = now.saturating_add(CLOCK_TOLERANCE).saturating_mul(1000);
+            if completed_at_ms > latest_ms {
+                return Err(Failure::bad_request(
+                    "completed_at_ms is more than five minutes ahead of server time",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn payload_json(&self) -> Result<String, Failure> {
         canonical_json(&self.payload.0)
     }
@@ -352,6 +413,29 @@ impl Event {
         // Charge the whole canonical client record and the fixed receipt/index metadata.
         let bytes = canonical.len() as i64 + 256;
         Ok((format!("{:x}", Sha256::digest(canonical)), bytes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_clock_uses_an_inclusive_saturating_millisecond_limit() {
+        let mut event = Event {
+            event_id: "command".into(),
+            observed_at: 1,
+            kind: Kind::CommandExecution,
+            version: 1,
+            payload: StrictValue(json!({"completed_at_ms": 301_000})),
+        };
+        assert!(event.check_completion_clock(1).is_ok());
+        event.payload.0["completed_at_ms"] = json!(301_001);
+        assert_eq!(event.check_completion_clock(1).unwrap_err().status, 400);
+
+        event.payload.0["completed_at_ms"] = json!(MAX_SAFE_INTEGER);
+        assert!(event.check_completion_clock(i64::MAX / 1000).is_ok());
+        assert!(event.check_completion_clock(i64::MAX).is_ok());
     }
 }
 

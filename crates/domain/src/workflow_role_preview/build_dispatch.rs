@@ -20,7 +20,7 @@ pub(crate) const DISPATCH_ARTIFACT: &str =
 const PHASE_REVIEWER: &str = "https://tixology.dev/workflows/reviewed-build#phase-reviewer";
 
 const PUBLIC_START: &str = "task_id, attempt, role, generation, digest AS workflow_digest,
-    work_revision, state, enrollment_event, lease_event, actor, grant_id, event_id, recorded_at";
+    work_revision, state, enrollment_event, lease_event, actor, grant_id, event_id, recorded_at, transition";
 const PUBLIC_DISPATCH: &str =
     "task_id, attempt, transition, digest AS workflow_digest, work_revision,
     from_state, to_state, role, destination_role, actor, grant_id, enrollment_event, artifact_event,
@@ -70,8 +70,16 @@ fn checked_text<'a>(row: &'a Value, key: &str) -> Result<&'a str, Failure> {
     row[key].as_str().ok_or_else(Failure::internal)
 }
 
+fn omit_legacy_start_transition(row: &mut Value) {
+    if let Some(fields) = row.as_object_mut()
+        && fields.get("transition").is_some_and(Value::is_null)
+    {
+        fields.remove("transition");
+    }
+}
+
 impl Operation<'_> {
-    fn evaluate_build_dispatch(&self, digest: &str, dispatch: bool) -> Result<(), Failure> {
+    fn evaluate_build_dispatch(&self, digest: &str, dispatch: bool) -> Result<String, Failure> {
         let (id, role, origin, target, operation, evidence) = if dispatch {
             (
                 DISPATCH_ARTIFACT,
@@ -118,7 +126,7 @@ impl Operation<'_> {
         if rule.id() != id || rule.next_state() != target {
             return Err(Failure::internal());
         }
-        Ok(())
+        Ok(rule.id().to_owned())
     }
 
     fn prior_build_dispatch(
@@ -144,7 +152,11 @@ impl Operation<'_> {
             )?
             .pop()
         {
-            return replay(prior, fingerprint).map(Some);
+            let mut receipt = replay(prior, fingerprint)?;
+            if !dispatch {
+                omit_legacy_start_transition(&mut receipt);
+            }
+            return Ok(Some(receipt));
         }
         self.require_unused_preview_key(args)?;
         Ok(None)
@@ -235,17 +247,17 @@ impl Operation<'_> {
                 return Err(conflict("workflow build start sequence is stale"));
             }
         }
-        self.evaluate_build_dispatch(&binding.digest, false)?;
+        let transition = self.evaluate_build_dispatch(&binding.digest, false)?;
         self.query(
             &format!("INSERT INTO workflow_attempt_build_starts
                  (task_id,attempt,role,generation,digest,work_revision,state,enrollment_event,
-                  lease_event,actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+                  lease_event,actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at,transition)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
              RETURNING {PUBLIC_START}"),
             &[json!(id), json!(attempt), json!(BUILDER), json!(input.lease_generation), json!(binding.digest),
               json!(binding.revision), json!(ARTIFACT_READY), json!(scope.enrollment_event), json!(input.lease_event_id),
               json!(self.req.principal), json!(scope.grant.id), context["builder_lineage"].clone(),
-              json!(self.req.event_id), json!(input.idempotency_key), json!(fingerprint), json!(self.now_micros)],
+              json!(self.req.event_id), json!(input.idempotency_key), json!(fingerprint), json!(self.now_micros), json!(transition)],
         )?.pop().ok_or_else(Failure::internal)
     }
 
@@ -359,7 +371,7 @@ impl Operation<'_> {
         if !self.workflow_phase_ready(id)? {
             return Err(conflict("workflow phase or task prerequisite is blocked"));
         }
-        self.evaluate_build_dispatch(&binding.digest, true)?;
+        let transition = self.evaluate_build_dispatch(&binding.digest, true)?;
         self.query(
             &format!("INSERT INTO workflow_attempt_dispatch_receipts
                  (task_id,attempt,transition,digest,work_revision,from_state,to_state,role,destination_role,
@@ -367,7 +379,7 @@ impl Operation<'_> {
                   base,head,sha256,event_id,idempotency_key,request_digest,recorded_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)
              RETURNING {PUBLIC_DISPATCH}"),
-            &[json!(id), json!(attempt), json!(DISPATCH_ARTIFACT), json!(binding.digest), json!(binding.revision),
+            &[json!(id), json!(attempt), json!(transition), json!(binding.digest), json!(binding.revision),
               json!(ARTIFACT_COMMITTED), json!(ONTOLOGY_READY), json!(PHASE_REVIEWER), context["destination_role"].clone(),
               json!(self.req.principal), json!(grant.id), json!(lineage.to_string()), context["enrollment_event"].clone(),
               context["artifact_event"].clone(), context["build_start_event"].clone(), context["generation"].clone(),
@@ -510,13 +522,17 @@ impl Operation<'_> {
         }
         row["stage"] = json!(stage);
         result["build_execution"] = row;
-        result["build_starts"] = json!(self.query(
+        let mut starts = self.query(
             &format!(
                 "SELECT {PUBLIC_START} FROM workflow_attempt_build_starts
              WHERE task_id = ?1 AND digest = ?2 ORDER BY attempt, generation"
             ),
             args,
-        )?);
+        )?;
+        for start in &mut starts {
+            omit_legacy_start_transition(start);
+        }
+        result["build_starts"] = json!(starts);
         result["artifact_dispatches"] = json!(self.query(
             &format!(
                 "SELECT {PUBLIC_DISPATCH} FROM workflow_attempt_dispatch_receipts

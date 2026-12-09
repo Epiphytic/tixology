@@ -427,11 +427,11 @@ fn start_replacement(conn: &Connection) {
     conn.execute_batch(
         "INSERT INTO workflow_attempt_build_starts
          (task_id,attempt,role,generation,digest,work_revision,state,enrollment_event,lease_event,
-          actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at)
+          actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at,transition)
          SELECT task_id,2,role,generation,digest,work_revision,state,'replacement-enrollment',
                 'replacement-claim',actor,'replacement-1',
                 json_set(authority_lineage,'$[0].id','replacement-1'),
-                'replacement-start','replacement-start',request_digest,12200000
+                'replacement-start','replacement-start',request_digest,12200000,transition
          FROM workflow_attempt_build_starts WHERE attempt=1;",
     )
     .unwrap();
@@ -694,10 +694,10 @@ fn changed_head_recovery_cannot_reuse_an_artifact_that_reviewers_rejected() {
          FROM workflow_role_lease_claims WHERE attempt=2;
          INSERT INTO workflow_attempt_build_starts
          (task_id,attempt,role,generation,digest,work_revision,state,enrollment_event,lease_event,
-          actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at)
+          actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at,transition)
          SELECT task_id,3,role,generation,digest,work_revision,state,'attempt-3-enrollment','attempt-3-claim',
                 actor,'replacement-2',json_set(authority_lineage,'$[0].id','replacement-2'),
-                'attempt-3-start','attempt-3-start',request_digest,19000001
+                'attempt-3-start','attempt-3-start',request_digest,19000001,transition
          FROM workflow_attempt_build_starts WHERE attempt=2;",
     ).unwrap();
     let stage = |prior| {

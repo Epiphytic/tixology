@@ -26,8 +26,10 @@ DESTINATION = "/spec/revision-index/"
 PROJECT = "/projects/rdf-revision-index"
 
 
-def manifest(parts):
-    return (b"TIXRDF11" + struct.pack(">II", 0, len(parts)) + b"".join(
+def manifest(parts, base=""):
+    base_bytes = base.encode()
+    return (b"TIXRDF11" + struct.pack(">I", len(base_bytes)) + base_bytes
+            + struct.pack(">I", len(parts)) + b"".join(
         struct.pack(">II", len(part), part.count(b"\n")) + sha256(part).digest()
         for part in parts
     )).hex()
@@ -113,10 +115,9 @@ def exercise(origin, signer):
     assert read("one", 1, 31)["turtle"].encode() == boundary[31]
     assert read("one", 2, status=404)["error"]
     assert read("two", 1)["turtle"].encode() == shared
-    post(ROUTE, {
-        "destination": DESTINATION, "source": "one", "expected_version": 2,
-        "manifest": manifest(boundary + [shared]),
-    }, status=413)
+    oversized = begin("one", 2, boundary + [shared])
+    post(f"{ROUTE}/{oversized}/commit", {}, status=413)
+    post(f"{ROUTE}/{oversized}/abort", {})
     distinct = pack(
         f'<urn:subject:{i:05d}> <urn:payload> "{"x" * 209}" .\n'.encode()
         for i in range(8192)
@@ -132,7 +133,7 @@ def exercise(origin, signer):
     post(f"{ROUTE}/{abandoned}/parts/0", distinct[0])
     post(f"{ROUTE}/{abandoned}/abort", {})
     restarted = begin("reuse", 0, distinct[:1])
-    assert restarted == abandoned
+    assert restarted != abandoned
     post(f"{ROUTE}/{restarted}/parts/0", distinct[0])
     assert post(f"{ROUTE}/{restarted}/commit", {})["version"] == 1
     assert read("distinct", 1)["turtle"].encode() == distinct[0]
@@ -192,7 +193,19 @@ def check_upgrade(open_old, open_current, state, signer):
         "WHERE source='legacy' GROUP BY ready"
     )
     with sqlite3.connect(db_path) as db:
-        assert schema_version(db) == 46
+        current_version = schema_version(db)
+        migrations = Path(__file__).resolve().parents[1] / "migrations"
+        latest = max(int(path.name.split("_", 1)[0]) for path in migrations.glob("[0-9]*_*.sql"))
+        assert current_version == latest
+        assert db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='index' AND name='task_actions_command_history'"
+        ).fetchone()
+        assert db.execute(
+            "SELECT 1 FROM pragma_table_info('rdf_stages') WHERE name='mode'"
+        ).fetchone()
+        assert db.execute(
+            "SELECT 1 FROM pragma_table_info('rdf_index_revisions') WHERE name='stage_gc'"
+        ).fetchone()
         assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='task_detached_review'").fetchone()
         assert db.execute(progress).fetchone() == (0, 256)
     with open_current(state) as origin:
@@ -275,7 +288,7 @@ def check_upgrade(open_old, open_current, state, signer):
             "SELECT failure FROM rdf_backfill_pending WHERE source='damaged'"
         ).fetchone() == ("RDF backfill source failed parity verification",)
     print(json.dumps({
-        "upgrade": "44 to 46", "legacy_assertions": 300,
+        "upgrade": f"44 to {current_version}", "legacy_assertions": 300,
         "before_restart": 256, "after_restart": 300, "rebuilt_assertions": 300,
         "proposal_replaced_partial_version": 1, "damaged_part_preserved_unrelated_write": True,
         "second_backfill_begin_and_abort_ms": round(backfill_ms, 2),
@@ -513,8 +526,8 @@ def check_index(state):
         assert db.execute("SELECT value FROM rdf_publication_sequence").fetchone() == (5,)
         assert db.execute(
             "SELECT count(DISTINCT revision) FROM rdf_assertions JOIN rdf_index_revisions ON revision=id "
-            "WHERE source='reuse'"
-        ).fetchone() == (2,)
+            "WHERE source='reuse' AND version=1 AND ready=1"
+        ).fetchone() == (1,)
         size = db.execute("PRAGMA page_count").fetchone()[0] * db.execute(
             "PRAGMA page_size"
         ).fetchone()[0]
@@ -551,7 +564,14 @@ if __name__ == "__main__":
 
             check_upgrade(open_previous, open_current, state, signer)
         else:
-            with open_current(state) as origin:
+            state = Path(state)
+            profile_state = state / "profile"
+            with open_current(profile_state) as origin:
                 exercise(origin, signer)
-            check_index(state)
-            check_revision_cap(open_current, state, signer, legacy_only=args.legacy_only_cap)
+            check_index(profile_state)
+            # Keep the exact quota fixture independent of retired revisions
+            # that the host can collect after the profile ends.
+            quota_state = state / "quota"
+            with open_current(quota_state) as origin:
+                signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
+            check_revision_cap(open_current, quota_state, signer, legacy_only=args.legacy_only_cap)

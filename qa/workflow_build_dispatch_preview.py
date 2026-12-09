@@ -97,6 +97,10 @@ def reject_unsigned(origin, route, body):
         assert response.status == 401, (route, response.status)
 
 
+def builder_queue(send):
+    return send("GET", PROJECT + "/workflow/builder-ready?limit=10", actor=3)["tasks"]
+
+
 def start_and_dispatch(host, options, signer, digest):
     with TemporaryDirectory(prefix="workflow-build-dispatch-") as state:
         with host(state, crash_on_exit=True, **options) as origin:
@@ -110,7 +114,10 @@ def start_and_dispatch(host, options, signer, digest):
             path, revision, grant, enrollment = create_task(send, "build-lifecycle", digest)
             assert "task_authorization" not in send("GET", path)
             assert send("GET", path)["build_execution"]["stage"] == "ready"
+            # The builder-ready projection admits phase-child pins only.
+            assert builder_queue(send) == []
             claim = send("POST", path + "/leases", claim_body(digest, revision, grant, 1, 0, "first-lease"), actor=3)
+            assert builder_queue(send) == []
             assert send("GET", path)["build_execution"]["stage"] == "claimed"
             target = path + "/attempts/1"
             start = start_body(digest, revision, grant, claim, "activate-build")
@@ -126,16 +133,27 @@ def start_and_dispatch(host, options, signer, digest):
                 return signed(origin, signer, *parts, **kwargs)
 
             send("POST", target + "/start", {**start, "lease_event_id": "other-claim"}, actor=3, expect=409)
-            started = send("POST", target + "/start", start, actor=3)
-            assert send("GET", path)["build_execution"]["stage"] == "in_progress"
+            start_receipt = send("POST", target + "/start", start, actor=3, raw=True)
+            started = json.loads(start_receipt)
+            status = send("GET", path)
+            assert started["transition"] == BUILD + "start-build-transition"
+            assert started["state"] == status["workflow"]["state"] == BUILD + "artifact-ready"
+            assert started["role"] == BUILD + "builder"
+            assert started["workflow_digest"] == digest and started["lease_event"] == claim["event_id"]
+            assert status["build_starts"] == [started]
+            assert status["build_execution"]["stage"] == "in_progress"
+            assert builder_queue(send) == []
             assert step_blocker(send("GET", path, actor=3), "start-build-transition") == "build_already_started"
         with host(state, crash_on_exit=True, **options) as origin:
             def send(*parts, **kwargs):
                 return signed(origin, signer, *parts, **kwargs)
 
-            assert send("POST", target + "/start", start, actor=3) == started
+            assert send("POST", target + "/start", start, actor=3, raw=True) == start_receipt
             committed = send("POST", target + "/events", commit, actor=3)
+            assert committed["transition"] == BUILD + "submit-transition"
+            assert committed["from_state"] == started["state"]
             assert committed["to_state"] == BUILD + "artifact-committed"
+            assert builder_queue(send) == []
             assert send("GET", path)["build_execution"]["stage"] == "committed"
         with host(state, crash_on_exit=True, **options) as origin:
             def send(*parts, **kwargs):
@@ -178,21 +196,34 @@ def start_and_dispatch(host, options, signer, digest):
             assert send("POST", target + "/dispatch", {**dispatch, "idempotency_key": key}, actor=2) == dispatched
             assert send("POST", target + "/events", commit, actor=3) == committed
             assert send("GET", path)["workflow"]["state"] == BUILD + "ontology-ready"
+        check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
     print("Signed start, exact artifact commit and independent dispatch survived all four host deaths")
 
 
-def stored_start_state(directory, task):
+def stored_start_state(directory, task, *, legacy_projection=False):
     root = Path(directory)
     for path in sorted(set(root.rglob("*.sqlite")) | set(root.rglob("*.sqlite3"))):
-        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+        # A stopped workerd can leave the database in WAL mode without sidecar files.
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True)) as db:
+            db.execute("PRAGMA query_only = ON")
             pin_table = db.execute(
                 "SELECT 1 FROM sqlite_schema WHERE name = 'task_workflow_pins'"
             ).fetchone()
             if pin_table:
+                start_fields = "*"
+                if legacy_projection:
+                    columns = [column[1] for column in db.execute("PRAGMA table_info(workflow_attempt_build_starts)")]
+                    if "transition" in columns:
+                        assert not db.execute(
+                            "SELECT 1 FROM workflow_attempt_build_starts WHERE task_id = ? AND transition IS NOT NULL",
+                            (task,),
+                        ).fetchone()
+                        columns.remove("transition")
+                    start_fields = ", ".join(columns)
                 return (
                     db.execute("SELECT digest, migration_generation FROM task_workflow_pins WHERE task_id = ?",
                                (task,)).fetchone(),
-                    db.execute("SELECT * FROM workflow_attempt_build_starts WHERE task_id = ? ORDER BY attempt, generation",
+                    db.execute(f"SELECT {start_fields} FROM workflow_attempt_build_starts WHERE task_id = ? ORDER BY attempt, generation",
                                (task,)).fetchall(),
                     db.execute("SELECT * FROM workflow_pin_migrations WHERE task_id = ? ORDER BY generation",
                                (task,)).fetchall(),
@@ -405,7 +436,7 @@ def check_upgrade(host, options, old_options, signer, digest):
     print(f"Real schema v31→{CURRENT_PREVIEW_SCHEMA} upgrade preserved exact .6 authorization and applied the new build lifecycle only to new .7 pins")
 
 
-def replay_legacy_start(host, options, old_options, signer, digest):
+def replay_legacy_start(host, options, old_options, signer, digest, old_schema=None):
     with TemporaryDirectory(prefix="workflow-build-start-legacy-") as state:
         with host(state, crash_on_exit=True, **old_options) as origin:
             def send(*parts, **kwargs):
@@ -418,14 +449,20 @@ def replay_legacy_start(host, options, old_options, signer, digest):
                          claim_body(digest, revision, grant, 1, 0, "legacy-lease"), actor=3)
             route = path + "/attempts/1/start"
             start = start_body(digest, revision, grant, lease, "legacy-start")
-            receipt = send("POST", route, start, actor=3)
-        before = stored_start_state(state, task)
+            receipt = send("POST", route, start, actor=3, raw=True)
+            assert "transition" not in json.loads(receipt)
+        if old_schema is not None:
+            check_schema_version(state, old_schema)
+        before = stored_start_state(state, task, legacy_projection=True)
         assert len(before[1]) == 1
         with host(state, **options) as origin:
-            assert signed(origin, signer, "POST", route, start, actor=3) == receipt
+            assert signed(origin, signer, "POST", route, start, actor=3, raw=True) == receipt
+            assert signed(origin, signer, "GET", path)["build_starts"] == [json.loads(receipt)]
             signed(origin, signer, "POST", route, {**start, "expected_sequence": 1}, actor=3, expect=409)
-        assert stored_start_state(state, task) == before
-    print("A legacy start receipt replayed after upgrading the host")
+        check_schema_version(state, CURRENT_PREVIEW_SCHEMA)
+        assert stored_start_state(state, task, legacy_projection=True) == before
+    version = f" from schema {old_schema}" if old_schema is not None else ""
+    print(f"A legacy start receipt replayed after upgrading{version} to schema {CURRENT_PREVIEW_SCHEMA}")
 
 
 def profile(host, options, signer, digest):
@@ -470,8 +507,11 @@ if __name__ == "__main__":
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--previous-host-config", type=Path)
     parser.add_argument("--legacy-start-host-config", type=Path)
+    parser.add_argument("--legacy-start-schema", type=int)
     parser.add_argument("--profile", action="store_true")
     args = parser.parse_args()
+    if args.legacy_start_schema is not None and not args.legacy_start_host_config:
+        parser.error("--legacy-start-schema requires --legacy-start-host-config")
     cfg = args.host_config.resolve()
     choices = {"native": (native, {"executable": cfg}), "worker": (worker, {"config": cfg})}
     host, options = choices[args.host]
@@ -486,6 +526,6 @@ if __name__ == "__main__":
         check_upgrade(host, options, old_options, signer, args.digest)
     if args.legacy_start_host_config:
         old_options = {next(iter(options)): args.legacy_start_host_config.resolve()}
-        replay_legacy_start(host, options, old_options, signer, args.digest)
+        replay_legacy_start(host, options, old_options, signer, args.digest, args.legacy_start_schema)
     if args.profile:
         profile(host, options, signer, args.digest)

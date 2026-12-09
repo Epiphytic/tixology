@@ -131,6 +131,8 @@ c: 'Version 38 adds the partial grant index for scoped builder readiness. Versio
 c: 'Version 40 adds structured review readiness fields and indexes to the existing task turn update ledger. Historical turn updates keep their prior public shape. Version 41 stores one independent review disposition and at most one completion consumption for each readiness receipt. Version 42 stores time-limited reviewer acquisitions and binds decisions to the reviewer generation.';
 c: 'Version 43 adds reviewed task coverage designations, decisions and settlements. Both hosts apply the storage schema. The signed coverage routes require the workflow preview build.';
 c: 'Version 45 adds ordinary detached review checkpoints and operation receipts. Both hosts install the schema and project the checkpoint in signed task status and watch. The shared historical upgrade fixture restores the previous watch view and removes review storage before replay.';
+c: 'Version 47 adds the command history index. Version 48 adds the RDF stage mode, the explicit operation and the transfer lookup indexes. Version 49 recalculates the reservation of each open RDF upload with the begin formula. The part count excludes the bytes of a nonempty base IRI. Version 50 limits the deadline of each open RDF upload to 24 hours after the upgrade and indexes retired index revisions for collection.';
+i: m:0047_command_execution_index.sql, m:0048_rdf_transfer_identity.sql, m:0049_rdf_stage_reservations.sql, m:0050_rdf_stage_expiry.sql;
 i: m:0039_workflow_builder_direct_wake.sql, m:0040_pool_review_readiness.sql, m:0041_task_claim_review.sql, m:0042_task_claim_review_acquisitions.sql, m:0043_workflow_task_coverage.sql, m:0045_detached_claim_review.sql;
 t: dt:workflow_builder_direct_wake_storage.rs, qa:workflow_builder_direct_wake_preview.py;
 i: w2PhaseCoverage:migrations\/0037_workflow_phase_coverage.sql, w2PhaseCoverage:crates\/domain\/src\/lib.rs;
@@ -641,16 +643,25 @@ r:seeAlso :resumableRdfPublication, :geasProjectionQualificationChange, :verific
 u: :rdfImports;
 l: 'Publish large Turtle sources in resumable signed parts';
 c: 'The ordinary CLI preflights files or stdin and validates the exact stage-begin envelope before a network request. For inputs beyond the legacy request limits, it negotiates rdf-stage-v1 and submits the manifest with the current source version, then sends missing raw N-Triples parts. The advertised ceilings are 64 parts, 2 MiB of packed bytes, and 8,192 emitted statements. Each part keeps the packing limits of 48 KiB and 256 statements. Old services return an upgrade instruction for large sources. A fresh process can resupply the same input, source, policy and signer to recover the same stage or final receipt. A committed receipt reports whether its revision is still active. The CLI rejects a superseded receipt as evidence of current publication.';
-c: 'Staged specifications require current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, destination, source and exact publication input. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.';
-c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. A new stage can replace its own expired record and sweep other expired records in a bounded batch. On schema 46, each begin reclaims at most one stage with legacy part rows and up to 15 expired records without legacy part rows. Expired records and stale automatic uploads awaiting cleanup do not count against active quotas.';
+c: 'Staged specifications require current read and write authority. Staged history requires current read and append authority, and an existing history source accepts only an equivalent graph. Upload identity binds the project, actor, mode, destination, source, policy, update time, expected source version and exact publication input. An explicit operation also binds its operation name. A retry of the same operation with a different expected source version returns HTTP 409. Each new upload gets a random ID. An upload that is revoked, unreadable or outside the caller scope returns the same HTTP 404 response as a missing upload. The service validates parts against the declared manifest, rechecks scope and expected source version at publication, and exposes the resulting source revision and receipt atomically. Readers see the previous source until commit. Staged and legacy reads preserve source ownership and filter unreadable local terms. An accepted legacy edit clears the active staged delivery marker when it replaces a staged source. Retained older part revisions remain available within their retention and read scopes.';
+c: 'Before storing a part of an open upload, parse the signed bytes as N-Triples and count statements against the manifest. Reject invalid syntax or a count mismatch before storage. An exact replay of a signed part returns the current status and does not write the part again. The replay returns HTTP 409 if that part is still missing. A signed part request has a route-specific ingress limit of 49,152 bytes. Both hosts return HTTP 413 for a larger part request before dispatch. Other project requests keep the limit of 65,536 bytes.';
+c: 'Each principal can have four open uploads. Each project can have sixteen open uploads and at most 1,024 stage records, including receipts. Begin reserves the declared part bytes, 128 bytes for each part, the stored metadata and 512 bytes. A reservation above 64 MiB returns HTTP 413. Begin returns HTTP 429 when a count limit is full or the project reservation would exceed 256 MiB. An automatic open upload is obsolete when its expected source version differs from the current source version. Obsolete uploads do not use an open-upload slot for any principal. Aborted, expired and obsolete uploads keep their reservation until collection deletes them. A retry of the same transfer can resume at quota. At commit, the existing synchronous publication limits apply, including 2,048 local specification links.';
+c: 'GET imports/rdf-stage returns the protocol rdf-stage-v1 and the synchronous publication limits of 64 parts, 2 MiB, 8,192 statements and 2,048 local specification links. It also returns the transfer reservation limits and the wire limits of the lowercase hexadecimal manifest. The begin body limit of 65,536 bytes gives an upper bound of 817 parts and 40,157,184 data bytes for one transfer.';
+c: 'An open upload has an idle deadline of 24 hours. A successful begin retry, a new authorized part or POST imports/rdf-stage/{id}/advance renews the deadline. A status read and an exact part replay do not renew it. A part, advance or commit request for an open upload returns HTTP 409 when the source version changed, and the deadline does not change. A committed receipt has a separate deadline of seven days. The advance route requires the same scope as other stage mutations. It returns transfer progress and does not change the source version. Callers outside the scope receive HTTP 404. Abort expires the upload and retires its index revision. A reissued grant can restore access to an upload that was hidden after revocation. Validation-generation checks are not part of this capability.';
+c: 'Begin accepts mode publish or proposal. The default is publish. A proposal stage for a specification requires suggest authority instead of write authority. Commit of a proposal stage returns HTTP 409, because staged proposal submission is not available.';
+c: 'From schema 50, native host maintenance and the workerd Durable Object alarm schedule the next stage deadline. Begin and each collection batch mark at most 16 obsolete uploads as expired. Each collection batch deletes at most 80 legacy part rows and 24 stage records. It marks the index revisions of those stages for collection and sweeps retired index rows in bounded batches. Part content that a live upload shares stays available. Uploads created before schema 48 can be rediscovered and committed after the upgrade.';
 c: 'Claim intake describes a staged source by destination, source, version and delivery bounds. Install agent-turn 0.11.0 with staged read support before activating a staged canonical specification. Workers can read that exact version on demand through signed part requests. The receiver rechecks sequence, identity, size and current authority. Claim and prompt snapshots remain bounded and the helper emits the graph after all accepted parts arrive. Active and pinned publication revisions remain reachable. Unpinned superseded revisions have a 30-day grace period.';
 c: 'The reviewed repository publication command reads exact files from current main, publishes immutable history first, applies an explicit replacement policy to mutable specification sources, then verifies signed exports for graph equivalence. It fences writes against changes to the advertised main revision and uses that exact commit as the operation selector for staged retries.';
 i: d:imports\/stage.rs, d:imports\/rdf.rs, d:context.rs, cl:rdf_import.rs, m:0044_rdf_staged_publications.sql,
+  d:imports\/rdf_index.rs, d:lib.rs, d:authority.rs, n:main.rs, n:store.rs, w:lib.rs,
+  m:0048_rdf_transfer_identity.sql, m:0049_rdf_stage_reservations.sql, m:0050_rdf_stage_expiry.sql,
   h:scripts\/intake.py, h:scripts\/read-ontology.py, h:README.md\#read-a-staged-repository-ontology, <deploy/cloudflare/publish_ontology.py>;
 t: qa:rdf_semantic_revisions.py, ct:rdf_multipart.rs, <crates/domain/tests/authority/rdf_stage.rs>, q:imports.rs, qa:rdf_stage.py,
   qa:agent_turn.py, <deploy/cloudflare/tests/test_publish_ontology.py>, <.github/workflows/release-checks.yml>;
 t: <qa/fixtures/restore_workflow_schema_25.sql>, <crates/native/src/store.rs>, wt:local.py;
-r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange, :immutableRdfRevisionIndex.
+t: qa:rdf_stage_lifecycle.py, qa:run.py, qa:rdf_revision_index.py, <crates/cli/src/session/tests.rs>;
+r:seeAlso :currentOntologyIntake, :orderedRdfPackingV1, :boundHostIntake, :resumableRdfPublicationChange, :immutableRdfRevisionIndex,
+  :boundedRdfStagingChange.
 
 :migrations r:seeAlso :immutableRdfRevisionIndex.
 
@@ -748,7 +759,7 @@ i: cl:dashboard.rs, cl:dashboard\/http.rs, cl:dashboard\/projection.rs, cl:dashb
 t: ct:dashboard.rs, cl:dashboard\/http\/tests.rs, cl:dashboard\/projection\/tests.rs, cl:dashboard\/native_tests.rs,
   qa:dashboard_browser.mjs, q:watch.rs,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018>;
-r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity,
+r:seeAlso :cli, :watches, :taskActionEvidence, :taskCommandExecutionHistory, :boundHostActivity, :boundGitActivity, :boundFileActivity,
   :agentActivityDashboardQualification.
 
 :agentActivityDashboardQualification a k:;
@@ -1631,7 +1642,20 @@ c: 'Signed run registration binds the reporter and current tix claim generation.
 i: d:actions.rs,d:actions\/input.rs,n:store.rs,w:lib.rs,cl:action_commands.rs,m:0015_task_actions.sql;
 t: dt:actions.rs,q:actions.rs,n:store.rs,wt:local.py;
 c: 'The version 1 Git ref update payload accepts an optional scope. Worktree scope requires HEAD. Repository scope requires a named ref and omits the worktree HEAD. Existing payloads without scope remain valid. The payload allows optional old_target and new_target fields for a HEAD observation. Each supplied target must be a valid refs/heads/ name. A ref observation can describe a symbolic target change while the object IDs stay the same or are absent. The payload carries separate commit and author times when supplied.';
-r:seeAlso :agentActivityDashboardActionApiPlan, :boundHostActivity, :boundGitActivity, :boundFileActivity, <https://github.com/Epiphytic/tixology/pull/35>.
+r:seeAlso :agentActivityDashboardActionApiPlan, :taskCommandExecutionHistory, :boundHostActivity, :boundGitActivity, :boundFileActivity, <https://github.com/Epiphytic/tixology/pull/35>.
+
+:taskCommandExecutionHistory a k:;
+u: :taskActionEvidence;
+l: 'Read the named command execution graph for a tix';
+c: 'Register a signed action run for the current tix claim. Append a version 1 command_execution event with POST /tasks/{id}/actions. Supply display text in command. Supply the completion time in completed_at_ms as Unix epoch milliseconds. Supply either exit_code or signal. Supply duration_ms when available. Remove secrets from the display text before submission. Use 1 to 1,024 bytes of UTF-8 text that has at least one non-whitespace character. The server refuses control characters, line separators and bidirectional formatting characters in the display text.';
+c: 'The server stores each distinct execution under its event ID and registered run ID. The run records the originating claim generation. With current tix read access, the original reporter can submit an exact retry to get its first receipt. A retry with different content fails. New appends require the original reporter and current claim generation. The action evidence limits, expiration and purge also apply to command executions.';
+c: 'Use GET /tasks/{id}/command-executions to read pages. Set limit to a number from 1 through 20. The default is 20. Use GET /tasks/{id}/command-executions/latest to read at most one execution. Both routes require current tix read access. The graph field contains the JSON-LD context and named graph urn:tixology:command-executions:{project}:{tix}. Each execution has type CommandExecution. Each execution IRI adds its run ID and event ID to the graph IRI. History sorts by decreasing completion time. For equal completion times, the most recently stored execution comes first.';
+c: 'Supply next_cursor as the after parameter to read the next page of the same tix. An expired or unknown cursor returns HTTP 410 with code action_resync. A cursor for a different tix or a different action type also returns HTTP 410 with code action_resync. Start a new read after this response.';
+i: d:actions.rs, d:actions\/input.rs, d:actions\/command_executions.rs, d:lib.rs, m:0047_command_execution_index.sql;
+c: 'For a new command event, the completion time may be at most (server receipt time in whole seconds + 300) times 1,000 milliseconds. The boundary is inclusive. Exact replay returns the original receipt, including for an older stored event, while conflicting replay fails.';
+c: 'The latest endpoint excludes historical executions whose completion time exceeded that limit at their original receipt. History pages retain the original records and order. The latest graph can therefore differ from the first history entry or be empty if every retained entry exceeds the limit.';
+t: q:command_executions.rs, qa:rdf_revision_index.py, qa:command_history_upgrade.py, <qa/fixtures/restore_workflow_schema_25.sql>;
+r:seeAlso :localAgentActivityDashboard, :taskCommandExecutionHistoryChange, <https://github.com/Epiphytic/tixology/pull/112>.
 
 <urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:agentActivityDashboardActionApiPlan>.
 <urn:tixology:repo:agentActivityDashboardActionApiPlan> <http://www.w3.org/2000/01/rdf-schema#label> "A1 action evidence plan (agent-activity-dashboard-action-api)";
@@ -2209,6 +2233,22 @@ r:seeAlso :authorizeReviewedPullRequestMerge, :applyCurrentRepositoryReviewerPol
 :workflowCredentialEnrollment r:seeAlso :workflowReworkRoleLeasePreview.
 
 <urn:tixology:repo:workflowBuildDispatchPreview> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowBuildStartSequence> .
+
+:workflowBuildDispatchPreview i: m:0051_workflow_build_start_transition.sql;
+  r:seeAlso :workflowBuildStartTransitionIdentity.
+
+:workflowBuildStartTransitionIdentity a k:;
+u: :workflowBuildDispatchPreview;
+l: 'Record the transition in a build start receipt';
+c: 'The transition field of a new build start receipt contains the transition identifier. The identifier for the active preview.7 package is https://tixology.dev/workflows/reviewed-build#start-build-transition. The origin and destination of this transition are artifact-ready.';
+c: 'A new build start record contains the transition identifier, package digest, work revision, enrollment event and lease event. The database rejects an insert if the transition identifier is absent or incorrect. Migration 51 leaves the transition column NULL in earlier build start records.';
+c: 'Exact replay returns the original receipt bytes. Each build start entry in the scoped workflow status shows the fields of its own receipt.';
+i: <crates/domain/src/workflow_role_preview/build_dispatch.rs>,
+  <crates/domain/fixtures/role-lease-build-dispatch-predetermined-tree.ttl>,
+  m:0051_workflow_build_start_transition.sql;
+t: <crates/workflow/tests/build_dispatch_conformance.rs>, dt:workflow_build_dispatch_storage.rs,
+  qa:workflow_build_dispatch_preview.py;
+r:seeAlso :workflowBuildStartSequence, :workflowBuildStartTransitionIdentityChange.
 
 :workflowBuildStartSequence a k:;
 u: :workflowBuildDispatchPreview;
