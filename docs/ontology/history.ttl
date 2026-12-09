@@ -4317,7 +4317,7 @@ i: 'workflow-handoffs-2a';
 on: :workflowBuildStartTransitionIdentity, :workflowBuildDispatchPreview, :migrations, rg:;
 n: 'New build start receipts contain the transition identifier. Exact replay returns the original receipt bytes. Migration 51 follows the command history and RDF staging migrations. Both repository ontology graphs record this change.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1271>,
-  c:093ecd89b6a31ef7348c6b2aec940b0edfbd9c15,
+  c:6021e84e95c7959a1b27cbb38a2653c50f915e45, c:d58bc12162eb6bba9b8b2f92717b28d82d118099,
   b:crates\/domain\/src\/workflow_role_preview\/build_dispatch.rs,
   b:crates\/domain\/fixtures\/role-lease-build-dispatch-predetermined-tree.ttl,
   b:crates\/workflow\/tests\/build_dispatch_conformance.rs, ms:0051_workflow_build_start_transition.sql,
