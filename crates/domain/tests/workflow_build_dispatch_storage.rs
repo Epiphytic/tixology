@@ -15,6 +15,7 @@ const BUILDER: &str = "https://tixology.dev/workflows/reviewed-build#builder";
 const PHASE: &str = "https://tixology.dev/workflows/reviewed-build#phase-reviewer";
 const REVIEWER: &str = "https://tixology.dev/workflows/reviewed-build#ontology-reviewer";
 const DISPATCH: &str = "https://tixology.dev/workflows/reviewed-build#dispatch-artifact-transition";
+const START: &str = "https://tixology.dev/workflows/reviewed-build#start-build-transition";
 const SUBMIT: &str = "https://tixology.dev/workflows/reviewed-build#submit-transition";
 const SHA: &str = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";
 const BASE: &str = "1111111111111111111111111111111111111111";
@@ -150,12 +151,23 @@ fn start(
     clock: i64,
     key: &str,
 ) -> rusqlite::Result<usize> {
+    start_with_transition(conn, generation, lease, clock, key, Some(START))
+}
+
+fn start_with_transition(
+    conn: &Connection,
+    generation: i64,
+    lease: &str,
+    clock: i64,
+    key: &str,
+    transition: Option<&str>,
+) -> rusqlite::Result<usize> {
     conn.execute(
         "INSERT INTO workflow_attempt_build_starts
          (task_id,attempt,role,generation,digest,work_revision,state,enrollment_event,lease_event,
-          actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at)
+          actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at,transition)
          VALUES ('work',1,?1,?2,?3,7,?4,'enrollment',?5,'builder','builder-grant',?6,
-                 'start-' || ?2,?7,'start-body',?8)",
+                 'start-' || ?2,?7,'start-body',?8,?9)",
         params![
             BUILDER,
             generation,
@@ -164,7 +176,8 @@ fn start(
             lease,
             lineage("builder-grant", "builder"),
             key,
-            clock
+            clock,
+            transition
         ],
     )
 }
@@ -324,6 +337,36 @@ fn old_builder_receipt_retains_direct_ontology_ready_only() {
 }
 
 #[test]
+fn new_builder_start_requires_transition() {
+    let conn = fixture(PREVIEW_7);
+    claim(&conn, PREVIEW_7, 1, SECOND, 5 * SECOND, "claim").unwrap();
+    refused(start_with_transition(
+        &conn,
+        1,
+        "lease-1",
+        2 * SECOND,
+        "start",
+        None,
+    ));
+    start(&conn, 1, "lease-1", 2 * SECOND, "start").unwrap();
+}
+
+#[test]
+fn new_builder_start_rejects_other_declared_transition() {
+    let conn = fixture(PREVIEW_7);
+    claim(&conn, PREVIEW_7, 1, SECOND, 5 * SECOND, "claim").unwrap();
+    refused(start_with_transition(
+        &conn,
+        1,
+        "lease-1",
+        2 * SECOND,
+        "start",
+        Some(SUBMIT),
+    ));
+    start(&conn, 1, "lease-1", 2 * SECOND, "start").unwrap();
+}
+
+#[test]
 fn builder_start_exclusive_clock_and_same_generation_are_required_for_submission() {
     let conn = fixture(PREVIEW_7);
     claim(&conn, PREVIEW_7, 1, SECOND, 5 * SECOND, "claim").unwrap();
@@ -335,6 +378,10 @@ fn builder_start_exclusive_clock_and_same_generation_are_required_for_submission
     start(&conn, 1, "lease-1", 3 * SECOND, "start").unwrap();
     assert_eq!(state(&conn), READY);
     refused(start(&conn, 1, "lease-1", 3 * SECOND, "replace"));
+    refused(conn.execute(
+        "UPDATE workflow_attempt_build_starts SET transition = NULL",
+        [],
+    ));
     refused(conn.execute("DELETE FROM workflow_attempt_build_starts", []));
     artifact(&conn).unwrap();
     refused(evidence(&conn, PREVIEW_7, 1, 2 * SECOND));

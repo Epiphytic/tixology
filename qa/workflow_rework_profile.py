@@ -30,7 +30,7 @@ BASE = "a" * 40
 PATCH = (ROOT / "qa/fixtures/workflow-builder.patch").read_text()
 
 
-def signed(origin, signer, method, target, body=None, *, actor=1, expect=200):
+def signed(origin, signer, method, target, body=None, *, actor=1, expect=200, raw=False):
     request = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
     headers = {
         "Authorization": authorize(signer, origin, method, target, request, f"{actor:064x}"),
@@ -41,10 +41,11 @@ def signed(origin, signer, method, target, body=None, *, actor=1, expect=200):
     with closing(http.client.HTTPConnection(dest.hostname, dest.port, timeout=10)) as conn:
         conn.request(method, target, request, headers)
         response = conn.getresponse()
-        reply = json.loads(response.read())
+        data = response.read()
+        reply = json.loads(data)
     valid_statuses = expect if isinstance(expect, tuple) else (expect,)
     assert response.status in valid_statuses, (target, response.status, reply)
-    return reply
+    return data if raw else reply
 
 
 def bootstrap(send, *, digest=DIGEST, phase=True):

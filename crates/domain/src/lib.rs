@@ -164,6 +164,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0048_rdf_transfer_identity.sql"),
     include_str!("../../../migrations/0049_rdf_stage_reservations.sql"),
     include_str!("../../../migrations/0050_rdf_stage_expiry.sql"),
+    include_str!("../../../migrations/0051_workflow_build_start_transition.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

@@ -310,7 +310,9 @@ fn staged_rdf_only_metadata_in_live_and_pinned_claim_context() {
 #[test]
 fn staged_rdf_upgrade_keeps_old_graph_data_and_revision() {
     let mut host = Host::version_three();
-    for sql in &MIGRATIONS[3..MIGRATIONS.len() - 1] {
+    const RDF_INDEX_SCHEMA_VERSION: usize = 46;
+    let (rdf_index, prior) = MIGRATIONS[..RDF_INDEX_SCHEMA_VERSION].split_last().unwrap();
+    for sql in &prior[3..] {
         host.conn.execute_batch(sql).unwrap();
     }
     let old = "<urn:legacy> <urn:p> <urn:o> .\n";
@@ -318,7 +320,10 @@ fn staged_rdf_upgrade_keeps_old_graph_data_and_revision() {
         "INSERT INTO import_graphs(destination,source,document,updated_at,version) VALUES(?1,?2,?3,?4,?5)",
         rusqlite::params![DEST,"legacy",old,123_i64,7_i64],
     ).unwrap();
-    host.conn.execute_batch(MIGRATIONS.last().unwrap()).unwrap();
+    host.conn.execute_batch(rdf_index).unwrap();
+    for sql in &MIGRATIONS[RDF_INDEX_SCHEMA_VERSION..] {
+        host.conn.execute_batch(sql).unwrap();
+    }
     let old_row = host
         .conn
         .query_row(
