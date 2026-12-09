@@ -793,7 +793,7 @@ c: 'The hourly build check uses command output from a checkout with operator reg
 c: 'The hourly build check does the same live host and signed claim checks for the registered checkout and the slot worktree. It uses the command and its output from the live host transcript as evidence. If there is no applicable registration, it uses only command output from the slot worktree.';
 i: <deploy/hourly-build-check/native_pool.py>;
 t: qa:hourly_strict_occupancy.py;
-r:seeAlso :hourlyEnrolledBuildActivityChange.
+r:seeAlso :hourlyEnrolledBuildActivityChange, <https://github.com/Epiphytic/tixology/pull/128/files>.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;

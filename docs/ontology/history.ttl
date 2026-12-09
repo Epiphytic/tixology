@@ -5566,8 +5566,10 @@ ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hour
 
 :history :includes :hourlyEnrolledBuildActivityChange.
 
-:hourlyEnrolledBuildActivityChange a :Change;
-l: 'Use command evidence from a registered checkout';
+:hourlyEnrolledBuildActivityChange a pr:;
+l: 'fix(ops): verify hourly build evidence from enrolled checkouts';
+no: 128; :url <pull/128>; s: 'open'; ev: <pull/128/files>, <pull/116>, c:cff619ca360a13647e066baead1ed2667c6b6e57;
+n: 'The scoped worker submitted the change under operation b3ba249b3bfefe2f56e52f50c0c9645bd6ed047dbbe0737029f6c346a25f8674. PR 128 targets PR 116. The fixture supplies a local operator registration and a simulated signed status response.';
 i: 'hourly-verify-enrolled-build-activity';
 f: :hourlyBuildSupervisionChange;
 on: :hourlyEnrolledBuildActivity, :hourlyBuildSupervision, rg:;
