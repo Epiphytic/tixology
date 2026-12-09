@@ -5680,7 +5680,9 @@ v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml
 
 :history :includes :workflowLifecyclePreviewPackagesChange.
 
-:workflowLifecyclePreviewPackagesChange a :Change;
+:workflowLifecyclePreviewPackagesChange a pr:;
+no: 138; :url <pull/138>; s: 'open';
+ev: <pull/138/files>, c:ddae5ac4961f3f5ea5187163e5090c520e9b059b;
 v: 'Native W2a turn 1416 reports 45 transitions per pin in the two preview packages. On native SQLite and local workerd both package versions were rejected at admission before intake. The accepted test evidence qualifies package selection and pre-intake rejection.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1415>;
 l: 'Qualify two versioned workflow lifecycle packages';
