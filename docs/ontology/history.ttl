@@ -4206,6 +4206,22 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/
   c:ebc8ad90fcb919beff059f0f6328d82d4349c585, qa:test_lifecycle_admission_rollback.py, st:, ht:, ot:;
 v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_admission_rollback.py -v. The test examines the signed status, project tables and task watch after each refusal. A subsequent signed claim makes sure that the task watch sends notifications.'.
 
+:history :includes :workflowLifecycleDefaultAdmissionChange.
+
+:workflowLifecycleDefaultAdmissionChange a :Change;
+l: 'Test lifecycle workflow package refusal on default hosts';
+i: 'workflow-handoffs-2a';
+in: :workflowLifecycleAdmissionRollbackChange;
+f: :workflowLifecycleAdmissionRollbackChange;
+on: :workflowLifecycleDefaultAdmission, :workflowLifecyclePreviewPackages, :workflowProjectPackageAdmission,
+  :workflowProjectActivation, :workflowRuntimePinning, rg:;
+n: 'Use the exact predetermined-tree and suggestion-pool version 0.3.0-preview package files from PR 138. Start native SQLite and local workerd with their default builds.';
+v: 'Native W2a turns 1449 and 1463 identify the default-build milestone and its submitted test. The live hourly sample at 11:04:48 UTC observed slot 2 pass that assigned test.';
+ev: <pull/141/files>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1462>;
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1448>,
+  c:ebc8ad90fcb919beff059f0f6328d82d4349c585, qa:test_lifecycle_default_admission.py, st:, ht:, ot:;
+v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_default_admission.py -v. The test compares signed tix, queue and activation reads and project tables before and after package admission, activation and explicit acceptance attempts. A subsequent ordinary claim checks that the tix is still eligible.'.
+
 :history :includes :workflowLifecyclePreviewPackagesChange.
 
 :workflowLifecyclePreviewPackagesChange a pr:;

@@ -879,6 +879,21 @@ i: <crates/workflow/src/lib.rs>, <crates/workflow/tests/fixtures/predetermined-t
 t: <crates/workflow/tests/lifecycle_conformance.rs>;
 r:seeAlso :workflowBoundaryFixtureDeclarations, :workflowPluginQualification, :workflowLifecycleQualificationChange.
 
+:workflowLifecyclePreviewPackages r:seeAlso :workflowLifecycleDefaultAdmission.
+:workflowProjectPackageAdmission r:seeAlso :workflowLifecycleDefaultAdmission.
+:workflowProjectActivation r:seeAlso :workflowLifecycleDefaultAdmission.
+
+:workflowLifecycleDefaultAdmission a k:;
+u: :workflowRuntimePinning;
+l: 'Refusal of lifecycle workflow packages on default hosts';
+c: 'With the default build, the server returns HTTP 400 for admission, activation and explicit tix acceptance for each version 0.3.0-preview lifecycle package.';
+c: 'After each refusal, signed reads give the same tix status, workflow status, ready queue and project activation list. The project tables are the same except for signed-event consumption records.';
+c: 'After the refusals, an ordinary signed claim succeeds and removes the ordinary tix from the ready queue.';
+i: d:workflow_packages.rs, d:workflow_activations.rs, d:tasks.rs;
+t: qa:test_lifecycle_default_admission.py;
+r:seeAlso :workflowLifecyclePreviewPackages, :workflowLifecycleAdmissionRollback,
+  :workflowProjectPackageAdmission, :workflowProjectActivation, :workflowLifecycleDefaultAdmissionChange.
+
 :officialWorkflowSourceInventory a k:;
 u: :agentWorkflows;
 l: 'Shared official workflow package sources';
