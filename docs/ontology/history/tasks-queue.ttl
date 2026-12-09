@@ -363,4 +363,3 @@ tx:workflowHandoffPlan a tx:PullRequest ;
     tx:number 31 ;
     tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/31> .
-

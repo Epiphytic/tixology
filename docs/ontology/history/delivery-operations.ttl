@@ -173,8 +173,10 @@ tx:codexMarketplaceRefPinQualificationChange a tx:PullRequest ;
     tx:follows tx:codexHookTrustErrorEvidenceChange,
         tx:codexPluginActiveSessionDeferralChange,
         tx:nativeCodexHookUpgradeQualification ;
+    tx:mergeCommit commit:e815e098e760a332574bf11ce755397e40a7c02c ;
+    tx:mergedAt "2026-12-09T22:36:32Z"^^xsd:dateTime ;
     tx:number 140 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/140> ;
     tx:verification "Native submission 1433 and the independent normal-entry PTY rerun exercised the unpinned startup, explicit upgrade and revision-matched ref. With the ref in place the original host completed both hooks; after retirement a fresh host completed both hooks on the new release. Six deterministic fixture checks passed.",
         "Run python3 qa/test_codex_hook_upgrade.py for checks of the terminal, Git lookup and hook results. Run python3 qa/codex_hook_upgrade.py --marketplace-pin for the native Codex test.",
@@ -864,8 +866,10 @@ tx:workflowStatusRoleGuidanceChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/pull/132/files>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1341> ;
     tx:follows tx:workflowRoleStartupIntakeChange ;
+    tx:mergeCommit commit:8644176f82b655a3509e253ffd29fbf08c74cda4 ;
+    tx:mergedAt "2026-12-09T22:33:21Z"^^xsd:dateTime ;
     tx:number 132 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/132> ;
     tx:verification "In the disposable native Codex upgrade fixture, set qa.codex_hook_upgrade.PREVIOUS to b4a4723cad9c1d38be64906ccf17ff7a5624d834 and NEXT to 20b1d554101f46bb9ddc5693132ca8d765a914bd before calling exercise(Path(tmp), False) in a fresh temporary directory. The 0.13.2 to 0.13.3 run verified native trust review and fresh Stop and PostToolUse hooks. Both in-flight original hooks reported missing_original_cache with zero elapsed milliseconds. The predecessor failed the three-role guidance check; ten role-guidance and ten review-apply tests passed on the candidate.",
         "Run python3 qa/test_role_guidance.py. The role guidance test checks the exact read command and the instruction to report unavailable evidence.",
@@ -1291,6 +1295,7 @@ tx:onboardDeploymentCredentials a tx:Decision ;
 tx:pullRequestReleaseCheckConcurrencyChange a tx:PullRequest ;
     rdfs:label "fix(ci): cancel superseded pull request release checks" ;
     rdfs:comment "Add workflow concurrency to Release checks. The workflow uses one group per pull request for first attempts. Each rerun has a separate group.",
+        "After integration with handoff-run supersession, the complete 24-case workflow suite passed. The tested historical release-check retry remained independent of replacement of an ordinary first attempt.",
         "GitHub created the first attempt of run 48336743273 for PR 157 on December 9, 2026 at 15:28:29 UTC. Three jobs from the first attempt of run 48335852331 continued until 15:32:57, 15:33:27 and 15:34:01 UTC. GitHub recorded the cancellation of two Linux x64 jobs at 15:39:00 UTC.",
         "The original PR 157 runs established the incident. At the initial submission, live verification of two ordinary PR heads and a historical retry was pending. Signed 1716 records the subsequent PR 159 exercise." ;
     tx:affects tx:pullRequestReleaseCheckConcurrency,
@@ -1309,6 +1314,7 @@ tx:pullRequestReleaseCheckConcurrencyChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
         commit:439404da1e223cdf059b9902ec4ad8b4c18fd107,
+        commit:6bf60328c13ac0b951f0f779516c9fac6b0a1dd9,
         commit:8963efc6263ef9a35a6bd06ee7352e225cfa7ebd,
         commit:d8af275d41f136fb7a6d89f74edcabc722631402,
         <https://github.com/Epiphytic/tixology/pull/157>,
@@ -1317,8 +1323,10 @@ tx:pullRequestReleaseCheckConcurrencyChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks/turns?after=1705>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks/turns?after=1715>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks/turns?after=1788> ;
+    tx:mergeCommit commit:6bf60328c13ac0b951f0f779516c9fac6b0a1dd9 ;
+    tx:mergedAt "2026-12-09T22:49:12Z"^^xsd:dateTime ;
     tx:number 159 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/159> ;
     tx:verification "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.",
         "Signed 1706 and 1707 distinguish the two waiting macOS successors from the overlapping Linux ARM64 jobs. Both obsolete Linux x64 jobs were queued when the coordinator cancelled the earlier attempt. The incident records precede the policy change.",
@@ -2470,4 +2478,3 @@ with tempfile.TemporaryDirectory() as root:
     print(len(bounded), 'preferences stored in', len(before), 'bytes, new row rejected unchanged')
 PYTHON
 """ .
-

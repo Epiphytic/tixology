@@ -85,4 +85,3 @@ tx:pr9 a tx:PullRequest ;
     tx:number 9 ;
     tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/9> .
-

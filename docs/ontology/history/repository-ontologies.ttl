@@ -3,51 +3,6 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
-tx:aggregateRepositoryOntologyModulesChange a tx:Change ;
-    rdfs:label "Reconcile 33 pull requests and divide both repository ontologies by subject" ;
-    rdfs:comment "Both ontologies incorporate the reviewed changes from the 33 pull requests in this batch, the earlier repository history and the separately verified qualifications. The roots retain the existing graph identities. Each topic module retains the stable subject identifiers and their links to other topics." ;
-    tx:affects tx:repositoryOntologies,
-        tx:repositoryOntologyModules ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/repository_ontology.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/support/repository_ontology.rs>,
-        <https://github.com/Epiphytic/tixology/pull/108>,
-        <https://github.com/Epiphytic/tixology/pull/117>,
-        <https://github.com/Epiphytic/tixology/pull/123>,
-        <https://github.com/Epiphytic/tixology/pull/127>,
-        <https://github.com/Epiphytic/tixology/pull/132>,
-        <https://github.com/Epiphytic/tixology/pull/133>,
-        <https://github.com/Epiphytic/tixology/pull/138>,
-        <https://github.com/Epiphytic/tixology/pull/140>,
-        <https://github.com/Epiphytic/tixology/pull/142>,
-        <https://github.com/Epiphytic/tixology/pull/143>,
-        <https://github.com/Epiphytic/tixology/pull/144>,
-        <https://github.com/Epiphytic/tixology/pull/146>,
-        <https://github.com/Epiphytic/tixology/pull/147>,
-        <https://github.com/Epiphytic/tixology/pull/150>,
-        <https://github.com/Epiphytic/tixology/pull/153>,
-        <https://github.com/Epiphytic/tixology/pull/154>,
-        <https://github.com/Epiphytic/tixology/pull/155>,
-        <https://github.com/Epiphytic/tixology/pull/156>,
-        <https://github.com/Epiphytic/tixology/pull/157>,
-        <https://github.com/Epiphytic/tixology/pull/158>,
-        <https://github.com/Epiphytic/tixology/pull/159>,
-        <https://github.com/Epiphytic/tixology/pull/160>,
-        <https://github.com/Epiphytic/tixology/pull/161>,
-        <https://github.com/Epiphytic/tixology/pull/162>,
-        <https://github.com/Epiphytic/tixology/pull/163>,
-        <https://github.com/Epiphytic/tixology/pull/164>,
-        <https://github.com/Epiphytic/tixology/pull/165>,
-        <https://github.com/Epiphytic/tixology/pull/166>,
-        <https://github.com/Epiphytic/tixology/pull/167>,
-        <https://github.com/Epiphytic/tixology/pull/168>,
-        <https://github.com/Epiphytic/tixology/pull/169>,
-        <https://github.com/Epiphytic/tixology/pull/170>,
-        <https://github.com/Epiphytic/tixology/pull/171> .
-
 tx:maintainIndependentOntologyReview a tx:Decision ;
     rdfs:label "Give ongoing main-ontology review to an independent role" ;
     rdfs:comment "Use existing scoped proposal and approval commands in a separately supervised reviewer session. The reviewer checks full versioned replacements with a distinct signer, and the coordinator tracks decisions and divergence from the reviewed repository source." ;
@@ -96,6 +51,68 @@ tx:preserveApprovedPhaseGates a tx:Decision ;
     tx:recordedIn tx:continuousOntologyReviewChange ;
     tx:workItem "workflow-handoffs-1" .
 
+tx:aggregateRepositoryOntologyModulesChange a tx:Change ;
+    rdfs:label "Reconcile 33 pull requests and divide both repository ontologies by subject" ;
+    rdfs:comment "Both ontologies incorporate the reviewed changes from the 33 pull requests in this batch, the earlier repository history and the separately verified qualifications. The roots retain the existing graph identities. Each topic module retains the stable subject identifiers and their links to other topics.",
+        "Both shipped agent-turn manifests advance together from 0.13.7 to 0.13.8. Fresh installation and the normal installed upgrade verified both versions. All nine installed ontology-preview tests passed in 11.129 seconds.",
+        "The repository instructions require cleanup of temporary work after the last active user finishes, including after failed or interrupted runs. Before removal, check for uncommitted work and active or scheduled users. Keep requested deliveries and required evidence, record retained paths and owners, and verify removal of merged PR worktrees with Git.",
+        "The scoped review regression changed only an imported history module. The original classifier requeued the review. The corrected classifier accepted the update against native SQLite and local workerd." ;
+    rdfs:seeAlso tx:resolveLocalRepositoryOntologyModules ;
+    tx:affects tx:repositoryOntologies,
+        tx:repositoryOntologyModules ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#clean-up-after-each-task>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/repository_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/support/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ontology_merge_preview.py>,
+        <https://github.com/Epiphytic/tixology/pull/108>,
+        <https://github.com/Epiphytic/tixology/pull/117>,
+        <https://github.com/Epiphytic/tixology/pull/123>,
+        <https://github.com/Epiphytic/tixology/pull/127>,
+        <https://github.com/Epiphytic/tixology/pull/132>,
+        <https://github.com/Epiphytic/tixology/pull/133>,
+        <https://github.com/Epiphytic/tixology/pull/138>,
+        <https://github.com/Epiphytic/tixology/pull/140>,
+        <https://github.com/Epiphytic/tixology/pull/142>,
+        <https://github.com/Epiphytic/tixology/pull/143>,
+        <https://github.com/Epiphytic/tixology/pull/144>,
+        <https://github.com/Epiphytic/tixology/pull/146>,
+        <https://github.com/Epiphytic/tixology/pull/147>,
+        <https://github.com/Epiphytic/tixology/pull/150>,
+        <https://github.com/Epiphytic/tixology/pull/153>,
+        <https://github.com/Epiphytic/tixology/pull/154>,
+        <https://github.com/Epiphytic/tixology/pull/155>,
+        <https://github.com/Epiphytic/tixology/pull/156>,
+        <https://github.com/Epiphytic/tixology/pull/157>,
+        <https://github.com/Epiphytic/tixology/pull/158>,
+        <https://github.com/Epiphytic/tixology/pull/159>,
+        <https://github.com/Epiphytic/tixology/pull/160>,
+        <https://github.com/Epiphytic/tixology/pull/161>,
+        <https://github.com/Epiphytic/tixology/pull/162>,
+        <https://github.com/Epiphytic/tixology/pull/163>,
+        <https://github.com/Epiphytic/tixology/pull/164>,
+        <https://github.com/Epiphytic/tixology/pull/165>,
+        <https://github.com/Epiphytic/tixology/pull/166>,
+        <https://github.com/Epiphytic/tixology/pull/167>,
+        <https://github.com/Epiphytic/tixology/pull/168>,
+        <https://github.com/Epiphytic/tixology/pull/169>,
+        <https://github.com/Epiphytic/tixology/pull/170>,
+        <https://github.com/Epiphytic/tixology/pull/171> .
+
+tx:resolveLocalRepositoryOntologyModules a tx:Decision ;
+    rdfs:label "Resolve topic modules through the repository roots" ;
+    rdfs:comment "A pinned Git tree identifies the root and its imported topic files. Readers use repository-local file IRIs and preserve the original logical graph identity when they combine the assertions." ;
+    tx:affects tx:repositoryOntologyModules ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/repository_ontology.py> ;
+    tx:recordedIn tx:aggregateRepositoryOntologyModulesChange .
+
 tx:continuousOntologyReviewChange a tx:PullRequest ;
     rdfs:label "docs(plugin): guide continuous independent ontology review" ;
     rdfs:comment "Extends the phase dependency review skill and task-loop guidance with versioned worker proposals, independent reviewer wait and recovery, and coordinator supervision. Updates the phase dispatch ticket and plugin manifests and reconciles both repository graphs." ;
@@ -120,4 +137,3 @@ tx:continuousOntologyReviewChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/32> ;
     tx:workItem "tixology-knf.4",
         "workflow-handoffs-4" .
-

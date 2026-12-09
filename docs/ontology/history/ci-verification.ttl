@@ -160,9 +160,12 @@ tx:prHandoffQueueConcurrencyChange a tx:PullRequest ;
         commit:660d33f760af8836869d8fa983f822902feed86a,
         <https://github.com/Epiphytic/tixology/pull/155/files>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-handoff-queue>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-handoff-queue/turns?after=1644> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-handoff-queue/turns?after=1644>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-handoff-queue/turns?after=2058> ;
+    tx:mergeCommit commit:b63a59bf6ceaf493b33baff13c133810d75d5123 ;
+    tx:mergedAt "2026-12-09T22:34:44Z"^^xsd:dateTime ;
     tx:number 155 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/155> ;
     tx:verification "Independent verification ran the seven workflow tests against the previous workflow with the new test. Only its concurrency case failed, because the group was absent. The same seven passed on the submitted workflow. Signed 1645 and 1646 identify the submitted source. Those unit tests preceded the first live replacement-head evidence.",
         "On the first implementation head 567a7a8b, GitHub scheduled ordinary Workflow handoffs run 48323713571 and separate Release checks run 48323713596. During the fleet repair the coordinator cancelled only the queued release run. On replacement head 698a1f7e, GitHub queued ordinary handoffs run 48324338640 and separate release run 48324338623. The original handoffs run recorded automatic cancellation at 14:28:55 UTC. Both replacement runs were still queued at verification.",
@@ -323,8 +326,10 @@ tx:fleetInventoryDeadlineQualificationChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/fleet-inventory-deadline-qualification/turns?after=1634>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/fleet-inventory-deadline-qualification/turns?after=1638> ;
     tx:follows tx:runnerFleetRecoveryAuthorityChange ;
+    tx:mergeCommit commit:29e42214d32e1e4421734e8464071e8ed0814da1 ;
+    tx:mergedAt "2026-12-09T22:26:41Z"^^xsd:dateTime ;
     tx:number 154 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/154> ;
     tx:verification "In a separate read-only scan, the installer measured 47 of 125 runner scopes in 45.023 seconds with the original operator. The operator candidate read 125 runner scopes in three installations in 161.998 seconds. The installer reported no apply receipt.",
         "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.",
@@ -362,8 +367,10 @@ tx:laptopListenerStorageQualificationChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/fleet-low-storage-listener-admission-qualification/turns?after=1767>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/fleet-low-storage-listener-admission-qualification/turns?after=1842> ;
     tx:follows tx:runnerFleetRecoveryAuthorityChange ;
+    tx:mergeCommit commit:48fbef987506461dde8198436c50e0adf75bf826 ;
+    tx:mergedAt "2026-12-09T22:27:36Z"^^xsd:dateTime ;
     tx:number 163 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/163> ;
     tx:verification "At installer revision 7377c3f21d1d9da24f3d428608925a3252bc5e97, the independent macOS fixture passed all 14 qualification checks in 8.713 seconds. It supplied all three archived GitHub logs and simulated Linux ARM64 and macOS guest operations. The operator interface is runnerctl --config CONFIG status. The test checks pool.storage_intake and pool.awaiting_capacity.",
         "Run python3 -B qa/laptop_listener_admission.py UPSTREAM qualification --revision FULL_SHA --logs LOGS. The baseline red suite passed all three checks. The qualification suite had ten expected failures and four passes on that baseline.",
@@ -418,8 +425,10 @@ tx:ciAptMirrorPayloadRecoveryChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-apt-mirror-payload-recovery/turns?after=1679>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-apt-mirror-payload-recovery/turns?after=1684>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-apt-mirror-payload-recovery/turns?after=1696> ;
+    tx:mergeCommit commit:8c56f13adfaff8b8c9272a0eda910f821688f88e ;
+    tx:mergedAt "2026-12-09T22:53:55Z"^^xsd:dateTime ;
     tx:number 157 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/157> ;
     tx:verification "Hosted job 148419780718 reached the signed fixture and dpkg-deb rejected its mode-0777 DEBIAN directory. On Ubuntu 24.04 the new regression reproduced this under outer umask 022 by running the primary-success case under umask 000. After setting the control directory to 0755, all six fixture tests passed under outer umasks 022 (4.616 seconds), 000 (4.701 seconds) and 077 (4.597 seconds).",
         "In a disposable Ubuntu 24.04 environment with GnuPG and Python 3, run python3 -B .github/scripts/check-apt-mirror.py -v. The fixture checks the installed version and HTTP requests. It checks that a missing or corrupt file on the second mirror stops installation. It also checks that APT sends a second request to the primary mirror after one HTTP 503 response.",
@@ -501,8 +510,10 @@ tx:belRegisteredIdlePackageQualificationChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-registered-idle-package-qualification/turns?after=1680>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1644> ;
     tx:follows tx:belSupervisorUpdateDrainVerificationChange ;
+    tx:mergeCommit commit:a969575ad1a20155d7e0de9a8879c971503fb2a2 ;
+    tx:mergedAt "2026-12-09T22:35:09Z"^^xsd:dateTime ;
     tx:number 156 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/156> ;
     tx:verification "Exact successor 3acb5674 passed all 23 opt-in checks in 139.4 seconds. Signed 1681 records replay of its continuity and total-start predicates against the original guest snapshots and journal across 20 upgrades, plus the ten no-skip fairness tests in 6.678 seconds.",
         "Run python3 -B -m unittest discover -s qa -p test_bel_package_restart.py -k eventual. The test changed a supervisor snapshot from active to inactive to active with a new ID. The test failed before the correction and passed after it.",
@@ -616,4 +627,3 @@ tx:isolatedHostTelemetryChange a tx:PullRequest ;
     tx:verification "The a599e31 record gives one run of five off and inline Claude samples at 187 to 205 ms with a 202 ms median and 193 to 253 ms with a 247 ms median. Each inline sample accepted 26,507 OTLP wire bytes and encoded 3,065 projected bytes. The Codex sample accepted 63,480 wire bytes and encoded 6,287 projected bytes. These samples replace the 794d89b timings and do not establish an overhead limit.",
         "The ontology maintainer exported the a599e31 tree and ran python3 -B -m unittest discover -s qa -p test_host_telemetry_probe.py -v without the opt-in variables. The 12 synthetic tests passed and the 7 installed-host tests were skipped. The test*probe.py pattern ran 25 tests with 8 skipped, and the test*delivery*.py pattern ran 17 tests with 1 skipped. Full discovery with rdflib ran 100 tests with 8 skipped. The Geas fixture could not start without GEAS_CHECKOUT, and the trace archive module could not load without TIX_ARCHIVE_TEST_CLI. The ontology maintainer did not run the installed hosts." ;
     tx:workItem "phase-p-host-delivery-contract" .
-

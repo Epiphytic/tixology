@@ -326,6 +326,7 @@ tx:nativePoolDetachedSubmissionReview a tx:Capability ;
         "The implementation reviewer queues at most two detached review jobs. The next scan starts after the last selected task ID and continues from the first task ID after the end of the list.",
         "The implementation reviewer uses a private workspace for the temporary checkout. Git restores the checkout with system and global configuration disabled and with no template directory.",
         "The installer takes the implementation reviewer lock and the routing listener lock before it replaces the files. It checks the staged sources. It applies the implementation patches with their full context. It accepts the reviewed original routing source or the five-slot routing source. The routing patch keeps the five-slot identity and roster checks. The installer compiles the staged Python sources before it replaces the files. It saves the current files to a new backup directory. Restore uses the backup and removes files that were absent when the backup was made.",
+        "The normal detached-review installer preserves the legacy and five-slot router layouts. It reverse-checks the exact feature patch on repeat installation and checks the correct router patch against the installed baseline before applying it.",
         "The signed task read must agree with the task ID and path for the route. The signed current record must agree with the verified release receipt. The comparison includes the owner, claim, generation, revision, artifact head, handoff operation and evidence.",
         "The test process uses a non-root user ID. Network access is disabled. The test environment has no mounts for the reviewer home directory, credential stores or signer sockets. Claude Code receives the Git diff outside the submitted checkout, with tools disabled. Signed reads and transitions occur outside the test environment.",
         "While a review lease is active, a scan does not start a second review. After an interruption, the server can make the submission available again when the review lease expires." ;
@@ -396,13 +397,15 @@ tx:nativePoolObserverSignerRestartability a tx:Capability ;
 tx:nativePoolObserverSweepRollback a tx:Capability ;
     rdfs:label "Check the source files before a native observer sweep rollback" ;
     rdfs:comment "Before rollback, the installer checks the backup receipt and compares the source files with the recorded state. A missing receipt or a state mismatch gives an error. The installer leaves the source files in place. Reverse later changes with their own rollback procedures in reverse installation sequence. Then run the sweep rollback again.",
+        "During installation the two monitor sources must match exactly one supported legacy or registered-roster patch. An unrecognized combination fails before the live files are replaced.",
         "The installer saves a copy of the source files. It checks the new files in a staging directory before it replaces the source files. The backup receipt records file digests, modes and helper presence before and after replacement." ;
     rdfs:seeAlso tx:nativePoolSignedSweepChange,
         tx:observeSignedNativeSlotCapacity ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/install_observer_sweep.py> ;
     tx:partOf tx:observeNativePoolSignedReads ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_layout.py> .
 
 tx:nativePoolRetainedStructuredReviewAdmission a tx:Capability ;
     rdfs:label "Route one retained structured submission to independent review" ;
@@ -592,6 +595,7 @@ tx:nativePoolRolloverReleaseReceipt a tx:Capability ;
         "The installer patch applies to the original, legacy and five-slot roster operator templates. The qualified operator fixture stages the builder roster helper when the installed guardian imports it.",
         "The launcher reads the signed release receipt for the saved operation ID. If there is no saved operation ID, it can read the receipt for the previous claim and generation. It then reads the receipt for that operation ID. The two receipt reads must give the same values.",
         "The native pool rollover patch reads a saved operation ID to get the exact release receipt. If there is no saved operation ID, it can find the release for the previous claim and generation. It then reads the receipt by operation ID and compares the two responses.",
+        "The normal rollover installer also accepts the registered five-slot guardian after detached-reassignment and provider-capacity support have been installed. Forward installation and restoration preserve the reviewed source bytes and private file modes.",
         "The receipt must match the previous task, signer, claim and generation. It must show a release at the recorded revision, if there is one. The review artifact or the checkpoint in the signed hold evidence must match the worktree head.",
         "The receipt must show release of the previous task, signer, claim and generation. If the active record has a revision, the receipt must give the same revision. The review artifact or the checkpoint in the signed hold evidence must match the checkout commit.",
         "The regulated guardian first checks signed status for completion of the previous task. It can accept completion when a reassignment checkpoint exists. For detached release recovery, a reassignment checkpoint or a claim for the previous generation prevents the guardian from treating the slot as idle." ;
@@ -853,4 +857,3 @@ tx:supervisedWorkerLoop a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ordinary-handoff.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ordinary_handoff.py> .
-

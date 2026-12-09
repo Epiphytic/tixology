@@ -23,4 +23,3 @@ tx:specification a tx:Specification ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/tasks-queue.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/workflow-packages.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/workflows.ttl> .
-

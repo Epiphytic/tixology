@@ -221,4 +221,3 @@ tx:agentWorkflows a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
-

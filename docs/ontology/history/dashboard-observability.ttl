@@ -9,7 +9,8 @@ tx:dashboardCommandHistoryDisplayChange a tx:PullRequest ;
         "Phase rows request the latest command through the signed status read, with a scoped fallback for older services. This keeps the existing command history schema and its receipt-clock eligibility.",
         "Signed handoff 1837 names the original ddd3af8e artifact for revision 2 on generation a5014859. PR head fa569b87 combines that exact first parent with C1 main de2a037a as its second parent. The integration has its own test results.",
         "The follow-up distinguishes scoped HTTP 410 action_resync from unavailable reads, asks explicitly for 20 rows, preserves the selected tix timeline during command pagination and exercises periodic refresh, revoked authority, older services and the historical clock rule.",
-        "The local read-only projection and browser use the command history API integrated by PR 112. Each phase row displays the latest command; the selected tix provides cursor-based history." ;
+        "The local read-only projection and browser use the command history API integrated by PR 112. Each phase row displays the latest command; the selected tix provides cursor-based history.",
+        "The normal generation-scoped dev read on serving revision 543ddc40 returned empty latest and history results for the selected ticket. The signed operational readback marked the original dashboard-command-history-display ticket completed on generation a5014859, submitted source ddd3af8e and merge 5323ffe3." ;
     tx:affects tx:dashboardCommandHistoryDisplay,
         tx:localAgentActivityDashboard,
         tx:repositoryOntologies,
@@ -33,11 +34,14 @@ tx:dashboardCommandHistoryDisplayChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/pull/112>,
         <https://github.com/Epiphytic/tixology/pull/146/files>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display/detached-review>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display/turns?after=1836> ;
     tx:follows tx:localAgentActivityDashboardChange,
         tx:taskCommandExecutionHistoryChange ;
+    tx:mergeCommit commit:5323ffe37fdda4fa293a230aabc2c7bf11a3586c ;
+    tx:mergedAt "2026-12-09T23:00:55Z"^^xsd:dateTime ;
     tx:number 146 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/146> ;
     tx:verification "A SQLite regression failed before the change. The scoped dashboard suite passed 21 checks; the independent installed Chrome run exercised 52 tix and 101 comments in 35.64 seconds.",
         "At ddd3af8e, the corrected legacy budget was measured on the actual PR 112 SQLite binary and the enriched service. In that comparison, the 51-tix workload used 105 and 54 signed reads with median phase times of 1,416.5 and 740.1 ms. The 131-tix workload capped at 128 visible used 259 and 131 reads with medians of 4,915 and 2,902.5 ms.",
@@ -95,4 +99,3 @@ tx:taskCommandExecutionHistoryChange a tx:PullRequest ;
         "The upgrade test initially failed on its fixed schema 46 expectation. On native SQLite and local workerd, migration from 44 to 47 created the command history index. The legacy RDF backfill reached 256 assertions before restart and all 300 afterward. Beginning and aborting a second backfill took 60.23 ms on native SQLite and 61.30 ms on local workerd.",
         "Two new behavior tests failed on the base. The original command history and action suites passed ten tests per host. After the receipt clock correction, four command history cases and eight action cases passed on each host. On SQLite with 125,000 actions and 1,000 repetitions per query, latest retrieval averaged 0.016 ms and a 21-row history page averaged 0.023 to 0.033 ms." ;
     tx:workItem "dashboard-command-history-model" .
-

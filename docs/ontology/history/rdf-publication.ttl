@@ -208,6 +208,7 @@ tx:stagedRdfValidationChange a tx:PullRequest ;
         "Phase C2 stores validation progress in the project database. It checks incoming assertions and current assertions that a publication can remove. It checks the validation generation and permission deadlines before it changes the active source.",
         "Store the actor, event ID and project publication sequence in the publication archive record. Commit the archive record and the publication receipt with the source change.",
         "The final correction bounds scratch-row cleanup by row count. Two distinct publications of 8,192 statements in 64 parts required 66 advances to create. At d113939b late changes to the 1,606,388-byte and 1,869,558-byte shapes required 429 and 518 advances, respectively. At 3854c22d the same changes required 334 and 393 on both SQLite and workerd, within the 512-advance limit of the validation-capable CLI for these workloads.",
+        "The final schema-55 integration retained the cumulative migration-count check and corrected the Rust regression to require the expected HTTP 409 condition. The reviewed SQLite and workerd services passed their signed imports and semantic suites on the actual main parent.",
         "The test-only successor a793bccc adds 130 reordered blank components spanning more than 48 KiB, a 96-node cycle spanning a persisted 1,024-step search frontier, and a saturated schema 54 upgrade." ;
     tx:affects tx:immutableRdfRevisionIndex,
         tx:migrations,
@@ -230,6 +231,7 @@ tx:stagedRdfValidationChange a tx:PullRequest ;
         commit:3854c22d744f2ac7749079b489cc4e46f7c97164,
         commit:63b4fa32b1a21f2e637919ce69f486a24187c7e7,
         commit:a793bccc4916ae683213bb33362762ac06b17d01,
+        commit:cf7f8a728ee089cba569f45486a69e6db6831804,
         commit:d113939b195ee998d0322dfaf6db6a37629f7091,
         commit:d3ba7e2abaa6cdf97ed944f82d93795270a11047,
         commit:de2a037ad20932e39d43482d401ec027ca1e552c,
@@ -251,8 +253,10 @@ tx:stagedRdfValidationChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=910> ;
     tx:follows tx:boundedRdfStagingChange,
         tx:planAtomicRdfPublication ;
+    tx:mergeCommit commit:cf7f8a728ee089cba569f45486a69e6db6831804 ;
+    tx:mergedAt "2026-12-09T23:32:04Z"^^xsd:dateTime ;
     tx:number 167 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/167> ;
     tx:verification "Both hosts passed the restored 128-cycle comparison, the edited 301-statement list, the 60,000-byte legacy literal replacement and the 44, 50 and 54 upgrade and pinned-client rollback cases. Signed 2019 records the separate PR 166 publisher transition: v0.28 could read on schema 55 but a new staged write required a validation-capable CLI; the successor resumed and verified the repository publication. The 8,192-statement operator profiles are recorded in the signed turn evidence.",
         "On the final 3854c22d source, the independent 8,192-statement equivalent relabelling profile took 424 advances on both hosts. Maximum persisted control state was 1,089 bytes and cumulative control writes were 239,958 bytes. The largest observed advance in concurrent local runs was 193.11 ms on SQLite and 114.12 ms on workerd. The earlier 232-advance measurement below belongs only to 63b4fa32.",
@@ -759,4 +763,3 @@ tx:scopedImportsImplementation a tx:PullRequest ;
     tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/11> ;
     tx:workItem "tixology-4ke" .
-

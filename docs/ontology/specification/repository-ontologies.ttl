@@ -43,19 +43,24 @@ tx:repositoryHistorySnapshots a tx:Capability ;
 
 tx:repositoryOntologyModules a tx:Capability ;
     rdfs:label "Resolve repository ontology modules" ;
-    rdfs:comment "The repository history and specification roots import topic modules from their respective directories through repository file IRIs. Each module is valid Turtle. The logical graph includes statements from the root and its imported modules. Capabilities, decisions, pull requests and references keep their existing identifiers across files." ;
+    rdfs:comment "A scoped review can recognize a change to an imported history module as a history update even when the root file is unchanged.",
+        "The repository history and specification roots import topic modules from their respective directories through repository file IRIs. Each module is valid Turtle. The logical graph includes statements from the root and its imported modules. Capabilities, decisions, pull requests and references keep their existing identifiers across files." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/repository_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/support/repository_ontology.rs> ;
     tx:partOf tx:repositoryOntologies ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ontology_merge_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
 
 tx:repositoryOntologies a tx:Capability ;
     rdfs:label "Repository specification and history ontologies" ;
-    rdfs:comment "The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tix and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. Compare exported and checked-in graphs. During parallel delivery, an independent reviewer resolves worker proposals for the main project ontology and reports their dispositions to the coordinator.",
+    rdfs:comment "Ontology work follows the repository cleanup instructions. Remove temporary worktrees and scratch artifacts when their last user finishes. Check them for uncommitted work and current or scheduled users, keep required evidence, and record any paths still in use together with their cleanup owners.",
+        "The checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for tix and context. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. Compare exported and checked-in graphs. During parallel delivery, an independent reviewer resolves worker proposals for the main project ontology and reports their dispositions to the coordinator.",
         "Use ASD-STE100 for project documentation. The main README introduces Tixology to people. The ontology README describes how agents use the project graphs." ;
     rdfs:seeAlso tx:concurrentOntologyMergePreview,
         tx:repositoryHistorySnapshots,
@@ -66,6 +71,6 @@ tx:repositoryOntologies a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#review-ontology-proposals-throughout-a-phase> ;
     tx:partOf tx:specification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/176da7a59423ae8864045f80f9297fbbefb59a53/qa/tests/imports.rs#L70>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#clean-up-after-each-task>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
-

@@ -50,6 +50,8 @@ tx:boundCodexCommandActivityChange a tx:PullRequest ;
     rdfs:label "feat(agent-turn): publish completed Codex commands with signed coverage" ;
     rdfs:comment "Package archive SHA-256 digests for this replay were 24b955bbea0e0454c6e22851e24910ed0097a8964df8da3a6f63808cd39bfa49 for the predecessor and f550c6c73cf8f4391469808aa8f4cd9e457644709bd5891ff430fbbc4f1c985b for the corrected source.",
         "The corrected collector accounts for broken stdout and shutdown timeout under the original run identity before run_end. Unit and launcher checks are included in Make and the hosted workflows.",
+        "The original installed-command upgrade fixture required an implementation commit outside fresh main history. Its replacement selects identical predecessor package content from the #123 squash merge. The fixture and its documented upgrade inputs passed from a standalone clone of the reachable history.",
+        "The signed detached-review readback completed dashboard-command-history-delivery on its enrolled generation. The actual merged installed package also passed the local workerd closure check in 5.38 seconds.",
         "Use the signed action outbox to deliver command events from a bound Codex run. Remove command arguments before a local write. Keep each event under its original run and claim. This change includes the specification and history updates." ;
     tx:affects tx:boundCodexCommandActivity,
         tx:boundHostActivity,
@@ -72,10 +74,13 @@ tx:boundCodexCommandActivityChange a tx:PullRequest ;
         commit:6ecc4815c7c8b13cff7963ce6ed0c57e0b3d0d08,
         commit:bbb825994b2dd98cfde777bab8d976470d4c9a6e,
         <https://github.com/Epiphytic/tixology/pull/147/files>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-delivery> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-delivery>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-delivery/detached-review> ;
     tx:follows tx:taskCommandExecutionHistoryChange ;
+    tx:mergeCommit commit:6645ca81e979f880630ace76442a22e447383c78 ;
+    tx:mergedAt "2026-12-09T23:10:12Z"^^xsd:dateTime ;
     tx:number 147 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/147> ;
     tx:verification "An installed plugin upgrade fixture exercises 0.13.4 to 0.13.5. The original two-host qualification ran four launches on native SQLite and four on local workerd, checked 13 signed rows per host and preserved the 650-byte stdout sample. The fixture reads command history, latest and action records through the signed CLI.",
         "Installed 0.13.5 ran genuine codex exec --json against native SQLite and local workerd. Each host recorded three signed redacted commands with collection enabled, zero with the setting unset or empty, and 2,073 stdout bytes per mode. The earlier Linux run failed on a missing isolated Codex home. The fixture creates that directory before launch. The separate 0.13.4 to 0.13.5 upgrades retained the predecessor outbox and rejected a stale generation.",
@@ -574,4 +579,3 @@ tx:phasePExecutionProfiler a tx:PullRequest ;
     tx:workItem "phase-p-ontologies",
         "phase-p-ontology-wire-size",
         "tixology-profile-first" .
-

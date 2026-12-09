@@ -700,8 +700,10 @@ tx:nativePoolProposalReviewTimeoutChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-review-timeout-child-custody/turns?after=1756>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-review-timeout-child-custody/turns?after=1763> ;
     tx:follows tx:nativePoolTixProposalRecheckChange ;
+    tx:mergeCommit commit:8113c73c19f1163a0a1ad16a784fa5db075b5f93 ;
+    tx:mergedAt "2026-12-09T22:48:54Z"^^xsd:dateTime ;
     tx:number 160 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/160> ;
     tx:verification "After the failed 539218c4 canary, signed update 1764 verified corrected source 5fee5414 on a private copy of the real listener. Eight tests passed in 14.358 seconds. With the same actual Claude CLI and Bash canary, the attributable Bash child exited after the timeout and the unrelated decoy survived. The staged listener SHA-256 was 71f3ac7ef90712fd75aa3f3c2932a761b0ec99935f21fe4ae42aa6557fea714c. The live listener had not been updated at this qualification.",
         "Five disposable cases passed on the first staged listener. They covered the predecessor child, the same-group child, later independent verdicts, idempotent reinstall and unknown source. The later real-tool canary showed that a child outside the group could survive this first patch.",
@@ -976,4 +978,3 @@ tx:agentTicketWorkflowImplementation a tx:PullRequest ;
         "tixology-7o6.6",
         "tixology-7o6.7",
         "tixology-7o6.8" .
-

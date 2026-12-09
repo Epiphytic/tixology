@@ -249,4 +249,3 @@ tx:reviewedProposals a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_workflow.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
-

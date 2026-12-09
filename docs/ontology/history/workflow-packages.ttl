@@ -950,8 +950,10 @@ tx:workflowProcedureInventoryChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1308> ;
     tx:follows tx:w2bInitialSourceInventoryChange,
         tx:workflowLifecycleQualificationChange ;
+    tx:mergeCommit commit:7e3bc734b58cc453758a6d13e8a0834e6388ea9f ;
+    tx:mergedAt "2026-12-09T22:26:14Z"^^xsd:dateTime ;
     tx:number 127 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/127> ;
     tx:verification "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.",
         "Run cargo test --locked --manifest-path qa/Cargo.toml --test workflow_inventory. The test identifies missing, obsolete, and duplicate inventory entries." ;
@@ -1315,7 +1317,8 @@ tx:workflowBuildStartTransitionIdentityChange a tx:Change ;
 
 tx:workflowLifecycleStagedAdmissionChange a tx:PullRequest ;
     rdfs:label "feat(workflow): stage single-digest lifecycle preview admission" ;
-    rdfs:comment "The initial fixture reported the PR 138 package revision as the harness revision and hashed one test file. The corrected fixture verifies the checked-out inputs against the tested revision and hashes a versioned source manifest. Build-time identity comparisons remain distinct from independent build provenance. The receipt schema remains 54.",
+    rdfs:comment "The cumulative staged-admission qualification passed four signed cases in 1,010.100 seconds. Both SQLite and workerd exercised the predecessor schema 52 through 53 to 54 upgrade and the missing build-binding refusal.",
+        "The initial fixture reported the PR 138 package revision as the harness revision and hashed one test file. The corrected fixture verifies the checked-out inputs against the tested revision and hashes a versioned source manifest. Build-time identity comparisons remain distinct from independent build provenance. The receipt schema remains 54.",
         "The predetermined-tree package digest is cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13. The suggestion-pool package digest is 7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4.",
         "Use the exact PR 138 package sources at ebc8ad90fcb919beff059f0f6328d82d4349c585. Store the package, fixture and engine identities in the staged admission receipt. Migration 0054 comes after the PR 133 migration 0052 and T4 migration 0053. Both repository graphs describe this change." ;
     tx:affects tx:migrations,
@@ -1335,6 +1338,7 @@ tx:workflowLifecycleStagedAdmissionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_preview_gate.py>,
         commit:177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62,
         commit:a53e78d83eb0aebbaea6944786751def0bf29996,
+        commit:c1002603b847bf4596d12464fb3ad71bd62b70a2,
         commit:c24d28da45bc45b7be000fb707f6ba384f10a8b7,
         commit:ebc8ad90fcb919beff059f0f6328d82d4349c585,
         commit:f07b6663fa7b15b8f38cf0324b4cc6e37e818a2f,
@@ -1350,8 +1354,10 @@ tx:workflowLifecycleStagedAdmissionChange a tx:PullRequest ;
     tx:follows tx:w2cAtomicHandoffNotificationChange,
         tx:workflowLifecyclePreviewPackagesChange,
         tx:workflowRoleHoldQualificationChange ;
+    tx:mergeCommit commit:c1002603b847bf4596d12464fb3ad71bd62b70a2 ;
+    tx:mergedAt "2026-12-09T23:03:11Z"^^xsd:dateTime ;
     tx:number 144 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/144> ;
     tx:verification "All three qualification cases passed against frozen revision fddcf359 on native SQLite and local workerd in 191.598 seconds, covering default, preview and upgrade behavior across schema versions 52, 53 and 54. An earlier run mixed QA and cached worker revisions and was excluded.",
         "Five cold cases passed in 529.214 seconds on ea57b14b7cd58f9abc53a4d941864ac04b5a540a. Native SQLite and local workerd checks cover pinned schema 52 and 53 upgrades, concurrent admission and receipt replay, default refusal and unconfigured preview refusal. The versioned harness manifest SHA-256 was fc587f44bc14d8143bac4addd781f91f9b7995bbba9889351340e2635c7a1fc5.",
@@ -1419,7 +1425,8 @@ tx:verifyBuilderArtifactGitCorrespondence a tx:Decision ;
 
 tx:w2cAtomicHandoffNotificationChange a tx:PullRequest ;
     rdfs:label "feat(workflow): commit handoff notifications with transition receipts" ;
-    rdfs:comment "PR 142 targets the schema 52 branch from PR 133. Native turn 1462 records the implementation qualification and signed turn 1468 identifies the immutable submitted source.",
+    rdfs:comment "Integration with schema 53 exposed two native fixtures that still expected schema 52. The corrected assertions preserved checks for the prior receipt bytes, refusal of ambiguous lookups and rollback on collision. Signed notification checks passed for all five preview families on SQLite and local workerd.",
+        "PR 142 targets the schema 52 branch from PR 133. Native turn 1462 records the implementation qualification and signed turn 1468 identifies the immutable submitted source.",
         "The coordinator selected base 177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62 and reserved migration 0053 after version 52. Both repository graphs describe the same change.",
         "Version 53 adds an internal journal for the supported handoffs on preview.7 through preview.11. The journal stores the request ID and server UTC time from each new receipt. The existing storage rules apply the workflow state and lease disposition in the same transaction." ;
     tx:affects tx:migrations,
@@ -1438,6 +1445,7 @@ tx:w2cAtomicHandoffNotificationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0053_workflow_handoff_notifications.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_handoff_notification.py>,
+        commit:1663a90b71aa600fac74370203273e5a344a41e7,
         commit:177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62,
         commit:ff17b3debc22cea8683b93eaab01ba05b5e0eb8e,
         <https://github.com/Epiphytic/tixology/pull/142/files>,
@@ -1449,8 +1457,10 @@ tx:w2cAtomicHandoffNotificationChange a tx:PullRequest ;
         tx:w2cPhaseChildPreviewChange,
         tx:w2cSingleParentIntegrationPreviewChange,
         tx:w2cTerminalCloseoutPreviewChange ;
+    tx:mergeCommit commit:1663a90b71aa600fac74370203273e5a344a41e7 ;
+    tx:mergedAt "2026-12-09T23:02:50Z"^^xsd:dateTime ;
     tx:number 142 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/142> ;
     tx:verification "Run qa/workflow_handoff_notification.py separately for native SQLite and local Workerd with signed requests. The fixture fails the transaction after the journal insert. It also closes the connection before reading a successful receipt and restarts the host before retry. It checks receipt identity, journal counts, state and lease generations. The closeout fixture also checks dependent readiness.",
         "Use --previous-binary for the native schema 52 host. Use --previous-config for the local Workerd schema 52 host. Add --upgrade-only to run only the upgrade check. After upgrade to schema 53, replay returns the saved artifact receipt and leaves the journal empty. Dispatch of that artifact adds the first journal row with the new dispatch receipt." ;
@@ -1658,8 +1668,10 @@ tx:workflowLifecyclePreviewPackagesChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1419>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1427> ;
     tx:follows tx:workflowRoleHoldQualificationChange ;
+    tx:mergeCommit commit:2c53d51077c6d4f575597df309fcccaf02d9f2fb ;
+    tx:mergedAt "2026-12-09T22:51:03Z"^^xsd:dateTime ;
     tx:number 138 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/138> ;
     tx:verification "Native W2a turn 1416 reports 45 transitions per pin in the two preview packages. On native SQLite and local workerd both package versions were rejected at admission before intake. The accepted test evidence qualifies package selection and pre-intake rejection.",
         "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.",
@@ -2126,7 +2138,8 @@ tx:w2dBuilderScopeWakePreviewChange a tx:PullRequest ;
 
 tx:workflowBuildStartSequenceChange a tx:PullRequest ;
     rdfs:label "feat(workflow): check the signed build start sequence" ;
-    rdfs:comment "The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.",
+    rdfs:comment "Signed 2049 qualified schema 51 on dev after the reviewed W2a merge. Sixteen historical workflow pins were unchanged. Signed stage recovery, advance and abort passed, and four independent reads verified all 8,196 history statements then published.",
+        "The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merge of PR 120 into main at 2026-12-09T09:06:20Z.",
         "Use earlier build start receipts to calculate the sequence for the current workflow attempt. The server uses the existing start records and operation keys. Both repository ontology graphs record this change." ;
     tx:affects tx:cliWorkflowBuildDispatchPreview,
         tx:repositoryOntologies,
@@ -2145,7 +2158,8 @@ tx:workflowBuildStartSequenceChange a tx:PullRequest ;
         commit:c310f7682c6ab5c2085eb095a8db5b83de6af74c,
         commit:dd364f68b651d88397f98970a25145b39d4de4d2,
         <https://github.com/Epiphytic/tixology/pull/117/files>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1825> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1825>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=2048> ;
     tx:follows tx:w2cBuildDispatchPreviewChange,
         tx:workflowLifecycleQualificationChange ;
     tx:mergeCommit commit:f186c12f0da6a2e341a6e79e8292deaddebf55de ;
@@ -2890,4 +2904,3 @@ tx:workflowRuntimePinningChange a tx:PullRequest ;
         "The six-stage restart fixture uses python3 qa/workflow_artifact_recovery.py --patch-bytes 32768. It checks enrollment, submission, retrieval, ontology approval, technical approval and review replay. The harness kills the host between stages. The workerd log for a5e196c records a pass at each stage. The final readback checks integration-ready, five transition receipts and two artifact reviews. Both approval retries return their original receipts.",
         "python3 qa/run.py --workflow-role-preview passed 121 tests on each opt-in host, including 34 signed workflow cases. The suite reports 15 ignored cases per host. The workflow cases exercise independent authorization, intake, enrollment, artifact submission, review and legacy fences." ;
     tx:workItem "tixology-knf.2.1" .
-

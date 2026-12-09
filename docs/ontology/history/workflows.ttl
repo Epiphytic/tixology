@@ -204,4 +204,3 @@ tx:retainedReviewClaimsEvidenceChange a tx:PullRequest ;
     tx:verification "Read the cited signed status and turns. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.",
         "The integration check read 185 signed rows across seven tix. The three incident tix contained 20 rows. The other four tix supplied related evidence." ;
     tx:workItem "pool-capacity-retained-review-claims" .
-

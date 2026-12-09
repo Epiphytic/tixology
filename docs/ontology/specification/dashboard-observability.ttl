@@ -124,4 +124,3 @@ tx:taskCommandExecutionHistory a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/command_executions.rs> .
-

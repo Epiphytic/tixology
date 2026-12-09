@@ -586,4 +586,3 @@ tx:pr3 a tx:PullRequest ;
     tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/3> ;
     tx:workItem "tixology-dn8" .
-

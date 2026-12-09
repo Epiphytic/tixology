@@ -237,6 +237,7 @@ tx:nativePoolFiveBuilderEnrollmentChange a tx:PullRequest ;
         "Signed turn 1855 requires the guardian to preserve the coordinator-reservation.json check. The installer requires exact patch context with zero fuzz. The patch applies to the archived sources and to those sources with the reservation patch.",
         "The operator preflight confirmed that the new signers can sign with their staged runtime. A copy of the third slot runtime caused signed reads to fail for both new slots. The installer keeps each staged runtime and archive through installation and restore.",
         "The operator staged a separate linked worktree, signer and key keeper for each added slot. The signed ready reads verified the two staged signers. The coordinator must verify admission and signed host launch after independent review.",
+        "The signed detached-review route recorded completion against the original five-builder enrollment artifact after the scoped operational checks.",
         "Use the operator roster to add slots four and five to the native build pool. Keep the existing enrollment and claim evidence for slots one through three." ;
     tx:affects tx:nativePoolBuilderRoster,
         tx:repositoryOntologies,
@@ -248,6 +249,7 @@ tx:nativePoolFiveBuilderEnrollmentChange a tx:PullRequest ;
         commit:9f17c012870f2edcdea4e68878a4a0bedc495ce8,
         commit:a34df7818605a6b39c7d815cab33159cd7e3940d,
         commit:c42e43050902df3a35176b976ab2e30ca6bc84c6,
+        commit:c444950baab68b45c549a17f46d79ff31ba1d178,
         <https://github.com/Epiphytic/tixology/pull/164/files>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-five-builder-enrollment/detached-review>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-five-builder-enrollment/turns?after=1843>,
@@ -273,18 +275,25 @@ tx:nativePoolFiveBuilderEnrollmentChange a tx:PullRequest ;
 
 tx:phasedWorkerSignerIsolationChange a tx:PullRequest ;
     rdfs:label "fix(agent-turn): preserve phased worker credential isolation" ;
-    rdfs:comment "Signed turn 1858 requested a companion workflow-plugin safeguard after reproducing credential-state substitution during five-slot enrollment. Version 0.13.7 follows the 0.13.6 package on PR 158. The independently supplied enrollment receipt pins the target signer before a worker claims or enters a host. The guardian roster installer is tracked in PR 164." ;
+    rdfs:comment "A local coordinator independently exercised two synthetic slot profiles through the real Codex app-server. In each case the matching signer reached ready and a mismatched signer was blocked before ready.",
+        "Signed turn 1858 requested a companion workflow-plugin safeguard after reproducing credential-state substitution during five-slot enrollment. Version 0.13.7 follows the 0.13.6 package on PR 158. The independently supplied enrollment receipt pins the target signer before a worker claims or enters a host. The guardian roster installer is tracked in PR 164.",
+        "The final rebase exposed a misplaced marketplace-registration variable in the native upgrade fixture. Before correction the install path raised NameError. The corrected fixture registered the phased marketplace before extracting the package and passed the native install, upgrade and reinstall checks from reachable main history.",
+        "The ordinary and detached Linux fixtures now use private Cargo homes; the detached fixture also uses a private npm cache. Four previously failing cache-isolation cases and an eleven-case suite were exercised on macOS and Fedora." ;
     tx:affects tx:enrolledWorkerSignerCheck,
         tx:phasedCoordinatorGuidance,
         tx:repositoryOntologies,
         tx:supervisedWorkerLoop,
         tx:workflowCredentialEnrollment ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5fc8d3200718d8938e942b946839820b61c4b617/qa/codex_hook_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/detached-recovery-upgrade.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_trace.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_agent_workflow.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ordinary-handoff.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/phased_worker_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/probe_agent_hooks.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_detached_recovery_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_live_codex_credentials.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_phased_worker.py>,
         commit:4043a93c766e81d96ddf4c67d003f153ff2ef8d5,
@@ -294,8 +303,10 @@ tx:phasedWorkerSignerIsolationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/pull/165/files>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-five-builder-enrollment/turns?after=1857> ;
     tx:follows tx:phasedProjectWorkerDefaultChange ;
+    tx:mergeCommit commit:5fc8d3200718d8938e942b946839820b61c4b617 ;
+    tx:mergedAt "2026-12-09T23:23:09Z"^^xsd:dateTime ;
     tx:number 165 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/165> ;
     tx:verification "At 7fab3740 both the live plugin installer fixture and the Codex hook probe copied the caller’s auth.json into disposable homes. Two tests reproduced the copy with synthetic credentials and passed after both copy paths were removed. A native Codex marketplace add and installation verified the package in the disposable home, preserved the synthetic caller configuration and left the new home without the caller’s auth.json. Four additional regressions reproduced ambient-key exposure or missing separation between installation and execution. Six credential tests passed at that stage. A seventh regression then showed that the live workflow proposer inherited the ambient credential environment. After routing the Codex proposer through the dedicated QA execution environment, all seven passed. Its tool-shell allowlist excludes the key; the workflow reviewer runs Claude. A native codex exec against a loopback provider received the expected fixture bearer, exited successfully and left no auth.json in the disposable home. Relative to 7fab3740 only the README changed inside the plugin package; the runtime scripts are identical.",
         "Manual native qualification installs 0.13.6, upgrades to the candidate and reinstalls it. The old launcher starts with the other fixture worker’s selected store. The candidate checks the enrollment key against the session that reads each fixture pointer and its selected store, preserves an absent selector, and refuses substitution before host entry. The hosted handoffs workflow invokes the seven focused tests in qa/test_phased_worker.py.",
@@ -570,6 +581,7 @@ tx:slot1EvidenceOnlyExitQualification a tx:PullRequest ;
     rdfs:label "test(workflow): verify custody after evidence-only worker exit" ;
     rdfs:comment "Signed status showed the original signer held reviewer-retry-deferred-intake under generation 550d74539b195cf5920145a4eb266eda7e7ecb040042bc70ffa5046a5c012621. Local host records showed successful read, status and comments commands for that tix.",
         "The Slot 1 worker recorded the CI results and exited without a prepared handoff. The supervisor kept the claim and stopped the restart attempts at the configured limit. The coordinator then gave the original claimant the authority to prepare a hold. The unavailable CI runner was the reason for the hold.",
+        "The old custody regression expected an empty directory after acknowledged exit. The integrated regression checks the archived exit bytes and distinguishes the resumed generation from its successor. The repaired custody fixture and three recovery cases passed on the reviewed merge.",
         "The original artifact recorded the merge data for PRs 105 and 110. This change reconciles the merged state of PRs 112, 113, 116 and 129.",
         "The separate stack-integration claim at generation 25e5fdd3 had a prepared hold. Its signed detached review read returned held at work revision 2. The evidence-only runner claim had no prepared hold before comment 1223.",
         "The signed detached review read returned held at work revision 1 for generation 914d41200d6c69dc0fb681648a5de951a9d1ee5bfa6c91d516b8601f10acd96f. It returned operation fcab061d494b0f058c70dfa1c6354b8eb941a11d2692057a5fd5134fdc5260e4 and the coordinator from signed comment 1223.",
@@ -583,6 +595,7 @@ tx:slot1EvidenceOnlyExitQualification a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
+        commit:61980c6f15c7addaefd9254746c795fa8897e2fc,
         commit:ae35afd25fda802b8bcbffc89950137e91d81e4c,
         <https://github.com/Epiphytic/tixology/pull/105>,
         <https://github.com/Epiphytic/tixology/pull/110>,
@@ -596,8 +609,10 @@ tx:slot1EvidenceOnlyExitQualification a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1193> ;
     tx:follows tx:lostTixInvestigationChange,
         tx:slot3RetainedHostExitQualification ;
+    tx:mergeCommit commit:61980c6f15c7addaefd9254746c795fa8897e2fc ;
+    tx:mergedAt "2026-12-09T22:34:22Z"^^xsd:dateTime ;
     tx:number 150 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/150> ;
     tx:verification "A disposable launcher that omitted the review-required heartbeat after a clean exit failed the first custody check because the exit status was absent. The same test passed with the repository launcher.",
         "Run python3 -B -m unittest qa.agent_turn.AgentTurn.test_evidence_only_exit_retains_claim_until_coordinator_hold.",
@@ -763,8 +778,10 @@ tx:detachedReviewFeedbackIntakeChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-requeued-builder-review-feedback/turns?after=1700>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-requeued-builder-review-feedback/turns?after=1702> ;
     tx:follows tx:ordinaryWorkerHandoffReleaseChange ;
+    tx:mergeCommit commit:725bb86d51e718effbb719a715418fd684892bef ;
+    tx:mergedAt "2026-12-09T23:14:46Z"^^xsd:dateTime ;
     tx:number 158 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/158> ;
     tx:verification "On candidate 975ee6c6 the normal installed command fixture rejected version 0.13.6 because its oracle required 0.13.5. The corrected fixture retains the 0.13.4 predecessor and reads the newer version from the matching candidate manifests. Four launcher runs per case produced 650 stdout bytes each and ten accepted outbox rows for 0.13.4 to 0.13.6 (6.24 seconds) and 0.13.4 to 0.13.5 (6.05 seconds). Using the documented archive and digest, the 0.13.6 fixture again produced four launches of 650 bytes and ten rows in 6.07 seconds. Install mode verified the distinct caches matched both package snapshots in 0.15 seconds.",
         "On the cumulative PR 147 source, the predecessor rejected builder_feedback with HTTP 400. The PR 158 implementation passed all nine signed detached-review cases on both SQLite and local workerd, including a new claim by the original signer. Both signed bound CLI checks and the native persisted-state upgrade passed. All 12 prompt and four role checks passed.",
@@ -890,8 +907,10 @@ tx:hourlyPublishFailedOperatorEvidenceChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-publish-failed-operator-evidence/turns?after=1813>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1798> ;
     tx:follows tx:hourlyBuildSupervisionChange ;
+    tx:mergeCommit commit:c41ba722d4b890753b11a0bfdcb2ed35b9d28ba8 ;
+    tx:mergedAt "2026-12-09T22:48:22Z"^^xsd:dateTime ;
     tx:number 162 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/162> ;
     tx:verification "Run python3 -B -m unittest discover -s qa -p \"hourly_*.py\". The supervision fixture checks a failed operator after an earlier success. It checks successful recovery, missing and empty output, zero productive workers, a failed post-recovery observation and concurrent access.",
         "Signed 1808 and 1809 identify the original submitted candidate. The hourly Python suite ran 73 tests in 6.282 seconds, with one host-dependent skip.",
@@ -974,7 +993,8 @@ tx:nativePoolCoordinatorReservationObservationChange a tx:PullRequest ;
         "Signed coordinator comment 1936 records a process between the broker and native launcher. The first candidate gave unknown capacity because its process check omitted that process. The corrected check examines intermediate processes in the same parent chain. Checkout registration remains disabled on the shared DEV host.",
         "Signed coordinator comment 1944 records the independent review and the source fixture from the installed five-slot monitor. The subsequent change uses the configured roster, keeps canonical process evidence out of unverified reservation reports and checks for other hosts in the reserved loop or broker group.",
         "Signed coordinator comment 1979 records that git apply returned success without a change to observe.py when the monitor directory was in a Git repository. Set the Git ceiling to the parent of the monitor directory before the patch check and patch installation.",
-        "The change also records the GitHub merge commits and times for PR 114, PR 135 and PR 151." ;
+        "The change also records the GitHub merge commits and times for PR 114, PR 135 and PR 151.",
+        "The signed detached-review readback records completed operations against original submitted artifact 54aed7de6da9381d376046af64ce0ed111734a9e and actual merge 8a4a328713268f22d4c53038819e2779ed892a65." ;
     tx:affects tx:observeCoordinatorReservedNativeSlot,
         tx:observeNativeBoundHostLiveness,
         tx:observeSignedNativeSlotCapacity,
@@ -993,6 +1013,7 @@ tx:nativePoolCoordinatorReservationObservationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/pull/169/files>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-expired-successor-detached-slot2/turns?after=1868>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-reserved-slot2-visibility>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-reserved-slot2-visibility/detached-review>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-reserved-slot2-visibility/turns?after=1888>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-reserved-slot2-visibility/turns?after=1935>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-reserved-slot2-visibility/turns?after=1943>,
@@ -1001,8 +1022,10 @@ tx:nativePoolCoordinatorReservationObservationChange a tx:PullRequest ;
     tx:follows tx:nativeBoundHostReceiptIdentityChange,
         tx:nativePoolExpiredReassignedCheckoutChange,
         tx:signedNativeSlotCapacityChange ;
+    tx:mergeCommit commit:8a4a328713268f22d4c53038819e2779ed892a65 ;
+    tx:mergedAt "2026-12-09T22:54:22Z"^^xsd:dateTime ;
     tx:number 169 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/169> ;
     tx:verification "On Noble a process with UID 65534 verified the protected registered checkout and rejected wrong-slot and wrong-claim evidence. Protected registration on the shared Mac remained disabled. Local install and rollback qualification did not activate that host policy.",
         "On Ubuntu Noble one of the 15 capacity tests failed at 54aed7de because the fixture compared an unresolved binary path. The corrected comparison passed all 15 on Noble (0.059s) and macOS (0.277s). The 22 hourly checks passed on Noble (0.888s) and macOS (1.315s). On each platform the four install/restore combinations covered three or five slots and nested or standalone layouts, with 16 sentry tests per combination and five legacy health tests in the legacy layouts.",
@@ -1041,7 +1064,8 @@ tx:nativePoolDetachedSuccessorRecoveryChange a tx:PullRequest ;
     rdfs:label "fix(pool): isolate recovery after a detached successor" ;
     rdfs:comment "Admission uses the current roster. The review identified a residual possibility if a separate signer enrollment outside the roster becomes ordinary after an expansion. The live recovery still requires operator custody and enrollment checks.",
         "One activity record for a different tix had no delivery acknowledgment. The queue contained 1,726 accepted records and no overflow. The old checkout was clean at 49c05a9f.",
-        "The old slot 2 lease expired before slot 1 took the same tix. The signed detached review record identifies the slot 1 generation and artifact. The original slot 2 process group had exited." ;
+        "The old slot 2 lease expired before slot 1 took the same tix. The signed detached review record identifies the slot 1 generation and artifact. The original slot 2 process group had exited.",
+        "The signed detached-review readback records completed operations against original submitted artifact 6466c8937ab38b6d54900a8146864774955819f9 and actual merge d0932becf42ee0abaf5618f6773ded9c4eef97a4." ;
     tx:affects tx:recoverExpiredReassignedNativeCheckout,
         tx:recoverNativeSlotAfterDetachedSuccessor,
         tx:repositoryOntologies ;
@@ -1055,13 +1079,16 @@ tx:nativePoolDetachedSuccessorRecoveryChange a tx:PullRequest ;
         commit:6466c8937ab38b6d54900a8146864774955819f9,
         <https://github.com/Epiphytic/tixology/pull/168/files>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1846>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-expired-successor-detached-slot2/detached-review>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-expired-successor-detached-slot2/turns?after=1849>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-expired-successor-detached-slot2/turns?after=1850>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-expired-successor-detached-slot2/turns?after=1975> ;
     tx:follows tx:nativePoolExpiredReassignedCheckoutChange,
         tx:ordinaryWorkerHandoffReleaseChange ;
+    tx:mergeCommit commit:d0932becf42ee0abaf5618f6773ded9c4eef97a4 ;
+    tx:mergedAt "2026-12-09T22:53:33Z"^^xsd:dateTime ;
     tx:number 168 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/168> ;
     tx:verification "A source-only copy of the operating guardian, launcher, expiry helper and roster helper completed install, repeat install and rollback, preserving original file bytes and modes. The actual launcher imports os. This rehearsal did not claim a slot or change the running pool.",
         "Run python3 -B -m unittest qa.test_native_pool_detached_reassignment. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.",
@@ -1299,11 +1326,12 @@ tx:nativePoolObserverSignerRestartabilityChange a tx:PullRequest ;
     rdfs:comment "During the PR 149 installation, the observer signing session showed a ready status. After the observer stopped, a new session could not sign a scoped read with the same signing pointer. Signed coordinator comment 1798 gives these results.",
         "During the PR 149 rollout, the observer signing broker answered its health check. After it stopped, the configured signing pointer could not sign a scoped read. Signed coordinator comment 1798 records these results.",
         "Signed 1825 requests hosted workflow coverage for the managed-profile fixture. At 9ec59d62 the Make unit target was local; the hosted workflow did not invoke it.",
-        "Signed 1861 records six genuine credential cases inside disposable macOS 26.6.2 (25G83). SQLite and workerd each rejected a stale broker and an unattached keeper. An attached keeper preserved the original identity across apply, credential collection, rollback, fresh restart and reinstall.",
+        "Signed 1861 records six genuine credential cases inside disposable macOS 26.6.2 (25G83). SQLite and workerd each rejected a stale broker and an unattached keeper. An attached keeper preserved the original identity across apply, forced credential collection, restart, rollback, a fresh restart and reinstall.",
         "The first PR 161 revision started a new signing session before the pause command. The review showed that the new session could sign with a managed worker profile. After the pause, credential collection could remove that profile before the observer restart.",
         "The installer now requires a signer check before it runs the pause command. Installation, upgrade and rollback use the same check.",
         "The installer uses the same signer check for installation, upgrade and rollback. For a managed observer profile, the installer makes sure that a registered observer keeper can stay active during the pause. The installer stops for a managed worktree profile. The installer does a new signed read after the pause for a managed observer profile. The installer gives an error message and the source backup path if the pause, the subsequent check, or the source replacement fails.",
         "The review of 9ec59d62 found that the hosted handoff job did not run the observer signer tests. The job now selects changes in deploy/native-pool and integrations/native-pool. It runs the observer stop tests and the signed observer signer tests.",
+        "The signed detached-review route recorded completion against the original signer preflight artifact after the scoped operational checks.",
         "This change also records the merge commits and times for PR 115, PR 131, PR 134, PR 145 and PR 149.",
         "This change gives the merge commit and time for PR 151." ;
     tx:affects tx:nativePoolImplementationReviewerRegistration,
@@ -1323,10 +1351,12 @@ tx:nativePoolObserverSignerRestartabilityChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
         commit:95162d42ceb09d9ec0ac8d8734cc9edbcde4dfb0,
         commit:9ec59d6239ae9dfaa798d550ced6abc6fdc89587,
+        commit:f24f8ed15fd633141575c993975c7e98adb1e906,
         <https://github.com/Epiphytic/tixology/pull/149>,
         <https://github.com/Epiphytic/tixology/pull/161/files>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1797>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signer-restartability-preflight>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signer-restartability-preflight/detached-review>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signer-restartability-preflight/turns?after=1803>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signer-restartability-preflight/turns?after=1809>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signer-restartability-preflight/turns?after=1815>,
@@ -1339,7 +1369,7 @@ tx:nativePoolObserverSignerRestartabilityChange a tx:PullRequest ;
     tx:number 161 ;
     tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/161> ;
-    tx:verification "At 9ec59d62, diagnostic runs on the developer Mac used unique synthetic Keychain profiles on SQLite and local workerd. The installer refused an unattached keeper before pause or backup. With an independently attached original keeper, apply, rollback and reinstall each survived scoped credential collection, a fresh session and a signed read. At that revision the isolated macOS guest qualification was pending.",
+    tx:verification "At 9ec59d62, diagnostic runs on the developer Mac used unique synthetic Keychain profiles on SQLite and local workerd. The installer refused an unattached keeper before pause or backup. With an independently attached original keeper, apply, rollback and reinstall each survived scoped credential collection, a fresh session and a signed read. Isolated macOS guest qualification remains pending.",
         "On macOS with disposable native Keychain identities, removing the observer test key left the existing broker able to sign. A new session failed before pause and backup on apply and rollback, on both native SQLite and local workerd. Restoring the same test key allowed application, rollback and reinstallation. The Linux CLI rejected --no-prompt as macOS-only. These private checks ended at the installer gate.",
         "Run python3 qa/test_native_pool_observer_stop_gate.py or make unit. The tests make sure that the installer stops before the probe, backup and pause for a managed profile without a keeper. The tests also examine the messages and source files after an error in the pause or in the source replacement.",
         "Run qa/test_native_pool_observer_restartability.py on native SQLite and local workerd. The tests make sure that installation and rollback stop for a managed worker profile without a valid observer keeper. After the installer stops, the existing signing process can still do a scoped read. The grant records and source files stay the same. The installation test also simulates credential collection with a valid keeper. A new session signs a scoped read with the same observer pointer after the pause and source replacement.",
@@ -1372,18 +1402,21 @@ tx:nativePoolProviderCapacityPostHostLeaseChange a tx:Change ;
 
 tx:nativePoolProviderCapacityReadbackRecoveryChange a tx:PullRequest ;
     rdfs:label "fix(pool): recover held builders after verified provider capacity returns" ;
-    rdfs:comment "Normal installation on the registered source and registered-plus-detached-reassignment source passed nine installation and eleven runtime cases per layout on macOS and Ubuntu Noble (80 executions). Regressions reproduced helper removal during an in-flight wrapper and mode drift under a restrictive umask. The corrected wrapper transferred control after its capture helper was restored away; retries rejected a different reviewed patch.",
+    rdfs:comment "Local installer qualification on the registered source and registered-plus-detached-reassignment source passed nine installation and eleven runtime cases per layout on macOS and Ubuntu Noble (80 executions). Regressions reproduced helper removal during an in-flight wrapper and mode drift under a restrictive umask. The corrected wrapper transferred control after its capture helper was restored away; retries rejected a different reviewed patch.",
         "Signed 2011 distinguishes the earlier genuine response from the registered Codex home, the per-launch evidence replay, and the simulated installed-source tests. Read-only replay at EOF selected the original sessions for three inputs of 512,415, 449 and 449 bytes and rejected all three mismatched-session controls. The five-slot installed-source suite passed 11 cases each on macOS (0.952 seconds) and Ubuntu Noble (0.438 seconds). Those fixtures did not issue an inference request or change the live hold.",
         "Signed turn 1767 recorded a hold after repeated host exits. Signed comment 1842 recorded a current capacity read on the registered Codex home and an operator request to resume the same claim. Signed turn 1843 recorded passing checks after the resumption.",
         "This change also records the verified merge metadata for PRs 114, 135 and 151." ;
     tx:affects tx:recoverNativeProviderCapacityHold,
         tx:repositoryOntologies,
         tx:supervisedWorkerLoop ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7b8b7f4f8c0054c6f47794bb2b59f2aa2c2b0746/qa/test_native_pool_provider_install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-provider-capacity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/provider-capacity.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/provider_capacity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_provider_capacity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_provider_install.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
         commit:b40e6317acec96b74f2b14c8213e84f1d2a0d40f,
         <https://github.com/Epiphytic/tixology/pull/170/files>,
@@ -1392,10 +1425,12 @@ tx:nativePoolProviderCapacityReadbackRecoveryChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/fleet-low-storage-listener-admission-qualification/turns?after=1842>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-provider-capacity-readback-recovery/turns?after=1863>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-provider-capacity-readback-recovery/turns?after=2010>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-provider-capacity-readback-recovery/turns?after=2020> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-provider-capacity-readback-recovery/turns?after=2063> ;
     tx:follows tx:nativePoolSupervisorTimeoutIncidentChange ;
+    tx:mergeCommit commit:7b8b7f4f8c0054c6f47794bb2b59f2aa2c2b0746 ;
+    tx:mergedAt "2026-12-09T22:55:58Z"^^xsd:dateTime ;
     tx:number 170 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/170> ;
     tx:verification "The offline fixture uses a checksum-verified copy of the operator source. It checks that a denial preserves the lease and that a later permission can start one host. It checks that a new host exit leaves the supervisor on hold. It also checks removal and reapplication of the patch." ;
     tx:workItem "native-pool-provider-capacity-readback-recovery" .
@@ -1549,8 +1584,10 @@ tx:slot1DetachedReceiptHeldQualification a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-reviewed-stack-integration/turns?after=1239> ;
     tx:follows tx:legacyChangesRequestedDetachedHoldChange,
         tx:slot1DetachedReplayEvidenceChange ;
+    tx:mergeCommit commit:a215239fbc385e5cda34598cb2332677d55e8c48 ;
+    tx:mergedAt "2026-12-09T22:48:03Z"^^xsd:dateTime ;
     tx:number 123 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/123> ;
     tx:verification "In a fresh disposable native Codex fixture, set qa.codex_hook_upgrade.PREVIOUS to e7317ea6d1d7565be11e4fc70854d9d0eec60797 and NEXT to 18302685b8861cb54030f221f127e618a656eef8, then call exercise(Path(tmp), False). Native trust review and fresh Stop and PostToolUse hooks passed on the 0.13.3 to 0.13.4 upgrade. Both in-flight original hooks reported missing_original_cache.",
         "Selecting the older PR 123 fixture side caused StopIteration in the signed pointer archive test on SQLite. The combined fixture preserves the bound project, tix, claim and revision. Fourteen cases passed on native SQLite and fourteen on local workerd with the PR 145 host. Ten detached upgrade tests also passed.",
@@ -1757,8 +1794,10 @@ tx:nativePoolRetainedStructuredReviewAdmissionChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-retained-structured-review-admission/turns?after=1599> ;
     tx:follows tx:nativePoolImplementationReviewerRegistrationChange,
         tx:nativePoolSubmittedArtifactReviewChange ;
+    tx:mergeCommit commit:dbe986a6a3f01b558280c466acf5114e54554ed6 ;
+    tx:mergedAt "2026-12-09T22:55:29Z"^^xsd:dateTime ;
     tx:number 153 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/153> ;
     tx:verification "Independent host verification passed all twenty installer and interleaving cases with the required fixtures enabled, fifteen routing checks, and locked ontology. The original retained claim still requires its own verified live admission and scoped disposition.",
         "On the combined endorsement and repaired reviewer restart sources, the installation, interleaving and routing suites passed 39 cases with the private baseline and observer fixture enabled. Private registration preflight passed six registration, 29 artifact and eleven restart cases, including rollback and reinstall.",
@@ -1780,8 +1819,10 @@ tx:nativePoolSignedSweepChange a tx:PullRequest ;
         "At f524f489, one successful read cleared the first failure time. The review used 65-second sweeps for one hour and found no investigation when two of every three status or comments reads failed. It found the same result when three of every four status reads failed.",
         "In the next review, the test used one tix with status read failures while status reads for other tix succeeded. This test and the comments-only failure test gave no investigation. In a rollback test, the installer also removed a source change from PR 149.",
         "On December 9, 2026, the dev observer did not publish a new snapshot between 10:25:49 and 10:33:00 UTC. The tix reports five observations that ended after a signed status or comments command returned exit code 2.",
+        "On the registered five-slot monitor, the original sweep installer rejected the baseline before writing. The corrected installer checks the two monitored source files together and selects exactly one supported layout. Twenty-eight tests passed in 105.973 seconds, including source-fixture sweeps for both layouts. Three patch-selection and rejection cases and seven legacy installer checks also passed.",
         "Signed 1430 identifies the original worker artifact 1741d51c8b6af87e77894e5f6201aa081eeb13f5. Its public integration d669607d contains identical observer helper, patch and regression-fixture bytes. The original worker commit is outside the public branch ancestry.",
         "Signed 1511 supplied mixed-cycle qualification after independent review. Deferred queue checks retain a pending alert only while signed eligibility and idle capacity remain current. Transient read errors do not start incident investigations. The fixtures exercised disposable monitor copies.",
+        "Signed 2063 records the successful dev installation and two 100-row snapshots from the real source after the upgrade.",
         "The cadence correction used partial read failures as diagnostics. It confirmed the queue alert across distinct open status samples. It used current signed ready and idle evidence for the dispatch check.",
         "The first change limited signed read time and let the observer publish a partial snapshot. Review found that sweeps of 23 to 50 seconds followed by 60-second waits could suppress valid alerts. The review also found that repeated transient read failures could start an investigation.",
         "This ontology reconciliation records the verified merge commits and times for PR 112, PR 113 and PR 129." ;
@@ -1790,13 +1831,15 @@ tx:nativePoolSignedSweepChange a tx:PullRequest ;
         tx:observeScopedNativeQueueEligibility,
         tx:observeSignedNativeSlotCapacity,
         tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ebd6bcd2dbb0041cde73df4b5e2ad9447d82d76b/qa/test_native_pool_observer_layout.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/install_observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_layout.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
@@ -1821,12 +1864,17 @@ tx:nativePoolSignedSweepChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=1510>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=1544>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=1549>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=1566> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=1566>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=2059>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=2060>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=2062> ;
     tx:follows tx:nativeBoundHostReceiptIdentityChange,
         tx:scopedNativeQueueEligibilityChange,
         tx:signedNativeSlotCapacityChange ;
+    tx:mergeCommit commit:ebd6bcd2dbb0041cde73df4b5e2ad9447d82d76b ;
+    tx:mergedAt "2026-12-09T22:50:11Z"^^xsd:dateTime ;
     tx:number 143 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/143> ;
     tx:verification "At 31729a42, the sweep suite passed 25 cases in 25.214 seconds and four disposable monitor sweeps. Six installer cases passed in 4.189 seconds, including detached singleton stop, replacement, restart and rollback.",
         "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both graphs.",
@@ -1843,6 +1891,8 @@ tx:poolRolloverReplacedReviewReceiptChange a tx:PullRequest ;
     rdfs:label "fix(pool): recover the original release when a later handoff replaces it" ;
     rdfs:comment "Independent review of fcc2ed49 found two problems on the installed PR 145 runtime. The generic patch could install without the shared receipt module. The generic guardian then failed to start. An existing reassignment checkpoint also prevented recovery after signed status confirmed completion of the previous task.",
         "Signed 1721 and 1727 record the original receipt patch failing to apply after PR 145 and the native correction fcc2ed49 preserving both checkpoint recovery and the generic receipt path. The signed upgrade fixture now stages expired_reassignment.py when the installed guardian imports it.",
+        "Signed 2069 records a further installation qualification against the real #133 merge. The corrected component files matched the merged source. The full matrix passed 85 operator cases across five source layouts; normal forward installation and restore preserved modes under umask 077.",
+        "Signed 2070 records the registered dev installation of the schema-52 operator. The positive original slot-one by-claim lookup matched its release operation. The installed source and helper matched the reviewed files, and the four other services retained their original scoped signers. The original detached review was subsequently completed.",
         "The candidate adds a signed read for the original release receipt for an exact claim and generation. The index uses existing receipt data.",
         "The coordinator reserved migration 0052 for integration after schema version 51. The separate integration check covers the cumulative SQLite and local Workerd schemas.",
         "The independent review requested changes to the same-task reclaim. The first candidate could switch the checkout to reviewed main when the slot received a new claim for the same task. The corrected candidate kept the verified checkout for the new claim.",
@@ -1892,11 +1942,15 @@ tx:poolRolloverReplacedReviewReceiptChange a tx:PullRequest ;
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1720>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1726>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1734>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1735> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=1735>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=2068>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-rollover-replaced-review-receipt/turns?after=2069> ;
     tx:follows tx:nativePoolExpiredReassignedCheckoutChange,
         tx:ordinaryWorkerHandoffReleaseChange ;
+    tx:mergeCommit commit:543ddc4007a35a2efeb144d5f6230723d73bb885 ;
+    tx:mergedAt "2026-12-09T23:02:15Z"^^xsd:dateTime ;
     tx:number 133 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/133> ;
     tx:verification "After native successor b18f7029, twelve signed upgrades to schema 52 passed on SQLite and workerd, with both prior and installed operator templates starting from schemas 47, 50 and 51. The schema 47 Worker matched the serving PR 134 and PR 145 artifact. Both templates passed 17 operator cases, actual expiry and reassignment passed ten cases on each host, and all three installed retained-checkout checks passed. The staged loopback runtime retained its operator module when the endpoint was rebound.",
         "After the PR 164 roster installer added an import, the existing receipt patch failed its standard apply check in two import hunks and the original operator suite reported four errors. Limiting those two context hunks to unchanged imports and staging the optional builder_roster helper allowed the original, legacy and five-slot reserved operator sources to pass 17 cases each in 11.232, 12.141 and 9.674 seconds. The runtime changes applied by the patch and schema 52 were unchanged.",
@@ -1971,13 +2025,17 @@ tx:signedNativeSlotCapacityChange a tx:Change ;
 
 tx:nativePoolDetachedSubmissionReviewChange a tx:PullRequest ;
     rdfs:label "fix(pool): route detached review after the builder releases its binding" ;
-    rdfs:comment "At a033f16a diff inspection follows review-lease acquisition. A diff beyond the 500,000-character inspection limit can therefore hold a lease for 1,800 seconds without a decision and encounter the same limit on retry. The Podman test wrapper raises for statuses 125, 126 and 127; another abnormal exit such as 137 can enter the review prompt as a test result. These two limitations were identified during source review.",
+    rdfs:comment "After the merge, dev installed the reviewed detached-review listener. A dedicated rootless virtual machine mounted only the isolated checkout. Fresh signed SQLite and workerd qualification and both role preflights passed. At 22:47 UTC the router persisted its first genuine retired-binding handoff on b2-codex-startup-receipt-missing. This observation records routing intake.",
+        "At a033f16a diff inspection follows review-lease acquisition. A diff beyond the 500,000-character inspection limit can therefore hold a lease for 1,800 seconds without a decision and encounter the same limit on retry. The Podman test wrapper raises for statuses 125, 126 and 127; another abnormal exit such as 137 can enter the review prompt as a test result. These two limitations were identified during source review.",
+        "Dev restored retired slot-one handoff 0b3c0304 at submitted source 72c753e7. Its offline ontology test exited successfully and independent review acceptance was read back. A separate operations signer completed the detached-listener defect. The original startup-receipt diagnosis still required its own fresh plugin-launch canary.",
+        "Integration with the five-slot roster exposed a legacy installer regression. The original installer put the five-slot router into the legacy layout, importing a builder_roster module that the legacy installation lacks. The corrected installer recognizes the supported input and verifies each patch before applying it to that layout. The combined regression suite ran 23 cases in 6.688 seconds, with one existing skip.",
         "The incident tix records a display artifact in awaiting_review. The scoped read agreed with the route. The registered reviewer required a current worker binding and did not start review after the worker binding retired." ;
     tx:affects tx:detachedReviewRoleEnrollment,
         tx:nativePoolDetachedSubmissionReview,
         tx:nativePoolSubmittedArtifactReview,
         tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.md>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/09f5325b11aef833cc337502f7c96eccddae9086/qa/test_native_pool_detached_installer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reviewer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
@@ -1992,12 +2050,15 @@ tx:nativePoolDetachedSubmissionReviewChange a tx:PullRequest ;
         commit:ad6a6796e08290d21e757da34226602559d05d42,
         commit:de2a037ad20932e39d43482d401ec027ca1e552c,
         <https://github.com/Epiphytic/tixology/pull/171/files>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/b2-codex-startup-receipt-missing/detached-review>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-review-detached-after-binding-retired>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-pool-review-detached-after-binding-retired/detached-review> ;
     tx:follows tx:detachedReviewRoleEnrollmentChange,
         tx:nativePoolImplementationReviewerRegistrationChange ;
+    tx:mergeCommit commit:09f5325b11aef833cc337502f7c96eccddae9086 ;
+    tx:mergedAt "2026-12-09T22:36:52Z"^^xsd:dateTime ;
     tx:number 171 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/171> ;
     tx:verification "A private installation check used copies of both listener sources. A second installation gave the same SHA-256 digests for all four managed files. Restore gave the initial digests for both listener sources and removed the new helper and archive configuration.",
         "At a033f16a the normal installer patched source-only copies of both operating five-slot listeners. Each host fixture obtained and accepted the detached review from the immutable handoff after the binding retired. Test commands ran with real rootless Podman using the digest-pinned offline image. The signed case passed on native SQLite in 1.432 seconds and on local workerd in 0.927 seconds. These checks used disposable services and did not install a live listener.",
@@ -2257,4 +2318,3 @@ tx:nativePoolImplementationReviewerRegistrationChange a tx:PullRequest ;
         "The next live observer snapshot at 2026-12-09T12:16:49.376572Z reported implementation-reviewer PID 89112 alive with no alert for that role. This verifies the coordinator correction to the registration. Qualification of the permanent patch on the live service remains pending.",
         "The registration preflight passed six registration cases and 29 artifact cases with the PR 143 observer patch. Install, rollback and reinstall checks passed on private copies. Four disposable restart cases passed with REVIEWER_FIXTURE_NO_PS=1. The cases include a replacement that exits because it cannot get the listener lock. This mode uses fixture process identities and operating system process groups, signals, exits and locks." ;
     tx:workItem "pool-implementation-reviewer-registration-and-routing-20261209" .
-

@@ -155,4 +155,3 @@ tx:authority a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/jwt.rs> .
-
