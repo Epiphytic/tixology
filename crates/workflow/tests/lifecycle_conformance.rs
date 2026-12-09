@@ -580,7 +580,8 @@ mod preview {
             let evaluate = |stage: &str,
                             (actor, name, proof): (&str, &str, Option<Evidence>),
                             (now, window, generation),
-                            guard_facts| {
+                            guard_facts,
+                            sequence| {
                 package
                     .evaluate_event(
                         SelectionState {
@@ -597,7 +598,7 @@ mod preview {
                             event: &iri(name),
                             kind: EventKind::Signed,
                             revision: 4,
-                            sequence: 7,
+                            sequence,
                             request_id: "next-event",
                             lease_generation: generation,
                         },
@@ -626,14 +627,23 @@ mod preview {
             let force = ("hold-controller", "force-role-hold", request);
             let resume = ("hold-controller", "resume-role-hold", resolved);
             let reclaim = (role_name, claim, None);
-            let select = |stage: &str, event, clock| evaluate(stage, event, clock, facts());
+            let select = |stage: &str, event, clock| evaluate(stage, event, clock, facts(), 7);
 
+            assert!(
+                original
+                    .steps_at(&iri(active))
+                    .all(|(_, event, _)| event != iri(hold.1)),
+                "{active} declares a role hold in the original package"
+            );
             assert_eq!(select(active, hold, live), Ok(iri(&pending).as_str()));
             let conflicted = Facts {
                 independent_hold_controller: false,
                 ..facts()
             };
-            assert_eq!(evaluate(active, hold, live, conflicted), Err(Denied::Guard));
+            assert_eq!(
+                evaluate(active, hold, live, conflicted, 7),
+                Err(Denied::Guard)
+            );
             assert_eq!(
                 select(&pending, (role_name, advance, None), live),
                 Err(Denied::Unavailable)
@@ -649,6 +659,11 @@ mod preview {
             assert_eq!(
                 select(&pending, acknowledge, live),
                 Ok(iri(&confirmed).as_str())
+            );
+            assert_eq!(
+                select(&pending, (acknowledge.0, acknowledge.1, None), live),
+                Err(Denied::Evidence),
+                "{active} accepted an acknowledgment without a checkpoint"
             );
             assert_eq!(select(&pending, acknowledge, expired), Err(Denied::Guard));
             assert_eq!(select(&pending, expire, live), Err(Denied::Guard));
@@ -669,7 +684,62 @@ mod preview {
                 Ok(iri(&unconfirmed).as_str())
             );
 
+            assert_eq!(
+                select(&pending, force, expired),
+                Err(Denied::Guard),
+                "{active} accepted a forced stop at lease expiry"
+            );
+
+            for (stage, event, clock) in [
+                (&pending, force, live),
+                (&pending, expire, expired),
+                (&confirmed, resume, released),
+                (&unconfirmed, resume, released),
+            ] {
+                assert_eq!(
+                    evaluate(stage, event, clock, conflicted, 7),
+                    Err(Denied::Guard),
+                    "{stage} accepted {} from a controller without independence",
+                    event.1
+                );
+            }
+
+            for (stage, event, clock) in [
+                (active, hold, live),
+                (&pending, acknowledge, live),
+                (&pending, force, live),
+                (&pending, expire, expired),
+                (&confirmed, resume, released),
+                (&unconfirmed, resume, released),
+            ] {
+                assert_eq!(
+                    evaluate(stage, event, clock, facts(), 6),
+                    Err(Denied::Guard),
+                    "{stage} accepted {} with a stale sequence",
+                    event.1
+                );
+            }
+
             for held in [&confirmed, &unconfirmed] {
+                assert_eq!(
+                    select(held, (resume.0, resume.1, None), released),
+                    Err(Denied::Evidence),
+                    "{held} accepted a resume without hold resolution evidence"
+                );
+                assert_eq!(
+                    evaluate(
+                        held,
+                        resume,
+                        released,
+                        Facts {
+                            phase_ready: false,
+                            ..facts()
+                        },
+                        7,
+                    ),
+                    Err(Denied::Guard),
+                    "{held} accepted a resume before phase readiness"
+                );
                 assert_eq!(select(held, resume, live), Err(Denied::Guard));
                 assert_eq!(
                     select(held, resume, released_old_generation),
@@ -678,6 +748,7 @@ mod preview {
                 assert_eq!(select(held, resume, released), Ok(iri(ready).as_str()));
             }
 
+            // The shared selector checks lease generation for the fresh claim.
             assert_eq!(
                 select(ready, reclaim, (125, Some(replacement), live.2)),
                 Err(Denied::Guard)
