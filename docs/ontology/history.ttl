@@ -5596,6 +5596,9 @@ ev: <blob/main/crates/domain/src/imports/rdf_index.rs>, <blob/main/crates/domain
 
 :repositoryHistoryPublicationCapacityChange a pr:;
 no: 166; :url <pull/166>; s: 'open';
+v: 'Released v0.28.0 passed signed 8,191, 8,192, 8,193 and 8,219 statement cases on both hosts. A restricted direct read returned 8,191 of 8,192 statements successfully. A restricted manifest read failed. Released v0.27.0 rejected the required --operation option before publication on both hosts.';
+ev: <releases/tag/v0.28.0>, <releases/tag/v0.27.0>, <pull/92/files>;
+v: 'At 3e6d1194 the pinned CLI counted 8,219 wire statements in that exact history graph. The first sharded main publication requires the signed reader to be operational in each consumer context. Later revisions require their own preflight.';
 l: 'fix(deploy): publish and verify repository histories beyond one source';
 i: 'repository-history-publication-capacity';
 f: :boundedRdfStagingChange;
