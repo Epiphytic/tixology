@@ -1,6 +1,8 @@
 """Read slot capacity without modifying the pool or its signing scope."""
 
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
 import time
@@ -9,6 +11,50 @@ import time
 QUEUE_ALERT = "open_for_3min_check_eligibility"
 SAMPLE_MAX_AGE = 60
 RELEASED_STATES = {"open", "completed", "awaiting_review", "reviewing", "held", "accepted"}
+
+
+def process_start(pid):
+    """Return the process UID and start time, empty if missing, or None if unknown."""
+    if type(pid) is not int or pid <= 0:
+        return None
+    ps = "/bin/ps" if Path("/bin/ps").exists() else "/usr/bin/ps"
+    env = {**os.environ, "LC_ALL": "C", "TZ": "UTC"}
+    try:
+        result = subprocess.run(
+            [ps, "-o", "stat=", "-o", "uid=", "-o", "lstart=", "-p", str(pid)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, env=env,
+        )
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return None
+    fields = result.stdout.split()
+    if result.returncode == 1 and not fields and not result.stderr.strip():
+        return ""
+    if result.returncode or not fields:
+        return None
+    if fields[0].startswith("Z"):
+        return ""
+    if len(fields) != 7 or not fields[1].isascii() or not fields[1].isdigit():
+        return None
+    return " ".join(fields[1:])
+
+
+def host_alive(receipt, read_start=process_start):
+    """Classify a receipt with a terminal state or a matching host identity."""
+    if not isinstance(receipt, dict):
+        return None
+    state = receipt.get("state")
+    if state == "review_required":
+        return False
+    pid = receipt.get("pid")
+    if state != "running" or type(pid) is not int or pid < 2:
+        return None
+    actual = read_start(pid)
+    if actual == "":
+        return False
+    expected = receipt.get("process_start")
+    if actual is None or not isinstance(expected, str) or not expected:
+        return None
+    return actual == expected
 
 
 def observe_slot(local, read_status, settled, clock=time.time, *, read_ready=None):

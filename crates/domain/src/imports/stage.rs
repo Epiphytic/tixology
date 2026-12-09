@@ -482,10 +482,10 @@ impl Operation<'_> {
         let expected = manifest(&stage.manifest)?;
         let revision = self.find_stage_index(id)?;
         let uploads = self.query(
-            "SELECT part,turtle FROM rdf_index_parts JOIN rdf_part_content USING(digest)
+            "SELECT part,turtle,1 AS indexed FROM rdf_index_parts JOIN rdf_part_content USING(digest)
              WHERE revision=?2
              UNION ALL
-             SELECT old.part,old.turtle FROM rdf_stage_parts old WHERE stage_id=?1 AND NOT EXISTS (
+             SELECT old.part,old.turtle,0 AS indexed FROM rdf_stage_parts old WHERE stage_id=?1 AND NOT EXISTS (
                  SELECT 1 FROM rdf_index_parts WHERE revision=?2 AND part=old.part
              ) ORDER BY part",
             &[json!(id), json!(revision)],
@@ -493,6 +493,9 @@ impl Operation<'_> {
         if uploads.len() != expected.parts().len() {
             return Err(conflict(&stage.source, "RDF publication has missing parts"));
         }
+        let complete_index = revision
+            .as_deref()
+            .filter(|_| uploads.iter().all(|part| part["indexed"] == 1));
         let mut document = String::with_capacity(transport_bytes(&expected));
         for part in uploads {
             document.push_str(part["turtle"].as_str().ok_or_else(Failure::internal)?);
@@ -515,6 +518,7 @@ impl Operation<'_> {
             },
             &graph,
             true,
+            complete_index,
         )?;
         let version = self.import_version(&stage.destination, &stage.source)?;
         if version != stage.expected_version {

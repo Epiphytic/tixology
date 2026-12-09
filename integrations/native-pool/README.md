@@ -18,6 +18,12 @@ for a queue wake from that slot. The sentry repeats the idle and signed
 ready checks before it uses a queue alert. The periodic process, lease,
 and review checks continue.
 
+A host receipt records the process user ID and start time. The observer
+reports a live host when the current process matches this identity.
+A terminal receipt or a missing process reports an exit. An old receipt
+for a live PID gives an unknown result when it has no process identity.
+The same result applies when the process check cannot read the identity.
+
 Run these commands from the repository root. Set `monitor_dir` to the
 absolute path of the private monitor directory.
 

@@ -15,7 +15,8 @@ def build_signer():
         cwd=IDENTITY,
         check=True,
     )
-    return IDENTITY / "target" / "release" / "tixology-sign"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+    return IDENTITY / target / "release" / "tixology-sign"
 
 
 def authorize(signer, origin, method, target, body, secret=SECRET):

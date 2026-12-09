@@ -1,12 +1,75 @@
 import json
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/native-pool"))
+import slot_capacity
 from slot_capacity import observe_slot, observe_slots, queue_alerts
+
+
+class ReceiptHostTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(callable(getattr(slot_capacity, "host_alive", None)))
+
+    def test_terminal_receipt_does_not_probe_a_reused_pid(self):
+        probe = Mock(return_value="501 reused")
+        observed = slot_capacity.host_alive({"state": "review_required", "pid": 142}, probe)
+        self.assertIs(observed, False)
+        probe.assert_not_called()
+
+    def test_running_receipt_requires_a_comparable_identical_process(self):
+        start = "501 original"
+        running = {"state": "running", "pid": 142, "process_start": start}
+        for current, expected in ((start, True), ("501 later", False), ("", False), (None, None)):
+            with self.subTest(current=current):
+                self.assertIs(slot_capacity.host_alive(running, Mock(return_value=current)), expected)
+
+    def test_legacy_and_missing_receipts_keep_unknown_distinct_from_exit(self):
+        legacy = {"state": "running", "pid": 142}
+        self.assertIsNone(slot_capacity.host_alive(legacy, Mock(return_value="501 later")))
+        self.assertIs(slot_capacity.host_alive(legacy, Mock(return_value="")), False)
+        for receipt in (None, {}, {"state": "running", "pid": True}):
+            with self.subTest(receipt=receipt):
+                probe = Mock()
+                self.assertIsNone(slot_capacity.host_alive(receipt, probe))
+                probe.assert_not_called()
+
+
+class ProcessIdentityTests(unittest.TestCase):
+    def test_plugin_and_observer_normalize_the_same_process_identity(self):
+        scripts = Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"
+        self.assertTrue((scripts / "process_identity.py").is_file(), "plugin process probe is missing")
+        with patch.object(sys, "path", [str(scripts), *sys.path]):
+            from process_identity import process_start
+
+        response = subprocess.CompletedProcess([], 0, "S  501 Tue Dec  8 17:16:35 2026\n", "")
+        for read in (process_start, slot_capacity.process_start):
+            with self.subTest(read=read), patch.dict(os.environ, {"TZ": "America/Vancouver"}), patch(
+                "subprocess.run", return_value=response
+            ) as run:
+                self.assertEqual(read(142), "501 Tue Dec 8 17:16:35 2026")
+            args, kwargs = run.call_args
+            self.assertEqual(args[0][1:], ["-o", "stat=", "-o", "uid=", "-o", "lstart=", "-p", "142"])
+            self.assertEqual(kwargs["env"].get("LC_ALL"), "C")
+            self.assertEqual(kwargs["env"].get("TZ"), "UTC")
+
+        for read in (process_start, slot_capacity.process_start):
+            with self.subTest(read=read), patch("subprocess.run", return_value=response):
+                self.assertEqual(read(1), "501 Tue Dec 8 17:16:35 2026")
+
+        for read in (process_start, slot_capacity.process_start):
+            for response, expected in (
+                (subprocess.CompletedProcess([], 1, "", ""), ""),
+                (subprocess.CompletedProcess([], 1, "", "permission denied"), None),
+                (subprocess.CompletedProcess([], 0, "Z  501 Tue Dec  8 17:16:35 2026", ""), ""),
+            ):
+                with self.subTest(read=read, response=response), patch("subprocess.run", return_value=response):
+                    self.assertEqual(read(142), expected)
 
 
 class SlotCapacityTests(unittest.TestCase):

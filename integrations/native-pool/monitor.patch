@@ -7,7 +7,7 @@
  from threading import Event, Thread
 -from health_signals import handoff_signal, queue_alerts
 +from health_signals import handoff_signal
-+from slot_capacity import observe_slots, queue_alerts, queue_candidates
++from slot_capacity import host_alive, observe_slots, queue_alerts, queue_candidates
 
  D=pathlib.Path(__file__).resolve().parent
  POOL=D.parent
@@ -16,7 +16,21 @@
  TIX=[str(pathlib.Path.home()/'.local/bin/tix'),'--identity-file',str(D/'identity.json')]
  BRANCH='native-build-pool'
  active=Event()
-@@ -107,14 +110,18 @@
+@@ -48,7 +51,12 @@
+         for f in sorted(slot.glob('loop/claim-*/binding.json.exit.json'),key=lambda x:x.stat().st_mtime)[-2:]:
+             try:
+                 x=json.loads(f.read_text())
+-                info['receipts'].append({'state':x.get('state'),'host_alive':alive(x.get('pid')),'last_renewed_at':x.get('last_renewed_at')})
++                if isinstance(x, dict):
++                    info['receipts'].append({
++                        'state': x.get('state'),
++                        'host_alive': host_alive(x),
++                        'last_renewed_at': x.get('last_renewed_at'),
++                    })
+             except (OSError,ValueError): pass
+         for f in [slot/'supervisor.pid',slot/'pid',slot/'worker.pid']:
+             if f.is_file():
+@@ -107,14 +115,18 @@
              if state=='claimed' and now-last_activity.get(tid,now)>=480:alerts.append((tid,'no_lease_renewal_8min'))
              if prev.get('status')=='claimed' and state=='open':alerts.append((tid,'claim_reopened'))
              previous[tid]=row
@@ -43,7 +57,7 @@
  from pathlib import Path
  from datetime import datetime,timezone
  import fcntl,json,os,shutil,subprocess,sys,time
-+from slot_capacity import QUEUE_ALERT, eligible_tickets, latest_binding, observe_slots
++from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots
 
  D=Path(__file__).resolve().parent
  pool=D.parent
@@ -79,7 +93,6 @@
          try: supervise=alive(int(p.read_text().strip()))
          except (OSError,ValueError):supervise=False
 -        claimed=False;host=False
-+        claimed=False;host=None
 -        files=sorted(s.glob('loop/claim-*/binding.json.exit.json'),key=lambda p:p.stat().st_mtime)
 -        if files:
 -            f=files[-1]
@@ -89,6 +102,7 @@
 -                claimed=snapshot['tix'].get(b.get('ticket'),{}).get('status')=='claimed'
 -                host=alive(r.get('pid'))
 -            except (FileNotFoundError,ValueError):pass
++        claimed=False;host=None
 +        try:
 +            binding_path = latest_binding(s)
 +            if binding_path:
@@ -99,13 +113,13 @@
 +                               and snapshot['tix'].get(b.get('ticket'), {}).get('status') == 'claimed'))
 +                receipt = binding_path.with_suffix('.json.exit.json')
 +                if receipt.exists():
-+                    host = alive(json.loads(receipt.read_text()).get('pid'))
++                    host = host_alive(json.loads(receipt.read_text()))
 +        except (OSError, ValueError):
 +            pass
          activity=max((f.stat().st_mtime for f in (s/'events.jsonl',s/'worker.err') if f.exists()),default=time.time())
          rows[s.name]={'supervised':supervise,'claimed':claimed,'host_alive':host,'silent':int(time.time()-activity)}
      return rows
-@@ -48,7 +54,38 @@
+@@ -48,7 +54,60 @@
      assert problems(1000,snap,999,{})==set()
      assert problems(1000,snap,800,{})=={'observer_silent'}
      assert problems(1000,snap,999,{'slot-1':{'supervised':True,'claimed':True,'host_alive':False,'silent':0}})=={'bound_host_exited slot-1'}
@@ -139,13 +153,35 @@
 +        assert rows['slot-2']['claimed'], rows
 +        assert problems(1000, snapshot, 999, rows) == set(), rows
 +        assert rows['slot-2']['host_alive'] is None, rows
-+    print('9 health classifier checks passed');sys.exit()
++        receipt = binding.with_suffix('.json.exit.json')
++        classifier = host_alive
++        running = {'state': 'running', 'pid': 42, 'process_start': '501 original'}
++        for measurement, start, expected in (
++            (running, '501 original', True),
++            (running, '501 later', False),
++            (running, None, None),
++            ({'state': 'review_required', 'pid': 42}, '501 later', False),
++        ):
++            receipt.write_text(json.dumps(measurement))
++            with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
++                sys.modules[__name__], 'alive', lambda pid: pid == 42
++            ), patch.object(
++                sys.modules[__name__], 'host_alive',
++                lambda value: classifier(value, lambda pid: start),
++            ):
++                rows = details(snapshot, {'slot-2': {'state': 'occupied'}})
++            assert rows['slot-2']['claimed'], rows
++            assert rows['slot-2']['host_alive'] is expected, rows
++            assert problems(1000, snapshot, 999, rows) == (
++                {'bound_host_exited slot-2'} if expected is False else set()
++            ), rows
++    print('13 health classifier checks passed');sys.exit()
 +import guardian
 +
  os.umask(0o077)
  lock=(D/'sentry.lock').open('a')
  fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-@@ -58,8 +95,18 @@
+@@ -58,8 +117,18 @@
      now=time.time()
      try:
          f=D/'latest.json'
