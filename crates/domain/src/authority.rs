@@ -175,7 +175,7 @@ pub(super) fn has_review_overlap(db: &dyn Db, now: i64, principal: &str) -> Resu
     Ok(false)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 pub(super) struct Grant {
     pub(super) id: String,
     pub(super) parent_id: Option<String>,
@@ -605,6 +605,14 @@ impl Operation<'_> {
             deployment_depth: None,
             revoked_at: None,
         };
+        if self.req.route == "/grants?replay=exact"
+            && let Some(existing) = self.live_grant(&grant.id)?
+        {
+            if existing == grant {
+                return Ok(existing.public());
+            }
+            return Err(Failure::new(409, "grant ID already exists"));
+        }
         self.insert_grant(&grant)?;
         self.audit_mutation("delegate", &grant.id, &parent.id)?;
         if pool.is_some() {
