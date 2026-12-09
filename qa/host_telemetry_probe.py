@@ -20,7 +20,7 @@ from threading import Lock, Thread
 from time import monotonic
 
 from claude_delivery_preflight import attributes
-from codex_delivery_probe import CALL_ID, HANDOFF, PROMPT as CODEX_PROMPT, probe as probe_codex
+from codex_delivery_probe import CALL_ID, HANDOFF, PROMPT as CODEX_PROMPT, probe as probe_codex, scan_profile
 from host_delivery_contract import MAX_FIXTURE_BODY_BYTES, _blocks
 
 
@@ -69,7 +69,6 @@ def logs(batch):
             yield from scope.get("logRecords", [])
 
 
-
 def project_codex_batch(batch):
     for log in logs(batch):
         attrs = attributes(log)
@@ -77,6 +76,7 @@ def project_codex_batch(batch):
         body = (log.get("body") or {}).get("stringValue")
         event = event or body
         values = {key: value.get("stringValue") for key, value in attrs.items()}
+        encoded = json.dumps(log)
         request = event == "codex.api_request"
         communication = event == "codex.agent_communication"
         yield {
@@ -88,8 +88,8 @@ def project_codex_batch(batch):
             "request_with_inference_id": request and "inference_call_id" in attrs,
             "communication_with_route": communication and all(
                 values.get(key) for key in ("sender_thread_id", "receiver_thread_id", "communication_id")),
-            "handoff_canary": any(HANDOFF in value for value in values.values() if isinstance(value, str)),
-            "content_present": event == "codex.user_prompt" and CODEX_PROMPT in (values.get("prompt") or ""),
+            "handoff_canary": HANDOFF in encoded,
+            "content_present": event == "codex.user_prompt" and CODEX_PROMPT.splitlines()[0] in encoded,
         }
 
 
@@ -175,9 +175,12 @@ class LocalServer(ThreadingHTTPServer):
 class Collector(QuietHandler):
     def do_POST(self):
         receiver = self.server
-        if self.path != "/v1/logs" or not compare_digest(
-            self.headers.get("Authorization", ""), receiver.authorization
-        ):
+        if self.path != "/v1/logs":
+            with receiver.lock:
+                receiver.wrong_path += 1
+            self.reply(404, b"{}")
+            return
+        if not compare_digest(self.headers.get("Authorization", ""), receiver.authorization):
             with receiver.lock:
                 receiver.unauthorized += 1
             self.reply(401, b"{}")
@@ -208,6 +211,7 @@ class Receiver(LocalServer):
         self.records = []
         self.by_identity = {}
         self.duplicates = self.conflicts = self.unauthorized = self.exports = self.invalid = 0
+        self.wrong_path = 0
         self.drop_ack = drop_ack
         self.export_bytes = 0
         self.project = project
@@ -238,15 +242,20 @@ class Receiver(LocalServer):
                     self.by_identity[key] = record
                 self.records.append(record)
 
-    def summary(self):
+    def summary(self, *, canaries=()):
         with self.lock:
+            markers = [json.dumps(value)[1:-1] for value in canaries]
+            canary_hits = sum(any(marker in encoded for marker in markers)
+                              for encoded in map(json.dumps, self.records)) if markers else 0
             return {
                 "events": dict(Counter(record["event"] for record in self.records)),
                 "duplicates": self.duplicates, "conflicts": self.conflicts,
-                "unauthorized": self.unauthorized, "exports": self.exports, "invalid": self.invalid,
+                "unauthorized": self.unauthorized, "wrong_path": self.wrong_path,
+                "exports": self.exports, "invalid": self.invalid,
                 "lost_acknowledgments": int(self.drop_ack and self.exports > 0),
                 "accepted_wire_bytes": self.export_bytes,
                 "projected_json_bytes": len(json.dumps(self.records).encode()),
+                "retained_canary_hits": canary_hits,
                 "missing_event_identity": sum(not all(key in record for key in IDS[:2])
                                               for record in self.records),
                 "content_in_prompt_event": sum(record.get("content_present", False)
@@ -384,17 +393,6 @@ def compare_delivery(records, delivered):
     }
 
 
-def scan_profile(root, canaries):
-    hits = 0
-    for folder, _, files in os.walk(root):
-        for name in files:
-            path = Path(folder) / name
-            if not path.is_symlink() and path.is_file():
-                data = path.read_bytes()
-                hits += any(value.encode() in data for value in canaries)
-    return hits
-
-
 def run_claude(mode, executable):
     start = monotonic()
     with (TemporaryDirectory(prefix="tix-host-otel-") as directory,
@@ -470,7 +468,7 @@ def fixture(mode, executable="claude"):
     return run_claude(mode, executable)
 
 
-def codex_fixture():
+def codex_fixture(*, bad_auth=False):
     with Receiver(project=project_codex_batch) as receiver, TemporaryDirectory() as directory:
         helper = Path(directory) / "otel-auth"
         helper.write_text(
@@ -479,13 +477,16 @@ def codex_fixture():
             encoding="utf-8",
         )
         helper.chmod(0o700)
+        auth = f"Bearer {secrets.token_hex(32)}" if bad_auth else receiver.authorization
+        canaries = (CALL_ID, HANDOFF, CODEX_PROMPT.splitlines()[0], receiver.authorization, auth)
         provider = probe_codex(overrides=(
             "-c", "otel.log_user_prompt=false",
             "-c", f'otel.headers_helper="{helper}"',
             "-c", f'otel.exporter={{otlp-http={{endpoint="{receiver.url}",protocol="json"}}}}',
-        ), extra_environment={"TIX_QA_OTLP_AUTH": receiver.authorization})
-        telemetry = receiver.summary()
-        records = receiver.records
+        ), extra_environment={"TIX_QA_OTLP_AUTH": auth}, scan_canaries=canaries)
+        with receiver.lock:
+            records = tuple(receiver.records)
+        telemetry = receiver.summary(canaries=canaries)
         telemetry.update(
             assembled_inputs=sum(record["assembled_input"] for record in records),
             api_requests_with_thread_and_turn=sum(record["request_with_thread_and_turn"] for record in records),
@@ -493,24 +494,33 @@ def codex_fixture():
             api_requests_with_inference_id=sum(record["request_with_inference_id"] for record in records),
             communications_with_route=sum(record["communication_with_route"] for record in records),
             present_handoff_canaries_before_projection=sum(record["handoff_canary"] for record in records),
-            synthetic_content_removed=all(
-                value not in json.dumps(records) for value in (CALL_ID, HANDOFF, CODEX_PROMPT)
-            ),
         )
-        return {"provider": provider, "telemetry": telemetry}
+        state_hits = provider.pop("profile_canary_hits", None)
+        return {"provider": provider, "telemetry": telemetry, "profile_canary_hits": {
+            "codex_home": state_hits,
+            "helper": scan_profile(Path(directory), canaries),
+        }}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=(
-        "off", "metadata", "inline", "auth-failure", "lost-ack", "provider-drop", "codex",
+        "off", "metadata", "inline", "auth-failure", "lost-ack", "provider-drop", "codex", "codex-auth-failure",
     ))
     args = parser.parse_args()
-    if args.mode == "codex":
-        report = codex_fixture()
+    if args.mode in {"codex", "codex-auth-failure"}:
+        bad_auth = args.mode == "codex-auth-failure"
+        report = codex_fixture(bad_auth=bad_auth)
         print(json.dumps(report, sort_keys=True))
-        return int(report["provider"]["result"] != "qualified_synthetic_delivery"
-                   or not report["telemetry"]["events"].get("codex.api_request"))
+        telemetry = report["telemetry"]
+        if (report["provider"]["result"] != "qualified_synthetic_delivery"
+                or any(hits != 0 for hits in report["profile_canary_hits"].values())
+                or any(telemetry[key] for key in ("wrong_path", "invalid", "retained_canary_hits",
+                                                  "content_in_prompt_event"))):
+            return 1
+        if bad_auth:
+            return int(telemetry["unauthorized"] == 0 or telemetry["exports"] != 0)
+        return int(telemetry["unauthorized"] != 0 or not telemetry["events"].get("codex.api_request"))
     if not shutil.which("claude"):
         parser.error("installed Claude Code required")
     report = fixture(args.mode)

@@ -134,15 +134,12 @@ This exercises the real CLI request path to a mock provider. Managed-provider
 delivery, full child context, authenticated retry and overhead evidence remain
 pending.
 
-## Pending independent evidence
+## Managed route observations
 
-The loopback listener binds successfully on the current host. Before enabling
-inline request bodies, check that a fresh synthetic session can deliver
-metadata to the local receiver.
+The tests below check the metadata preflight with synthetic events.
 
 ```sh
 python3 -B -m unittest discover -s qa -p test_claude_delivery_preflight.py -v
-python3 -B qa/claude_delivery_preflight.py
 ```
 
 The preflight starts a loopback-only, memory-only receiver and enables
@@ -186,52 +183,52 @@ An independent Claude auto-mode review ran all seven synthetic tests and the ben
 
 ## Isolated host telemetry after PR 95
 
-The probe below uses Claude Code 2.1.332 and Codex CLI 0.174.0 on macOS
-26.6 arm64. It tests the installed programs with disposable profiles. The
-profile for Claude uses the documented shell settings for OTLP. The profile
-for Codex uses its documented OTLP exporter and header helper. This experiment
-does not exercise an administrator-enforced export route.
+The probes use Claude Code 2.1.332 and Codex CLI 0.174.0 on macOS 26.6
+arm64. They start each host with a disposable profile. Each synthetic model
+provider and OTLP receiver listens on a different loopback port. The
+receivers use a fresh bearer for each run and check it before reading an
+export. The Codex header-helper file reads its bearer from the process
+environment.
 
-The synthetic providers and telemetry receivers use different loopback ports.
-The providers supply model responses and observe requests that the host
-delivers. The hosts send their own OTLP records to the receivers. The
-receivers authenticate exports with a new bearer value for each run. They
-check authentication before they read an export. The bearer values are in
-process memory and the child environment. The Codex helper file contains
-code that reads the value from the environment.
-
-The Claude probe uses `--bare`, `--no-session-persistence`, and an empty
-profile with a synthetic Messages API key. Before each inline run, it checks
-the loopback route with body export off. The probe sets the model and OTLP
-destinations to loopback and sets a failing proxy for other HTTP destinations.
-The command runner refused the requested OS network sandbox. The test
-therefore verifies the effective application route. It does not verify a
-kernel-level egress rule.
+The Claude probe uses `--bare`, `--no-session-persistence` and a synthetic
+Messages API key. Before each inline run, the probe checks that metadata
+reaches the loopback receiver with body export off. Both probes set model
+and OTLP destinations to loopback and set HTTP proxy variables to a closed
+local port. They verify the requests and exports that arrive at the
+configured listeners. The operating system rejected the sandbox setup. The
+tests do not observe direct sockets, DNS requests or clients that ignore the
+proxy variables. They exercise only the private loopback fixtures.
 
 The receivers hold source bytes in memory during decode and projection.
-They print counts and check results. The Claude probe checks ordinary files
-in the disposable profile for the fixture canaries before it removes the
-profile. It found zero matches. The receiver caps each encoded and decoded
-batch at 1 MiB. The Claude request-body projection caps each body at 60 KiB.
-The projected request records contain approved synthetic text, role positions,
-SHA-256 digests, and redaction markers. The receiver discards response body
-content. It retains the response identifiers in memory to check the request
-join. The Codex receiver projects its records to event types and Boolean
-observations before aggregation. No collector spool is used.
+They cap each encoded and decoded batch at 1 MiB. The Claude projection
+caps each request body at 60 KiB. It keeps approved synthetic text, role
+positions, SHA-256 digests and redaction markers. The receiver discards
+response body content and keeps response identifiers for the request join.
+The Codex receiver projects its records to event names and Boolean values.
+An audit scans the serialized projected records for fixture canaries. A
+test sends an authenticated export and injects a canary into the projected
+record. The audit finds the canary. The receivers use no spool.
 
-| Capability | Installed host result | Fallback and test coverage |
-| --- | --- | --- |
-| Claude assembled parent input | The host emitted two `api_request_body` events and two `api_response_body` events. Each successful response joined to one request by `request_body_id` and to the independent provider receipt by `request_id`. The projected role sequence and redactions matched the projected input at the provider. The explicit fixture rule and exact multiline submission appeared in system and user order with their expected SHA-256 digests. The continuation contained redacted assistant tool input and redacted user tool output. | The provider checks the same delivered blocks independently. The digest applies to the approved text blocks. |
-| Claude child input and handoff | The isolated `--bare` profile offered Bash to the provider. It did not offer `Agent` or `Task`. There were zero child request-body events. | Claude documents `--bare` as a mode that excludes OAuth and keychain reads and supplies a small tool set. This experiment leaves the native child join in an isolated full-tool profile unverified. The pinned projection tests exercise explicit child links and reject a shared prompt ID on its own. [Claude CLI modes](https://code.claude.com/docs/en/cli-reference) |
-| Claude attempts and event identity | Dropping the first provider connection produced three request-body events with three distinct attempt IDs. Two had successful response joins. One remained unanswered. Every retained event in the run had a session ID and event sequence. | The isolated replay test posts the same event after it loses the first acknowledgment. The receiver retains one effect for that event and counts one duplicate. Another test retains separate request attempts with the same prompt ID. |
-| Claude collector delivery | Bad exporter authentication produced one 401 and zero accepted events. The host still completed both model requests. Dropping the acknowledgment after accepting an export also let both requests complete. In the observed run Claude made one export, with zero repeats of that batch. | The explicit replay test verifies receiver behavior if a sender retries. It does not establish that this Claude exporter retries after an acknowledgment is lost. |
-| Codex native request and handoff telemetry | The host emitted three `codex.api_request` records with attempt attributes. None of these records had both `thread_id` and `turn_id`, or an `inference_call_id`. Two of four `codex.agent_communication` records gave a sender thread, receiver thread, and communication ID. Two records carried the synthetic handoff canary with `otel.log_user_prompt=false`. The receiver removed it during projection. The inspected records provided no assembled request input fields or exact join from a handoff to an inference attempt. | With the same host and run, the independent Responses provider observed three delivered requests and verified the child-to-parent turn link. This covers the documented custom provider route with a synthetic model. It does not qualify managed-provider capture, or provide an inference attempt ID or the child's full attached context. [Codex telemetry settings](https://developers.openai.com/codex/config-advanced#observability-and-telemetry) |
+The Claude probe scans ordinary files in its disposable profile. The
+Codex probe scans its disposable `CODEX_HOME` and header-helper directory.
+The scans found zero fixture canaries in these files. A test writes a
+canary in plain text and in JSON and verifies that the scan finds each.
 
-The checks used base revision `dd364f6` and the pinned PR 95 qualification
-at `b724111`. The Phase P exit gate remains open for a Claude native child
-join, ordered child context, and an approved managed-provider first receiver
-for Codex. A development or production tix completion run is outside this
-test.
+| Capability | Installed-host evidence |
+| --- | --- |
+| Claude assembled parent input | Two `api_request_body` events joined to two `api_response_body` events by `request_body_id`. The responses joined to provider receipts by `request_id`. The provider and collector applied the same projection. The comparison covers the projected fields. A separate check compares the approved system rule and user submission with the fixture roles, text and expected digests. The continuation had redaction markers for assistant tool input and user tool output. |
+| Claude child input and handoff | The supported private `--bare` fixture offered Bash. It did not offer `Agent` or `Task`. The receiver found zero child request-body events. The separate projection tests exercise explicit child links and reject a shared prompt ID on its own. [Claude CLI modes](https://code.claude.com/docs/en/cli-reference) |
+| Claude attempts and event identity | The provider dropped the first connection. The collector retained three request-body events with distinct attempt IDs. Two joined to successful responses. One had no response. Each retained event had a session ID and event sequence. |
+| Collector delivery | Both hosts completed their model requests with a bad exporter bearer. The receiver counted HTTP 401 rejections and accepted zero exports. With a correct Codex bearer, it counted zero authentication rejections. After the receiver dropped the Claude export acknowledgment, both Claude model requests completed. The observed run made one export. The test checks for zero duplicate events in this case. The separate replay test checks that the receiver keeps one effect if the sender retries. An export to the wrong path gets HTTP 404 and increments a separate count. |
+| Codex OTLP | Three `codex.api_request` records had attempt attributes. None had an `inference_call_id` or a `thread_id` and `turn_id` pair. In one run, two of four `codex.agent_communication` records had a sender thread, a receiver thread and a communication ID. In another run, one of two had all three fields. The test checks that at least one record has all three fields. The prompt event contained no prompt canary. Two OTLP records in the observed run carried the handoff canary with `otel.log_user_prompt=false`. Codex OTLP can contain handoff text. The projected records contained zero fixture canaries. These OTLP records provided no assembled request fields or exact join between the handoff and an inference attempt. [Codex telemetry settings](https://developers.openai.com/codex/config-advanced#observability-and-telemetry) |
+| Codex native child delivery | In the same run, the custom loopback Responses provider received three requests. It verified the synthetic child handoff and the child-to-parent thread and turn link. The provider route supplied neither the full attached child context nor an inference attempt ID. |
+
+Phase P still needs an approved full-tool Claude loopback fixture. It must
+show native child delivery, join each child request attempt to its parent
+handoff, and compare the ordered child context. Codex still needs an
+approved managed-provider first receiver with the required order, correlation
+and privacy properties. This work covered the custom loopback provider.
+The fixture uses no development or production tix.
 
 ### Run the checks
 
@@ -242,23 +239,55 @@ claude --version
 codex --version
 TIX_RUN_CLAUDE_TELEMETRY=1 TIX_RUN_CODEX_DELIVERY_PROBE=1 python3 -B -m unittest discover -s qa -p 'test*probe.py' -v
 TIX_RUN_CODEX_DELIVERY_PROBE=1 python3 -B -m unittest discover -s qa -p 'test*delivery*.py' -v
-for mode in off metadata inline auth-failure lost-ack provider-drop codex; do
-  python3 -B qa/host_telemetry_probe.py "$mode"
+for mode in off metadata inline auth-failure lost-ack provider-drop codex codex-auth-failure; do
+  python3 -B qa/host_telemetry_probe.py "$mode" || exit
 done
 ```
 
-Five off runs of the two-request Claude workload took 342–468 ms with a
-396 ms median. Five inline runs took 334–523 ms with a 341 ms median. The
-samples include process startup and the test listener setup. The separate
-metadata preflight is outside the inline timing. This small sample does not
-establish an overhead bound. One inline run accepted 26,507 OTLP wire bytes
-and encoded 3,065 projected bytes in memory. One Codex run accepted 63,481
-OTLP wire bytes and encoded 6,287 projected bytes in memory.
+### Measure the fixture
 
-The Claude auto-review launch allowed Bash to run the Python test commands.
-The isolated launch returned an authentication error before the reviewer ran a test. There is no
-independent review verdict from that launch. Use an authorized disposable
-Claude reviewer profile to run the same commands and inspect the changed
-files. With `rdflib` and `TIX_ARCHIVE_TEST_CLI` supplied, full Python discovery
-ran 98 tests. The unchanged macOS `test_detects_exited_and_reused_process`
-test failed. The Geas fixture could not start without `GEAS_CHECKOUT`.
+Run five pairs of the same two-request Claude workload. Each pair runs
+`off` first and `inline` second. Each sample includes listener setup,
+host startup, the model requests and the profile scan. The timer stops
+before listener shutdown. The metadata preflight runs before each inline
+sample outside the timer. The script prints milliseconds, accepted OTLP
+wire bytes and projected JSON bytes for each sample. The last line gives
+the two byte counts for one Codex run.
+
+```sh
+PYTHONPATH=qa python3 -B - <<'PY'
+from statistics import median
+from host_telemetry_probe import fixture, codex_fixture
+
+samples = {"off": [], "inline": []}
+for _ in range(5):
+    for mode in samples:
+        report = fixture(mode)
+        assert report["exit"] == 0 and report["provider"]["completed"] == 2, report
+        telemetry = report["telemetry"]
+        if mode == "off":
+            assert not telemetry["events"] and telemetry["accepted_wire_bytes"] == 0, report
+        else:
+            assert report["comparison"]["projected_inputs_match_provider"], report
+        samples[mode].append(report["wall_ms"])
+        print(mode, report["wall_ms"], telemetry["accepted_wire_bytes"], telemetry["projected_json_bytes"])
+for mode, times in samples.items():
+    print(mode, min(times), median(times), max(times), "ms")
+report = codex_fixture()
+assert report["provider"]["result"] == "qualified_synthetic_delivery", report
+telemetry = report["telemetry"]
+print("codex", telemetry["accepted_wire_bytes"], telemetry["projected_json_bytes"])
+PY
+```
+
+One run measured 187–205 ms for `off` with a 202 ms median and 193–253 ms
+for `inline` with a 247 ms median. The samples do not establish an overhead
+limit. Each inline sample accepted 26,507 wire bytes and encoded 3,065
+projected bytes. The Codex sample accepted 63,480 wire bytes and encoded 6,287
+projected bytes. Fields from the host can change the byte counts.
+
+The independent Claude Opus review of `794d89b` ran the synthetic tests.
+It found gaps in the route claim, privacy checks, measurement reproduction
+and authentication evidence. It did not run the installed hosts. Independent
+review of the revised checks and reconciliation of both repository ontologies
+are pending.

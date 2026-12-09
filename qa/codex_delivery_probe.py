@@ -138,7 +138,19 @@ def summarize(records, exit_status):
     }
 
 
-def probe(*, overrides=(), extra_environment=None):
+def scan_profile(root, canaries):
+    markers = {form.encode() for value in canaries for form in (value, json.dumps(value)[1:-1])}
+    hits = 0
+    for folder, _, files in os.walk(root):
+        for name in files:
+            path = Path(folder) / name
+            if not path.is_symlink() and path.is_file():
+                data = path.read_bytes()
+                hits += any(marker in data for marker in markers)
+    return hits
+
+
+def probe(*, overrides=(), extra_environment=None, scan_canaries=()):
     codex = shutil.which("codex")
     if not codex:
         return {"result": "unconfirmed", "reason": "codex_unavailable"}
@@ -171,12 +183,15 @@ def probe(*, overrides=(), extra_environment=None):
             }, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=20)
             with server.records_lock:
-                return summarize(server.records, process.returncode)
+                report = summarize(server.records, process.returncode)
         except subprocess.TimeoutExpired:
-            return {"result": "unconfirmed", "reason": "codex_timeout"}
+            report = {"result": "unconfirmed", "reason": "codex_timeout"}
         finally:
             server.shutdown()
             worker.join()
+        if scan_canaries:
+            report["profile_canary_hits"] = scan_profile(state, scan_canaries)
+        return report
 
 
 if __name__ == "__main__":
