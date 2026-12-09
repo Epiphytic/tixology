@@ -106,7 +106,9 @@ def qualify(args, state, proxy, origin, restart):
         return sum(record[2] < 300 and (PART_ROUTE.search(record[1]) or COMMIT_ROUTE.search(record[1])) is not None
                    for record in proxy.observations)
 
-    boundary = b"".join(f"<urn:qa:s:{i}> <urn:qa:p> <urn:qa:o> .\n".encode() for i in range(8192))
+    visible_boundary = b"".join(
+        f"<urn:qa:s:{i}> <urn:qa:p> <urn:qa:o> .\n".encode() for i in range(8191))
+    boundary = visible_boundary + f"<urn:qa:direct-hidden> <urn:qa:p> <{HIDDEN}> .\n".encode()
     cases = ((args.previous.read_bytes(), 8191, None),
              (boundary, 8192, None),
              (boundary + f"<urn:qa:hidden> <urn:qa:p> <{HIDDEN}> .\n".encode(), 8193, "part"),
@@ -136,6 +138,9 @@ def qualify(args, state, proxy, origin, restart):
                 assert obsolete.returncode != 0 and b"graph not found" in obsolete.stderr and not obsolete.stdout
             if not args.expect_old:
                 assert_graph(export(source), raw)
+                if count == 8192:
+                    filtered = export(source, reader)
+                    assert_graph(filtered, visible_boundary)
                 if count == 8193:
                     filtered = export(source, reader)
                     assert filtered.returncode != 0 and not filtered.stdout
