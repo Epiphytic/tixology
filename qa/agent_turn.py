@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import hashlib
 import fcntl
+import importlib
 import json
 import os
 import runpy
@@ -70,6 +71,29 @@ class LargeOntologyIntake(unittest.TestCase):
                                     capture_output=True, text=True)
             self.assertNotEqual(denied.returncode, 0)
             self.assertEqual(denied.stdout, "")
+
+
+class HostReceiptIdentity(unittest.TestCase):
+    def test_birth_probe_runs_once_and_follows_the_same_receipt(self):
+        with mock.patch.object(sys, "path", [str(PLUGIN / "scripts"), *sys.path]):
+            heartbeat_module = importlib.import_module("lease_heartbeat")
+        start = "501 Tue Dec  8 17:16:35 2026"
+        for identity in (start, None):
+            with self.subTest(identity=identity), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "binding.json"
+                heartbeat = heartbeat_module.LeaseHeartbeat(
+                    "fixture", {"TIXOLOGY_TURN_BINDING": str(path)}, {"ticket": "sample"}
+                )
+                with mock.patch.object(heartbeat, "unchanged", return_value=True), mock.patch.object(
+                    heartbeat_module, "process_start", create=True,
+                    side_effect=(identity, "501 different host"),
+                ) as probe:
+                    for state, exit_status in (("running", None), ("running", None), ("review_required", 0)):
+                        heartbeat.record(state, 142, exit_status)
+                        saved = json.loads(heartbeat_module.exit_receipt(path).read_text())
+                        self.assertIn("process_start", saved)
+                        self.assertEqual(saved["process_start"], identity)
+                    probe.assert_called_once_with(142)
 
 
 class AgentTurn(unittest.TestCase):

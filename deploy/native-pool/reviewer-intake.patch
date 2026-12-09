@@ -1,0 +1,121 @@
+--- a/listener.py
++++ b/listener.py
+@@ -26,6 +26,8 @@
+         run = subprocess.run([TIX,*args],capture_output=True,text=True,timeout=60 if waiting else 20)
+     except subprocess.TimeoutExpired:
+         event("wait_deadline" if waiting else "command_deadline",command=" ".join(args[:2]))
++        if ROLE == "tix" and not checked and (args[0] == "read" or args[:2] == ("approvals", "show")):
++            return None
+         raise
+     codes = re.findall(r"HTTP ([1-5][0-9][0-9])", run.stderr)
+     if waiting and run.returncode and re.search(r"(?<![0-9])4003(?![0-9])",run.stderr):
+@@ -430,7 +432,7 @@
+                           "--allowedTools","Read","Grep","Glob","Bash(git show *)","Bash(git diff *)","Bash(git log *)"],input=prompt,
+                          cwd="/Users/newuser/repos/tixology",env=env,capture_output=True,text=True,timeout=240)
+     if ran.returncode:
+-        return {"decision":"defer","reason":"Independent Claude review could not run."}
++        return {"decision":"defer","reason":"Independent Claude review could not run.","retry":True}
+     raw=ran.stdout.strip().removeprefix("```json").removesuffix("```").strip()
+     try:
+         result=json.loads(raw)
+@@ -438,35 +440,66 @@
+             return result
+     except (KeyError, TypeError, ValueError):
+         pass
+-    return {"decision":"defer","reason":"Independent Claude review did not return valid evidence."}
++    return {"decision":"defer","reason":"Independent Claude review did not return valid evidence.","retry":True}
+
++def settle_tix(action, pid):
++    try:
++        result = cli(action, pid, checked=False)
++    except subprocess.TimeoutExpired:
++        result = None
++    return result, cli("approvals", "show", pid)
++
+ def run():
+     event("started",pid=os.getpid(),scope=TASK_PREFIX if ROLE=="tix" else "/spec/repository/")
+     seen=set()
++    deferred={}
++    pool_tix = ROLE == "tix"
+     while not (ROOT/"stop").exists():
+         try:
+             try:
+                 page=cli("approvals","list","--wait")
+             except subprocess.TimeoutExpired:
+                 page=cli("approvals","list")
++            except RuntimeError:
++                if not pool_tix:
++                    raise
++                page=cli("approvals","list")
++            scanned=set()
+             while True:
+                 for row in page["proposals"]:
+                     pid=row["id"]
+-                    if pid in seen or not re.fullmatch(r"[a-z0-9-]+",pid):
++                    if pid in seen or pid in scanned or not re.fullmatch(r"[a-z0-9-]+",pid):
+                         continue
+-                    proposal=cli("approvals","show",pid)
++                    if pool_tix:
++                        scanned.add(pid)
++                    proposal=cli("approvals","show",pid,checked=not pool_tix)
++                    if proposal is None:
++                        deferred.pop(pid,None)
++                        continue
+                     if proposal.get("outcome") != "pending":
++                        if pool_tix:
++                            seen.add(pid)
++                            deferred.pop(pid,None)
+                         continue
+                     facts,reason=structural(proposal)
+                     if reason:
+-                        if reason != "proposal_kind":
++                        if reason != "proposal_kind" and deferred.get(pid)!=reason:
+                             event("deferred",id=pid,reason=reason)
++                        if pool_tix:
++                            deferred[pid]=reason
+                         if reason=="child_already_exists":
+-                            settled=cli("reject",pid,checked=False)
+-                            current=cli("approvals","show",pid)
+-                            event("duplicate_readback",id=pid,attempted=settled is not None,outcome=current.get("outcome"))
+-                        seen.add(pid)
++                            current=cli("approvals","show",pid,checked=False)
++                            if current == proposal and structural(current)[1]=="child_already_exists":
++                                settled,current=settle_tix("reject",pid)
++                                event("duplicate_readback",id=pid,attempted=settled is not None,outcome=current.get("outcome"))
++                                if current.get("outcome") != "pending":
++                                    seen.add(pid)
++                        if not pool_tix:
++                            seen.add(pid)
+                         continue
++                    if pool_tix and deferred.get(pid)==(proposal,facts):
++                        continue
++                    deferred.pop(pid,None)
+                     verdict=assess(proposal,facts)
+                     (ROOT/(pid+".decision.json")).write_text(json.dumps(verdict))
+                     event("reviewed",id=pid,decision=verdict["decision"])
+@@ -484,12 +517,21 @@
+                             latest_facts, blocker=structural(current)
+                             if blocker or latest_facts!=facts:
+                                 event("deferred",id=pid,reason=blocker or "supporting_evidence_changed")
+-                                seen.add(pid)
++                                if not pool_tix:
++                                    seen.add(pid)
+                                 continue
+-                            result=cli("approve",pid,checked=False)
+-                            settled=cli("approvals","show",pid)
++                            if pool_tix:
++                                result,settled=settle_tix("approve",pid)
++                            else:
++                                result=cli("approve",pid,checked=False)
++                                settled=cli("approvals","show",pid)
+                             event("decision_readback",id=pid,attempted=result is not None,outcome=settled.get("outcome"))
+-                    seen.add(pid)
++                            if pool_tix and settled.get("outcome") != "pending":
++                                seen.add(pid)
++                    elif pool_tix and not verdict.get("retry"):
++                        deferred[pid]=(proposal,facts)
++                    if not pool_tix:
++                        seen.add(pid)
+                 if not page.get("next"):
+                     break
+                 page=cli("approvals","list","--after",page["next"])
