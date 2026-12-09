@@ -2673,6 +2673,26 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-recon
 
 :history :includes :pendingApprovalWaitChange.
 
+:history :includes :configuredNativePoolReviewerSetupChange.
+
+:configuredNativePoolReviewerSetupChange a pr:;
+l: 'Enroll the designated monitor during configured reviewer setup';
+no: 137; :url <pull/137>; s: 'merged';
+m: c:a2582182ad9a642e028adfcc0958f5ba3a19b622; at: '2026-12-09T13:31:24Z'^^dt:;
+i: 'reviewer-retry-deferred-intake';
+f: :nativePoolTixProposalRecheckChange;
+on: :nativePoolTixProposalRecheck, :phasedCoordinatorGuidance, rg:;
+n: 'The first candidate supplied the operator patch and a separate monitor enrollment command. Phase setup now applies the listener patch and adds the designated monitor to the reviewer configuration in the same command.';
+n: 'Independent review of f3eb3ef found that setup could complete with an empty reviewer directory. The installed listener then stopped because the repository-proposer file was absent. Phase setup now checks the repository proposer public key before it writes files.';
+n: 'The coordinator recorded signed dev reads under the independent reviewer identity. Proposal 325661f7 was approved. Proposal 10f144e1 was pending with an evidence deferral. The canary for a new assessment after an evidence or authorization change remains pending.';
+v: 'Set NATIVE_POOL_LISTENER_SOURCE to the path of the operational listener source. Run python3 -B -m unittest qa.test_native_pool_phase_setup. The test checks enrollment on first installation, the monitor scope and a repeated installation. It also checks that a patch failure keeps the installed listener and reviewer configuration.';
+v: 'The setup tests check that a missing or invalid repository proposer public key prevents changes. They start the installed listener with a stop marker in the disposable reviewer directory. The start event confirms startup without a signed watch.';
+v: 'Three setup tests and seven reviewer intake tests passed against the operational listener preimage. The disposable startup check exits at its stop marker. A signed same-process dev reassessment after a relevant change remains a separate qualification.';
+ev: <pull/137/files>, c:ae6019ff3be4a0a5da53760700fd6b8fc78ae261, c:7147292af61a4017d96875486fc2b3f9f4e887e3,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=1243>,
+  b:deploy\/native-pool\/setup-phase.py, b:deploy\/native-pool\/enroll-monitor.py, b:deploy\/native-pool\/README.md,
+  qa:test_native_pool_phase_setup.py, qa:test_native_pool_listener.py, st:, ht:, ot:.
+
 :pendingApprovalWaitChange a pr:;
 l: 'fix(cli): explain how to resume a pending approval';
 no: 62; :url <pull/62>; s: 'merged';
@@ -5852,7 +5872,7 @@ l: 'Repeat intake checks after a native pool tix proposal deferral';
 i: 'reviewer-retry-deferred-intake';
 on: :nativePoolTixProposalRecheck, :reviewedProposals, :phasedCoordinatorGuidance, rg:;
 n: 'The candidate records proposer_not_enrolled for monitor proposal 325661f7. On later queue reads, the reviewer skipped the proposal because its ID was in the seen set.';
-n: 'Supply the operator patch and the setup helper for the monitor public key. The dev canary remains pending. The candidate reports that the reviewer session returned Operation not permitted before the dev read.';
+n: 'Supply the operator patch and the setup helper for the monitor public key. The dev canary was pending at this checkpoint. The candidate reports that the reviewer session returned Operation not permitted before the dev read.';
 v: 'Apply the patch to a disposable copy of the private listener. Set NATIVE_POOL_LISTENER to the path of the patched copy. Run python3 -B -m unittest qa.test_native_pool_listener.';
 v: 'The isolated listener fixture simulates the reviewer commands. It tests monitor enrollment after a deferral, read recovery and duplicate notification after settlement. It also tests a change to enrollment or target version before approval.';
 v: 'The fixture checks a new assessment after an evidence change and a signed outcome read after loss of the approval response. The setup test checks repeated enrollment and the exact monitor scope.';
@@ -6072,6 +6092,7 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 
 :belSupervisorUpdateDrainVerificationChange a pr:;
 no: 152; :url <pull/152>; s: 'open';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1607>;
 ev: <pull/152/files>, c:755d6a19e8f8123d05fb0c2c36c32b7fe049090c;
 v: 'Independent host verification passed all twelve policy and rerun record tests plus locked ontology. The disposable Linux guest exercise and live fleet qualification remain open.';
 l: 'test(ops): qualify Bel package restarts during active jobs';
