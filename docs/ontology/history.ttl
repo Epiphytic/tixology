@@ -4502,6 +4502,20 @@ ev: b:crates\/domain\/fixtures\/role-lease-hold-predetermined-tree.ttl,
 
 :history :includes :w2cTaskAuthorizationPreviewChange.
 
+:history :includes :workflowPreviewHostFeatureDiagnosticChange.
+
+:workflowPreviewHostFeatureDiagnosticChange a pr:;
+no: 134; :url <pull/134>; s: 'open';
+ev: <pull/134/files>, c:63b9551961481ae2d5800d7d20f75c8feaed2205;
+l: 'Give the required host feature for stored workflow preview steps';
+i: 'workflow-handoffs-2a';
+f: :w2cBuilderRoleLeasePreviewChange;
+on: :workflowRuntimePinning, :workflowTaskAuthorizationPreview, :workflowPluginQualification, rg:;
+n: 'The signed status response for a stored preview pin on a default host gives required_host_feature with value workflow-role-preview on each current step. The response also gives the preview_host_required reason and the declared operation. Both repository ontology graphs describe this change.';
+ev: b:crates\/domain\/src\/workflow_packages.rs, qa:workflow_preview_downgrade.py, qa:workflow_task_authorization_preview.py, st:, ht:, ot:;
+v: 'Run qa/workflow_preview_downgrade.py on native SQLite and local workerd with the preview and default hosts. The test starts the default host with storage from the preview host. It makes sure that the current steps give the reason and required host feature.';
+v: 'Run qa/workflow_task_authorization_preview.py on native SQLite and local workerd. The test uses preview.6 with a task authorization gate and preview.3 with no gate. The preview.3 case expects 409 from the authorization route. It makes sure that signed phase intake gives one receipt and an exact retry gives the same receipt.'.
+
 :w2cTaskAuthorizationPreviewChange a pr:;
 l: 'feat(workflow): authorize optional tasks before independent phase intake';
 no: 70; :url <pull/70>; s: 'closed';
