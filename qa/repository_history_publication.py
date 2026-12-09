@@ -1,0 +1,175 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["rdflib==7.4.0"]
+# ///
+"""Qualify the repository history publisher on a disposable signed local host."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic
+
+from rdflib import Graph
+from rdflib.compare import isomorphic
+
+from rdf_stage import COMMIT_ROUTE, HISTORY, PART_ROUTE, hosted
+from run import ROOT, native, worker
+
+
+PROJECT = "repository-history-capacity-qa"
+HIDDEN = f"urn:tixology:node:{PROJECT}:history-capacity-hidden"
+
+
+def qualify(args, state, proxy, origin, restart):
+    state.mkdir()
+    repo = state / "repo"
+    upstream = state / "remote.git"
+    graph_dir = repo / "docs/ontology"
+    graph_dir.mkdir(parents=True)
+    env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
+    env.update(XDG_CONFIG_HOME=str(state / "config"), XDG_STATE_HOME=str(state / "state"))
+    operator = {**env, "TIXOLOGY_SECRET_KEY": f"{1:064x}"}
+    reader = {**env, "TIXOLOGY_SECRET_KEY": f"{2:064x}"}
+    cli = [args.cli, "--origin", origin, "--project", PROJECT]
+    publisher = [sys.executable, args.publisher, "--origin", origin, "--project", PROJECT, "--tix", args.cli]
+
+    def invoke(command, identity=operator, data=None, check=True):
+        return subprocess.run(command, cwd=state, env=identity, input=data, capture_output=True,
+                              check=check, timeout=240)
+
+    def git(*command):
+        return invoke(["git", "-C", repo, *command], identity=env).stdout.decode().strip()
+
+    def post(route, body):
+        return invoke([*cli, "request", "POST", route, "--json", "-"], data=json.dumps(body).encode())
+
+    invoke([*cli, "bootstrap"])
+    principal = invoke([*cli, "pubkey"], identity=reader).stdout.decode().strip()
+    post("/grants", {"id": "history-capacity-reader", "parent_id": "root-history", "recipient": principal,
+                     "branch": HISTORY, "actions": ["read"], "delegable": False})
+    post("/nodes", {"id": "history-capacity-hidden", "path": "/task/history-capacity-hidden/",
+                    "title": "Restricted history reference"})
+
+    git("init", "-q")
+    git("init", "--bare", "-q", upstream)
+    git("remote", "add", "origin", upstream)
+    for name in ("vocabulary", "specification"):
+        (graph_dir / f"{name}.ttl").write_text(f"<urn:qa:{name}> <urn:qa:fixture> <urn:qa:object> .\n")
+
+    def reviewed_main(raw):
+        (graph_dir / "history.ttl").write_bytes(raw)
+        git("add", "docs/ontology")
+        git("-c", "user.name=History QA", "-c", "user.email=history-qa@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Set reviewed history")
+        revision = git("rev-parse", "HEAD")
+        git("push", "-q", "origin", f"{revision}:refs/heads/main")
+        return revision, "history-" + revision[:12]
+
+    def wire_count(raw):
+        packed = json.loads(invoke([*cli, "import", "turtle", HISTORY, "count", "-", "--preflight"], data=raw).stdout)
+        manifest = bytes.fromhex(packed["manifest"])
+        return sum(int.from_bytes(manifest[offset + 4:offset + 8], "big")
+                   for offset in range(16, len(manifest), 40))
+
+    def export(source, identity=operator):
+        return invoke([*publisher, "--read-history", source], identity=identity, check=False)
+
+    def direct(source):
+        selection = json.dumps({"mode": "import", "destination": HISTORY, "source": source}).encode()
+        return invoke([*cli, "export", "turtle", "-"], data=selection, check=False)
+
+    def assert_graph(received, raw):
+        assert received.returncode == 0, received.stderr.decode()
+        assert isomorphic(Graph().parse(data=received.stdout, format="turtle"),
+                          Graph().parse(data=raw, format="turtle"))
+
+    def interrupt(command, kind):
+        proxy.hold_next(kind)
+        with subprocess.Popen(command, cwd=state, env=operator, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, start_new_session=True) as child:
+            try:
+                assert proxy.interrupted.wait(150), "publisher did not reach the interrupted request"
+                assert child.poll() is None
+                os.killpg(child.pid, signal.SIGKILL)
+                child.wait(timeout=15)
+            finally:
+                proxy.continue_response.set()
+        restart()
+
+    def transport_writes():
+        return sum(record[2] < 300 and (PART_ROUTE.search(record[1]) or COMMIT_ROUTE.search(record[1])) is not None
+                   for record in proxy.observations)
+
+    boundary = b"".join(f"<urn:qa:s:{i}> <urn:qa:p> <urn:qa:o> .\n".encode() for i in range(8192))
+    cases = ((args.previous.read_bytes(), 8191, None),
+             (boundary, 8192, None),
+             (boundary + f"<urn:qa:hidden> <urn:qa:p> <{HIDDEN}> .\n".encode(), 8193, "part"),
+             (args.reviewed.read_bytes(), args.reviewed_statements, "commit"))
+    legacy = []
+    for raw, count, fault in cases:
+        assert wire_count(raw) == count
+        revision, source = reviewed_main(raw)
+        command = [*publisher, "--repo", repo, "--revision", revision]
+        start = monotonic()
+        if fault and not args.expect_old:
+            interrupt(command, fault)
+            incomplete = export(source)
+            assert incomplete.returncode != 0 and not incomplete.stdout
+            assert not direct("history-v1-manifest-" + revision[:12]).stdout
+        result = invoke(command, check=False)
+        if fault and args.expect_old:
+            assert result.returncode and f"{count} > 8192".encode() in result.stderr, result.stderr.decode()
+            assert not direct(source).stdout
+        else:
+            assert result.returncode == 0, result.stderr.decode()
+            if not fault:
+                assert_graph(direct(source), raw)
+                legacy.append((source, raw))
+            else:
+                obsolete = direct(source)
+                assert obsolete.returncode != 0 and b"graph not found" in obsolete.stderr and not obsolete.stdout
+            if not args.expect_old:
+                assert_graph(export(source), raw)
+                if count == 8193:
+                    filtered = export(source, reader)
+                    assert filtered.returncode != 0 and not filtered.stdout
+                    assert b"history snapshot incomplete" in filtered.stderr
+                before = transport_writes()
+                replay = invoke(command)
+                assert b'"result": "verified"' in replay.stdout
+                assert transport_writes() == before
+                assert_graph(export(source), raw)
+        print(json.dumps(dict(host=args.host, wire_statements=count, interrupted=fault if not args.expect_old else None,
+                              result=result.returncode, elapsed_seconds=round(monotonic() - start, 2))), flush=True)
+
+    for source, raw in legacy:
+        assert_graph(direct(source), raw)
+        if not args.expect_old:
+            assert_graph(export(source), raw)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=("native", "workerd"))
+    parser.add_argument("--cli", type=lambda path: str(Path(path).resolve()), required=True)
+    parser.add_argument("--publisher", type=Path, default=ROOT / "deploy/cloudflare/publish_ontology.py")
+    parser.add_argument("--native", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--previous", type=Path, required=True, help="reviewed 8,191-statement history Turtle")
+    parser.add_argument("--reviewed", type=Path, required=True, help="reviewed oversized history Turtle")
+    parser.add_argument("--reviewed-statements", type=int, default=8277)
+    parser.add_argument("--expect-old", action="store_true", help="verify older publisher fails above 8,192")
+    args = parser.parse_args()
+    args.publisher = args.publisher.resolve()
+    host = native if args.host == "native" else worker
+    options = {"executable": args.native} if host is native else {"config": args.worker_config}
+    with TemporaryDirectory(prefix="tix-history-capacity-") as temp:
+        directory = Path(temp)
+        with hosted(host, directory / "server", **options) as (proxy, origin, restart):
+            qualify(args, directory / "fixtures", proxy, origin, restart)

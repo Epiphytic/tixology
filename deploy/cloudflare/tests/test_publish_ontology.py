@@ -176,6 +176,15 @@ class HistoryPublication(unittest.TestCase):
             self.publish(OTHER)
         self.assertEqual(self.read(), GRAPH)
 
+    def test_absolute_base_with_relative_prefix_preserves_history_iris(self):
+        raw = b'''BASE <https://github.example/repo/>
+            PREFIX c: <commit/>
+            c:one <urn:p> c:two, c:three, c:four .'''
+        self.publish(raw)
+        graph = Graph().parse(data=self.read(), format="turtle")
+        self.assertEqual(set(graph.objects(URIRef("https://github.example/repo/commit/one"), URIRef("urn:p"))),
+                         {URIRef(f"https://github.example/repo/commit/{name}") for name in ("two", "three", "four")})
+
     def test_impossible_publication_has_no_writes(self):
         with self.assertRaisesRegex(ValueError, "limit|fit"):
             self.publish(GRAPH, ceiling=0)

@@ -17,7 +17,7 @@ import sys
 from rdflib import BNode, Graph, Literal, URIRef, XSD
 from rdflib.compare import isomorphic, to_canonical_graph
 from rdflib.exceptions import ParserError
-from rdflib.plugins.parsers.notation3 import RDFSink, SinkParser, sfloat
+from rdflib.plugins.parsers.notation3 import BadSyntax, RDFSink, SinkParser, sfloat
 from rdflib.plugins.serializers.nt import _nt_row
 
 
@@ -37,6 +37,20 @@ class ExactSink(RDFSink):
 
 
 class ExactTurtle(SinkParser):
+    def directiveOrStatement(self, text, start):
+        if self._baseURI is None:
+            end = self.sparqlTok("BASE", text, start)
+            if end < 0:
+                end = self.tok("base", text, start)
+            if end >= 0:
+                # RDFLib requires an initial base even for an absolute BASE
+                # directive. Seed it from that directive, never the host cwd.
+                terms = []
+                if self.uri_ref2(text, end, terms) < 0 or not isinstance(terms[0], URIRef):
+                    raise ValueError("history BASE must be an absolute IRI")
+                self._baseURI = str(terms[0])
+        return super().directiveOrStatement(text, start)
+
     def nodeOrLiteral(self, text, start, terms):
         end = super().nodeOrLiteral(text, start, terms)
         if end >= 0:
@@ -61,7 +75,12 @@ class HistoryGraph(Graph):
 
 def history_graph(raw):
     graph = HistoryGraph()
-    ExactTurtle(ExactSink(graph), turtle=True).loadBuf(raw)
+    try:
+        ExactTurtle(ExactSink(graph), turtle=True).loadBuf(raw)
+    except AssertionError as error:
+        if str(error) != "With no base URI, cannot deal with relative URIs":
+            raise
+        raise ValueError("relative history IRIs require an absolute in-document BASE") from error
     return graph
 
 
@@ -436,5 +455,5 @@ if __name__ == "__main__":
             sys.stdout.buffer.write(raw)
         else:
             publish(args)
-    except (ValueError, OSError, ParserError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, BadSyntax, ParserError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Repository ontology command failed: {error}\n")
