@@ -2383,6 +2383,34 @@ n: 'Read current ownership from the scoped status endpoint. Keep accepted run at
 ev: b:crates\/domain\/src\/watch.rs, cs:dashboard\/projection.rs, cs:dashboard\/local.rs,
   cs:dashboard\/projection\/tests.rs, cs:dashboard\/native_tests.rs, test:watch.rs.
 
+:history :includes :agentActivityDashboardQualificationChange.
+
+:agentActivityDashboardQualificationChange a :Change;
+l: 'Record accepted agent activity dashboard qualification';
+i: 'agent-activity-dashboard-qualification';
+f: :taskActionEvidencePr, :boundHostActivityChange, :boundGitActivityChange,
+  :boundFileActivityChange, :localAgentActivityDashboardChange;
+on: :agentActivityDashboardQualification, :localAgentActivityDashboard, :taskActionEvidence,
+  :boundHostActivity, :boundGitActivity, :boundFileActivity, rg:;
+n: 'Independent Claude Opus review accepted the phase 6 evidence. The paired Codex and Claude Code checks used distinct scoped claims and worktrees on disposable SQLite. The checks used agent-turn versions 0.11.0, 0.12.0 and 0.13.0. The 0.12.0 check used the slot plugin binary with a different outer session binary. The signed records retain earlier gaps in automatic Stop receipts and one Git ref update.';
+v: 'The scoped viewer followed the phase to the claimed tix and its worktree. It showed the accepted comment, observed commit and file paths. Signed DEV reads confirmed activity in the existing repository-only rollout.';
+v: 'The same-signer Codex handoff took 1,222.50 ms from the first file write to the second signed claim. Each file appeared once under its original generation. After service and collector restart, the pending batch drained 228.68 ms after the service was ready. Replay kept its original cursor and action count.';
+v: 'The collector comparison used three paired runs with 20 Git status measurements per run. The loads were idle, 50 paced writes and a burst of 2,000 files.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=587>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1023>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1011>,
+  qa:agent_activity.py, qa:agent_turn.py, qa:dashboard_browser.mjs, qa:file_activity.py, qa:git_activity.py, st:, ht:, ot:.
+
+:retainAgentActivityDashboardRolloutLimits a d:;
+l: 'Keep the existing repository-only rollout limits';
+in: :agentActivityDashboardQualificationChange;
+on: :agentActivityDashboardQualification;
+n: 'Keep the rollout within the Tixology DEV repository. Keep three worker slots and the 10-second file timer.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/a6-live-handoff-reconnect-rollout/turns?after=1015>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1022>.
+
 :history :includes :pendingApprovalWaitChange.
 
 :pendingApprovalWaitChange a pr:;
