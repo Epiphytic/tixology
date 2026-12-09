@@ -71,3 +71,100 @@ the check with an unsettled outbox. Count launches and writes after replay.
 Verify that a timeout in a write does not enter the status retry loop. Verify
 the authorized handoff on dev with a fresh host. Check the signed receipt
 before closing the incident.
+
+## Read capacity on a held native claim
+
+Install the capture and recovery sources on a registered pool that already has
+its original wrapper, guardian lock and expired-reassignment helper. Stop the
+guardian through its normal keeper and verify its process identity and exit.
+Keep its signer, workers and existing holds running. A recovery supervisor
+already holding a claim keeps its loaded code until that claim resolves.
+The next recovery supervisor starts with the installed code. Choose a fresh backup path outside the pool in a private directory.
+
+```sh
+python3 -B deploy/native-pool/install-provider-capacity.py "$pool" "$backup"
+```
+
+Restart the guardian through the same keeper and check its registration. The
+next ordinary wrapper launch records its session for the guardian. To retry an
+interrupted upgrade, repeat the command using the same backup and release.
+To restore the original source bytes and modes, repeat the quiescence procedure
+and run the following before restarting the guardian.
+
+```sh
+python3 -B deploy/native-pool/install-provider-capacity.py "$pool" "$backup" --restore
+```
+
+A wrapper already starting during restoration still transfers control to the
+registered host if restoration has removed the capture helper. The installer
+holds the guardian lock across the change and preserves all slot state. If a subsequent operator changed a target, reconcile that change against
+the backup before restoring. The registered source qualification exercises the
+public installer, normal wrapper launch, retry and restoration.
+
+```sh
+python3 -B qa/test_native_pool_provider_install.py "$operator_source"
+```
+
+The provider capacity patch adds a read to the recovery supervisor's hold
+loop. The registered Codex wrapper records the output file and byte offset
+before it starts the host. After a failed exit, the guardian reads only the
+bounded output from that launch. It matches the launch and exit process IDs,
+the original binding, the session, and the adjacent provider error and
+terminal failure events. The guardian parks a confirmed denial before a retry.
+The recovery supervisor continues to renew the lease.
+
+The guardian writes the private slot record `provider-capacity.json` with
+schema `1`, reason `usage_limit_reached`, and profile
+`registered-codex-nonproject`. It stores verification metadata. It does not
+store event messages. The operator supplies the account hash in the private
+slot file `provider-capacity-profile.json`. Without an account hash or
+matching signed intake, the supervisor keeps the claim on hold.
+
+| Fields | Values |
+| --- | --- |
+| `ticket`, `claim`, `generation`, `owner` | Exact retained tix and signer from signed status and the original binding. |
+| `head`, `scope_digest`, `context_sha256` | Original Git head, signed intake scope digest, and SHA-256 of the retained context file. |
+| `binary`, `home` | Absolute canonical paths for the registered Codex binary and home. |
+| `binary_sha256`, `config_sha256`, `launcher_sha256`, `wrapper_sha256` | SHA-256 of the binary, the home's `config.toml`, the registered `launch.py`, and `bin/codex`. |
+| `account_sha256` | SHA-256 of the provider account ID as UTF-8 bytes. |
+
+Use the account profile only with a reviewed launcher that uses the same
+non-project provider configuration for the host and the account read.
+Keep the original denial evidence with the retained claim. A changed launcher, home configuration, checkout,
+intake, process group, or signed claim prevents automatic resumption.
+
+The app server receives `initialize`, `initialized`, and
+`account/rateLimits/read`. The recovery supervisor requires
+`ordinaryUsageAllowed: true`, a matching `accountId`, and consistent current
+Codex limits. A timeout, a missing permission, exhausted capacity, or an
+ambiguous response keeps the claim on hold. The probe starts no inference
+turn. Refer to the [app-server capacity response schema](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/schema/typescript/v2/GetAccountRateLimitsResponse.ts).
+
+The probe has a 12-second response limit. The supervisor waits at least five
+minutes between probes. It records each probe and each automatic launch
+attempt in `provider-capacity.sqlite3`. Keep this database during upgrade and
+rollback. The recorded attempt prevents another automatic launch on the same
+claim generation. When the host exits, the supervisor reads signed status
+again before it renews the lease. The host can renew its lease while it runs,
+so the deadline from before launch is stale. To start a successor after
+completion, the supervisor verifies signed completion for the same owner and
+generation. It also checks the activity and turn queues. The original
+operator resume marker remains available.
+
+Run the same offline fixture from the repository root on Ubuntu and macOS.
+Set `operator_source` to the approved registered snapshot directory with its
+`SHA256SUMS` file and sanitized incident shapes. The legacy snapshot exercises
+the recovery patch without the registered wrapper fixture.
+
+```sh
+python3 -B qa/test_native_pool_provider_capacity.py "$operator_source" --baseline CapacityRecovery.test_registered_wrapper_produces_a_denial_before_retry CapacityRecovery.test_guardian_parks_a_confirmed_denial_before_retry CapacityRecovery.test_supervisor_parks_then_resumes_exact_claim_once
+python3 -B qa/test_native_pool_provider_capacity.py "$operator_source"
+cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology
+```
+
+The baseline checks must fail. The original guardian selects a retry path for
+a confirmed denial. The original supervisor stays on hold after capacity
+returns. The patched fixture must pass. It uses private source
+copies, a simulated signed lease and a local app-server fixture. It verifies
+patch application, rollback and reapplication. It verifies hold and completion
+after a host runs past its original lease deadline.

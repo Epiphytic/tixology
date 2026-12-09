@@ -1,0 +1,157 @@
+--- a/recover-slot.py
++++ b/recover-slot.py
+@@ -3,6 +3,8 @@
+ from pathlib import Path
+ from detached_release import armed, signed_release
+ from plugin_runtime import resolve
++import expired_reassignment as expiry
++import provider_capacity as capacity
+
+ root=Path(__file__).resolve().parent
+ slot=root/f'slot-{sys.argv[1]}'
+@@ -40,6 +42,85 @@
+     os.execv(sys.executable,[sys.executable,str(root/'launch.py'),sys.argv[1]])
+ def event(name):
+     print(json.dumps({'event':name,'ticket':exact['ticket'],'attempt':exact['attempt']}),flush=True)
++
++def capacity_fence():
++    work=slot/'work'
++    context=previous.with_name('context.json')
++    if (slot/'resume-host').exists():
++        return None
++    config=capacity.selected_host(slot,exact,context)
++    if (not config or Path(config['home'])!=codex_home.resolve()
++            or not previous.with_name('context.started').is_file()):
++        return None
++    local=json.loads(context.read_text())
++    revision=claimed['revision']
++    if (local['task']['id']!=exact['ticket'] or local['revision']!=revision
++            or local['context']['revision']!=revision or local['intake']['revision']!=revision):
++        return None
++    if common.binding_snapshot(previous)!=original or common.binding_snapshot(retained)!=current:
++        return None
++    for binding in (original,current):
++        if (binding['generation']!=exact['generation'] or binding['signer']!=exact['owner']
++                or binding['claim']!=exact['claim'] or binding['ticket']!=exact['ticket']):
++            return None
++    git=subprocess.check_output(['git','-C',str(work),'rev-parse','--absolute-git-dir','HEAD'],
++                                text=True,stdin=subprocess.DEVNULL,timeout=4).splitlines()
++    if git!=[exact['worktree'],config['head']]:
++        return None
++    if subprocess.check_output(['git','-C',str(work),'status','--porcelain'],
++                               stdin=subprocess.DEVNULL,timeout=4):
++        return None
++    if not expiry.activity_settled(git[0],os.environ):
++        return None
++    for binding in (slot/'loop').glob('*/binding.json'):
++        if common.binding_snapshot(binding)['ticket']!=exact['ticket']:
++            continue
++        journals=common.inspect_outbox(binding)
++        if common.unsettled(journals) or common.completed(journals) or capacity.pending_handoff(binding):
++            return None
++    intake=call('request','GET',f"/tasks/{exact['ticket']}/intake",run_env=env)
++    if (intake['ticket']!=exact['ticket'] or intake['project']!=original['project']
++            or intake['claim_id']!=exact['claim'] or intake['revision']!=revision
++            or intake['pending_revision'] is not None or intake['next_cursor'] is not None
++            or intake['scope_digest']!=config['scope_digest']
++            or any(intake[key]!=local['intake'][key] for key in
++                   ('decisions','project_ontologies','specifications'))):
++        return None
++    pinned=call('request','GET',f"/tasks/{exact['ticket']}/context",run_env=env)
++    if (pinned['project']!=original['project'] or pinned['revision']!=revision
++            or pinned['scope_digest']!=config['scope_digest'] or pinned['next_cursor'] is not None
++            or pinned['rules']!=local['context']['rules']):
++        return None
++    latest=call('status',exact['ticket'],run_env=env)
++    if (latest.get('path')!=exact.get('path')
++            or not common.same_generation(latest,exact,int(time.time()),min_window=120)):
++        return None
++    processes=capacity.sole_recovery_process(slot)
++    if processes is None or not expiry.retired(exact):
++        return None
++    return config,processes,latest['expires_at']
++
++def capacity_completed(status):
++    if status.get('status')!='completed' or status.get('id')!=exact['ticket']:
++        return False
++    effective=call('request','GET',f"/tasks/{exact['ticket']}/revision/effective",run_env=env)
++    completion=effective.get('completion')
++    if (not isinstance(completion,dict) or completion.get('owner')!=exact['owner']
++            or completion.get('generation')!=exact['generation']
++            or type(effective.get('revision')) is not int or effective['revision']<claimed['revision']):
++        return False
++    for binding in (slot/'loop').glob('*/binding.json'):
++        if common.binding_snapshot(binding)['ticket']==exact['ticket']:
++            if common.unsettled(common.inspect_outbox(binding)) or capacity.pending_handoff(binding):
++                return False
++    return expiry.activity_settled(exact['worktree'],os.environ)
++
++def capacity_resume():
++    event('verified_provider_capacity_resuming_host')
++    result=subprocess.run([sys.executable,str(root/'launch.py'),sys.argv[1]],
++                          stdin=subprocess.DEVNULL)
++    if result.returncode:
++        event('provider_capacity_resumed_host_exited')
+
+ assert subprocess.check_output([tix,'pubkey'],text=True,stdin=subprocess.DEVNULL,timeout=6).strip()==exact['owner']
+ initial=call('status',exact['ticket'])
+@@ -98,9 +179,16 @@
+         checkpoint=exact['operator_checkpoint']
+         assert all(checkpoint[key]==exact[key] for key in ('ticket','claim','generation'))
+     if not common.completed(box) and option=='hold':
+-        incident={**current,'turn_id':f'native-pool-guardian-{exact["generation"][:30]}',
++        denial=capacity.denial_record(slot,exact)
++        incident={**{key:current[key] for key in ('claim','project','ticket')},
++                  'turn_id':f'native-pool-guardian-{exact["generation"][:30]}',
+                   'comment':'Native pool supervisor incident: repeated host exit on this retained generation. The same lease is being held and no successor will launch until the coordinator resolves the incident.',
+                   'state':'in_progress','revision':claimed['revision']}
++        if denial:
++            incident.update(
++                turn_id=f'native-provider-hold-{exact["generation"][:30]}',
++                comment='Native pool supervisor incident: provider limit on the retained generation. The supervisor is renewing the same lease while it checks current provider capacity.',
++            )
+         call('turn-update','--stdin',input=json.dumps(incident))
+         event('incident_signed')
+     event(state)
+@@ -118,6 +206,18 @@
+             raise SystemExit('signed claim ceased to match during hold')
+         status=after
+         marker=slot/'resume-host'
++        if option=='hold' and (slot/'provider-capacity.json').is_file() and not marker.exists():
++            if capacity.recheck(slot,exact['generation'],capacity_fence,
++                                lambda fence: capacity.probe(fence[0],slot/'work'),capacity_resume):
++                # The child owns renewal while it runs. Its starting deadline is stale.
++                status=call('status',exact['ticket'],run_env=env)
++                if capacity_completed(status):
++                    event('provider_capacity_completion_verified')
++                    run_native()
++                if (status.get('path')!=exact.get('path') or
++                        not common.same_generation(status,exact,int(time.time()),min_window=25)):
++                    raise SystemExit('signed claim ceased to match after provider-capacity host')
++                continue
+         if not common.unsettled(box) and marker.exists():
+             marker.unlink()
+             ledger_path=slot/'guardian-slot.json'
+--- a/guardian.py
++++ b/guardian.py
+@@ -3,4 +3,5 @@
+ from datetime import datetime,timezone
+ from pathlib import Path
++from provider_capacity import denial_record, record_denial
+ from detached_release import armed, signed_release
+ import expired_reassignment as expiry
+@@ -456,5 +457,13 @@
+         requested.get(key)==candidate[key] for key in ('ticket','claim','generation')
+     )
+-    mode='checkpoint' if checkpoint else ('hold' if attempts>=2 else 'retry')
++    denial=None
++    if status['status']=='claimed':
++        denial=denial_record(slot,candidate) or record_denial(
++            slot,previous,candidate,selected_pid,
++            lambda: signed_command(identity,'request','GET',f"/tasks/{candidate['ticket']}/intake"),
++            lambda: subprocess.check_output(['git','-C',str(slot/'work'),'rev-parse','HEAD'],
++                                            text=True,stdin=subprocess.DEVNULL,timeout=4).strip())
++    provider_hold=denial is not None
++    mode='checkpoint' if checkpoint else ('hold' if provider_hold or attempts>=2 else 'retry')
+     if attempts>=3:
+         note(slot,'hold_process_exited_fail_closed',ticket=candidate['ticket'])
