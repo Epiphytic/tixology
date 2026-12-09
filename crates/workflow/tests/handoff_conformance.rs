@@ -150,6 +150,11 @@ fn every_shipped_package_has_a_named_conformance_path() {
     let covered = PACKAGES
         .map(|(name, _, _, _)| name.to_owned())
         .into_iter()
+        // These sources use the explicit event traces in lifecycle_conformance.
+        .chain([
+            "predetermined-tree-lifecycle-preview".to_owned(),
+            "suggestion-pool-lifecycle-preview".to_owned(),
+        ])
         .collect();
     assert_eq!(shipped, covered);
     for (name, version, digest, _) in PACKAGES {
