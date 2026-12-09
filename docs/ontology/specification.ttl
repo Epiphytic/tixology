@@ -2007,6 +2007,20 @@ c: 'For bound launches, the startup hook records a private marker for the curren
 t: qa:agent_turn.py, ac:;
 r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntake, :freshTixIntakeChange, :resumableRdfPublication.
 
+<urn:tixology:repo:workflowLifecycleQualification> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowRoleHoldQualification> .
+
+:workflowRoleHoldQualification a k:;
+u: :workflowLifecycleQualification;
+l: 'Hold qualification for review and integration roles';
+c: 'Version 0.2.0-role-hold-qualification adds signed hold transitions for ontology review, technical review and integration. An independent hold controller can request a hold with holdRequest evidence and the current lease generation. The role that has the active lease can send the acknowledgment with holdCheckpoint evidence and the same generation.';
+c: 'The expiry event requires resolvedHold evidence and an inactive lease. A forced stop requires holdRequest evidence and the current lease generation. Each event gives the unconfirmed hold state for that role. The caller verifies the evidence and keeps the last verified checkpoint.';
+c: 'A resume event requires resolvedHold evidence, an inactive lease and ready phase prerequisites. The transition goes to the applicable ready state. The original role can claim the work with a new lease generation and return to its prior stage.';
+c: 'The shared selector makes sure that an event has the current lease generation when the supplied lease is active. It requires an event without a generation when the supplied lease is inactive. The host owns lease invalidation, checkpoint storage and notifications.';
+c: 'The hold fixture checks missing checkpoint evidence, forced stop after expiration and missing resolution evidence. It checks the independent hold controller guard for forced stop, expiry and resume. It checks stale events and phase readiness on resume. The earlier lifecycle fixture has no new hold transition for these roles.';
+i: <crates/workflow/tests/fixtures/predetermined-tree-role-hold.ttl>;
+t: <crates/workflow/tests/lifecycle_conformance.rs>;
+r:seeAlso :workflowBuilderHoldPreview, :workflowRoleHoldQualificationChange.
+
 :workflowRoleStartupIntake a k:;
 t: qa:run.py, qa:bound_claim_next.py;
 r:seeAlso :boundClaimCanonicalTempChange;

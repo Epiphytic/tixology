@@ -4496,6 +4496,24 @@ ev: b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0029_workflow_tas
 
 :history :includes :w2cBuilderHoldPreviewChange.
 
+:history :includes :workflowRoleHoldQualificationChange.
+
+:workflowRoleHoldQualificationChange a pr:;
+no: 135; :url <pull/135>; s: 'open';
+ev: <pull/135/files>, c:5df9f6c6cdc89a628f1bdfa7635e99ea553d3c6e, c:7147292af61a4017d96875486fc2b3f9f4e887e3;
+l: 'Qualify holds for review and integration roles';
+i: 'workflow-handoffs-2a';
+f: :workflowLifecycleQualificationChange;
+n: 'The review correction adds test cases for the existing hold rules and reconciles this record with the specification graph.';
+on: :workflowRoleHoldQualification, :workflowLifecycleQualification, rg:;
+n: 'Native slot 2 submitted the separate qualification fixture under signed W2a turn 1392. Its paired specification and history were maintained independently. The test selects transitions with evidence, lease and time values from the caller. Existing published package digests are preserved. Host lease invalidation, checkpoint storage and dispatch are outside this qualification.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1384>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1409>,
+  b:crates\/workflow\/src\/lib.rs,
+  b:crates\/workflow\/tests\/fixtures\/predetermined-tree-role-hold.ttl,
+  b:crates\/workflow\/tests\/lifecycle_conformance.rs, st:, ht:, ot:;
+v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance. The tests check confirmed and unconfirmed holds. They isolate denial for missing checkpoint evidence, forced stop after expiry, a controller who is not independent, a stale event, missing resolution evidence and unmet phase prerequisites. The earlier package has no new role hold transition. The shared selector checks the lease generation. The original role can return to its prior stage with a new lease. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+
 :w2cBuilderHoldPreviewChange a pr:;
 l: 'feat(workflow): persist scoped builder holds and checkpoint recovery';
 no: 69; :url <pull/69>; s: 'closed';
