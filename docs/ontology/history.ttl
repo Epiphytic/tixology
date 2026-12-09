@@ -5473,6 +5473,8 @@ ev: <pull/112/files>, c:9b1fad9b3a00b1a55a6cf7700ab2d65f17fd45ea;
 v: 'Two new behavior tests failed on the base. The original command history and action suites passed ten tests per host. After the receipt clock correction, four command history cases and eight action cases passed on each host. On SQLite with 125,000 actions and 1,000 repetitions per query, latest retrieval averaged 0.016 ms and a 21-row history page averaged 0.023 to 0.033 ms.';
 v: 'The upgrade test initially failed on its fixed schema 46 expectation. On native SQLite and local workerd, migration from 44 to 47 created the command history index. The legacy RDF backfill reached 256 assertions before restart and all 300 afterward. Beginning and aborting a second backfill took 60.23 ms on native SQLite and 61.30 ms on local workerd.';
 ev: c:3a099a740c71a5c5749c2d342ea4f27b57cffd04, qa:rdf_revision_index.py;
+v: 'The native schema 23 pin migration test reproduced a duplicate command history index after the fixture restored the older schema. The fixture now drops that index before replay. The migration test and all 17 active native unit tests passed.';
+ev: <blob/main/qa/fixtures/restore_workflow_schema_25.sql>, <pull/112/files>;
 i: 'dashboard-command-history-model';
 on: :taskCommandExecutionHistory, :taskActionEvidence, rg:;
 n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91, 102, 105, 109, 110 and 111.';
