@@ -550,7 +550,14 @@ if __name__ == "__main__":
 
             check_upgrade(open_previous, open_current, state, signer)
         else:
-            with open_current(state) as origin:
+            state = Path(state)
+            profile_state = state / "profile"
+            with open_current(profile_state) as origin:
                 exercise(origin, signer)
-            check_index(state)
-            check_revision_cap(open_current, state, signer, legacy_only=args.legacy_only_cap)
+            check_index(profile_state)
+            # Keep the exact quota fixture independent of retired revisions
+            # that the host can collect after the profile ends.
+            quota_state = state / "quota"
+            with open_current(quota_state) as origin:
+                signed_post(origin, signer, "/bootstrap", {"recipient": OPERATOR}, 201)
+            check_revision_cap(open_current, quota_state, signer, legacy_only=args.legacy_only_cap)

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tixology::rdf::packing::{MAX_PART_BYTES, ManifestV1, pack_v1};
+use tixology::rdf::packing::{self, MAX_PART_BYTES, ManifestV1, pack_v1};
 
 use super::{
     Import, Policy, conflict, parse_time,
@@ -179,8 +179,45 @@ pub fn reap_rdf_stages(db: &dyn Db, now: i64) -> Result<(), Failure> {
 
 impl Operation<'_> {
     pub(crate) fn rdf_stage_capabilities() -> Value {
-        json!({"protocol":PROTOCOL,"max_parts":MAX_PARTS,"max_bytes":MAX_BYTES,
-            "max_statements":MAX_STATEMENTS,"max_part_bytes":MAX_PART_BYTES})
+        // The shortest legal begin body has a specification root binding,
+        // a one-byte source, version zero, and no optional fields.
+        const MIN_BEGIN_ENVELOPE_BYTES: usize =
+            br#"{"destination":"/spec/","source":"a","expected_version":0,"manifest":""}"#.len();
+        let begin_body_limit = crate::project_body_limit("POST", "/imports/rdf-stage");
+        let max_parts_on_wire =
+            ((begin_body_limit - MIN_BEGIN_ENVELOPE_BYTES - 2 * packing::MANIFEST_FIXED_BYTES)
+                / (2 * packing::MANIFEST_PART_BYTES))
+                .min(packing::MAX_PARTS);
+
+        json!({
+            "protocol": PROTOCOL,
+            "max_parts": MAX_PARTS,
+            "max_bytes": MAX_BYTES,
+            "max_statements": MAX_STATEMENTS,
+            "max_part_bytes": MAX_PART_BYTES,
+            "transfer_reservation": {
+                "max_reserved_bytes_per_transfer": MAX_RESERVED_UPLOAD_BYTES,
+                "max_reserved_bytes_per_project": MAX_RESERVED_PROJECT_BYTES,
+                "max_open_per_principal": MAX_OPEN_PER_OWNER,
+                "max_open_per_project": MAX_OPEN_PER_PROJECT,
+            },
+            "manifest_wire": {
+                "encoding": "lowercase_hex",
+                "max_begin_body_bytes": begin_body_limit,
+                "fixed_decoded_bytes": packing::MANIFEST_FIXED_BYTES,
+                "decoded_bytes_per_part": packing::MANIFEST_PART_BYTES,
+                "max_base_bytes": packing::MAX_BASE_BYTES,
+                "max_statements_per_part": packing::MAX_PART_STATEMENTS,
+                "max_parts_upper_bound": max_parts_on_wire,
+                "max_data_bytes_upper_bound": max_parts_on_wire * MAX_PART_BYTES,
+            },
+            "single_request_publication": {
+                "max_parts": MAX_PARTS,
+                "max_bytes": MAX_BYTES,
+                "max_statements": MAX_STATEMENTS,
+                "max_local_spec_links": MAX_LINKS,
+            },
+        })
     }
 
     fn stage_scope(
@@ -310,7 +347,18 @@ impl Operation<'_> {
 
     pub(crate) fn advance_rdf_stage(&self, id: &str) -> Result<Value, Failure> {
         self.parse_empty()?;
-        self.touch_rdf_stage(self.owned_stage(id, true)?)
+        let stage = self.owned_stage(id, true)?;
+        self.check_open_stage_source_version(&stage)?;
+        self.touch_rdf_stage(stage)
+    }
+
+    fn check_open_stage_source_version(&self, stage: &Stage) -> Result<(), Failure> {
+        if stage.version.is_none()
+            && self.import_version(&stage.destination, &stage.source)? != stage.expected_version
+        {
+            return Err(conflict(&stage.source, "RDF source version changed"));
+        }
+        Ok(())
     }
 
     fn touch_rdf_stage(&self, mut stage: Stage) -> Result<Value, Failure> {
@@ -507,6 +555,7 @@ impl Operation<'_> {
     pub(crate) fn put_rdf_stage_part(&self, id: &str, part: &str) -> Result<Value, Failure> {
         let fresh_event = self.record_event()?;
         let stage = self.owned_stage(id, fresh_event)?;
+        self.check_open_stage_source_version(&stage)?;
         let parsed = manifest(&stage.manifest)?;
         let index = part
             .parse::<usize>()
@@ -619,9 +668,8 @@ impl Operation<'_> {
                 "staged RDF proposal submission is unavailable",
             ));
         }
-        let active = self.import_version(&stage.destination, &stage.source)?;
         if let Some(version) = stage.version {
-            if version != active {
+            if version != self.import_version(&stage.destination, &stage.source)? {
                 return Err(conflict(
                     &stage.source,
                     "RDF publication receipt is no longer active",
@@ -629,9 +677,7 @@ impl Operation<'_> {
             }
             return self.stage_response(&stage);
         }
-        if active != stage.expected_version {
-            return Err(conflict(&stage.source, "RDF source version changed"));
-        }
+        self.check_open_stage_source_version(&stage)?;
 
         let expected = manifest(&stage.manifest)?;
         check_publication_limits(&expected)?;

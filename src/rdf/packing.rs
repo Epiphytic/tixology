@@ -45,9 +45,10 @@ pub const MAX_UPLOAD_STATEMENTS: usize = MAX_PARTS * MAX_PART_STATEMENTS;
 const MAGIC: &[u8; 6] = b"TIXRDF";
 const HEADER: &[u8; 8] = b"TIXRDF11";
 const U32_BYTES: usize = 4;
-const ENTRY_BYTES: usize = 2 * U32_BYTES + 32;
-const FIXED_BYTES: usize = HEADER.len() + 2 * U32_BYTES;
-pub const MAX_MANIFEST_BYTES: usize = FIXED_BYTES + MAX_BASE_BYTES + MAX_PARTS * ENTRY_BYTES;
+pub const MANIFEST_PART_BYTES: usize = 2 * U32_BYTES + 32;
+pub const MANIFEST_FIXED_BYTES: usize = HEADER.len() + 2 * U32_BYTES;
+pub const MAX_MANIFEST_BYTES: usize =
+    MANIFEST_FIXED_BYTES + MAX_BASE_BYTES + MAX_PARTS * MANIFEST_PART_BYTES;
 const _: () = assert!(MAX_PART_BYTES <= 64 * 1024 && MAX_MANIFEST_BYTES <= 64 * 1024);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,8 +76,9 @@ impl ManifestV1 {
     /// Encode the exact external base and ordered part descriptors.
     /// All integers are unsigned, big-endian, and 32 bits wide.
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes =
-            Vec::with_capacity(FIXED_BYTES + self.base.len() + self.parts.len() * ENTRY_BYTES);
+        let mut bytes = Vec::with_capacity(
+            MANIFEST_FIXED_BYTES + self.base.len() + self.parts.len() * MANIFEST_PART_BYTES,
+        );
         bytes.extend_from_slice(HEADER);
         bytes.extend_from_slice(&(self.base.len() as u32).to_be_bytes());
         bytes.extend_from_slice(self.base.as_bytes());
@@ -112,11 +114,11 @@ impl ManifestV1 {
 
         let (count, bytes) = read_u32(bytes)?;
         let count = count as usize;
-        if count > MAX_PARTS || bytes.len() != count * ENTRY_BYTES {
+        if count > MAX_PARTS || bytes.len() != count * MANIFEST_PART_BYTES {
             return Err(ManifestError::Malformed);
         }
         let mut parts = Vec::with_capacity(count);
-        for entry in bytes.chunks_exact(ENTRY_BYTES) {
+        for entry in bytes.chunks_exact(MANIFEST_PART_BYTES) {
             let (byte_length, entry) = read_u32(entry)?;
             let (statements, digest) = read_u32(entry)?;
             if !(1..=MAX_PART_BYTES as u32).contains(&byte_length)
