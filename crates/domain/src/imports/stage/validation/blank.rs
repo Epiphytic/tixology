@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use oxrdf::{BlankNodeRef, Triple};
+use oxrdf::{BlankNode, BlankNodeRef, NamedNode, Triple, TripleRef};
 
 use super::*;
 use crate::imports::rdf::{
-    BlankSearch, MAX_ISOMORPHISM_STEPS, blank_component_fingerprint, search_blank_components,
+    BlankSearch, MAX_ISOMORPHISM_STEPS, relabel, search_blank_components, triple_bytes,
 };
 
 const COMPONENTS_PER_ADVANCE: usize = 16;
@@ -14,25 +14,56 @@ const MATCH_STEPS_PER_ADVANCE: usize = 1024;
 pub(super) struct BlankProgress {
     labels: [BTreeMap<String, usize>; 2],
     parents: [Vec<usize>; 2],
-    components: [Vec<Component>; 2],
     rows: [usize; 2],
     exact_after: i64,
-    index_side: usize,
-    index_node: usize,
-    left: usize,
-    right: usize,
-    search: BlankSearch,
+    #[serde(default)]
+    comparison: Option<Comparison>,
     steps: usize,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
+struct Comparison {
+    after_slice: i64,
+    legacy_statement: String,
+    components: [BTreeMap<usize, Component>; 2],
+    node_fingerprints: [Vec<Fingerprint>; 2],
+    left: usize,
+    right: usize,
+    search: BlankSearch,
+}
+
+#[derive(Default, Deserialize, Serialize)]
 struct Component {
-    node: usize,
-    fingerprint: String,
-    rows: usize,
-    bytes: usize,
+    triples: Vec<IndexedTriple>,
+    fingerprint: Vec<Fingerprint>,
     matched: bool,
 }
+
+// Fingerprints only select candidates. Exact indexed assertions decide a match.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+struct Fingerprint {
+    degree: usize,
+    sum: [u64; 2],
+}
+
+impl Fingerprint {
+    fn add(&mut self, key: i64, position: u8) {
+        let mut hash = Sha256::new();
+        hash.update(key.to_le_bytes());
+        hash.update([position]);
+        let hash = hash.finalize();
+        for (sum, word) in self.sum.iter_mut().zip(hash.chunks_exact(8)) {
+            *sum = sum.wrapping_add(u64::from_le_bytes(word.try_into().unwrap()));
+        }
+        self.degree += 1;
+    }
+}
+
+// Intern the exact ground terms. Keep only their integer key, their search
+// weight, and the blank endpoints in durable progress. Keys are scoped to the
+// stage and shared by both sides. No RDF payload has to be read during search.
+#[derive(Deserialize, Serialize)]
+struct IndexedTriple(i64, usize, Option<usize>, Option<usize>);
 
 impl BlankProgress {
     pub(super) fn add_rows(&mut self, side: usize, rows: usize) {
@@ -74,14 +105,12 @@ impl BlankProgress {
         Ok(node)
     }
 
-    fn members(&self, side: usize, node: usize) -> String {
-        let parents = &self.parents[side];
-        json!(
-            (node..parents.len())
-                .filter(|&n| root(parents, n) == node)
-                .collect::<Vec<_>>()
-        )
-        .to_string()
+    pub(super) fn different_row_counts(&self) -> bool {
+        self.rows[0] != self.rows[1]
+    }
+
+    pub(super) fn comparison_started(&self) -> bool {
+        self.comparison.is_some()
     }
 }
 
@@ -92,34 +121,42 @@ fn root(parents: &[usize], mut node: usize) -> usize {
     node
 }
 
-struct SliceBudget {
-    rows: usize,
-    bytes: usize,
+impl Component {
+    fn graph(&self, labels: &BTreeMap<String, usize>) -> HashSet<Triple> {
+        let mut nodes = vec![None; labels.len()];
+        for (label, &id) in labels {
+            nodes[id] = Some(BlankNode::new_unchecked(label.as_str()));
+        }
+        let ground = NamedNode::new_unchecked("urn:tixology:validation:ground");
+        self.triples
+            .iter()
+            .map(|&IndexedTriple(key, bytes, subject, object)| {
+                let predicate =
+                    NamedNode::new_unchecked(format!("urn:tixology:validation:{key}:{bytes}"));
+                Triple {
+                    subject: match subject {
+                        Some(id) => nodes[id].as_ref().unwrap().clone().into(),
+                        None => ground.clone().into(),
+                    },
+                    predicate,
+                    object: match object {
+                        Some(id) => nodes[id].as_ref().unwrap().clone().into(),
+                        None => ground.clone().into(),
+                    },
+                }
+            })
+            .collect()
+    }
 }
 
-impl SliceBudget {
-    fn new() -> Self {
-        Self {
-            rows: MAX_PART_STATEMENTS,
-            bytes: MAX_PART_BYTES,
-        }
-    }
-
-    fn take(&mut self, rows: usize, bytes: usize) -> Result<bool, Failure> {
-        if rows > MAX_PART_STATEMENTS || bytes > MAX_PART_BYTES {
-            return Err(rdf_limit());
-        }
-        if rows > self.rows || bytes > self.bytes {
-            return Ok(false);
-        }
-        self.rows -= rows;
-        self.bytes -= bytes;
-        Ok(true)
-    }
+fn indexed_triple_bytes(triple: TripleRef<'_>) -> usize {
+    // The predicate encodes the size of the original ground terms.
+    let (_, ground_bytes) = triple.predicate.as_str().rsplit_once(':').unwrap();
+    ground_bytes.parse::<usize>().unwrap()
+        + blank_nodes(triple)
+            .map(|node| node.as_str().len())
+            .sum::<usize>()
 }
-
-const COMPONENT_ROWS: &str = "FROM rdf_validation_blank WHERE stage_id=?1 AND side=?2
-       AND node IN (SELECT value FROM json_each(?3))";
 
 impl Operation<'_> {
     // Look for a changed exact assertion before constructing match candidates.
@@ -129,9 +166,6 @@ impl Operation<'_> {
         stage: &Stage,
         blank: &mut BlankProgress,
     ) -> Result<Option<bool>, Failure> {
-        if blank.rows[0] != blank.rows[1] {
-            return Ok(Some(false));
-        }
         if blank.rows[0] == 0 {
             return Ok(Some(true));
         }
@@ -166,88 +200,215 @@ impl Operation<'_> {
         stage: &Stage,
         blank: &mut BlankProgress,
     ) -> Result<bool, Failure> {
-        let mut budget = SliceBudget::new();
-        for _ in 0..COMPONENTS_PER_ADVANCE {
-            let side = blank.index_side;
-            if side == 2 {
-                return Ok(true);
+        let comparison = blank.comparison.get_or_insert_with(|| Comparison {
+            node_fingerprints: blank
+                .labels
+                .each_ref()
+                .map(|labels| vec![Fingerprint::default(); labels.len()]),
+            ..Comparison::default()
+        });
+        let rows = self.query(
+            "WITH next(slice) AS (
+                 SELECT min(slice) FROM rdf_validation_blank WHERE stage_id=?1 AND slice>=?2
+             )
+             SELECT blank.slice,blank.node,blank.bytes,
+                    CASE WHEN blank.bytes<=?3 THEN blank.statement END AS statement
+               FROM next JOIN rdf_validation_blank blank
+                 ON blank.stage_id=?1 AND blank.slice=next.slice
+              ORDER BY blank.node,blank.statement",
+            &[
+                json!(stage.id),
+                json!(comparison.after_slice),
+                json!(MAX_PART_BYTES),
+            ],
+        )?;
+        if let Some(first) = rows.first() {
+            let slice = first["slice"].as_i64().ok_or_else(Failure::internal)?;
+            let side = (slice % 2) as usize;
+            let mut ground = Vec::with_capacity(rows.len());
+            let mut endpoints = Vec::with_capacity(rows.len());
+            for row in rows {
+                let statement;
+                let text = if let Some(text) = row["statement"].as_str() {
+                    text
+                } else {
+                    let bytes = row["bytes"].as_u64().ok_or_else(Failure::internal)? as usize;
+                    let Some(text) = self.index_legacy_blank_statement(
+                        stage,
+                        slice,
+                        bytes,
+                        &mut comparison.legacy_statement,
+                    )?
+                    else {
+                        return Ok(false);
+                    };
+                    statement = text;
+                    &statement
+                };
+                let triple = NTriplesParser::new()
+                    .for_slice(text.as_bytes())
+                    .next()
+                    .ok_or_else(Failure::internal)?
+                    .map_err(|_| Failure::internal())?;
+                let triple = triple.as_ref();
+                let subject = match triple.subject {
+                    oxrdf::NamedOrBlankNodeRef::BlankNode(node) => {
+                        Some(blank.labels[side][node.as_str()])
+                    }
+                    _ => None,
+                };
+                let object = match triple.object {
+                    oxrdf::TermRef::BlankNode(node) => Some(blank.labels[side][node.as_str()]),
+                    _ => None,
+                };
+                let node = row["node"].as_u64().ok_or_else(Failure::internal)? as usize;
+                let ground_bytes = triple_bytes(triple)
+                    - blank_nodes(triple)
+                        .map(|label| label.as_str().len())
+                        .sum::<usize>();
+                let normalized = relabel(triple, |_| Some(BlankNodeRef::new_unchecked("x")))
+                    .ok_or_else(Failure::internal)?;
+                // An exact named assertion always starts with '<'. This
+                // namespace shares only the scratch table and its cleanup.
+                ground.push(format!("!{normalized}"));
+                endpoints.push((
+                    root(&blank.parents[side], node),
+                    ground_bytes,
+                    subject,
+                    object,
+                ));
             }
-            let parents = &blank.parents[side];
-            let Some(node) = (blank.index_node..parents.len()).find(|&n| parents[n] == n) else {
-                blank.index_side += 1;
-                blank.index_node = 0;
-                continue;
-            };
-            let members = blank.members(side, node);
-            let summary = self
-                .query(
-                    &format!(
-                        "SELECT count(*) AS rows,coalesce(sum(bytes),0) AS bytes
-                           FROM (SELECT bytes {COMPONENT_ROWS} LIMIT ?4)"
-                    ),
-                    &[
-                        json!(stage.id),
-                        json!(side),
-                        json!(members),
-                        json!(MAX_PART_STATEMENTS + 1),
-                    ],
-                )?
-                .pop()
-                .ok_or_else(Failure::internal)?;
-            let rows = summary["rows"].as_u64().ok_or_else(Failure::internal)? as usize;
-            let bytes = summary["bytes"].as_u64().ok_or_else(Failure::internal)? as usize;
-            if !budget.take(rows, bytes)? {
-                return Ok(false);
+            let ground = json!(ground).to_string();
+            self.query(
+                "INSERT INTO rdf_validation_named(stage_id,statement,slice,sides)
+                 SELECT ?1,value,?2,1 FROM json_each(?3) WHERE true
+                 ON CONFLICT(stage_id,statement) DO NOTHING",
+                &[json!(stage.id), json!(slice), json!(ground)],
+            )?;
+            let keys = self.query(
+                "SELECT named.key AS term FROM json_each(?2) input
+                 JOIN rdf_validation_named named ON named.stage_id=?1 AND named.statement=input.value
+                 ORDER BY CAST(input.key AS INTEGER)",
+                &[json!(stage.id), json!(ground)],
+            )?;
+            if keys.len() != endpoints.len() {
+                return Err(Failure::internal());
             }
-            let document = self.component_document(stage, side, &members)?;
-            let fingerprint = blank_component_fingerprint(&read_graph(&document)?)?;
-            blank.components[side].push(Component {
-                node,
-                fingerprint,
-                rows,
-                bytes,
-                matched: false,
-            });
-            blank.index_node = node + 1;
+            for (key, (node, bytes, subject, object)) in keys.into_iter().zip(endpoints) {
+                let key = key["term"].as_i64().ok_or_else(Failure::internal)?;
+                let fingerprints = &mut comparison.node_fingerprints[side];
+                match (subject, object) {
+                    (Some(s), Some(o)) if s == o => fingerprints[s].add(key, 3),
+                    (s, o) => {
+                        if let Some(s) = s {
+                            fingerprints[s].add(key, 1);
+                        }
+                        if let Some(o) = o {
+                            fingerprints[o].add(key, 2);
+                        }
+                    }
+                }
+                comparison.components[side]
+                    .entry(node)
+                    .or_default()
+                    .triples
+                    .push(IndexedTriple(key, bytes, subject, object));
+            }
+            comparison.after_slice = slice + 1;
+            return Ok(false);
         }
-        Ok(false)
+
+        // Only one fixed-size fingerprint per blank node remains to group.
+        for (side, fingerprints) in std::mem::take(&mut comparison.node_fingerprints)
+            .into_iter()
+            .enumerate()
+        {
+            let components = &mut comparison.components[side];
+            for (node, fingerprint) in fingerprints.into_iter().enumerate() {
+                let root = root(&blank.parents[side], node);
+                components
+                    .get_mut(&root)
+                    .ok_or_else(Failure::internal)?
+                    .fingerprint
+                    .push(fingerprint);
+            }
+            for component in components.values_mut() {
+                component.fingerprint.sort_unstable();
+            }
+        }
+        Ok(true)
+    }
+
+    fn index_legacy_blank_statement(
+        &self,
+        stage: &Stage,
+        slice: i64,
+        bytes: usize,
+        pending: &mut String,
+    ) -> Result<Option<String>, Failure> {
+        // A long legacy statement occupied its own validation slice.
+        let row = self
+            .query(
+                "SELECT lower(hex(substr(CAST(statement AS BLOB),?3,?4))) AS raw
+               FROM rdf_validation_blank WHERE stage_id=?1 AND slice=?2",
+                &[
+                    json!(stage.id),
+                    json!(slice),
+                    json!(pending.len() + 1),
+                    json!(MAX_PART_BYTES),
+                ],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let raw = decode_rdf_window(&row)?;
+        let prefix = rdf_window_prefix(&raw)?;
+        if prefix.is_empty() {
+            return Err(Failure::internal());
+        }
+        pending.push_str(prefix);
+        Ok((pending.len() == bytes).then(|| std::mem::take(pending)))
     }
 
     pub(super) fn compare_blank_components(
         &self,
-        stage: &Stage,
         blank: &mut BlankProgress,
     ) -> Result<Option<bool>, Failure> {
-        let [left, right] = &blank.components;
-        if left.len() != right.len() {
+        let comparison = blank.comparison.as_mut().ok_or_else(Failure::internal)?;
+        let [left, right] = &mut comparison.components;
+        let fingerprints = |components: &BTreeMap<usize, Component>| {
+            let mut groups = BTreeMap::new();
+            for component in components.values() {
+                *groups.entry(component.fingerprint.clone()).or_insert(0) += 1;
+            }
+            groups
+        };
+        if fingerprints(left) != fingerprints(right) {
             return Ok(Some(false));
         }
-        let mut budget = SliceBudget::new();
         let mut call_steps = MATCH_STEPS_PER_ADVANCE;
         for _ in 0..COMPONENTS_PER_ADVANCE {
-            let Some(left) = blank.components[0].get(blank.left) else {
+            let Some((&left_index, left)) = left.range(comparison.left..).next() else {
                 return Ok(Some(true));
             };
-            let Some((index, right)) = blank.components[1]
-                .iter()
-                .enumerate()
-                .skip(blank.right)
+            let Some((&index, right)) = right
+                .range_mut(comparison.right..)
                 .find(|(_, right)| !right.matched && right.fingerprint == left.fingerprint)
             else {
                 return Ok(Some(false));
             };
-            if !budget.take(left.rows + right.rows, left.bytes + right.bytes)? {
-                return Ok(None);
-            }
-            blank.right = index;
-            let left =
-                read_graph(&self.component_document(stage, 0, &blank.members(0, left.node))?)?;
-            let right =
-                read_graph(&self.component_document(stage, 1, &blank.members(1, right.node))?)?;
+            comparison.right = index;
+            let incoming = left.graph(&blank.labels[0]);
+            let current = right.graph(&blank.labels[1]);
             let remaining = MAX_ISOMORPHISM_STEPS - blank.steps;
             let initial = remaining.min(call_steps);
             let mut steps = initial;
-            let result = search_blank_components(&left, &right, &mut blank.search, &mut steps)?;
+            let result = search_blank_components(
+                &incoming,
+                &current,
+                &mut comparison.search,
+                &mut steps,
+                indexed_triple_bytes,
+            )?;
             let consumed = initial - steps;
             blank.steps += consumed;
             call_steps -= consumed;
@@ -255,31 +416,14 @@ impl Operation<'_> {
                 None if consumed == 0 && initial == remaining => return Err(rdf_limit()),
                 None => return Ok(None),
                 Some(true) => {
-                    blank.components[1][index].matched = true;
-                    blank.left += 1;
-                    blank.right = 0;
+                    right.matched = true;
+                    comparison.left = left_index + 1;
+                    comparison.right = 0;
                 }
-                Some(false) => blank.right += 1,
+                Some(false) => comparison.right += 1,
             }
-            blank.search = BlankSearch::default();
+            comparison.search = BlankSearch::default();
         }
         Ok(None)
-    }
-
-    fn component_document(
-        &self,
-        stage: &Stage,
-        side: usize,
-        members: &str,
-    ) -> Result<String, Failure> {
-        let rows = self.query(
-            &format!("SELECT statement {COMPONENT_ROWS}"),
-            &[json!(stage.id), json!(side), json!(members)],
-        )?;
-        let mut document = String::new();
-        for row in rows {
-            document.push_str(row["statement"].as_str().ok_or_else(Failure::internal)?);
-        }
-        Ok(document)
     }
 }

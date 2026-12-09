@@ -505,7 +505,7 @@ pub(super) fn blank_nodes(triple: TripleRef<'_>) -> impl Iterator<Item = BlankNo
     [subject, object].into_iter().flatten()
 }
 
-fn relabel<'a>(
+pub(super) fn relabel<'a>(
     triple: TripleRef<'a>,
     map: impl Fn(BlankNodeRef<'a>) -> Option<BlankNodeRef<'a>>,
 ) -> Option<TripleRef<'a>> {
@@ -628,16 +628,6 @@ fn signatures<'a>(incidence: &Incidence<'a>) -> HashMap<BlankNodeRef<'a>, Signat
         .collect()
 }
 
-pub(super) fn blank_component_fingerprint(graph: &HashSet<Triple>) -> Result<String, Failure> {
-    use sha2::{Digest, Sha256};
-    let incidence = incidence(graph);
-    let signatures = signatures(&incidence);
-    let mut keys: Vec<_> = signatures.values().collect();
-    keys.sort_unstable();
-    let bytes = serde_json::to_vec(&keys).map_err(|_| Failure::internal())?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
-}
-
 /// Candidate positions in the deterministic depth-first traversal of one pair.
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct BlankSearch {
@@ -651,6 +641,7 @@ pub(super) fn search_blank_components(
     right: &HashSet<Triple>,
     search: &mut BlankSearch,
     budget: &mut usize,
+    matched_triple_bytes: fn(TripleRef<'_>) -> usize,
 ) -> Result<Option<bool>, Failure> {
     if left.len() != right.len() {
         return Ok(Some(false));
@@ -732,8 +723,9 @@ pub(super) fn search_blank_components(
         for &triple in &assignment.triples[*checked..] {
             let mapped = relabel(triple, |node| mapping.get(&node).copied());
             let term_bytes: usize = blank_nodes(triple).map(|node| node.as_str().len()).sum();
-            let cost =
-                1 + term_bytes / 128 + mapped.map_or(0, |triple| 1 + triple_bytes(triple) / 128);
+            let cost = 1
+                + term_bytes / 128
+                + mapped.map_or(0, |triple| 1 + matched_triple_bytes(triple) / 128);
             if !spend_match_steps(budget, cost) {
                 return Ok(None);
             }
@@ -912,7 +904,7 @@ fn connected_order<'a, 'b>(assignments: Vec<Assignment<'a, 'b>>) -> Vec<Assignme
     ordered
 }
 
-fn triple_bytes(triple: TripleRef<'_>) -> usize {
+pub(super) fn triple_bytes(triple: TripleRef<'_>) -> usize {
     let subject = match triple.subject {
         NamedOrBlankNodeRef::NamedNode(node) => node.as_str().len(),
         NamedOrBlankNodeRef::BlankNode(node) => node.as_str().len(),

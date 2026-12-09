@@ -5,9 +5,7 @@ use oxttl::NTriplesParser;
 use tixology::rdf::{encode_v1_statement, packing::MAX_PART_STATEMENTS};
 
 use super::*;
-use crate::imports::rdf::{
-    MAX_BLANK_NODES, MAX_LOCAL_REFERENCES, blank_nodes, iris, rdf_limit, read_graph,
-};
+use crate::imports::rdf::{MAX_BLANK_NODES, MAX_LOCAL_REFERENCES, blank_nodes, iris, rdf_limit};
 
 mod blank;
 use blank::BlankProgress;
@@ -35,6 +33,8 @@ pub(super) struct Validation {
     phase: Phase,
     cursor: usize,
     offset: usize,
+    #[serde(default)]
+    legacy_statement: String,
     compared_key: i64,
     next_blank: usize,
     references: [BTreeSet<String>; 2],
@@ -56,6 +56,29 @@ pub(super) struct Head {
     pub(super) updated_at: Option<i64>,
     staged: i64,
     parts: Option<usize>,
+}
+
+fn decode_rdf_window(row: &Value) -> Result<Vec<u8>, Failure> {
+    let text = row["raw"].as_str().ok_or_else(Failure::internal)?;
+    text.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            std::str::from_utf8(pair)
+                .ok()
+                .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+                .ok_or_else(Failure::internal)
+        })
+        .collect()
+}
+
+fn rdf_window_prefix(raw: &[u8]) -> Result<&str, Failure> {
+    match std::str::from_utf8(raw) {
+        Ok(text) => Ok(text),
+        Err(error) if error.error_len().is_none() => {
+            std::str::from_utf8(&raw[..error.valid_up_to()]).map_err(|_| Failure::internal())
+        }
+        Err(_) => Err(Failure::internal()),
+    }
 }
 
 impl Operation<'_> {
@@ -138,6 +161,7 @@ impl Operation<'_> {
                 phase: Phase::Reset,
                 cursor: 0,
                 offset: 0,
+                legacy_statement: String::new(),
                 compared_key: 0,
                 next_blank: 0,
                 references: Default::default(),
@@ -202,7 +226,7 @@ impl Operation<'_> {
                 if let Some(content) = self.validation_current_slice(stage, head, &mut progress)? {
                     self.validate_rdf_slice(stage, &mut progress, 1, &content, true)?;
                     progress.cursor += 1;
-                } else {
+                } else if progress.legacy_statement.is_empty() {
                     progress.phase = Phase::Compare;
                 }
             }
@@ -218,6 +242,13 @@ impl Operation<'_> {
                     progress.compared_key = *left.last().ok_or_else(Failure::internal)?;
                 }
             }
+            Phase::CompareExactBlank | Phase::IndexBlank | Phase::CompareBlank
+                if progress.blank.different_row_counts() =>
+            {
+                progress.same = false;
+                progress.blank = BlankProgress::default();
+                progress.phase = Phase::Clean;
+            }
             Phase::CompareExactBlank => {
                 match self.compare_exact_blank_slice(stage, &mut progress.blank)? {
                     None => {}
@@ -228,13 +259,19 @@ impl Operation<'_> {
                     Some(false) => progress.phase = Phase::IndexBlank,
                 }
             }
+            // A pending comparison from an older build has no interned index.
+            Phase::CompareBlank if !progress.blank.comparison_started() => {
+                progress.phase = Phase::IndexBlank;
+            }
             Phase::IndexBlank => {
-                if self.index_blank_components(stage, &mut progress.blank)? {
-                    progress.phase = Phase::CompareBlank;
-                }
+                progress.phase = if self.index_blank_components(stage, &mut progress.blank)? {
+                    Phase::CompareBlank
+                } else {
+                    Phase::IndexBlank
+                };
             }
             Phase::CompareBlank => {
-                if let Some(same) = self.compare_blank_components(stage, &mut progress.blank)? {
+                if let Some(same) = self.compare_blank_components(&mut progress.blank)? {
                     progress.same = same;
                     progress.blank = BlankProgress::default();
                     progress.phase = Phase::Clean;
@@ -447,32 +484,46 @@ impl Operation<'_> {
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
-        let text = row["raw"].as_str().ok_or_else(Failure::internal)?;
-        let raw = text
-            .as_bytes()
-            .chunks_exact(2)
-            .map(|pair| {
-                std::str::from_utf8(pair)
-                    .ok()
-                    .and_then(|digits| u8::from_str_radix(digits, 16).ok())
-                    .ok_or_else(Failure::internal)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let raw = decode_rdf_window(&row)?;
         if raw.is_empty() {
-            return Ok(None);
+            return if progress.legacy_statement.is_empty() {
+                Ok(None)
+            } else {
+                Err(Failure::internal())
+            };
         }
-        let end = raw
-            .iter()
-            .enumerate()
-            .filter(|(_, byte)| **byte == b'\n')
-            .take(MAX_PART_STATEMENTS)
-            .last()
-            .map(|(index, _)| index + 1)
-            .ok_or_else(rdf_limit)?;
-        progress.offset += end;
-        String::from_utf8(raw[..end].to_vec())
-            .map(Some)
-            .map_err(|_| Failure::internal())
+
+        if progress.legacy_statement.is_empty() {
+            let end = raw
+                .iter()
+                .enumerate()
+                .filter(|(_, byte)| **byte == b'\n')
+                .take(MAX_PART_STATEMENTS)
+                .last()
+                .map(|(index, _)| index + 1);
+            if let Some(end) = end {
+                progress.offset += end;
+                return String::from_utf8(raw[..end].to_vec())
+                    .map(Some)
+                    .map_err(|_| Failure::internal());
+            }
+        } else if let Some(end) = raw.iter().position(|byte| *byte == b'\n') {
+            progress
+                .legacy_statement
+                .push_str(std::str::from_utf8(&raw[..=end]).map_err(|_| Failure::internal())?);
+            progress.offset += end + 1;
+            return Ok(Some(std::mem::take(&mut progress.legacy_statement)));
+        }
+
+        // A legacy statement can exceed the staged part size. Consume only a
+        // complete UTF-8 prefix, then resume from that position on the next call.
+        let prefix = rdf_window_prefix(&raw)?;
+        if prefix.is_empty() {
+            return Err(Failure::internal());
+        }
+        progress.legacy_statement.push_str(prefix);
+        progress.offset += prefix.len();
+        Ok(None)
     }
 
     fn validate_rdf_slice(
