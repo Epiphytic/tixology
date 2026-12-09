@@ -256,7 +256,8 @@ def verify_clean_handoff(slot, guardian, identity):
     active = slot / "active.json"
     if active.exists():
         previous = read(active)
-        if not any(binding["ticket"] == previous["ticket"] for binding in bindings):
+        fields = ("ticket", "claim", "generation", "signer")
+        if not any(all(binding.get(key) == previous.get(key) for key in fields) for binding in bindings):
             bindings.append(previous)
     for binding in bindings:
         if not guardian.idle_predecessor_settled(slot, identity, binding):

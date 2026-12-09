@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock
 
 REPO = Path(__file__).resolve().parents[1]
 OPERATOR = REPO / "deploy/native-pool/install-plugin-cutover.py"
@@ -434,6 +435,24 @@ class CutoverTest(unittest.TestCase):
         for number, (slot, _, _) in enumerate(slots, 1):
             self.operate("restore", number)
             self.assertEqual(self.protected(slot), before[slot])
+
+    def test_returned_ticket_checks_current_claim_separately(self):
+        slot, owner, identity = self.create_slot(1, detached=True)
+        prior = dict(ticket="returned", signer=owner, generation="a" * 64, claim="b" * 64)
+        current = dict(prior, generation="c" * 64, claim="d" * 64)
+        binding = slot / "loop" / "claim-prior" / "binding.json"
+        binding.parent.mkdir()
+        write_json(binding, prior)
+        write_json(slot / "active.json", current)
+        guardian = Mock()
+        guardian.common.unsettled.return_value = False
+        guardian.common.binding_snapshot.return_value = prior
+        guardian.armed.return_value = None
+        guardian.idle_predecessor_settled.side_effect = lambda slot, identity, record: record == prior
+        with self.assertRaisesRegex(ValueError, "signed clean handoff"):
+            self.operator.verify_clean_handoff(slot, guardian, identity)
+        self.assertEqual([call.args[-1] for call in guardian.idle_predecessor_settled.call_args_list],
+                         [prior, current])
 
     def test_cutover_requires_settled_binding(self):
         slot, key, _ = self.create_slot(1, detached=True)
