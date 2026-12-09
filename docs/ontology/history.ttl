@@ -5514,8 +5514,10 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :history :includes :workflowBuildStartSequenceChange.
 
-:workflowBuildStartSequenceChange a :Change;
-l: 'Check the signed build start sequence';
+:workflowBuildStartSequenceChange a pr:;
+l: 'feat(workflow): check the signed build start sequence';
+no: 117; :url <pull/117>; s: 'open';
+ev: <pull/117/files>, c:688caed76e895c967db8655bae3bb2f1d3c5c521;
 f: :workflowLifecycleQualificationChange, :w2cBuildDispatchPreviewChange;
 i: 'workflow-handoffs-2a';
 on: :workflowBuildStartSequence, :workflowBuildDispatchPreview, :cliWorkflowBuildDispatchPreview, rg:;

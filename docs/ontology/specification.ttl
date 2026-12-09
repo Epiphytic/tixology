@@ -1192,7 +1192,7 @@ c: 'The server checks the current pin, work revision, builder authority, phase g
 c: 'After the server checks current read scope and builder authority, an exact replay returns the saved start receipt before it checks the sequence, hold or lease time. A different input with the same operation key gets HTTP 409. If expected_sequence is absent, the server uses the original request fingerprint.';
 i: <crates/domain/src/workflow_role_preview/build_dispatch.rs>, m:0032_workflow_build_dispatch.sql;
 t: <crates/domain/src/workflow_role_preview/build_dispatch.rs>, qa:workflow_build_dispatch_preview.py;
-r:seeAlso :workflowLifecycleQualification, :workflowBuildStartSequenceChange.
+r:seeAlso :workflowLifecycleQualification, :workflowBuildStartSequenceChange, <https://github.com/Epiphytic/tixology/pull/117/files>.
 
 :cliWorkflowBuildDispatchPreview a k:;
 u: :cli;
