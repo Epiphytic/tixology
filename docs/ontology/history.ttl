@@ -5521,6 +5521,8 @@ f: :nativePoolSupervisorTimeoutIncidentChange, :slot3RetainedHostExitQualificati
 on: :hourlyBuildSupervision, :agentWorkflows, :lostTixInvestigation, :verification, rg:;
 n: 'Add repository files for the existing hourly build check. Keep the scoped coordinator as the recovery operator. Compare signed tix status with the local claim, the bound host and command activity before recovery. Read the service and the host again after recovery. Keep unresolved conditions across runs. Record pre-recovery and post-recovery summaries.';
 n: 'This change includes both ontology updates and the GitHub merge records for PR 105 and PR 110.';
+n: 'The merge of main at c310f7682c6ab5c2085eb095a8db5b83de6af74c into this branch records the merges of PR 120 into main and PR 126 into this branch. PR 122 merged into this branch as 1890767ef03309507a6db9fb940c028a545eb44b at 2026-12-09T08:57:40Z.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c, c:8debc73457f70b70317087ddde480fe9fe1a27c4, c:1890767ef03309507a6db9fb940c028a545eb44b;
 n: 'Read host processes from the operating system process table. A failed process probe gives an unresolved result. Use the hourly lock for a manual observation.';
 n: 'Read command evidence from the completed command items in the host transcript. Find the transcript from the open files of the host. If that fails, match the thread marker in the slot event output to one session record. That record must have the slot worktree directory and a start time between the host start and the observation.';
 n: 'Read the recovery report for the repository with the hourly run ID. Read the report for other checkouts from the recovery start time. Count unresolved and repeated recovered failures in the summary. Classify more than one active binding in a slot as a duplicate claim.';
@@ -5568,7 +5570,7 @@ ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hour
 
 :hourlyEnrolledBuildActivityChange a pr:;
 l: 'fix(ops): verify hourly build evidence from enrolled checkouts';
-no: 128; :url <pull/128>; s: 'open'; ev: <pull/128/files>, <pull/116>, c:cff619ca360a13647e066baead1ed2667c6b6e57;
+no: 128; :url <pull/128>; s: 'open'; ev: c:78873de9094ba5f158a7643a07cf42b1b96d042e; ev: <pull/128/files>, <pull/116>, c:cff619ca360a13647e066baead1ed2667c6b6e57;
 n: 'The scoped worker submitted the change under operation b3ba249b3bfefe2f56e52f50c0c9645bd6ed047dbbe0737029f6c346a25f8674. PR 128 targets PR 116. The fixture supplies a local operator registration and a simulated signed status response.';
 i: 'hourly-verify-enrolled-build-activity';
 f: :hourlyBuildSupervisionChange;
@@ -5606,3 +5608,97 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolle
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verify-enrolled-build-activity/turns?after=1320>,
   <blob/main/deploy/hourly-build-check/README.md>,
   <blob/main/deploy/hourly-build-check/native_pool.py>, qa:hourly_strict_occupancy.py.
+
+:history :includes :hourlyVerifierWatchdogUpgradeChange.
+
+:hourlyVerifierWatchdogUpgradeChange a pr:;
+l: 'fix(ops): install and restore the hourly watchdog retry cadence';
+n: 'This update incorporates PR 122 at its merge into the PR 116 base branch. Separately, PR 124 merged into the PR 118 feature branch as 74d287d3431ad3575b9ebe8a8a218b24b2bc286f at 2026-12-09T08:57:41Z. The Phase P source and its PR node remain on that branch.';
+ev: <pull/124>, c:74d287d3431ad3575b9ebe8a8a218b24b2bc286f;
+no: 126; :url <pull/126>; s: 'merged';
+m: c:8debc73457f70b70317087ddde480fe9fe1a27c4; at: '2026-12-09T09:05:23Z'^^dt:;
+n: 'PR 126 merged into fix/hourly-worker-progress-dec09, the PR 116 feature branch, as 8debc73457f70b70317087ddde480fe9fe1a27c4 at 2026-12-09T09:05:23Z.';
+ev: <pull/126/files>, <pull/116>, c:5143fd80964c0e575659a54d00250789b4a650f4;
+n: 'The branch targets PR 116. The isolated tests exercise schedule transformation, restore and launch decisions. Actual operator crontab installation and a successful scheduled invocation require separate evidence.';
+i: 'hourly-verifier-watchdog-upgrade';
+f: :hourlyBuildSupervisionChange;
+on: :hourlyVerifierWatchdog, :hourlyBuildSupervision, rg:;
+n: 'The watchdog entry ran once an hour at minute 12. A retry could become due between scheduled starts. The tool changes the watchdog entry to 2-59/5. The existing hourly build check code controls when the check starts.';
+n: 'The tool uses crontab snapshots to prepare the new crontab. Restore keeps unrelated data from the current crontab snapshot. The fixture checks the crontab data and uses a substitute launchctl command.';
+v: 'Run python3 -B qa/hourly_watchdog.py. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verifier-watchdog-upgrade>,
+  <blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+  <blob/main/deploy/hourly-build-check/cron-check.py>,
+  <blob/main/deploy/hourly-build-check/README.md>, qa:hourly_watchdog.py, st:, ht:, ot:.
+
+:keepOneHourlyVerifierWatchdog a d:;
+l: 'Use the existing watchdog and the existing launchd job';
+in: :hourlyVerifierWatchdogUpgradeChange;
+on: :hourlyVerifierWatchdog;
+n: 'Change only the frequency of the existing watchdog entry. Keep the retry time from the hourly build check. The watchdog uses launchctl kickstart without the -k option.';
+ev: <blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+  <blob/main/deploy/hourly-build-check/cron-check.py>, qa:hourly_watchdog.py.
+
+:history :includes :hourlyProjectQueueSummaryChange.
+
+:hourlyProjectQueueSummaryChange a pr:;
+l: 'feat(ops): verify completed queues through the signed project summary';
+no: 122; :url <pull/122>; s: 'merged'; m: c:1890767ef03309507a6db9fb940c028a545eb44b; at: '2026-12-09T08:57:40Z'^^dt:; ev: <pull/122/files>, c:4f5d49508846aa8b364d5934ef95b72ee585c338;
+f: :hourlyBuildSupervisionChange;
+on: :hourlyProjectQueueEvidence, :hourlyBuildSupervision, :agentWorkflows, rg:;
+n: 'PR 122 targets the PR 116 feature branch. The signed client checkpoint 4f5d495 includes 54a7b41, the SQLite journal-lock correction following 307101f. At reconciliation, GitHub showed PR 116 open against main at dd364f68b651d88397f98970a25145b39d4de4d2.';
+n: 'PR 120 later merged into main as c310f7682c6ab5c2085eb095a8db5b83de6af74c at 2026-12-09T09:06:20Z.';
+n: 'The service endpoint is in draft PR 120 at 87a12f80c4c503cda4151672b512adbe39ad8615. The dev service needs this endpoint before the observer can get queue evidence there. The observer change merged into the PR 116 branch.';
+n: 'The task tree can have several top-level nodes and no node at /task/. The observer replaces the subtree export and per-tix status reads with one signed read of the full project queue. The read requires current access to /task/. The check continues to require productive work in each configured slot when it uses worker activity as evidence.';
+n: 'The installer at 901ac81 accepts an explicit dev queue reader during setup or upgrade, keeps other settings, verifies the backup for restore, and rolls back managed files if installation fails before the configuration is committed.';
+ev: c:901ac816d22bf693595bb8e6af6e3eaae4424ce3;
+v: 'The installer cases cover fresh setup, upgrade and repeated selection, byte-preserving restore, invalid inputs, configuration commit failure, symlink rejection and backup integrity.';
+v: 'Two regression tests first failed. One tested the recheck of malformed saved completion evidence. The other tested the restriction of operator instructions to receipt recovery.';
+v: 'Three more focused tests first failed. They checked rejection of a sample from a future time, rejection of HTTP status 200.0 and preservation of the summary read after a host process scan failure.';
+v: 'Run /usr/bin/python3 -B qa/hourly_queue_summary.py for the queue summary and upgrade tests. The final local run passed 10 tests and skipped 1 signed service test. The hourly supervision run passed all 22 tests. The strict occupancy run passed all 19 tests. The upgrade test installs verification version 3 over state from version 2.';
+v: 'The signed service test covers an older service, separate grants for two task roots, a grant for /task/ and an empty project. Both local SQLite service processes failed to open listeners with Operation not permitted. The approval review denied a retry. The dev signing session reported that the coordinator profile was unavailable before it sent an HTTP request. The approval review denied a retry. The coordinator subsequently ran all 11 client tests on the primary host, including signed requests on current and previous SQLite services. A signed read on the target dev project returned HTTP 404 before service deployment. PR 120 separately verified the service contract on SQLite and workerd.';
+ev: <pull/116>, <pull/120>, c:307101f95230286593cd01a01992b1ca6a210f4e,
+  c:87a12f80c4c503cda4151672b512adbe39ad8615,
+  <blob/87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>,
+  <blob/main/deploy/hourly-build-check/native_pool.py>, <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/observe.py>,
+  <blob/main/deploy/hourly-build-check/README.md>, <blob/main/deploy/hourly-build-check/install.py>,
+  qa:hourly_queue_summary.py, qa:hourly_build_supervision.py, qa:hourly_strict_occupancy.py, st:, ht:, ot:.
+
+:readHourlyProjectQueueSummary a d:;
+l: 'Use a current signed summary for the full project queue';
+in: :hourlyProjectQueueSummaryChange;
+f: :requireEveryConfiguredSeat;
+on: :hourlyProjectQueueEvidence, :hourlyBuildSupervision;
+n: 'Use GET /tasks/queue-summary for queue completion. This replaces the full-root export check in the earlier decision. Keep the earlier decision for slot occupancy.';
+n: 'Accept zero remaining tix only after the selected project, scope and counts pass the checks. Keep permission failures, missing routes and invalid responses separate from a valid summary with zero total tix.';
+n: 'Keep the queue read independent of the host process scan. If the scan fails, keep the result unresolved and use a current zero-remaining summary to restrict the operator to receipt recovery. Keep queue_root in the operator configuration if an earlier observer may need it after restore.';
+ev: <blob/87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>,
+  <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/native_pool.py>,
+  qa:hourly_queue_summary.py, qa:hourly_strict_occupancy.py.
+
+:history :includes :taskQueueCompletionSummaryChange.
+
+:taskQueueCompletionSummaryChange a pr:;
+l: 'feat(domain): report project-wide ticket completion under signed read authority';
+no: 120; :url <pull/120>; s: 'merged';
+m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
+n: 'PR 120 merged into main as c310f7682c6ab5c2085eb095a8db5b83de6af74c at 2026-12-09T09:06:20Z.';
+ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+f: :workflowLifecycleQualificationChange;
+on: :taskQueueCompletionSummary, :queue, :authority, :verification, rg:;
+n: 'PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.';
+n: 'In a dev forest export, the hourly build check found eleven top-level /task/<id>/ nodes and no node at /task/. An empty signed ready list and a subtree proof could not show that all tix were complete. The shared domain adds GET /tasks/queue-summary. The server counts all nodes below /task/ and their recorded completions in the request transaction.';
+v: 'Against native SQLite and local workerd at dd364f6, the three task_queue_summary tests failed with 404 route not found. With the change, cargo test --locked --manifest-path qa/Cargo.toml --test task_queue_summary passed all three tests on each host.';
+v: 'The tests make sure that grants on every existing top-level task root return 403 without counts. A delegated /task/ READ grant returns counts. The same signed request returns 403 after revocation of the ancestor grant. With an empty ready list, five tix in two roots gave total 5, completed 1 and remaining 4. Open, claimed, held and awaiting_review tix stayed in remaining. A /spec/ node was not counted.';
+v: 'One native tix and 512 imported Beads tix gave total 513 and completed 512. After the last imported tix completed, the read returned scope /task/, total 513, completed 513 and remaining 0. The median of 10 signed reads was 21.3 ms on the native debug build and 12.7 ms on local workerd.';
+n: 'The tests do not cover READ authority through a pool binding or an expired grant. The authority check uses the same live grant query for these cases.';
+ev: c:dd364f68b651d88397f98970a25145b39d4de4d2, c:87a12f80c4c503cda4151672b512adbe39ad8615,
+  b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/lib.rs, b:crates\/domain\/src\/authority.rs,
+  test:task_queue_summary.rs, st:, ht:, ot:.
+
+:requireRootReadForTerminalQueueEvidence a d:;
+l: 'Require root READ for whole-project completion evidence';
+in: :taskQueueCompletionSummaryChange;
+on: :taskQueueCompletionSummary, :authority;
+n: 'Use a server count for /task/ as terminal evidence. Do not use an empty ready list or a subtree proof. Require a live READ grant whose branch covers /task/. A signer with grants on only some roots cannot prove full coverage. That signer also cannot get counts for other roots. Treat a 404 from an earlier host as unproven completion.';
+ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/authority.rs.

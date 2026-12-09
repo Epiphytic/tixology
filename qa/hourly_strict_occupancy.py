@@ -13,7 +13,7 @@ from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from hourly_build_supervision import BINDING, GEN, HOST, OWNER, current, deployment, hourly, native, snapshot
+from hourly_build_supervision import BINDING, GEN, HOST, OWNER, complete_queue, current, deployment, hourly, native, snapshot
 
 NOW = 1_796_802_900
 SLOTS = ["slot-1", "slot-2", "slot-3"]
@@ -110,7 +110,7 @@ class StrictOccupancyTests(unittest.TestCase):
         rows = [dict(worker(n), binding=None, host=None, host_state="idle", command_at=None)
                 for n in range(1, 4)]
         self.assertEqual(inspect(*rows)["state"], "unresolved")
-        completed = {"state": "complete", "source": "signed_task_root", "task_count": 10}
+        completed = complete_queue(NOW, 10)
         self.assertEqual(inspect(*rows, queue=completed)["state"], "queue_complete")
         with tempfile.TemporaryDirectory() as directory:
             result = hourly.cycle(
@@ -196,13 +196,12 @@ class StrictOccupancyTests(unittest.TestCase):
     def test_complete_queue_still_recovers_unsettled_binding(self):
         idle = [dict(worker(n), binding=None, host=None, host_state="idle", command_at=None)
                 for n in range(1, 4)]
-        complete = {"state": "complete", "source": "signed_task_root", "task_count": 5}
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
             old = dict(worker(1), host_state="dead")
             hourly.cycle(state, lambda: snapshot(old, now=NOW), lambda _: 0, lambda: NOW)
             now = NOW + 3600
-            before = snapshot(*idle, now=now, queue=complete)
+            before = snapshot(*idle, now=now, queue=complete_queue(now, 5))
             after = dict(before, settled=[{**old["binding"], "kind": "completed"}])
             views = iter([before, after])
             result = hourly.cycle(state, lambda: next(views), lambda _: 0, lambda: now)
@@ -237,63 +236,6 @@ class StrictOccupancyTests(unittest.TestCase):
             hosts = pool.hosts()
         self.assertEqual(hosts["/slot/binding.json"], [live])
         self.assertEqual(hosts[""], [{"pid": 222, "group": 300}])
-
-    def test_terminal_readback_requires_full_root_and_terminal_statuses(self):
-        root = {"id": "root", "path": "/task/"}
-        task = {"id": "build", "path": "/task/build/"}
-        for path, status, expected in (
-            ("/task/", "completed", "complete"),
-            ("/task/subset/", "completed", "unknown"),
-            ("/task/", "held", "incomplete"),
-            ("/task/", "awaiting_review", "incomplete"),
-            ("/task/", "open", "incomplete"),
-        ):
-            with self.subTest(path=path, status=status):
-                def read(*args):
-                    if args[:3] == ("request", "POST", "/exports/jsonld"):
-                        self.assertEqual(json.loads(Path(args[-1]).read_text()),
-                                         {"mode": "subtree", "id": "root", "history_limit": 0})
-                        return {"nodes": [dict(root, path=path), task], "edges": [], "boundaries": []}
-                    if args == ("status", "build"):
-                        return dict(task, status=status)
-                    if args == ("status", "root"):
-                        return dict(root, status="completed")
-                    self.fail(args)
-                self.assertTrue(hasattr(native, "queue_readback"), "signed inventory reader absent")
-                self.assertEqual(native.queue_readback(read, "root")["state"], expected)
-
-    def test_open_root_is_part_of_the_queue(self):
-        def read(*args):
-            if args[:3] == ("request", "POST", "/exports/jsonld"):
-                return {"nodes": [{"id": "root", "path": "/task/"}]}
-            if args == ("status", "root"):
-                return {"id": "root", "path": "/task/", "status": "open"}
-            self.fail(args)
-        self.assertEqual(native.queue_readback(read, "root")["state"], "incomplete")
-
-    def test_terminal_readback_accepts_service_jsonld_and_rejects_inventory_change(self):
-        def exported(ticket, path):
-            return {"@id": f"urn:tixology:node:fixture:{ticket}",
-                    **{f"urn:tixology:vocab:{key}": [{"@value": value}]
-                       for key, value in {"id": ticket, "path": path, "tree": "task"}.items()}}
-        root = exported("root", "/task/")
-        task = exported("build", "/task/build/")
-        for changed in (False, True):
-            with self.subTest(changed=changed):
-                second = [root, task]
-                if changed:
-                    second.append(exported("later", "/task/later/"))
-                graphs = iter([{"@graph": [root, task]}, {"@graph": second}])
-                def read(*args):
-                    if args[:3] == ("request", "POST", "/exports/jsonld"):
-                        return next(graphs)
-                    if args == ("status", "build"):
-                        return dict(id="build", path="/task/build/", status="completed")
-                    if args == ("status", "root"):
-                        return dict(id="root", path="/task/", status="completed")
-                    self.fail(args)
-                expected = "unknown" if changed else "complete"
-                self.assertEqual(native.queue_readback(read, "root")["state"], expected)
 
     def test_timestamp_without_verified_operation_does_not_count(self):
         result = inspect(worker(1), dict(worker(2), operation=None), worker(3))

@@ -12,16 +12,21 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import sqlite3
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 
-from supervision import BINDING_FIELDS, COMMAND_WINDOW, exact_binding, read_json, utc
+from supervision import (
+    BINDING_FIELDS, COMMAND_WINDOW, DEV, QUEUE_WINDOW, exact_binding, read_json, utc, valid_queue_counts,
+)
 
-DEV = ("https://tix.dev.epiphytic.org", "tixology")
+QUEUE_CLI = Path.home() / ".local/bin/tix"
+QUEUE_ROUTE = "/tasks/queue-summary"
+QUEUE_TIMEOUT = QUEUE_WINDOW
+PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 BUILDER_CAPACITY = 3
 TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
 KEY = re.compile(r"[a-f0-9]{64}")
@@ -531,58 +536,102 @@ def eligible_queue(read):
     raise ValueError("ready queue coverage incomplete")
 
 
-def queue_readback(read, root_id):
-    """Only a readable canonical task root can establish complete coverage."""
-    unknown = {"state": "unknown"}
-    if not isinstance(root_id, str) or not TICKET.fullmatch(root_id):
-        return unknown
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate summary key")
+    return fields
 
-    def inventory(selection):
-        graph = read("request", "POST", "/exports/jsonld", "--json", str(selection))
-        nodes = graph.get("@graph", graph.get("nodes"))
-        if not isinstance(nodes, list):
-            raise ValueError("unexpected task export")
-        paths = {}
-        for node in nodes:
-            if "@graph" in graph:
-                def term(name):
-                    values = node.get("urn:tixology:vocab:" + name, [])
-                    if len(values) == 1:
-                        value = values[0]
-                        return value if isinstance(value, str) else value.get("@value")
-                    return None
 
-                if term("tree") != "task":
-                    if term("path") is not None or term("id") is not None:
-                        raise ValueError("unexpected tree in task export")
-                    continue
-                ticket, path = term("id"), term("path")
-            else:
-                ticket, path = node["id"], node["path"]
-            if (not TICKET.fullmatch(ticket) or ticket in paths or
-                    not (path == "/task/" and ticket == root_id or TASK_PATH.fullmatch(path))):
-                raise ValueError("invalid task export node")
-            paths[ticket] = path
-        if paths.get(root_id) != "/task/" or len(set(paths.values())) != len(paths):
-            raise ValueError("task root coverage unverified")
-        return paths
+def request_status(trace):
+    """Get the HTTP status from the request invocation, before any error body."""
+    invocation = None
+    status = None
+    for line in trace.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("command") != ["request"]:
+            continue
+        kind = event.get("kind")
+        if invocation is None and kind == "invocation_start":
+            invocation = event.get("invocation_id")
+        if not invocation or event.get("invocation_id") != invocation:
+            continue
+        if kind == "request" and event.get("request_method") == "GET":
+            status = event.get("http_status")
+        if kind == "invocation":
+            return status
+    return None
 
+
+def queue_readback(state, reader, *, binary=QUEUE_CLI, expected_target=DEV):
+    """Read the project summary with a single, explicitly selected signer."""
+    def unknown(reason):
+        return {"state": "unknown", "reason": reason}
+
+    if reader is None:
+        return unknown("reader_not_configured")
+    if not isinstance(reader, dict) or (reader.get("origin"), reader.get("project")) != expected_target:
+        return unknown("reader_configuration")
+    profile, key = reader.get("profile"), reader.get("public_key")
+    if not (isinstance(profile, str) and PROFILE.fullmatch(profile)
+            and isinstance(key, str) and KEY.fullmatch(key)):
+        return unknown("reader_configuration")
+
+    selection = ["--origin", reader["origin"], "--project", reader["project"]]
+    # Verify the selected signer inside the same target-bound session as the GET.
+    # Keep the config values out of the shell program.
+    verify_then_read = """
+expected=$1
+route=$2
+shift 2
+actual=$("$@" pubkey) || exit 78
+[ "$actual" = "$expected" ] || exit 78
+exec "$@" --debug request GET "$route"
+"""
+    args = [binary, *selection, "--profile", profile, "session", "run", "--no-prompt", "--",
+            "/bin/sh", "-c", verify_then_read, "queue-summary", key, QUEUE_ROUTE, binary, *selection]
+    env = {name: value for name, value in os.environ.items() if not name.startswith(("TIXOLOGY_", "GIT_"))}
+    observed_at = time.time()
     try:
-        with tempfile.TemporaryDirectory(prefix="hourly-queue-") as directory:
-            selection = Path(directory) / "selection.json"
-            selection.write_text(json.dumps({"mode": "subtree", "id": root_id, "history_limit": 0}))
-            paths = inventory(selection)
-            for ticket, path in paths.items():
-                signed = read("status", ticket)
-                if signed["id"] != ticket or signed["path"] != path:
-                    raise ValueError("inventory status mismatch")
-                if signed["status"] != "completed":
-                    return {"state": "incomplete", "source": "signed_task_root", "task_count": len(paths)}
-            if inventory(selection) == paths:
-                return {"state": "complete", "source": "signed_task_root", "task_count": len(paths)}
-    except OBSERVATION_ERRORS:
-        pass
-    return unknown
+        with subprocess.Popen(args, cwd=state, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, start_new_session=True) as process:
+            try:
+                output, errors = process.communicate(timeout=QUEUE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate()
+                return unknown("timeout")
+            code = process.returncode
+    except OSError:
+        return unknown("request_failed")
+    if code == 78:
+        return unknown("signer_unverified")
+    status = request_status(errors.decode(errors="replace"))
+    if type(status) is not int:
+        return unknown("request_failed")
+    if status in (401, 403):
+        return unknown("permission_denied")
+    if status == 404:
+        return unknown("endpoint_unavailable")
+    if code != 0 or status != 200:
+        return unknown("request_failed")
+    try:
+        summary = json.loads(output, object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        return unknown("invalid_summary")
+    if (not isinstance(summary, dict) or summary.keys() != {"scope", "total", "completed", "remaining"}
+            or not valid_queue_counts(summary)):
+        return unknown("invalid_summary")
+    return dict(summary, source="signed_queue_summary", origin=reader["origin"], project=reader["project"],
+                observed_at=observed_at, state="incomplete" if summary["remaining"] else "complete")
 
 
 def waiting_for_review(read, binding, since):
@@ -991,12 +1040,14 @@ class Pool:
         roster = [f"slot-{number}" for number in range(1, capacity + 1)]
         previous = {row["slot"]: row for row in read_json(self.state / "observed-post.json", {"slots": []})["slots"]}
         issues = read_json(self.state / "latest-check.json", {}).get("issues", [])
+        reader = self.config.get("queue_reader")
         try:
             hosts = self.hosts()
         except OBSERVATION_ERRORS:
+            queue = queue_readback(self.state, reader)
             now = time.time()
             return dict(sampled_at=now, utc=utc(now), configured_slots=roster, slots=[],
-                        role_issues=["pool_process_scan"])
+                        role_issues=["pool_process_scan"], queue=queue)
         with ThreadPoolExecutor(max_workers=4) as executor:
             role = executor.submit(self.roles)
             futures = [executor.submit(
@@ -1005,20 +1056,7 @@ class Pool:
             ) for number, slot in enumerate(roster, 1)]
             rows, receipts = zip(*(future.result() for future in futures))
             role_issues = role.result()
-        queue = {"state": "unknown"}
-        root_id = self.config.get("queue_root")
-        if root_id and not role_issues and all(
-            row.get("host_state") == "idle" and row.get("ready") == [] for row in rows
-        ):
-            for number, slot in enumerate(roster, 1):
-                try:
-                    identity = self.guardian.selected(self.root / slot, number)
-                    self.check_signer(identity)
-                    queue = queue_readback(lambda *args: self.guardian.signed_command(identity, *args), root_id)
-                    if queue["state"] != "unknown":
-                        break
-                except OBSERVATION_ERRORS:
-                    continue
+        queue = queue_readback(self.state, reader)
         for row in rows:
             duplicates = any(len(pids) > 1 for path, pids in hosts.items()
                              if self.root / row["slot"] in Path(path).parents)
