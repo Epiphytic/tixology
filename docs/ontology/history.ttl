@@ -5464,7 +5464,8 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :detachedReviewRoleEnrollmentChange a pr:;
 l: 'fix(workflow): verify pool capacity and route detached reviews';
-no: 107; :url <pull/107>; s: 'open';
+no: 107; :url <pull/107>; s: 'merged';
+m: c:7147292af61a4017d96875486fc2b3f9f4e887e3; at: '2026-12-09T09:45:42Z'^^dt:;
 on: :observeScopedNativeQueueEligibility, :observeNativeBoundHostLiveness;
 n: 'This PR integrates the scoped queue wake and host liveness corrections. Its ontology reconciliation also records the verified merge commits and times for PRs 104, 105, 109 and 111.';
 v: 'Eight cases passed on native SQLite and eight on local workerd. The two operator test groups passed 25 and 12 cases.';
@@ -5662,7 +5663,9 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 
 :history :includes :workflowPreviewHostFeatureDiagnosticChange.
 
-:workflowPreviewHostFeatureDiagnosticChange a :Change;
+:workflowPreviewHostFeatureDiagnosticChange a pr:;
+no: 134; :url <pull/134>; s: 'open';
+ev: <pull/134/files>, c:63b9551961481ae2d5800d7d20f75c8feaed2205;
 l: 'Give the required host feature for stored workflow preview steps';
 i: 'workflow-handoffs-2a';
 f: :w2cBuilderRoleLeasePreviewChange;
