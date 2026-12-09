@@ -589,17 +589,14 @@ class Pool:
     def hosts(self):
         hosts = {}
         for pid in process_ids("codex"):
-            try:
-                proc = process_info(pid)
-                if not proc or proc["uid"] != os.getuid():
-                    continue
-                try:
-                    path = command_environment(pid).get("binding")
-                except OBSERVATION_ERRORS:
-                    path = None
-                hosts.setdefault(path or "", []).append(proc)
-            except OBSERVATION_ERRORS:
+            proc = process_info(pid)
+            if not proc or proc["uid"] != os.getuid():
                 continue
+            try:
+                path = command_environment(pid).get("binding")
+            except OBSERVATION_ERRORS:
+                path = None
+            hosts.setdefault(path or "", []).append(proc)
         return hosts
 
     def roles(self):

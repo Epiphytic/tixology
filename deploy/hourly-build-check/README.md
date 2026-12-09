@@ -31,7 +31,8 @@ and installation and rollback.
 
 4. Keep the backup path from the installer. The installer records the
    hashes before and after the update. It saves the available observation
-   and health files in the backup.
+   and health files in the backup. A manual run of `observe.py` saves a
+   separate `observed-manual.json` file.
 5. Use the existing launchd job to run the check. This command does not
    stop an active check.
 
@@ -53,7 +54,9 @@ show command activity. Missing evidence leaves the check unresolved.
 
 The default approval roles are `implementation`, `operations`, `ontology`,
 and `tix`. Verify their coverage and the assigned project role routes before
-the first run. Use `supervision-config.json` in the hourly state directory
+the first run. Check that the approved Tix CLI runtimes support
+`tix trace recovery-report --help`. If a runtime does not support this
+command, record the gap in trace coverage with the parent. Use `supervision-config.json` in the hourly state directory
 only when the approved role roster changes. Its `approval_roles` field
 lists the approved native role directories.
 

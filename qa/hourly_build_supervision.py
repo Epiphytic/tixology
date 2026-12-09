@@ -125,6 +125,16 @@ class EvidenceTests(unittest.TestCase):
             process.terminate()
             process.wait(timeout=5)
 
+    def test_process_probe_failure_cannot_be_reported_idle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reader = object.__new__(native.Pool)
+            reader.state = Path(directory)
+            with patch.object(native, "process_ids", return_value=[111]), \
+                 patch.object(native, "process_info", side_effect=PermissionError("fixture")):
+                observed = reader.observe()
+            self.assertEqual(observed["role_issues"], ["pool_process_scan"])
+            self.assertEqual(hourly.assess(observed)["state"], "unresolved")
+
     def test_exact_environment_and_transcript(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

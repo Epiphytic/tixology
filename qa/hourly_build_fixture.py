@@ -79,10 +79,10 @@ def broker(root):
     ) as host:
         try:
             wait_for(root / "work-result.json")
+            save(slot / "supervisor.pid", os.getpid())
             save(binding.with_suffix(".json.exit.json"),
                  dict(state="running", pid=host.pid, supervisor_pid=os.getpid(),
                       last_renewed_at=int(time.time()), binding=json.loads(binding.read_text())))
-            save(slot / "supervisor.pid", os.getpid())
             host.wait(timeout=25)
         finally:
             if host.poll() is None:
@@ -91,9 +91,10 @@ def broker(root):
 
 def recover(root, argv):
     prompt = sys.stdin.read()
+    run_id = os.environ["TIXOLOGY_RECOVERY_RUN_ID"]
     require = (
         argv[:4] == ["-a", "never", "exec", "-s"] and "workspace-write" in argv
-        and str(root / "state") in prompt and str(UUID(os.environ["TIXOLOGY_RECOVERY_RUN_ID"]))
+        and str(root / "state") in prompt and UUID(run_id).hex == run_id
     )
     if not require:
         raise ValueError("coordinator did not use the expected entry point")

@@ -191,7 +191,7 @@ def cycle(state, observe, operator, clock=time.time, *, wait=lambda: False, publ
             prior = {**prior, **initial, "sampled_at": before["sampled_at"]}
             write_json(durable, prior)
             return prior
-        run = str(uuid.uuid4())
+        run = uuid.uuid4().hex
         attempt = prior.get("attempt", 0) + 1 if initial["issues"] else 1
         retry = now + BACKOFF[min(attempt - 1, len(BACKOFF) - 1)]
         result = dict(initial, state="unresolved", attempt=attempt, retry_after=retry,

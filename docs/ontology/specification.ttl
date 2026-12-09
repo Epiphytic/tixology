@@ -778,7 +778,7 @@ c: 'The check keeps pre-recovery and post-recovery summaries. It records unresol
 i: <deploy/hourly-build-check/check.sh>, <deploy/hourly-build-check/observe.py>,
   <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/supervision.py>,
   <deploy/hourly-build-check/cron-check.py>, <deploy/hourly-build-check/install.py>;
-t: qa:hourly_build_supervision.py;
+t: qa:hourly_build_supervision.py, qa:hourly_build_fixture.py;
 r:seeAlso :hourlyBuildSupervisionChange, :supervisedWorkerLoop, :lostTixInvestigation, :phasedCoordinatorGuidance, :leaseRecovery.
 
 :workflowPackageValidation a k:;

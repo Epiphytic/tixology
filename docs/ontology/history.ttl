@@ -5514,17 +5514,18 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :history :includes :hourlyBuildSupervisionChange.
 
-:hourlyBuildSupervisionChange a :Change;
-l: 'Add hourly supervision of native build work';
+:hourlyBuildSupervisionChange a pr:;
+l: 'feat(ops): verify hourly build recovery';
+no: 116; :url <pull/116>; s: 'open';
 f: :nativePoolSupervisorTimeoutIncidentChange, :slot3RetainedHostExitQualification;
 on: :hourlyBuildSupervision, :agentWorkflows, :lostTixInvestigation, :verification, rg:;
 n: 'Add repository files for the existing hourly build check. Keep the scoped coordinator as the recovery operator. Compare signed tix status with the local claim, the bound host and command activity before recovery. Read the service and the host again after recovery. Keep unresolved conditions across runs. Record pre-recovery and post-recovery summaries.';
 n: 'This change includes both ontology updates and the GitHub merge records for PR 105 and PR 110.';
-v: 'Run python3 -B -m unittest qa.hourly_build_supervision. The test uses service response fixtures and a temporary host process. It checks for a productive successor after the first process stops. It also checks for an unresolved result after the operator exits without a repair.';
+v: 'Run /usr/bin/python3 -B qa/hourly_build_supervision.py. The fixture runs the coordinator entry point and native pool observer with HMAC-authenticated service responses and temporary host processes. It checks that a stopped host is followed by an eligible successor with command evidence. It also checks for an unresolved result after the operator exits without a repair.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
 ev: <blob/main/deploy/hourly-build-check/install.py>, <blob/main/deploy/hourly-build-check/supervision.py>,
   <blob/main/deploy/hourly-build-check/native_pool.py>,
-  qa:hourly_build_supervision.py, <pull/105>, <pull/110>, st:, ht:, ot:.
+  qa:hourly_build_supervision.py, qa:hourly_build_fixture.py, <pull/105>, <pull/110>, <pull/116/files>, st:, ht:, ot:.
 
 :verifyHourlyRecoveryResult a d:;
 l: 'Read current work evidence again after hourly recovery';
@@ -5532,4 +5533,4 @@ in: :hourlyBuildSupervisionChange;
 on: :hourlyBuildSupervision, :lostTixInvestigation;
 n: 'Use the existing recovery entry point to keep the signing and approval controls. Read the current work evidence again before a recovery decision.';
 ev: <blob/main/deploy/hourly-build-check/check.sh>,
-  <blob/main/deploy/hourly-build-check/supervision.py>, qa:hourly_build_supervision.py.
+  <blob/main/deploy/hourly-build-check/supervision.py>, qa:hourly_build_supervision.py, qa:hourly_build_fixture.py.

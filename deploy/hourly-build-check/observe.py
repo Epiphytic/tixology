@@ -87,14 +87,19 @@ def trace_summary(state, result, pool):
                 output = subprocess.run(args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                         capture_output=True, text=True, timeout=8, check=True).stdout
                 report = json.loads(output)
-                entry[key] = {name: len(report[name]) for name in ("events", "issues", "groups")
-                              if isinstance(report.get(name), list)}
-                if "issues" not in entry[key]:
-                    entry[key]["coverage"] = "unknown_schema"
+                issues = report.get("issues")
+                events = report.get("events")
+                if not isinstance(issues, list) or not isinstance(events, list):
+                    entry[key] = {"coverage": "unknown_schema"}
                 else:
-                    entry[key]["repeated_recovered"] = sum(item.get("repeated_recovered") is True
-                                                          for item in report.get("groups", [])
-                                                          if isinstance(item, dict))
+                    entry[key] = {
+                        "coverage": report.get("coverage"),
+                        "events": len(events),
+                        "unresolved": sum(item["unresolved"] for item in issues),
+                        "repeated_recovered": sum(item["repeated_recovered"] is True for item in issues),
+                        "issues": [{name: item[name] for name in ("operation", "reason", "unresolved",
+                                                                "repeated_recovered")} for item in issues],
+                    }
             except OBSERVATION_ERRORS as error:
                 entry[key] = {"coverage": type(error).__name__}
         summaries.append(entry)
