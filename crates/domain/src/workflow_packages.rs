@@ -56,6 +56,8 @@ const ADMISSION_RECEIPT: &str =
 struct Admission {
     digest: String,
     turtle: String,
+    #[cfg(feature = "workflow-role-preview")]
+    staged_qualification: Option<crate::workflow_lifecycle_admission::StagedQualification>,
 }
 
 fn qualified_builtin_digest(package: &Package) -> Option<String> {
@@ -573,6 +575,23 @@ impl Operation<'_> {
                 "workflow package digest does not match source",
             ));
         }
+        #[cfg(feature = "workflow-role-preview")]
+        if let Some(qualification) = input.staged_qualification {
+            use crate::workflow_lifecycle_admission::exact_lifecycle_source;
+
+            self.require_preview_signed_body()?;
+            if !exact_lifecycle_source(&input.digest, &input.turtle) {
+                return Err(Failure::bad_request(
+                    "unrecognized staged lifecycle package source",
+                ));
+            }
+            return self.stage_lifecycle_admission(
+                &input.digest,
+                &package,
+                &input.turtle,
+                qualification,
+            );
+        }
         if !project_version(package.version()) {
             return Err(Failure::bad_request(
                 "workflow package requires a reserved +project. version",
@@ -600,6 +619,105 @@ impl Operation<'_> {
         )?;
         self.workflow_admission_receipt(&input.digest)?
             .ok_or_else(Failure::internal)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    fn stage_lifecycle_admission(
+        &self,
+        digest: &str,
+        package: &Package,
+        turtle: &str,
+        qualification: crate::workflow_lifecycle_admission::StagedQualification,
+    ) -> Result<Value, Failure> {
+        use crate::workflow_lifecycle_admission::invalid_binding;
+
+        let matches_build = qualification.matches_configured_build()?;
+        if let Some(receipt) = self.staged_lifecycle_receipt(digest)? {
+            if receipt["staged_qualification"] != json!(qualification) {
+                return Err(conflict(
+                    "staged lifecycle admission has a different qualification binding",
+                ));
+            }
+            return matches_build.then_some(receipt).ok_or_else(invalid_binding);
+        }
+        if !matches_build {
+            return Err(invalid_binding());
+        }
+
+        self.store_workflow_package(digest, package, turtle)?;
+        if self
+            .query(
+                "SELECT digest FROM workflow_packages WHERE digest = ?1 AND turtle = ?2",
+                &[json!(digest), json!(turtle)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict(
+                "workflow package source conflicts with an immutable package",
+            ));
+        }
+        // This receipt is intentionally outside the admission relation used by activation.
+        self.query(
+            "INSERT INTO workflow_lifecycle_staged_admissions
+             (digest, harness_revision, harness_sha256, engine_revision, engine_version,
+              actor, event_id, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            &[
+                json!(digest),
+                json!(qualification.harness_revision),
+                json!(qualification.harness_sha256),
+                json!(qualification.engine_revision),
+                json!(qualification.engine_version),
+                json!(self.req.principal),
+                json!(self.req.event_id),
+                json!(self.now_micros),
+            ],
+        )?;
+        self.staged_lifecycle_receipt(digest)?
+            .ok_or_else(Failure::internal)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn read_staged_lifecycle_admission(&self, digest: &str) -> Result<Value, Failure> {
+        self.require_project_administrator()?;
+        self.require_preview_signed_body()?;
+        if !valid_sha256(digest) {
+            return Err(Failure::bad_request("invalid workflow package digest"));
+        }
+        self.staged_lifecycle_receipt(digest)?
+            .ok_or_else(|| Failure::new(404, "staged lifecycle admission not found"))
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    fn staged_lifecycle_receipt(&self, digest: &str) -> Result<Option<Value>, Failure> {
+        let row = self
+            .query(
+                &format!(
+                    "SELECT {ADMISSION_RECEIPT}, harness_revision, harness_sha256,
+                        engine_revision, engine_version
+                 FROM workflow_lifecycle_staged_admissions
+                 JOIN workflow_packages USING (digest) WHERE digest = ?1"
+                ),
+                &[json!(digest)],
+            )?
+            .pop();
+        Ok(row.map(|row| {
+            json!({
+                "status": "staged",
+                "workflow": row["workflow"],
+                "version": row["version"],
+                "digest": row["digest"],
+                "actor": row["actor"],
+                "event_id": row["event_id"],
+                "recorded_at": row["recorded_at"],
+                "staged_qualification": {
+                    "harness_revision": row["harness_revision"],
+                    "harness_sha256": row["harness_sha256"],
+                    "engine_revision": row["engine_revision"],
+                    "engine_version": row["engine_version"],
+                },
+            })
+        }))
     }
 
     fn workflow_admission_receipt(&self, digest: &str) -> Result<Option<Value>, Failure> {

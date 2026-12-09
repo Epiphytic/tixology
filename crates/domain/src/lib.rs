@@ -52,6 +52,8 @@ pub use workflow_hold_preview::{
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_integration_preview;
 mod workflow_integration_target;
+#[cfg(feature = "workflow-role-preview")]
+mod workflow_lifecycle_admission;
 mod workflow_packages;
 mod workflow_pin_migrations;
 mod workflow_registry;
@@ -167,6 +169,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0051_workflow_build_start_transition.sql"),
     include_str!("../../../migrations/0052_detached_review_claim_receipts.sql"),
     include_str!("../../../migrations/0053_workflow_handoff_notifications.sql"),
+    include_str!("../../../migrations/0054_workflow_lifecycle_staged_admissions.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -470,6 +473,12 @@ fn dispatch_with_context(
         ("GET", ["workflow", "activations"]) => {
             return operation
                 .read_workflow_activations()
+                .map(|body| Reply { status: 200, body });
+        }
+        #[cfg(feature = "workflow-role-preview")]
+        ("GET", ["workflow", "packages", digest, "staged-admission"]) if req.route == path => {
+            return operation
+                .read_staged_lifecycle_admission(digest)
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["workflow", "activations" | "packages"]) => false,
