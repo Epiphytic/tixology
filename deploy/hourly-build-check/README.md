@@ -87,6 +87,26 @@ uses the line `HOURLY HUMAN ONLY GENERATION` in a signed comment on the
 ticket. Replace `GENERATION` with the current generation. Use
 `HOURLY HUMAN RESUMED GENERATION` when the hold ends.
 
+An optional `milestone_assignment_author` field gives the coordinator's
+public key. To assign a distinct milestone while structured review is
+pending, the coordinator adds this line in a signed comment on the ticket:
+
+```text
+HOURLY MILESTONE READINESS_ID MILESTONE_ID TEST_SHA256
+```
+
+Use the current readiness turn ID for `READINESS_ID`. Use an ID for the
+distinct milestone for `MILESTONE_ID`. Select a direct test for that
+milestone. For `TEST_SHA256`, calculate the SHA-256 digest of the UTF-8
+output of Python `shlex.join(argv)` with no trailing newline. Use the
+argument list of the test command for `argv` without a shell wrapper.
+
+The observer requires one assignment for that readiness. The test must
+start after the assignment and within the activity window. It must pass
+in the checkout of the current host and show test output. The observer
+checks the live process and signed lease again before it counts the
+worker. The readiness receipt remains pending.
+
 When the check stays unresolved, it retries after 5, 15, 30, or 60 minutes
 at the next existing cron check. Only one hourly check can run at a time.
 The coordinator must compare uncertain writes with signed receipts before
