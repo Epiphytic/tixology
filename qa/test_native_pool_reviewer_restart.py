@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import time
 import unittest
 
@@ -21,10 +22,11 @@ with subprocess.Popen([sys.executable, "-c", sys.argv[1], sys.argv[2]]) as child
     Path(sys.argv[3]).write_text(str(child.pid))
     child.wait()
 """
-REVIEWER = """
+REVIEWER = r"""
 import fcntl
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -37,6 +39,21 @@ publish = reviewer_registration.publish
 record = Path(sys.argv[1])
 with record.with_suffix(".lock").open("a") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if "REVIEWER_FIXTURE_WORKLOAD" in os.environ:
+        workload_file = Path(os.environ["REVIEWER_FIXTURE_WORKLOAD"])
+        workload_code = (
+            "import os, signal, sys, time\n"
+            "from pathlib import Path\n"
+            "if 'REVIEWER_FIXTURE_IGNORE_TERM' in os.environ:\n"
+            "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+            "time.sleep(60)\n"
+        )
+        workload = subprocess.Popen([sys.executable, "-c", workload_code, str(workload_file)])
+        while not workload_file.exists():
+            if workload.poll() is not None:
+                raise RuntimeError("fixture workload exited before startup")
+            time.sleep(0.01)
     publish(record)
     time.sleep(60)
 """
@@ -53,15 +70,20 @@ class RestartTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.record = Path(directory.name) / "listener.json"
 
-    def launch(self, reviewer=REVIEWER):
+    def launch(self, reviewer=REVIEWER, workload_file=None, ignore_term=False):
         paths = [Path(reviewer_registration.__file__).parent, Path(__file__).resolve().parent]
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, paths)))
+        if workload_file is not None:
+            env["REVIEWER_FIXTURE_WORKLOAD"] = str(workload_file)
+        if ignore_term:
+            env["REVIEWER_FIXTURE_IGNORE_TERM"] = "1"
         child_file = self.record.parent / f"child-{time.monotonic_ns()}"
         process = subprocess.Popen(
             [sys.executable, "-c", BROKER, reviewer, str(self.record), str(child_file)],
             env=env, start_new_session=True,
         )
         self.addCleanup(self.kill_fixture, process, child_file)
+        Thread(target=process.wait, daemon=True).start()
         return process
 
     @staticmethod
@@ -123,6 +145,57 @@ class RestartTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             reviewer_registration.stop_registered(self.record)
         self.assertTrue(reviewer_registration.process_start(child["pid"]))
+
+    def check_workload_restart(self, orphan):
+        workload_file = self.record.with_suffix(".workload")
+        original = self.launch(workload_file=workload_file)
+        self.await_record(original)
+        workload = int(workload_file.read_text())
+        self.assertEqual(os.getpgid(workload), original.pid)
+        self.addCleanup(self.kill_workload, original.pid, workload)
+        if orphan:
+            original.kill()
+            original.wait(timeout=5)
+        reviewer_registration.stop_registered(self.record)
+        self.assertEqual(reviewer_registration.process_start(workload), "")
+        self.await_record(self.launch())
+
+    @staticmethod
+    def kill_workload(group, pid):
+        try:
+            if os.getpgid(pid) == group:
+                os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def test_restart_stops_reviewer_workload(self):
+        self.check_workload_restart(orphan=False)
+
+    def test_restart_stops_orphaned_reviewer_workload(self):
+        self.check_workload_restart(orphan=True)
+
+    def test_restart_refuses_group_without_verified_member(self):
+        unrelated = self.launch()
+        record = self.await_record(unrelated)
+        self.record.write_text(json.dumps({**record, "pid": 2147483647, "session": {
+            **record["session"], "process_start": "reused PID",
+        }}))
+        with self.assertRaises(RuntimeError):
+            reviewer_registration.stop_registered(self.record)
+        self.assertIsNone(unrelated.poll())
+
+    def test_restart_times_out_while_workload_stays_in_group(self):
+        workload_file = self.record.with_suffix(".workload")
+        original = self.launch(workload_file=workload_file, ignore_term=True)
+        self.await_record(original)
+        workload = int(workload_file.read_text())
+        self.addCleanup(self.kill_workload, original.pid, workload)
+        with self.assertRaisesRegex(RuntimeError, "process group did not exit"):
+            reviewer_registration.stop_registered(self.record, timeout=0.3)
+        original.wait(timeout=5)
+        self.assertEqual(os.getpgid(workload), original.pid)
+        with self.assertRaisesRegex(RuntimeError, "no verified registered member"):
+            reviewer_registration.stop_registered(self.record)
 
 
 if __name__ == "__main__":

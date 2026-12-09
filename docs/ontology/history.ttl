@@ -5865,11 +5865,19 @@ v: 'Six registration tests passed on private operational source copies. They che
 n: 'Independent review of a9b8c945 found two problems. The installation and rollback procedures omitted files and restart steps. When the signing session leader exited, the reviewer could keep the listener lock. The restart command reported success before the replacement passed preflight.';
 v: 'The registration preflight passed six registration cases and 29 artifact cases with the PR 143 observer patch. Install, rollback and reinstall checks passed on private copies. Four disposable restart cases passed with REVIEWER_FIXTURE_NO_PS=1. The cases include a replacement that exits because it cannot get the listener lock. This mode uses fixture process identities and operating system process groups, signals, exits and locks.';
 v: 'Private source tests started with the PR 113 listener. The tests installed this change and the observer sweep from PR 143 at 40cb58e638ec476c8c5016932cab68962dff1742 in each order. Each sweep installation passed 15 health classifier checks. Each sweep rollback passed 13 health classifier checks. Rollback in reverse installation order returned four scripts to their initial bytes and removed three new helpers.';
+n: 'Independent review of a8f95a5e found that the restart command could report success while a child of the former reviewer process was still active. The review found this problem with the signing session leader present and after it exited.';
+v: 'Run REVIEWER_FIXTURE_NO_PS=1 python3 -B qa/test_native_pool_reviewer_restart.py -v. Eight disposable restart tests passed. The tests stop reviewer workloads with and without a live signing session leader. They check the wait limit when a workload ignores SIGTERM. They also check that a retry fails if the group remains without a verified registered process. This mode uses a fixture in place of the ps process identity probe.';
+n: 'Coordinator comment 1559 records a signed display submission at sequence 1555 for the original claim and the ddd3af8e artifact in PR 146. The slot activity record still identified the preceding tix. The claim had no native review protocol record. The pool listener could not admit the signed artifact through its current route. This canary did not produce an ordinary implementation review receipt.';
+n: 'The runbook proposes an admission record for one retained claim. The proposal requires coordinator and claim owner involvement, enrolled runtime evidence, current signed readiness and an independent scoped review. This follow-up does not implement the admission path.';
 v: 'Run the source preflight and disposable restart tests in deploy/native-pool/reviewer-registration.md. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify both repository graphs.';
 ev: c:f8af7f4dfaf9cd17114ae8ec504b983ea25fc0cf,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1519>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1530>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1553>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1558>,
+  c:a8f95a5e61841e79343c50843bc27a5501bfb51c,
+  <pull/146>, c:ddd3af8eb0f556f4e08d696b0729fd65d6697744,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display/turns?after=1484>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-display/turns?after=1513>,
   <blob/main/deploy/native-pool/reviewer-registration.patch>,
@@ -5904,5 +5912,15 @@ in: :nativePoolImplementationReviewerRegistrationChange;
 on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
 n: 'Keep the reviewer registration after signed preflight. Verify the reviewer process even when the signing session leader has exited. Send SIGTERM to each verified process. Wait for the verified processes to exit. Start one replacement. Use the new registration to confirm preflight before the restart command reports success.';
 ev: <blob/main/deploy/native-pool/reviewer-registration.patch>,
+  <blob/main/integrations/native-pool/reviewer_registration.py>,
+  qa:test_native_pool_reviewer_restart.py.
+
+:stopVerifiedReviewerProcessGroup a d:;
+l: 'Stop the verified reviewer process group before restart';
+in: :nativePoolImplementationReviewerRegistrationChange;
+:supersedes :stopVerifiedReviewerProcesses;
+on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
+n: 'Check the recorded process identities before the restart command sends SIGTERM to the process group. Use the registered reviewer process if the signing session leader has exited. Wait for the process group to stop. If the wait limit expires, report an error. Start a replacement only after the process group stops.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-implementation-reviewer-registration-and-routing-20261209/turns?after=1553>,
   <blob/main/integrations/native-pool/reviewer_registration.py>,
   qa:test_native_pool_reviewer_restart.py.

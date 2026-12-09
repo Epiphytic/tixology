@@ -50,29 +50,40 @@ def verified_member(member, group):
     return True
 
 
-def stop_registered(path):
+def group_exists(group):
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def stop_registered(path, timeout=10):
     try:
         record = json.loads(path.read_text())
     except FileNotFoundError:
         return
     session = record.get("session", record)
     group = session["pid"]
+    if type(group) is not int or group < 2 or group == os.getpgrp():
+        raise RuntimeError("invalid reviewer process group")
     members = [record, session] if "session" in record else [record]
     if len(members) == 2 and record["pid"] == group:
         raise RuntimeError("reviewer and session must have distinct process identifiers")
     live = [member for member in members if verified_member(member, group)]
-    for member in live:
-        if verified_member(member, group):
-            try:
-                os.kill(member["pid"], signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        if not any(verified_member(member, group) for member in live):
-            return
+    if not any(verified_member(member, group) for member in live):
+        if group_exists(group):
+            raise RuntimeError("reviewer process group has no verified registered member")
+        return
+    try:
+        os.killpg(group, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    deadline = time.monotonic() + timeout
+    while group_exists(group):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("registered reviewer process group did not exit")
         time.sleep(0.1)
-    raise RuntimeError("registered reviewer processes did not exit")
 
 
 def await_registration(path, process, timeout=30):

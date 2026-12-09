@@ -4,13 +4,19 @@ The scoped launcher starts the implementation reviewer in a separate signing ses
 
 The observer checks both process identities. If a process has exited or its identity differs, the observer reports an exit. An unreadable identity gives an unknown result.
 
-The launcher checks the user ID, start time, session, and process group for each live registered process. It sends a stop signal to each verified process. If the signing session has exited, the launcher can still stop its verified reviewer child. It waits for the verified processes to exit. It then waits for the replacement signing session and reviewer to appear in a new registration. An exit or timeout before registration gives a restart error. The restart lock permits one launcher at a time. The listener lock permits one upgraded reviewer at a time.
+The launcher checks the user ID, start time, session, and process group for each live registered process. If a registered member passes these checks, the launcher sends a stop signal to the group. The signal also stops review workloads in that group. If the signing session has exited, the launcher can verify the group through its registered reviewer. If the group remains but no registered member passes the checks, the launcher gives a restart error. If the group does not exit within 10 seconds, the launcher gives a restart error. The launcher starts the replacement after the group exits. It then waits for the replacement signing session and reviewer to appear in a new registration. An exit or timeout before registration gives a restart error. The restart lock permits one launcher at a time. The listener lock permits one upgraded reviewer at a time.
 
 ## Local review intake
 
 The reviewer reads signed task status before it reads comments. It checks the task ID, path, claim state, claimant, and generation. A retained binding outside the pool without a route or a structured review record can return `HTTP 404` with `{"error":"node not found"}`. The reviewer records `pool_task_unavailable` and continues with other candidates. Other failures remain visible. The reviewer checks status again after it finds a possible submission.
 
 If the retained work has a new signed review submission, use the coordinator workflow to authorize an exact task route. Use the scoped reviewer identity for that route. A local exit record does not establish review readiness.
+
+### Retained work outside the canonical launcher
+
+The display task canary in signed turn 1555 has structured readiness for its current claim and exact artifact. The selected slot still lists a prior task in `active.json`. The current binding lacks `native-review-protocol.json`. The route discovery check requires both the active task and a native protocol record. The retained runtime supplies its enrollment and exit records, but only the canonical launcher writes that protocol record. See coordinator update 1559 on the registration incident.
+
+For a task-scoped handover, propose an admission record to the coordinator and the retained claim owner. Bind it to the existing task, path, claimant, claim, generation, readiness revision, and full artifact SHA. Include the enrolled runtime's identity and exit evidence. Require an independent scoped reviewer to compare the record with the current signed status and structured readiness. Require exact artifact verification and a signed review receipt. Reject stale evidence or a different claim generation. Keep the original claim and checkout in the owner's custody. This proposal requires a supported admission path before use. Keep the canary pending until the reviewer can verify that path.
 
 ## Qualify the source files
 
@@ -46,13 +52,13 @@ Check reviewer metrics for the unrouted retained binding. Use an exact coordinat
 
 ## Roll back
 
-Pause the observer with its scoped role supervisor. Stop the implementation reviewer with the installed registration helper while this helper is still available. Verify that both registered processes have exited.
+Pause the observer with its scoped role supervisor. Stop the implementation reviewer with the installed registration helper while this helper is still available. Verify that the registered process group has exited.
 
 ```sh
 PYTHONPATH="$pool/review" python3 -c 'import sys; from pathlib import Path; from reviewer_registration import stop_registered; stop_registered(Path(sys.argv[1]))' "$pool/review/implementation/listener.json"
 ```
 
-Save the stopped reviewer registration in the rollback evidence directory. Move it out of the listener directory before you use the old launcher. If an observer sweep upgrade followed registration, restore that observer upgrade first. Keep the observer stopped during both restores.
+Save the stopped reviewer registration in the rollback evidence directory. Move it out of the listener directory before you use the old launcher. If an observer sweep upgrade followed registration, restore that observer upgrade first. If registration followed the observer sweep upgrade, restore registration first. Keep the observer stopped during both restores.
 
 Set `rollback_backup` to a new private backup path. Restore the saved registration baseline.
 
