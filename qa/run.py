@@ -105,6 +105,10 @@ if __name__ == "__main__":
     from bound_claim_next import exercise as exercise_bound_claim_next
     from rdf_semantic_revisions import build_signer, exercise as exercise_rdf_semantics
     from rdf_stage import exercise as exercise_rdf_stage, hosted as host_rdf_stage
+    from rdf_stage_lifecycle import (
+        collect as collect_rdf_stages, expiry as expire_rdf_stages, ipc as stage_rdf_over_ipc,
+        obsolete as reap_obsolete_rdf_stages,
+    )
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workflow-role-preview", action="store_true",
                         help="build both hosts with workflow preview and run managed workflow tests")
@@ -147,6 +151,13 @@ if __name__ == "__main__":
     for host in (native, worker):
         with tempfile.TemporaryDirectory(prefix="tixology-qa-") as state:
             state = Path(state)
+            def open_host(directory):
+                return host(directory, workflow_role_preview=args.workflow_role_preview)
+
+            for name, exercise in (("expiry", expire_rdf_stages), ("cleanup", collect_rdf_stages),
+                                   ("obsolete", reap_obsolete_rdf_stages)):
+                exercise(open_host, state / f"rdf-{name}", signer)
+            stage_rdf_over_ipc(open_host, state / "rdf-ipc", signer)
             rdf_exports = state / "rdf-exports"
             with host_rdf_stage(host, state / "rdf-server", workflow_role_preview=args.workflow_role_preview) as (proxy, origin, restart):
                 exercise_rdf_stage(cli, proxy, origin, restart, state / "rdf-client", rdf_exports)

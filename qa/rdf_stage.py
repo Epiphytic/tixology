@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ROUTE = "/imports/rdf-stage"
 SPECIFICATION = "/spec/repository/"
 HISTORY = "/history/repository/"
+HISTORY_SOURCE = "history-" + "a" * 12
 FIXTURE = '<urn:qa:old> <urn:qa:preserved> "until commit" .\n'
 PART_ROUTE = re.compile(r"/imports/rdf-stage/([a-f0-9]+)/parts/(\d+)$")
 COMMIT_ROUTE = re.compile(r"/imports/rdf-stage/([a-f0-9]+)/commit$")
@@ -197,19 +198,50 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
     capability = command("publisher", "request", "GET", ROUTE)
     assert capability["protocol"] == "rdf-stage-v1", capability
     history = source_tree / "docs/ontology/history.ttl"
-    history_receipt = command("publisher", "import", "turtle", HISTORY, "history-scratch",
-                              str(history), quiet=True)
-    assert history_receipt
-    history_output = export("builder", HISTORY, "history-scratch")
+    publisher = ROOT / "deploy/cloudflare/publish_ontology.py"
+    revision = "a" * 40
+    publish_history = """
+import subprocess
+import sys
+from pathlib import Path
+from publish_ontology import HISTORY, export_source, history_fit, publish_history
+cli, file, source, revision = sys.argv[1:]
+cli = [cli]
+def upload(name, data):
+    subprocess.run([*cli, 'import', 'turtle', HISTORY, name, '-', '--policy', 'conflict_on_change',
+                    '--operation', revision], input=data, stdout=subprocess.DEVNULL, check=True)
+print(publish_history(Path(file).read_bytes(), source, lambda name: export_source(cli, HISTORY, name),
+                      upload, history_fit(cli, revision)))
+"""
+
+    def read_history():
+        return subprocess.check_output(
+            [sys.executable, publisher, "--origin", origin, "--project", project, "--tix", cli,
+             "--read-history", HISTORY_SOURCE], env=signers["builder"], cwd=state, timeout=120,
+        )
+
+    def publish_repository_history():
+        return subprocess.check_output(
+            [sys.executable, "-c", publish_history, cli, history.resolve(), HISTORY_SOURCE, revision],
+            env={**signers["publisher"], "PYTHONPATH": str(publisher.parent)}, cwd=state, timeout=180,
+        )
+
+    assert publish_repository_history().strip() == b"published"
+    history_output = read_history()
     (output / "history.ttl").write_bytes(history_output)
     assert export("builder", SPECIFICATION, "specification") == initial
-    command("publisher", "import", "turtle", HISTORY, "history-scratch",
-            str(history), quiet=True)
-    assert export("builder", HISTORY, "history-scratch") == history_output
-    reversed_history = b"\n".join(reversed(history_output.splitlines())) + b"\n"
+    assert publish_repository_history().strip() == b"verified"
+    assert read_history() == history_output
+
+    # Exercise the service's single-source equivalent replay independently
+    # of the size of the repository history at the tested revision.
+    direct_history = b"<urn:qa:a> <urn:qa:p> <urn:qa:b> .\n<urn:qa:c> <urn:qa:p> <urn:qa:d> .\n"
     command("publisher", "import", "turtle", HISTORY, "history-scratch", "-",
-            data=reversed_history, quiet=True)
-    assert export("builder", HISTORY, "history-scratch") == history_output
+            "--operation", revision, data=direct_history, quiet=True)
+    reversed_history = b"\n".join(reversed(direct_history.splitlines())) + b"\n"
+    command("publisher", "import", "turtle", HISTORY, "history-scratch", "-",
+            "--operation", "test-equivalent-history", data=reversed_history, quiet=True)
+    assert export("builder", HISTORY, "history-scratch") == direct_history
 
     specification = source_tree / "docs/ontology/specification.ttl"
     args = [cli, "import", "turtle", SPECIFICATION, "specification"]
@@ -255,7 +287,7 @@ def exercise(cli, proxy, origin, restart, state, output, source_tree=ROOT):
     assert source_state["result"] is not None
     assert b"urn:tixology:repo:projectPurpose" not in export("outsider", SPECIFICATION, "specification", denied=True)
     (output / "specification.ttl").write_bytes(visible)
-    assert export("builder", HISTORY, "history-scratch") == history_output
+    assert read_history() == history_output
 
     scripts = ROOT / "integrations/agent-turn/scripts"
     context = state / "context.json"

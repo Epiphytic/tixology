@@ -850,3 +850,741 @@ fn staged_parts_reject_bad_ntriples_and_wrong_counts_before_storage() {
         "{outcomes:?}"
     );
 }
+
+#[test]
+fn staged_rediscovery_binds_the_complete_transfer_identity() {
+    const STAGE: &str = "/imports/rdf-stage";
+    const EMPTY_MANIFEST: &str = "54495852444631310000000000000000";
+    let p = Project::new();
+    p.bootstrap();
+    let begin = |project: &Project, actor, body: Value, status| {
+        project.check(actor, "POST", STAGE, Some(body), status)
+    };
+    let payload = json!({
+        "destination": "/spec/c1/",
+        "source": "rediscovery",
+        "expected_version": 0,
+        "manifest": EMPTY_MANIFEST,
+    });
+    let grant = |id, key, branch| {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":id, "parent_id":"root-spec", "recipient":common::pubkey(key),
+                "branch":branch, "actions":["read", "write"], "delegable":false,
+            })),
+            201,
+        );
+    };
+    grant("c1-owner", 2, "/spec/c1/");
+    grant("c1-peer", 3, "/spec/c1/");
+    grant("c1-sibling", 4, "/spec/sibling/");
+    let first = begin(&p, 2, payload.clone(), 200);
+    let rediscovered = begin(&p, 2, payload.clone(), 200);
+    assert_eq!(rediscovered["id"], first["id"]);
+    assert!(rediscovered["expires_at"].as_i64() >= first["expires_at"].as_i64());
+    let peer = begin(&p, 3, payload.clone(), 200);
+    assert_ne!(peer["id"], first["id"]);
+    let route = format!("{STAGE}/{}", first["id"].as_str().unwrap());
+    let missing = format!("{STAGE}/{}", "0".repeat(64));
+    for actor in [1, 3, 4] {
+        assert_eq!(
+            p.check(actor, "GET", &route, None, 404),
+            p.check(actor, "GET", &missing, None, 404),
+        );
+    }
+    let other_project = Project::new();
+    other_project.bootstrap();
+    other_project.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"c1-owner", "parent_id":"root-spec", "recipient":common::pubkey(2),
+            "branch":"/spec/c1/", "actions":["read", "write"], "delegable":false,
+        })),
+        201,
+    );
+    let other = begin(&other_project, 2, payload.clone(), 200);
+    assert_ne!(other["id"], first["id"]);
+    assert_eq!(
+        other_project.check(2, "GET", &route, None, 404),
+        other_project.check(2, "GET", &missing, None, 404),
+    );
+
+    let mut explicit = payload.clone();
+    explicit["operation"] = json!("explicit-transfer");
+    let named = begin(&p, 1, explicit.clone(), 200);
+    assert_eq!(begin(&p, 1, explicit.clone(), 200)["id"], named["id"]);
+    explicit["expected_version"] = json!(1);
+    begin(&p, 1, explicit, 409);
+    let named_abort = format!("{STAGE}/{}/abort", named["id"].as_str().unwrap());
+    p.check(1, "POST", &named_abort, None, 200);
+
+    let direct = begin(&p, 1, payload.clone(), 200);
+    for (field, value) in [
+        ("destination", json!("/spec/sibling/")),
+        ("source", json!("different")),
+        ("policy", json!("trust_import")),
+        ("updated_at", json!("2026-12-05T01:02:03Z")),
+        (
+            "manifest",
+            json!("54495852444631310000000575726e3a6100000000"),
+        ),
+    ] {
+        let mut changed = payload.clone();
+        changed[field] = value;
+        let isolated = begin(&p, 1, changed, 200);
+        assert_ne!(isolated["id"], direct["id"], "{field}");
+        let abort = format!("{STAGE}/{}/abort", isolated["id"].as_str().unwrap());
+        p.check(1, "POST", &abort, None, 200);
+    }
+    let mut proposal = payload.clone();
+    proposal["mode"] = json!("proposal");
+    let proposal_stage = begin(&p, 1, proposal.clone(), 200);
+    assert_ne!(proposal_stage["id"], direct["id"]);
+    assert_eq!(
+        begin(&p, 1, proposal.clone(), 200)["id"],
+        proposal_stage["id"]
+    );
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"c1-proposer", "parent_id":"root-spec", "recipient":common::pubkey(5),
+            "branch":"/spec/c1/", "actions":["read", "suggest"], "delegable":false,
+        })),
+        201,
+    );
+    begin(&p, 5, payload.clone(), 403);
+    assert_ne!(begin(&p, 5, proposal, 200)["id"], proposal_stage["id"]);
+    let proposal_route = format!("{STAGE}/{}/commit", proposal_stage["id"].as_str().unwrap());
+    p.check(1, "POST", &proposal_route, None, 409);
+
+    p.check(1, "POST", "/grants/c1-owner/revoke", None, 200);
+    assert_eq!(
+        p.check(2, "GET", &route, None, 404),
+        p.check(2, "GET", &missing, None, 404),
+    );
+    begin(&p, 2, payload.clone(), 404);
+    grant("c1-owner-reissued", 2, "/spec/c1/");
+    // C2 owns validation-generation invalidation after a grant is reissued.
+    assert_eq!(begin(&p, 2, payload, 200)["id"], first["id"]);
+}
+
+#[test]
+fn staged_quotas_reserve_project_and_principal_capacity() {
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    let begin = |actor, index, status| {
+        p.check(
+            actor,
+            "POST",
+            STAGE,
+            Some(json!({
+                "destination": "/spec/quota/", "source": format!("fixture-{actor}-{index}"),
+                "expected_version": 0, "manifest": "54495852444631310000000000000000",
+            })),
+            status,
+        )
+    };
+    for actor in 2..=6 {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("quota-{actor}"), "parent_id":"root-spec",
+                "recipient":common::pubkey(actor), "branch":"/spec/quota/",
+                "actions":["read", "write"], "delegable":false,
+            })),
+            201,
+        );
+    }
+    let mut first = None;
+    for actor in 2..=5 {
+        for index in 0..4 {
+            let row = begin(actor, index, 200);
+            if (actor, index) == (2, 0) {
+                first = Some(row);
+            }
+        }
+        begin(actor, 4, 429);
+    }
+    let first = first.unwrap();
+    assert_eq!(begin(2, 0, 200)["id"], first["id"]);
+    begin(6, 0, 429);
+    let aborted = format!("{STAGE}/{}/abort", first["id"].as_str().unwrap());
+    p.check(2, "POST", &aborted, None, 200);
+    begin(6, 0, 200);
+}
+
+#[test]
+fn staged_obsolete_automatic_transfers_release_owner_and_project_slots() {
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/spec/obsolete/";
+    let begin = |actor, index, status| {
+        p.check(
+            actor,
+            "POST",
+            STAGE,
+            Some(json!({
+                "destination":destination, "source":format!("obsolete-{actor}-{index}"),
+                "expected_version":0, "manifest":"54495852444631310000000000000000",
+            })),
+            status,
+        )
+    };
+    for actor in 2..=6 {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("obsolete-{actor}"), "parent_id":"root-spec",
+                "recipient":common::pubkey(actor), "branch":destination,
+                "actions":["read", "write"], "delegable":false,
+            })),
+            201,
+        );
+    }
+    for actor in 2..=5 {
+        for index in 0..4 {
+            begin(actor, index, 200);
+        }
+    }
+    begin(2, 4, 429);
+    begin(6, 0, 429);
+    for source in ["obsolete-2-0", "obsolete-3-0"] {
+        p.check(
+            1,
+            "POST",
+            "/imports",
+            Some(envelope(
+                "turtle",
+                destination,
+                source,
+                "<urn:s> <urn:p> <urn:new> .",
+            )),
+            200,
+        );
+    }
+    begin(6, 0, 200);
+    begin(2, 4, 200);
+    begin(6, 1, 429);
+}
+
+#[test]
+fn staged_quotas_charge_declared_bytes_before_parts_arrive() {
+    use sha2::{Digest, Sha256};
+
+    const STAGE: &str = "/imports/rdf-stage";
+    // Eight reservations fit in 256 MiB. Nine exceed that quota even though
+    // the fixture sends no parts and has fewer than sixteen active uploads.
+    let mut manifest = b"TIXRDF11".to_vec();
+    manifest.extend(0u32.to_be_bytes());
+    manifest.extend(670u32.to_be_bytes());
+    let mut descriptor = Vec::new();
+    descriptor.extend((48 * 1024u32).to_be_bytes());
+    descriptor.extend(1u32.to_be_bytes());
+    descriptor.extend(Sha256::digest(vec![0; 48 * 1024]));
+    manifest.extend(descriptor.repeat(670));
+    let encoded = manifest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let p = Project::new();
+    p.bootstrap();
+    for actor in 2..=4 {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":format!("bytes-{actor}"), "parent_id":"root-spec",
+                "recipient":common::pubkey(actor), "branch":"/spec/quota/",
+                "actions":["read", "write"], "delegable":false,
+            })),
+            201,
+        );
+    }
+    for index in 0..9 {
+        p.check(
+            2 + index / 4,
+            "POST",
+            STAGE,
+            Some(json!({
+                "destination":"/spec/quota/", "source":format!("bytes-{index}"),
+                "expected_version":0, "manifest":encoded,
+            })),
+            if index < 8 { 200 } else { 429 },
+        );
+    }
+}
+
+#[test]
+fn staged_numbered_parts_preserve_exact_signed_bytes() {
+    use sha2::{Digest, Sha256};
+
+    const STAGE: &str = "/imports/rdf-stage";
+    const LIMIT: usize = 48 * 1024;
+    let p = Project::new();
+    p.bootstrap();
+    let prefix = b"<urn:s> <urn:p> \"";
+    let suffix = b"\" .\n";
+    let literal_bytes = LIMIT - prefix.len() - suffix.len();
+    // Each byte of U+0800 needs three decimal digits in the Worker and
+    // signing broker JSON arrays. Fill the last bytes without splitting it.
+    let mut part = prefix.to_vec();
+    part.extend("\u{0800}".repeat(literal_bytes / 3).as_bytes());
+    part.extend([b'x'].repeat(literal_bytes % 3));
+    part.extend(suffix);
+    assert_eq!(part.len(), LIMIT);
+
+    let mut manifest = b"TIXRDF11".to_vec();
+    manifest.extend(0u32.to_be_bytes());
+    manifest.extend(1u32.to_be_bytes());
+    manifest.extend((part.len() as u32).to_be_bytes());
+    manifest.extend(1u32.to_be_bytes());
+    manifest.extend(Sha256::digest(&part));
+    let encoded = manifest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let opened = p.check(1, "POST", STAGE, Some(json!({
+        "destination":"/spec/boundary/", "source":"raw", "expected_version":0, "manifest":encoded,
+    })), 200);
+    let stage = format!("{STAGE}/{}", opened["id"].as_str().unwrap());
+    let route = format!("{stage}/parts/0");
+    let part_status = |route: &str, bytes: &[u8]| {
+        let auth = p.signed(1, "POST", route, bytes);
+        p.send("POST", route, bytes, Some(&auth)).0
+    };
+    assert_eq!(part_status(&format!("{stage}/parts/00"), &part), 400);
+    assert_eq!(part_status(&format!("{stage}/parts/1"), &part), 400);
+    let mut changed = part.clone();
+    changed[5] = b'i';
+    assert_eq!(part_status(&route, &changed), 409);
+    let sig_for_original = p.signed(1, "POST", &route, &part);
+    assert_eq!(
+        p.send("POST", &route, &changed, Some(&sig_for_original)).0,
+        401
+    );
+    assert_eq!(p.check(1, "GET", &stage, None, 200)["missing"], json!([0]));
+    let first = p.send("POST", &route, &part, Some(&sig_for_original));
+    assert_eq!(first.0, 200);
+    let (status, replay) = p.send("POST", &route, &part, Some(&sig_for_original));
+    assert_eq!(status, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&replay).unwrap()["missing"],
+        json!([])
+    );
+    let mut over = part.clone();
+    over.push(b'\n');
+    assert_eq!(part_status(&route, &over), 413);
+    assert_eq!(part_status(&route, &part), 200);
+    let committed = p.check(1, "POST", &format!("{stage}/commit"), None, 200);
+    assert_eq!(committed["version"], 1);
+    let exported = p.check(
+        1,
+        "POST",
+        &format!("{STAGE}/read"),
+        Some(json!({
+            "destination":"/spec/boundary/", "source":"raw", "version":1, "part":0,
+        })),
+        200,
+    );
+    assert_eq!(exported["turtle"].as_str().unwrap().as_bytes(), part);
+}
+
+#[test]
+fn staged_advance_is_scoped_and_leaves_publication_invisible() {
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    let binding = json!({"destination":"/spec/advance/", "source":"progress"});
+    let mut begin = binding.clone();
+    begin["expected_version"] = json!(0);
+    begin["manifest"] = json!("54495852444631310000000000000000");
+    let opened = p.check(1, "POST", STAGE, Some(begin), 200);
+    let path = format!("{STAGE}/{}/advance", opened["id"].as_str().unwrap());
+    let unknown = format!("{STAGE}/{}/advance", "f".repeat(64));
+    assert_eq!(
+        p.check(2, "POST", &path, None, 404),
+        p.check(2, "POST", &unknown, None, 404),
+    );
+    let advanced = p.check(1, "POST", &path, None, 200);
+    assert_eq!(advanced["id"], opened["id"]);
+    assert_eq!(advanced["state"], "staged");
+    assert_eq!(advanced["missing"], json!([]));
+    assert_eq!(
+        p.check(1, "POST", &format!("{STAGE}/version"), Some(binding), 200)["version"],
+        0
+    );
+}
+
+#[test]
+fn staged_part_ingress_limit_is_route_specific() {
+    let project = Project::new();
+    project.bootstrap();
+    let upload = format!("/imports/rdf-stage/{}/parts/0", "0".repeat(64));
+    let request = |route: &str, body: &[u8]| {
+        let auth = project.signed(1, "POST", route, body);
+        project.send("POST", route, body, Some(&auth)).0
+    };
+    assert_eq!(request(&upload, &vec![b'x'; 48 * 1024]), 404);
+    assert_eq!(request(&upload, &vec![b'x'; 48 * 1024 + 1]), 413);
+
+    let mut begin = json!({
+        "destination": "/spec/c1/",
+        "source": "begin-limit",
+        "expected_version": 0,
+        "manifest": "54495852444631310000000000000000",
+    })
+    .to_string()
+    .into_bytes();
+    begin.resize(64 * 1024, b' ');
+    assert_eq!(request("/imports/rdf-stage", &begin), 200);
+    begin.push(b' ');
+    assert_eq!(request("/imports/rdf-stage", &begin), 413);
+}
+
+fn transfer_manifest(base: &str, count: u32, part_bytes: u32, statements: u32) -> String {
+    use std::fmt::Write;
+
+    let mut encoded = String::with_capacity(32 + 2 * base.len() + 80 * count as usize);
+    for byte in b"TIXRDF11"
+        .iter()
+        .copied()
+        .chain((base.len() as u32).to_be_bytes())
+        .chain(base.bytes())
+        .chain(count.to_be_bytes())
+    {
+        write!(encoded, "{byte:02x}").unwrap();
+    }
+    let descriptor = format!("{part_bytes:08x}{statements:08x}{}", "00".repeat(32));
+    encoded.push_str(&descriptor.repeat(count as usize));
+    encoded
+}
+
+#[test]
+fn staged_capabilities_describe_legacy_and_wire_limits() {
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    let caps = p.check(1, "GET", STAGE, None, 200);
+    assert_eq!(caps["protocol"], "rdf-stage-v1");
+    assert_eq!(caps["max_parts"], 64);
+    assert_eq!(caps["max_bytes"], 2 * 1024 * 1024);
+    assert_eq!(caps["max_statements"], 8192);
+    assert_eq!(caps["max_part_bytes"], 48 * 1024);
+    assert_eq!(
+        caps["transfer_reservation"],
+        json!({
+            "max_reserved_bytes_per_transfer": 64 * 1024 * 1024,
+            "max_reserved_bytes_per_project": 256 * 1024 * 1024,
+            "max_open_per_principal": 4,
+            "max_open_per_project": 16,
+        })
+    );
+    assert_eq!(
+        caps["manifest_wire"],
+        json!({
+            "encoding": "lowercase_hex",
+            "max_begin_body_bytes": 65536,
+            "fixed_decoded_bytes": 16,
+            "decoded_bytes_per_part": 40,
+            "max_base_bytes": 4096,
+            "max_statements_per_part": 256,
+            "max_parts_upper_bound": 817,
+            "max_data_bytes_upper_bound": 40_157_184,
+        })
+    );
+    assert_eq!(
+        caps["single_request_publication"],
+        json!({
+            "max_parts": caps["max_parts"],
+            "max_bytes": caps["max_bytes"],
+            "max_statements": caps["max_statements"],
+            "max_local_spec_links": 2048,
+        })
+    );
+
+    let wire = &caps["manifest_wire"];
+    let limit = |key: &str| wire[key].as_u64().unwrap() as u32;
+    let part_bytes = caps["max_part_bytes"].as_u64().unwrap() as u32;
+    let statements = limit("max_statements_per_part");
+    let begin = |base: &str, count, bytes, statements| {
+        json!({
+            "destination": "/spec/",
+            "source": "a",
+            "expected_version": 0,
+            "manifest": transfer_manifest(base, count, bytes, statements),
+        })
+    };
+    let parts_for_base = |base: &str| {
+        let envelope = begin(base, 0, part_bytes, statements);
+        assert_eq!(
+            envelope["manifest"].as_str().unwrap().len(),
+            2 * (limit("fixed_decoded_bytes") as usize + base.len())
+        );
+        (limit("max_begin_body_bytes") - envelope.to_string().len() as u32)
+            / (2 * limit("decoded_bytes_per_part"))
+    };
+    let max_parts = parts_for_base("");
+    assert_eq!(max_parts, limit("max_parts_upper_bound"));
+    assert_eq!(max_parts * part_bytes, limit("max_data_bytes_upper_bound"));
+    let base = format!("urn:{}", "x".repeat(limit("max_base_bytes") as usize - 4));
+    assert_eq!(parts_for_base(&base), 715);
+    for base in ["", &base] {
+        let parts = parts_for_base(base);
+        let body = begin(base, parts, part_bytes, statements);
+        assert_eq!(
+            body["manifest"].as_str().unwrap().len(),
+            2 * (limit("fixed_decoded_bytes") as usize
+                + base.len()
+                + parts as usize * limit("decoded_bytes_per_part") as usize)
+        );
+        let opened = p.check(1, "POST", STAGE, Some(body), 200);
+        assert_eq!(opened["missing"].as_array().unwrap().len(), parts as usize);
+        p.check(
+            1,
+            "POST",
+            STAGE,
+            Some(begin(base, parts + 1, part_bytes, statements)),
+            413,
+        );
+        let path = format!("{STAGE}/{}", opened["id"].as_str().unwrap());
+        p.check(1, "POST", &format!("{path}/commit"), None, 413);
+        p.check(1, "POST", &format!("{path}/abort"), None, 200);
+    }
+    for body in [
+        begin(&(base + "x"), 0, part_bytes, statements),
+        begin("", 1, part_bytes + 1, statements),
+        begin("", 1, part_bytes, statements + 1),
+    ] {
+        p.check(1, "POST", STAGE, Some(body), 400);
+    }
+
+    // A commit at each preflight ceiling reaches the missing-parts check.
+    // Increasing just that dimension must return the publication limit error.
+    let publication = &caps["single_request_publication"];
+    let max_parts = publication["max_parts"].as_u64().unwrap() as u32;
+    let max_bytes = publication["max_bytes"].as_u64().unwrap() as u32;
+    let max_statements = publication["max_statements"].as_u64().unwrap() as u32;
+    for (parts, bytes, statements, status) in [
+        (max_parts, 24, 1, 409),
+        (max_parts + 1, 24, 1, 413),
+        (max_parts, max_bytes / max_parts, 1, 409),
+        (max_parts, max_bytes / max_parts + 1, 1, 413),
+        (max_parts, 4096, max_statements / max_parts, 409),
+        (max_parts, 4096, max_statements / max_parts + 1, 413),
+    ] {
+        let opened = p.check(
+            1,
+            "POST",
+            STAGE,
+            Some(begin("", parts, bytes, statements)),
+            200,
+        );
+        let path = format!("{STAGE}/{}", opened["id"].as_str().unwrap());
+        let error = p.check(1, "POST", &format!("{path}/commit"), None, status);
+        let expected = if status == 413 {
+            "RDF publication exceeds staged limits"
+        } else {
+            "RDF publication has missing parts"
+        };
+        assert!(error.to_string().contains(expected), "{error}");
+        p.check(1, "POST", &format!("{path}/abort"), None, 200);
+    }
+}
+
+#[test]
+fn staged_publication_enforces_the_advertised_local_link_limit() {
+    use sha2::{Digest, Sha256};
+
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    let caps = p.check(1, "GET", STAGE, None, 200);
+    let links = caps["single_request_publication"]["max_local_spec_links"]
+        .as_u64()
+        .unwrap() as u32;
+    let per_part = caps["manifest_wire"]["max_statements_per_part"]
+        .as_u64()
+        .unwrap() as u32;
+    let project = p.0.rsplit('/').next().unwrap();
+    // Use distinct edges between 46 readable nodes to stay below the
+    // separate limit on the number of local node references.
+    const NODE_COUNT: u32 = 46;
+    for index in 0..NODE_COUNT {
+        p.check(
+            1,
+            "POST",
+            "/nodes",
+            Some(json!({
+                "id":format!("item-{index}"),
+                "path":format!("/spec/links/item-{index}/"),
+                "title":"Link fixture",
+            })),
+            201,
+        );
+    }
+    for (count, status) in [(links, 200), (links + 1, 413)] {
+        let part_count = count.div_ceil(per_part);
+        let mut manifest = transfer_manifest("", part_count, 1, 1);
+        let parts = (0..part_count)
+            .map(|part| {
+                let start = part * per_part;
+                let end = count.min(start + per_part);
+                let mut data = String::new();
+                for index in start..end {
+                    use std::fmt::Write;
+                    writeln!(
+                        data,
+                        "<urn:tixology:node:{project}:item-{}> <urn:tixology:relation:references> <urn:tixology:node:{project}:item-{}> .",
+                        index / NODE_COUNT,
+                        index % NODE_COUNT,
+                    )
+                    .unwrap();
+                }
+                assert!(data.len() <= caps["max_part_bytes"].as_u64().unwrap() as usize);
+                let digest = Sha256::digest(data.as_bytes());
+                let descriptor = 32 + part as usize * 80;
+                manifest.replace_range(
+                    descriptor..descriptor + 80,
+                    &format!("{:08x}{:08x}{digest:x}", data.len(), end - start),
+                );
+                data
+            })
+            .collect::<Vec<_>>();
+        let binding = json!({"destination":"/spec/", "source":format!("links-{count}")});
+        let mut begin = binding.clone();
+        begin["expected_version"] = json!(0);
+        begin["manifest"] = json!(manifest);
+        let opened = p.check(1, "POST", STAGE, Some(begin), 200);
+        let path = format!("{STAGE}/{}", opened["id"].as_str().unwrap());
+        for (part, data) in parts.iter().enumerate() {
+            let route = format!("{path}/parts/{part}");
+            let body = data.as_bytes();
+            let auth = p.signed(1, "POST", &route, body);
+            let (actual, result) = p.send("POST", &route, body, Some(&auth));
+            assert_eq!(actual, 200, "{result}");
+        }
+        let result = p.check(1, "POST", &format!("{path}/commit"), None, status);
+        if status == 413 {
+            assert!(
+                result
+                    .to_string()
+                    .contains("too many local specification links")
+            );
+            assert_eq!(
+                p.check(1, "POST", &format!("{STAGE}/version"), Some(binding), 200)["version"],
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn staged_quota_includes_metadata_at_the_declared_data_boundary() {
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"quota-partner", "parent_id":"root-spec",
+            "recipient":common::pubkey(2), "branch":"/spec/quota/",
+            "actions":["read", "write"], "delegable":false,
+        })),
+        201,
+    );
+    // Eight 32 MiB declarations would fill the project budget if the
+    // stored manifest, binding and per-part metadata were free.
+    let mut manifest = transfer_manifest("", 683, 49152, 1);
+    let last = manifest.len() - 80;
+    manifest.replace_range(last..last + 8, "00008000");
+    assert_eq!(682 * 49152 + 32768, 32 * 1024 * 1024);
+    for index in 0..8 {
+        p.check(
+            1 + index / 4,
+            "POST",
+            STAGE,
+            Some(json!({
+                "destination":"/spec/quota/", "source":format!("meta-{index}"),
+                "expected_version":0, "manifest":manifest,
+            })),
+            if index < 7 { 200 } else { 429 },
+        );
+    }
+}
+
+#[test]
+fn staged_source_version_change_blocks_part_upload_and_advance() {
+    const STAGE: &str = "/imports/rdf-stage";
+    let p = Project::new();
+    p.bootstrap();
+    let destination = "/spec/stale/";
+    let source = "version";
+    let part = b"<urn:s> <urn:p> <urn:o> .\n";
+    let mut manifest = transfer_manifest("", 1, part.len() as u32, 1);
+    let digest = manifest.len() - 64;
+    manifest.replace_range(
+        digest..,
+        &format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(part)),
+    );
+    // Explicit transfers stay available for this check while automatic
+    // transfers can be collected by the host's timer or alarm.
+    let begin = json!({
+        "destination":destination, "source":source, "expected_version":0,
+        "manifest":manifest, "operation":"check-stale-fences",
+    });
+    let opened = p.check(1, "POST", STAGE, Some(begin), 200);
+    let path = format!("{STAGE}/{}", opened["id"].as_str().unwrap());
+    p.check(
+        1,
+        "POST",
+        "/imports",
+        Some(envelope(
+            "turtle",
+            destination,
+            source,
+            "<urn:s> <urn:p> <urn:new> .",
+        )),
+        200,
+    );
+
+    let post = |actor, suffix: &str, body: &[u8]| {
+        let route = format!("{path}/{suffix}");
+        p.send(
+            "POST",
+            &route,
+            body,
+            Some(&p.signed(actor, "POST", &route, body)),
+        )
+    };
+    let outcomes = [
+        post(1, "parts/0", part),
+        post(1, "advance", b""),
+        post(1, "commit", b""),
+    ];
+    assert!(
+        outcomes
+            .iter()
+            .all(|(status, body)| *status == 409 && body.contains("RDF source version changed")),
+        "{outcomes:?}"
+    );
+    assert_eq!(post(2, "parts/0", part).0, 404);
+    assert_eq!(post(2, "advance", b"").0, 404);
+    assert_eq!(p.check(1, "GET", &path, None, 200), opened);
+    p.check(1, "POST", &format!("{path}/abort"), None, 200);
+}

@@ -36,12 +36,25 @@ fn activate_preview(conn: &Connection, digest: &str, version: &str) {
 fn start_build(conn: &Connection, digest: &str) {
     builder_claim(conn, digest);
     let builder = lineage("builder-grant", "builder", "issuer", "issuer-root");
+    // Historical upgrade fixtures still insert starts before migration 51.
+    let has_transition: bool = conn.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM pragma_table_info('workflow_attempt_build_starts') WHERE name = 'transition'
+        )",
+        [],
+        |row| row.get(0),
+    ).unwrap();
+    let (column, value) = if has_transition {
+        (",transition", format!(",'{PREFIX}start-build-transition'"))
+    } else {
+        ("", String::new())
+    };
     conn.execute(
-        "INSERT INTO workflow_attempt_build_starts
+        &format!("INSERT INTO workflow_attempt_build_starts
          (task_id,attempt,role,generation,digest,work_revision,state,enrollment_event,lease_event,
-          actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at)
+          actor,grant_id,authority_lineage,event_id,idempotency_key,request_digest,recorded_at{column})
          VALUES ('work',1,?1,1,?2,7,?3,'enrollment','builder-claim','builder','builder-grant',?4,
-                 'start','start','request',1500000)",
+                 'start','start','request',1500000{value})"),
         params![
             format!("{PREFIX}builder"),
             digest,

@@ -596,3 +596,91 @@ fn isolated_managed_lease() {
         _ => panic!("unknown test action"),
     }
 }
+
+#[test]
+#[ignore = "requires the disposable signed host and input from qa/rdf_stage_lifecycle.py"]
+fn staged_rdf_signing_session() {
+    let origin = env::var("TIX_TEST_RDF_IPC_ORIGIN").unwrap();
+    let transfer = env::var("TIX_TEST_RDF_IPC_UPLOAD").unwrap();
+    let input = fs::read(env::var_os("TIX_TEST_RDF_IPC_INPUT").unwrap()).unwrap();
+    let part_size = tixology::rdf::packing::MAX_PART_BYTES;
+    assert_eq!(input.len(), 2 * part_size);
+
+    let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
+    let signer = Signer {
+        socket: PathBuf::new(),
+        capability: Zeroizing::new(hex::encode([17; 32])),
+        profile: Some("fixture".into()),
+        public_key: credentials.public_key().unwrap(),
+    };
+    let mut broker = Broker::new(
+        &credentials,
+        "fixture",
+        &signer.capability,
+        Target::new(Some(&origin), Some("rdf-revision-index")).unwrap(),
+    )
+    .unwrap();
+    let exchange = |broker: &mut Broker<'_>, action: &Action| {
+        let (client, server) = UnixStream::pair().unwrap();
+        thread::scope(|scope| {
+            let task = scope.spawn(|| broker.handle(server).unwrap());
+            let recovery = recovery::Deadline::new().attempt("signing_socket");
+            let result = signer.exchange_connected(
+                action,
+                &client,
+                Instant::now() + Duration::from_secs(5),
+                &recovery,
+            );
+            task.join().unwrap();
+            result
+        })
+    };
+    let route = |index: usize| {
+        format!("{origin}/projects/rdf-revision-index/imports/rdf-stage/{transfer}/parts/{index}")
+    };
+    for (index, part) in input.chunks_exact(part_size).enumerate() {
+        let url = route(index);
+        let action = Action::Sign {
+            url: url.clone(),
+            method: "POST".into(),
+            body: part.to_vec(),
+        };
+        let authorization = exchange(&mut broker, &action).unwrap().unwrap();
+        let response = ureq::post(&url)
+            .header("Authorization", authorization.as_str())
+            .header("Content-Type", "application/n-triples")
+            .send(part)
+            .unwrap();
+        assert_eq!(response.status(), 200);
+    }
+
+    let over_http_limit = Action::Sign {
+        url: route(0),
+        method: "POST".into(),
+        body: vec![240; MAX_BODY + 1],
+    };
+    let Err(error) = exchange(&mut broker, &over_http_limit) else {
+        panic!("broker accepted a body over its request limit");
+    };
+    assert_eq!(
+        error.1.to_string(),
+        "request body exceeds signing session limit"
+    );
+
+    let over_frame_limit = Action::Sign {
+        url: route(0),
+        method: "POST".into(),
+        body: vec![240; FRAME_LIMIT / 4 + 1],
+    };
+    let Err(error) = encode_frame(&Outbound {
+        capability: &signer.capability,
+        profile: signer.profile.as_deref(),
+        action: &over_frame_limit,
+    }) else {
+        panic!("client accepted a frame over its size limit");
+    };
+    assert_eq!(
+        error.1.to_string(),
+        "signing session message exceeds its size limit"
+    );
+}

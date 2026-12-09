@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{Failure, Operation};
+use crate::{Db, Failure, Operation};
 use tixology::rdf::packing::MAX_PART_STATEMENTS;
 
 const MAX_INDEX_BYTES: i64 = 128 * 1024 * 1024;
@@ -143,38 +143,7 @@ impl Operation<'_> {
 
     pub(super) fn sweep_rdf_index(&self) -> Result<(), Failure> {
         self.prune_rdf_head_history()?;
-        let Some(row) = self
-            .query(
-                "SELECT id FROM rdf_index_revisions WHERE retired=1 ORDER BY id LIMIT 1",
-                &[],
-            )?
-            .pop()
-        else {
-            return Ok(());
-        };
-        let args = [row["id"].clone()];
-        // The part trigger can delete at most one content row per reference.
-        // One sweep deletes at most 24 + 24 + 24 + 1 index rows.
-        self.query(
-            "DELETE FROM rdf_assertions WHERE revision=?1 AND (subject,predicate,object) IN (
-                SELECT subject,predicate,object FROM rdf_assertions WHERE revision=?1
-                ORDER BY subject,predicate,object LIMIT 24
-             )",
-            &args,
-        )?;
-        self.query(
-            "DELETE FROM rdf_index_parts WHERE revision=?1 AND part IN (
-                SELECT part FROM rdf_index_parts WHERE revision=?1 ORDER BY part LIMIT 24
-             )",
-            &args,
-        )?;
-        self.query(
-            "DELETE FROM rdf_index_revisions WHERE id=?1
-                AND NOT EXISTS (SELECT 1 FROM rdf_index_parts WHERE revision=?1)
-                AND NOT EXISTS (SELECT 1 FROM rdf_assertions WHERE revision=?1)",
-            &args,
-        )?;
-        Ok(())
+        sweep_retired_rdf_index(self.db, false)
     }
 
     pub(super) fn rdf_index_has_capacity(
@@ -351,4 +320,45 @@ fn index_charge(bytes: usize, rows: usize) -> usize {
     // Charge for transport, assertion B-trees and SQLite page overhead.
     // Duplicate statements and content sharing do not reduce the reservation.
     bytes * 8 + rows * 512
+}
+
+pub(super) fn sweep_retired_rdf_index(
+    db: &dyn Db,
+    only_expired_stages: bool,
+) -> Result<(), Failure> {
+    let query = |sql: &str, args: &[Value]| db.query(sql, args).map_err(|_| Failure::internal());
+    let Some(row) = query(
+        if only_expired_stages {
+            "SELECT id FROM rdf_index_revisions WHERE retired=1 AND stage_gc=1 ORDER BY id LIMIT 1"
+        } else {
+            "SELECT id FROM rdf_index_revisions WHERE retired=1 ORDER BY id LIMIT 1"
+        },
+        &[],
+    )?
+    .pop() else {
+        return Ok(());
+    };
+    let args = [row["id"].clone()];
+    // The part trigger can delete at most one content row per reference.
+    // One sweep deletes at most 24 + 24 + 24 + 1 index rows.
+    query(
+        "DELETE FROM rdf_assertions WHERE revision=?1 AND (subject,predicate,object) IN (
+                SELECT subject,predicate,object FROM rdf_assertions WHERE revision=?1
+                ORDER BY subject,predicate,object LIMIT 24
+             )",
+        &args,
+    )?;
+    query(
+        "DELETE FROM rdf_index_parts WHERE revision=?1 AND part IN (
+                SELECT part FROM rdf_index_parts WHERE revision=?1 ORDER BY part LIMIT 24
+             )",
+        &args,
+    )?;
+    query(
+        "DELETE FROM rdf_index_revisions WHERE id=?1
+                AND NOT EXISTS (SELECT 1 FROM rdf_index_parts WHERE revision=?1)
+                AND NOT EXISTS (SELECT 1 FROM rdf_assertions WHERE revision=?1)",
+        &args,
+    )?;
+    Ok(())
 }

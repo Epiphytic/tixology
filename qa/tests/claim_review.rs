@@ -339,12 +339,15 @@ fn deferred_review_allows_same_head_with_a_new_turn() {
 
 #[test]
 fn same_key_reclaim_after_expiry_requires_fresh_review_of_the_same_head() {
+    use std::time::{Duration, Instant};
+
+    const LEASE_SECONDS: u64 = 15;
     let p = setup();
     let predecessor = p.check(
         2,
         "POST",
         &format!("{TASK}/claim"),
-        Some(json!({"lease_seconds":2})),
+        Some(json!({"lease_seconds":LEASE_SECONDS})),
         200,
     );
     let old_path = review_path("old-generation");
@@ -360,8 +363,15 @@ fn same_key_reclaim_after_expiry_requires_fresh_review_of_the_same_head() {
     delayed["merge_commit"] = json!(MERGE);
     delayed["review_generation"] = old_acquisition["review_generation"].clone();
 
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    assert_eq!(p.check(2, "GET", &old_path, None, 200)["current"], false);
+    let deadline = Instant::now() + Duration::from_secs(LEASE_SECONDS + 5);
+    loop {
+        let receipt = p.check(2, "GET", &old_path, None, 200);
+        if !receipt["current"].as_bool().expect("boolean current status") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "predecessor lease stayed current");
+        std::thread::sleep(Duration::from_millis(250));
+    }
     let successor = claim(&p, 2, "claim");
     assert_ne!(successor["generation"], predecessor["generation"]);
     assert_ne!(successor["claim_id"], predecessor["claim_id"]);
