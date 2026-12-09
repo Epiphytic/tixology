@@ -234,7 +234,7 @@ impl Operation<'_> {
 
     fn revision_row(&self, id: &str, revision: i64) -> Result<Value, Failure> {
         self.query(
-            "SELECT revision, author, recorded_at, content FROM task_work_revisions
+            "SELECT revision, author, recorded_at, content, proposal_generation FROM task_work_revisions
              WHERE task_id = ?1 AND revision = ?2",
             &[json!(id), json!(revision)],
         )?
@@ -305,7 +305,11 @@ impl Operation<'_> {
         } else {
             revision.parse::<i64>().map_err(|_| not_found())?
         };
-        let mut result = self.visible_revision(&self.revision_row(id, revision)?)?;
+        let row = self.revision_row(id, revision)?;
+        let mut result = self.visible_revision(&row)?;
+        // An effective proposal retains the generation to which it was made.
+        // This lets the holder distinguish acknowledgment from a direct edit.
+        result["proposal_generation"] = row["proposal_generation"].clone();
         result["completion"] = self
             .query(
                 "SELECT generation, owner, completed_at FROM task_revision_completions

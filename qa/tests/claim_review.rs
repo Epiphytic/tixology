@@ -513,3 +513,179 @@ fn current_legacy_changes_requested_can_handoff_to_coordinator_without_consuming
     readiness(&p, &successor, "same-rejected-head", OLD_HEAD, 409);
     readiness(&p, &successor, "actual-rework", HEAD, 200);
 }
+
+#[test]
+fn rejected_head_replay_keeps_exact_lease_until_acknowledged_replacement() {
+    let p = setup();
+    let mut lease = claim(&p, 2, "claim");
+    let proposal = p.check(
+        1,
+        "PATCH",
+        "/nodes/reviewed",
+        Some(json!({
+            "revision":1,"title":"Revision 2 for independent review",
+        })),
+        200,
+    );
+    assert_eq!(proposal["pending_revision"]["revision"], 2);
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/ack"),
+        Some(json!({
+            "revision":2,"token":lease["token"],
+        })),
+        200,
+    );
+    lease["revision"] = json!(2);
+    readiness(&p, &lease, "legacy-rejected", OLD_HEAD, 200);
+    let path = review_path("legacy-rejected");
+    let acquired = acquire(
+        &p,
+        3,
+        &path,
+        acquire_input(&lease, OLD_HEAD, "review", 4),
+        200,
+    );
+    let mut change = review(&lease, OLD_HEAD, "changes_requested");
+    change["review_generation"] = acquired["review_generation"].clone();
+    let recorded = p.check(3, "POST", &path, Some(change), 200);
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    let receipt = p.check(
+        2,
+        "POST",
+        &format!("{TASK}/detached-review/hold"),
+        Some(hold_request(&lease, "legacy-hold", 1)),
+        200,
+    );
+    p.check(
+        1,
+        "POST",
+        &format!("{TASK}/detached-review/resume"),
+        Some(json!({
+            "operation_id":"coordinator-resume","handoff_operation_id":"legacy-hold",
+            "evidence":"Coordinator assigned actual rework",
+        })),
+        200,
+    );
+    let successor = claim(&p, 2, "claim");
+    assert_ne!(successor["generation"], lease["generation"]);
+    let detached = json!({
+        "token":successor["token"],"claim_id":successor["claim_id"],"generation":successor["generation"],
+        "revision":successor["revision"],"operation_id":"successor-submit","artifact_head":OLD_HEAD,
+        "evidence":"This formerly rejected artifact has not changed",
+    });
+    let submit = format!("{TASK}/detached-review/submit");
+    let missing = format!("{TASK}/detached-review/receipts/successor-submit");
+    let current_lease = || {
+        let status = p.check(2, "GET", &format!("{TASK}/status"), None, 200);
+        assert_eq!(status["status"], "claimed");
+        assert_eq!(status["claimant"], pubkey(2));
+        assert_eq!(status["generation"], successor["generation"]);
+        let intake = p.check(2, "GET", &format!("{TASK}/intake"), None, 200);
+        assert_eq!(intake["claim_id"], successor["claim_id"]);
+    };
+    let reject = || {
+        let error = p.check(2, "POST", &submit, Some(detached.clone()), 409);
+        assert_eq!(error["error"], "legacy review requires a new artifact head");
+        p.check(2, "GET", &missing, None, 404);
+        current_lease();
+    };
+    let effective = format!("{TASK}/revision/effective");
+    assert_eq!(successor["revision"], 2);
+    reject();
+    readiness(&p, &successor, "same-rejected-head", OLD_HEAD, 409);
+    let proposal = p.check(
+        1,
+        "PATCH",
+        "/nodes/reviewed",
+        Some(json!({
+            "revision":2,"document":{"artifact_head":HEAD},
+        })),
+        200,
+    );
+    assert_eq!(proposal["pending_revision"]["revision"], 3);
+    assert_eq!(p.check(2, "GET", &effective, None, 200)["revision"], 2);
+    reject();
+    let mut wrong_token = detached.clone();
+    wrong_token["token"] = lease["token"].clone();
+    assert_eq!(
+        p.check(2, "POST", &submit, Some(wrong_token), 409)["error"],
+        "lease is no longer current"
+    );
+
+    let mut replacement = detached.clone();
+    replacement["revision"] = json!(3);
+    replacement["operation_id"] = json!("replacement-submit");
+    replacement["artifact_head"] = json!(HEAD);
+    let replacement_receipt = format!("{TASK}/detached-review/receipts/replacement-submit");
+    p.check(2, "POST", &submit, Some(replacement.clone()), 409);
+    p.check(2, "GET", &replacement_receipt, None, 404);
+
+    let ack = json!({"revision":3,"token":successor["token"]});
+    p.check(6, "POST", &format!("{TASK}/ack"), Some(ack.clone()), 409);
+    let applied = p.check(2, "POST", &format!("{TASK}/ack"), Some(ack), 200);
+    assert_eq!(applied["revision"], 3);
+    assert_eq!(applied["pending_revision"], Value::Null);
+    let acknowledged = p.check(2, "GET", &effective, None, 200);
+    assert_eq!(acknowledged["revision"], 3);
+    assert_eq!(acknowledged["author"], pubkey(1));
+    assert_eq!(acknowledged["proposal_generation"], successor["generation"]);
+    assert_eq!(acknowledged["task"]["document"]["artifact_head"], HEAD);
+    reject();
+
+    let competing = p.check(
+        1,
+        "PATCH",
+        "/nodes/reviewed",
+        Some(json!({"revision":3,"title":"Additional coordinator proposal"})),
+        200,
+    );
+    assert_eq!(competing["pending_revision"]["revision"], 4);
+    let blocked = p.check(2, "POST", &submit, Some(replacement.clone()), 409);
+    assert_eq!(
+        blocked["error"],
+        "detached review ticket revision is no longer current"
+    );
+    p.check(2, "GET", &replacement_receipt, None, 404);
+    current_lease();
+    let withdrawn = p.check(
+        1,
+        "POST",
+        &format!("{TASK}/withdraw"),
+        Some(json!({"revision":4})),
+        200,
+    );
+    assert_eq!(withdrawn["revision"], 3);
+    assert_eq!(withdrawn["pending_revision"], Value::Null);
+    current_lease();
+
+    let accepted = p.check(2, "POST", &submit, Some(replacement.clone()), 200);
+    assert_eq!(accepted["released"], true);
+    assert_eq!(accepted["task_id"], "reviewed");
+    assert_eq!(accepted["operation_id"], "replacement-submit");
+    assert_eq!(accepted["claim_id"], successor["claim_id"]);
+    assert_eq!(accepted["generation"], successor["generation"]);
+    assert_eq!(accepted["owner"], pubkey(2));
+    assert_eq!(accepted["revision"], 3);
+    assert_eq!(accepted["artifact_head"], HEAD);
+    assert_eq!(
+        p.check(2, "POST", &submit, Some(replacement), 200),
+        accepted
+    );
+    assert_eq!(p.check(2, "GET", &replacement_receipt, None, 200), accepted);
+    p.check(2, "GET", &missing, None, 404);
+    assert_eq!(
+        p.check(
+            2,
+            "GET",
+            &format!("{TASK}/detached-review/receipts/legacy-hold"),
+            None,
+            200
+        ),
+        receipt
+    );
+    let legacy = p.check(1, "GET", &path, None, 200);
+    assert_eq!(legacy["disposition"], recorded["disposition"]);
+    assert_eq!(legacy["consumed_at"], Value::Null);
+}
