@@ -5682,7 +5682,9 @@ v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml
 
 :workflowLifecyclePreviewPackagesChange a pr:;
 no: 138; :url <pull/138>; s: 'open';
-ev: <pull/138/files>, c:ddae5ac4961f3f5ea5187163e5090c520e9b059b;
+ev: <pull/138/files>, c:ddae5ac4961f3f5ea5187163e5090c520e9b059b,
+  <pull/138#pullrequestreview-6258463882>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1419>;
 v: 'Native W2a turn 1416 reports 45 transitions per pin in the two preview packages. On native SQLite and local workerd both package versions were rejected at admission before intake. The accepted test evidence qualifies package selection and pre-intake rejection.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1415>;
 l: 'Qualify two versioned workflow lifecycle packages';
@@ -5700,5 +5702,6 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/
   b:crates\/workflow\/tests\/approval_gate_guard.rs, b:crates\/workflow\/tests\/lifecycle_conformance.rs,
   b:crates\/cli\/Cargo.toml, b:crates\/cli\/tests\/workflow.rs, st:, ht:, ot:;
 v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview. The tests use one digest per intake. They check closeout with the approval gate disabled, closeout after approval, and rework after rejection. They also check declared boundary fixtures for stale revisions, repeated request identities, expired leases and the applicable approval policy.';
+v: 'The review correction adds selector tests for both packages. Each test changes one approval input with the other inputs valid. The tests check the independent reviewer and approval gate guards. They check each required evidence item for these transitions and rejection with no available rework.';
 v: 'Run cargo test --locked --offline --manifest-path crates/cli/Cargo.toml --test workflow. Repeat with --features workflow-role-preview to test CLI validation with the preview parser.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.

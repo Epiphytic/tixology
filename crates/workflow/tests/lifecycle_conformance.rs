@@ -417,6 +417,74 @@ mod preview {
                     .id(),
                 edge.id
             );
+            use Evidence::{
+                ApprovedTaskAuthorization, TaskAuthorizationDecision, TaskAuthorizationRequest,
+                TechnicalReview,
+            };
+            let required: &[Evidence] = match edge.id.strip_prefix(BUILD) {
+                Some("approve-technical-with-gate-transition") => &[TechnicalReview],
+                Some("request-approval-transition") => &[TaskAuthorizationRequest],
+                Some("approve-task-transition") => {
+                    &[TaskAuthorizationDecision, ApprovedTaskAuthorization]
+                }
+                Some("reject-task-transition") => &[TaskAuthorizationDecision],
+                _ => &[],
+            };
+            if !required.is_empty() {
+                let mut invalid_facts = vec![(
+                    "independent reviewer",
+                    Facts {
+                        independent_reviewer: false,
+                        ..facts
+                    },
+                )];
+                if edge.event != iri("approve-technical") {
+                    invalid_facts.push((
+                        "enabled approval gate",
+                        Facts {
+                            approval_gate_enabled: false,
+                            ..facts
+                        },
+                    ));
+                }
+                if edge.event == iri("reject-task") {
+                    invalid_facts.push((
+                        "available rework",
+                        Facts {
+                            rework_available: false,
+                            ..facts
+                        },
+                    ));
+                }
+                for (missing, invalid) in invalid_facts {
+                    assert_eq!(
+                        select(state, event, invalid).map(|chosen| chosen.id()),
+                        Err(Denied::Guard),
+                        "{} without {missing}",
+                        edge.id
+                    );
+                }
+                let evidence = required.iter().copied().collect();
+                assert_eq!(
+                    package
+                        .evaluate_event(state, event, facts, &evidence)
+                        .unwrap()
+                        .id(),
+                    edge.id
+                );
+                for missing in required {
+                    let mut incomplete = evidence.clone();
+                    incomplete.remove(missing);
+                    assert_eq!(
+                        package
+                            .evaluate_event(state, event, facts, &incomplete)
+                            .map(|chosen| chosen.id()),
+                        Err(Denied::Evidence),
+                        "{} without {missing:?}",
+                        edge.id
+                    );
+                }
+            }
             for invalid in [
                 SelectionEvent {
                     revision: 6,
