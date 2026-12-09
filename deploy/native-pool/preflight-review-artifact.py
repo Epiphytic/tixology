@@ -25,18 +25,25 @@ def main():
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="native-pool-review-preflight-") as tmp:
         stage = Path(tmp)
+        original = stage / "original"
+        original.mkdir()
         for name, expected in BASELINE.items():
             source = (options.baseline / name).read_bytes()
             if sha256(source).hexdigest() != expected:
                 parser.exit(1, f"Baseline digest differs for {name}\n")
             (stage / name).write_bytes(source)
+            (original / name).write_bytes(source)
         shutil.copyfile(HELPER, stage / HELPER.name)
         subprocess.run(["git", "apply", "--check", str(PATCH)], cwd=stage, check=True)
         subprocess.run(["git", "apply", str(PATCH)], cwd=stage, check=True)
         listener = stage / "implementation.py"
         for source in stage.glob("*.py"):
             compile(source.read_bytes(), str(source), "exec")
-        env = {**os.environ, "NATIVE_POOL_IMPLEMENTATION": str(listener)}
+        env = {
+            **os.environ,
+            "NATIVE_POOL_IMPLEMENTATION": str(listener),
+            "NATIVE_POOL_ORIGINAL_IMPLEMENTATION": str(original / listener.name),
+        }
         subprocess.run([sys.executable, str(REPO / "qa/test_native_pool_review_artifact.py"), "-v"],
                        cwd=stage, env=env, check=True)
         for source in (listener, stage / HELPER.name):

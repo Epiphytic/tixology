@@ -33,13 +33,14 @@
      work=path/"work"
 -    checkout_branch=run(["git","branch","--show-current"],work).strip()
 -    head=run(["git","rev-parse","HEAD"],work).strip()
-     candidates=sorted((path/"loop").glob("claim-*/binding.json"),key=lambda p:p.stat().st_mtime,reverse=True)
+-    candidates=sorted((path/"loop").glob("claim-*/binding.json"),key=lambda p:p.stat().st_mtime,reverse=True)
 -    if not candidates or not re.fullmatch(r"[0-9a-f]{40}",head):
++    candidates=sorted((path/"loop").glob("claim-*/binding.json"),key=lambda p:p.stat().st_mtime,reverse=True)
 +    if not candidates:
          return
      binding=json.loads(candidates[0].read_text())
      ticket=binding["ticket"]
-@@ -258,130 +257,207 @@
+@@ -258,130 +257,240 @@
          path_claim=context.get("path","")
          if path_claim and not path_claim.startswith(project.POOL):
              return
@@ -73,7 +74,10 @@
 -    generation=current.get("generation","")
 -    claim=binding.get("claim","")
 -    if not re.fullmatch(r"[a-f0-9]{64}",generation) or not re.fullmatch(r"[a-f0-9]{64}",claim):
--        return
++    owner=current["claimant"]
++    generation=current.get("generation")
++    if not isinstance(generation,str) or not re.fullmatch(r"[a-f0-9]{64}",generation):
+         return
 -    marker=max((item for item in markers if item.get("owner")==current["claimant"]
 -                and item.get("claim_id")==claim and item.get("state")=="in_progress"
 -                and f"Claim generation: {generation}" in (item.get("comment") or "")),
@@ -91,11 +95,8 @@
 -        if (selected.get("mode")!="structured"
 -            or (selected.get("ticket"),selected.get("generation"),selected.get("claim"))!=(ticket,generation,claim)):
 -            raise native.ReviewUnavailable("claim protocol record differs from live binding")
-+    owner=current["claimant"]
-+    generation=current.get("generation")
-+    if not isinstance(generation,str) or not re.fullmatch(r"[a-f0-9]{64}",generation):
-+        return
 +    eligible=[item for item in comments if item.get("owner")==owner]
++    marker=None
 +    if structured:
 +        selected=json.loads(protocol.read_text())
 +        if (selected.get("project")!="tixology" or selected.get("path")!=current.get("path")
@@ -112,31 +113,35 @@
          native.require(ticket,generation)
 -        if not re.fullmatch(r"review-ready:[a-f0-9]{64}",marker.get("turn_id") or ""):
 -            event("local_review_deferred",ticket=ticket,head=head,reason="native_readiness_required")
--            return
 +        marker=max((item for item in eligible if item.get("kind")=="turn_update"
 +                    and item.get("task_id")==ticket and item.get("review_ready") is not None),
 +                   key=lambda item:item["sequence"],default=None)
-+        if marker is None:
-+            return
-+        head=signed_marker_head(marker,generation)
++        if marker is not None:
++            head=signed_marker_head(marker,generation)
 +    checkout_branch=run(["git","branch","--show-current"],work).strip()
 +    checkout_head=run(["git","rev-parse","HEAD"],work).strip()
 +    branch=checkout_branch or f"fix/native-build-pool/{ticket}"
-+    if not structured:
++    if marker is None:
 +        head=checkout_head
 +        if not re.fullmatch(r"[0-9a-f]{40}",head):
-+            return
+             return
 +        marker=max((item for item in eligible if head in (item.get("comment") or "")
 +                    and ready_line.search(item.get("comment") or "")
++                    and (not structured or item.get("review_ready") is None)
 +                    and f"Claim generation: {generation}" in (item.get("comment") or "")),
 +                   key=lambda item:item.get("sequence",0),default=None)
 +        if marker is None:
++            return
++        if structured:
++            audit_legacy_submission(slot,ticket,owner,claim,generation,head,marker)
 +            return
 +
      suffix=native.receipt_suffix(marker.get("turn_id")) if native.config() else ""
 -    if not suffix and native.required(ticket,generation):
 -        event("local_review_deferred",ticket=ticket,head=head,reason="native_readiness_already_bound")
 +    if not suffix and (structured or native.required(ticket,generation)):
++        event("local_review_deferred",ticket=ticket,slot=slot,head=head,generation=generation,
++              signed_comment_sequence=marker.get("sequence"),reason="native_readiness_already_bound")
          return
      receipt=HOME/f"local-{ticket}-{head}-{generation}{suffix}.json"
      if receipt.exists():
@@ -168,6 +173,33 @@
 -    base=run(["git","merge-base",before,head]).strip()
 +    review_local_candidate(slot,ticket,owner,generation,head,branch,marker,readiness,receipt,run,
 +                           work=work,checkout_branch=checkout_branch)
++
++
++def audit_legacy_submission(slot,ticket,owner,claim,generation,head,marker):
++    # A legacy comment can identify an audit entry for the slot head only.
++    turn=marker.get("turn_id")
++    suffix=native.receipt_suffix(turn)
++    fields=dict(ticket=ticket,slot=slot,head=head,generation=generation,
++                signed_comment_sequence=marker.get("sequence"))
++    if not suffix:
++        event("local_review_deferred",**fields,reason="native_readiness_required")
++        return
++    receipt=HOME/f"local-{ticket}-{head}-{generation}{suffix}.json"
++    try:
++        prior=json.loads(receipt.read_text())
++    except (FileNotFoundError,ValueError):
++        prior=None
++    if isinstance(prior,dict) and all(prior.get(key)==value for key,value in fields.items()):
++        readiness=prior.get("native_review")
++        binding=dict(turn_id=turn,owner=owner,claim_id=claim,generation=generation,artifact_head=head)
++        revision=readiness.get("revision") if isinstance(readiness,dict) else None
++        if (prior.get("claimant")==owner and isinstance(readiness,dict)
++                and type(revision) is int and revision>=1
++                and all(readiness.get(key)==value for key,value in binding.items())):
++            event("local_review_reconciled",**fields,turn_id=turn,receipt=receipt.name,
++                  reason="existing_native_review_receipt")
++            return
++    event("local_review_deferred",**fields,turn_id=turn,reason="signed_artifact_required")
 +
 +
 +def signed_marker_head(marker,generation):

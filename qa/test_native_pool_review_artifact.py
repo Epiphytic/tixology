@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 LISTENER = os.environ.get("NATIVE_POOL_IMPLEMENTATION")
+ORIGINAL_LISTENER = os.environ.get("NATIVE_POOL_ORIGINAL_IMPLEMENTATION")
 TICKET = "workflow-handoffs-2a"
 TASK_PATH = "/task/workflow-handoffs/2/workflow-handoffs-2a/"
 OWNER = "a" * 64
@@ -87,16 +88,8 @@ class ListenerTest(unittest.TestCase):
         self.branch_policy = root / "implementation-branches.json"
         self.branch_policy.write_text(json.dumps({TICKET: [BRANCH]}))
 
-        path = Path(LISTENER).resolve()
-        sys.path.insert(0, str(path.parent))
-        self.addCleanup(sys.path.remove, str(path.parent))
-        spec = importlib.util.spec_from_file_location("operator_implementation", path)
-        self.operator = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.operator)
+        self.operator = self.load_listener(LISTENER)
         native = self.operator.native
-        self.install(self.operator, HOME=self.receipt_home, REPO=self.work, SLOTS=root,
-                     run=self.run_command, signed=self.signed,
-                     event=lambda name, **values: self.events.append((name, values)))
         self.install(self.operator.project, task=lambda _: self.route,
                      plugin_sources=lambda: {"reviewed-fixture"})
         self.install(native, config=lambda: {"public_key": "e" * 64},
@@ -112,6 +105,18 @@ class ListenerTest(unittest.TestCase):
             return original_run(args, **kw)
 
         self.install(self.operator.subprocess, run=run_process)
+
+    def load_listener(self, source):
+        path = Path(source).resolve()
+        sys.path.insert(0, str(path.parent))
+        self.addCleanup(sys.path.remove, str(path.parent))
+        spec = importlib.util.spec_from_file_location("operator_implementation", path)
+        operator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(operator)
+        self.install(operator, HOME=self.receipt_home, REPO=self.work, SLOTS=self.slot.parent,
+                     run=self.run_command, signed=self.signed,
+                     event=lambda name, **values: self.events.append((name, values)))
+        return operator
 
     def install(self, obj, **values):
         changes = patch.multiple(obj, **values)
@@ -178,6 +183,29 @@ class ListenerTest(unittest.TestCase):
             self.scan()
         self.no_review()
 
+    def test_revoked_before_start_after_initial_readiness_match(self):
+        request = self.operator.native.request
+
+        def revoke_after_first_read(*args):
+            result = request(*args)
+            self.readiness["disposition"] = {"decision": "deferred"}
+            return result
+
+        with patch.object(self.operator.native, "request", revoke_after_first_read):
+            with self.assertRaises(self.operator.native.ReviewUnavailable):
+                self.scan()
+        self.assertEqual(len(self.probes), 2)
+        self.no_review()
+        self.assertEqual(self.receipts(), [])
+
+    def test_revoked_before_first_read(self):
+        self.readiness["disposition"] = {"decision": "deferred"}
+        with self.assertRaises(self.operator.native.ReviewUnavailable):
+            self.scan()
+        self.assertEqual(len(self.probes), 1)
+        self.no_review()
+        self.assertEqual(self.receipts(), [])
+
     def test_wrong_readiness_owner_or_generation_is_rejected(self):
         for key in ("owner", "generation", "claim_id"):
             with self.subTest(key=key):
@@ -239,6 +267,22 @@ class ListenerTest(unittest.TestCase):
         self.scan()
         self.no_review()
 
+    def test_group_writable_branch_policy_is_rejected(self):
+        self.branch_policy.chmod(0o664)
+        with self.assertRaises(ValueError):
+            self.scan()
+        self.no_review()
+        self.assertEqual(self.receipts(), [])
+
+    def test_ambiguous_matching_pull_requests_defer_review(self):
+        self.prs.append(dict(self.prs[0], number=111))
+        self.git(self.remote, "update-ref", "refs/pull/111/head", self.head)
+        self.scan()
+        self.no_review()
+        self.assertEqual(self.receipts(), [])
+        self.assertEqual([row["reason"] for _, row in self.events],
+                         ["exact_hosted_artifact_unavailable"])
+
     def test_receipt_skips_repeat_lookup_after_disposition(self):
         self.scan()
         reads = len(self.probes)
@@ -277,6 +321,114 @@ class ListenerTest(unittest.TestCase):
         self.scan()
         self.no_review()
         self.assertEqual(self.probes, [])
+
+    @unittest.skipUnless(ORIGINAL_LISTENER, "set NATIVE_POOL_ORIGINAL_IMPLEMENTATION for upgrade tests")
+    def test_unfinished_legacy_submission_defers_then_rollback_can_review(self):
+        original = self.load_listener(ORIGINAL_LISTENER)
+        del self.marker["review_ready"]
+        self.git(self.work, "switch", "-q", BRANCH)
+        self.scan()
+        self.no_review()
+        self.assertEqual(self.probes, [])
+        self.assertEqual(self.receipts(), [])
+        self.assertEqual(self.events, [("local_review_deferred", dict(
+            ticket=TICKET, slot="slot-2", head=self.head, generation=GENERATION,
+            signed_comment_sequence=1080, turn_id=TURN, reason="signed_artifact_required",
+        ))])
+
+        original.local_candidate("slot-2")
+        self.assertEqual(self.tests, [self.head])
+        self.assertEqual(self.receipts()[0]["native_review"]["turn_id"], TURN)
+        original.local_candidate("slot-2")
+        self.assertEqual(self.tests, [self.head])
+
+    @unittest.skipUnless(ORIGINAL_LISTENER, "set NATIVE_POOL_ORIGINAL_IMPLEMENTATION for upgrade tests")
+    def test_exact_legacy_receipt_is_reconciled_on_upgrade_and_rollback(self):
+        original = self.load_listener(ORIGINAL_LISTENER)
+        del self.marker["review_ready"]
+        self.git(self.work, "switch", "-q", BRANCH)
+        original.local_candidate("slot-2")
+        prior = self.receipts()
+        self.assertEqual(prior[0]["native_review"]["turn_id"], TURN)
+        self.events.clear()
+        self.probes.clear()
+
+        self.scan()
+        self.assertEqual(self.events, [("local_review_reconciled", dict(
+            ticket=TICKET, slot="slot-2", head=self.head, generation=GENERATION,
+            signed_comment_sequence=1080, turn_id=TURN,
+            reason="existing_native_review_receipt",
+            receipt=f"local-{TICKET}-{self.head}-{GENERATION}-native-{'d' * 64}.json",
+        ))])
+        original.local_candidate("slot-2")
+        self.assertEqual(self.probes, [])
+        self.assertEqual(self.receipts(), prior)
+        self.assertEqual(self.tests, [self.head])
+
+    @unittest.skipUnless(ORIGINAL_LISTENER, "set NATIVE_POOL_ORIGINAL_IMPLEMENTATION for upgrade tests")
+    def test_legacy_receipt_for_another_submission_does_not_reconcile(self):
+        original = self.load_listener(ORIGINAL_LISTENER)
+        del self.marker["review_ready"]
+        self.git(self.work, "switch", "-q", BRANCH)
+        original.local_candidate("slot-2")
+        self.marker["sequence"] += 1
+        prior = self.receipts()
+        self.events.clear()
+
+        self.scan()
+        self.assertEqual([(event, row["reason"]) for event, row in self.events],
+                         [("local_review_deferred", "signed_artifact_required")])
+        self.assertEqual(self.receipts(), prior)
+        self.assertEqual(self.tests, [self.head])
+
+    @unittest.skipUnless(ORIGINAL_LISTENER, "set NATIVE_POOL_ORIGINAL_IMPLEMENTATION for upgrade tests")
+    def test_legacy_receipt_with_invalid_readiness_revision_does_not_reconcile(self):
+        original = self.load_listener(ORIGINAL_LISTENER)
+        del self.marker["review_ready"]
+        self.git(self.work, "switch", "-q", BRANCH)
+        original.local_candidate("slot-2")
+        receipt, = self.receipt_home.glob("local-*.json")
+        prior, = self.receipts()
+        del prior["native_review"]["revision"]
+        receipt.write_text(json.dumps(prior))
+        self.events.clear()
+
+        self.scan()
+        self.assertEqual([(event, row["reason"]) for event, row in self.events],
+                         [("local_review_deferred", "signed_artifact_required")])
+        self.assertEqual(self.receipts(), [prior])
+        self.assertEqual(self.tests, [self.head])
+
+    def test_current_signed_replacement_proceeds_after_legacy_deferral(self):
+        signed_marker = self.marker.copy()
+        del self.marker["review_ready"]
+        self.git(self.work, "switch", "-q", BRANCH)
+        self.scan()
+        self.assertEqual([row["reason"] for _, row in self.events], ["signed_artifact_required"])
+
+        new_turn = "review-ready:" + "7" * 64
+        self.markers.append(dict(signed_marker, sequence=1081, turn_id=new_turn, revision=5))
+        self.readiness.update(turn_id=new_turn, revision=5)
+        self.scan()
+        self.assertEqual(self.tests, [self.head])
+        self.assertEqual(self.receipts()[0]["native_review"]["turn_id"], new_turn)
+        self.assertEqual(self.receipts()[0]["signed_comment_sequence"], 1081)
+
+    def test_plain_legacy_marker_defers_for_the_active_native_fence(self):
+        self.git(self.work, "switch", "-q", BRANCH)
+        self.marker.pop("review_ready")
+        self.marker.pop("turn_id")
+        self.scan()
+        self.assertEqual([row["reason"] for _, row in self.events], ["native_readiness_required"])
+        self.events.clear()
+        self.route = None
+        self.protocol.unlink()
+        self.status["path"] = f"/task/native-build-pool/{TICKET}/"
+        with patch.object(self.operator.native, "required", return_value=True):
+            self.scan()
+        self.assertEqual([row["reason"] for _, row in self.events], ["native_readiness_already_bound"])
+        self.no_review()
+        self.assertEqual(self.receipts(), [])
 
     def test_review_binding_must_use_current_worker_signer(self):
         binding = self.protocol.with_name("binding.json")
