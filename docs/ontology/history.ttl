@@ -4986,7 +4986,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :workflowLifecycleQualificationChange a pr:;
 l: 'feat(workflow): qualify typed lifecycle transition selection';
-no: 110; :url <pull/110>; s: 'open';
+no: 110; :url <pull/110>; s: 'merged';
+m: c:dd364f68b651d88397f98970a25145b39d4de4d2; at: '2026-12-09T07:35:23Z'^^dt:;
 ev: <pull/110/files>, c:612cffc57540b34ef204743d4e20678224771af0, c:cb3b97125bf130c210249db9e71ccd110886ef6f;
 v: 'The lifecycle_conformance tests check the pure transition selector. Passing selection does not start a native SQLite or workerd host.';
 f: :predeterminedTreeSubmitFixtureChange;
@@ -5497,7 +5498,8 @@ ev: <pull/106/files>, c:1f217256ce4955da3ff7f97f9d95a1328257fd06, c:82d07ad89dd7
 
 :slot3RetainedHostExitQualification a pr:;
 l: 'test(workflow): verify held handoff recovery after a clean host exit';
-no: 105; :url <pull/105>; s: 'open';
+no: 105; :url <pull/105>; s: 'merged';
+m: c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e; at: '2026-12-09T07:07:58Z'^^dt:;
 i: 'pool-slot3-retained-host-exit-20261208-6c5718c4';
 f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange;
 on: :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, :verification, rg:;
@@ -5509,3 +5511,33 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
+
+:history :includes :isolatedHostTelemetryChange.
+
+:isolatedHostTelemetryChange a pr:;
+l: 'test(telemetry): qualify synthetic host delivery and redaction';
+no: 118; :url <pull/118>; s: 'open'; ev: <pull/118/files>;
+i: 'phase-p-host-delivery-contract';
+f: :codexDisposableDeliveryChange, :claudeOtlpMetadataPreflightChange, :hostDeliveryContractPr;
+on: :isolatedHostTelemetryQualification, :hostDeliveryQualification, :codexDisposableProviderDelivery, :verification, rg:;
+n: 'Commit 794d89b on qualify/host-telemetry-dec09 from base dd364f6 adds an opt-in probe of native OTLP log telemetry from the installed Claude Code 2.1.332 and Codex CLI 0.174.0 on macOS 26.6 arm64. Disposable profiles, synthetic loopback providers and authenticated loopback receivers isolate the runs. The Codex probe gains configuration override and environment parameters.';
+n: 'The 794d89b record said that the runs verified the effective application route. It said that the isolated Claude auto-review launch returned an authentication error before it ran a test. The independent Claude Opus review of 794d89b later ran the synthetic tests and did not run the installed hosts. It found gaps in the route claim, privacy checks, measurement reproduction and authentication evidence.';
+n: 'Commit a599e31 on verify/host-delivery-contract-dec09 corrects 794d89b. It limits the route claim to requests and exports that arrive at the configured listeners. It adds a separate HTTP 404 count for a wrong OTLP path before authentication. It adds a retention audit of the projected records, a scan of the disposable CODEX_HOME and header-helper directory and detection of plain and JSON-escaped canaries. Codex canary detection now covers the complete encoded record. It adds a codex-auth-failure mode, stricter installed-host assertions and a reproducible timing script. It removes the live preflight command from the managed route section.';
+n: 'This is a partial qualification. The installed-host results are local observations recorded by the implementer. They qualify the Claude parent input join, request attempt identity and collector delivery under bad authentication and a lost acknowledgment. They also show that Codex model requests complete with a bad exporter bearer. The --bare profile offered no Agent or Task tool, and zero child request events occurred. The Claude native child join, ordered child context and host exporter retry behavior remain unverified. Codex OTLP carried handoff text in two records with otel.log_user_prompt=false and contained no assembled input or inference call ID. Managed-provider capture for Codex remains unqualified. Independent Claude Opus review of a599e31 verified the four corrections with mutation checks. It requested ontology reconciliation before merge. The Phase P exit gate remains open.';
+n: 'PR 118 includes the corrected verification and paired graphs. This record also includes the verified merge commits and times of PR 105 and PR 110.';
+v: 'The ontology maintainer exported the a599e31 tree and ran python3 -B -m unittest discover -s qa -p test_host_telemetry_probe.py -v without the opt-in variables. The 12 synthetic tests passed and the 7 installed-host tests were skipped. The test*probe.py pattern ran 25 tests with 8 skipped, and the test*delivery*.py pattern ran 17 tests with 1 skipped. Full discovery with rdflib ran 100 tests with 8 skipped. The Geas fixture could not start without GEAS_CHECKOUT, and the trace archive module could not load without TIX_ARCHIVE_TEST_CLI. The ontology maintainer did not run the installed hosts.';
+v: 'The a599e31 record gives one run of five off and inline Claude samples at 187 to 205 ms with a 202 ms median and 193 to 253 ms with a 247 ms median. Each inline sample accepted 26,507 OTLP wire bytes and encoded 3,065 projected bytes. The Codex sample accepted 63,480 wire bytes and encoded 6,287 projected bytes. These samples replace the 794d89b timings and do not establish an overhead limit.';
+ev: c:794d89b88cdfabb0f40c824d4ebff7e21ca3a63d, c:a599e3174a4fa64c7b722b51315642e803b3ef99, c:dd364f68b651d88397f98970a25145b39d4de4d2,
+  qa:host_telemetry_probe.py, qa:test_host_telemetry_probe.py, qa:codex_delivery_probe.py,
+  <blob/main/qa/host-delivery-contract.md#isolated-host-telemetry-after-pr-95>,
+  <pull/105>, <pull/110>, st:, ht:, ot:.
+
+:qualifyIsolatedHostTelemetryPartially a d:;
+l: 'Record isolated native telemetry as partial Phase P qualification';
+in: :isolatedHostTelemetryChange;
+on: :isolatedHostTelemetryQualification, :hostDeliveryQualification, :verification;
+n: 'Reject a wrong OTLP path and check exporter authentication before reading an export. Project records in memory before aggregation and keep no collector spool. Audit the projected records and the disposable profiles for plain and JSON-escaped fixture canaries, and fail the run on a hit. Require the metadata route check before inline Claude body collection. Deduplicate by session ID and event sequence, not by prompt ID. Claim only the requests and exports that arrive at the configured listeners. Do not claim direct socket, DNS or kernel-level egress control. Treat Codex OTLP as a possible carrier of handoff text. Keep the Phase P exit gate open until an approved full-tool Claude loopback fixture shows native child delivery joined to the parent handoff with ordered child context, an approved managed-provider first receiver for Codex is available.';
+ev: qa:host_telemetry_probe.py, qa:test_host_telemetry_probe.py,
+  <blob/main/qa/host-delivery-contract.md#isolated-host-telemetry-after-pr-95>,
+  <https://code.claude.com/docs/en/cli-reference>,
+  <https://developers.openai.com/codex/config-advanced#observability-and-telemetry>.
