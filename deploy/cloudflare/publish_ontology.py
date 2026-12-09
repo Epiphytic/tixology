@@ -5,7 +5,6 @@
 # ///
 """Publish the reviewed repository graphs and verify their signed Turtle exports."""
 import argparse
-from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
@@ -17,7 +16,9 @@ import sys
 from rdflib import BNode, Graph, Literal, URIRef, XSD
 from rdflib.compare import isomorphic, to_canonical_graph
 from rdflib.exceptions import ParserError
-from rdflib.plugins.parsers.notation3 import BadSyntax, RDFSink, SinkParser, sfloat
+from rdflib.plugins.parsers.notation3 import (
+    BadSyntax, RDFSink, SinkParser, decimal_syntax, exponent_syntax, integer_syntax, numberCharsPlus,
+)
 from rdflib.plugins.serializers.nt import _nt_row
 
 
@@ -32,8 +33,13 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 
 class ExactSink(RDFSink):
     def newLiteral(self, text, datatype, language):
-        return Literal(text, datatype=None if datatype == XSD.string else datatype,
-                       lang=language.lower() if language else None, normalize=False)
+        # The RDFLib constructor can coerce lexical forms even with normalization
+        # disabled (for example xsd:token). The publisher compares RDF terms,
+        # so attach the datatype without converting the lexical value to Python.
+        literal = Literal(text, lang=language.lower() if language else None, normalize=False)
+        if datatype is not None and datatype != XSD.string:
+            literal._datatype = URIRef(datatype)
+        return literal
 
 
 class ExactTurtle(SinkParser):
@@ -52,14 +58,17 @@ class ExactTurtle(SinkParser):
         return super().directiveOrStatement(text, start)
 
     def nodeOrLiteral(self, text, start, terms):
-        end = super().nodeOrLiteral(text, start, terms)
-        if end >= 0:
-            # RDFLib converts bare numbers to Python values. Preserve their
-            # RDF lexical forms just as for explicitly typed literals.
-            datatype = {int: XSD.integer, Decimal: XSD.decimal, sfloat: XSD.double}.get(type(terms[-1]))
-            if datatype is not None:
-                terms[-1] = self._store.newLiteral(text[self.skipSpace(text, start):end], datatype, None)
-        return end
+        start = self.skipSpace(text, start)
+        if start >= 0 and text[start] in numberCharsPlus:
+            # Use the pinned parser's Turtle numeric tokens without evaluating
+            # them. A bare number still has an RDF lexical form.
+            for syntax, datatype in ((exponent_syntax, XSD.double), (decimal_syntax, XSD.decimal),
+                                     (integer_syntax, XSD.integer)):
+                token = syntax.match(text, start)
+                if token:
+                    terms.append(self._store.newLiteral(token[0], datatype, None))
+                    return token.end()
+        return super().nodeOrLiteral(text, start, terms) if start >= 0 else start
 
 
 class HistoryGraph(Graph):
@@ -363,7 +372,7 @@ def history_fit(cli, revision):
         packed = subprocess.run([*cli, "import", "turtle", HISTORY, source, "-", "--preflight"],
                                 input=raw, capture_output=True)
         if packed.returncode:
-            if re.search(rb"(?m)^(?:Turtle document exceeds \d+ distinct blank nodes|"
+            if packed.returncode == 2 and re.search(rb"(?m)^tix: (?:Turtle document exceeds \d+ distinct blank nodes|"
                          rb"RDF packing v1 exceeds \d+ parts|"
                          rb"RDF emitted statement \d+ exceeds \d+ encoded bytes)$", packed.stderr):
                 return False

@@ -91,7 +91,7 @@ class HistoryPublication(unittest.TestCase):
 
     def publish(self, raw, upload=None, ceiling=2):
         def fits(source, data):
-            return len(Graph().parse(data=data, format="turtle")) <= ceiling
+            return len(publication.history_graph(data)) <= ceiling
 
         return publication.publish_history(raw, self.source, self.records.get,
                                            upload or self.upload, fits)
@@ -212,3 +212,25 @@ class HistoryPublication(unittest.TestCase):
                            ("manifest_wire", {"max_begin_body_bytes": 128})):
             with self.subTest(limit=key):
                 self.assertFalse(fit(**{key: value}))
+
+    def test_cli_local_blank_limit_can_trigger_sharding(self):
+        caps = {"protocol": "rdf-stage-v1", "max_parts": 64, "max_bytes": 2097152,
+                "max_statements": 8192, "max_part_bytes": 49152,
+                "manifest_wire": {"max_begin_body_bytes": 65536}}
+        with patch.object(publication.subprocess, "check_output", return_value=json.dumps(caps)), \
+             patch.object(publication.subprocess, "run", return_value=subprocess.CompletedProcess(
+                 [], 2, b"", b"trace dropped 1 event(s)\ntix: Turtle document exceeds 256 distinct blank nodes\n")):
+            self.assertFalse(publication.history_fit(["tix"], "a" * 40)(self.source, GRAPH))
+
+    def test_sharded_history_keeps_bare_numeric_lexical_form(self):
+        numeral = b"9" * 5000
+        raw = b"<urn:s> <urn:p> +01, -0.00, 1e+02, " + numeral + b" ."
+        self.publish(raw)
+        result = self.read()
+        for lexeme in (b"+01", b"-0.00", b"1e+02", numeral):
+            self.assertIn(b'"' + lexeme + b'"^^', result)
+
+    def test_sharded_history_keeps_whitespace_in_typed_literal(self):
+        raw = b'<urn:s> <urn:p> " a  b "^^<http://www.w3.org/2001/XMLSchema#token>, <urn:a>, <urn:b> .'
+        self.publish(raw)
+        self.assertIn(b'" a  b "^^<http://www.w3.org/2001/XMLSchema#token>', self.read())
