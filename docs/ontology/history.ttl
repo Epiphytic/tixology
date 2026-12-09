@@ -1819,7 +1819,9 @@ ev: linkedRdfPlan:.
 
 :history :includes :pullRequestReleaseCheckConcurrencyChange.
 
-:pullRequestReleaseCheckConcurrencyChange a :Change;
+:pullRequestReleaseCheckConcurrencyChange a pr:;
+no: 159; :url <pull/159>; s: 'open';
+ev: <pull/159/files>, c:d8af275d41f136fb7a6d89f74edcabc722631402;
 l: 'Cancel superseded first attempts for pull request release checks';
 i: 'ci-superseded-pr-release-checks';
 v: 'Signed 1706 and 1707 distinguish the two waiting macOS successors from the overlapping Linux ARM64 jobs. Both obsolete Linux x64 jobs were queued when the coordinator cancelled the earlier attempt. The incident records precede the policy change.';
