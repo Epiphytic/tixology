@@ -275,6 +275,48 @@ except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
 PYTHON
 }
 
+codex_upgrade_preflight() {
+    local status=0
+    command -v python3 >/dev/null 2>&1 ||
+        fail "Install Python 3 to check for active Codex sessions."
+    python3 - <<'PYTHON' || status=$?
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+try:
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+    cache = home / "plugins/cache/tixology/agent-turn"
+    try:
+        cache.lstat()
+    except FileNotFoundError:
+        sys.exit(0)
+
+    # Native Codex hosts keep files open in their home for the session.
+    # Read only open-file names. Use NUL fields to preserve spaces and newlines.
+    scan = subprocess.run(
+        ["lsof", "-nP", "-a", "-u", str(os.getuid()), "-c", "/^codex/i", "-F0n"],
+        capture_output=True, timeout=5,
+    )
+    if scan.stderr or scan.returncode not in (0, 1):
+        sys.exit(1)
+    prefix = b"n" + os.fsencode(home).rstrip(b"/") + b"/"
+    if any(field.startswith(prefix) for field in scan.stdout.split(b"\0")):
+        sys.exit(2)
+    # lsof returns 1 with no output if it found no matching process.
+    if scan.returncode == 1 and scan.stdout:
+        sys.exit(1)
+except (OSError, RuntimeError, subprocess.SubprocessError):
+    sys.exit(1)
+PYTHON
+    case "$status" in
+        0) ;;
+        2) fail "Codex plugin upgrade deferred. Exit Codex sessions that use this Codex home, then run setup again." ;;
+        *) fail "Codex plugin upgrade deferred. Cannot check for active Codex sessions. Make sure lsof is available, then run setup again." ;;
+    esac
+}
+
 install_codex_plugin() {
     local checkout=$1 revision=$2 result installed
     command -v codex >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 &&
@@ -381,6 +423,10 @@ main() {
             *) fail "Release tag $tag does not identify a commit." ;;
         esac
     done
+
+    if [[ -n "$codex_checkout" ]]; then
+        codex_upgrade_preflight
+    fi
 
     mkdir -p "$install_dir" || fail "Cannot create $install_dir. Choose a writable TIX_INSTALL_DIR."
     [[ ! -d "$install_dir/tix" && ! -d "$install_dir/tixology" ]] ||

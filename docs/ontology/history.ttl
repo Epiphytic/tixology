@@ -5516,7 +5516,9 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
 
 :taskQueueCompletionSummaryChange a pr:;
 l: 'feat(domain): report project-wide ticket completion under signed read authority';
-no: 120; :url <pull/120>; s: 'open'; ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
+no: 120; :url <pull/120>; s: 'merged';
+m: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c; at: '2026-12-09T09:06:20Z'^^dt:;
+ev: <pull/120/files>, c:87a12f80c4c503cda4151672b512adbe39ad8615;
 f: :workflowLifecycleQualificationChange;
 on: :taskQueueCompletionSummary, :queue, :authority, :verification, rg:;
 n: 'PR 120 starts from dd364f68b651d88397f98970a25145b39d4de4d2. The signed source commit 87a12f8 has Git tree bd1d145db83b95db4506ea04b13089bb47d83756. That tree is the same as the staged source tree that the independent maintainer tested. The commit changes crates/domain/src/lib.rs and crates/domain/src/tasks.rs and adds qa/tests/task_queue_summary.rs. The client read is not part of this change.';
@@ -5535,3 +5537,23 @@ in: :taskQueueCompletionSummaryChange;
 on: :taskQueueCompletionSummary, :authority;
 n: 'Use a server count for /task/ as terminal evidence. Do not use an empty ready list or a subtree proof. Require a live READ grant whose branch covers /task/. A signer with grants on only some roots cannot prove full coverage. That signer also cannot get counts for other roots. Treat a 404 from an earlier host as unproven completion.';
 ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs, b:crates\/domain\/src\/authority.rs.
+
+:history :includes :codexPluginActiveSessionDeferralChange.
+
+:codexPluginActiveSessionDeferralChange a :Change;
+l: 'Stop setup if a Codex session can use the installed plugin';
+i: 'codex-plugin-install-active-session-continuity';
+f: :nativeCodexHookUpgradeQualification;
+on: :codexPluginActiveSessionDeferral, :codexHookUpgradeReview, :cliInstaller, rg:;
+n: 'In disposable Codex 0.174 and 0.175 sessions, replacement of the cache removed the approved hook path. Codex reported trust_error before it started the hook command.';
+n: 'Use open files in the Codex home to detect use of the installed cache. Stop setup before it changes the CLI or plugin if the check gives an active or unknown result. Let Codex manage trust.';
+n: 'The installer fixture uses a temporary Codex home and a local provider. It uses a symbolic link to the active Codex home for the terminal session check. It also tests deferral during an app-server turn and requires the original PostToolUse and Stop hooks to complete.';
+n: 'After the old sessions exit, the fixture checks two upgrade attempts that require native hook review. After review, it checks that the new hooks run. It restores the old release through setup and checks that the old hooks run.';
+v: 'Run uv run --with ptyprocess==0.7.0 --with pyte==0.8.2 python3 -B qa/codex_hook_upgrade.py --installer. Run bash qa/installer.sh for the other installer conditions. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology for the two graphs.';
+n: 'This change records the verified merge commit and time of PR 120 in the history graph.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c, c:86ba2a8c511ac3b0eaf3ddbab7544dc412d60942,
+  <pull/121>, <blob/main/setup.sh>, <blob/main/README.md#install-and-initialize-the-cli>, qa:installer.sh,
+  qa:codex_hook_upgrade.py, qa:README.md\#native-codex-plugin-upgrades, st:, ht:,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1143>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1240>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-install-active-session-continuity>.

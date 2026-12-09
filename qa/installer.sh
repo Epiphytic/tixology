@@ -291,6 +291,29 @@ for line in sys.stdin:
     print(json.dumps({"id": message["id"], "result": result}), flush=True)
 CODEX
 chmod +x "$sandbox/tools/codex"
+cat > "$sandbox/tools/lsof" <<'LSOF'
+#!/usr/bin/env bash
+case "${TEST_CODEX_ACTIVITY:-idle}" in
+    active) printf 'p123\0\nfcwd\0n%s\0\nf10\0n%s/logs.sqlite\0\n' "$PWD" "$CODEX_HOME" ;;
+    uncertain) printf 'Cannot inspect open files.\n' >&2; exit 1 ;;
+    idle) exit 1 ;;
+esac
+LSOF
+chmod +x "$sandbox/tools/lsof"
+cp "$TIX_INSTALL_DIR/tix" "$sandbox/before-deferral"
+rm "$TEST_CATALOG_LOG"
+for activity in active uncertain; do
+    if TEST_CODEX_ACTIVITY="$activity" install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
+        fail "Plugin setup succeeded with activity status $activity"
+    fi
+    grep -q 'Codex plugin upgrade deferred' "$sandbox/output" ||
+        fail "Installer did not report deferral with activity status $activity"
+    [[ ! -e "$TEST_CODEX_LOG" && ! -e "$TEST_CATALOG_LOG" ]] ||
+        fail "Deferral invoked Codex or the installed CLI"
+    cmp -s "$TIX_INSTALL_DIR/tix" "$sandbox/before-deferral" ||
+        fail "Deferral replaced the installed CLI"
+done
+: > "$TEST_CATALOG_LOG"
 printf 'dirty checkout
 ' >> "$TEST_CODEX_CHECKOUT/.agents/plugins/marketplace.json"
 if install_script --codex-plugin "$TEST_CODEX_CHECKOUT"; then
