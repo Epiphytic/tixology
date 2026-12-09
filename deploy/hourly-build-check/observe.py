@@ -39,9 +39,21 @@ or report is not proof of recovery.
 Use only the configured builder slots. Each slot needs a distinct worker with a
 current signed claim and attributable build, edit, test or diagnosis. Recheck
 eligibility for each shortfall. Leave a gated or human-only slot incomplete.
-Do not create work to fill a slot. Stop dispatch when the signed inventory
+Do not create work to fill a slot. Stop dispatch when the signed queue summary
 confirms completion of the entire task queue. Reconcile any pending receipts
 for that queue without launching new work.
+"""
+
+
+RECONCILE_ONLY = """
+The signed dev queue summary reports zero remaining tickets.
+Reconcile existing claims, role queues and pending receipts. Read the current
+observation at {observation} and the check result at {result}.
+Use the current signed reads for each assigned role.
+Verify each retained ticket, claimant, generation and receipt before reporting
+a result. Report any conflict between the queue summary and the host evidence.
+Keep unresolved items pending for the next check. Do not claim, launch, retry
+a dispatch, or create any work.
 """
 
 
@@ -146,7 +158,14 @@ class Coordinator:
         note(self.state, "started")
         if result["attempt"] > 1:
             note(self.state, f"recovery attempt={result['attempt']}")
-        instructions = (self.state / "instructions.txt").read_text() + "\n" + OPERATOR
+        if result.get("dispatch_allowed", True):
+            instructions = (self.state / "instructions.txt").read_text() + "\n" + OPERATOR
+        else:
+            state = self.state.resolve()
+            instructions = RECONCILE_ONLY.format(
+                observation=json.dumps(str(state / "observed.json")),
+                result=json.dumps(str(state / "latest-check.json")),
+            )
         args = [CODEX, "-a", "never", "exec", "-s", "workspace-write",
                 "-c", "sandbox_workspace_write.network_access=true", "-C", str(REPO),
                 "--add-dir", str(self.state.parent), "--output-last-message", str(self.report), "-"]
