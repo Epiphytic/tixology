@@ -1,0 +1,286 @@
+--- a/bin/codex
++++ b/bin/codex
+@@ -11,8 +11,11 @@
+ pool=Path(__file__).resolve().parents[1]
+ workspace=Path.cwd()
+ slot=workspace.parent
+-if slot.parent!=pool or slot.name not in {'slot-1','slot-2','slot-3'}:
+-    raise SystemExit('current directory is not an enrolled local builder slot')
++sys.path.insert(0,str(pool))
++from builder_roster import admitted_slot
++if workspace.name!='work':
++    raise SystemExit('current directory is not an enrolled builder worktree')
++admitted_slot(pool,slot)
+ git_dir=Path(subprocess.check_output(['git','rev-parse','--absolute-git-dir'],text=True).strip())
+ shared_objects=Path('/Users/newuser/repos/tixology/.git/objects')
+ if git_dir.parent != shared_objects.parent/'worktrees':
+--- a/guardian.py
++++ b/guardian.py
+@@ -4,6 +4,7 @@
+ from pathlib import Path
+ from detached_release import armed, signed_release
+ import expired_reassignment as expiry
++from builder_roster import LEGACY_COUNT, bootstrap, builder_numbers
+
+ root=Path(__file__).resolve().parent
+ spec=importlib.util.spec_from_file_location('common',root/'recovery-common.py')
+@@ -140,9 +141,10 @@
+     with (slot/'events.jsonl').open('a') as out,(slot/'worker.err').open('a') as err:
+         p=subprocess.Popen(call,cwd=slot/'work',env=env,stdin=subprocess.DEVNULL,stdout=out,
+                            stderr=err,start_new_session=True)
+-    scratch=slot/'supervisor.next.pid'
+-    scratch.write_text(str(p.pid)+'\n')
+-    scratch.replace(slot/'supervisor.pid')
++    if n<=LEGACY_COUNT:
++        scratch=slot/'supervisor.next.pid'
++        scratch.write_text(str(p.pid)+'\n')
++        scratch.replace(slot/'supervisor.pid')
+     return p.pid
+
+ def stage_idle_recovery(slot,n,identity,pid,now,is_alive):
+@@ -350,7 +352,17 @@
+     pending=slot/'guardian-slot.json'
+     ledger=json.loads(pending.read_text()) if pending.exists() else {}
+-    selected_pid=int((slot/'supervisor.pid').read_text())
++    pid_file=slot/'supervisor.pid'
++    selected_pid=int(pid_file.read_text()) if n<=LEGACY_COUNT or pid_file.exists() else None
+     identity=selected(slot,n)
++    if n>LEGACY_COUNT and bootstrap(slot,selected_pid,active_native,process_group_clear):
++        if not keeper_alive(slot):
++            raise RuntimeError('new builder key does not have a live keeper')
++        if ledger.get('bootstrap_retry_after',0)<=now:
++            atomic(pending,{**ledger,'bootstrap_retry_after':now+30})
++            start_idle(slot,n,identity)
++        return
++    if selected_pid is None:
++        raise RuntimeError('new builder has claim evidence without a published supervisor')
+     is_alive=active_native(selected_pid)
+     paths=sorted(slot.glob('loop/claim-*/binding.json'),key=lambda p:p.stat().st_mtime)
+     if not is_alive and paths and retained_custody(n,paths,identity):
+@@ -466,7 +478,7 @@
+         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+         (root/'guardian.pid').write_text(str(os.getpid())+'\n')
+         while not (root/'stop-guardian').exists():
+-            for n in (1,2,3):
++            for n in builder_numbers(root):
+                 try: tick(n,int(time.time()))
+                 except (RuntimeError,ValueError,TypeError,AssertionError,KeyError,OSError,sqlite3.Error,subprocess.SubprocessError) as err:
+                     slot=root/f'slot-{n}'; pending=slot/'guardian-slot.json'
+--- a/launch.py
++++ b/launch.py
+@@ -1,8 +1,10 @@
+ import json,os,sys
+ from pathlib import Path
+ from plugin_runtime import resolve, detached_archive
++from builder_roster import LEGACY_COUNT, admitted_slot, lock_launch
+ root=Path(__file__).parent
+ slot=root/f'slot-{sys.argv[1]}'
++number=admitted_slot(root,slot)
+ socket=Path(os.environ['TIXOLOGY_SESSION_SOCKET']).resolve()
+ codex_home,installed,structured=resolve(root,slot)
+ launcher=installed/'scripts/agent-launch.py'
+@@ -48,4 +50,10 @@
+     signing_preflight(env['TIXOLOGY_TURN_BINARY'],command[5:])
+     print('Scoped binary and signed readiness verified in actual Codex executor.')
+     raise SystemExit(0)
++if number>LEGACY_COUNT:
++    lock=lock_launch(slot)
++    os.set_inheritable(lock.fileno(),True)
++    pid=slot/'supervisor.next.pid'
++    pid.write_text(str(os.getpgrp())+'\n')
++    pid.replace(slot/'supervisor.pid')
+ os.execve(sys.executable,command,env)
+--- a/monitor/observe.py
++++ b/monitor/observe.py
+@@ -8,6 +8,7 @@
+ POOL=D.parent
+ sys.path.insert(0, str(POOL))
+ import guardian
++from builder_roster import builder_slots
+ TIX=[str(pathlib.Path.home()/'.local/bin/tix'),'--identity-file',str(D/'identity.json')]
+ BRANCH='native-build-pool'
+ active=Event()
+@@ -55,7 +56,7 @@
+         else:
+             running=alive(pid)
+         result[f.parent.name+'-reviewer']={'pid':pid,'alive':running}
+-    for slot in sorted(POOL.glob('slot-*')):
++    for slot in builder_slots(POOL):
+         info={'receipts':[]}
+         for f in sorted(slot.glob('loop/claim-*/binding.json.exit.json'),key=lambda x:x.stat().st_mtime)[-2:]:
+             try:
+@@ -88,7 +89,7 @@
+         graph=read('export','jsonld','-',data=json.dumps({'mode':'subtree','id':BRANCH}))['@graph']
+         ids=[r['urn:tixology:vocab:id'][0] for r in graph if r.get('urn:tixology:vocab:tree')==['task'] and r['urn:tixology:vocab:id'][0]!=BRANCH]
+         states={}; alerts=[]; claims={}; reviewer_keys=set()
+-        for slot in POOL.glob('slot-*'):
++        for slot in builder_slots(POOL):
+             bindings=sorted(slot.glob('loop/claim-*/binding.json'),key=lambda f:f.stat().st_mtime)
+             if bindings:
+                 b=json.loads(bindings[-1].read_text())
+--- a/monitor/sentry.py
++++ b/monitor/sentry.py
+@@ -7,6 +7,7 @@
+ D=Path(__file__).resolve().parent
+ pool=D.parent
+ sys.path.insert(0, str(pool))
++from builder_roster import builder_slots
+ def timestamp():return datetime.now(timezone.utc).isoformat()
+ def append(name,row):
+     with (D/name).open('a') as f:print(json.dumps({'at':timestamp(),**row}),file=f)
+@@ -28,7 +29,7 @@
+     return found
+ def details(snapshot, capacity):
+     rows={}
+-    for s in sorted(pool.glob('slot-*')):
++    for s in builder_slots(pool):
+         p=s/'supervisor.pid'
+         try: supervise=alive(int(p.read_text().strip()))
+         except (OSError,ValueError):supervise=False
+--- a/review/implementation.py
++++ b/review/implementation.py
+@@ -9,6 +9,7 @@
+ import re
+ import subprocess
+ import tempfile
++import sys
+ import time
+
+ import native_claim_review as native
+@@ -20,6 +21,8 @@
+ HOME = Path(__file__).resolve().parent / "implementation"
+ REPO = Path("/Users/newuser/repos/tixology")
+ SLOTS = HOME.parent.parent
++sys.path.insert(0, str(SLOTS))
++from builder_roster import builder_slots
+ ENV = {k:v for k,v in os.environ.items() if not k.startswith("TIXOLOGY_") and not k.startswith("GIT_")}
+ TIX = "/Users/newuser/.local/bin/tix"
+ CLAUDE = "/Users/newuser/.local/bin/claude"
+@@ -87,7 +90,8 @@
+
+ def active_branches():
+     branches={}
+-    for work in SLOTS.glob("slot-*/work"):
++    slots = {slot.name for slot in builder_slots(SLOTS)}
++    for work in (slot / "work" for slot in builder_slots(SLOTS)):
+         try:
+             ref=run(["git","branch","--show-current"],work).strip()
+             if ref and ref not in {"main","master"}:
+@@ -97,7 +101,7 @@
+     for file in (HOME.parent/"operations").glob("pr-*.json"):
+         try:
+             receipt=json.loads(file.read_text())
+-            if receipt["slot"] in {"slot-1","slot-2","slot-3"} and receipt["branch"]:
++            if receipt["slot"] in slots and receipt["branch"]:
+                 branches[receipt["branch"]]=receipt["slot"]
+         except (OSError,KeyError,ValueError):
+             continue
+@@ -694,7 +698,7 @@
+                     key=("pr",pr["number"],pr["baseRefOid"],pr["headRefOid"])
+                     if key not in work and len(work)<6:
+                         work[key]=pool.submit(review,pr,branches[pr["headRefName"]])
+-                for path in sorted(SLOTS.glob("slot-*/work")):
++                for path in sorted((slot / "work" for slot in builder_slots(SLOTS))):
+                     slot=path.parent.name
+                     key=("local",slot)
+                     if key not in work and len(work)<6:
+--- a/rollover.py
++++ b/rollover.py
+@@ -12,6 +12,7 @@
+ import time
+ from detached_release import signed_release
+ import expired_reassignment as expiry
++from builder_roster import admitted_slot
+
+ root = Path(__file__).resolve().parent
+ spec = importlib.util.spec_from_file_location('recovery_common', root / 'recovery-common.py')
+@@ -19,8 +20,7 @@
+ spec.loader.exec_module(common)
+ slot = Path(sys.argv[1]).resolve()
+ workspace = slot / 'work'
+-if slot.parent != root or slot.name not in {'slot-1', 'slot-2', 'slot-3'}:
+-    raise SystemExit('invalid native builder slot')
++admitted_slot(root, slot)
+ binding_file = Path(os.environ['TIXOLOGY_TURN_BINDING']).resolve()
+ if binding_file.parent.parent != slot / 'loop':
+     raise SystemExit('binding is outside the worker slot')
+--- a/review/project-routing-listener.py
++++ b/review/project-routing-listener.py
+@@ -12,6 +12,9 @@ import time
+
+ import project_routing as project
+
++if __name__ == "__main__":
++    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
++
+ ROOT=Path(__file__).resolve().parent
+ DATA=ROOT/"project-routing"
+ REPO=Path.home()/"repos"/"tixology"
+@@ -97,9 +100,20 @@ def scope_allowed(ticket,path,graph,*,exact_leaf=False):
+     return not exact_leaf and ANCESTOR_POLICY.get(ticket)==path and all(
+         isinstance(paths,list) and len(paths)==1 and paths[0].startswith(path) for paths in nodes.values())
+
++def routing_identity(slot):
++    selection = slot / "guardian-identity-selection.json"
++    if not selection.exists():
++        return None
++    selected = read(selection)["identity"]
++    allowed = "identity-five.json" if slot.name in {"slot-4", "slot-5"} else "identity-cli82.json"
++    if selected == allowed:
++        return read(slot / selected)["public_key"]
++    return None
++
++
+ def current(slot):
+-    selected=read(slot/"guardian-identity-selection.json")["identity"]
+-    if selected!="identity-cli82.json" or read(slot/"plugin-runtime.json").get("source") not in project.plugin_sources():
++    owner = routing_identity(slot)
++    if owner is None or read(slot/"plugin-runtime.json").get("source") not in project.plugin_sources():
+         return None
+     active=read(slot/"active.json") if (slot/"active.json").exists() else {}
+     bindings=sorted((slot/"loop").glob("claim-*/binding.json"),key=lambda f:f.stat().st_mtime,reverse=True)
+@@ -115,7 +129,6 @@ def current(slot):
+     scope=read(sidecar)
+     if scope.get("path","").startswith(project.POOL):
+         return None
+-    owner=read(slot/selected)["public_key"]
+     return binding,scope,owner
+
+ def active_claim(binding,scope,owner):
+@@ -125,10 +138,9 @@ def active_claim(binding,scope,owner):
+     return binding_matches(binding,scope,signed("status",ticket),signed("read",ticket),owner)
+
+ def released_scopes(slot):
+-    selection = slot / "guardian-identity-selection.json"
+-    if not selection.exists() or read(selection).get("identity") != "identity-cli82.json":
++    owner = routing_identity(slot)
++    if owner is None:
+         return
+-    owner = read(slot / "identity-cli82.json")["public_key"]
+     fixed = read(ROOT / "project-routes.json")
+     for sidecar in sorted((slot / "loop").glob("claim-*/native-review-protocol.json")):
+         scope = read(sidecar)
+@@ -369,7 +381,9 @@ def scan(issuer,parent_id):
+                 retire(directory)
+         except (OSError,ValueError,RuntimeError,KeyError,subprocess.TimeoutExpired,TypeError,AttributeError) as error:
+             event("native_route_error",stage="retire",error=type(error).__name__)
+-    slots = sorted(ROOT.parent.glob("slot-[123]"))
++    from builder_roster import builder_numbers
++
++    slots = [ROOT.parent / f"slot-{number}" for number in builder_numbers(ROOT.parent)]
+     for slot in slots:
+         try:
+             context=current(slot)
+--- a/monitor/slot_capacity.py
++++ b/monitor/slot_capacity.py
+@@ -159,7 +159,9 @@ def observe_slots(pool, guardian, candidates, clock=time.time):
+
+         return observe_slot(local, guardian.signed_status, settled, clock, read_ready=ready)
+
+-    return {f"slot-{number}": sample(number) for number in (1, 2, 3)}
++    roster = getattr(guardian, "builder_numbers", None)
++    numbers = roster(pool) if roster is not None else (1, 2, 3)
++    return {f"slot-{number}": sample(number) for number in numbers}
+
+
+ def queue_candidates(states):

@@ -138,6 +138,7 @@ class SlotCapacityTests(unittest.TestCase):
             binding.write_text(json.dumps(self.binding))
             (slot / "supervisor.pid").write_text("32")
             guardian = Mock()
+            guardian.builder_numbers.return_value = range(1, 4)
             guardian.selected.return_value = self.identity
             guardian.native_idle_path.return_value = "pending"
             guardian.active_native.return_value = True
