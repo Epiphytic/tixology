@@ -77,10 +77,17 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
     )
     with preview_config as preview:
         if preview is not None:
-            settings = default_config.read_text().replace(
-                'command = "worker-build --release --locked"',
-                'command = "worker-build --release --locked --out-dir build/workflow-preview --features workflow-role-preview"',
-            ).replace('main = "build/worker/shim.mjs"', 'main = "build/workflow-preview/worker/shim.mjs"')
+            subprocess.run(
+                ["worker-build", "--release", "--locked", "--out-dir", "build/workflow-preview",
+                 "--features", "workflow-role-preview"],
+                cwd=default_config.parent,
+                check=True,
+            )
+            settings = (
+                default_config.read_text()
+                .replace('[build]\ncommand = "worker-build --release --locked"\n', "")
+                .replace('main = "build/worker/shim.mjs"', 'main = "build/workflow-preview/worker/shim.mjs"')
+            )
             preview.write(settings)
             preview.flush()
             config = Path(preview.name)
