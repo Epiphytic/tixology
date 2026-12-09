@@ -451,7 +451,47 @@ l: 'Restore the Epiphytic private runner fleet';
 c: 'The maintainer authorizes agents to diagnose and repair the Epiphytic private runners when necessary. Use the existing local fleet configuration in the checkout of Epiphytic/.github. An agent can apply a verified repair without a new maintainer approval. Check that the fleet accepts and finishes jobs after the repair. Record the cause, verification and result on the affected tix.';
 i: <AGENTS.md#trigger-a-cli-release>;
 t: <https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml>;
-r:seeAlso :cliReleasePublication, :orgRunnerFleet, :runnerFleetRecoveryAuthorityChange, <https://github.com/Epiphytic/tixology/pull/85/files>.
+r:seeAlso :cliReleasePublication, :orgRunnerFleet, :runnerFleetRecoveryAuthorityChange, :belHandoffRetryEvidence, :belPackageRestartFixture, <https://github.com/Epiphytic/tixology/pull/85/files>.
+
+:belHandoffRetryEvidence a k:;
+u: :privateRunnerFleetRecovery;
+l: 'Check the Bel handoff retry';
+c: 'The check reads the GitHub job records for the first and second attempts of run 48305185804. It checks the job IDs, attempt numbers, Git revision and Bel runner labels. The first job must show a successful handoff test and four skipped cleanup steps. The second job passes the check only if the job, handoff test and four cleanup steps succeed.';
+c: 'The check reports the retry result. Use the separate procedure in the QA guide to test the supervisor restart policy in a disposable Linux guest.';
+i: qa:bel_handoff_rerun.py, <qa/README.md#bel-supervisor-restart-policy>;
+t: qa:test_bel_handoff_rerun.py, <https://github.com/Epiphytic/tixology/actions/runs/48305185804>;
+r:seeAlso :belSupervisorUpdateDrainVerificationChange.
+
+:belPackageRestartFixture a k:;
+r:seeAlso <https://github.com/Epiphytic/tixology/pull/152/files>;
+u: :privateRunnerFleetRecovery;
+l: 'Observe a package restart in a disposable Ubuntu guest';
+c: 'The fixture requires an Ubuntu 24.04 virtual machine, a qualification marker for this boot and the offline supervisor unit drop-in. It prepares the Bel supervisor and a control service. The two services load a library from a test package. The fixture signs a local APT origin. The installed unattended-upgrade command replaces the package from that origin and uses the installed needrestart configuration. The fixture checks the installed package version and the change in the control service invocation ID. The Bel supervisor invocation ID shows whether the package update restarted the supervisor.';
+c: 'The fixture supplies the boot ID, service invocation IDs and timestamps. The snapshot command can read supervisor starts from the systemd journal. Use the QA procedure to compare this evidence with the runner assignment, job and cleanup records.';
+i: qa:bel_package_restart.py, <qa/README.md#bel-supervisor-restart-policy>;
+t: qa:test_bel_package_restart.py;
+r:seeAlso :belSupervisorUpdateDrainVerificationChange, :belHandoffRetryEvidence, :belHeldJobFixture, :belOfflineSupervisorFixture.
+
+:belOfflineSupervisorFixture a k:;
+u: :belPackageRestartFixture;
+l: 'Run a local workload with the Bel supervisor';
+c: 'The offline fixture uses the selected revision of the upstream installer and supervisor. A fixture drop-in starts the supervisor with local registration and worker transport adapters. A local worker uses the upstream HTTP client to acquire an admission lease and to send job completion and cleanup records.';
+c: 'A child runner waits at separate gates during the active and post-job phases. The worker records the exit status in runner.exit when it collects the child process. The worker sends runner_exited=true only for exit status 0. It writes cleanup.complete after the broker accepts the cleanup heartbeat.';
+c: 'The local test checks that the admission lease stays active through the post-job phase. The request test checks that the worker sends no runner exit confirmation while it waits for the child or after an unsuccessful child exit.';
+i: qa:bel_offline_supervisor.py, <qa/README.md#offline-supervisor-and-held-workload>;
+t: qa:test_bel_offline_supervisor.py;
+r:seeAlso :belHeldJobFixture, :belSupervisorUpdateDrainVerificationChange, <https://github.com/Epiphytic/.github/pull/17>.
+
+:belHeldJobFixture a k:;
+u: :belPackageRestartFixture;
+l: 'Hold the Bel test job and its post action';
+c: 'The isolated test repository supplies a manually started workflow for a Linux x64 Bel test runner. The workflow starts a Node action with a new gate ID. The main action records the active phase. The post action reads the saved gate ID and records the post phase. Each phase writes an entry marker and waits for its own release marker before it writes its completion marker. A phase fails after five minutes without a release.';
+c: 'Use the two entry markers to select when to run the package upgrade. Use the completion markers and the GitHub job record to check the action after the upgrade.';
+i: <qa/fixtures/bel-handoff-workload/.github/workflows/bel-update.yml>,
+  <qa/fixtures/bel-handoff-workload/.github/actions/hold/action.yml>,
+  <qa/fixtures/bel-handoff-workload/.github/actions/hold/hold.cjs>;
+t: qa:test_bel_workload.py;
+r:seeAlso :belSupervisorUpdateDrainVerificationChange.
 
 :cliInstaller a k:;
 u: :release;
@@ -2119,21 +2159,43 @@ i: h:hooks\/hooks.json,h:scripts\/trace-hook.py,h:scripts\/trace_context.py,h:sc
 t: qa:agent_turn.py,qa:live_agent_trace.py,qa:probe_agent_hooks.py;
 r:seeAlso :hostDeliveryQualification.
 
+:isolatedHostTelemetryQualification a k:;
+u: :hostDeliveryQualification;
+l: 'Partial qualification of isolated native host telemetry';
+c: 'The opt-in QA probe starts the installed Claude Code and Codex CLI with disposable profiles. Each synthetic model provider and authenticated OTLP log receiver listens on a different loopback port. Each receiver uses a new bearer for each run. It returns HTTP 404 with a separate count for a path other than /v1/logs. It checks the bearer before it reads or decodes an export, returns HTTP 401 and counts the rejection. It caps each encoded and decoded batch at 1 MiB and projects records in memory before aggregation. No collector spool is used. Both probes set the model and OTLP destinations to loopback and set the HTTP proxy variables to a closed local port. The probes verify only the requests and exports that arrive at the configured listeners. They do not observe direct sockets, DNS requests or clients that ignore the proxy variables. They do not verify a kernel-level egress rule or an administrator-enforced export route.';
+c: 'Before an inline, lost-ack or provider-drop Claude run, the probe requires a metadata run with body export off, a user_prompt event, no request or response body events, no prompt content, no invalid exports and zero profile canary hits. Otherwise it reports unconfirmed_metadata_route. The Claude projection caps each request body at 60 KiB. It retains allowlisted event names, identity attributes, approved text with SHA-256 digests and role-tagged redactions. It discards response body content and unknown attributes. It reports raw persistence and truncated bodies as gaps. A match between the provider and collector projections does not prove fixture input, so a separate check compares the approved system rule and user submission with their roles, text and digests. The receiver deduplicates by session ID and event sequence, counts conflicting records and does not deduplicate by prompt ID.';
+c: 'The Codex projection retains event names and Boolean observations only. It detects the handoff and prompt canaries anywhere in the encoded log record, including the body and unexpected attributes. A route observation requires the sender thread, receiver thread and communication ID together. A retention audit scans the serialized projected records for the plain and JSON-escaped forms of each fixture canary. The probes scan ordinary files in the disposable Claude profile, the disposable CODEX_HOME and the Codex header-helper directory for the same forms. The codex command fails on a retained or profile canary hit, a wrong path, an invalid export or prompt content. The codex-auth-failure command fails unless the receiver rejects the export and accepts zero exports.';
+c: 'The isolated OTLP tests join Claude parent request and response events to independent provider receipts. They distinguish three attempts when the first provider connection drops. Model requests complete after a rejected export or a lost acknowledgment. Both hosts complete model requests with a bad exporter bearer. The --bare control offers no Agent or Task tool. The replay test verifies only receiver behavior. Codex OTLP records can contain handoff text with otel.log_user_prompt=false. These records supply no assembled input, thread and turn pair, or inference call ID for an exact attempt match. One timing run of five samples gives insufficient evidence for an overhead limit.';
+i: qa:host_telemetry_probe.py, qa:codex_delivery_probe.py, qa:claude_delivery_preflight.py, qa:host_delivery_contract.py;
+t: qa:test_host_telemetry_probe.py, qa:host-delivery-contract.md;
+r:seeAlso :claudeOtlpMetadataPreflight, :codexDisposableProviderDelivery, :isolatedHostTelemetryChange, :qualifyIsolatedHostTelemetryPartially, :nativeChildDeliveryQualification, <https://github.com/Epiphytic/tixology/pull/118/files>.
+
+:nativeChildDeliveryQualification a k:;
+u: :hostDeliveryQualification;
+l: 'Installed-host child delivery with synthetic loopback providers';
+c: 'Claude Code runs a native child through the Agent tool. The probe matches request and response body events to provider receipts. It checks the child agent ID against the native tool result, child body events and subagent_completed. A missing or different child fails the match even when the session and prompt IDs agree. The probe checks the order and SHA-256 digests of approved fixture spans. It replaces tool input and tool results with role-tagged redactions. The match uses the tool result format in Claude Code 2.1.332.';
+c: 'Codex runs a native child through collaboration.spawn_agent. The probe matches PreModelRequest and PostModelRequest by thread, turn, request and attempt. It matches the post event response ID to a provider receipt. The child agent ID must match SubagentStart. The provider header identifies the parent thread and turn. The join accepts either order of arrival for the child and the parent continuation. The command hook exports approved metadata only. After an exact provider handoff match, the report keeps a fixture digest. The hook does not supply assembled child input or a parent link.';
+c: 'The Claude controls use metadata-only export, a bad bearer and bare mode. The Codex controls use disabled hooks, untrusted hooks and a bad bearer. The Codex probe disables process logging and shell snapshots. Both probes check projected records and ordinary files in their temporary directories for fixture canaries. The Codex scan includes HOME, CODEX_HOME and the workspace. It omits only the seeded AGENTS.md at its original path when the bytes match the seeded bytes. The results apply to the configured listeners and scan locations. Full Codex child context, managed-provider delivery, retries on the native child route, host-wide persistence and egress, and the Phase P exit gate require other evidence.';
+i: qa:native_child_delivery.py, qa:codex_model_hook.py, qa:host_telemetry_probe.py, qa:codex_delivery_probe.py;
+t: qa:test_native_child_delivery.py, qa:host-delivery-contract.md\#native-child-delivery;
+r:seeAlso :isolatedHostTelemetryQualification, :codexDisposableProviderDelivery, :verifyNativeChildDeliveryAtLoopback, :nativeChildDeliveryChange, <https://github.com/Epiphytic/tixology/pull/124/files>.
+
 :hostDeliveryQualification a k:;
 u: :verification;
 l: 'Synthetic qualification of ordered host request inputs';
-c: 'The in-memory QA fixture projects decoded synthetic request events in system and message order, associates child attempts with an explicit handoff map, preserves separate request attempt IDs, and retains only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps. Phase P still requires an authentic Claude child join and pre-persistence redaction evidence from a first receiver, plus qualifying assembled delivery evidence for managed Codex providers. The disposable Codex provider probe qualifies a synthetic parent and child run.';
-i: qa:host_delivery_contract.py;
-t: qa:test_host_delivery_contract.py, qa:host-delivery-contract.md;
-r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery,:claudeOtlpMetadataPreflight, :codexDisposableProviderDelivery.
+c: 'The in-memory QA fixture projects decoded synthetic request events in system and message order. It associates child attempts with an explicit handoff map and preserves separate request attempt IDs. It keeps only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps.';
+c: 'The installed-host tests use synthetic loopback providers. They verify native parent-to-child delivery and limited request evidence for Claude Code and Codex. They compare approved fixture input and check redaction at the configured receivers. Managed-provider delivery and the Phase P exit gate require more evidence.';
+i: qa:host_delivery_contract.py, qa:native_child_delivery.py;
+t: qa:test_host_delivery_contract.py, qa:test_native_child_delivery.py, qa:host-delivery-contract.md;
+r:seeAlso :agentTraceInputs,:qualifySyntheticHostDelivery,:claudeOtlpMetadataPreflight, :codexDisposableProviderDelivery, :isolatedHostTelemetryQualification, :nativeChildDeliveryQualification.
 
 :codexDisposableProviderDelivery a k:;
 u: :hostDeliveryQualification;
 l: 'Observe a disposable Codex provider request';
-c: 'Run Codex with a loopback Responses provider and synthetic inputs. Match a child thread and turn to its parent thread and turn. Preserve approved input text in delivery order with SHA-256 digests. Bound the incoming request before reading it. Mark each omitted document span around an approved fixture line. Redact tool payloads and the opaque child handoff before encoding. Verify the exact synthetic handoff marker and retain only its Boolean match. Report incremental input and missing correlation as gaps. The probe qualifies the disposable provider only.';
+c: 'Run Codex with a loopback Responses provider and synthetic inputs. Match a child thread and turn to its parent thread and turn. Preserve approved input text in delivery order with SHA-256 digests. Bound the incoming request before reading it. Mark each omitted document span around an approved fixture line. Redact tool payloads and the opaque child handoff before encoding. Verify the exact synthetic handoff marker and retain only its Boolean match. Report incremental input and missing correlation as gaps. The probe qualifies the disposable provider only. A caller can append Codex configuration overrides and environment entries to the disposable run, for example to add an OTLP exporter. A caller can request a scan of ordinary files in the temporary directory for plain and JSON-escaped canaries. The scan omits the seeded rules file at its original path while its bytes remain unchanged.';
 i: qa:codex_delivery_probe.py, qa:host_delivery_contract.py;
-t: qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md;
-r:seeAlso :codexDisposableDeliveryChange.
+t: qa:test_codex_delivery_probe.py, qa:test_native_child_delivery.py, qa:host-delivery-contract.md;
+r:seeAlso :codexDisposableDeliveryChange, :nativeChildDeliveryQualification.
 
 :claudeOtlpMetadataPreflight a k:;
 u: :hostDeliveryQualification;
