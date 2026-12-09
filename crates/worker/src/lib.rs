@@ -8,11 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology::validate_id;
 use tixology_domain::{
-    Db, Failure, MAX_BODY_BYTES, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent,
-    WatchFilter, apply_deployment_page, authorize_deployment_bootstrap,
-    dispatch_authenticated_project, drain_watch_events, is_nostr_principal, is_read_only,
-    next_action_deadline, next_deadline, parse_root_recipient, pending_project_migrations,
-    reap_action_evidence, reap_expired,
+    Db, Failure, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent, WatchFilter,
+    apply_deployment_page, authorize_deployment_bootstrap, dispatch_authenticated_project,
+    drain_watch_events, is_nostr_principal, is_read_only, next_action_deadline, next_deadline,
+    next_rdf_stage_deadline, parse_root_recipient, pending_project_migrations,
+    reap_action_evidence, reap_expired, reap_rdf_stages,
 };
 use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
@@ -142,6 +142,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
         .map(|(_, target)| format!("/{target}"))
         .ok_or_else(|| Error::from("Missing request target"))?;
     let method = request.method().to_string();
+    let limit = tixology_domain::request_body_limit(&method, &target);
     let mut body = Vec::new();
     if request.inner().body().is_some() {
         let mut stream = request.stream()?;
@@ -149,7 +150,7 @@ async fn fetch(mut request: Request, env: Env, _ctx: Context) -> Result<Response
             let Ok(chunk) = chunk else {
                 return error_response("invalid request body", 400);
             };
-            if chunk.len() > MAX_BODY_BYTES - body.len() {
+            if chunk.len() > limit - body.len() {
                 return error_response("request body too large", 413);
             }
             body.extend(chunk);
@@ -383,6 +384,7 @@ pub struct Project {
     state: State,
     storage: Rc<Storage>,
     initialized: Cell<bool>,
+    rdf_stages_armed: Cell<bool>,
     #[cfg(feature = "workflow-role-preview")]
     builder_wakes_armed: Cell<bool>,
     // Hold through commit and publication so a concurrent subscription or
@@ -400,6 +402,7 @@ impl DurableObject for Project {
             storage: Rc::new(state.storage()),
             state,
             initialized: Cell::new(false),
+            rdf_stages_armed: Cell::new(false),
             #[cfg(feature = "workflow-role-preview")]
             builder_wakes_armed: Cell::new(false),
             transaction_order: Mutex::new(()),
@@ -527,7 +530,8 @@ impl DurableObject for Project {
         let evidence = input.evidence.clone();
         let mut input = input.into_domain(now);
         let project_write = !input.is_read_only();
-        let watch_deadline = if !project_write {
+        let arm_deadlines = project_write || !self.rdf_stages_armed.get();
+        let watch_deadline = if !arm_deadlines {
             None
         } else {
             self.next_watch_deadline()
@@ -592,16 +596,17 @@ impl DurableObject for Project {
                 } else {
                     Response::from_json(&reply.body)?.with_status(reply.status)
                 };
-                let events = if !project_write {
-                    Vec::new()
+                let events = if project_write {
+                    drain_watch_events(&db).map_err(database_error)?
                 } else {
-                    let events = drain_watch_events(&db).map_err(database_error)?;
+                    Vec::new()
+                };
+                if arm_deadlines {
                     let deadline = project_deadline(&db)?;
                     #[cfg(feature = "storage-probe")]
                     let deadline = if fail_alarm { Some(0) } else { deadline };
                     rearm(&storage, deadline, watch_deadline).await?;
-                    events
-                };
+                }
                 outcome.replace(Some(Ok((response, events))));
                 Ok(())
             })
@@ -609,6 +614,7 @@ impl DurableObject for Project {
         let outcome = result.borrow_mut().take();
         let response = match (transaction, outcome) {
             (Ok(()), Some(Ok((response, events)))) => {
+                self.rdf_stages_armed.set(true);
                 projection_events.extend(events);
                 Ok(response)
             }
@@ -681,7 +687,18 @@ impl DurableObject for Project {
                         .map_err(database_error)?
                         .map(|deadline| deadline.max(now + 1));
                 }
-                let deadline = lease_deadline.into_iter().chain(action_deadline).min();
+                let mut rdf_deadline = next_rdf_stage_deadline(&db, now).map_err(database_error)?;
+                if rdf_deadline.is_some_and(|due| due <= now) {
+                    reap_rdf_stages(&db, now).map_err(database_error)?;
+                    rdf_deadline = next_rdf_stage_deadline(&db, now)
+                        .map_err(database_error)?
+                        .map(|deadline| deadline.max(now + 1));
+                }
+                let deadline = lease_deadline
+                    .into_iter()
+                    .chain(action_deadline)
+                    .chain(rdf_deadline)
+                    .min();
                 #[cfg(feature = "workflow-role-preview")]
                 let deadline = {
                     let mut holds =
@@ -712,6 +729,7 @@ impl DurableObject for Project {
             .await?;
         #[cfg(feature = "workflow-role-preview")]
         self.builder_wakes_armed.set(true);
+        self.rdf_stages_armed.set(true);
         let events = events.take();
         self.publish(&events).await;
         Response::ok("")
@@ -804,7 +822,11 @@ fn unix_seconds() -> i64 {
 fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
     let lease = next_deadline(db).map_err(database_error)?;
     let action = next_action_deadline(db).map_err(database_error)?;
-    let deadline = lease.into_iter().chain(action).min();
+    let now = unix_seconds();
+    let rdf = next_rdf_stage_deadline(db, now)
+        .map_err(database_error)?
+        .map(|deadline| deadline.max(now + 1));
+    let deadline = lease.into_iter().chain(action).chain(rdf).min();
     #[cfg(feature = "workflow-role-preview")]
     let deadline = deadline
         .into_iter()

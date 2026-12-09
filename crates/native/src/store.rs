@@ -15,13 +15,14 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use tixology_domain::{
     ACTION_SCHEMA_VERSION, DEPLOYMENT_MIGRATION, Db, DeploymentProgress, DeploymentSnapshot,
-    DeploymentVersion, Failure, MIGRATIONS, PoolEvidence, Reply, Request, SecretTransport,
-    WatchEvent, WatchFilter, applied_deployment_version, apply_deployment_page,
-    authorize_deployment_bootstrap, authorize_federated_watch, authorize_federated_watch_event,
-    deployment_projection_pending, deployment_snapshot_page, deployment_version,
-    dispatch_authenticated_project, dispatch_deployment, drain_watch_events, next_action_deadline,
-    next_deadline, parse_root_recipient, pending_project_migrations, reap_action_evidence,
-    reap_expired, require_legacy_authority,
+    DeploymentVersion, Failure, MIGRATIONS, PoolEvidence, RDF_STAGE_EXPIRY_SCHEMA_VERSION, Reply,
+    Request, SecretTransport, WatchEvent, WatchFilter, applied_deployment_version,
+    apply_deployment_page, authorize_deployment_bootstrap, authorize_federated_watch,
+    authorize_federated_watch_event, deployment_projection_pending, deployment_snapshot_page,
+    deployment_version, dispatch_authenticated_project, dispatch_deployment, drain_watch_events,
+    next_action_deadline, next_deadline, next_rdf_stage_deadline, parse_root_recipient,
+    pending_project_migrations, reap_action_evidence, reap_expired, reap_rdf_stages,
+    require_legacy_authority,
 };
 
 use crate::watch::{Subscription, WatchHub};
@@ -315,13 +316,12 @@ impl Store {
     fn migrate_project(
         &self,
         connection: &mut Connection,
-        _path: &Path,
+        path: &Path,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let _previous = migrate(connection)?;
-        #[cfg(feature = "workflow-role-preview")]
-        if (1..tixology_domain::BUILDER_WAKE_SCHEMA_VERSION).contains(&_previous) {
-            // A read can install backfilled deadlines after startup maintenance ran.
-            self.lease_changes.send(_path.to_owned())?;
+        let previous = migrate(connection)?;
+        if previous != 0 && (previous as usize) < MIGRATIONS.len() {
+            // A read can install deadlines after startup maintenance ran.
+            self.lease_changes.send(path.to_owned())?;
         }
         Ok(())
     }
@@ -577,7 +577,24 @@ fn maintain_project(
     } else {
         None
     };
-    let next = lease_deadline.into_iter().chain(action_deadline).min();
+    let rdf_deadline = if version >= RDF_STAGE_EXPIRY_SCHEMA_VERSION {
+        let mut deadline =
+            next_rdf_stage_deadline(&db, now).map_err(|error| error.body.to_string())?;
+        if deadline.is_some_and(|due| due <= now) {
+            reap_rdf_stages(&db, now).map_err(|error| error.body.to_string())?;
+            deadline = next_rdf_stage_deadline(&db, now)
+                .map_err(|error| error.body.to_string())?
+                .map(|deadline| deadline.max(now + 1));
+        }
+        deadline
+    } else {
+        None
+    };
+    let next = lease_deadline
+        .into_iter()
+        .chain(action_deadline)
+        .chain(rdf_deadline)
+        .min();
     #[cfg(feature = "workflow-role-preview")]
     let next = if version >= tixology_domain::HOLD_SCHEMA_VERSION {
         tixology_domain::expire_due_builder_holds(&db, unix_micros())

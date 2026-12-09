@@ -1,6 +1,21 @@
 # HTTP conformance
 
-Run `python3 qa/run.py` from the repository root. It starts the native service and Wrangler on loopback with separate temporary project stores and runs the same Rust assertions against each. The fixture covers creation, retrieval, project isolation, path conflicts, validation, and absence of a partial write after a conflict. Both runtimes stop when the fixture exits.
+Run `uv run --with rdflib==7.4.0 python qa/run.py` from the repository root. It starts the native service and Wrangler on loopback with separate temporary project stores and runs the same Rust assertions against each. The fixture covers creation, retrieval, project isolation, path conflicts, validation, and absence of a partial write after a conflict. Both runtimes stop when the fixture exits.
+
+## Repository history publication
+
+Use the reviewed 8,191-statement and 8,277-statement history files to qualify the publisher with the pinned CLI. Run these commands from the repository root.
+
+```sh
+uv run --script qa/repository_history_publication.py native \
+  --cli "$PINNED_TIX" --native "$PINNED_NATIVE" \
+  --previous "$HISTORY_8191" --reviewed "$HISTORY_8277"
+uv run --script qa/repository_history_publication.py workerd \
+  --cli "$PINNED_TIX" --worker-config "$PINNED_WORKER_CONFIG" \
+  --previous "$HISTORY_8191" --reviewed "$HISTORY_8277"
+```
+
+The test uses temporary Git history and local services. It checks signed publication at 8,192 and 8,193 statements. It interrupts a part upload and a commit response. It restarts the host and checks replay, access scope and readback of both formats. To check the original limit failure, add `--expect-old --publisher "$BASE_PUBLISHER"` to each command.
 
 Build the CLI with `cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix`, then run `python3 qa/approval_recovery.py crates/cli/target/debug/tix`. The fixture uses independent signers against both local hosts and verifies the original conflict, unchanged pending proposal, single post-completion retry, and resulting tix revision.
 

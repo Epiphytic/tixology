@@ -914,33 +914,6 @@ ev: ms:0011_claim_revisions.sql,ms:0012_secret_routing.sql,
 cs:secrets_runtime\/manager.rs, test:claimed_revisions.rs, test:secrets.rs,
 test:agent_context.rs, qa:secret_session.py, qa:README.md\#claimed-context-and-scoped-secret-delivery.
 
-:history :includes :prHandoffQueueConcurrencyChange.
-
-:prHandoffQueueConcurrencyChange a pr:;
-l: 'fix(ci): cancel superseded pull request handoff runs';
-no: 155; :url <pull/155>; s: 'open';
-v: 'The integration with main at 439404da passed the full workflow script suite, 23 tests in 3.154 seconds.';
-ev: c:439404da1e223cdf059b9902ec4ad8b4c18fd107;
-ev: <pull/155/files>, c:567a7a8b37a3b14ed33e447e112c56c6f25527e6, <actions/runs/48323713571>, <actions/runs/48323713596>, <actions/runs/48324338640>, <actions/runs/48324338623>;
-v: 'On the first implementation head 567a7a8b, GitHub scheduled ordinary Workflow handoffs run 48323713571 and separate Release checks run 48323713596. During the fleet repair the coordinator cancelled only the queued release run. On replacement head 698a1f7e, GitHub queued ordinary handoffs run 48324338640 and separate release run 48324338623. The original handoffs run recorded automatic cancellation at 14:28:55 UTC. Both replacement runs were still queued at verification.';
-i: 'ci-superseded-pr-handoff-queue';
-v: 'Independent verification ran the seven workflow tests against the previous workflow with the new test. Only its concurrency case failed, because the group was absent. The same seven passed on the submitted workflow. Signed 1645 and 1646 identify the submitted source. Those unit tests preceded the first live replacement-head evidence.';
-ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-handoff-queue/turns?after=1644>;
-on: :workflowHandoffsConcurrency, :verification, rg:;
-n: 'The coordinator recorded that a superseded PR 149 run used the Bel runner while the replacement run waited. The coordinator also recorded four superseded pending runs. The coordinator cancelled the five superseded runs after checks of their repository, pull request branch, event, workflow and replacement head.';
-n: 'The candidate uses a concurrency group for first attempts on each pull request. A rerun uses its original run ID in a separate group. This keeps authorized historical requalification separate from the first attempts.';
-n: 'GitHub Actions applies this policy when it admits a run to its group. It does not guarantee admission in event order. After merge, check actual pull request updates for cancellation of superseded first attempts and completion of the required handoffs check on the current head.';
-n: 'This ontology update records the verified merge commits and times of PRs 118, 121, 137 and 148.';
-v: 'Run python3 -m unittest discover -s .github/scripts -p test_workflows.py. The concurrency test failed on the base workflow because the concurrency key was absent. It checks the new group expressions and the other workflows for a group with the same prefix. The job test checks the trigger, repository gate, runner, checkout ref and workflow permissions.';
-v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
-ev: c:660d33f760af8836869d8fa983f822902feed86a,
-  <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-handoff-queue>,
-  <actions/runs/48307747029>, <actions/runs/48318808571>, <actions/runs/48315206521>,
-  <actions/runs/48309144179>, <actions/runs/48304954808>,
-  <blob/main/.github/workflows/workflow-handoffs.yml>, <blob/main/.github/scripts/test_workflows.py>,
-  <https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency>,
-  st:, ht:, ot:.
-
 :runReleaseChecksOnPullRequests a d:;
 l: 'Run pre-merge release checks in pull request context';
 n: 'Use pull_request instead of pull_request_target. Compare head and base repository IDs because the author association filter skipped a same-repository run. Keep read-only head checkout and publish on verified merge pushes to main.';
@@ -4523,6 +4496,24 @@ ev: b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0029_workflow_tas
 
 :history :includes :w2cBuilderHoldPreviewChange.
 
+:history :includes :workflowRoleHoldQualificationChange.
+
+:workflowRoleHoldQualificationChange a pr:;
+no: 135; :url <pull/135>; s: 'merged'; m: c:ae4ab473adbd8253bc2f2ebbd316b9a7c8c77f65; at: '2026-12-09T19:50:53Z'^^dt:;
+ev: <pull/135/files>, c:5df9f6c6cdc89a628f1bdfa7635e99ea553d3c6e, c:7147292af61a4017d96875486fc2b3f9f4e887e3;
+l: 'Qualify holds for review and integration roles';
+i: 'workflow-handoffs-2a';
+f: :workflowLifecycleQualificationChange;
+n: 'The review correction adds test cases for the existing hold rules and reconciles this record with the specification graph.';
+on: :workflowRoleHoldQualification, :workflowLifecycleQualification, rg:;
+n: 'Native slot 2 submitted the separate qualification fixture under signed W2a turn 1392. Its paired specification and history were maintained independently. The test selects transitions with evidence, lease and time values from the caller. Existing published package digests are preserved. Host lease invalidation, checkpoint storage and dispatch are outside this qualification.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1384>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1409>,
+  b:crates\/workflow\/src\/lib.rs,
+  b:crates\/workflow\/tests\/fixtures\/predetermined-tree-role-hold.ttl,
+  b:crates\/workflow\/tests\/lifecycle_conformance.rs, st:, ht:, ot:;
+v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance. The tests check confirmed and unconfirmed holds. They isolate denial for missing checkpoint evidence, forced stop after expiry, a controller who is not independent, a stale event, missing resolution evidence and unmet phase prerequisites. The earlier package has no new role hold transition. The shared selector checks the lease generation. The original role can return to its prior stage with a new lease. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+
 :w2cBuilderHoldPreviewChange a pr:;
 l: 'feat(workflow): persist scoped builder holds and checkpoint recovery';
 no: 69; :url <pull/69>; s: 'closed';
@@ -5599,6 +5590,82 @@ ev: <blob/main/crates/domain/src/imports/rdf_index.rs>, <blob/main/crates/domain
   qa:rdf_semantic_revisions.py,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=870>.
 
+:history :includes :boundedRdfStagingChange.
+
+:history :includes :repositoryHistoryPublicationCapacityChange.
+
+:repositoryHistoryPublicationCapacityChange a pr:;
+no: 166; :url <pull/166>; s: 'open';
+v: 'Released v0.28.0 passed signed 8,191, 8,192, 8,193 and 8,219 statement cases on both hosts. A restricted direct read returned 8,191 of 8,192 statements successfully. A restricted manifest read failed. Released v0.27.0 rejected the required --operation option before publication on both hosts.';
+ev: <releases/tag/v0.28.0>, <releases/tag/v0.27.0>, <pull/92/files>;
+v: 'At 3e6d1194 the pinned CLI counted 8,219 wire statements in that exact history graph. The first sharded main publication requires the signed reader to be operational in each consumer context. Later revisions require their own preflight.';
+l: 'fix(deploy): publish and verify repository histories beyond one source';
+i: 'repository-history-publication-capacity';
+f: :boundedRdfStagingChange;
+on: :repositoryHistorySnapshots, :repositoryOntologies, :resumableRdfPublication, :rdfPublicationPreflightV1, rg:;
+n: 'The pinned CLI packed the merged PR 114 history into 8,191 statements and the PR 117 history into 8,277. One transfer accepts at most 8,192. The new repository publisher preserves the historical direct source format where it fits. Larger snapshots publish verified immutable shards before exposing the manifest. Operators distribute and qualify the signed reader with each consumer before switching the writer.';
+v: 'Disposable SQLite and local workerd qualified the pinned CLI with the direct PR 114 graph and the reconstructed PR 117 graph, repeat reads, boundary rejection and interrupted writes. Signed 1934 records a separate 2,657,194-byte graph containing 4,096 statements. Interrupted publication, restart, replay and reconstruction passed on both hosts in 8.70 and 8.19 seconds respectively. These are local service qualification results.';
+ev: <pull/166/files>, c:dcdffcf369b89aeac9813c1c99d894485bba9c13, <https://tix.dev.epiphytic.org/projects/tixology/tasks/repository-history-publication-capacity/turns?after=1885>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/repository-history-publication-capacity/turns?after=1933>, qa:repository_history_publication.py;
+:verifiedBy qa:repository_history_publication.py, test:repository_ontology.rs.
+
+:boundedRdfStagingChange a pr:;
+v: 'The complete claim-review and detached-claim-review suites on the corrected integration passed 13 tests on SQLite and 13 on workerd.';
+v: 'The hosted handoffs fixture expired its two-second predecessor before signed review acquisition. A controlled three-second delay reproduced HTTP 409 on SQLite and workerd. With a 15-second lease the fixture polls signed readiness until expiry and verifies that the same signer acquires a different generation and cannot replay the stale review. The delayed case passed in 15.85 seconds on SQLite and 15.60 seconds on workerd.';
+ev: <https://github.com/Epiphytic/tixology/actions/jobs/148380441257>, test:claim_review.rs;
+l: 'feat(api): stage RDF transfers under bounded project quotas';
+no: 114; :url <pull/114>; s: 'merged'; m: c:de2a037ad20932e39d43482d401ec027ca1e552c; at: '2026-12-09T19:58:28Z'^^dt:;
+v: 'On public 92d8b3ed, hosted handoffs job 148254875526 completed successfully. The reviewed prospective integration with main 660d33f7 preserved the tested C1 runtime. Qualification of this new main-based head is tracked separately.';
+ev: c:92d8b3ed8a6f28eeefe6e874989aa2cb66cd20a3, <actions/runs/48290064761/job/148254875526>;
+i: 'rdf-publication-c1';
+f: :semanticRdfRevisionComparisonChange, :immutableRdfRevisionIndexChange, :linkedRdfPublicationPlan,
+  :taskCommandExecutionHistoryChange;
+on: :resumableRdfPublication, :immutableRdfRevisionIndex, :migrations, :rdfImports, rg:;
+n: 'Phase C1 of the linked RDF publication plan. Bind staged rediscovery to the complete transfer identity, including mode, policy, update time, expected source version and the explicit operation. Give each new upload a random ID. Return the same HTTP 404 response for revoked, unreadable and missing uploads.';
+n: 'Reserve the declared part bytes and metadata at begin. Permit four open uploads for each principal and sixteen for each project, with project limits of 1,024 stage records and 256 MiB of reservation. Release the slots of obsolete automatic uploads for all principals, and keep their reservation until collection deletes them. Keep the existing synchronous publication limits at commit. Advertise the reservation limits and the manifest wire limits.';
+n: 'Give open uploads an idle deadline of 24 hours and committed receipts a deadline of seven days. Add the scoped advance route. Return HTTP 409 without renewal for a part, advance or commit request after the source version changed. Accept an exact replay of a signed part without a second write. Limit part request bodies to 49,152 bytes at ingress on both hosts. Collect expired uploads through native maintenance and the workerd alarm. Add mode proposal for specification stages under suggest authority, but reject its commit until a later phase.';
+n: 'Earlier published head b9d75a6 used migrations 47 through 49 on base 1a6bde2. Published PR 114 head 521016a includes the combined implementation at f674104 on PR 112 head 333612f. Command history occupies migration 47, C1 occupies migrations 48 through 50 and the expiry schema constant is 50. The PR 112 fixture removes the command history index before historical schema replay.';
+ev: c:f674104f60a3359c9e69c8d942d2f7089f5b471b, c:521016af1a30d21c6779699420e5be6625585608;
+n: 'An independent Claude Opus review of b8001f4 returned CHANGES_REQUIRED. It reproduced two regressions. Obsolete automatic uploads kept owner and project slots, and parts and advance renewed an upload that could never commit. It also found that the 64 MiB transfer limit was not reachable through the begin body, that migration 49 counted the hexadecimal base IRI as parts, that the IPC fixture used three-byte UTF-8, and that the reissued-grant behavior had no recorded deferral. It found the native schema 23 fixture failure that the PR 112 correction fixes. Commits 09b28f2 and b9d75a6 contain the corrections. Independent Claude Opus review approved the corrections at f674104.';
+v: 'At f674104 the import conformance suite passed 26 tests on native SQLite and 26 tests on local workerd. One fixture-gated export comparison was ignored on each host. The new cases cover the capabilities, obsolete slot release, the reservation at the declared data boundary, the local link limit and the source version fence.';
+v: 'At f674104 on each host, the expiry case reported an idle duration of 86,400 seconds and rediscovery after restart. The collection case removed 320 legacy part rows in four batches of 80. The revision-index upgrade from schema 44 to 50 kept 300 legacy assertions, with 256 before restart. The command history upgrade from schema 47 kept the raw record and its receipt and selected the successor as latest. The fresh CLI workflow published 1,271,719 bytes of history and 713,277 bytes of specification. The native schema 23 pin migration test passed with the corrected fixture.';
+v: 'On the C1 tree of published head b9d75a6, the upgrade case from schema 46 to 49 charged 1,511 bytes to both an upload created before the upgrade and a new upload, for a manifest with a nonempty base IRI. The obsolete case released a full reservation in four batches of 80 rows on each host. Two parts of 49,152 bytes of four-byte UTF-8 content were signed through the production signing IPC and stored exactly on each host. The independent reviewer also exercised obsolete reservations and four-byte signing IPC on native SQLite and workerd at f674104 and verified schema 47 to 50 on both hosts.';
+v: 'Earlier receipts at 3c9cc64 on base 1a6bde2 show each of the six original C1 import tests and the expiry and collection cases failing on the baseline. All of them passed after the change. The baseline reported an idle duration of 604,800 seconds, and 256 of 320 expired part rows remained after the deadline.';
+ev: <pull/114>, <pull/114/files>, <pull/112>, <pull/112/files>,
+  c:654b07544934fdcfd49e496c58cf6bbe3fcc2602, c:acc04c33cd8fb2828c4086eb3c5f3839fd74cdb8,
+  c:3c9cc64d3290497ae4478d88ed4de7ec858a31d0, c:09b28f216a8c4d568183b6904b6b05d74e3f29f6,
+  c:b9d75a6937da12fc9eea1409ab201314a6790089, c:333612f560cd460fdf632a3b72f21d7c679dbccc,
+  c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e,
+  <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/domain/src/imports/rdf_index.rs>,
+  <blob/main/crates/domain/src/lib.rs>, <blob/main/crates/domain/src/authority.rs>,
+  <blob/main/crates/domain/tests/authority/rdf_stage.rs>, <blob/main/src/rdf/packing.rs>,
+  <blob/main/crates/native/src/store.rs>, <blob/main/crates/worker/src/lib.rs>,
+  ms:0048_rdf_transfer_identity.sql, ms:0049_rdf_stage_reservations.sql, ms:0050_rdf_stage_expiry.sql,
+  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+  qa:rdf_stage_lifecycle.py, qa:rdf_revision_index.py, qa:rdf_semantic_revisions.py, qa:run.py, test:imports.rs,
+  <blob/main/crates/cli/src/session/tests.rs>, linkedRdfPlan:, st:, ht:, ot:.
+
+:reserveDeclaredRdfStageBytes a d:;
+l: 'Reserve declared RDF stage capacity at begin';
+in: :boundedRdfStagingChange;
+on: :resumableRdfPublication, :rdfImports;
+n: 'Charge the declared part bytes, part rows and stored metadata when the upload begins. Reject an upload before any part is written when the project cannot hold it. Keep the reservation of aborted, expired and obsolete uploads until collection deletes them, so that cleanup work cannot be used to exceed the project limit. Release the open-upload slot of an obsolete upload immediately, because it can never commit.';
+ev: <blob/main/crates/domain/src/imports/stage.rs>, ms:0049_rdf_stage_reservations.sql, test:imports.rs.
+
+:expireIdleRdfStagesInMaintenance a d:;
+l: 'Expire idle RDF stages and collect them in host maintenance';
+in: :boundedRdfStagingChange;
+on: :resumableRdfPublication, :immutableRdfRevisionIndex;
+f: :stagePartValidationChange;
+n: 'Replace the seven-day open stage lifetime with an idle deadline of 24 hours that authorized activity renews. Do not renew an upload after its source version changed. Keep the seven-day receipt deadline. Move collection from stage begin to native maintenance and the workerd alarm, with a fixed bound on rows for each batch.';
+ev: <blob/main/crates/domain/src/imports/stage.rs>, ms:0050_rdf_stage_expiry.sql, qa:rdf_stage_lifecycle.py.
+
+:keepSynchronousRdfCommitLimitsUntilC2 a d:;
+l: 'Keep the synchronous RDF commit limits until incremental validation';
+in: :boundedRdfStagingChange;
+on: :resumableRdfPublication;
+n: 'Check the existing publication limits at commit instead of at begin. A larger reservation can be staged, but commit stays in the bounded synchronous publisher. Advertise both limits so that a client can see the difference. Incremental validation, validation-generation checks for a reissued grant and publication fences are in phase C2. Proposal submission and separately retained proposals are in phase C3.';
+ev: <blob/main/crates/domain/src/imports/stage.rs>, linkedRdfPlan:.
+
 :history :includes :lostTixInvestigationChange.
 
 :lostTixInvestigationChange a pr:;
@@ -6511,3 +6578,28 @@ in: :nativePoolReviewerRestartExitProbeChange;
 on: :observeScopedBuildActivity, :nativePoolImplementationReviewerRegistration;
 n: 'If a group probe returns EPERM, continue as if the group is still present. If a group can still be present and no registered process passes the identity checks, stop with the existing refusal error. After a successful SIGTERM call to a verified group, use the existing wait limit to check for ESRCH. If the command cannot confirm exit within the limit, stop with the existing timeout error before it starts a replacement.';
 ev: <blob/main/integrations/native-pool/reviewer_registration.py>, qa:test_native_pool_reviewer_restart.py.
+
+:history :includes :spiffeLoopbackEdgeEvidenceChange.
+
+:spiffeLoopbackEdgeEvidenceChange a pr:;
+n: 'PR 115 supplied the test-only loopback service on main at 877984aa. This qualification reports local client and server verification against that service.';
+ev: c:877984aab3a1426f5e46251a3bc506ef280ac01e;
+no: 151; :url <pull/151>; s: 'merged'; m: c:a67617450d391045e2d70dea0fb75261ff1243e2; at: '2026-12-09T19:24:54Z'^^dt:;
+v: 'Signed original-ticket submission 1558 identifies fb1d0ef6 as the local qualification evidence; signed 1561 records the subsequent fixture verification. PR 115 merged the implementation fixture at 877984aa.';
+ev: <pull/151/files>, c:554a7f307f28d26e790f14162a8acc223d90848d, c:fb1d0ef6e3f64281b82bd00ea9acbc01fc7a631e, <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1560>;
+l: 'docs(qa): record the original SPIFFE loopback qualification';
+on: :spiffe, :verification, rg:;
+i: 'import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4', 'spiffe-loopback-mtls-test-service';
+n: 'Signed decision 1029 accepts the loopback qualification for this build. Cloudflare tests are optional for this build. The hosted handoffs check passed before PR 115 merged the local fixture at 877984aa.';
+n: 'The test-first evidence from companion comment 1181 records 11 expected failures before the fixture implementation and a separate expected failure for private file permissions.';
+n: 'The independent signed check in companion comment 1287 records 12 passing tests at 9052539f601279f8bed304e5bec17aa2b1bbe673. The X.509 module, loopback fixture and QA instructions are identical at 7326c68e880e4843b9656fd6130398144abc43de.';
+n: 'The original qualification recorded merges for PRs 112, 113, 116 and 129. The subsequent integration records the verified merge commits and times for PRs 115, 131, 134, 145 and 149.';
+v: 'Run cargo test --locked --manifest-path crates/native/Cargo.toml --bin tixology-native x509::loopback:: in a clean checkout of 7326c68e880e4843b9656fd6130398144abc43de. The suite passed all 12 tests in 0.07 seconds on macOS 26.6 arm64 with Rust 1.96.1.';
+v: 'Run three pairs of suites in parallel with a separate temporary directory for each process. All six suites passed all 12 tests. Each temporary directory was empty at exit. Each suite took 0.075 to 0.081 seconds of elapsed time.';
+ev: <pull/115/files>, c:9052539f601279f8bed304e5bec17aa2b1bbe673, c:7326c68e880e4843b9656fd6130398144abc43de,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1180>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/spiffe-loopback-mtls-test-service/turns?after=1286>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1028>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>,
+  <blob/main/docs/spiffe-loopback-qualification.md>, st:, ht:, ot:.

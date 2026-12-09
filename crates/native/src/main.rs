@@ -24,9 +24,7 @@ use axum::{
     response::IntoResponse,
 };
 use tixology::validate_id;
-use tixology_domain::{
-    MAX_BODY_BYTES, PoolEvidence, SecretTransport, is_nostr_principal, is_read_only,
-};
+use tixology_domain::{PoolEvidence, SecretTransport, is_nostr_principal, is_read_only};
 use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig};
 
 use store::Store;
@@ -179,7 +177,12 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
     }) {
         return unauthorized.into_response();
     }
-    let body = match to_bytes(body, MAX_BODY_BYTES).await {
+    let body = match to_bytes(
+        body,
+        tixology_domain::request_body_limit(parts.method.as_str(), target.as_str()),
+    )
+    .await
+    {
         Ok(body) => body,
         Err(err)
             if err
