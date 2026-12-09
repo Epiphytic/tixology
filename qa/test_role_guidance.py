@@ -6,6 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
 from role_guidance import next_information
+from intake import save_payload, start_content, worker_content
+from tempfile import TemporaryDirectory
 
 REVIEW_TURN = "review-ready:" + "a" * 64
 
@@ -30,6 +32,29 @@ class RoleGuidance(unittest.TestCase):
                 result = next_information(role, task="build-1")
                 self.assertIn("tix request GET /tasks/build-1/detached-review", result)
                 self.assertNotIn("review-readiness", result)
+
+    def test_detached_reviewer_can_discover_builder_feedback_support(self):
+        result = next_information("reviewer", task="build-1")
+        self.assertIn("builder_feedback_supported", result)
+        self.assertIn("Put private review details in evidence", result)
+        self.assertIn("tix request POST /tasks/build-1/detached-review/decision --json -", result)
+        self.assertNotIn("builder_feedback_supported", next_information(
+            "reviewer", task="build-1", review_turn=REVIEW_TURN))
+
+    def test_missing_feedback_has_a_next_step_in_both_snapshot_formats(self):
+        with TemporaryDirectory() as directory:
+            snapshot = Path(directory) / "context.json"
+            save_payload(snapshot, {
+                "task": {"id": "build-1"}, "revision": 1,
+                "intake": {"project_ontologies": [], "decisions": [],
+                           "detached_review_feedback": {
+                               "artifact_head": "b" * 40, "status": "not_recorded",
+                           }},
+            })
+            for prompt in (start_content(snapshot),
+                           worker_content(snapshot, {"ticket": "build-1", "project": "fixture"})):
+                self.assertIn("Ask the coordinator for the requested changes", prompt)
+                self.assertIn("jq '.intake.detached_review_feedback'", prompt)
 
     def test_approver_reads_exact_proposal_and_current_target(self):
         result = next_information("approver", task="build-1", proposal="proposal-1")

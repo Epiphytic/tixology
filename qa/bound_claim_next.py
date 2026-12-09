@@ -1,10 +1,14 @@
 """Exercise fresh and bound claim-next using distinct signed worker scopes."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from run import native, worker
@@ -12,7 +16,7 @@ from run import native, worker
 PROJECT = "bound-claim-next"
 
 
-def exercise(origin, directory, cli):
+def exercise(origin, directory, cli, upgrade=None):
     directory = directory.resolve()
     env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
     env.update(TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT=PROJECT,
@@ -96,6 +100,99 @@ def exercise(origin, directory, cli):
     assert attempts["resumed"] == 0, attempts
     assert before_probe == after_probe, (before_probe, after_probe)
 
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
+    from intake import read_context, save_payload, start_content, worker_content
+    from role_guidance import next_information
+
+    for actor, actions in ((4, ["read", "claim"]), (5, ["read", "approve"]),
+                           (6, ["read", "claim"])):
+        grant(actor, f"rework-{actor}", "/task/rework/", "root-task", actions)
+    route = "/tasks/rework"
+    review = f"{route}/detached-review"
+    send(1, "POST", "/nodes", {"id": "rework", "path": "/task/rework/", "title": "Rework"})
+    identity = "b" * 40
+
+    def acquire_submission(builder, lease, suffix):
+        submission = f"submit-{suffix}"
+        send(builder, "POST", f"{review}/submit", {
+            **{name: lease[name] for name in ("token", "claim_id", "generation", "revision")},
+            "operation_id": submission, "artifact_head": identity, "evidence": "Original verification",
+        })
+        acquisition = send(5, "POST", f"{review}/acquire", {
+            "handoff_operation_id": submission, "operation_id": f"acquire-{suffix}",
+            "lease_seconds": 900,
+        })
+        return {"handoff_operation_id": submission, "operation_id": f"decision-{suffix}",
+                "review_generation": acquisition["review_generation"], "decision": "changes_requested",
+                "evidence": "Private reviewer evidence"}
+
+    predecessor, builder = 4, 6
+    previous = send(predecessor, "POST", f"{route}/claim", {"lease_seconds": 900})
+    reviewer_prompt = next_information("reviewer", task="rework")
+    decision_command = re.search(r"`(tix request POST [^`]+)`", reviewer_prompt)
+    assert decision_command is not None
+    decision_args = shlex.split(decision_command[1])[1:]
+    legacy = acquire_submission(predecessor, previous, "legacy")
+    if upgrade is not None:
+        assert "builder_feedback_supported" not in send(5, "GET", review)
+        call(5, decision_args, payload={**legacy, "builder_feedback": "Unsupported"}, ok=False)
+    receipt = call(5, decision_args, payload=legacy)
+    if upgrade is not None:
+        origin = upgrade()
+        env["TIXOLOGY_ORIGIN"] = origin
+    assert call(5, decision_args, payload=legacy) == receipt
+    stale = previous
+    previous = send(predecessor, "POST", f"{route}/claim", {"lease_seconds": 900})
+    assert previous["generation"] != stale["generation"]
+    stale_binding = directory / "retired-review-binding.json"
+    save_payload(stale_binding, {
+        "project": PROJECT, "ticket": "rework", "origin": origin,
+        "signer": call(predecessor, ["pubkey"]).strip(), "claim": stale["claim_id"],
+        "generation": stale["generation"],
+    })
+    call(predecessor, ["claim-next", "--wait"], binding=stale_binding, ok=False)
+    feedback = previous["intake"]["detached_review_feedback"]
+    assert feedback["status"] == "not_recorded"
+    assert feedback["artifact_head"] == identity
+    assert feedback["decision_operation_id"] == legacy["operation_id"]
+    assert "builder_feedback" not in feedback
+    assert legacy["evidence"] not in json.dumps(feedback)
+
+    assert send(5, "GET", review)["builder_feedback_supported"] is True
+    decision = acquire_submission(predecessor, previous, "safe")
+    decision["builder_feedback"] = "Run the regression test again after the fix"
+    call(5, decision_args, payload=decision)
+
+    successor = json.loads(call(builder, ["claim-next", "--wait", "--lease-seconds", "900"]))
+    binding_record = {"project": PROJECT, "ticket": "rework", "origin": origin,
+                      "signer": call(builder, ["pubkey"]).strip(), "claim": successor["claim_id"],
+                      "generation": successor["generation"]}
+    binding = directory / "rework-binding.json"
+    save_payload(binding, binding_record)
+    bound = json.loads(call(builder, ["claim-next", "--wait"], binding=binding))
+    scoped = {**env, "TIXOLOGY_SECRET_KEY": f"{builder:064x}", "TIXOLOGY_TURN_BINDING": str(binding)}
+    intake = read_context(cli, binding_record, scoped, view="intake", revision=bound["revision"])
+    assert intake["detached_review_feedback"] == bound["intake"]["detached_review_feedback"]
+    context = directory / "rework-snapshot.json"
+    save_payload(context, {"task": bound["task"], "revision": bound["revision"],
+                           "context": bound["context"], "intake": intake})
+    guide = worker_content(context, binding_record)
+    assert "no authorized repository source" in guide
+    selector = "jq '.intake.detached_review_feedback'"
+    assert selector in guide
+    feedback = json.loads(subprocess.check_output(["jq", ".intake.detached_review_feedback", context]))
+    assert feedback["artifact_head"] == identity
+    assert feedback["status"] == "recorded"
+    assert feedback["submission_evidence"] == "Original verification"
+    assert feedback["builder_feedback"] == decision["builder_feedback"]
+    assert feedback["builder_feedback"] not in guide
+    assert "decision_evidence" not in feedback
+    assert decision["evidence"] not in context.read_text()
+    assert selector in start_content(context)
+    send(predecessor, "GET", f"{route}/intake", ok=False)
+    send(builder, "GET", f"{review}/receipts/decision-safe", ok=False)
+
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -103,11 +200,19 @@ if __name__ == "__main__":
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--native", type=Path)
     parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--pre-upgrade-native", type=Path)
     options = parser.parse_args()
-    with TemporaryDirectory(prefix="bound-claim-next-") as directory:
+    if options.pre_upgrade_native and (options.host != "native" or options.native is None):
+        parser.error("--pre-upgrade-native requires native and --native")
+    with TemporaryDirectory(prefix="bound-claim-next-") as directory, ExitStack() as hosts:
         root = Path(directory)
-        host = (native(root / "server", executable=options.native) if options.host == "native"
-                else worker(root / "server", config=options.worker_config))
-        with host as origin:
-            exercise(origin, root, options.cli.resolve())
+        host = (native(root / "server", executable=options.pre_upgrade_native or options.native)
+                if options.host == "native" else worker(root / "server", config=options.worker_config))
+
+        def upgrade():
+            hosts.close()
+            return hosts.enter_context(native(root / "server", executable=options.native))
+
+        origin = hosts.enter_context(host)
+        exercise(origin, root, options.cli.resolve(), upgrade if options.pre_upgrade_native else None)
     print(f"Signed bound claim-next passed on {options.host}")
