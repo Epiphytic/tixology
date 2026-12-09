@@ -17,6 +17,13 @@ class RoleGuidance(unittest.TestCase):
         self.assertIn(f"tix request GET /tasks/build-1/review-readiness/{REVIEW_TURN}", result)
         self.assertNotIn("approvals", result)
 
+    def test_task_roles_read_authoritative_workflow_step(self):
+        for role in ("reviewer", "coordinator", "integrator"):
+            with self.subTest(role=role):
+                guide = next_information(role, task="build-1")
+                self.assertIn("tix request GET /tasks/build-1/workflow", guide)
+                self.assertIn("report the gap", guide)
+
     def test_reviewer_and_integrator_without_turn_id_read_detached_review(self):
         for role in ("reviewer", "integrator"):
             with self.subTest(role=role):

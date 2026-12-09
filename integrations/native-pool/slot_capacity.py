@@ -13,15 +13,18 @@ SAMPLE_MAX_AGE = 60
 RELEASED_STATES = {"open", "completed", "awaiting_review", "reviewing", "held", "accepted"}
 
 
-def process_start(pid):
+def process_start(pid, *, inventory_stamp=False):
     """Return the process UID and start time, empty if missing, or None if unknown."""
     if type(pid) is not int or pid <= 0:
         return None
     ps = "/bin/ps" if Path("/bin/ps").exists() else "/usr/bin/ps"
     env = {**os.environ, "LC_ALL": "C", "TZ": "UTC"}
+    arguments = ["-p", str(pid), "-o", "stat=,uid=,lstart="] if inventory_stamp else [
+        "-o", "stat=", "-o", "uid=", "-o", "lstart=", "-p", str(pid),
+    ]
     try:
         result = subprocess.run(
-            [ps, "-o", "stat=", "-o", "uid=", "-o", "lstart=", "-p", str(pid)],
+            [ps, *arguments],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, env=env,
         )
     except (OSError, UnicodeError, subprocess.TimeoutExpired):
@@ -35,6 +38,9 @@ def process_start(pid):
         return ""
     if len(fields) != 7 or not fields[1].isascii() or not fields[1].isdigit():
         return None
+    if inventory_stamp:
+        # Match the credential collector's stamp, including internal spacing.
+        return result.stdout.strip().split(maxsplit=1)[1]
     return " ".join(fields[1:])
 
 
@@ -159,7 +165,9 @@ def observe_slots(pool, guardian, candidates, clock=time.time):
 
         return observe_slot(local, guardian.signed_status, settled, clock, read_ready=ready)
 
-    return {f"slot-{number}": sample(number) for number in (1, 2, 3)}
+    roster = getattr(guardian, "builder_numbers", None)
+    numbers = roster(pool) if roster is not None else (1, 2, 3)
+    return {f"slot-{number}": sample(number) for number in numbers}
 
 
 def queue_candidates(states):

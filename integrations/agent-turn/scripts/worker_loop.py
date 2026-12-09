@@ -12,7 +12,7 @@ import tempfile
 from detached_handoff import ENABLED, PROTOCOL, StaleHandoff, arm, load as load_handoff, settle, supported
 from intake import CONTEXT, HOST, RESUME, DIGEST, read_context, read_result, save_payload, session_receipt, startup_marker
 from lease_heartbeat import exit_receipt
-from turn_binding import read_binding
+from turn_binding import read_binding, remove_status_hint
 
 
 def serve(binary, directory, max_tickets, preflight, launch):
@@ -32,6 +32,7 @@ def serve(binary, directory, max_tickets, preflight, launch):
 def clean(binding):
     state = binding.parent
     context = state / "context.json"
+    remove_status_hint(binding.with_suffix(".json.status-hint"))
     for file in (context, context.with_suffix(".prompt"), startup_marker(context), session_receipt(binding),
                  binding.with_suffix(".json.sqlite3"), binding.with_suffix(".json.trace.sqlite3"),
                  binding.with_suffix(".json.lock"), exit_receipt(binding),
@@ -147,16 +148,26 @@ def run_worker(binary, directory, max_tickets, preflight, launch):
                     raise ValueError("detached handoff revision changed")
                 earlier = []
                 for retained in directory.glob("claim-*/binding.json"):
-                    if retained != binding and read_binding(retained, activity=True) == bound:
-                        older_env = {**turn_env, "TIXOLOGY_TURN_BINDING": str(retained)}
-                        older = read_result([sys.executable, hook, "status"], env=older_env)
-                        if any(row["delivery"] != "accepted" or row["state"] is not None for row in older):
-                            raise ValueError("detached handoff requires acknowledged prior turn delivery")
-                        earlier.append(retained)
+                    if retained == binding:
+                        continue
+                    previous = read_binding(retained, activity=True)
+                    if previous["claim"] != bound["claim"]:
+                        continue
+                    if previous != bound:
+                        raise ValueError("retained binding changed for the current claim")
+                    older_env = {**turn_env, "TIXOLOGY_TURN_BINDING": str(retained)}
+                    older = read_result([sys.executable, hook, "status"], env=older_env)
+                    if any(row["delivery"] != "accepted" or row["state"] is not None for row in older):
+                        raise ValueError("detached handoff requires acknowledged prior turn delivery")
+                    name = retained.parent.name.replace("claim-", "acknowledged-", 1)
+                    archive = retained.parent.with_name(name)
+                    if archive.exists():
+                        raise ValueError("acknowledged claim archive already exists")
+                    earlier.append((retained.parent, archive))
                 arm(binding, handoff)
                 settle_bound(binary, binding, bound, handoff, turn_env)
-                for retained in earlier:
-                    clean(retained)
+                for retained, archive in earlier:
+                    retained.rename(archive)
             else:
                 preserve_updates = confirm_completion(binary, bound, revision, updates, turn_env)
                 if preserve_updates:

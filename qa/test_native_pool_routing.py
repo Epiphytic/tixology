@@ -10,6 +10,9 @@ from unittest.mock import patch
 LISTENER = Path(__file__).resolve().parents[1] / "integrations/native-pool/project-routing-listener.py"
 
 
+sys.path.insert(0, str(LISTENER.parent))
+
+
 class RoutingTest(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
