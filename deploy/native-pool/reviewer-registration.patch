@@ -1,0 +1,175 @@
+diff --git a/monitor/observe.py b/monitor/observe.py
+index c6b9223..f843fb8 100644
+--- a/monitor/observe.py
++++ b/monitor/observe.py
+@@ -43,9 +43,18 @@ def alive(pid):
+ def roles():
+     result={}
+     for f in sorted(POOL.glob('review/*/listener.json')):
+-        try: pid=json.loads(f.read_text())['pid']
+-        except (OSError,ValueError,KeyError):continue
+-        result[f.parent.name+'-reviewer']={'pid':pid,'alive':alive(pid)}
++        try:
++            registration=json.loads(f.read_text())
++            pid=registration['pid']
++        except (OSError,ValueError,KeyError,TypeError):
++            continue
++        if registration.get('state')=='running':
++            child=host_alive(registration)
++            session=host_alive(registration.get('session'))
++            running=False if False in (child,session) else True if child is session is True else None
++        else:
++            running=alive(pid)
++        result[f.parent.name+'-reviewer']={'pid':pid,'alive':running}
+     for slot in sorted(POOL.glob('slot-*')):
+         info={'receipts':[]}
+         for f in sorted(slot.glob('loop/claim-*/binding.json.exit.json'),key=lambda x:x.stat().st_mtime)[-2:]:
+diff --git a/review/implementation.py b/review/implementation.py
+index 33e4820..73e49a9 100644
+--- a/review/implementation.py
++++ b/review/implementation.py
+@@ -15,6 +15,7 @@ import native_claim_review as native
+ import project_routing as project
+ import phased_evidence as phased
+ import review_artifact
++import reviewer_registration
+
+ HOME = Path(__file__).resolve().parent / "implementation"
+ REPO = Path("/Users/newuser/repos/tixology")
+@@ -228,11 +229,19 @@ def review(pr,slot):
+             finally:
+                 run(["git","worktree","remove","--force",str(tree)])
+
++class PoolTaskUnavailable(RuntimeError):
++    pass
++
++
+ def signed(*argv):
+     if len(argv)>=2 and argv[0] in {"status","read","comments"} and project.task(argv[1]) is not None:
+         return project.execute("reviewer",argv)
+     proc=subprocess.run([TIX,*argv],cwd=HOME,capture_output=True,text=True,timeout=15)
+     if proc.returncode:
++        if (argv[0] == "status" and re.search(
++                r'^(?:Error: |tix: )?HTTP 404(?: Not Found)?\s*\n\{"error":"node not found"\}\s*$',
++                proc.stderr, re.MULTILINE)):
++            raise PoolTaskUnavailable("task is absent or outside pool read scope")
+         raise RuntimeError("signed review query failed")
+     return json.loads(proc.stdout)
+
+@@ -263,12 +272,26 @@ def local_candidate(slot):
+     claim=binding.get("claim")
+     if not isinstance(claim,str) or not re.fullmatch(r"[a-f0-9]{64}",claim):
+         return
++    try:
++        current=signed("status",ticket)
++    except PoolTaskUnavailable:
++        if enrolled is not None or structured:
++            raise
++        event("local_review_deferred",ticket=ticket,slot=slot,reason="pool_task_unavailable")
++        return
++    if (current.get("id")!=ticket or not project.path_matches(ticket,current.get("path"))
++            or current.get("status")!="claimed" or current.get("claimant") not in owners):
++        return
++    owner=current["claimant"]
++    generation=current.get("generation")
++    if not isinstance(generation,str) or not re.fullmatch(r"[a-f0-9]{64}",generation):
++        return
+     ready_line=re.compile(r"^READY FOR REVIEW\b(?! EVIDENCE ONLY)",re.I|re.M)
+     comments=[]
+     after=0
+     for _ in range(30):
+         page=signed("comments",ticket,"--after",str(after))
+-        comments.extend(item for item in page["updates"] if item.get("owner") in owners
++        comments.extend(item for item in page["updates"] if item.get("owner")==owner
+                         and item.get("claim_id")==claim and item.get("state")=="in_progress"
+                         and (item.get("review_ready") is not None or ready_line.search(item.get("comment") or "")))
+         after=page.get("next_cursor")
+@@ -276,14 +299,9 @@ def local_candidate(slot):
+             break
+     if not comments:
+         return
+-    current=signed("status",ticket)
+-    if not project.path_matches(ticket,current.get("path")) or current.get("status")!="claimed" or current.get("claimant") not in owners:
++    latest=signed("status",ticket)
++    if any(latest.get(field)!=current.get(field) for field in ("id","path","status","claimant","generation")):
+         return
+-    owner=current["claimant"]
+-    generation=current.get("generation")
+-    if not isinstance(generation,str) or not re.fullmatch(r"[a-f0-9]{64}",generation):
+-        return
+-    eligible=[item for item in comments if item.get("owner")==owner]
+     marker=None
+     if structured:
+         selected=json.loads(protocol.read_text())
+@@ -298,7 +316,7 @@ def local_candidate(slot):
+             event("local_review_deferred",ticket=ticket,reason="native_protocol_version_unavailable")
+             return
+         native.require(ticket,generation)
+-        marker=max((item for item in eligible if item.get("kind")=="turn_update"
++        marker=max((item for item in comments if item.get("kind")=="turn_update"
+                     and item.get("task_id")==ticket and item.get("review_ready") is not None),
+                    key=lambda item:item["sequence"],default=None)
+         if marker is not None:
+@@ -310,7 +328,7 @@ def local_candidate(slot):
+         head=checkout_head
+         if not re.fullmatch(r"[0-9a-f]{40}",head):
+             return
+-        marker=max((item for item in eligible if head in (item.get("comment") or "")
++        marker=max((item for item in comments if head in (item.get("comment") or "")
+                     and ready_line.search(item.get("comment") or "")
+                     and (not structured or item.get("review_ready") is None)
+                     and f"Claim generation: {generation}" in (item.get("comment") or "")),
+@@ -637,11 +655,20 @@ def evidence_only(slot):
+         write_review_once(target,{"ticket":ticket,"slot":slot,"signed_comment_sequence":note["sequence"],"claimant":status["claimant"],"generation":generation,"verdict":result})
+         event("evidence_review_finished",ticket=ticket,decision=result["decision"],sequence=note["sequence"])
+
+-def main():
++def reviewer_preflight():
+     pool=signed("read","native-build-pool")
+     if pool.get("path")!="/task/native-build-pool/":
+         raise RuntimeError("scoped signer preflight failed")
++    expected=json.loads((HOME/"identity.json").read_text())["public_key"]
++    signer=run([TIX,"pubkey"],cwd=HOME,env=os.environ).strip()
++    if not re.fullmatch(r"[0-9a-f]{64}",expected) or signer!=expected:
++        raise RuntimeError("implementation reviewer signer differs from role pointer")
+     event("preflight",target=pool["id"],exit=0)
++    reviewer_registration.publish(HOME/"listener.json")
++
++
++def main():
++    reviewer_preflight()
+     event("started",pid=os.getpid(),scope="open same-repo PRs to main from native-pool slot branches")
+     work={}
+     def local_slot(slot):
+@@ -680,4 +707,6 @@ def main():
+
+
+ if __name__ == "__main__":
+-    main()
++    with (HOME/"listener.lock").open("a") as lock:
++        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
++        main()
+diff --git a/review/restart-role.py b/review/restart-role.py
+index a1ff04d..37fb597 100644
+--- a/review/restart-role.py
++++ b/review/restart-role.py
+@@ -4,7 +4,10 @@ root=Path(__file__).resolve().parent
+ name=sys.argv[1]
+ d=root/name
+ record=d/"listener.json"
+-if record.exists():
++if name=="implementation":
++    from reviewer_registration import stop_registered
++    stop_registered(record)
++elif record.exists():
+     pid=json.loads(record.read_text())["pid"]
+     try: os.killpg(pid,signal.SIGTERM)
+     except ProcessLookupError: pass
+@@ -17,5 +20,6 @@ argv=["/Users/newuser/.local/bin/tix","session","run","--no-prompt","--origin","
+
+ with (d/"supervisor.log").open("ab") as log:
+     proc=subprocess.Popen(argv,cwd=d,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
+-record.write_text(json.dumps({"pid":proc.pid,"command":"tix session run --no-prompt --identity-file [scoped role pointer] -- python3 "+name+".py"}))
++if name!="implementation":
++    record.write_text(json.dumps({"pid":proc.pid,"command":"tix session run --no-prompt --identity-file [scoped role pointer] -- python3 "+name+".py"}))
+ print(name,proc.pid)
