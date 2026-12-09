@@ -6198,6 +6198,8 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 :prHandoffQueueConcurrencyChange a :Change;
 l: 'Release Workflow handoffs capacity when a pull request replaces its head';
 i: 'ci-superseded-pr-handoff-queue';
+v: 'Independent verification ran the seven workflow tests against the previous workflow with the new test. Only its concurrency case failed, because the group was absent. The same seven passed on the submitted workflow. Signed 1645 and 1646 identify the submitted source. Live cancellation of a future superseded run remains to be observed.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-handoff-queue/turns?after=1644>;
 on: :workflowHandoffsConcurrency, :verification, rg:;
 n: 'The coordinator recorded that a superseded PR 149 run used the Bel runner while the replacement run waited. The coordinator also recorded four superseded pending runs. The coordinator cancelled the five superseded runs after checks of their repository, pull request branch, event, workflow and replacement head.';
 n: 'The candidate uses a concurrency group for first attempts on each pull request. A rerun uses its original run ID in a separate group. This keeps authorized historical requalification separate from the first attempts.';
