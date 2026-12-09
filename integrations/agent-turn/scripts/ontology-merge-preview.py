@@ -7,14 +7,14 @@
 import argparse
 from collections import defaultdict
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-import rdflib
-from rdflib import BNode, Graph, URIRef
+from rdflib import BNode, OWL, URIRef
+
+from repository_ontology import OntologyError, local_git_environment, read_ontology, read_tree_file
 
 HISTORY = "docs/ontology/history.ttl"
 SPECIFICATION = "docs/ontology/specification.ttl"
@@ -30,8 +30,7 @@ class Rework(Exception):
 
 
 def git(*args, data=None, index=None, allowed=(0,)):
-    env = os.environ.copy()
-    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
+    env = local_git_environment()
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     result = subprocess.run(["git", *args], input=data, capture_output=True,
@@ -45,18 +44,13 @@ def output(*args, **options):
     return git(*args, **options)[0]
 
 
-def graph(source, path):
-    try:
-        triples = set(Graph().parse(data=source, format="turtle"))
-    except Exception:
-        raise Rework("invalid_turtle", path=path) from None
+def read_graph(commit, path):
+    family = Path(path).stem
+    ontology = read_ontology(lambda module: read_tree_file(output, commit, module), family)
+    triples = set(ontology.graph)
     if any(isinstance(term, BNode) for triple in triples for term in triple):
         raise Rework("blank_nodes_need_review", path=path)
     return triples
-
-
-def read_graph(commit, path):
-    return graph(output("show", f"{commit}:{path}"), path)
 
 
 def values(triples):
@@ -76,7 +70,7 @@ def expected_graph(ancestor, base, head, path):
             selected = b
         elif b == prior:
             selected = a
-        elif predicate == INCLUDES and prior <= a and prior <= b:
+        elif predicate in (INCLUDES, OWL.imports) and prior <= a and prior <= b:
             selected = a | b
         else:
             raise Rework("divergent_values", path=path, subject=str(subject), predicate=str(predicate))
@@ -90,7 +84,7 @@ def expected_graph(ancestor, base, head, path):
     return expected
 
 
-def repair_history(tree, entries, directory, expected):
+def repair_history(tree, entries, directory):
     blobs = []
     for entry, stage in zip(entries, (b"1", b"2", b"3"), strict=True):
         metadata, separator, path = entry.partition(b"\t")
@@ -103,8 +97,6 @@ def repair_history(tree, entries, directory, expected):
         blobs.append(file)
 
     merged = output("merge-file", "--union", "-p", *map(str, (blobs[1], blobs[0], blobs[2])))
-    if graph(merged, HISTORY) != expected:
-        raise Rework("tree_graph_differs", path=HISTORY)
     index = directory / "index"
     blob = output("hash-object", "-w", "--stdin", data=merged).decode().strip()
     output("read-tree", tree, index=index)
@@ -133,7 +125,7 @@ def preview(base, head):
         if len(entries) != 3:
             raise Rework("git_conflict_needs_manual_resolution")
         with TemporaryDirectory(prefix="tix-ontology-preview-") as directory:
-            tree = repair_history(tree, entries, Path(directory), expected[HISTORY])
+            tree = repair_history(tree, entries, Path(directory))
 
     for path, triples in expected.items():
         if read_graph(tree, path) != triples:
@@ -147,10 +139,9 @@ def main():
     parser.add_argument("base", help="Full commit ID for the current target branch")
     parser.add_argument("head", help="Full commit ID for the previously reviewed candidate")
     args = parser.parse_args()
-    rdflib.NORMALIZE_LITERALS = False
     try:
         result = preview(args.base, args.head)
-    except Rework as exc:
+    except (Rework, OntologyError) as exc:
         result = {"status": "rework_required", **exc.report}
     except (OSError, ValueError, subprocess.TimeoutExpired):
         result = {"status": "rework_required", "reason": "cannot_verify_exact_tree"}

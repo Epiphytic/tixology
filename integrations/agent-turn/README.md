@@ -132,9 +132,11 @@ of the reviewed head.
 uv run integrations/agent-turn/scripts/ontology-merge-preview.py "$base" "$reviewed_head"
 ```
 
-The preview uses a temporary Git index for a history conflict. It compares the
-Turtle triples in both graphs with the expected result of the three-way merge.
-Two new history records can add separate values to the history inclusion list.
+The preview uses a temporary Git index for a history root conflict. It reads
+each root and its imports from the exact Git tree. It compares the complete
+graphs with the expected result of the three-way merge. Two new history
+records can add separate values to the history inclusion list. A conflict
+in a module file requires manual review.
 The preview returns `rework_required` if branches change the same predicate
 to different values or if the script cannot verify the result. The JSON
 response identifies the graph and predicate when they are known.

@@ -42,13 +42,98 @@ class IntegrationPreview(unittest.TestCase):
         self.git("commit", "-qam", name)
         return self.git("rev-parse", "HEAD")
 
-    def preview(self, left, right):
+    def preview(self, left, right, cwd=None):
+        installed = os.getenv("TIXOLOGY_TEST_INSTALLED_ONTOLOGY_PREVIEW")
+        command = ["uv", "run", installed] if installed else [sys.executable, str(SCRIPT)]
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), left, right], cwd=self.repo,
+            [*command, left, right], cwd=cwd or self.repo,
             capture_output=True, text=True,
         )
         self.assertTrue(result.stdout, result.stderr)
         return result.returncode, json.loads(result.stdout)
+
+    def linked_base(self, first=":pr :state :open .", second=":pr :number 82 ."):
+        # Keep the same subject in two modules to exercise a clean Git merge
+        # whose merged logical graph may still disagree.
+        ontology = (self.repo / HISTORY).parent
+        modules = ontology / "history"
+        modules.mkdir()
+        (self.repo / HISTORY).write_text(
+            PREFIX + ':history <http://www.w3.org/2002/07/owl#imports> '
+            '<https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/first.ttl> .'
+        )
+        (modules / "first.ttl").write_text(
+            PREFIX + first + '\n:history <http://www.w3.org/2002/07/owl#imports> '
+            '<https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/second.ttl> .'
+        )
+        (modules / "second.ttl").write_text(PREFIX + second)
+        self.git("add", ".")
+        self.git("commit", "-qm", "split history")
+        return self.git("rev-parse", "HEAD")
+
+    def test_disagreement_across_transitive_modules_requires_rework(self):
+        base = self.linked_base()
+        self.git("switch", "-qc", "advanced")
+        second = self.repo / "docs/ontology/history/second.ttl"
+        second.write_text(second.read_text() + "\n:pr :state :merged .")
+        self.git("commit", "-qam", "change state in second module")
+        left = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "candidate", base)
+        first = self.repo / "docs/ontology/history/first.ttl"
+        first.write_text(first.read_text().replace(":state :open", ":state :closed"))
+        self.git("commit", "-qam", "change state in first module")
+        right = self.git("rev-parse", "HEAD")
+        self.git("merge-tree", "--write-tree", left, right)
+        code, result = self.preview(left, right)
+        self.assertEqual(code, 1, result)
+        self.assertEqual(result["reason"], "divergent_values")
+
+    def test_clean_merge_checks_disjoint_changes_in_linked_modules(self):
+        self.base = self.linked_base()
+        left = self.branch("advanced", "\n:history :includes :new .")
+        self.git("switch", "-qc", "candidate", self.base)
+        second = self.repo / "docs/ontology/history/second.ttl"
+        second.write_text(second.read_text() + "\n:another :number 83 .")
+        self.git("commit", "-qam", "add second pull request")
+        right = self.git("rev-parse", "HEAD")
+        second.unlink()
+        code, result = self.preview(left, right)
+        self.assertEqual(code, 0, result)
+        self.assertIn(":another", self.git("show", f'{result["tree"]}:docs/ontology/history/second.ttl'))
+
+    def test_exact_tree_lookup_works_from_a_checkout_subdirectory(self):
+        base = self.linked_base()
+        code, result = self.preview(base, base, self.repo / "docs")
+        self.assertEqual(code, 0, result)
+
+    def test_git_symbolic_link_is_not_a_module(self):
+        base = self.linked_base()
+        module = self.repo / "docs/ontology/history/second.ttl"
+        module.unlink()
+        module.symlink_to("../specification.ttl")
+        self.git("commit", "-qam", "symbolic link")
+        code, result = self.preview(base, self.git("rev-parse", "HEAD"))
+        self.assertEqual(code, 1, result)
+        self.assertEqual(result["reason"], "non_regular_ontology_module")
+
+    def test_unauthorized_or_missing_import_requires_rework(self):
+        base = self.linked_base()
+        for iri in (
+            "https://example.invalid/remote.ttl",
+            "https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/first.ttl",
+            "https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/../outside.ttl",
+            "https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/%2e%2e%2fescape.ttl",
+            "https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/missing.ttl",
+        ):
+            with self.subTest(iri=iri):
+                history = self.repo / HISTORY
+                history.write_text(PREFIX + ':history <http://www.w3.org/2002/07/owl#imports> <'
+                                   + iri + '> .')
+                self.git("commit", "-qam", "invalid import")
+                revision = self.git("rev-parse", "HEAD")
+                code, result = self.preview(base, revision)
+                self.assertEqual(code, 1, result)
+                self.assertNotIn("tree", result)
 
     def test_disjoint_records_preserve_both_graphs_in_exact_tree(self):
         left = self.branch("main-advanced", ":history :includes :one .\n:one :state :open .\n")

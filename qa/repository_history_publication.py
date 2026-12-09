@@ -158,6 +158,46 @@ def qualify(args, state, proxy, origin, restart):
         if not args.expect_old:
             assert_graph(export(source), raw)
 
+    if args.expect_old:
+        return
+
+    def link(family, module):
+        return (f"<urn:qa:{family}> <http://www.w3.org/2002/07/owl#imports> "
+                f"<https://github.com/Epiphytic/tixology/blob/main/docs/ontology/{family}/{module}.ttl> .\n"
+                ).encode()
+
+    for family in ("history", "specification"):
+        (graph_dir / family).mkdir()
+    (graph_dir / "history/a.ttl").write_bytes(link("history", "b"))
+    (graph_dir / "history/b.ttl").write_bytes(cases[0][0] + b"\n" + link("history", "a"))
+    (graph_dir / "specification/detail.ttl").write_bytes(b"<urn:qa:s> <urn:qa:p> <urn:qa:o> .\n")
+    specification = link("specification", "detail")
+    (graph_dir / "specification.ttl").write_bytes(specification)
+    root = link("history", "a")
+    revision, source = reviewed_main(root)
+    expected = root + link("history", "b") + cases[0][0]
+    # The link to a occurs in a second module. It must count as one triple.
+    command = [*publisher, "--repo", repo, "--revision", revision]
+    invoke(command)
+    assert_graph(export(source), expected)
+    selection = json.dumps({"mode": "import", "destination": "/spec/repository/",
+                            "source": "specification"}).encode()
+    assert_graph(invoke([*cli, "export", "turtle", "-"], data=selection),
+                 specification + (graph_dir / "specification/detail.ttl").read_bytes())
+
+    with (graph_dir / "history/b.ttl").open("ab") as shard:
+        addition = b"\n<urn:qa:shard-only> <urn:qa:p> <urn:qa:o> .\n"
+        shard.write(addition)
+    new_revision, new_source = reviewed_main(root)
+    (graph_dir / "history/b.ttl").unlink()
+    invoke([*publisher, "--repo", repo, "--revision", new_revision])
+    assert_graph(export(new_source), expected + addition)
+    assert_graph(export(source), expected)
+    for snapshot, raw in legacy:
+        assert_graph(export(snapshot), raw)
+    print(json.dumps(dict(host=args.host, linked_snapshots=[source, new_source],
+                          legacy_snapshots=len(legacy))), flush=True)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
