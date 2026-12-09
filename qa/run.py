@@ -77,10 +77,17 @@ def worker(state, cold_root=None, federated_config=FEDERATED_CONFIG, *, crash_on
     )
     with preview_config as preview:
         if preview is not None:
-            settings = default_config.read_text().replace(
-                'command = "worker-build --release --locked"',
-                'command = "worker-build --release --locked --out-dir build/workflow-preview --features workflow-role-preview"',
-            ).replace('main = "build/worker/shim.mjs"', 'main = "build/workflow-preview/worker/shim.mjs"')
+            subprocess.run(
+                ["worker-build", "--release", "--locked", "--out-dir", "build/workflow-preview",
+                 "--features", "workflow-role-preview"],
+                cwd=default_config.parent,
+                check=True,
+            )
+            settings = (
+                default_config.read_text()
+                .replace('[build]\ncommand = "worker-build --release --locked"\n', "")
+                .replace('main = "build/worker/shim.mjs"', 'main = "build/workflow-preview/worker/shim.mjs"')
+            )
             preview.write(settings)
             preview.flush()
             config = Path(preview.name)
@@ -103,7 +110,28 @@ if __name__ == "__main__":
                         help="build both hosts with workflow preview and run managed workflow tests")
     parser.add_argument("--rdf-semantic-only", action="store_true",
                         help="run the signed RDF semantic revision checks on both hosts")
+    parser.add_argument("--suggestion-pool-parity", action="store_true",
+                        help="compare signed suggestion pool replay on both local hosts")
     args = parser.parse_args()
+    if args.suggestion_pool_parity:
+        for key in list(os.environ):
+            if key.startswith("TIXOLOGY_"):
+                del os.environ[key]
+        with tempfile.TemporaryDirectory(prefix="tixology-pool-") as state:
+            state = Path(state)
+            os.environ["CLOUDFLARE_DEV_REGISTRY_PATH"] = str(state / "registry")
+            os.environ["CLOUDFLARE_CF_FETCH_ENABLED"] = "false"
+            with native(state / "native", workflow_role_preview=True) as sqlite:
+                with worker(state / "worker", workflow_role_preview=True) as workerd:
+                    subprocess.run(
+                        ["cargo", "test", "--locked", "--features", "workflow-role-preview",
+                         "--manifest-path", ROOT / "qa/Cargo.toml", "--test", "workflow_runtime",
+                         "suggestion_pool_signed_replay_matches_both_hosts", "--", "--ignored", "--exact"],
+                        env={**os.environ, "TIXOLOGY_TEST_URL": sqlite,
+                             "TIXOLOGY_TEST_WORKER_URL": workerd},
+                        check=True,
+                    )
+        raise SystemExit
     signer = build_signer()
     for name, host in (("native", native), ("workerd", worker)):
         exercise_rdf_semantics(
