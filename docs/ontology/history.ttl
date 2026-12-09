@@ -5540,7 +5540,9 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 
 :history :includes :workflowStatusRoleGuidanceChange.
 
-:workflowStatusRoleGuidanceChange a :Change;
+:workflowStatusRoleGuidanceChange a pr:;
+no: 132; :url <pull/132>; s: 'open';
+ev: <pull/132/files>, c:8efb4063698e0e2d45ec949b4347966e65e34c92;
 l: 'Give scoped roles the signed workflow status command';
 f: :workflowRoleStartupIntakeChange;
 on: :workflowRoleStartupIntake, :cliWorkflowStatus, rg:;
