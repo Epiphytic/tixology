@@ -1,0 +1,192 @@
+diff --git a/observe.py b/observe.py
+--- a/observe.py
++++ b/observe.py
+@@ -2,13 +2,13 @@
+ import datetime, fcntl, json, os, pathlib, signal, subprocess, sys, time
+ from threading import Event, Thread
+ from health_signals import handoff_signal
+-from slot_capacity import host_alive, observe_slots, queue_alerts, queue_candidates
++from slot_capacity import host_alive, observe_slots, queue_alerts, queue_candidates, reservation_present
+
+ D=pathlib.Path(__file__).resolve().parent
+ POOL=D.parent
+ sys.path.insert(0, str(POOL))
+ import guardian
+-from builder_roster import builder_slots
++from builder_roster import builder_numbers, builder_slots
+ TIX=[str(pathlib.Path.home()/'.local/bin/tix'),'--identity-file',str(D/'identity.json')]
+ BRANCH='native-build-pool'
+ active=Event()
+@@ -41,7 +41,7 @@
+ def alive(pid):
+     try: os.kill(int(pid),0); return True
+     except (ValueError,TypeError,ProcessLookupError): return False
+-def roles():
++def roles(capacity):
+     result={}
+     for f in sorted(POOL.glob('review/*/listener.json')):
+         try:
+@@ -68,6 +68,13 @@
+                         'last_renewed_at': x.get('last_renewed_at'),
+                     })
+             except (OSError,ValueError): pass
++        evidence = capacity.get(slot.name, {})
++        if evidence.get('coordinator_reserved') or reservation_present(slot):
++            reserved_pid = evidence.get('reserved_supervisor_pid')
++            info.update(pid=reserved_pid, alive=True if reserved_pid is not None else None,
++                        coordinator_reserved=True)
++            result[slot.name]=info
++            continue
+         for f in [slot/'supervisor.pid',slot/'pid',slot/'worker.pid']:
+             if f.is_file():
+                 pid=f.read_text().strip()
+@@ -125,12 +132,12 @@
+             if state=='claimed' and now-last_activity.get(tid,now)>=480:alerts.append((tid,'no_lease_renewal_8min'))
+             if prev.get('status')=='claimed' and state=='open':alerts.append((tid,'claim_reopened'))
+             previous[tid]=row
+-        slots = observe_slots(POOL, guardian, queue_candidates(states))
++        slots = observe_slots(POOL, guardian, queue_candidates(states), numbers=builder_numbers(POOL))
+         alerts.extend(queue_alerts(states, slots.values(), time.time()))
+         for slot, evidence in slots.items():
+             if evidence['state'] == 'occupied' and evidence['expires_at'] - time.time() <= 60:
+                 alerts.append((slot, 'lease_near_expiry'))
+-        r=roles()
++        r=roles(slots)
+         for role,info in r.items():
+             if info.get('alive') is False:alerts.append((role,'role_process_exited'))
+         for tid,why in alerts:
+diff --git a/sentry.py b/sentry.py
+--- a/sentry.py
++++ b/sentry.py
+@@ -2,12 +2,12 @@
+ from pathlib import Path
+ from datetime import datetime,timezone
+ import fcntl,json,os,shutil,subprocess,sys,time
+-from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots
++from slot_capacity import QUEUE_ALERT, eligible_tickets, host_alive, latest_binding, observe_slots, reservation_present
+
+ D=Path(__file__).resolve().parent
+ pool=D.parent
+ sys.path.insert(0, str(pool))
+-from builder_roster import builder_slots
++from builder_roster import builder_numbers, builder_slots
+ def timestamp():return datetime.now(timezone.utc).isoformat()
+ def append(name,row):
+     with (D/name).open('a') as f:print(json.dumps({'at':timestamp(),**row}),file=f)
+@@ -21,15 +21,26 @@
+     eligible = eligible_tickets(capacity, now)
+     for subject,reason in snapshot['alerts']:
+         if reason == QUEUE_ALERT and subject not in eligible:continue
++        if reason == 'role_process_exited' and slot_rows.get(subject, {}).get('coordinator_reserved'):
++            continue
+         found.add(reason+' '+subject)
+     for slot,info in slot_rows.items():
+-        if not info['supervised']:found.add('builder_supervisor_missing '+slot)
++        if info.get('coordinator_reserved') and info['supervised'] is None:
++            found.add('coordinator_reservation_unverified '+slot)
++        if info['supervised'] is False:found.add('builder_supervisor_missing '+slot)
+         if info['claimed'] and info['host_alive'] is False:found.add('bound_host_exited '+slot)
+-        if info['claimed'] and info['host_alive'] and info['silent']>900:found.add('no_observed_host_output_15min '+slot)
++        if info['claimed'] and info['host_alive'] and info['silent'] is not None and info['silent']>900:found.add('no_observed_host_output_15min '+slot)
+     return found
+ def details(snapshot, capacity):
+     rows={}
+     for s in builder_slots(pool):
++        evidence = capacity.get(s.name, {})
++        if evidence.get('coordinator_reserved') or reservation_present(s):
++            verified = evidence.get('reserved_supervisor_pid') is not None
++            current = True if verified else None
++            rows[s.name] = dict(supervised=current, claimed=current, host_alive=current,
++                                silent=evidence.get('reserved_output_age'), coordinator_reserved=True)
++            continue
+         p=s/'supervisor.pid'
+         try: supervise=alive(int(p.read_text().strip()))
+         except (OSError,ValueError):supervise=False
+@@ -38,7 +49,6 @@
+             binding_path = latest_binding(s)
+             if binding_path:
+                 b = json.loads(binding_path.read_text())
+-                evidence = capacity.get(s.name, {})
+                 claimed = (evidence.get('state') == 'occupied'
+                            or (evidence.get('state') in {None, 'unknown'}
+                                and snapshot['tix'].get(b.get('ticket'), {}).get('status') == 'claimed'))
+@@ -70,7 +80,9 @@
+     from tempfile import TemporaryDirectory
+     from unittest.mock import patch
+
+-    with TemporaryDirectory() as directory:
++    with TemporaryDirectory() as directory, patch(
++        __name__ + '.builder_slots', lambda root: sorted(root.glob('slot-*'))
++    ):
+         fixture_pool = Path(directory)
+         binding = fixture_pool / 'slot-2/loop/claim-fixture/binding.json'
+         binding.parent.mkdir(parents=True)
+@@ -84,6 +96,29 @@
+         assert rows['slot-2']['claimed'], rows
+         assert problems(1000, snapshot, 999, rows) == set(), rows
+         assert rows['slot-2']['host_alive'] is None, rows
++        reserved = {'slot-2': {'state': 'occupied', 'coordinator_reserved': True, 'reserved_supervisor_pid': 141}}
++        with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
++            sys.modules[__name__], 'alive', side_effect=AssertionError('legacy PID used')
++        ):
++            rows = details(snapshot, reserved)
++        snapshot['alerts'] = [('slot-2', 'role_process_exited')]
++        assert problems(1000, snapshot, 999, rows) == set(), rows
++        assert rows['slot-2'] == dict(supervised=True, claimed=True, host_alive=True,
++                                     silent=None, coordinator_reserved=True)
++        marker = fixture_pool / 'slot-2/coordinator-reservation.json'
++        marker.write_text('unreadable reservation')
++        for evidence in ({}, {'slot-2': {'state': 'unknown', 'coordinator_reserved': True}}):
++            with patch.object(sys.modules[__name__], 'pool', fixture_pool), patch.object(
++                sys.modules[__name__], 'alive', side_effect=AssertionError('legacy PID used')
++            ):
++                rows = details(snapshot, evidence)
++            assert rows['slot-2'] == dict(supervised=None, claimed=None, host_alive=None,
++                                         silent=None, coordinator_reserved=True)
++            assert problems(1000, snapshot, 999, rows) == {
++                'coordinator_reservation_unverified slot-2',
++            }, rows
++        marker.unlink()
++        snapshot['alerts'] = []
+         receipt = binding.with_suffix('.json.exit.json')
+         classifier = host_alive
+         running = {'state': 'running', 'pid': 42, 'process_start': '501 original'}
+@@ -106,7 +141,7 @@
+             assert problems(1000, snapshot, 999, rows) == (
+                 {'bound_host_exited slot-2'} if expected is False else set()
+             ), rows
+-    print('13 health classifier checks passed');sys.exit()
++    print('16 health classifier checks passed');sys.exit()
+ import guardian
+
+ os.umask(0o077)
+@@ -124,9 +159,17 @@
+         capacity = snap.get('slot_capacity', {})
+         wake_capacity = ()
+         candidates = {subject for subject, reason in snap['alerts'] if reason == QUEUE_ALERT}
+-        if candidates and now - sampled <= 180:
+-            capacity = observe_slots(pool, guardian, candidates)
+-            wake_capacity = capacity.values()
++        if now - sampled <= 180:
++            if candidates:
++                capacity = observe_slots(pool, guardian, candidates, numbers=builder_numbers(pool))
++                wake_capacity = capacity.values()
++            else:
++                capacity = {slot: row for slot, row in capacity.items()
++                            if not row.get('coordinator_reserved')}
++                capacity.update(observe_slots(pool, guardian, set(), reservations_only=True,
++                                              numbers=builder_numbers(pool)))
++        else:
++            capacity = {}
+         checked = time.time()
+         rows = details(snap, capacity)
+         flags = problems(checked,snap,sampled,rows,wake_capacity)
+@@ -137,7 +180,7 @@
+             append('investigations.ndjson',{'event':'finished','exit':investigation.returncode})
+             investigation=None
+         if triggered and investigation is None:
+-            prompt="""You are the incident monitor for the three-worker Tixology dev build pool. Inspect ~/.local/state/tixology/native-pool/monitor/latest.json, the relevant signed tix status/comments, process identities, native worker receipts and the independent role logs. Verify the condition before acting. Fix recoverable local pool issues (e.g. reattach an idle slot using its provisioned signer and the tested native launcher only after confirming old PID/claim status; preserve worktree/lease evidence). Coordinate with actual claim owner and integration/review roles. No force claims, no production change, no unrelated dispatch, no hourly jobs, no bypassing reviews. All state changes use tix and scoped authorization. For a real unresolved problem record a new signed suggestion or scoped informational comment, with concrete evidence. Avoid duplicates. Credentials, environment dumps, raw binding and credential-bearing files stay private. Preserve periodic supervision. Report verified recovery or outstanding blocker. Wake reason: """ + json.dumps(triggered)
++            prompt="""You are the incident monitor for the Tixology dev build pool. Inspect ~/.local/state/tixology/native-pool/monitor/latest.json, the relevant signed tix status/comments, process identities, native worker receipts and the independent role logs. Verify the condition before acting. Fix recoverable local pool issues (e.g. reattach an idle slot using its provisioned signer and the tested native launcher only after confirming old PID/claim status; preserve worktree/lease evidence). For a coordinator reservation, report the observation to the coordinator and preserve the reservation and its evidence. Coordinate with actual claim owner and integration/review roles. No force claims, no production change, no unrelated dispatch, no hourly jobs, no bypassing reviews. All state changes use tix and scoped authorization. For a real unresolved problem record a new signed suggestion or scoped informational comment, with concrete evidence. Avoid duplicates. Credentials, environment dumps, raw binding and credential-bearing files stay private. Preserve periodic supervision. Report verified recovery or outstanding blocker. Wake reason: """ + json.dumps(triggered)
+             log=(D/('incident-'+str(int(now))+'.log')).open('w')
+             investigation=subprocess.Popen([shutil.which('codex') or '/opt/homebrew/bin/codex','exec','-m','gpt-6.2-sol','-s','danger-full-access','-C','/Users/newuser/repos/tixology','-'],stdin=subprocess.PIPE,stdout=log,stderr=log,start_new_session=True,text=True)
+             investigation.stdin.write(prompt);investigation.stdin.close();log.close()
