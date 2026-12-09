@@ -2046,6 +2046,66 @@ r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupInt
 
 <urn:tixology:repo:workflowLifecycleQualification> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowRoleHoldQualification> .
 
+:workflowLifecyclePreviewPackages r:seeAlso :workflowLifecycleDefaultAdmission.
+:workflowProjectPackageAdmission r:seeAlso :workflowLifecycleDefaultAdmission.
+:workflowProjectActivation r:seeAlso :workflowLifecycleDefaultAdmission.
+
+:workflowLifecycleDefaultAdmission a k:;
+u: :workflowRuntimePinning;
+l: 'Refusal of lifecycle workflow packages on default hosts';
+c: 'With the default build, the server returns HTTP 400 for admission, activation and explicit tix acceptance for each version 0.3.0-preview lifecycle package.';
+c: 'After each refusal, signed reads give the same tix status, workflow status, ready queue and project activation list. The project tables are the same except for signed-event consumption records.';
+c: 'After the refusals, an ordinary signed claim succeeds and removes the ordinary tix from the ready queue.';
+i: d:workflow_packages.rs, d:workflow_activations.rs, d:tasks.rs;
+t: qa:test_lifecycle_default_admission.py;
+r:seeAlso :workflowLifecyclePreviewPackages, :workflowLifecycleAdmissionRollback,
+  :workflowProjectPackageAdmission, :workflowProjectActivation, :workflowLifecycleDefaultAdmissionChange.
+
+:workflowProjectPackageAdmission r:seeAlso :workflowLifecycleStagedAdmission.
+
+:workflowProjectActivation r:seeAlso :workflowLifecycleStagedAdmission.
+
+:workflowLifecycleQualification r:seeAlso :workflowLifecyclePreviewPackages.
+
+:workflowLifecyclePreviewPackages r:seeAlso :workflowLifecycleAdmissionRollback.
+:workflowRuntimePinning r:seeAlso :workflowLifecycleAdmissionRollback.
+
+:workflowLifecycleAdmissionRollback a k:;
+u: :workflowRuntimePinning;
+l: 'Keep the active workflow pin after package admission refusal';
+c: 'A preview host returns HTTP 400 when the project administrator tries to admit either version 0.3.0-preview lifecycle package. The response gives the reserved +project. version error.';
+c: 'After each refusal, the signed status gives the same workflow pin, work revision, tix status and phase receipt. The ready queue contains the same tix IDs.';
+c: 'The test compares project tables before and after each refusal. It excludes signed-event consumption records. The task watch gives no notification during the observation interval after each refusal. A subsequent signed claim sends a task watch notification.';
+i: d:workflow_packages.rs;
+t: qa:test_lifecycle_admission_rollback.py;
+r:seeAlso :workflowLifecyclePreviewPackages, :workflowLifecycleAdmissionRollbackChange, <https://github.com/Epiphytic/tixology/pull/141/files>.
+
+:workflowLifecyclePreviewPackages a k:;
+u: :workflowLifecycleQualification;
+l: 'Versioned Turtle packages for lifecycle selection';
+c: 'The two version 0.3.0-preview packages each use one digest from intake to done. The predetermined-tree package starts with phase dependency review. The suggestion-pool package starts with independent suggestion review. Both packages have separate signed ontology review and technical review steps.';
+c: 'The workflow-role-preview feature enables the approvalGateEnabled guard. The caller supplies the configured approval policy. With the gate disabled, successful technical review selects ready-to-push. With the gate enabled, successful technical review selects approval-request-ready. A signed request selects waiting-for-approval. A signed approval selects ready-to-push. A signed rejection selects rework-enrollment.';
+c: 'The Turtle files declare boundary fixtures on their transitions. The tests use the same package for hold, resume, rework, integration and terminal closeout. The tests supply evidence and lease facts to the selector. The tests make no host writes.';
+c: 'Build the CLI with workflow-role-preview to use the preview parser in tix workflow validate. A default CLI build rejects the preview guards.';
+c: 'The selector requires an independent reviewer for the approval request, approval decision, rejection decision and the technical approval that precedes the request. The approval request and the two approval decisions require the approval gate to be enabled. Approval requires ApprovedTaskAuthorization evidence. Rejection requires available rework.';
+c: 'A preview host can store a staged admission receipt for each package. Managed activation requires separate qualification. See the staged lifecycle admission capability for the host checks.';
+i: <crates/workflow/src/lib.rs>, <crates/workflow/packages/predetermined-tree-lifecycle-preview.ttl>, <crates/workflow/packages/suggestion-pool-lifecycle-preview.ttl>, <crates/cli/Cargo.toml>;
+t: <crates/workflow/tests/lifecycle_conformance.rs>, <crates/workflow/tests/approval_gate_guard.rs>, <crates/cli/tests/workflow.rs>;
+r:seeAlso :workflowBoundaryFixtureDeclarations, :workflowRuntimePinning, :workflowLifecycleStagedAdmission, :workflowLifecyclePreviewPackagesChange.
+
+:workflowLifecycleStagedAdmission a k:;
+u: :workflowProjectPackageAdmission;
+l: 'Staged admission for the two lifecycle preview packages';
+c: 'With workflow-role-preview, a project administrator can send a signed POST to /projects/{project}/workflow/packages with digest, turtle and staged_qualification. The request signature must identify the exact request bytes. The server checks the package digest and the exact reviewed Turtle bytes for version 0.3.0-preview.';
+c: 'The staged_qualification object gives harness_revision, harness_sha256, engine_revision and engine_version. The QA driver hashes a versioned, sorted manifest of harness source inputs at the tested revision and verifies the checked-out files. The server compares the supplied identities with its configured build values and crate version. These checks establish equality to that configuration. Independent build provenance requires separate evidence. A missing build binding prevents staged admission.';
+c: 'Migration 0054 adds an append-only receipt table. The server stores the package and the staged admission receipt in one transaction. The receipt gives status staged, the workflow IRI, version, digest, actor, event_id, recorded_at and staged_qualification. A repeat with the same binding returns the first receipt.';
+c: 'A project administrator can read the receipt with a signed GET to /projects/{project}/workflow/packages/{digest}/staged-admission. A missing receipt returns HTTP 404. A default build refuses the staged admission request and does not have the receipt route.';
+c: 'The staged admission table gives no authority to activate a workflow digest or pin a tix. Managed activation requires separate qualification for every role boundary and both approval gate modes. A failed staged admission or activation request preserves the current activation.';
+i: d:lib.rs, d:workflow_packages.rs, d:workflow_lifecycle_admission.rs, m:0054_workflow_lifecycle_staged_admissions.sql;
+t: qa:test_lifecycle_staged_admission.py, qa:test_lifecycle_worker_build.py;
+r:seeAlso :workflowLifecyclePreviewPackages, :workflowProjectActivation, :workflowPluginQualification,
+  :workflowLifecycleStagedAdmissionChange, <https://github.com/Epiphytic/tixology/pull/144/files>.
+
 :workflowRoleHoldQualification a k:;
 u: :workflowLifecycleQualification;
 l: 'Hold qualification for review and integration roles';

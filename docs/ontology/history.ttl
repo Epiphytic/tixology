@@ -4498,6 +4498,110 @@ ev: b:crates\/domain\/src\/workflow_integration_preview.rs, ms:0029_workflow_tas
 
 :history :includes :workflowRoleHoldQualificationChange.
 
+:history :includes :workflowLifecycleAdmissionRollbackChange.
+
+:workflowLifecycleAdmissionRollbackChange a pr:;
+no: 141; :url <pull/141>; s: 'merged';
+m: c:780026ce792982b9db3c4d69e728e8a542a39616; at: '2026-12-09T11:10:26Z'^^dt:;
+l: 'test(workflow): verify rollback when lifecycle admission is refused';
+ev: <pull/141/files>, c:eaeeca4b9eb73855422b28f994572dd9ee154c02,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1435>;
+v: 'PR 141 targets PR 138. Native W2a records 1434 and 1436 document the assignment and submitted QA. A fresh coordinator replay on SQLite and local workerd took 70.410 seconds including initial builds.';
+i: 'workflow-handoffs-2a';
+f: :workflowLifecyclePreviewPackagesChange;
+on: :workflowLifecycleAdmissionRollback, :workflowLifecyclePreviewPackages, :workflowRuntimePinning, rg:;
+n: 'Use the exact two version 0.3.0-preview package files from the PR 138 revision. Pin the built-in workflow to a tix before the refusal test. Record a signed phase receipt for that tix.';
+n: 'Use disposable Native SQLite and local Workerd. Compare the signed workflow status, work revision and ready queue on the two hosts.';
+n: 'The two repository ontology graphs record the scope and evidence for this admission test.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1433>,
+  c:ebc8ad90fcb919beff059f0f6328d82d4349c585, qa:test_lifecycle_admission_rollback.py, st:, ht:, ot:;
+v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_admission_rollback.py -v. The test examines the signed status, project tables and task watch after each refusal. A subsequent signed claim makes sure that the task watch sends notifications.'.
+
+:history :includes :workflowLifecycleDefaultAdmissionChange.
+
+:workflowLifecycleDefaultAdmissionChange a :Change;
+l: 'Test lifecycle workflow package refusal on default hosts';
+i: 'workflow-handoffs-2a';
+in: :workflowLifecycleAdmissionRollbackChange;
+f: :workflowLifecycleAdmissionRollbackChange;
+on: :workflowLifecycleDefaultAdmission, :workflowLifecyclePreviewPackages, :workflowProjectPackageAdmission,
+  :workflowProjectActivation, :workflowRuntimePinning, rg:;
+n: 'Use the exact predetermined-tree and suggestion-pool version 0.3.0-preview package files from PR 138. Start native SQLite and local workerd with their default builds.';
+v: 'Native W2a turns 1449 and 1463 identify the default-build milestone and its submitted test. The live hourly sample at 11:04:48 UTC observed slot 2 pass that assigned test.';
+ev: <pull/141/files>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1462>;
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1448>,
+  c:ebc8ad90fcb919beff059f0f6328d82d4349c585, qa:test_lifecycle_default_admission.py, st:, ht:, ot:;
+v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_default_admission.py -v. The test compares signed tix, queue and activation reads and project tables before and after package admission, activation and explicit acceptance attempts. A subsequent ordinary claim checks that the tix is still eligible.'.
+:history :includes :workflowLifecycleStagedAdmissionChange.
+
+:workflowLifecycleStagedAdmissionChange a pr:;
+v: 'Signed native 1527 and 1532 identify original submission 35b8d760d4928acf4404c53197ebe0c6f2d77fda. The five staged-admission and worker-build cases passed there. The older rollback fixture on local workerd exceeded its cold-start deadline once, then passed in 12.003 seconds.';
+v: 'The cumulative five-case suite on public a53e78d8 passed in 581.439 seconds. A separate replay on that revision used corrected immutable schema 52 source 8ef267c4 and schema 53 source c24d28da before schema 54. The ordinary unittest case passed on native SQLite and local workerd in 100.878 seconds with manifest SHA-256 fc587f44bc14d8143bac4addd781f91f9b7995bbba9889351340e2635c7a1fc5. These checks exercised staged receipts only.';
+ev: c:a53e78d83eb0aebbaea6944786751def0bf29996, c:c24d28da45bc45b7be000fb707f6ba384f10a8b7, <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1526>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1531>;
+n: 'The initial fixture reported the PR 138 package revision as the harness revision and hashed one test file. The corrected fixture verifies the checked-out inputs against the tested revision and hashes a versioned source manifest. Build-time identity comparisons remain distinct from independent build provenance. The receipt schema remains 54.';
+v: 'Five cold cases passed in 529.214 seconds on ea57b14b7cd58f9abc53a4d941864ac04b5a540a. Native SQLite and local workerd checks cover pinned schema 52 and 53 upgrades, concurrent admission and receipt replay, default refusal and unconfigured preview refusal. The versioned harness manifest SHA-256 was fc587f44bc14d8143bac4addd781f91f9b7995bbba9889351340e2635c7a1fc5.';
+ev: <pull/144/files>, qa:test_lifecycle_staged_admission.py, qa:test_lifecycle_worker_build.py, qa:workflow_preview_gate.py;
+no: 144; :url <pull/144>; s: 'open';
+v: 'All three qualification cases passed against frozen revision fddcf359 on native SQLite and local workerd in 191.598 seconds, covering default, preview and upgrade behavior across schema versions 52, 53 and 54. An earlier run mixed QA and cached worker revisions and was excluded.';
+ev: c:fddcf35906db67679523b8d18f7596608aec2efd, <pull/144/files>;
+v: 'The corrected coordinator fixture ran the default, preview and upgrade cases on native SQLite and local workerd in 541.080 seconds. It used engine e6b05520a75541f9fe1aaeb798d6465d71b5fba8, PR 138 harness ebc8ad90fcb919beff059f0f6328d82d4349c585 and harness SHA-256 5be7d41c57937466cbe5c50aafa2c32f767532f489714d39389e5d26ef586af5.';
+ev: <pull/142>, c:f07b6663fa7b15b8f38cf0324b4cc6e37e818a2f;
+v: 'Signed turn 1481 records three cold local workerd startup failures from the qualification harness. A deterministic fixture failed first and then passed after the harness built each source and feature variant into a private directory before starting Wrangler. The QA correction keeps the default and preview outputs separate.';
+ev: qa:test_lifecycle_worker_build.py, <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1480>;
+l: 'feat(workflow): stage single-digest lifecycle preview admission';
+i: 'w2b-single-digest-lifecycle-admission';
+f: :workflowLifecyclePreviewPackagesChange, :w2cAtomicHandoffNotificationChange, :workflowRoleHoldQualificationChange;
+on: :workflowLifecycleStagedAdmission, :workflowProjectPackageAdmission, :workflowLifecyclePreviewPackages, mg:, rg:;
+n: 'Use the exact PR 138 package sources at ebc8ad90fcb919beff059f0f6328d82d4349c585. Store the package, fixture and engine identities in the staged admission receipt. Migration 0054 comes after the PR 133 migration 0052 and T4 migration 0053. Both repository graphs describe this change.';
+n: 'The predetermined-tree package digest is cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13. The suggestion-pool package digest is 7be7a1e562b7ff7bf5b86defe14da2f40a8dbf723a2f57d94f2e4d93915a33f4.';
+v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_staged_admission.py. The fixture uses signed requests on disposable native SQLite and local Workerd hosts. It checks the receipt read, the package and qualification binding checks, default refusal and preservation of the current activation.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: c:ebc8ad90fcb919beff059f0f6328d82d4349c585, c:177a3ef4ffe35fd0377027201a9b5c7a5b0b2c62,
+  c:ff17b3debc22cea8683b93eaab01ba05b5e0eb8e,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1451>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1457>,
+  b:crates\/domain\/src\/workflow_lifecycle_admission.rs,
+  b:crates\/domain\/src\/workflow_packages.rs, b:crates\/domain\/src\/lib.rs,
+  ms:0054_workflow_lifecycle_staged_admissions.sql, qa:test_lifecycle_staged_admission.py, st:, ht:, ot:.
+
+:keepStagedAdmissionOutsideActivationAuthority a d:;
+l: 'Use a separate receipt table for staged admission';
+in: :workflowLifecycleStagedAdmissionChange;
+on: :workflowLifecycleStagedAdmission, :workflowProjectPackageAdmission, :workflowProjectActivation;
+n: 'Use a staged admission receipt as evidence of signed host intake only. The staged receipt cannot authorize managed activation. Keep the full qualification requirements for task handoffs and both approval gate modes.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/w2b-single-digest-lifecycle-admission/turns?after=1451>,
+  ms:0054_workflow_lifecycle_staged_admissions.sql, qa:test_lifecycle_staged_admission.py.
+
+:history :includes :workflowLifecyclePreviewPackagesChange.
+
+:workflowLifecyclePreviewPackagesChange a pr:;
+no: 138; :url <pull/138>; s: 'open';
+v: 'Signed W2a turn 1428 records the selector guard correction. The fixtures detected all 26 specified guard mutations across the two preview packages.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1427>;
+ev: <pull/138/files>, c:ddae5ac4961f3f5ea5187163e5090c520e9b059b,
+  <pull/138#pullrequestreview-6258463882>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1419>;
+v: 'Native W2a turn 1416 reports 45 transitions per pin in the two preview packages. On native SQLite and local workerd both package versions were rejected at admission before intake. The accepted test evidence qualifies package selection and pre-intake rejection.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1415>;
+l: 'Qualify two versioned workflow lifecycle packages';
+i: 'workflow-handoffs-2a';
+f: :workflowRoleHoldQualificationChange;
+on: :workflowLifecyclePreviewPackages, :workflowLifecycleQualification, :workflowPackageEvaluation, rg:;
+n: 'Use a separate version 0.3.0-preview Turtle package for each intake. Keep the existing package digests and managed admission rules. Use an explicit approval policy for the optional gate after technical review. Suggestion review remains a separate intake step.';
+n: 'Enable the shared preview parser when the CLI build enables workflow-role-preview. Keep preview guard validation disabled in the default CLI build.';
+n: 'The preview packages have no live adapter registration. On a preview host, the managed admission route rejects the version before intake. A project version still requires an approved adapter contract. Host lease disposition, checkpoint storage and notifications remain outside these tests.';
+n: 'This change records the package contract and the test evidence in both repository ontology graphs.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1396>,
+  b:crates\/workflow\/packages\/predetermined-tree-lifecycle-preview.ttl,
+  b:crates\/workflow\/packages\/suggestion-pool-lifecycle-preview.ttl,
+  b:crates\/workflow\/src\/lib.rs, b:crates\/domain\/src\/workflow_packages.rs,
+  b:crates\/workflow\/tests\/approval_gate_guard.rs, b:crates\/workflow\/tests\/lifecycle_conformance.rs,
+  b:crates\/cli\/Cargo.toml, b:crates\/cli\/tests\/workflow.rs, st:, ht:, ot:;
+v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview. The tests use one digest per intake. They check closeout with the approval gate disabled, closeout after approval, and rework after rejection. They also check declared boundary fixtures for stale revisions, repeated request identities, expired leases and the applicable approval policy.';
+v: 'The review correction adds selector tests for both packages. Each test changes one approval input with the other inputs valid. The tests check the independent reviewer and approval gate guards. They check each required evidence item for these transitions and rejection with no available rework.';
+v: 'Run cargo test --locked --offline --manifest-path crates/cli/Cargo.toml --test workflow. Repeat with --features workflow-role-preview to test CLI validation with the preview parser.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+
 :workflowRoleHoldQualificationChange a pr:;
 no: 135; :url <pull/135>; s: 'merged'; m: c:ae4ab473adbd8253bc2f2ebbd316b9a7c8c77f65; at: '2026-12-09T19:50:53Z'^^dt:;
 ev: <pull/135/files>, c:5df9f6c6cdc89a628f1bdfa7635e99ea553d3c6e, c:7147292af61a4017d96875486fc2b3f9f4e887e3;

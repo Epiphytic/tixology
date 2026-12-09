@@ -5,7 +5,11 @@ edition = "2024"
 default-run = "tixology"
 
 [features]
-workflow-role-preview = ["dep:percent-encoding", "dep:time"]
+workflow-role-preview = [
+    "dep:percent-encoding",
+    "dep:time",
+    "tixology-workflow/workflow-role-preview",
+]
 
 [dependencies]
 base64 = "0.22"

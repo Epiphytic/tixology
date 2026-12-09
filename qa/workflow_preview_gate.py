@@ -22,7 +22,7 @@ REVIEWER = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
 BUILD = "https://tixology.dev/workflows/reviewed-build#"
 
 
-def signed(origin, signer, method, route, data=None, *, actor=1, expected=200):
+def signed(origin, signer, method, route, data=None, *, actor=1, expected=200, before_send=None):
     request = None if data is None else json.dumps(data, separators=(",", ":")).encode()
     headers = {
         "Authorization": authorize(signer, origin, method, route, request, f"{actor:064x}"),
@@ -30,6 +30,8 @@ def signed(origin, signer, method, route, data=None, *, actor=1, expected=200):
     }
     location = urlsplit(origin)
     with closing(http.client.HTTPConnection(location.hostname, location.port, timeout=10)) as conn:
+        if before_send is not None:
+            before_send()
         conn.request(method, route, request, headers)
         response = conn.getresponse()
         reply = json.loads(response.read())
