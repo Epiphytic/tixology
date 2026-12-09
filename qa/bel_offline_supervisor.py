@@ -19,10 +19,17 @@ WORK = ROOT / "workload"
 UNIT = "bel-ci-supervisor.service"
 DROP_IN = Path("/etc/systemd/system") / f"{UNIT}.d/10-offline-fixture.conf"
 SCOPE = {"name": "BelOffline", "kind": "organization", "installation_id": 1}
+REPOSITORIES = {
+    name: {"name": f"BelOffline/{name}", "kind": "repository", "installation_id": 1}
+    for name in ("rotation", "competing")
+}
 
 
 def read(path):
-    return json.loads(path.read_text()) if path.exists() else {}
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
 
 
 class OfflineRegistration:
@@ -33,21 +40,40 @@ class OfflineRegistration:
         self.gates = gates
 
     def scopes(self, accounts):
+        if (self.gates / "rotation-mode").exists():
+            return [scope.copy() for scope in REPOSITORIES.values()]
         return [SCOPE.copy()] if (self.gates / "offer").exists() else []
 
+    def queued_platforms(self, repositories, supported):
+        demand = self.gates / "demand"
+        try:
+            scope = REPOSITORIES.get(demand.read_text().strip())
+        except FileNotFoundError:
+            return set()
+        return set(supported) if scope and repositories[0]["full_name"] == scope["name"] else set()
+
     def registration_token(self, scope):
-        if scope != SCOPE:
+        if scope != SCOPE and scope not in REPOSITORIES.values():
             raise ValueError("Unexpected fixture scope")
         return "offline-registration"
 
     def list_runners(self, scope):
-        if scope != SCOPE:
+        if scope != SCOPE and scope not in REPOSITORIES.values():
             raise ValueError("Unexpected fixture scope")
-        return [
-            {"id": 1, "name": row["worker"], "status": "online", "busy": not (gate / "cleanup.complete").exists()}
-            for gate in sorted(self.gates.iterdir())
-            if gate.is_dir() and (row := read(gate / "registration.json"))
-        ]
+        registrations = []
+        for gate in sorted(self.gates.iterdir()):
+            if (not gate.is_dir() or read(gate / "scope.json") != scope
+                    or not (row := read(gate / "registration.json"))):
+                continue
+            cleaned = (gate / "cleanup.complete").exists()
+            idle = (gate / "listener.json").exists() and not (gate / "assign").exists()
+            registrations.append({
+                "id": 1, "name": row["worker"], "status": "offline" if cleaned else "online",
+                "busy": not (cleaned or idle),
+            })
+            if (gate / "ambiguous-owner").exists():
+                registrations.append(dict(registrations[-1], id=2))
+        return registrations
 
     def delete_owned(self, scope, runner_id, name, ledger, idle_only=False):
         expected = {"name": name, "scope": scope, "installation": "bel-ci"}
@@ -64,6 +90,21 @@ class OfflineRegistration:
 
 
 def process_birth(pid):
+    if platform.system() == "Darwin":
+        import ctypes
+        import struct
+
+        # proc_pidinfo(PROC_PIDTBSDINFO) returns the 64-bit proc_bsdinfo
+        # structure. The last fields are the process birth time.
+        info = ctypes.create_string_buffer(136)
+        libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+        if libproc.proc_pidinfo(pid, 3, ctypes.c_uint64(0), info, len(info)) != len(info):
+            return None
+        status = struct.unpack_from("=I", info, 4)[0]
+        if status == 5:  # SZOMB
+            return None
+        seconds, microseconds = struct.unpack_from("=QQ", info, 120)
+        return f"{seconds}.{microseconds:06d}"
     if platform.system() != "Linux":
         return None
     try:
@@ -77,6 +118,7 @@ class LocalTransport:
     def __init__(self, config, broker):
         self.broker = broker
         self.runtime = config["runtime_dir"]
+        self.vm = config.get("remote_worker")
         self.path = Path(config["state_dir"]) / "offline-transport.json"
         self.workers = read(self.path)
         self.processes = {}
@@ -94,18 +136,29 @@ class LocalTransport:
             raise ValueError("Use an alphanumeric workload name")
         gate = WORK / gate_name
         gate.mkdir(mode=0o700)
+        atomic_json(gate / "scope.json", scope)
         offer.unlink()
         name = bootstrap["worker"]
-        atomic_json(gate / "registration.json", {"worker": name})
-        process = subprocess.Popen(
-            [sys.executable, __file__, "workload", str(gate), "--runtime", self.runtime],
-            stdin=subprocess.PIPE,
-            start_new_session=True,
-        )
+        if not (WORK / "idle-mode").exists():
+            atomic_json(gate / "registration.json", {"worker": name})
+        unit = f"runner-{name}.service"
+        guest_service = WORK == ROOT / "workload" and (WORK / "idle-mode").exists()
+        command = [sys.executable, __file__, "workload", str(gate), "--runtime", self.runtime]
+        if guest_service:
+            # A new session alone does not leave the supervisor's cgroup.
+            # Run the guest listener in a separate transient service.
+            command = [
+                "/usr/bin/systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+                f"--unit={unit}", "--property=KillMode=control-group", *command,
+            ]
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=True)
         self.workers[name] = {
+            "unit": unit,
+            "attempt": bootstrap["attempt"],
             "pid": process.pid,
             "birth": process_birth(process.pid),
             "gate": str(gate),
+            "guest_service": guest_service,
             "cleaned": False,
         }
         self._save()
@@ -118,7 +171,8 @@ class LocalTransport:
         record = self.workers[name]
         process = self.processes.get(name)
         if process is None:
-            alive = bool(record["birth"] and process_birth(record["pid"]) == record["birth"])
+            identity = read(Path(record["gate"]) / "agent.json") if record.get("guest_service") else record
+            alive = bool(identity.get("birth") and process_birth(identity["pid"]) == identity["birth"])
         else:
             alive = process.poll() is None
         return {"alive": alive, "cleaned": record["cleaned"]}
@@ -128,11 +182,21 @@ class LocalTransport:
 
     def terminate(self, name):
         record = self.workers[name]
+        if (hasattr(self, "_finish_guest_drain")
+                and self.broker.workers[name].get("drain_committed")):
+            if self.broker.workers[name]["phase"] != "gone":
+                self._finish_guest_drain(name)
+            return
         if self.status(name)["alive"]:
             process = self.processes.get(name)
             if process is None:
                 raise ValueError("Fixture will not stop a process from another invocation")
-            os.killpg(process.pid, signal.SIGTERM)
+            if record.get("guest_service"):
+                subprocess.run(
+                    ["/usr/bin/systemctl", "stop", "--", record["unit"]], check=True, timeout=10,
+                )
+            else:
+                os.killpg(process.pid, signal.SIGTERM)
             process.wait(timeout=5)
         gate = Path(record["gate"])
         if not (gate / "cleanup.complete").exists():
@@ -142,6 +206,39 @@ class LocalTransport:
         record["cleaned"] = True
         self._save()
         self.broker.worker_gone(name, True)
+
+    def _systemctl(self, *args):
+        return ["/usr/bin/systemctl", *args]
+
+    def _guest_unit_exited(self, unit):
+        name = unit.removeprefix("runner-").removesuffix(".service")
+        record = self.workers.get(name, {})
+        if record.get("unit") != unit:
+            return False
+        if record["guest_service"]:
+            return super()._guest_unit_exited(unit)
+        gate = Path(record["gate"])
+        identities = [read(gate / filename) for filename in ("agent.json", "listener.json")]
+        if identities[0] != {"pid": record["pid"], "birth": record["birth"]}:
+            return False
+        exited = all(identity.get("birth")
+                     and process_birth(identity["pid"]) != identity["birth"]
+                     for identity in identities)
+        if not exited and (gate / "hold-drain-exit").exists():
+            (gate / "drain-exit-pending").touch()
+        return exited
+
+    def _cleanup(self, name, item, record):
+        # This fixture owns no guest workspace. Its child must exit naturally,
+        # and its agent must submit cleanup proof before the guest unit exits.
+        gate = Path(item["gate"])
+        if (item["attempt"] == record["attempt"]
+                and read(gate / "agent.json") == record.get("agent")
+                and (gate / "cleanup.complete").is_file()
+                and (gate / "runner.exit").read_text() == "0\n"):
+            item["cleaned"] = True
+            self._save()
+            self.broker.worker_gone(name, True)
 
     def forget(self, name):
         if not self.workers[name]["cleaned"]:
@@ -154,7 +251,12 @@ class LocalTransport:
 
 class OfflineRemote:
     def __init__(self, config, broker):
-        self.transport = LocalTransport(config, broker)
+        from transport import WorkerTransport
+
+        class FixtureWorkerTransport(LocalTransport, WorkerTransport):
+            pass
+
+        self.transport = FixtureWorkerTransport(config, broker)
 
     def tick(self):
         pass
@@ -181,9 +283,16 @@ def workload(gate, bootstrap, runtime):
 
     pid = os.getpid()
     birth = process_birth(pid) or "local-test-process"
+    idle = (gate.parent / "idle-mode").exists()
+    if idle:
+        from admission import atomic_json
+        atomic_json(gate / "agent.json", {"pid": pid, "birth": birth})
     request(bootstrap, "agent", {"agent": {"pid": pid, "birth": birth}})
     request(bootstrap, "bootstrap")
-    request(bootstrap, "heartbeat", {"ready": True})
+    if idle:
+        atomic_json(gate / "registration.json", {"worker": bootstrap["worker"]})
+    else:
+        request(bootstrap, "heartbeat", {"ready": True})
     result = subprocess.run(
         [sys.executable, __file__, "runner", str(gate), "--runtime", str(runtime)],
         input=json.dumps(bootstrap), text=True, check=False,
@@ -196,11 +305,65 @@ def workload(gate, bootstrap, runtime):
     (gate / "cleanup.complete").touch(exist_ok=False)
 
 
+def listener(gate, bootstrap):
+    import urllib.error
+
+    from admission import atomic_json
+    from worker import request
+    import worker
+
+    pid = os.getpid()
+    atomic_json(gate / "listener.json", {"pid": pid, "birth": process_birth(pid)})
+    result = request(bootstrap, "heartbeat", {"ready": True, "reconnect_capable": True})
+    ack, grace = None, 15
+    while not (gate / "assign").exists():
+        if result.get("drain_requested"):
+            if request(bootstrap, "drain_commit")["stop_listener"]:
+                request(bootstrap, "listener_stopped")
+                (gate / "rotation.complete").touch(exist_ok=False)
+                deadline = time.monotonic() + 12
+                while (gate / "hold-drain-exit").exists():
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("Listener exit gate timed out")
+                    time.sleep(0.03)
+                return False
+        if hasattr(worker, "reconnect_window"):
+            ack, grace = worker.reconnect_window(result)
+            result = worker.heartbeat(bootstrap, time.monotonic() + grace, ack)
+        else:
+            result = request(bootstrap, "heartbeat")
+        pause = gate / "pause-after-ack"
+        if ack and result.get("reconnect", {}).get("nonce") == ack and pause.exists():
+            # Let the broker close after the echo response, without another
+            # heartbeat racing the close. The test releases this gate.
+            (gate / "ack.paused").touch()
+            deadline = time.monotonic() + grace
+            while pause.exists():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Handoff acknowledgement gate timed out")
+                time.sleep(0.03)
+        time.sleep(0.15)
+
+    payload = {"job": gate.name}
+    try:
+        return request(bootstrap, "start", payload)["acquired"]
+    except urllib.error.HTTPError:
+        raise
+    except (ConnectionError, TimeoutError, urllib.error.URLError):
+        (gate / "start.disconnected").touch(exist_ok=False)
+        return worker._retry_broker(bootstrap, "start", time.monotonic() + grace, payload)["acquired"]
+
+
 def runner(gate, bootstrap):
     from worker import request
 
-    result = request(bootstrap, "start", {"job": gate.name})
-    if not result["acquired"]:
+    if (gate.parent / "idle-mode").exists():
+        acquired = listener(gate, bootstrap)
+        if (gate / "rotation.complete").exists():
+            return
+    else:
+        acquired = request(bootstrap, "start", {"job": gate.name})["acquired"]
+    if not acquired:
         raise ValueError("Fixture job did not acquire admission")
     hold(gate, "active", bootstrap)
     request(bootstrap, "completed")
