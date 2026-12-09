@@ -1768,9 +1768,13 @@ u: :hostTurnHooks;
 l: 'Read accepted turn outboxes after a broker selector change';
 c: 'The status command can read a retained named-profile outbox through an identity pointer for the same signer. The saved outbox binding must match the project, tix and claim in the retained binding file. The command checks the signing session for the bound signer, origin and project. Signed intake must show the same project, tix and claim. Signed task status must show the claimed tix with the same signer and generation before and after these reads.';
 c: 'Each outbox row must be an accepted informational Stop. The command checks the saved payload and the signed receipt for the tix, claim, signer, turn ID and comment. It reads each necessary receipt page. A missing or different receipt makes the status command fail. An empty outbox, a pending or rejected delivery, a state change, a completion request or an armed handoff also prevents recovery. The command keeps the saved selector and payloads.';
-i: h:scripts\/turn-update.py, h:scripts\/worker_loop.py;
+c: 'Each signed call gets the smaller of its recovery limit and the remaining part of a 25 s total limit. The worker loop stops the status command after 30 s. After refetching hinted candidate pages, the command scans at most 1000 further pages. A timeout or the page limit makes the status command fail without a change to the outbox.';
+c: 'The command can keep a private local hint with the next page cursor and the page of each matched receipt. A digest of the binding, the retained turn IDs and the saved payloads identifies the hint. A later status command reads each hinted page again with the signer. Only a matching receipt in a page that the command reads is accepted. If the hint does not lead to every receipt, the scan starts again from the first page.';
+c: 'The command ignores a hint that is malformed, larger than 64 KiB, identified by a different digest or not a private regular file of the current user. It does not follow a symbolic link or block on a FIFO. It replaces or removes only a missing hint or a private regular file of the current user. A failure to write or remove the hint does not change the result. A successful status command and worker cleanup each attempt to remove the private regular hint.';
+i: h:scripts\/turn-update.py, h:scripts\/turn_binding.py, h:scripts\/worker_loop.py, h:scripts\/tix_command.py, h:scripts\/intake.py;
 t: qa:agent_turn.py;
-r:seeAlso :signingSession, :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :acceptedTurnOutboxSelectorRecoveryChange.
+r:seeAlso :signingSession, :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :acceptedTurnOutboxSelectorRecoveryChange,
+  :retainedOutboxReconciliationBudgetChange.
 
 :claimantArtifactReviewReadiness a k:;
 u: :hostTurnHooks;

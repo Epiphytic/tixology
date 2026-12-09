@@ -5462,16 +5462,16 @@ ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delive
 
 :history :includes :slot3ReviewedRuntimeRecoveryChange, :b2CodexStartupReceiptChange,
   :interruptedWorkerSupervisionRecoveryChange, :linkedWorktreeHandoffCheckpointChange,
-  :acceptedTurnOutboxSelectorRecoveryChange.
+  :acceptedTurnOutboxSelectorRecoveryChange, :retainedOutboxReconciliationBudgetChange.
 
 :slot3ReviewedRuntimeRecoveryChange a pr:;
 l: 'fix(agent-turn): recover interrupted claims and verify hook readiness';
 no: 108; :url <pull/108>; s: 'open';
 n: 'The two plugin manifests now specify 0.13.2 so the recovery update can follow the 0.13.1 process identity update. Reconciliation records the merges of PRs 105 and 110.';
-ev: c:349f6081c49536d7af2412e95b3c472ca25af0d7, <pull/107>;
+ev: <pull/108>, <pull/107>;
 v: 'The hold replay regression verifies that the supervisor archives the acknowledged original journal and preserves its exit record after the same claim resumes and releases.';
-ev: c:2277685de2fc0a161f07ee6c9b103622b9466348, qa:agent_turn.py;
-v: 'All 94 adapter tests passed. The native Codex preflight and Stop checks passed with a fresh 0.13.2 installation. The native upgrade fixture verified ordinary trust and fresh-turn delivery after upgrading from 0.13.1 to 0.13.2. Both manifests specify 0.13.2.';
+ev: <pull/108>, qa:agent_turn.py;
+v: 'Before the bounded reconciliation change, all 94 adapter tests passed. The native Codex preflight and Stop checks passed with a fresh 0.13.2 installation. The native upgrade fixture verified ordinary trust and fresh-turn delivery after upgrading from 0.13.1 to 0.13.2. Both manifests specify 0.13.2.';
 ev: <pull/108/files>, c:0bd2d8d8dc7d80abd4c80f9689bc71c162276e0f;
 f: :workflowRoleStartupIntakeChange, :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
 on: :managedCodexHookPreflight, :supervisedWorkerLoop, :linkedWorktreeHandoffCheckpoint,
@@ -5551,6 +5551,39 @@ l: 'Check signed turn receipts before release under a changed selector';
 in: :acceptedTurnOutboxSelectorRecoveryChange;
 on: :acceptedTurnOutboxSelectorRecovery, :ordinaryDetachedWorkerHandoff;
 n: 'Keep the original selector and payloads in the outbox. Permit status reads only when the signing session and receipts match the bound claim and each row is an accepted informational Stop. Keep the original selector check for commands that write or retry delivery.';
+ev: b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
+
+:retainedOutboxReconciliationBudgetChange a :Change;
+l: 'Limit the time of retained outbox reconciliation and resume it from a local hint';
+in: :slot3ReviewedRuntimeRecoveryChange;
+f: :acceptedTurnOutboxSelectorRecoveryChange;
+on: :acceptedTurnOutboxSelectorRecovery, :supervisedWorkerLoop, hooks:;
+n: 'Before this change, all signed calls of one retained outbox reconciliation used one recovery limit of 15 s. A long signed receipt history could not finish in that limit. The worker loop also stops the status hook after 30 s.';
+n: 'Each signed call now gets the smaller of its recovery limit and the remaining part of a 25 s total limit. After refetching hinted candidate pages, a status call scans at most 1000 further pages. A timeout or the page limit makes the status call fail. The outbox bytes do not change.';
+n: 'After each receipt page, the hook can write a private local hint. The hint records the next page cursor and the page of each matched receipt. A digest of the binding, the retained turn IDs and the saved payloads identifies the hint. A later status call reads each hinted page again with the signer. Only a matching receipt in a page read in that call removes a turn from the expected set. If a hinted page does not contain its receipt, the scan starts again from the first page. If a resumed scan gets to the end of the history, the scan also starts again from the first page.';
+n: 'The hook ignores a hint with a different digest, a negative or non-integer position, malformed JSON or a size above 64 KiB. It also ignores a hint that is not a private regular file of the current user. The hook opens the hint without following a symbolic link and without blocking on a FIFO. It replaces or removes only a missing hint or a private regular file of the current user. A failure to write or remove the hint does not change the result. A successful reconciliation removes the hint.';
+n: 'Fresh signed task status must show the same tix, claimed state, signer and generation before and after the receipt reads. Signed intake must show the same project, tix and claim. A different generation stops the reconciliation before any receipt read and keeps the hint. The hint digest includes the generation, so a hint from an earlier generation is not used after the binding changes.';
+n: 'Limitations: The tests use a simulated transport and a simulated clock. No test has run a long receipt history against the live dev service or through a live Codex or Claude Code host. Both manifests still specify 0.13.2. A host that installed 0.13.2 before this change must refresh its plugin cache to get this behavior. A host with an earlier 0.13.2 cache or an earlier plugin keeps the single shared recovery limit. The worker loop does not repeat a failed status call. A later status call can resume from the hint. Retained journals need no migration, and the journal schema does not change.';
+v: 'Run python3 -B -m unittest qa.agent_turn.StatusReconciliationBudget. The fixture replays a signed receipt history of 20 rows per page through a simulated transport and clock. It checks the per-call limit of 15 s, the total limit of 25 s, the page limit, resumption after a stalled call, refetch of the hinted pages, the fallback to a fresh scan, rejection of a stale generation and unchanged outbox bytes.';
+v: 'The red.log file records three errors and one failure in the first four budget tests before the change. The green.log file records four passing tests. The full.log file records 98 passing adapter tests. The resume-red.log file records five failures and one error in nine tests before the hint change. The resume-green.log file records nine passing tests. The resume-full.log file records 103 passing adapter tests. These files are in /tmp/pr108-budget-logs.';
+v: 'The integrated suite passed all 110 adapter tests in a disposable home. The final cleanup regression first left a private hint in the worker directory. Cleanup now removes a private regular hint and preserves unrelated objects.';
+ev: b:integrations\/agent-turn\/scripts\/turn_binding.py, b:integrations\/agent-turn\/scripts\/worker_loop.py, qa:agent_turn.py;
+v: 'The mutations.log file records four mutations. Each mutation makes at least one test fail. The mutations accept a hinted candidate as a match, ignore the digest, keep a resumed scan after the end of the history, and remove the final generation check.';
+ev: <pull/108>, b:integrations\/agent-turn\/scripts\/turn-update.py, b:integrations\/agent-turn\/scripts\/tix_command.py,
+  b:integrations\/agent-turn\/scripts\/intake.py, qa:agent_turn.py.
+
+:limitRetainedOutboxReconciliationTime a d:;
+l: 'Give each signed reconciliation call its own limit inside a total limit';
+in: :retainedOutboxReconciliationBudgetChange;
+on: :acceptedTurnOutboxSelectorRecovery, :supervisedWorkerLoop;
+n: 'Give each signed call the smaller of its recovery limit and the remaining total limit. Keep the total limit of 25 s below the 30 s limit of the worker loop. Fail closed when a limit expires.';
+ev: b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
+
+:useStatusHintsOnlyToSelectSignedPages a d:;
+l: 'Use a local hint only to select signed receipt pages';
+in: :retainedOutboxReconciliationBudgetChange;
+on: :acceptedTurnOutboxSelectorRecovery;
+n: 'Treat the hint as untrusted. Use it only to select the pages to read. Accept a receipt only from a page that the current call reads with the signer. Start again from the first page when the hint does not lead to the receipts. Keep the requirement of readAcceptedOutboxWithoutRebinding for exact signed receipts.';
 ev: b:integrations\/agent-turn\/scripts\/turn-update.py, qa:agent_turn.py.
 
 :history :includes :detachedReviewRoleEnrollmentChange.
