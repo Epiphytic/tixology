@@ -5453,7 +5453,8 @@ ev: <pull/101/files>, c:4b5231f657c6bfb573f88999e4cc44085d30a0d5,
 
 :nativeCodexHookUpgradeQualification a pr:;
 l: 'test(installer): qualify native hook upgrades through a PTY';
-no: 106; :url <pull/106>; s: 'open';
+no: 106; :url <pull/106>; s: 'merged';
+m: c:08a3f40c616f70a722cf52c4e8d772e49b14603c; at: '2026-12-09T05:02:11Z'^^dt:;
 f: :codexHookCacheContinuityChange;
 on: :codexHookUpgradeReview, :cliInstaller, :verification, rg:;
 n: 'The fixture installs the 0.11.0 plugin in a temporary Codex home. It checks the files against the reviewed Git tree. It reviews hooks in the native terminal. While a local provider holds an active request, the fixture updates the same cache to 0.12.0. It checks the replacement files and observes the original turn and a fresh turn.';
@@ -5465,3 +5466,20 @@ ev: <pull/106/files>, c:1f217256ce4955da3ff7f97f9d95a1328257fd06, c:82d07ad89dd7
   qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, qa:README.md,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1007>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1016>, st:, ht:, ot:.
+
+:history :includes :slot3RetainedHostExitQualification.
+
+:slot3RetainedHostExitQualification a pr:;
+l: 'test(workflow): verify held handoff recovery after a clean host exit';
+no: 105; :url <pull/105>; s: 'open';
+i: 'pool-slot3-retained-host-exit-20261208-6c5718c4';
+f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange;
+on: :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, :verification, rg:;
+n: 'The worker exited with review_required. The coordinator supplied the hold successor in signed decision 976. The coordinator verified the held state at revision 1 for the original claim generation. Slot 3 then started the next assignment.';
+v: 'Run python3 -B -m unittest qa.agent_turn.AgentTurn.test_clean_exit_without_successor_recovers_same_claim_and_replays_hold. The fixture uses the launcher, hooks and a Git checkpoint with a simulated service. It checks that an exit without a prepared handoff keeps the original binding and sends no release. A fresh host uses the same claim generation with the named successor. After loss of the first response, the supervisor sends the same hold again and accepts the matching receipt.';
+n: 'This change records the verified merge commit and time of PR 106 in the history graph.';
+ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
+  <actions/runs/48190800943>, <actions/runs/48190800712>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
+  qa:agent_turn.py\#L1075, st:, ht:, ot:.
