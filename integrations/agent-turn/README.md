@@ -580,6 +580,41 @@ uses fresh host sessions after verifying completion.
 [Antigravity CLI controls](https://antigravity.google/docs/cli/using),
 [Codex App Server](https://developers.openai.com/codex/app-server).
 
+## Collect Codex command history
+
+Set `TIXOLOGY_DEBUG_COMMAND_HISTORY=1` before you start a claim-bound launcher
+with `codex exec --json`. The launcher reads completed command events from
+the JSONL stream. It continues to send the Codex stdout stream to the caller.
+If you do not set the variable to `1`, the launcher starts Codex with its
+usual stdout and does not read its command events.
+
+The command record contains a name from a fixed list and a redaction marker.
+For other commands, the record contains only the redaction marker. The
+collector discards command arguments, paths, the environment and command
+output before it writes the record. It uses the local time when it reads
+the completion event. Codex exec does not supply the command duration.
+The collector keeps the reported exit code or signal. It does not interpret
+a positive exit code as a signal number. A completed item without a usable
+exit code or signal adds a coverage gap.
+
+The collector accepts lines of up to 1 MiB and up to 4,096 distinct command
+items per launch. It records a coverage gap when these limits prevent
+collection. The collector does not read session files to recover events
+from before a crash or from an unsupported host mode.
+
+If stdout closes early or the collector reaches its shutdown deadline, the
+launcher records missed items and their observed time range before it sends
+the end-of-run event. If it cannot save that coverage gap, the run outcome
+stays unknown. The installed-launcher fixture uses a disposable credential
+store and a local Codex response provider to check command delivery and the
+complete stdout stream for enabled, unset and empty collection settings.
+
+The activity outbox sends records with the original run ID and tix
+generation. The tix CLI signs each delivery. If a delivery fails, the outbox
+can retry the stored record with the same event ID. The service returns the
+same receipt if it already accepted the record. If the original claim is
+stale, the service rejects a new append and the outbox marks it undelivered.
+
 ## Inspect or retry updates
 
 ```sh

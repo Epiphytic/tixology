@@ -259,7 +259,7 @@ class HostActivity(unittest.TestCase):
                                                    "outcome": "unknown"})
 
 
-def live(binary, root, origin):
+def live(binary, root, origin, installed_plugin=None, *, installed_launcher=False):
     """Exercise actual signed receipts and generation fencing on a test service."""
     project = "host-activity-" + uuid.uuid4().hex
     env = {k: v for k, v in os.environ.items() if not k.startswith("TIXOLOGY_")}
@@ -267,11 +267,11 @@ def live(binary, root, origin):
     operator = {**env, "TIXOLOGY_SECRET_KEY": f"{1:064x}"}
     reporter = {**env, "TIXOLOGY_SECRET_KEY": f"{2:064x}"}
 
-    def invoke(*args, signer=operator, body=None):
+    def invoke(*args, signer=operator, body=None, target=project):
         if body is not None:
             args += ("--json", "-")
         return json.loads(subprocess.check_output(
-            [binary, "--origin", origin, "--project", project, *args],
+            [binary, "--origin", origin, "--project", target, *args],
             cwd=root, env=signer, input=json.dumps(body), text=True, timeout=15,
         ))
 
@@ -294,12 +294,15 @@ def live(binary, root, origin):
     files.observe(dict(op="rename", path=".env.private", destination="saved.txt"))
     now = int(time.time())
     outbox.record(run_id, files.flush(now), now)
+    if installed_plugin is not None:
+        from test_command_activity import collect_live
+        collect_live(outbox, run_id, root, installed_plugin)
+        assert b"private-output" not in outbox.path.read_bytes()
 
     def send(route, body):
         return send_action(binary, origin, project, reporter, time.monotonic() + 3, route, body)
 
     missing_receipts = {"run_start", "file_batch"}
-
     def disconnect_after_commit(route, body):
         result = send(route, body)
         assert result == ("accepted", None), result
@@ -309,8 +312,19 @@ def live(binary, root, origin):
             return "pending", "transport_unavailable"
         return result
 
-    assert not outbox.flush(origin, principal, project, disconnect_after_commit)
-    assert not outbox.flush(origin, principal, project, disconnect_after_commit)
+    while missing_receipts:
+        assert not outbox.flush(origin, principal, project, disconnect_after_commit)
+    outbox = Outbox(outbox.path.parent, outbox.worktree)
+    if installed_plugin is not None:
+        def lose_last_command_receipt(route, body):
+            result = send(route, body)
+            event = body["events"][0]
+            if event["type"] == "command_execution" and event["payload"]["exit_code"] == 0:
+                assert result == ("accepted", None)
+                return "pending", "transport_unavailable"
+            return result
+        assert not outbox.flush(origin, principal, project, lose_last_command_receipt)
+        assert outbox.deliveries(run_id)[-1] == ("command_execution", "pending", "transport_unavailable")
     assert not missing_receipts
     assert invoke("status", "ticket") == before
     page = invoke("actions", "list", "ticket")
@@ -319,21 +333,42 @@ def live(binary, root, origin):
         {"operation": "create", "path": "visible.txt"},
         {"operation": "rename", "destination": "saved.txt"},
     ]}], accepted_files
+    expected_commands = []
+    if installed_plugin is not None:
+        graph = invoke("request", "GET", "/tasks/ticket/command-executions")["graph"]["@graph"]
+        assert sorted(row["exit_code"] for row in graph) == [0, 7, 143], graph
+        assert len({row["event_id"] for row in graph}) == 3
+        assert all(row["run_id"] == run_id and row["generation"] == claim["generation"] for row in graph)
+        assert all("duration_ms" not in row and "signal" not in row for row in graph)
+        assert {row["command"] for row in graph} == {"[redacted]", "git [redacted]"}
+        expected_commands = [("command_execution", "accepted", None)] * 3
     files.observe(dict(op="create", path="pending.txt"))
     now = int(time.time())
     outbox.record(run_id, files.flush(now), now)
+    late_commands = []
+    if installed_plugin is not None:
+        outbox.record(run_id, [("command_execution", {
+            "command": "git [redacted]", "completed_at_ms": now * 1000, "exit_code": 0,
+        })], now)
+        late_commands = [("command_execution", "undelivered", "action_stale_claim")]
     outbox.end(run_id, "success")
     invoke("request", "POST", "/tasks/ticket/force", body={"lease_seconds": 300})
     restarted = Outbox(outbox.path.parent, outbox.worktree)
     assert restarted.flush(origin, principal, project, send)
     assert restarted.deliveries(run_id) == [
         ("registration", "accepted", None), ("run_start", "accepted", None),
-        ("file_batch", "accepted", None), ("file_batch", "undelivered", "action_stale_claim"),
+        ("file_batch", "accepted", None), *expected_commands,
+        ("file_batch", "undelivered", "action_stale_claim"), *late_commands,
         ("run_end", "undelivered", "action_stale_claim"),
     ]
     page = invoke("actions", "list", "ticket")
-    assert [event["type"] for event in page["actions"]] == ["run_start", "file_batch"], page
+    assert [event["type"] for event in page["actions"]] == [
+        "run_start", "file_batch", *(kind for kind, _, _ in expected_commands),
+    ], page
     assert restarted.timeline(run_id)["outcome"] == "success"
+    if installed_launcher:
+        from test_command_activity import launch_live
+        launch_live(binary, root, origin, project, invoke)
 
 
 def profile(workload):
@@ -374,6 +409,9 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--live", required=True, type=Path, metavar="CLI")
         parser.add_argument("--native-server", type=Path)
+        parser.add_argument("--installed-plugin", type=Path)
+        parser.add_argument("--installed-launcher", action="store_true",
+                            help="test real Codex with a fresh plugin installation and private credentials")
         parser.add_argument("hosts", nargs="+", choices=("native", "worker"))
         args = parser.parse_args()
         for name in args.hosts:
@@ -383,8 +421,10 @@ if __name__ == "__main__":
                 root = Path(directory).resolve()
                 started = time.perf_counter()
                 with host(root / "db", **options) as origin:
-                    live(args.live.resolve(), root, origin)
-                    print(f"{name}: one accepted file batch after replay, one fenced file batch and exit in "
+                    live(args.live.resolve(), root, origin, args.installed_plugin,
+                         installed_launcher=args.installed_launcher)
+                    commands = ", three commands with replay and a fenced late command" if args.installed_plugin else ""
+                    print(f"{name}: one accepted file batch after replay, one fenced file batch{commands}, and exit in "
                           f"{time.perf_counter() - started:.3f}s")
     else:
         unittest.main()

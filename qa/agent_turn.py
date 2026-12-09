@@ -759,7 +759,7 @@ class AgentTurn(unittest.TestCase):
             return [json.loads(line) for line in self.binary_log.read_text().splitlines()]
         return []
 
-    def launch_trace_fixture(self, host, *, cwd=None, **overrides):
+    def launch_trace_fixture(self, host, *, cwd=None, command_json=False, **overrides):
         host_program = self.directory / host
         event = {
             "hook_event_name": "UserPromptSubmit",
@@ -773,6 +773,9 @@ class AgentTurn(unittest.TestCase):
             f"#!{sys.executable}\n"
             "import json, os, subprocess, sys\n"
             "from pathlib import Path\n"
+            "if sys.argv[1:3] == ['exec', '--json']:\n"
+            "    print(json.dumps(dict(type='item.completed', item=dict(type='command_execution', "
+            "id='item_1', status='failed', command='git -c private-value', exit_code=7))), flush=True)\n"
             "if os.environ.get('TEST_ACTIONS_WAIT_FOR_HOST'):\n"
             "    Path(os.environ['TEST_ACTIONS_WAIT_FOR_HOST']).touch()\n"
             "if os.environ.get('TEST_ACTIONS_FILE'):\n"
@@ -794,14 +797,14 @@ class AgentTurn(unittest.TestCase):
         host_program.chmod(0o700)
         return subprocess.run(
             [sys.executable, HOOK.with_name("agent-launch.py"), "--",
-             host_program, HOOK.with_name("trace-hook.py")],
+             host_program, *(["exec", "--json"] if command_json else []), HOOK.with_name("trace-hook.py")],
             env={**self.env, **overrides}, cwd=cwd or self.directory, capture_output=True, text=True,
         )
 
     def trace_rows(self):
         return [json.loads(line) for line in self.trace_log.read_text().splitlines()]
 
-    def launch_activity_fixture(self, **overrides):
+    def launch_activity_fixture(self, *, command_json=False, **overrides):
         repo = self.directory / "repo"
         repo.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
@@ -810,11 +813,30 @@ class AgentTurn(unittest.TestCase):
         self.binding.write_text(json.dumps(binding))
         actions = self.directory / "actions.jsonl"
         self.activity_home = self.directory / "outside" / "state"
-        result = self.launch_trace_fixture("codex", cwd=repo, TEST_ACTIONS_LOG=str(actions),
+        result = self.launch_trace_fixture("codex", cwd=repo, command_json=command_json, TEST_ACTIONS_LOG=str(actions),
                                            XDG_STATE_HOME=str(self.activity_home), **overrides)
         self.assertEqual(result.returncode, 0, result.stderr)
+        if command_json:
+            self.assertIn("git -c private-value", result.stdout)
         self.assertNotIn(str(self.directory), actions.read_text())
+        self.assertNotIn("private-value", actions.read_text())
         return [json.loads(line) for line in actions.read_text().splitlines()]
+
+    def test_launcher_collects_command_json_only_when_enabled(self):
+        rows = self.launch_activity_fixture(command_json=True, TIXOLOGY_DEBUG_COMMAND_HISTORY="1")
+        registration = rows[0][1]
+        commands = [(body["run_id"], event["payload"]) for _, body in rows
+                    for event in body.get("events", []) if event["type"] == "command_execution"]
+        self.assertEqual(len(commands), 1)
+        run, payload = commands[0]
+        self.assertEqual(run, registration["run_id"])
+        self.assertGreater(payload.pop("completed_at_ms"), 0)
+        self.assertEqual(payload, {"command": "git [redacted]", "exit_code": 7})
+
+    def test_launcher_keeps_command_json_stdout_when_disabled(self):
+        rows = self.launch_activity_fixture(command_json=True, TIXOLOGY_DEBUG_COMMAND_HISTORY="0")
+        self.assertFalse(any(event["type"] == "command_execution" for _, body in rows
+                             for event in body.get("events", [])))
 
     def test_claimed_launcher_delivers_run_start_and_observed_exit(self):
         registration, start, end = self.launch_activity_fixture(

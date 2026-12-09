@@ -71,6 +71,8 @@ jobs:
           (cd crates/worker && worker-build --release --locked)
           python3 qa/test_codex_hook_upgrade.py
           python3 qa/agent_turn.py
+          python3 qa/agent_activity.py
+          python3 qa/test_command_activity.py
           bash qa/ordinary-handoff.sh "$CARGO_TARGET_DIR/debug/tix" "$CARGO_TARGET_DIR/debug/tixology-native"
           python3 -B qa/test_native_pool_observer_stop_gate.py
           python3 -B qa/test_native_pool_observer_restartability.py native \
