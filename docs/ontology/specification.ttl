@@ -2311,6 +2311,22 @@ r:seeAlso :executionTraces, :agentWorkflows.
 :verification r:seeAlso :externalReferencePlan, pe:.
 :cli r:seeAlso pe:.
 :agentWorkflows r:seeAlso pe:.
+
+<urn:tixology:repo:cliInstaller> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:codexPluginActiveSessionDeferral> .
+
+<urn:tixology:repo:codexHookUpgradeReview> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:codexPluginActiveSessionDeferral> .
+
+:codexPluginActiveSessionDeferral a k:;
+u: :codexHookUpgradeReview;
+l: 'Deferral of Codex plugin replacement during an active session';
+c: 'If the agent-turn@tixology cache path exists, setup uses lsof to find open files in the resolved Codex home. A symbolic link to the Codex home gives the same resolved path. This check uses Codex processes that belong to the account that runs setup.';
+c: 'If a Codex process has such a file open, setup stops with a diagnostic before it changes the installation. Setup also stops if it cannot do the check.';
+c: 'Setup locks the resolved Codex home before it downloads the release. A second setup process for that home stops with a diagnostic. After release verification, setup checks for active Codex sessions again immediately before it registers the marketplace.';
+c: 'Native Codex sessions can start during setup because they do not use the installer lock. Keep other Codex sessions that use this Codex home closed during the installation.';
+c: 'Exit the Codex session before you run setup again. Review the new hooks in a fresh Codex session when Codex requests review.';
+i: <setup.sh>, <README.md#install-and-initialize-the-cli>;
+t: qa:installer.sh, qa:codex_hook_upgrade.py, qa:README.md\#native-codex-plugin-upgrades;
+r:seeAlso :codexPluginActiveSessionDeferralChange, <https://github.com/Epiphytic/tixology/pull/131/files>.
 :hostTurnHooks r:seeAlso pe:.
 :tasks r:seeAlso :proposeAcceptedPhaseGates.
 :handoff r:seeAlso :proposeDurableRoleHandoffs.
