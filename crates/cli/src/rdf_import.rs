@@ -15,6 +15,8 @@ use crate::{
 
 const ROUTE: &str = "/imports/rdf-stage";
 const PROTOCOL: &str = "rdf-stage-v1";
+const VALIDATION_PROTOCOL: &str = "generation-v1";
+const MAX_VALIDATION_ADVANCES: usize = 512;
 
 pub(crate) struct StagedImport {
     metadata: Value,
@@ -154,6 +156,11 @@ impl StagedImport {
         };
         self.turtle.verify_spool().map_err(failure)?;
         let capability = client.capability()?;
+        let validate = match capability["publication"].get("validation") {
+            None => false,
+            Some(profile) if profile == VALIDATION_PROTOCOL => true,
+            Some(_) => return Err(input_error("unsupported staged RDF validation protocol")),
+        };
         let parts = self.turtle.manifest.parts();
         let totals = [
             ("max_parts", parts.len() as u64),
@@ -196,7 +203,7 @@ impl StagedImport {
             .ok_or_else(|| failure("invalid staged RDF binding version"))?;
         self.metadata["expected_version"] = version.into();
         let body = serde_json::to_vec(&self.metadata).map_err(input_error)?;
-        let result = self.upload(&client, body).map_err(resume_hint)?;
+        let result = self.upload(&client, body, validate).map_err(resume_hint)?;
         let mut output = io::stdout().lock();
         writeln!(output, "{}", result.get("result").unwrap_or(&result)).map_err(unknown_outcome)
     }
@@ -205,6 +212,7 @@ impl StagedImport {
         &mut self,
         client: &Client<'_>,
         body: Vec<u8>,
+        validate: bool,
     ) -> std::result::Result<Value, CliError> {
         let count = self.turtle.manifest.parts().len();
         let begin = client.query(Request::new(Method::POST, ROUTE, Some(body)))?;
@@ -239,6 +247,9 @@ impl StagedImport {
                 return Err(unknown_outcome("staged RDF part was not acknowledged"));
             }
         }
+        if validate && let Some(receipt) = advance_validation(client, &id, version, count)? {
+            return Ok(receipt);
+        }
         let reply = client.query(Request::new(
             Method::POST,
             format!("{ROUTE}/{id}/commit"),
@@ -251,4 +262,31 @@ impl StagedImport {
         }
         Ok(reply)
     }
+}
+
+fn advance_validation(
+    client: &Client<'_>,
+    id: &str,
+    version: u64,
+    part_count: usize,
+) -> std::result::Result<Option<Value>, CliError> {
+    let route = format!("{ROUTE}/{id}/advance");
+    for _ in 0..MAX_VALIDATION_ADVANCES {
+        let reply = client.query(Request::new(Method::POST, &route, None))?;
+        let status = Status::verify(&reply, Some(id), part_count)?;
+        if status.state == State::Committed {
+            return Ok(Some(reply));
+        }
+        if status.version != version || !status.missing.is_empty() {
+            return Err(unknown_outcome("invalid staged RDF validation progress"));
+        }
+        match reply["validated"].as_bool() {
+            Some(true) => return Ok(None),
+            Some(false) => {}
+            None => return Err(unknown_outcome("invalid staged RDF validation progress")),
+        }
+    }
+    Err(unknown_outcome(
+        "staged RDF validation advance limit reached",
+    ))
 }

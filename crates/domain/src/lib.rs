@@ -170,6 +170,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0052_detached_review_claim_receipts.sql"),
     include_str!("../../../migrations/0053_workflow_handoff_notifications.sql"),
     include_str!("../../../migrations/0054_workflow_lifecycle_staged_admissions.sql"),
+    include_str!("../../../migrations/0055_rdf_validation_generation.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -811,7 +812,10 @@ fn dispatch_with_context(
 
     // Parts can acknowledge a consumed event only after checking current
     // ownership and the manifest commitment.
-    if !matches!(parts.as_slice(), ["imports", "rdf-stage", _, "parts", _]) {
+    if !matches!(
+        parts.as_slice(),
+        ["imports", "rdf-stage", _, "parts", _] | ["imports", "rdf-stage", _, "commit"]
+    ) {
         operation.consume_event()?;
     }
     let body = match parts.as_slice() {

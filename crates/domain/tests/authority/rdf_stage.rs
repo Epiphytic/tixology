@@ -54,6 +54,28 @@ fn raw(host: &mut Host, principal: &str, route: &str, body: Vec<u8>, expected: u
     }
 }
 
+fn validate(host: &mut Host, principal: &str, route: &str) {
+    let advance = format!("{route}/advance");
+    for _ in 0..512 {
+        let progress = host.invoke(principal, "POST", &advance, Value::Null, 200);
+        assert_eq!(progress["missing"], json!([]));
+        if progress["validated"].as_bool().expect("validation state") {
+            return;
+        }
+    }
+    panic!("validation did not finish for {route}");
+}
+
+fn validation_failure(host: &mut Host, route: &str, expected: u16) {
+    // A fresh attempt initializes the persisted cursor before it reads any part.
+    let advance = format!("{route}/advance");
+    assert_eq!(
+        host.invoke(ROOT, "POST", &advance, Value::Null, 200)["validated"],
+        false
+    );
+    host.invoke(ROOT, "POST", &advance, Value::Null, expected);
+}
+
 #[test]
 fn staged_rdf_atomic_publish_recovers_and_scopes_immutable_read() {
     let mut host = Host::new();
@@ -116,6 +138,7 @@ fn staged_rdf_atomic_publish_recovers_and_scopes_immutable_read() {
         parts[0].clone(),
         200,
     );
+    validate(&mut host, ROOT, &route);
     let committed = host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 200);
     assert_eq!(committed["version"], 1);
     assert_eq!(committed["result"]["created"], 1);
@@ -188,6 +211,7 @@ fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
         stage(DEST, "current", 1, &first),
         parts.clone(),
     );
+    validate(&mut host, ROOT, &replay);
     assert_eq!(
         host.invoke(ROOT, "POST", &format!("{replay}/commit"), Value::Null, 200)["result"]["skipped"],
         1
@@ -204,6 +228,8 @@ fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
         stage(DEST, "current", 1, &other),
         other_parts.clone(),
     );
+    validate(&mut host, CHILD, &child);
+    validate(&mut host, ROOT, &root);
     assert_eq!(
         host.invoke(ROOT, "POST", &format!("{root}/commit"), Value::Null, 200)["version"],
         2
@@ -218,6 +244,7 @@ fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
         stage("/history/", "immutable", 0, &first),
         parts,
     );
+    validate(&mut host, ROOT, &history);
     host.invoke(ROOT, "POST", &format!("{history}/commit"), Value::Null, 200);
     let change = upload(
         &mut host,
@@ -225,6 +252,7 @@ fn staged_rdf_current_scope_cas_history_and_legacy_share_semantics() {
         stage("/history/", "immutable", 1, &other),
         other_parts,
     );
+    validate(&mut host, ROOT, &change);
     host.invoke(ROOT, "POST", &format!("{change}/commit"), Value::Null, 409);
     let exported = host.invoke(
         ROOT,
@@ -255,6 +283,7 @@ fn staged_rdf_only_metadata_in_live_and_pinned_claim_context() {
         json!({"destination":DEST,"source":"active","expected_version":0,"manifest":first}),
         parts,
     );
+    validate(&mut host, ROOT, &route);
     host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 200);
     let claim = host.invoke(
         ROOT,
@@ -277,6 +306,7 @@ fn staged_rdf_only_metadata_in_live_and_pinned_claim_context() {
        "expected_version":1,"manifest":second,"policy":"trust_import"}),
         parts,
     );
+    validate(&mut host, ROOT, &successor);
     host.invoke(
         ROOT,
         "POST",
@@ -373,7 +403,7 @@ fn staged_rdf_rejects_noncanonical_manifest_even_if_upload_hashes_match() {
         "manifest":manifest}),
         vec![noncanonical.to_vec()],
     );
-    host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 400);
+    validation_failure(&mut host, &route, 400);
     host.invoke(ROOT, "POST", &format!("{route}/abort"), Value::Null, 200);
     host.invoke(ROOT, "GET", &route, Value::Null, 404);
 }
@@ -391,6 +421,7 @@ fn staged_rdf_collects_expired_unpinned_versions_but_retains_history_and_pins() 
             "expected_version":version,"manifest":manifest,"policy":"trust_import"}),
             parts,
         );
+        validate(host, ROOT, &route);
         host.invoke(ROOT, "POST", &format!("{route}/commit"), Value::Null, 200);
     };
     let first = "<urn:first> <urn:p> <urn:o> .";
@@ -469,6 +500,7 @@ fn staged_rdf_filters_local_terms_on_paged_reads_and_fences_subject_scope() {
         "expected_version":0,"manifest":manifest}),
         parts,
     );
+    validate(&mut host, ROOT, &draft);
     host.invoke(ROOT, "POST", &format!("{draft}/commit"), Value::Null, 200);
     let selector = json!({"destination":DEST,"source":"mixed","version":1,"part":0});
     let public = host.invoke(
@@ -490,7 +522,7 @@ fn staged_rdf_filters_local_terms_on_paged_reads_and_fences_subject_scope() {
         "expected_version":0,"manifest":manifest}),
         parts,
     );
-    host.invoke(ROOT, "POST", &format!("{draft}/commit"), Value::Null, 403);
+    validation_failure(&mut host, &draft, 403);
     assert_eq!(
         host.invoke(
             ROOT,
@@ -567,6 +599,7 @@ fn staged_rdf_can_be_replaced_by_an_ordinary_ontology_edit() {
         "expected_version":0,"manifest":manifest}),
         parts,
     );
+    validate(&mut host, ROOT, &initial);
     host.invoke(ROOT, "POST", &format!("{initial}/commit"), Value::Null, 200);
     let proposal=host.invoke(CHILD,"POST","/proposals",json!({"kind":"ontology_edit","edits":[{
         "destination":DEST,"source":"edited","expected_version":1,"content":"<urn:edited> <urn:p> <urn:o> ."
@@ -617,6 +650,7 @@ fn staged_rdf_automatic_replay_respects_the_current_graph_head() {
         "manifest":manifest,"policy":"trust_import"})
     };
     let first = upload(&mut host, ROOT, begin(0), parts.clone());
+    validate(&mut host, ROOT, &first);
     let committed = host.invoke(ROOT, "POST", &format!("{first}/commit"), Value::Null, 200);
     assert_eq!(committed["version"], 1);
     assert_eq!(host.invoke(ROOT, "POST", BASE, begin(0), 200), committed);
@@ -624,6 +658,7 @@ fn staged_rdf_automatic_replay_respects_the_current_graph_head() {
     replace_legacy(&mut host, "restore", "intervening");
     let resumed = upload(&mut host, ROOT, begin(2), parts);
     assert_ne!(resumed, first);
+    validate(&mut host, ROOT, &resumed);
     let restored = host.invoke(ROOT, "POST", &format!("{resumed}/commit"), Value::Null, 200);
     assert_eq!(restored["version"], 3);
     assert_eq!(restored["active"], true);
@@ -663,6 +698,7 @@ fn staged_rdf_automatic_retry_reclaims_stale_partial_stage() {
     assert_eq!(host.invoke(ROOT, "GET", &first, Value::Null, 200), before);
     let next = upload(&mut host, ROOT, begin(1), parts);
     assert_ne!(next, first);
+    validate(&mut host, ROOT, &next);
     assert_eq!(
         host.invoke(ROOT, "POST", &format!("{next}/commit"), Value::Null, 200)["version"],
         2
@@ -748,6 +784,7 @@ fn staged_rdf_explicit_operation_cannot_report_obsolete_publication_as_current()
     };
     let stage = upload(&mut host, ROOT, begin(0, &manifest), parts);
     host.invoke(ROOT, "POST", BASE, begin(0, &other), 409);
+    validate(&mut host, ROOT, &stage);
     let result = host.invoke(ROOT, "POST", &format!("{stage}/commit"), Value::Null, 200);
     assert_eq!(result["active"], true);
     replace_legacy(&mut host, "explicit", "intervening");

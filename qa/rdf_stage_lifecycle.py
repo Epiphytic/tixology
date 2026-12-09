@@ -11,7 +11,7 @@ import tempfile
 from time import monotonic, sleep, time
 
 from rdf_revision_index import (
-    DESTINATION, OPERATOR, ROUTE, build_signer, manifest, project_db, schema_version, signed_post,
+    DESTINATION, OPERATOR, ROUTE, build_signer, manifest, project_db, schema_version, signed_post, validate_signed,
 )
 from run import ROOT, native, worker
 
@@ -241,7 +241,9 @@ def ipc(host, state, signer):
             cwd=fixture, env=env, capture_output=True,
         )
         assert result.returncode == 0, (result.stdout + result.stderr).decode(errors="replace")[-1400:]
-        receipt = signed_post(origin, signer, f'{ROUTE}/{upload["id"]}/commit', {})
+        route = f'{ROUTE}/{upload["id"]}/commit'
+        validate_signed(origin, signer, route)
+        receipt = signed_post(origin, signer, route, {})
         assert receipt["result"]["created"] == 1
         for index, original in enumerate(parts):
             part = signed_post(origin, signer, ROUTE + "/read", {

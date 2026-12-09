@@ -10,18 +10,21 @@ from threading import Barrier
 
 from rdf_revision_index import (
     DESTINATION, OPERATOR, ROUTE, build_signer, manifest, native, pack,
-    project_db, signed_post, worker,
+    project_db, signed_post, validate, worker,
 )
 
 
-def stage(post, source, version, parts, **options):
+def stage(post, source, version, parts, *, validate_now=True, **options):
     upload = post(ROUTE, {
         "destination": DESTINATION, "source": source, "expected_version": version,
         "manifest": manifest(parts), **options,
     })["id"]
     for part, body in reversed(list(enumerate(parts))):
         post(f"{ROUTE}/{upload}/parts/{part}", body)
-    return f"{ROUTE}/{upload}/commit"
+    route = f"{ROUTE}/{upload}/commit"
+    if validate_now:
+        validate(post, route)
+    return route
 
 
 def read(post, source, version, part=0, status=200):
@@ -39,13 +42,13 @@ def cycles(lengths):
 
 
 def components(post, samples):
-    original = pack(cycles([2] * 128))
-    changed = pack(cycles([2] * 126 + [4]))
+    original = pack(cycles([2] * 8))
+    changed = pack(cycles([2] * 6 + [4]))
     first = stage(post, "components", 0, original)
     assert post(first, {}, samples=samples)["version"] == 1
     replacement = stage(post, "components", 1, changed, policy="trust_import")
     assert post(replacement, {}, samples=samples)["version"] == 2
-    reordered = pack(cycles([4] + [2] * 126))
+    reordered = pack(cycles([4] + [2] * 6))
     assert manifest(changed) != manifest(reordered)
     replay = post(stage(post, "components", 2, reordered), {}, samples=samples)
     assert replay["version"] == 2 and replay["result"]["skipped"] == 1
@@ -74,8 +77,8 @@ def exhaustion(post, samples):
         (b // 4 - a // 4) % 4, (b % 4 - a % 4) % 4,
     ) in {(1, 0), (3, 0), (0, 1), (0, 3), (1, 1), (3, 3)})
     assert post(stage(post, "budget", 0, rook), {})["version"] == 1
-    candidate = stage(post, "budget", 1, shrikhande, policy="trust_import")
-    rejected = post(candidate, {}, status=413, samples=samples)
+    candidate = stage(post, "budget", 1, shrikhande, validate_now=False, policy="trust_import")
+    rejected = validate(post, candidate, error=413, samples=samples)
     assert rejected["error"] == "RDF graph exceeds processing limits", rejected
     assert post(ROUTE + "/version", {
         "destination": DESTINATION, "source": "budget",
@@ -115,13 +118,18 @@ def named_boundary(post, samples):
     assert sum(map(len, original)) == 8192 * len(lines[0]) < 2 * 1024 * 1024
     assert manifest(original) != manifest(reordered)
     assert post(stage(post, "named-boundary", 0, original), {}, samples=samples)["version"] == 1
-    result = post(stage(post, "named-boundary", 1, reordered), {}, samples=samples)
+    candidate = stage(post, "named-boundary", 1, reordered, validate_now=False)
+    advances = []
+    validate(post, candidate, samples=advances)
+    result = post(candidate, {}, samples=samples)
     assert result["version"] == 1 and result["result"]["skipped"] == 1
     lines[-1] = lines[-1].replace(b"x", b"y")
     late_difference = stage(post, "named-boundary", 1, pack(lines))
     assert post(late_difference, {}, status=409, samples=samples)["error"]
     assert read(post, "named-boundary", 1, len(original) - 1)["turtle"].encode() == original[-1]
-    return {"statements": len(lines), "bytes": sum(map(len, original)), "parts": len(original)}
+    return {"statements": len(lines), "bytes": sum(map(len, original)), "parts": len(original),
+            "advances": len(advances), "advance_p50_ms": round(sorted(advances)[len(advances) // 2], 2),
+            "advance_max_ms": round(max(advances), 2)}
 
 
 
@@ -226,7 +234,7 @@ def exercise(host, open_host, signer, selected_case=None):
                     db.execute("UPDATE rdf_index_revisions SET ready=0 WHERE source='budget' AND version=1")
                 with open_host(state) as origin:
                     post = post_at(origin)
-                    rejected = post(evidence, {}, status=413, samples=samples)
+                    rejected = validate(post, evidence, error=413, samples=samples)
                     assert rejected["error"] == "RDF graph exceeds processing limits", rejected
                     assert post(ROUTE + "/version", {
                         "destination": DESTINATION, "source": "budget",

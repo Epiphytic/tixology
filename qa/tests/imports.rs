@@ -9,6 +9,25 @@ fn envelope(format: &str, destination: &str, source: &str, content: &str) -> Val
     json!({ "destination": destination, "source": source, "format": format, "content":content })
 }
 
+fn validate_staged_rdf(project: &Project, stage: &str, expected: u16) -> Value {
+    let path = format!("{stage}/advance");
+    for _ in 0..512 {
+        let auth = project.signed(1, "POST", &path, b"");
+        let (status, body) = project.send("POST", &path, b"", Some(&auth));
+        let progress = serde_json::from_str::<Value>(&body).unwrap();
+        if status != 200 {
+            assert_eq!(status, expected, "POST {path}: {body}");
+            return progress;
+        }
+        assert_eq!(progress["missing"], json!([]));
+        if progress["validated"].as_bool().expect("validation state") {
+            assert_eq!(status, expected, "POST {path}: {body}");
+            return progress;
+        }
+    }
+    panic!("validation did not finish for {stage}");
+}
+
 fn imported_id(project: &Project, destination: &str, source: &str, external: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
@@ -1189,6 +1208,7 @@ fn staged_numbered_parts_preserve_exact_signed_bytes() {
     over.push(b'\n');
     assert_eq!(part_status(&route, &over), 413);
     assert_eq!(part_status(&route, &part), 200);
+    validate_staged_rdf(&p, &stage, 200);
     let committed = p.check(1, "POST", &format!("{stage}/commit"), None, 200);
     assert_eq!(committed["version"], 1);
     let exported = p.check(
@@ -1219,9 +1239,11 @@ fn staged_advance_is_scoped_and_leaves_publication_invisible() {
         p.check(2, "POST", &path, None, 404),
         p.check(2, "POST", &unknown, None, 404),
     );
-    let advanced = p.check(1, "POST", &path, None, 200);
+    let stage = format!("{STAGE}/{}", opened["id"].as_str().unwrap());
+    let advanced = validate_staged_rdf(&p, &stage, 200);
     assert_eq!(advanced["id"], opened["id"]);
     assert_eq!(advanced["state"], "staged");
+    assert_eq!(advanced["validated"], true);
     assert_eq!(advanced["missing"], json!([]));
     assert_eq!(
         p.check(1, "POST", &format!("{STAGE}/version"), Some(binding), 200)["version"],
@@ -1280,6 +1302,7 @@ fn staged_capabilities_describe_legacy_and_wire_limits() {
     p.bootstrap();
     let caps = p.check(1, "GET", STAGE, None, 200);
     assert_eq!(caps["protocol"], "rdf-stage-v1");
+    assert_eq!(caps["publication"]["validation"], "generation-v1");
     assert_eq!(caps["max_parts"], 64);
     assert_eq!(caps["max_bytes"], 2 * 1024 * 1024);
     assert_eq!(caps["max_statements"], 8192);
@@ -1477,7 +1500,7 @@ fn staged_publication_enforces_the_advertised_local_link_limit() {
             let (actual, result) = p.send("POST", &route, body, Some(&auth));
             assert_eq!(actual, 200, "{result}");
         }
-        let result = p.check(1, "POST", &format!("{path}/commit"), None, status);
+        let result = validate_staged_rdf(&p, &path, status);
         if status == 413 {
             assert!(
                 result
@@ -1487,6 +1510,11 @@ fn staged_publication_enforces_the_advertised_local_link_limit() {
             assert_eq!(
                 p.check(1, "POST", &format!("{STAGE}/version"), Some(binding), 200)["version"],
                 0
+            );
+        } else {
+            assert_eq!(
+                p.check(1, "POST", &format!("{path}/commit"), None, 200)["version"],
+                1
             );
         }
     }

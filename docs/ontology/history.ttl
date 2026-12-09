@@ -5793,6 +5793,8 @@ v: 'The hosted handoffs fixture expired its two-second predecessor before signed
 ev: <https://github.com/Epiphytic/tixology/actions/jobs/148380441257>, test:claim_review.rs;
 l: 'feat(api): stage RDF transfers under bounded project quotas';
 no: 114; :url <pull/114>; s: 'merged'; m: c:de2a037ad20932e39d43482d401ec027ca1e552c; at: '2026-12-09T19:58:28Z'^^dt:;
+v: 'The coordinator confirmed publication on dev at merge de2a037ad20932e39d43482d401ec027ca1e552c with schema 50.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1840>;
 v: 'On public 92d8b3ed, hosted handoffs job 148254875526 completed successfully. The reviewed prospective integration with main 660d33f7 preserved the tested C1 runtime. Qualification of this new main-based head is tracked separately.';
 ev: c:92d8b3ed8a6f28eeefe6e874989aa2cb66cd20a3, <actions/runs/48290064761/job/148254875526>;
 i: 'rdf-publication-c1';
@@ -6891,3 +6893,25 @@ ev: <pull/115/files>, c:9052539f601279f8bed304e5bec17aa2b1bbe673, c:7326c68e880e
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1184>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/import-210406a710309701127570232462efbfd66bcf67929da91663e205260e0b58b4/turns?after=1557>,
   <blob/main/docs/spiffe-loopback-qualification.md>, st:, ht:, ot:.
+
+
+:history :includes :stagedRdfValidationChange.
+
+:stagedRdfValidationChange a :Change;
+l: 'Validate staged RDF publications against the project validation generation';
+i: 'rdf-publication-c2';
+f: :boundedRdfStagingChange, :planAtomicRdfPublication;
+on: :stagedRdfValidation, :resumableRdfPublication, :immutableRdfRevisionIndex, rf:, rg:, :migrations;
+n: 'Phase C2 stores validation progress in the project database. It checks incoming assertions and current assertions that a publication can remove. It checks the validation generation and permission deadlines before it changes the active source.';
+n: 'Give equal named assertions the same integer key. Compare the two sorted keysets in slices of at most 128 keys per side. The blank-node comparison has a fixed work limit. The response is HTTP 413 if the comparison exceeds the limit.';
+n: 'Store the actor, event ID and project publication sequence in the publication archive record. Commit the archive record and the publication receipt with the source change.';
+v: 'On the schema 50 base, the signed native fixture published a staged source without an advance request. The fixture requires HTTP 409 for that request.';
+v: 'Run qa/rdf_validation_fence.py on disposable native SQLite and local workerd. The fixture checks a restart during validation and a repeated commit of the same event.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: linkedRdfPlan:, <pull/44/files>, c:de2a037ad20932e39d43482d401ec027ca1e552c,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=910>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1840>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1847>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c2/turns?after=1848>,
+  b:crates\/domain\/src\/imports\/stage\/validation.rs, ms:0055_rdf_validation_generation.sql,
+  qa:rdf_validation_fence.py, st:, ht:, ot:.

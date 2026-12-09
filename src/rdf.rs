@@ -97,20 +97,7 @@ impl<'a> TurtleV1<'a> {
                 limit: self.limits.statements,
             });
         }
-        let mut line = String::new();
-        match triple.subject {
-            NamedOrBlankNode::NamedNode(iri) => push_iri(&mut line, iri.as_ref()),
-            NamedOrBlankNode::BlankNode(node) => self.push_blank(&mut line, node)?,
-        }
-        line.push(' ');
-        push_iri(&mut line, triple.predicate.as_ref());
-        line.push(' ');
-        match triple.object {
-            Term::NamedNode(iri) => push_iri(&mut line, iri.as_ref()),
-            Term::BlankNode(node) => self.push_blank(&mut line, node)?,
-            Term::Literal(literal) => push_literal(&mut line, literal.as_ref()),
-        }
-        line.push_str(" .\n");
+        let line = encode_v1_statement(&triple, |line, node| self.push_blank(line, node.clone()))?;
 
         if line.len() > self.limits.bytes - self.bytes {
             return Err(Error::ByteLimit {
@@ -156,6 +143,29 @@ impl Iterator for TurtleV1<'_> {
         self.finished = result.is_err();
         Some(result)
     }
+}
+
+/// Encode one parsed statement with the caller's document-wide blank labels.
+pub fn encode_v1_statement<E>(
+    triple: &Triple,
+    mut blank: impl FnMut(&mut String, &BlankNode) -> Result<(), E>,
+) -> Result<String, E> {
+    let mut line = String::new();
+    match &triple.subject {
+        NamedOrBlankNode::NamedNode(iri) => push_iri(&mut line, iri.as_ref()),
+        NamedOrBlankNode::BlankNode(node) => blank(&mut line, node)?,
+    }
+    line.push(' ');
+    push_iri(&mut line, triple.predicate.as_ref());
+    line.push(' ');
+    match &triple.object {
+        Term::NamedNode(iri) => push_iri(&mut line, iri.as_ref()),
+        Term::BlankNode(node) => blank(&mut line, node)?,
+        Term::Literal(literal) => push_literal(&mut line, literal.as_ref()),
+    }
+    line.push_str(" .\n");
+
+    Ok(line)
 }
 
 /// Hash the original source bytes, before parsing or resolving a base.
