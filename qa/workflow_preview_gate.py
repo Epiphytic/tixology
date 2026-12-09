@@ -22,7 +22,7 @@ REVIEWER = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
 BUILD = "https://tixology.dev/workflows/reviewed-build#"
 
 
-def signed(origin, signer, method, route, data=None, *, actor=1, expected=200, before_send=None):
+def signed(origin, signer, method, route, data=None, *, actor=1, expected=200, before_send=None, raw=False):
     request = None if data is None else json.dumps(data, separators=(",", ":")).encode()
     headers = {
         "Authorization": authorize(signer, origin, method, route, request, f"{actor:064x}"),
@@ -34,9 +34,10 @@ def signed(origin, signer, method, route, data=None, *, actor=1, expected=200, b
             before_send()
         conn.request(method, route, request, headers)
         response = conn.getresponse()
-        reply = json.loads(response.read())
+        payload = response.read()
+        reply = json.loads(payload)
     assert response.status == expected, (method, route, expected, response.status, reply)
-    return reply
+    return payload if raw else reply
 
 
 def qualify(open_preview, open_default, signer):

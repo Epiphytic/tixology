@@ -8,7 +8,10 @@ pub(super) const ENROLL_TRANSITION: &str =
     "https://tixology.dev/workflows/reviewed-build#enroll-transition";
 pub(super) const SUBMIT_TRANSITION: &str =
     "https://tixology.dev/workflows/reviewed-build#submit-transition";
-const PHASE_INTAKE: &str = "https://tixology.dev/workflows/reviewed-build#accept-phase-transition";
+pub(super) const PHASE_INTAKE: &str =
+    "https://tixology.dev/workflows/reviewed-build#accept-phase-transition";
+pub(super) const LIFECYCLE_PHASE_DIGEST: &str =
+    "cc161ab704e1432894db3de8bdbc7f106c81709540fcbc82523681487313ce13";
 const SUGGESTION_INTAKE: &str =
     "https://tixology.dev/workflows/reviewed-build#accept-suggestion-transition";
 
