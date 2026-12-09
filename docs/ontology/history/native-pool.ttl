@@ -288,8 +288,10 @@ tx:activateReviewedWorkerPluginChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/plugin-cutover.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_plugin_cutover.py> ;
     tx:follows tx:phasedWorkerSignerIsolationChange ;
+    tx:mergeCommit commit:1393e37cf99eb6b2d1d61f8d4e3d6b6cf74b122a ;
+    tx:mergedAt "2026-12-09T23:50:57Z"^^xsd:dateTime ;
     tx:number 173 ;
-    tx:state "open" ;
+    tx:state "merged" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/173> .
 
 tx:selectWorkerPluginPerProcess a tx:Decision ;

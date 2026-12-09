@@ -1315,8 +1315,11 @@ tx:workflowBuildStartTransitionIdentityChange a tx:Change ;
         "Run qa/workflow_build_dispatch_preview.py on native SQLite and local workerd. Compare the signed start and submit receipts with the declared transition rules. The fixture checks the workflow state and confirms that the phase-child builder-ready queue is empty. Compare the response bytes for each original receipt and its exact replay. Check new receipts on a clean install. Check earlier receipts after upgrades from schemas 46 and 50." ;
     tx:workItem "workflow-handoffs-2a" .
 
-tx:workflowLifecycleFirstPhaseEventChange a tx:Change ;
-    rdfs:label "Admit the first staged predetermined-tree lifecycle event" ;
+tx:workflowLifecycleFirstPhaseEventChange a tx:PullRequest ;
+    tx:number 174 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/174> ;
+    rdfs:label "feat(workflow): admit the first staged lifecycle event" ;
     rdfs:comment "This W2a increment exercises one signed phase event on a build-qualified preview host. The original workflow-handoffs-2a work remains partial: enrollment reports missing_adapter, suggestion-pool remains staged, and later role boundaries and managed activation still require qualification.",
         "The SQLite regression first failed to pin the qualified package. It then verified atomic rollback on a forced notification failure and successful retry. The fresh signed fixture made 40 requests on each host (SQLite 2.91 seconds, workerd 4.52 seconds). The upgrade fixture made 41 on each (2.74 and 3.63 seconds). The predecessor ran schema 55. Both hosts preserved the staged receipt, returned byte-identical replay after restart, denied stale or nonindependent events and agreed on normalized state, steps, receipt and notification." ;
     tx:affects tx:workflowLifecycleFirstPhaseEvent,
