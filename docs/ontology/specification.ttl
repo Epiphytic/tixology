@@ -574,6 +574,7 @@ t: qa:live_agent_workflow.py, qa:approval_tui.py, ac:,
   <crates/workflow/tests/handoff_conformance.rs>.
 
 :workflowHandoffsConcurrency a k:;
+r:seeAlso <https://github.com/Epiphytic/tixology/pull/155/files>;
 u: :verification;
 l: 'Concurrency groups for Workflow handoffs';
 c: 'Workflow handoffs reports the handoffs job on pull requests that target main. The job uses the exact pull request head SHA and runs only when the head and base repositories have the same ID.';

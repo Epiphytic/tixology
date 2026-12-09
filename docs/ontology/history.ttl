@@ -6195,8 +6195,11 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 
 :history :includes :prHandoffQueueConcurrencyChange.
 
-:prHandoffQueueConcurrencyChange a :Change;
-l: 'Release Workflow handoffs capacity when a pull request replaces its head';
+:prHandoffQueueConcurrencyChange a pr:;
+l: 'fix(ci): cancel superseded pull request handoff runs';
+no: 155; :url <pull/155>; s: 'open';
+ev: <pull/155/files>, c:567a7a8b37a3b14ed33e447e112c56c6f25527e6, <actions/runs/48323713571>;
+v: 'The first published implementation head scheduled ordinary handoffs run 48323713571 and retained the installer and four platform checks. The replacement-head cancellation outcome requires a subsequent observed run.';
 i: 'ci-superseded-pr-handoff-queue';
 v: 'Independent verification ran the seven workflow tests against the previous workflow with the new test. Only its concurrency case failed, because the group was absent. The same seven passed on the submitted workflow. Signed 1645 and 1646 identify the submitted source. Live cancellation of a future superseded run remains to be observed.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-handoff-queue/turns?after=1644>;
