@@ -895,6 +895,19 @@ i: <crates/workflow/src/lib.rs>, <crates/workflow/packages/predetermined-tree-li
 t: <crates/workflow/tests/lifecycle_conformance.rs>, <crates/workflow/tests/approval_gate_guard.rs>, <crates/cli/tests/workflow.rs>;
 r:seeAlso :workflowBoundaryFixtureDeclarations, :workflowRuntimePinning, :workflowLifecyclePreviewPackagesChange.
 
+:workflowLifecyclePreviewPackages r:seeAlso :workflowLifecycleAdmissionRollback.
+:workflowRuntimePinning r:seeAlso :workflowLifecycleAdmissionRollback.
+
+:workflowLifecycleAdmissionRollback a k:;
+u: :workflowRuntimePinning;
+l: 'Keep the active workflow pin after package admission refusal';
+c: 'A preview host returns HTTP 400 when the project administrator tries to admit either version 0.3.0-preview lifecycle package. The response gives the reserved +project. version error.';
+c: 'After each refusal, the signed status gives the same workflow pin, work revision, tix status and phase receipt. The ready queue contains the same tix IDs.';
+c: 'The test compares project tables before and after each refusal. It excludes signed-event consumption records. The task watch gives no notification during the observation interval after each refusal. A subsequent signed claim sends a task watch notification.';
+i: d:workflow_packages.rs;
+t: qa:test_lifecycle_admission_rollback.py;
+r:seeAlso :workflowLifecyclePreviewPackages, :workflowLifecycleAdmissionRollbackChange.
+
 :officialWorkflowSourceInventory a k:;
 u: :agentWorkflows;
 l: 'Shared official workflow package sources';

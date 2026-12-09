@@ -5583,3 +5583,17 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/
 v: 'Run cargo test --locked --offline --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview. The tests use one digest per intake. They check closeout with the approval gate disabled, closeout after approval, and rework after rejection. They also check declared boundary fixtures for stale revisions, repeated request identities, expired leases and the applicable approval policy.';
 v: 'Run cargo test --locked --offline --manifest-path crates/cli/Cargo.toml --test workflow. Repeat with --features workflow-role-preview to test CLI validation with the preview parser.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+
+:history :includes :workflowLifecycleAdmissionRollbackChange.
+
+:workflowLifecycleAdmissionRollbackChange a :Change;
+l: 'Test workflow lifecycle package admission refusal on both hosts';
+i: 'workflow-handoffs-2a';
+f: :workflowLifecyclePreviewPackagesChange;
+on: :workflowLifecycleAdmissionRollback, :workflowLifecyclePreviewPackages, :workflowRuntimePinning, rg:;
+n: 'Use the exact two version 0.3.0-preview package files from the PR 138 revision. Pin the built-in workflow to a tix before the refusal test. Record a signed phase receipt for that tix.';
+n: 'Use disposable Native SQLite and local Workerd. Compare the signed workflow status, work revision and ready queue on the two hosts.';
+n: 'The two repository ontology graphs record the scope and evidence for this admission test.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a/turns?after=1433>,
+  c:ebc8ad90fcb919beff059f0f6328d82d4349c585, qa:test_lifecycle_admission_rollback.py, st:, ht:, ot:;
+v: 'Run python3 -m unittest discover -s qa -p test_lifecycle_admission_rollback.py -v. The test examines the signed status, project tables and task watch after each refusal. A subsequent signed claim makes sure that the task watch sends notifications.'.
