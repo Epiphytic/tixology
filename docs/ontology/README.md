@@ -39,6 +39,24 @@ Run `tixology export yaml selection.json` to export context for an agent. Use `j
 
 Use `{"mode":"forest"}` for all readable nodes or `{"mode":"subtree","id":"parser"}` for one canonical branch. Boundary markers identify readable neighbors that fell outside the neighborhood. Retrieve one with `tixology read ID`. The [ontology vocabulary](../../crates/ontology/README.md) describes the fields and relation types.
 
+## Publish and read repository history
+
+Use the first 12 characters of the main commit that last changed `docs/ontology/history.ttl` to identify the snapshot. For example, use `history-0123456789ab`. Run the signed history reader from the repository root.
+
+```sh
+tix session run --no-prompt -- uv run --script deploy/cloudflare/publish_ontology.py \
+  --origin "$DEV_ORIGIN" --project "$DEV_PROJECT" \
+  --read-history history-0123456789ab > history.ttl
+```
+
+The signing identity determines which assertions the service returns. For a direct source, the reader returns those visible assertions. The service can omit restricted assertions without telling the reader. For a manifest snapshot, the reader checks each shard and the reconstructed graph before writing Turtle. If an assertion required by the manifest is hidden or missing, the command exits with an error and emits no Turtle.
+
+Install the reader before running this change’s first post-merge publication. The repository history already exceeds the 8,192-statement limit for a single source. Use CLI v0.28.0 or later, which supports offline Turtle preflight and resumable multipart imports. Confirm that the signed service capability for `rdf-stage-v1` is enabled. Have each history consumer read a previous snapshot using its usual signing identity. On a local service with the deployed limits, verify an oversized snapshot and a restricted identity. Then run the [repository publication command](../../AGENTS.md#work-on-the-live-dev-project) at the reviewed main commit. Compare the signed deployment reader’s result with the reviewed graph and verify each consumer’s expected view.
+
+The publisher keeps the direct `history-<12-character-merge-sha>` binding when the file fits in one signed upload. For a larger snapshot, it stores up to 64 immutable RDF shards under `history-v1-shard-<sha256>` at `/history/repository/`. It verifies each shard before it writes `history-v1-manifest-<12-character-merge-sha>`. The manifest records shard membership, graph size and digests. A direct export of the legacy source name returns no graph for a sharded snapshot. Use the signed history reader for both formats.
+
+After an interrupted publication, run the same command with the same reviewed revision. The publisher checks existing shard contents before it reuses them. If a statement or a connected group of blank nodes exceeds the limits for one shard, publication fails before any shard upload. Keep access to the reader for each published format when you change the publisher version.
+
 ## Import Turtle and Beads files
 
 Configure the CLI origin, project and signing credentials for your repository. Choose a stable source name for each collection and reuse it when uploading revisions to the same destination.

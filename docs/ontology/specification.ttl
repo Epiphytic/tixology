@@ -744,6 +744,18 @@ i: cl:main.rs, cl:rdf_preflight.rs, <src/rdf/packing.rs>;
 t: cl:rdf_preflight.rs, ct:rdf_preflight.rs, ct:http.rs, q:cli.rs, rc:;
 r:seeAlso :orderedRdfPackingV1, :rdfImports.
 
+:repositoryOntologies r:seeAlso :repositoryHistorySnapshots.
+:resumableRdfPublication r:seeAlso :repositoryHistorySnapshots.
+
+:repositoryHistorySnapshots a k:;
+u: :repositoryOntologies;
+l: 'Publish and reconstruct immutable repository history snapshots';
+c: 'For a direct source, the signed reader returns the service export. The service silently filters assertions the signing identity cannot read. A successful direct read alone does not establish that the identity saw the complete source. Larger histories use digest-addressed immutable shards and a revision-specific manifest at /history/repository/. The publisher preflights each transfer against the pinned CLI limits and verifies each shard before publishing the manifest. Repeating a publication checks existing contents before reuse.';
+c: 'The snapshot limit is 64 MiB of raw input and 64 shards. Connected blank-node components stay together. An oversized component or statement fails planning before upload. For a manifest-backed source the reader verifies membership, digests and the reconstructed graph before writing Turtle. Missing or unreadable required manifest or shard data causes failure without partial output.';
+i: <deploy/cloudflare/publish_ontology.py>, <docs/ontology/README.md>;
+t: <deploy/cloudflare/tests/test_publish_ontology.py>, qa:repository_history_publication.py, qa:rdf_stage.py;
+r:seeAlso :rdfPublicationPreflightV1, :repositoryHistoryPublicationCapacityChange.
+
 :repositoryOntologies a k:;
 u: :specification;
 l: 'Repository specification and history ontologies';
