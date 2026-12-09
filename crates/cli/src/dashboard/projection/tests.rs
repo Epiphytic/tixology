@@ -5,6 +5,12 @@ fn node(id: &str, path: &str) -> Value {
     json!({"id":id, "tree":"task", "title":id, "path":path, "document":{"private":"no"}})
 }
 
+fn empty_commands(task: &str) -> ReadResult {
+    Ok(
+        json!({"graph":{"@id":format!("urn:tixology:command-executions:project:{task}"),"@graph":[]},"next_cursor":null}),
+    )
+}
+
 fn exported_node(id: &str, path: &str) -> Value {
     json!({
         "@id":format!("urn:tixology:node:project:{id}"),
@@ -15,6 +21,130 @@ fn exported_node(id: &str, path: &str) -> Value {
         "urn:tixology:vocab:tree":[{"@value":"task"}],
         "urn:tixology:vocab:document":[{"@value":"private"}]
     })
+}
+
+#[test]
+fn phase_prefers_one_enriched_status_and_only_falls_back_for_ordinary_status() {
+    let root = node("phase", "/task/phase/");
+    let status = json!({"id":"phase","path":"/task/phase/","status":"open"});
+    let graph = json!({"@graph":[exported_node("phase","/task/phase/")]});
+    let entry = json!({
+        "@id":"urn:tixology:command-executions:project:phase:run:event",
+        "@type":"CommandExecution","command":"cargo test","completed_at_ms":123,"exit_code":7
+    });
+    let expected = json!({"command":"cargo test","completed_at_ms":123,"exit_code":7});
+    let legacy_page = json!({
+        "graph":{"@id":"urn:tixology:command-executions:project:phase","@graph":[entry]},
+        "next_cursor":null,
+    });
+    let mut viewer = Projection::new("project", "phase");
+    for (enrichment, fallback, recheck, unavailable, latest) in [
+        (
+            Some(json!({"entry":entry})),
+            None,
+            None,
+            false,
+            expected.clone(),
+        ),
+        (Some(json!({"entry":null})), None, None, false, Value::Null),
+        (Some(Value::Null), None, None, true, Value::Null),
+        (Some(json!({"entry":{}})), None, None, true, Value::Null),
+        (None, Some(Ok(legacy_page.clone())), None, false, expected),
+        (
+            None,
+            Some(Err(404)),
+            Some(Ok(status.clone())),
+            true,
+            Value::Null,
+        ),
+        (
+            None,
+            Some(empty_commands("phase")),
+            None,
+            false,
+            Value::Null,
+        ),
+        (None, Some(Err(404)), Some(Err(404)), true, Value::Null),
+    ] {
+        let mut calls = Vec::new();
+        let mut enriched = status.clone();
+        if let Some(value) = enrichment {
+            enriched["latest_command_execution"] = value;
+        }
+        let outcome = viewer.view("phase", |request| {
+            calls.push(request.route.clone());
+            match request.route.as_str() {
+                "/nodes/phase" => Ok(root.clone()),
+                "/exports/jsonld" => Ok(graph.clone()),
+                "/tasks/phase/status?include=latest-command" => Ok(enriched.clone()),
+                "/tasks/phase/status" => recheck.clone().unwrap_or_else(|| Ok(status.clone())),
+                "/tasks/phase/command-executions/latest" => {
+                    fallback.clone().expect("unexpected fallback")
+                }
+                path => panic!("unexpected phase request: {path}"),
+            }
+        });
+        assert_eq!(calls[2], "/tasks/phase/status?include=latest-command");
+        if recheck == Some(Err(404)) {
+            assert_eq!(outcome, Err(404));
+            assert_eq!(calls.len(), 5);
+            continue;
+        }
+        let expected_reads = match &fallback {
+            None => 4,
+            Some(Err(404)) => 6,
+            Some(_) => 5,
+        };
+        assert_eq!(calls.len(), expected_reads, "{calls:?}");
+        let output = outcome.unwrap();
+        assert_eq!(
+            output["nodes"][0]["latest_command_unavailable"],
+            unavailable
+        );
+        assert_eq!(output["nodes"][0]["latest_command"], latest);
+    }
+}
+
+#[test]
+fn phase_legacy_latest_errors_preserve_scope_and_read_budget() {
+    let root = node("phase", "/task/phase/");
+    let graph = json!({"@graph":[
+        exported_node("phase", "/task/phase/"),
+        exported_node("child", "/task/phase/child/")
+    ]});
+    for error in [503, 410, 403, 401] {
+        let mut calls = Vec::new();
+        let outcome = Projection::new("project", "phase").view("phase", |request| {
+            calls.push(request.route.clone());
+            match request.route.as_str() {
+                "/nodes/phase" => Ok(root.clone()),
+                "/exports/jsonld" => Ok(graph.clone()),
+                "/tasks/phase/status?include=latest-command" => Ok(json!({
+                    "id":"phase","path":"/task/phase/","status":"open",
+                    "latest_command_execution":{"entry":null}
+                })),
+                "/tasks/child/status?include=latest-command" | "/tasks/child/status" => {
+                    Ok(json!({"id":"child","path":"/task/phase/child/","status":"open"}))
+                }
+                "/tasks/child/command-executions/latest" => Err(error),
+                route => panic!("unexpected read: {route}"),
+            }
+        });
+        assert_eq!(calls.len(), if error == 401 { 5 } else { 6 }, "{calls:?}");
+        if error == 401 {
+            assert_eq!(outcome, Err(401));
+        } else {
+            let output = outcome.unwrap();
+            if error == 403 {
+                assert_eq!(output["counts"]["total"], 1);
+                assert!(!output.to_string().contains("child"));
+            } else {
+                assert_eq!(output["counts"]["total"], 2);
+                assert_eq!(output["nodes"][1]["latest_command_unavailable"], true);
+                assert!(output["nodes"][1]["latest_command"].is_null());
+            }
+        }
+    }
 }
 
 #[test]
@@ -36,14 +166,14 @@ fn phase_counts_and_dependencies_use_readable_subtree_nodes() {
         .view("phase", |request| match request.route.as_str() {
             "/nodes/phase" => Ok(root.clone()),
             "/exports/jsonld" => Ok(graph.clone()),
-            "/tasks/phase/status" => {
-                Ok(json!({"id":"phase","path":"/task/phase/","status":"open"}))
+            "/tasks/phase/status?include=latest-command" => {
+                Ok(json!({"id":"phase","path":"/task/phase/","status":"open","latest_command_execution":{"entry":null}}))
             }
-            "/tasks/task/status" => {
-                Ok(json!({"id":"task","path":"/task/phase/task/","status":"open"}))
+            "/tasks/task/status?include=latest-command" => {
+                Ok(json!({"id":"task","path":"/task/phase/task/","status":"open","latest_command_execution":{"entry":null}}))
             }
-            "/tasks/before/status" => {
-                Ok(json!({"id":"before","path":"/task/phase/before/","status":"claimed"}))
+            "/tasks/before/status?include=latest-command" => {
+                Ok(json!({"id":"before","path":"/task/phase/before/","status":"claimed","latest_command_execution":{"entry":null}}))
             }
             path => panic!("unexpected phase request: {path}"),
         })
@@ -97,6 +227,7 @@ fn timeline_keeps_persisted_comments_and_independent_historic_runs() {
             {"kind":"turn","task_id":"task","comment":"not an accepted comment","owner":"reviewer","recorded_at":101,"sequence":2}
         ],"cursor":2,"next_cursor":null})),
         "/tasks/task/actions?limit=100" => Ok(json!({"actions":[first,second],"next_cursor":"00000000000000000000000000000002","has_more":false})),
+        "/tasks/task/command-executions?limit=20" => empty_commands("task"),
         path => panic!("unexpected task request: {path}"),
     }).unwrap();
     assert!(result["claim"].is_null());
@@ -143,6 +274,7 @@ fn denial_before_or_during_refresh_clears_evidence_and_returns_not_found() {
                 evidence += 1;
                 Ok(json!({"actions":[],"next_cursor":null,"has_more":false}))
             }
+            "/tasks/task/command-executions?limit=20" => empty_commands("task"),
             path => panic!("unexpected request after denial: {path}"),
         });
         assert_eq!(outcome, Err(404));
@@ -163,6 +295,7 @@ fn only_a_current_matching_run_can_contribute_pending_report_metadata() {
         "/tasks/task/status" => Ok(json!({"id":"task","path":"/task/phase/task/","status":"claimed","claimant":"agent","generation":"new"})),
         "/tasks/task/turns?after=0" => Ok(json!({"updates":[],"cursor":0,"next_cursor":null})),
         "/tasks/task/actions?limit=100" => Ok(json!({"actions":[history,current],"next_cursor":"00000000000000000000000000000002","has_more":false})),
+        "/tasks/task/command-executions?limit=20" => empty_commands("task"),
         path => panic!("unexpected request: {path}"),
     }, |run| {
         requested.push(run.run_id.to_owned());
@@ -185,6 +318,7 @@ fn expired_action_cursor_clears_previously_read_history() {
         "/nodes/task" => Ok(node("task", "/task/phase/task/")),
         "/tasks/task/status" => Ok(json!({"id":"task","path":"/task/phase/task/","status":"open"})),
         "/tasks/task/turns?after=0" => Ok(json!({"updates":[],"cursor":0,"next_cursor":null})),
+        "/tasks/task/command-executions?limit=20" => empty_commands("task"),
         path => panic!("unexpected request: {path}"),
     };
     let first = projected.view("task/task", |request| {
@@ -223,6 +357,7 @@ fn pending_reports_disappear_if_the_verified_claim_changes_during_local_inspecti
         }
         "/tasks/task/turns?after=0" => Ok(json!({"updates":[],"cursor":0,"next_cursor":null})),
         "/tasks/task/actions?limit=100" => Ok(json!({"actions":[fixture],"next_cursor":"00000000000000000000000000000002","has_more":false})),
+        "/tasks/task/command-executions?limit=20" => empty_commands("task"),
         path => panic!("unexpected request: {path}"),
     }, |_| Some(Pending {reports:2})).unwrap();
     assert_eq!(data["claim"]["generation"], "different");
@@ -248,6 +383,7 @@ fn the_final_root_authorization_check_can_discard_a_task_view() {
         "/tasks/task/actions?limit=100" => {
             Ok(json!({"actions":[],"next_cursor":null,"has_more":false}))
         }
+        "/tasks/task/command-executions?limit=20" => empty_commands("task"),
         path => panic!("unexpected request: {path}"),
     });
     assert_eq!(outcome, Err(404));

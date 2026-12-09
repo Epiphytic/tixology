@@ -9,6 +9,8 @@ const ACTIONS: &str = "/tasks/command-fixture/actions";
 const HISTORY: &str = "/tasks/command-fixture/command-executions";
 const LATEST: &str = "/tasks/command-fixture/command-executions/latest";
 const OTHER: &str = "/tasks/other/command-executions";
+const STATUS: &str = "/tasks/command-fixture/status";
+const ENRICHED: &str = "/tasks/command-fixture/status?include=latest-command";
 
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -81,6 +83,63 @@ fn append(p: &Project, key: u8, binding: &Value, events: &[Value], code: u16) ->
 
 fn records(value: &Value) -> &[Value] {
     value["graph"]["@graph"].as_array().unwrap()
+}
+
+#[test]
+fn signed_status_option_includes_latest_without_changing_ordinary_status() {
+    let p = setup();
+    let ordinary = p.check(3, "GET", STATUS, None, 200);
+    assert!(ordinary.get("latest_command_execution").is_none());
+    let mut expected = ordinary.clone();
+    expected["latest_command_execution"] = json!({"entry":null});
+    assert_eq!(p.check(3, "GET", ENRICHED, None, 200), expected);
+
+    let binding = register(&p, 2, "7aac8ccddeeff0123456");
+    let events = [event("failed", now() * 1000, json!({"exit_code":7}))];
+    let receipt = append(&p, 2, &binding, &events, 200);
+    let before = [
+        p.check(3, "GET", STATUS, None, 200),
+        p.check(3, "GET", ACTIONS, None, 200),
+        p.check(3, "GET", HISTORY, None, 200),
+    ];
+    let latest = p.check(3, "GET", LATEST, None, 200);
+    expected = before[0].clone();
+    expected["latest_command_execution"] = json!({"entry":records(&latest)[0]});
+    for _ in 0..2 {
+        assert_eq!(p.check(3, "GET", ENRICHED, None, 200), expected);
+    }
+    let signature = p.signed(3, "GET", ENRICHED, b"");
+    assert_eq!(p.send("GET", STATUS, b"", Some(&signature)).0, 401);
+    for _ in 0..2 {
+        let (code, body) = p.send("GET", ENRICHED, b"", Some(&signature));
+        assert_eq!(code, 200);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), expected);
+    }
+    for query in [
+        "include=other",
+        "include=latest-command&include=latest-command",
+        "include=latest-command&other=1",
+    ] {
+        assert_eq!(
+            p.check(3, "GET", &format!("{STATUS}?{query}"), None, 200),
+            before[0]
+        );
+    }
+    for (route, old) in [STATUS, ACTIONS, HISTORY].into_iter().zip(before) {
+        assert_eq!(p.check(3, "GET", route, None, 200), old);
+    }
+    assert_eq!(append(&p, 2, &binding, &events, 200), receipt);
+    p.check(
+        3,
+        "GET",
+        "/tasks/other/status?include=latest-command",
+        None,
+        404,
+    );
+    p.check(4, "GET", ENRICHED, None, 404);
+    assert_eq!(p.send("GET", ENRICHED, b"", None).0, 401);
+    p.check(1, "POST", "/grants/command-3/revoke", Some(json!({})), 200);
+    p.check(3, "GET", ENRICHED, None, 404);
 }
 
 #[test]

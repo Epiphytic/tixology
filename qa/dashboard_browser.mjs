@@ -89,6 +89,11 @@ try {
     };
     const click = label => evaluate(`Array.from(document.querySelectorAll("button")).find(button => button.textContent === ${JSON.stringify(label)})?.click()`);
     const read = expression => until(() => evaluate(expression), "The browser did not display the expected view.");
+    const fixture = async action => assert.equal(
+        await evaluate(`fetch("fixture/${action}").then(response => response.status)`), 204,
+    );
+    const commands = () => evaluate('Array.from(document.querySelectorAll(".command-history pre"), node => node.textContent)');
+    const has = (selector, value) => `document.querySelector(${JSON.stringify(selector)})?.textContent.includes(${JSON.stringify(value)})`;
     const measure = async (action, expected) => {
         const start = performance.now();
         await action();
@@ -99,24 +104,113 @@ try {
     await call("Emulation.setDeviceMetricsOverride", { width: 1250, height: 850, deviceScaleFactor: 1, mobile: false });
     const msPhase = await measure(
         () => call("Page.navigate", { url: launch }),
-        'document.querySelector(".stats dd")?.textContent === "51"',
+        'document.querySelector(".stats dd")?.textContent === "52"',
     );
     assert.equal(await evaluate('location.search === "" && document.cookie === ""'), true, "Launch query or cookie is visible.");
-    assert.equal(await evaluate('document.querySelectorAll(".task-row").length'),51);
+    assert.equal(await evaluate('document.querySelectorAll(".task-row").length'),52);
     assert.equal(await evaluate('document.body.innerText.includes("hidden")'),false);
     assert.equal(await evaluate('fetch("api/task/hidden").then(response => response.status)'),404);
+    await read(has(".task-row .latest-command pre", "printf '<img src=x>' [REDACTED]"));
+    assert.equal(await evaluate(has(".latest-command:has(pre)", "Exit code 7")), true);
 
     const msTask = await measure(
         () => click("inside"),
-        'document.querySelector("h1")?.textContent === "inside" && document.querySelector("pre")?.textContent === "<img src=x> accepted fixture"',
+        'document.querySelector("h1")?.textContent === "inside" && [...document.querySelectorAll(".panel")].find(panel => panel.querySelector("h2")?.textContent === "Latest accepted comment")?.querySelector("pre")?.textContent === "<img src=x> accepted fixture"',
     );
     assert.equal(await evaluate('document.querySelectorAll("img").length'),0, "Untrusted comment became an element.");
+    await click("Phase view");
+    await read('document.querySelector("h1")?.textContent === "phase"');
+    await click("history");
+    await read('document.querySelector("h1")?.textContent === "history"');
+    await read(has(".command-history", "42 ms"));
+    assert.equal(await evaluate(`document.querySelector(".command-history .event-meta span").textContent
+        === "Completed " + new Date(1700000000123).toLocaleString()`), true);
+    assert.equal(await evaluate(has(".timeline", "Unknown action")), false);
+    assert.equal(await evaluate(has(".timeline", "src/history.rs")), true);
+    await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= 390'), true);
+    await call("Emulation.setDeviceMetricsOverride", { width: 1250, height: 850, deviceScaleFactor: 1, mobile: false });
+    assert.equal(await evaluate(has(".command-history", "Exit code 7")), true);
+    assert.equal(await evaluate('document.querySelectorAll("img").length'), 0, "Untrusted command became an element.");
+    assert.deepEqual(await commands(), [
+        "printf '<img src=x>' [REDACTED]",
+        "x".repeat(1024),
+        ...Array.from({ length: 18 }, (_, index) => `command ${String(19 - index).padStart(2, "0")}`),
+    ]);
+    await evaluate(`(() => {
+        const button = [...document.querySelectorAll(".command-history button")]
+            .find(button => button.textContent === "Older commands");
+        button.focus();
+        button.click();
+    })()`);
+    await read(has(".command-history", "Signal 15"));
+    assert.deepEqual(await commands(), ["command 01", "command 00"]);
+    assert.equal(await evaluate('document.activeElement === document.querySelector(".command-history h2")'), true);
+    assert.equal(await evaluate(has(".command-history", "Older commands")), false);
+    const olderReads = String.raw`performance.getEntriesByType("resource").filter(entry => /\/api\/task\/history\/[a-f0-9]{32}$/.test(entry.name)).length`;
+    const beforeAppend = await evaluate(olderReads);
+    await fixture("append");
+    await read(`${olderReads} > ${beforeAppend}`);
+    assert.deepEqual(await commands(), ["command 01", "command 00"]);
+    await click("Newest commands");
+    await read(has(".command-history pre", "live command 1"));
+    assert.equal((await commands()).length, 20);
+    await click("Phase view");
+    await read(has(".latest-command pre", "live command 1"));
+    await fixture("append");
+    await read(has(".latest-command pre", "live command 2"));
+    await click("history");
+    await read(has(".command-history pre", "live command 2"));
+    await fixture("append");
+    await read(has(".command-history pre", "live command 3"));
+    await click("Older commands");
+    await read(has(".command-history", "Signal 15"));
+    assert.deepEqual(await commands(), ["command 04", "command 03", "command 02", "command 01", "command 00"]);
+    const cursor = await evaluate('fetch("api/task/history").then(response => response.json()).then(data => data.command_history.next_cursor)');
+    for (const target of [
+        `hidden/${cursor}`,
+        `history/A${cursor.slice(1).toUpperCase()}`,
+        `history/${cursor.slice(1)}`,
+        "history/x?limit=1",
+        `history/${cursor}/extra`,
+    ]) {
+        assert.equal(await evaluate(`fetch(${JSON.stringify("api/task/" + target)}).then(response => response.status)`), 404);
+    }
+    assert.deepEqual(await evaluate(`fetch("api/task/before/${cursor}").then(response => response.json()).then(data => data.command_history)`), { state: "expired" });
+    await click("Phase view");
+    await read('document.querySelector("h1")?.textContent === "phase"');
+    await click("before");
+    await read(has(".command-history", "No completed commands."));
+    assert.equal(await evaluate(has(".command-history", "Newest commands")), false);
+    await click("Phase view");
+    await read(has(".latest-command pre", "live command 3"));
+    await click("history");
+    await read(has(".command-history pre", "live command 3"));
+    await click("Older commands");
+    await read(has(".command-history", "Signal 15"));
+    await fixture("fail-history");
+    await click("Newest commands");
+    await read(has(".command-history", "Command history could not be read."));
+    assert.equal(await evaluate(has(".command-history", "no longer available")), false);
+    assert.deepEqual(await commands(), []);
+    await fixture("restore-history");
+    await read(has(".command-history pre", "live command 3"));
+    await click("Older commands");
+    await read(has(".command-history", "Signal 15"));
+    await fixture("purge");
+    await read(has(".command-history", "This command history page is no longer available."));
+    assert.equal(await evaluate(has(".command-history", "Command history could not be read.")), false);
+    assert.deepEqual(await commands(), []);
+    await click("Newest commands");
+    await read(has(".command-history", "No completed commands."));
     await click("Comments");
     await read('document.querySelector(\'[aria-pressed="true"]\')?.textContent === "Comments"');
     await click("Phase view");
     await read('document.querySelector("h1")?.textContent === "phase"');
     await click("before");
     await read('document.querySelector("h1")?.textContent === "before"');
+    await read(has(".command-history", "No completed commands."));
+    assert.equal(await evaluate('document.body.innerText.includes("live command")'), false);
     await click("Files");
     await read('document.querySelector(".timeline")?.innerText.includes("src/file-1.rs")');
     await click("Git");
@@ -133,7 +227,7 @@ try {
     }
     await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     assert.equal(await evaluate('document.documentElement.scrollWidth <= 390'),true);
-    console.log(`Fixture browser passed. Visible tix 51, comments 101, accepted runs 2, accepted actions 4. Phase ${msPhase.toFixed(1)} ms, task ${msTask.toFixed(1)} ms, agent ${msAgents.toFixed(1)} ms.`);
+    console.log(`Fixture browser passed. Visible tix 52, comments 101, accepted runs 2, accepted actions 4. Phase ${msPhase.toFixed(1)} ms, task ${msTask.toFixed(1)} ms, agent ${msAgents.toFixed(1)} ms.`);
 } finally {
     socket?.close();
     chrome.kill();

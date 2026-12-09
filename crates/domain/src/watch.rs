@@ -433,7 +433,7 @@ impl Operation<'_> {
         }))
     }
 
-    pub(super) fn get_task_status(&self, id: &str) -> Result<Value, Failure> {
+    pub(super) fn get_task_status(&self, id: &str, include_latest: bool) -> Result<Value, Failure> {
         validate_id(id)?;
         let mut row = self
             .query(
@@ -466,6 +466,13 @@ impl Operation<'_> {
             row["claimant"] = json!(owner);
             row["generation"] = json!(generation);
             row["expires_at"] = json!(expiry);
+        }
+        if include_latest {
+            // A null entry is empty history. A null enrichment is unavailable.
+            row["latest_command_execution"] = self
+                .latest_command_execution(id)
+                .map(|entry| json!({"entry":entry}))
+                .unwrap_or(Value::Null);
         }
         Ok(row)
     }

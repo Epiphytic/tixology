@@ -69,9 +69,19 @@ function phase(data) {
     const rows = el("ul", null, "rows");
     for (const node of data.nodes) {
         const row = el("li", null, "task-row");
+        const identity = el("div", null, "task-row-identity");
         const choose = control(node.title, () => select("task", node.id), "task-id");
         const relative = node.path.slice(data.root_path.length);
-        row.append(choose, el("span", relative || node.id, "mono"), status(node.status));
+        identity.append(choose, el("span", relative || node.id, "mono"), status(node.status));
+        const latest = el("div", null, "latest-command");
+        if (node.latest_command) {
+            latest.append(el("p", "Latest command", "subtle"), commandEntry(node.latest_command));
+        } else {
+            latest.append(el("p", node.latest_command_unavailable
+                ? "Latest command could not be read."
+                : "No completed commands.", "subtle"));
+        }
+        row.append(identity, latest);
         rows.append(row);
     }
     tasks.append(rows);
@@ -144,6 +154,57 @@ function timeline(data) {
     return section;
 }
 
+function commandEntry(command) {
+    const entry = el("div");
+    const meta = el("div", null, "event-meta");
+    const outcome = command.signal != null ? `Signal ${command.signal}` : `Exit code ${command.exit_code}`;
+    meta.append(el("strong", outcome), el("span", `Completed ${time(command.completed_at_ms / 1000)}`));
+    if (command.duration_ms != null) meta.append(el("span", `${command.duration_ms} ms`));
+    entry.append(el("pre", command.command, "mono"), meta);
+    return entry;
+}
+
+function commandHistory(history) {
+    const section = panel("Command history");
+    section.classList.add("command-history");
+    section.firstElementChild.tabIndex = -1;
+    if (history.state === "ready") {
+        if (history.entries.length) {
+            const rows = el("ul", null, "rows");
+            for (const entry of history.entries) {
+                const row = el("li");
+                row.append(commandEntry(entry));
+                rows.append(row);
+            }
+            section.append(rows);
+        } else {
+            section.append(el("p", "No completed commands.", "subtle"));
+        }
+    } else {
+        section.append(el("p", history.state === "expired"
+            ? "This command history page is no longer available."
+            : "Command history could not be read.", "note"));
+    }
+    const pages = el("div", null, "controls");
+    if (selected.after) {
+        pages.append(control("Newest commands", () => changeCommandPage(section)));
+    }
+    if (history.next_cursor) {
+        pages.append(control("Older commands", () => changeCommandPage(section, history.next_cursor)));
+    }
+    if (pages.childElementCount) section.append(pages);
+    return section;
+}
+
+function changeCommandPage(section, after) {
+    selected = { ...selected, after };
+    const title = section.querySelector("h2");
+    section.replaceChildren(title, el("p", "Reading command history.", "subtle"));
+    title.focus();
+    last = undefined;
+    restart();
+}
+
 function task(data) {
     const title = heading(data.task.title, data.task.path);
     title.append(control("Agent runs", () => select("agents", data.task.id), "quiet"));
@@ -166,7 +227,9 @@ function task(data) {
     }
     const summary = el("div");
     summary.append(state, latest);
-    board.append(timeline(data), summary);
+    const evidence = el("div");
+    evidence.append(commandHistory(data.command_history), timeline(data));
+    board.append(evidence, summary);
     view.replaceChildren(title, board);
 }
 
@@ -205,8 +268,10 @@ function agents(data) {
 
 function render() {
     if (!last) return;
+    const focusHistory = view.querySelector(".command-history:focus-within");
     const renderers = { phase, task, agents };
     renderers[selected.kind](last);
+    if (focusHistory) view.querySelector(".command-history h2")?.focus();
 }
 
 function select(kind, id) {
@@ -238,7 +303,10 @@ async function refresh(signal) {
     let next = 5000;
     try {
         connection.textContent = "Checking access";
-        const path = selected.kind === "phase" ? "phase" : `task/${encodeURIComponent(selected.id)}`;
+        const path = selected.kind === "phase"
+            ? "phase"
+            : `${selected.kind}/${encodeURIComponent(selected.id)}`
+                + (selected.after ? `/${encodeURIComponent(selected.after)}` : "");
         const response = await request(path, signal);
         if (signal.aborted) return;
         if (!response.ok) {

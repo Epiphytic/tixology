@@ -101,6 +101,9 @@ impl Node {
     }
 }
 
+/// Exact query suffix for including the latest command execution in task status.
+pub const TASK_STATUS_LATEST_COMMAND_QUERY: &str = "?include=latest-command";
+
 /// Classify requests before checking credentials that are limited to reads.
 pub fn is_read_only(method: &str, route: &str) -> bool {
     let route = route.split('?').next().unwrap_or_default();
