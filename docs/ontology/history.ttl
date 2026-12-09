@@ -6146,6 +6146,32 @@ ev: <pull/101/files>, c:4b5231f657c6bfb573f88999e4cc44085d30a0d5,
 
 :history :includes :nativeCodexHookUpgradeQualification.
 
+:history :includes :codexPluginActiveSessionDeferralChange.
+
+:codexPluginActiveSessionDeferralChange a pr:;
+l: 'fix(installer): defer plugin upgrades during active Codex sessions';
+no: 131; :url <pull/131>; s: 'open'; ev: <pull/131/files>, c:6804d8d11e53548f7394042ae1fdab93af8acf04, c:49566014e6d2eb050de24d321832d34665076473;
+i: 'codex-plugin-install-active-session-continuity';
+v: 'After PR 121 landed, the unguarded strict control reported missing_original_cache on the same-cache upgrade. On the integrated installer path, --installer --require-continuity passed in the isolated native PTY with the original hooks, subsequent upgrade and rollback.';
+f: :nativeCodexHookUpgradeQualification;
+on: :codexPluginActiveSessionDeferral, :codexHookUpgradeReview, :cliInstaller, rg:;
+n: 'In disposable Codex 0.174 and 0.175 sessions, replacement of the cache removed the approved hook path. Codex reported trust_error before it started the hook command.';
+n: 'Use open files in the Codex home to detect use of the installed cache. Stop setup before it changes the CLI or plugin if the check gives an active or unknown result. Let Codex manage trust.';
+n: 'Independent review found that a Codex session can start after the first check, during release verification. Use one installer lock for each resolved Codex home. Check again immediately before marketplace registration. Change the CLI and workflow catalog after the plugin installation. Native Codex does not use the installer lock.';
+n: 'The installer fixture uses a temporary Codex home and a local provider. It uses a symbolic link to the active Codex home for the terminal session check. It also tests deferral during an app-server turn and requires the original PostToolUse and Stop hooks to complete.';
+n: 'The fixture pauses setup during attestation verification. A second setup process for the same Codex home stops. A setup process for a different Codex home reaches attestation verification. The fixture starts Codex sessions in two terminals before it lets the first setup process continue. It checks deferral and compares the configuration and plugin files before and after the attempt.';
+n: 'After the old sessions exit, the fixture checks two upgrade attempts that require native hook review. After review, it checks that the new hooks run. It restores the old release through setup and checks that the old hooks run.';
+v: 'Run uv run --with ptyprocess==0.7.0 --with pyte==0.8.2 python3 -B qa/codex_hook_upgrade.py --installer. Run bash qa/installer.sh for the other installer conditions. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology for the two graphs.';
+n: 'This change records the verified merge commit and time of PR 120 in the history graph.';
+ev: c:c310f7682c6ab5c2085eb095a8db5b83de6af74c, c:86ba2a8c511ac3b0eaf3ddbab7544dc412d60942,
+  <pull/121>, <blob/main/setup.sh>, <blob/main/README.md#install-and-initialize-the-cli>, qa:installer.sh,
+  qa:codex_hook_upgrade.py, qa:README.md\#native-codex-plugin-upgrades, st:, ht:,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1143>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1240>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-install-active-session-continuity>,
+  c:6804d8d11e53548f7394042ae1fdab93af8acf04,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-install-active-session-continuity/turns?after=1340>.
+
 :nativeCodexHookUpgradeQualification a pr:;
 l: 'test(installer): qualify native hook upgrades through a PTY';
 no: 106; :url <pull/106>; s: 'merged';
