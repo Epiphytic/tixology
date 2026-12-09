@@ -4986,7 +4986,8 @@ v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_onto
 
 :workflowLifecycleQualificationChange a pr:;
 l: 'feat(workflow): qualify typed lifecycle transition selection';
-no: 110; :url <pull/110>; s: 'open';
+no: 110; :url <pull/110>; s: 'merged';
+m: c:dd364f68b651d88397f98970a25145b39d4de4d2; at: '2026-12-09T07:35:23Z'^^dt:;
 ev: <pull/110/files>, c:612cffc57540b34ef204743d4e20678224771af0, c:cb3b97125bf130c210249db9e71ccd110886ef6f;
 v: 'The lifecycle_conformance tests check the pure transition selector. Passing selection does not start a native SQLite or workerd host.';
 f: :predeterminedTreeSubmitFixtureChange;
@@ -5497,7 +5498,8 @@ ev: <pull/106/files>, c:1f217256ce4955da3ff7f97f9d95a1328257fd06, c:82d07ad89dd7
 
 :slot3RetainedHostExitQualification a pr:;
 l: 'test(workflow): verify held handoff recovery after a clean host exit';
-no: 105; :url <pull/105>; s: 'open';
+no: 105; :url <pull/105>; s: 'merged';
+m: c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e; at: '2026-12-09T07:07:58Z'^^dt:;
 i: 'pool-slot3-retained-host-exit-20261208-6c5718c4';
 f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange;
 on: :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, :verification, rg:;
@@ -5509,3 +5511,38 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
+
+:history :includes :nativePoolSubmittedArtifactReviewChange.
+
+:nativePoolSubmittedArtifactReviewChange a pr:;
+l: 'fix(pool): review the exact signed implementation artifact';
+no: 113; :url <pull/113>; s: 'open';
+i: 'pool-slot2-review-routing-source-21c98edc';
+f: :workflowLifecycleQualificationChange, :legacyChangesRequestedDetachedHoldChange,
+  :retainedReviewClaimsEvidenceChange, :nativePoolSupervisorTimeoutIncidentChange;
+on: :nativePoolSubmittedArtifactReview, :claimantArtifactReviewReadiness, :lostTixInvestigation, rg:;
+n: 'Signed readiness turn review-ready:ca4165b99459629e460e61ab959aab5032abc38fda35d7f124786c992636af8e for workflow-handoffs-2a is at comment sequence 1080. It submitted artifact head 0dcb0c64d7a7a9a725aa3df3e48ca8c4bd02b20d at revision 4 under claim generation 21c98edc97362379d51efd161480592d312ddd40ebb7d2741bbb881e9ca47530. The signed readiness record showed this turn as current, without a disposition and not consumed. The default slot checkout held 53c1c7c9cc6d45a23d29d2d07da593a3de10045a. That commit is an earlier declared fixture head.';
+n: 'The installed listener read the commit from the slot checkout and selected only prose markers that contained that commit. It dropped readiness 1080 before it read signed status. The implementation receipt directory has no receipt for the submitted head or its generation. The latest listener events for this tix are for earlier heads on December 8, 2026. PR 110 merged the submitted head as squash commit dd364f68b651d88397f98970a25145b39d4de4d2 without a native pool listener receipt for that turn.';
+n: 'Decision: select the reviewed commit from the structured signed readiness, not from the slot checkout or the comment text. Review a different commit only through exact same-repository pull request refs in a new temporary repository. Check readiness before the acquisition and again before the receipt. Keep the legacy and same-head paths. The operations service keeps publication and disposition.';
+n: 'Decision in commit 6c4d276c4d40bb72486b87e14938a72ae89114c4: permit a hosted review only for the default fix/native-build-pool branch of the tix or a branch that the reviewer lists for that tix in a reviewer-owned implementation-branches.json. The feature branch pattern alone no longer admits a branch. This decision narrows the first commit, which admitted any same-repository feature branch.';
+n: 'Decision in the same commit: a receipt for a merged pull request has no release title and does not start standard publication. Malformed review_ready values and malformed readiness responses stop the review with ReviewUnavailable. The slot binding must state the signer and generation. A repeat scan with an existing receipt for the current turn returns before it reads readiness, so a later disposition does not cause a second review. Without a protocol sidecar, a native turn uses only the slot head and records its readiness in the receipt.';
+n: 'Package the operator change as a patch, a helper and a digest-checked preflight, as in PR 107. PR 107 was open and unmerged at this reconciliation.';
+n: 'This record includes the merge commits and times of PR 105 and PR 110. Add the merge commit and time of PR 113 only after merge.';
+v: 'Local overlay qualification of commit 6c4d276c4d40bb72486b87e14938a72ae89114c4: python3 deploy/native-pool/preflight-review-artifact.py .review-evidence passed 19 synthetic listener tests in two runs in the source checkout and one run in an exported tree of the same blobs. Each run printed SHA-256 7d32c917fecbad1da6eb3cff6f53d2968e337d58d1427ac7ee8c5c368fb1273b for the patched implementation.py and 72fc53412fdb08536c3e06050fc844fe6fa8207da927d234d5b00873b73db451 for the helper. The baseline digests and the preflight command did not change.';
+v: 'The 19-case suite against a private copy of the baseline listener failed 10 cases with 13 failures. The new failures include the malformed review_ready cases and the repeat scan after a disposition. The branch policy case and the two cases without a protocol sidecar passed against the baseline because the baseline never reviews another checkout.';
+v: 'A direct check of the helper rejected a group-writable policy file, a symbolic link, a list that is not under a tix key, a string in place of a list and a branch named main. A tix without an entry got only its default branch.';
+v: 'Superseded local overlay qualification of commit b3b361f2711e12ff8d6b90321a1b761f5ceeae46: python3 deploy/native-pool/preflight-review-artifact.py .review-evidence passed 14 synthetic listener tests. The patched implementation.py had SHA-256 27fa6d2a1b04d23555a110f1fded6f7d6ba5057d48466b217d25e0263a618425. The helper had SHA-256 61ec8edb28f8bc57fdf2eb2a67ab38c497f8002cd095240dae30462fe1ae250a. The baseline implementation.py had SHA-256 b3c0bb2f7fcad446ca8cb45b4dc4ca6b0d9e18c160e308727910e116820863a9. Without NATIVE_POOL_IMPLEMENTATION the suite skips.';
+v: 'Signed sequence 1120 on the investigation tix records the reproduction against the installed listener. With slot head 0dcb0c64 the control reached the signed status read. With slot head 53c1c7c9 and unchanged readiness 1080 the listener returned before that read. Sequence 1117 records that the default slot-2 checkout was still 53c1c7c9.';
+v: 'For commit b3b361f2711e12ff8d6b90321a1b761f5ceeae46, the 14-case suite run against a private copy of the baseline listener failed 8 cases with 10 failures. The failures include the different slot head, the merged pull request, replacement before and during review, the revision, the signer, an earlier-turn receipt and the owner, generation and claim cases. The legacy, same-head, fork, branch ref, pull request ref and prose cases passed against the baseline.';
+v: 'Deployed operator qualification is pending. At this reconciliation the installed listener still had the baseline digest. Deployment needs a reviewed implementation-branches.json for each tix with a branch other than the default. A dev canary needs a new coordinator-approved structured submission with a different default slot head, the signed turn, the artifact head, the pull request number and the listener receipt. Independent review of the candidate is also pending.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-review-routing-source-21c98edc>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-review-routing-source-21c98edc/turns?after=1113>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-review-routing-source-21c98edc/turns?after=1116>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot2-review-routing-source-21c98edc/turns?after=1119>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a>,
+  <pull/113/files>, c:b3b361f2711e12ff8d6b90321a1b761f5ceeae46, c:6c4d276c4d40bb72486b87e14938a72ae89114c4,
+  <pull/110>, <pull/107>, c:0dcb0c64d7a7a9a725aa3df3e48ca8c4bd02b20d, c:53c1c7c9cc6d45a23d29d2d07da593a3de10045a,
+  c:dd364f68b651d88397f98970a25145b39d4de4d2, c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e,
+  b:integrations\/native-pool\/review_artifact.py, b:deploy\/native-pool\/review-artifact.patch,
+  b:deploy\/native-pool\/review-artifact.md, b:deploy\/native-pool\/preflight-review-artifact.py,
+  qa:test_native_pool_review_artifact.py, st:, ht:, ot:.
