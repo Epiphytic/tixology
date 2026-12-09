@@ -4982,6 +4982,33 @@ ev: <pull/90>, <pull/90/files>, c:e86c07affe085d36ed12f0a6a13e55ed4c24672d,
 v: 'Run cargo test --locked --manifest-path crates/workflow/Cargo.toml --test declared_handoff_conformance.';
 v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
 
+:history :includes :workflowLifecycleQualificationChange.
+
+:workflowLifecycleQualificationChange a pr:;
+l: 'feat(workflow): qualify typed lifecycle transition selection';
+no: 110; :url <pull/110>; s: 'merged';
+m: c:dd364f68b651d88397f98970a25145b39d4de4d2; at: '2026-12-09T07:35:23Z'^^dt:;
+ev: <pull/110/files>, c:612cffc57540b34ef204743d4e20678224771af0, c:cb3b97125bf130c210249db9e71ccd110886ef6f;
+v: 'The lifecycle_conformance tests check the pure transition selector. Passing selection does not start a native SQLite or workerd host.';
+f: :predeterminedTreeSubmitFixtureChange;
+i: 'workflow-handoffs-2a';
+on: :workflowLifecycleQualification, :workflowPackageEvaluation, :workflowPluginQualification, rg:;
+n: 'Use a separate Turtle fixture to qualify the reviewed workflow lifecycle. The installed package digests stay the same.';
+n: 'Use the caller-supplied clock, event sequence, lease window and request identities in the transition selection test. The evaluator selects a transition without a write. The service hosts retain their current workflow paths.';
+n: 'The ordered test includes hold acknowledgement, resume, a new builder claim, a change to the integration head and closeout. It supplies the state and evidence for each event. The test does not apply lease or slot changes.';
+n: 'This record includes the two ontology updates. It also includes the merge data for PRs 91 and 102.';
+ev: c:9f6d591ddacf146575cec80525a6c6fccb9f4076, <pull/91>, <pull/102>,
+  <blob/main/crates/workflow/src/lib.rs>,
+  <blob/main/crates/workflow/tests/fixtures/predetermined-tree-lifecycle.ttl>,
+  <blob/main/crates/workflow/tests/lifecycle_conformance.rs>, st:, ht:, ot:;
+v: 'Run cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test lifecycle_conformance.';
+v: 'The tests select 29 ordered transitions and reject a stale revision at each step. The start transition test also checks clock, sequence, lease generation, lease time, request identity, evidence, role and event kind. It checks denial in the evaluator that accepts only Boolean facts.';
+v: 'Run the same test without workflow-role-preview to check rejection of the fixture by the default validator. The preview hold test denies builder start, submit and claim during hold-requested. It denies checkpoint acknowledgement at lease expiration and denies resume while the lease is active.';
+n: 'Limit the check for false freshEvent requirements to builds with workflow-role-preview. The default validator does not register that guard. The LeaseWindow documentation identifies the lease on the affected work and the separate check of the actor role.';
+v: 'The review test selects the requestReviewChanges operation for both review roles. It checks denial for evidence from the other review, a nonindependent reviewer, unavailable rework, a superseded lease, a stale revision or a duplicate request. It checks denial for a builder role or an automatic event. It selects ready after the builder supplies worktree enrollment and rework basis evidence.';
+v: 'The freshEvent test moves the guard from requireTrue to requireFalse on the resume transition. It checks that the edited fixture fails validation. The review test denies both requests for changes when there is no lease or when the lease has expired. These cases supply no lease generation so they test the activeRoleLease requirement.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.'.
+
 :history :includes :phasedProjectWorkerDefaultChange.
 
 :phasedProjectWorkerDefaultChange a pr:;
@@ -5020,7 +5047,10 @@ n: 'Integrate the startup guide with staged ontology delivery and detached revie
 v: 'The Codex first-prompt fixture checks the staged canonical selector and negotiated review and hold commands. The role guidance fixture checks the detached-review route and legacy turn-scoped route.';
 n: 'Set TAR_OPTIONS to --no-same-owner for setup-node in the handoff job. Extracted directories use the runner owner so the rootless worker can remove its temporary tree.';
 v: 'The PR 89 hosted handoff job passed its tests. Its setup-node extraction left 1,112 subordinate-owned directories in the temporary tree and blocked worker cleanup. In the disposable GNU tar reproduction, default extraction preserved archive UID 1001. The fixed extraction used the extracting UID.';
+v: 'The squash commit and the reviewed head bdad889 have the same Git tree. All six hosted checks passed. Signed pool note 966 records the dev publication and the comparison of signed exports for all three repository sources.';
 ev: <pull/91>, <pull/91/files>, c:bf03c43283acfe99a37dab883c514c9c9d0b492b,
+  c:bdad889c4c0f16f4b0bbcfe773fdfcbe450fd08b,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=965>,
   <https://github.com/Epiphytic/tixology/actions/runs/48121505583/job/147673032336>, <blob/main/.github/workflows/workflow-handoffs.yml>, c:60028319f7f32998ce6f6bb0044a3cfe970708b7,
   b:integrations\/agent-turn\/scripts\/role_guidance.py, b:integrations\/agent-turn\/scripts\/review-apply.py,
   qa:codex_first_prompt.py, qa:agent_turn.py, qa:bound_claim_next.py, qa:test_role_guidance.py, qa:test_review_apply.py,
@@ -5134,6 +5164,70 @@ ev: <pull/100>, <pull/100/files>, c:34b6dbb5caf10f6611b79562c3d80ee0fb8294c3,
   <blob/main/crates/domain/src/imports/rdf_backfill.rs>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b1/turns?after=769>,
   st:, ht:, ot:.
+
+c:ab13cbf25ead22e47c04af5127d4baf01842d579 a :Commit;
+l: 'Merge immutable RDF revision index';
+:committedAt '2026-12-08T20:46:10Z'^^dt:;
+in: :immutableRdfRevisionIndexChange;
+n: 'The final pull request head 509f053 and the squash commit on main have the same Git tree.';
+v: 'Signed note 850 records the B1 dev rollout of this exact merge revision.';
+v: 'After the B1 dev rollout, a separate signer exported the full canonical specification from dev. The export and the specification at this merge commit each had 3,058 triples, and the two graphs were RDF-isomorphic. Signed note 862 records this scoped parity of 3,058 triples.';
+ev: <pull/100>, c:509f053674d6449761988b1f8fd7117118cea64d,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b1/turns?after=849>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=861>.
+
+:history :includes :semanticRdfRevisionComparisonChange.
+
+:semanticRdfRevisionComparisonChange a pr:;
+l: 'fix(rdf): compare semantic revisions deterministically';
+no: 104; :url <pull/104>; s: 'merged';
+m: c:134da3f8222c78dcb337572a88f1945dc0c335b9; at: '2026-12-09T01:02:19Z'^^dt:;
+i: 'rdf-publication-b2';
+f: :immutableRdfRevisionIndexChange;
+on: :rdfImports, :immutableRdfRevisionIndex, :resumableRdfPublication, rg:;
+n: 'PR 104 opened from ab13cbf. Integration with the PR 91 merge keeps both the bound claim check and the RDF comparison cases in the default QA runner.';
+n: 'Compare named statements as a set. Then group the blank-node statements into connected components and match each component to one isomorphic component of the other graph. A component that the identity mapping preserves needs no search. A shared weighted step budget covers all components. Long terms use more steps. Sort the statements of each blank node so that early rejection and budget exhaustion do not depend on hash order.';
+n: 'When every committed stage part is indexed and the active source version has a ready index revision, compare the named assertions of the two index revisions in ordered pages of 256 rows. Otherwise compare the parsed graphs. Both paths use the same blank-component check and budget.';
+n: 'When a duplicate assertion occurs in more than one part, the index keeps the lowest part number, independently of the part arrival order.';
+n: 'The fixture signer build uses CARGO_TARGET_DIR when it is set. The revision-index fixture opens the stopped workerd database read-write, because the database can be in WAL mode without its -wal and -shm files. The user guide describes equivalent graph replay, the comparison limits and the HTTP 413 response.';
+v: 'The signed native SQLite RED run on the baseline at schema 46 reproduced two failures. A replacement with 256 blank nodes in disconnected components returned HTTP 413 instead of version 2. A duplicate assertion stored an incorrect first_part after the parts arrived in reverse order. The first GREEN run of the three focused cases passed. Commit samples were 37.48 and 43.24 ms for the replacement with 256 blank nodes, 173.79 ms for deliberate exhaustion, and 49.00, 37.88 and 23.27 ms for creation, semantic replay and empty replacement.';
+v: 'The signed exhaustion test was not a baseline failure. It failed against an interim candidate that changed the HTTP 413 body. The candidate restores RDF graph exceeds processing limits. The fixture then marks the active index revision unavailable and retries the same candidate to check the fallback path. The active source version stays at 1.';
+v: 'The default qa/run.py path runs qa/rdf_semantic_revisions.py on native SQLite and local workerd before the other runtime suites. The --rdf-semantic-only option runs only these cases. The fixture also checks a named-statement boundary of 8,192 statements, where a reordered replay is skipped and a difference in the last statement returns HTTP 409.';
+v: 'Signed worker notes 887 and 888 record the final focused run. The qa/run.py --rdf-semantic-only command ran all four cases on native SQLite and on local workerd in 83.43 s. The exact staged snapshot of this run matches the product diff published at 25fa90d. At the boundary of 8,192 named statements, 1,949,696 bytes and 40 parts, the equivalent replay took 246.52 ms on native SQLite and 77.68 ms on local workerd. A change to the final key returned a conflict. On both hosts, the HTTP 413 response kept the active source version on the indexed path and on the fallback path.';
+v: 'After the code review found a coverage gap, the supervisor added a signed concurrent replacement case to PR 104. Two staged updates were signed for the same source version. Exactly one became version 2 and the other received HTTP 409. Version 1 stayed, version 3 was absent, and the replays of the winner and the loser did not change the source. The case passed on native SQLite and on local workerd. The signed local timings were 19.18 and 37.88 ms on native SQLite and 6.53 and 8.86 ms on local workerd.';
+v: 'Signed B2 note 921 records independent review of head a5ac3b2. The focused QA runner passed five cases on each host. The reviewer repeated the concurrent replacement checks on both hosts and ran the locked ontology test.';
+v: 'After integration with the PR 102 merge, the five RDF cases passed on each host. The signed bound claim and Beads checks also passed. The default QA runner runs the RDF and bound claim cases. The Beads checks use qa/beads_sync_hosts.py.';
+ev: c:5364950403a0272d5dd933f0c400c6563c56b1df,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=986>;
+ev: <pull/104>, <pull/104/files>, c:25fa90d7c417cc42061ea34de938b01c3e6207c6,
+  c:a5ac3b23b8c3a00972ef59167d533b3050d89320,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=920>,
+  c:b4405c6b7f53cf624dd93a861b446afe150b0b60,
+  qa:rdf_semantic_revisions.py, qa:run.py, qa:rdf_revision_index.py,
+  <blob/main/crates/domain/src/imports/rdf.rs>, <blob/main/crates/domain/src/imports/rdf_index.rs>,
+  <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/native/scripts/signing.py>,
+  <blob/main/docs/ontology/README.md>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=852>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=886>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=903>,
+  st:, ht:, ot:.
+
+:keepRdfLimitDiagnosticOnComparisonExhaustion a d:;
+l: 'Keep the existing RDF limit response when graph comparison exhausts its budget';
+in: :semanticRdfRevisionComparisonChange;
+on: :rdfImports, :resumableRdfPublication;
+n: 'Return HTTP 413 with RDF graph exceeds processing limits when the comparison needs more than its blank-node or step limit. Keep the active source version and its assertions. Existing clients can continue to use the same response body.';
+ev: <blob/main/docs/ontology/README.md>, qa:rdf_semantic_revisions.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=866>.
+
+:compareIndexedNamedAssertionsFirst a d:;
+l: 'Compare indexed named assertions and keep an equivalent parsed-graph fallback';
+in: :semanticRdfRevisionComparisonChange;
+on: :immutableRdfRevisionIndex, :rdfImports;
+n: 'Use the index revisions for the named assertions only when both revisions are complete. Keep blank-node matching on the parsed graphs. Use the parsed-graph comparison when either index is unavailable, with the same result and the same budget.';
+ev: <blob/main/crates/domain/src/imports/rdf_index.rs>, <blob/main/crates/domain/src/imports/stage.rs>,
+  qa:rdf_semantic_revisions.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-b2/turns?after=870>.
 
 :history :includes :lostTixInvestigationChange.
 
@@ -5273,6 +5367,25 @@ ev: <pull/93>, <pull/93/files>, c:674df9de216c52d3b243a6c48b446a96f9a484ba, c:3c
   <blob/main/AGENTS.md#build-and-review-preferences>, <blob/main/setup.sh>, qa:installer.sh,
   <blob/main/integrations/agent-turn/README.md#install>, st:, ht:, ot:.
 
+:history :includes :codexHookCacheContinuityChange.
+
+:codexHookCacheContinuityChange a pr:;
+l: 'fix(installer): verify hook readiness after plugin upgrades';
+no: 103; :url <pull/103>; s: 'merged';
+m: c:bbf3ceb7a885f1f68bd7a06970f4fbeb050a777a; at: '2026-12-09T04:09:30Z'^^dt:;
+f: :codexHookUpgradeChange;
+on: :codexHookUpgradeReview, :cliInstaller, rg:;
+n: 'Setup does checks of the native Codex cache path, hook manifest and scripts. During an explicit installation, setup makes sure that Codex gives the path of the release version directory. The install instructions give the procedure for plugin replacement and the readiness check after an update.';
+n: 'In Codex CLI v0.174.0, a marketplace update during a turn removed the approved 0.11.0 plugin files. The Stop hook failed because its script was missing. The 0.12.0 hooks required review in the next session. Wait for active turns to complete. Close each Codex session that uses the plugin before you replace it.';
+n: 'Claude Code with Opus found that Codex CLI v0.174.0 reports paths through a symbolic link in HOME when CODEX_HOME has no value. Setup compared the reported path with the resolved path and stopped before hook review. Accept both paths to the Codex home. The cache path below the Codex home must contain no symbolic links.';
+v: 'Run bash -n setup.sh qa/installer.sh and bash qa/installer.sh. The installer fixture checks the version directory, a missing install path, a copied cache outside CODEX_HOME, symbolic links, and a missing hook script. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the graphs.';
+v: 'The installer fixture does checks of both paths to the default Codex home, a symbolic link below that home, and a difference in the plugin name or version.';
+ev: <pull/103>, <pull/103/files>, c:b5d9a063b1beac5e99ae38c6a08ff044d26e98e1, c:9c74c13f867640182ee4f0989e748f98b4c8d612,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=841>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=888>,
+  <blob/main/setup.sh>, qa:installer.sh, <blob/main/README.md#install-and-initialize-the-cli>,
+  <blob/main/integrations/agent-turn/README.md#update-or-recover-the-codex-plugin>, st:, ht:, ot:.
+
 :applyCurrentRepositoryReviewerPolicy a d:;
 l: 'Use a preferred reviewer and record review evidence';
 in: :codexHookUpgradeChange;
@@ -5346,6 +5459,7 @@ ev: c:664c68b11e1d45e9cb6d66983c5934b36f864889;
 v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI 0.174.0 runs each received three requests in 648 to 677 ms including startup and shutdown.';
 ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
 
+
 :history :includes :taskCommandExecutionHistoryChange.
 
 :taskCommandExecutionHistoryChange a pr:;
@@ -5357,7 +5471,7 @@ v: 'The upgrade test initially failed on its fixed schema 46 expectation. On nat
 ev: c:3a099a740c71a5c5749c2d342ea4f27b57cffd04, qa:rdf_revision_index.py;
 i: 'dashboard-command-history-model';
 on: :taskCommandExecutionHistory, :taskActionEvidence, rg:;
-n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91, 102, 109 and 111.';
+n: 'Add a versioned command execution event to the signed action API. Add latest and paginated named graph reads for the tix. This record includes both ontology updates and the merge details for PRs 91, 102, 105, 109, 110 and 111.';
 v: 'Run python3 qa/run.py for the signed command execution tests on native SQLite and local Workerd. The tests cover equal completion times, repeated commands, idempotent writes, failures, signals, invalid input, denied access and claim replacement. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to verify the graph links.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/dashboard-command-history-model>,
   <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/input.rs>,
@@ -5371,3 +5485,56 @@ on: :taskCommandExecutionHistory, :taskActionEvidence;
 n: 'Use each registered run to retain the originating claim. Use event and run IDs to distinguish repeated executions. Generate the graph from the same stored events that supply action evidence. Use a partial index to read commands in completion order. Use the server sequence for equal completion times.';
 ev: <blob/main/crates/domain/src/actions.rs>, <blob/main/crates/domain/src/actions/command_executions.rs>,
   ms:0047_command_execution_index.sql.
+
+:history :includes :legacyChangesRequestedDetachedHoldChange.
+
+:legacyChangesRequestedDetachedHoldChange a pr:;
+l: 'fix(workflow): preserve rejected legacy reviews across held handoffs';
+no: 101; :url <pull/101>; s: 'merged';
+m: c:8a1c6a1ddf5b2194f392a0e8c40343784c2ed9a3; at: '2026-12-09T04:02:05Z'^^dt:;
+f: :ordinaryWorkerHandoffReleaseChange, :poolClaimantHandoffChange, :lostTixInvestigationChange,
+  :retainedReviewClaimsEvidenceChange, :slot1DetachedReplayEvidenceChange;
+on: :ordinaryDetachedWorkerHandoff, :claimantArtifactReviewReadiness, :agentWorkflows, rg:;
+n: 'A retained-claim review could request changes while the original builder remained leased. The signed detached hold then returned HTTP 409, which left the builder slot occupied while the task awaited a coordinator.';
+n: 'Permit an explicit hold for a current unconsumed legacy readiness after an independent changes-requested decision. Require the exact lease and revision and a distinct coordinator with scoped read and write authority. Deny the hold while a reviewer acquisition is live. Record the rejected head and review binding in the release receipt. After resume, both review paths reject that head at the same work revision.';
+n: 'This ontology reconciliation also records the verified merge commits and times of PR 109 and PR 111.';
+v: 'The signed claim-review conformance test checks the hold and exact replay. It verifies that the prior disposition stays unconsumed. The test also checks that both submission paths reject the same head after resume and reclaim. Run the test against disposable native SQLite and local workerd with TIXOLOGY_TEST_URL.';
+ev: <pull/101/files>, c:4b5231f657c6bfb573f88999e4cc44085d30a0d5,
+  b:crates\/domain\/src\/task_claim_review.rs, b:crates\/domain\/src\/task_detached_review.rs,
+  test:claim_review.rs, test:detached_claim_review.rs, st:, ht:, ot:.
+
+:history :includes :nativeCodexHookUpgradeQualification.
+
+:nativeCodexHookUpgradeQualification a pr:;
+l: 'test(installer): qualify native hook upgrades through a PTY';
+no: 106; :url <pull/106>; s: 'merged';
+m: c:08a3f40c616f70a722cf52c4e8d772e49b14603c; at: '2026-12-09T05:02:11Z'^^dt:;
+f: :codexHookCacheContinuityChange;
+on: :codexHookUpgradeReview, :cliInstaller, :verification, rg:;
+n: 'The fixture installs the 0.11.0 plugin in a temporary Codex home. It checks the files against the reviewed Git tree. It reviews hooks in the native terminal. While a local provider holds an active request, the fixture updates the same cache to 0.12.0. It checks the replacement files and observes the original turn and a fresh turn.';
+v: 'The handoff workflow runs five deterministic fixture tests. A sentinel failure returned exit 17 from the test step. The tests include the fixture deadline and termination of a subprocess that ignores SIGTERM. The native exercise with two ordinary turns and one active turn across two versions took 3.10 seconds.';
+ev: <blob/main/.github/workflows/workflow-handoffs.yml>;
+v: 'On Codex CLI 0.174.0 the ordinary review and fresh turn recovery passed. The original PostToolUse and Stop commands failed when the previous cache directory was removed. The --require-continuity option fails in this case. The fixture does not change the behavior of the marketplace.';
+n: 'This change records the verified merge commits and times of PR 101 and PR 103 in the history graph.';
+ev: <pull/106/files>, c:1f217256ce4955da3ff7f97f9d95a1328257fd06, c:82d07ad89dd72470edb2e7747e799fc243e345a2, c:3e9041e2c0cb5aacbc15941ac00ba99dced5a0af,
+  qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, qa:README.md,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1007>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/codex-plugin-cache-upgrade-continuity/turns?after=1016>, st:, ht:, ot:.
+
+:history :includes :slot3RetainedHostExitQualification.
+
+:slot3RetainedHostExitQualification a pr:;
+l: 'test(workflow): verify held handoff recovery after a clean host exit';
+no: 105; :url <pull/105>; s: 'merged';
+m: c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e; at: '2026-12-09T07:07:58Z'^^dt:;
+i: 'pool-slot3-retained-host-exit-20261208-6c5718c4';
+f: :lostTixInvestigationChange, :ordinaryWorkerHandoffReleaseChange;
+on: :supervisedWorkerLoop, :ordinaryDetachedWorkerHandoff, :lostTixInvestigation, :verification, rg:;
+n: 'The worker exited with review_required. The coordinator supplied the hold successor in signed decision 976. The coordinator verified the held state at revision 1 for the original claim generation. Slot 3 then started the next assignment.';
+v: 'Run python3 -B -m unittest qa.agent_turn.AgentTurn.test_clean_exit_without_successor_recovers_same_claim_and_replays_hold. The fixture uses the launcher, hooks and a Git checkpoint with a simulated service. It checks that an exit without a prepared handoff keeps the original binding and sends no release. A fresh host uses the same claim generation with the named successor. After loss of the first response, the supervisor sends the same hold again and accepts the matching receipt.';
+n: 'This change records the verified merge commit and time of PR 106 in the history graph.';
+ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
+  <actions/runs/48190800943>, <actions/runs/48190800712>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
+  qa:agent_turn.py\#L1075, st:, ht:, ot:.

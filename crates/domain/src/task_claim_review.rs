@@ -99,14 +99,72 @@ impl Operation<'_> {
             .pop())
     }
 
-    pub(super) fn has_current_claim_review_readiness(
+    pub(super) fn legacy_review_for_detachment(
+        &self,
+        node: &StoredNode,
+        claim: &str,
+        generation: &str,
+        revision: i64,
+        next_owner: Option<&str>,
+    ) -> Result<Option<Value>, Failure> {
+        let Some(ready) = self.latest_readiness(&node.id)?
+            .filter(|row| row["generation"] == generation)
+        else {
+            return Ok(None);
+        };
+        let controls_lease = || Failure::new(409, "existing claim review controls this lease");
+        let next_owner = next_owner.ok_or_else(controls_lease)?;
+        if ready["owner"] != self.req.principal
+            || ready["claim_id"] != claim
+            || ready["revision"] != revision
+            || ready["decision"] != "changes_requested"
+            || !ready["consumed_at"].is_null()
+            || !self.readiness_claim_is_current(&node.id, &ready)?
+            || next_owner == self.req.principal
+        {
+            return Err(controls_lease());
+        }
+        let active = self.query(
+            "SELECT 1 FROM task_claim_review_acquisitions
+             WHERE task_id = ?1 AND owner = ?2 AND claim_id = ?3 AND turn_id = ?4
+               AND expires_at > ?5 LIMIT 1",
+            &[
+                json!(node.id), ready["owner"].clone(), ready["claim_id"].clone(),
+                ready["turn_id"].clone(), json!(self.req.now),
+            ],
+        )?;
+        if !active.is_empty() {
+            return Err(controls_lease());
+        }
+        Ok(Some(json!({
+            "turn_id": ready["turn_id"],
+            "artifact_head": ready["artifact_head"],
+            "review_generation": ready["review_generation"],
+            "reviewer": ready["reviewer"],
+            "recorded_at": ready["recorded_at"],
+        })))
+    }
+
+    /// An explicit legacy hold preserves a rejected head across reclaims of
+    /// this revision, even when a later detached handoff replaces current state.
+    pub(super) fn check_detached_legacy_rejected_head(
         &self,
         id: &str,
-        generation: &str,
-    ) -> Result<bool, Failure> {
-        Ok(self
-            .latest_readiness(id)?
-            .is_some_and(|row| row["generation"] == generation))
+        revision: i64,
+        artifact_head: &str,
+    ) -> Result<(), Failure> {
+        let blocked = self.query(
+            "SELECT 1 FROM task_detached_review_receipts
+             WHERE task_id = ?1 AND action = 'hold'
+               AND json_extract(response, '$.revision') = ?2
+               AND json_extract(response, '$.legacy_review.artifact_head') = ?3
+             LIMIT 1",
+            &[json!(id), json!(revision), json!(artifact_head)],
+        )?;
+        if !blocked.is_empty() {
+            return Err(Failure::new(409, "legacy review requires a new artifact head"));
+        }
+        Ok(())
     }
 
     fn readiness_claim_is_current(&self, id: &str, ready: &Value) -> Result<bool, Failure> {
@@ -353,6 +411,7 @@ impl Operation<'_> {
         revision: i64,
         artifact_head: &str,
     ) -> Result<(), Failure> {
+        self.check_detached_legacy_rejected_head(id, revision, artifact_head)?;
         let Some(ready) = self.latest_readiness(id)? else {
             return Ok(());
         };

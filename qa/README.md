@@ -307,3 +307,9 @@ TIX_ARCHIVE_TEST_CLI=/absolute/path/to/tix python3 qa/test_trace_archive.py
 Run `qa/ordinary-handoff.sh /absolute/path/to/tix /absolute/path/to/tixology-native` on Linux with a disposable Secret Service. The script starts its own keyring and runs against native SQLite and local workerd. Supply `native` or `worker` as the last argument to exercise a single host. For the toolchain and build commands, see [.github/workflows/workflow-handoffs.yml](../.github/workflows/workflow-handoffs.yml).
 
 The fixture uses a scripted process in place of the model. It starts the production worker loop with a scoped builder key, submits a first tix for review or puts it on hold, and checks that a fresh host claims and completes the second tix. A separate run kills the host after its Stop hook. The first tix must retain the same claim generation in that case. Signed HTTP contract tests exercise the reviewer and integrator paths on each host.
+
+## Native Codex plugin upgrades
+
+Use a checkout that contains Git revisions `82d07ad` and `3e9041e`. Install Python 3.12 or later, tmux, and the Codex CLI. Run `python3 qa/test_codex_hook_upgrade.py` to test the terminal selection and receipt checks.
+
+Run `python3 qa/codex_hook_upgrade.py` to test installation and recovery on the native host. The test creates a temporary Codex home. It installs plugin version 0.11.0 and upgrades it to 0.12.0 in the same cache. It verifies each installation against its Git revision. It uses a private tmux session for native hook review and a loopback provider for the model. The test does the upgrade while the provider holds a request. Read the reported result for the in-flight turn. Run `python3 qa/codex_hook_upgrade.py --require-continuity` to require its original Stop and PostToolUse hooks to complete. Codex CLI 0.174.0 fails this last check when it removes the previous cache during the upgrade.
