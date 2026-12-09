@@ -138,7 +138,7 @@ def summarize(records, exit_status):
     }
 
 
-def probe():
+def probe(*, overrides=(), extra_environment=None):
     codex = shutil.which("codex")
     if not codex:
         return {"result": "unconfirmed", "reason": "codex_unavailable"}
@@ -163,11 +163,11 @@ def probe():
                 "-c", "model_providers.fixture.stream_max_retries=0",
                 "-c", "analytics.enabled=false",
                 "-c", "check_for_update_on_startup=false",
-                "--model", "gpt-5", PROMPT,
+                *overrides, "--model", "gpt-5", PROMPT,
             ], cwd=fixture, env={
                 "PATH": os.environ["PATH"], "HOME": temporary, "CODEX_HOME": str(state),
                 "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
-                "NO_PROXY": "127.0.0.1",
+                "NO_PROXY": "127.0.0.1", **(extra_environment or {}),
             }, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=20)
             with server.records_lock:
