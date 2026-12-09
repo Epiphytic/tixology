@@ -210,6 +210,33 @@ pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
 }
 
 impl Operation<'_> {
+    pub(super) fn task_queue_summary(&self) -> Result<Value, Failure> {
+        const SCOPE: &str = "/task/";
+        if !self.permitted("task", SCOPE, READ)? {
+            return Err(Failure::forbidden());
+        }
+
+        // Both hosts check the grant and count tasks in the request transaction.
+        // The path index covers the whole tree even when no node is at /task/.
+        let counts = self
+            .query(
+                "SELECT count(*) AS total, count(s.completed_at) AS completed
+                 FROM nodes n LEFT JOIN task_state s ON s.task_id = n.id
+                 WHERE n.path >= ?1 AND n.path < '/task0'",
+                &[json!(SCOPE)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let total = counts["total"].as_u64().ok_or_else(Failure::internal)?;
+        let completed = counts["completed"].as_u64().ok_or_else(Failure::internal)?;
+        Ok(json!({
+            "scope": SCOPE,
+            "total": total,
+            "completed": completed,
+            "remaining": total - completed,
+        }))
+    }
+
     pub(super) fn task_state(&self, id: &str) -> Result<TaskState, Failure> {
         self.query(
             "SELECT assignee, assigned_by, completed_at FROM task_state WHERE task_id = ?1",
