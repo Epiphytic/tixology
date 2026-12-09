@@ -779,9 +779,12 @@ tx:rdfPublicationC3Change a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/rdf-publication.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/rdf-publication.ttl>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c3/turns?after=2122>,
-        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c3/turns?after=2124> ;
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c3/turns?after=2124>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c3/turns?after=2125>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/rdf-publication-c3/turns?after=2128> ;
     tx:follows tx:resumableRdfPublicationChange, tx:stagedRdfValidationChange ;
-    tx:verification "Run python3 qa/rdf_stage_proposal.py native. Run python3 qa/rdf_stage_proposal.py workerd. The signed fixtures check restart, receipt replay, scope revocation between pages, approval, rejection, and a stale base version.",
+    tx:verification "The schema 55 to 56 fixtures preserved five prior proposal states and five watch references. The signed policy and timestamp matrix ran on SQLite and local workerd. Both hosts exercised 257 and 8,192 revised statements. At 8,192 statements the fixture uploaded 2,015,232 bytes in 42 parts, and the largest diff page was 49,618 bytes. Approval took 52.61 ms on SQLite and 11.04 ms on workerd in that run.",
+        "Run python3 qa/rdf_stage_proposal.py native. Run python3 qa/rdf_stage_proposal.py workerd. The signed fixtures check restart, receipt replay, scope revocation between pages, approval, rejection, and a stale base version.",
         "Schema 55 failed signed staged proposal validation on SQLite and workerd. The signed history matrix also found successful skips for changed history under trust_tixology and under last_updated with an older time." ;
     tx:workItem "rdf-publication-c3" ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/rdf_stage.rs>,

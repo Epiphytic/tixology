@@ -124,3 +124,8 @@ python3 qa/test_native_pool_slot_capacity.py
 ```
 
 Roster upgrades and rollback publish only the declared operator files. A backup left by a prior patch tool (for example, `guardian.py.orig`) is preserved. Inspect its provenance before removing it separately.
+
+## Upgrade the worker plugin
+
+Follow the [native pool plugin cutover procedure](plugin-cutover.md) to
+install the operator patch and switch one enrolled worker at a time.
