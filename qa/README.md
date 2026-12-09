@@ -582,3 +582,51 @@ To test the offline broker and worker without systemd, point `BEL_UPSTREAM_RUNNE
 ```sh
 BEL_UPSTREAM_RUNNERS="$BEL_UPSTREAM_CHECKOUT/scripts/runners" python3 -m unittest discover -s qa -p test_bel_offline_supervisor.py
 ```
+
+## Laptop listener admission with low persistent storage
+
+Use an isolated Epiphytic/.github checkout. Use commit
+`8868a6b02f1ed02054012e6f7f97bde6a894921a` for the initial test. Make
+sure that `scripts/runners` in that checkout has no local changes.
+Set `UPSTREAM_CHECKOUT` to the path of that checkout.
+
+```sh
+python3 qa/laptop_listener_admission.py "$UPSTREAM_CHECKOUT" red
+```
+
+The initial test starts four Linux ARM64 and four macOS listener launch
+intents at 17 GiB free. It uses the upstream broker, pool, transport and
+worker hook. The fixture replaces GitHub operations and guest commands.
+The hook waits 900 simulated seconds on each platform. It exits with
+code 1 and has no execution lease.
+
+To check the three archived job logs from PR #159, add
+`--logs "$LOG_DIRECTORY"`. Use the file names `148443362428.github.log`,
+`148443362477.github.log` and `148443362588.github.log`.
+
+Run the qualification checks against the merge commit for
+Epiphytic/.github PR #20. Set `INSTALLER_SHA` to
+`3a8bfad1c494a3856e106d659db70b16552a61c4`. Check out that commit
+in `UPSTREAM_CHECKOUT`.
+
+```sh
+python3 qa/laptop_listener_admission.py "$UPSTREAM_CHECKOUT" qualification \
+  --revision "$INSTALLER_SHA"
+```
+
+The fixture uses temporary runner state and loopback HTTP. The status
+command for the upstream installer reads the laptop configuration.
+
+```sh
+python3 -B scripts/runners/runnerctl.py --config "$LAPTOP_CONFIG" status
+```
+
+Read `pool.storage_intake` for the storage state. Read
+`pool.awaiting_capacity` for the offer reason. The fixture checks these
+fields through the same loopback control endpoint.
+
+GitHub can assign a job after local listener shutdown has started. The fixture
+checks that an assignment before the local stop commit keeps its job
+identity. It also checks that a busy registration stays in the inventory
+after a local stop commit. Use the archived logs as evidence of the
+original incident.
