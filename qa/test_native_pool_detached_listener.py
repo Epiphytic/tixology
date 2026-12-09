@@ -17,6 +17,13 @@ import detached_reviewer as reviewer
 
 
 class DetachedListenerTest(unittest.TestCase):
+    def test_history_paths_match_repository_module_names(self):
+        for path in ("docs/ontology/history.ttl", "docs/ontology/history/CI_v2.0.ttl"):
+            self.assertTrue(reviewer.history_changed([path]), path)
+        for path in ("docs/ontology/specification/ci.ttl", "docs/ontology/history/README.md",
+                     "docs/ontology/history/../unrelated.ttl", "docs/ontology/history/nested/ci.ttl"):
+            self.assertFalse(reviewer.history_changed([path]), path)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -97,12 +104,19 @@ class DetachedListenerTest(unittest.TestCase):
         git("init", "--quiet")
         git("config", "user.email", "test@example.invalid")
         git("config", "user.name", "Fixture")
+        if isolation:
+            history = self.repo / "docs/ontology/history"
+            history.mkdir(parents=True)
+            (history.parent / "history.ttl").write_text(
+                "<urn:fixture:history> <http://www.w3.org/2002/07/owl#imports> "
+                "<https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/fixture.ttl> .\n")
+            (history / "fixture.ttl").write_text("# initial module\n")
+            git("add", "docs/ontology")
         git("commit", "--quiet", "--allow-empty", "-m", "base")
         git("update-ref", "refs/remotes/origin/main", "HEAD")
         (self.repo / "change").write_text("artifact")
         if isolation:
-            (self.repo / "docs/ontology").mkdir(parents=True)
-            (self.repo / "docs/ontology/history.ttl").write_text("# fixture\n")
+            (history / "fixture.ttl").write_text("<urn:fixture:change> <urn:fixture:affects> <urn:fixture:capability> .\n")
             (self.repo / "qa/tests").mkdir(parents=True)
             (self.repo / "qa/Cargo.toml").write_text(
                 '[package]\nname = "isolation-fixture"\nversion = "0.1.0"\nedition = "2021"\n')

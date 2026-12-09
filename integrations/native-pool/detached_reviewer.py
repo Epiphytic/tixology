@@ -36,6 +36,12 @@ def clean_git_env():
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
 
 
+def history_changed(paths):
+    return any(path == "docs/ontology/history.ttl" or
+               re.fullmatch(r"docs/ontology/history/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ttl", path)
+               for path in paths)
+
+
 def ontology_test(tree, image):
     image_ref(image)
     source = tree.resolve(strict=True)
