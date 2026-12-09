@@ -794,7 +794,7 @@ c: 'The watchdog checks when the hourly build check is due. After a successful r
 i: <deploy/hourly-build-check/watchdog-crontab.py>, <deploy/hourly-build-check/cron-check.py>,
   <deploy/hourly-build-check/supervision.py>, <deploy/hourly-build-check/README.md>;
 t: qa:hourly_watchdog.py;
-r:seeAlso :hourlyVerifierWatchdogUpgradeChange, :keepOneHourlyVerifierWatchdog.
+r:seeAlso :hourlyVerifierWatchdogUpgradeChange, :keepOneHourlyVerifierWatchdog, <https://github.com/Epiphytic/tixology/pull/126/files>.
 
 :workflowPackageValidation a k:;
 u: :agentWorkflows;

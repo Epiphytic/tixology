@@ -5566,8 +5566,10 @@ ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hour
 
 :history :includes :hourlyVerifierWatchdogUpgradeChange.
 
-:hourlyVerifierWatchdogUpgradeChange a :Change;
-l: 'Set the retry cadence of the existing hourly build watchdog';
+:hourlyVerifierWatchdogUpgradeChange a pr:;
+l: 'fix(ops): install and restore the hourly watchdog retry cadence';
+no: 126; :url <pull/126>; s: 'open'; ev: <pull/126/files>, <pull/116>, c:5143fd80964c0e575659a54d00250789b4a650f4;
+n: 'The branch targets PR 116. The isolated tests exercise schedule transformation, restore and launch decisions. Actual operator crontab installation and a successful scheduled invocation require separate evidence.';
 i: 'hourly-verifier-watchdog-upgrade';
 f: :hourlyBuildSupervisionChange;
 on: :hourlyVerifierWatchdog, :hourlyBuildSupervision, rg:;
