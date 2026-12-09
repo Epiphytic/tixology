@@ -1,7 +1,11 @@
 """Regression checks for the stack integration evidence verifier."""
 import copy
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import stack_integration_evidence as evidence
 
 from stack_integration_evidence import (
     EVIDENCE, TEST_NAME, check_export, check_host, check_review, local_environment, matching_paths, read_json,
@@ -10,6 +14,84 @@ from stack_integration_evidence import (
 
 
 class StackIntegrationEvidence(unittest.TestCase):
+    def test_historical_versions_match_each_attempt_and_exact_tag_must_be_absent(self):
+        pins = {"runs": {
+            "1/1": {"version": "v0.22.0"}, "1/2": {"version": "v0.22.0"},
+            "2/1": {"version": "v0.23.0"}, "3/1": {"version": "v0.24.0"},
+            "4/1": {"version": "v0.25.0"},
+        }}
+        receipts = {
+            "runs": {key: pin.copy() for key, pin in pins["runs"].items()},
+            "historical_tag_refs": {pin["version"]: [] for pin in pins["runs"].values()},
+        }
+        evidence.check_historical_versions(pins, receipts)
+        receipts["runs"]["1/2"]["version"] = "v0.23.0"
+        with self.assertRaisesRegex(ValueError, "1/2.*version"):
+            evidence.check_historical_versions(pins, receipts)
+        receipts["runs"]["1/2"]["version"] = "v0.22.0"
+        receipts["historical_tag_refs"]["v0.25.0"] = ["refs/tags/v0.25.0"]
+        with self.assertRaisesRegex(ValueError, "v0.25.0.*tag"):
+            evidence.check_historical_versions(pins, receipts)
+
+    def test_github_build_version_uses_only_the_successful_linux_job(self):
+        jobs = [
+            {"id": 17, "name": "select", "conclusion": "success"},
+            {"id": 18, "name": "build (x86_64-unknown-linux-gnu, runner)", "conclusion": "success"},
+        ]
+        with patch.object(evidence, "github_job_log", return_value=b"date  TAG: v0.22.0\n") as log:
+            self.assertEqual(evidence.github_build_version(jobs), "v0.22.0")
+            log.assert_called_once_with(18)
+        with patch.object(evidence, "github_job_log", return_value=b"date  TAG: v0.22.0\ndate  TAG: v0.23.0\n"):
+            with self.assertRaisesRegex(ValueError, "version"):
+                evidence.github_build_version(jobs)
+
+    def test_private_archive_hashes_cover_original_bytes_and_require_each_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory)
+            files = {number: {"source": f"{number}.jsonl", "sha256": evidence.digest(b"{}\n")}
+                     for number in ("78", "79")}
+            for entry in files.values():
+                (archive / entry["source"]).write_bytes(b"{}\n")
+            self.assertEqual(evidence.check_transcripts(files, archive), 2)
+            (archive / "78.jsonl").write_bytes(b"{}\r\n")
+            with self.assertRaisesRegex(ValueError, "PR 78.*digest"):
+                evidence.check_transcripts(files, archive)
+            (archive / "78.jsonl").write_bytes(b"{}\n")
+            (archive / "79.jsonl").unlink()
+            with self.assertRaisesRegex(OSError, "79.jsonl"):
+                evidence.check_transcripts(files, archive)
+
+    def test_coordinator_attribution_is_required_for_both_comments(self):
+        provenance = read_json(EVIDENCE / "tix-provenance.json")
+        check_review(provenance)
+        for sequence, field in ((831, "owner"), (838, "kind")):
+            with self.subTest(sequence=sequence):
+                changed = copy.deepcopy(provenance)
+                comment = next(row for row in changed["comment_readbacks"] if row["sequence"] == sequence)
+                del comment[field]
+                with self.assertRaisesRegex(ValueError, f"comment {sequence}.*signer or kind"):
+                    check_review(changed)
+
+    def test_fresh_receipts_round_trip_without_replacing_canonical_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            for host, name in (("native", "tixology-native"), ("worker", "index_bg.wasm")):
+                with self.subTest(host=host):
+                    binary = output / name
+                    binary.write_bytes(b"local build")
+                    log = (EVIDENCE / f"default-{host}.log").read_bytes() + b"local result\n"
+                    receipt = evidence.host_receipt(host, 1.0, 2.0, binary, log)
+                    evidence.write_host_receipt(output, receipt, log)
+                    saved = read_json(output / f"default-{host}.json")
+                    self.assertEqual(saved["binary_sha256"], {name: evidence.digest(b"local build")})
+                    self.assertIs(saved["clean_tree"], True)
+                    evidence.check_host(host, saved, log)
+                    with self.assertRaisesRegex(ValueError, "canonical log digest"):
+                        evidence.check_host(host, saved, log, canonical=True)
+                    with self.assertRaisesRegex(ValueError, "log digest"):
+                        evidence.check_host(host, saved, log + b"changed")
+            evidence.verify_host_receipts(output)
+
     def test_local_environment_discards_credentials_and_uses_writable_npm_cache(self):
         scratch = Path("/tmp/stack-qualification")
         ambient = {"PATH": "/bin", "HOME": "/home/example", "GH_TOKEN": "secret",
@@ -90,7 +172,7 @@ on:
         for host in ("native", "worker"):
             with self.subTest(host=host):
                 receipt = read_json(EVIDENCE / f"default-{host}.json")
-                check_host(host, receipt, (EVIDENCE / f"default-{host}.log").read_bytes())
+                check_host(host, receipt, (EVIDENCE / f"default-{host}.log").read_bytes(), canonical=True)
 
     def test_wrong_checkout_and_zero_tests_are_rejected(self):
         receipt = read_json(EVIDENCE / "default-native.json")

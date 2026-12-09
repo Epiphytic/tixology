@@ -62,12 +62,16 @@
     {
       "sequence": 831,
       "recorded_at": 1796762388,
+      "owner": "f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91",
+      "kind": "comment",
       "turn_id": "e1effef24e34e70bf0f4cb9c410ff987a129d5e9d70683b920d34ccaf09d27fe",
       "comment": "Maintainer decision, 2026-12-08: leave historical releases v0.22.0, v0.23.0, v0.24.0 and v0.25.0 failed. Do not rerun original runs 47867404617, 47871283000, 47873668930 or 47875666696. Do not backfill tags or assets. Use newer releases through normal versioning. The four runs failed with publish skipped. This resolves the historical publication obligation; all four remain failures in the audit. The separate PR79 review and dev handoff gates still apply."
     },
     {
       "sequence": 838,
       "recorded_at": 1796762670,
+      "owner": "f3fc72db49c0c0e51dc46fd6428e4f3d1a73c57466206c1c6c55b9b335eb0f91",
+      "kind": "comment",
       "turn_id": "8536351686d13069508bd784ae21fe30347ad98c1cdd3479d9daf3ff4c375a4c",
       "comment": "Coordinator relay of independent Claude Opus evidence review, distinct from a signed service disposition: reviewer accepted the three evidence requests in seq698 for revision 2 at exact PR79 head 1a939b6 and verified fresh independent SQLite/workerd runs. Its isolated rerun reproduced the workerd WASM byte-for-byte and verified the 27-line dev export. Its scoped signer could not append a comment. Preserve the prior changes_requested receipt; only an authorized service transition may settle or supersede it. Older unmatched WASM digest 4422269e remains identified as historical. Maintainer resolved the distinct failed release question in seq830/831."
     },
@@ -122,6 +126,11 @@
     "831,838": {
       "relative_to_tixology_state": "session-handoff-20261208/queue-integration/incident-signed-evidence.json",
       "sha256": "be3d45746d212ed321d49eaa13b1b86e2023d51f46fafea9b732a151ff2ce4c6"
+    },
+    "831,838 signer and kind": {
+      "relative_to_tixology_state": "hourly-build-check/stack-831-838-readback.json",
+      "command": "tix comments workflow-reviewed-stack-integration --after 829",
+      "sha256": "ce6911b1b431f7922e26d40fb3507efb83e746521d21f673e33e2402d2eb8b5c"
     },
     "1193,1199": {
       "relative_to_tixology_state": "hourly-build-check/operator-20261209T0800Z-evidence.qryh2T/workflow-reviewed-stack-integration.comments.json",

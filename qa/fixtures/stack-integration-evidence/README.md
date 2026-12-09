@@ -6,13 +6,14 @@ This packet supports independent review of the existing merges for
 `25e5fdd3dbf2e2e9140668b13cae9fb542e1db5fa2039f983645fbd12cfe4bb1`.
 It applies to PR 79 head `1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8`.
 See the retained review turn and signed comment 698 in
-[tix-provenance.json](tix-provenance.json). Comment 838 records the
-independent Opus assessment of the evidence. Comment 1193 authorized the hold for the
-original generation. The independent signed readback records hold
+[tix-provenance.json](tix-provenance.json). Coordinator-signed comment 838
+relays the independent Opus assessment of the evidence. Comment 1193 directs
+the coordinator to proceed with the previously authorized hold. The
+independent signed readback records hold
 `69afe1e873988321093b29453401868953043d2da3284dc238675d95a2c7853e`
-and the unconsumed review at readiness 697. The coordinator's handoff
-also cites sequence 1195. This packet uses the independent signed GET as
-the hold evidence. Comment 1199 assigns this
+and the unconsumed review at readiness 697. The sequence 1195 in the
+coordinator's handoff belongs to `pool-capacity-retained-review-claims`.
+This packet uses the independent signed GET as the hold evidence. Comment 1199 assigns this
 packet as rework for a separate review. Settlement of the service review
 requires its own authorized transition.
 
@@ -26,8 +27,9 @@ requires its own authorized transition.
 Each merge has the reviewed head as its second parent and has the same
 tree as that head. PR 79 follows PR 78 on the first-parent chain. Both
 are ancestors of artifact base `dd364f68b651d88397f98970a25145b39d4de4d2`.
-The [local code review extracts](local-code-reviews.json) record the two
-exact-head Go results. The PR 79 transcript records three passing
+The [local code review archive index](local-code-reviews.json) gives the
+filenames and SHA-256 digests for the two exact-head reviews. The PR 79
+transcript records three passing
 `builder_wake` unit tests with the preview feature on and one passing
 `repository_ontology` test. Comments 724 and 725 identify the full
 default suite log as a run at predecessor `ef837ede`.
@@ -52,9 +54,11 @@ and zero commit statuses. Signed comment 674 gives the exemption for
 
 For each recorded attempt, `select` and Linux x86_64 passed. Linux
 ARM64 and both macOS builds failed. GitHub records a failed run and a
-skipped `publish` job. Comment 831 records the maintainer decision to
+skipped `publish` job. Coordinator-signed comment 831 records the maintainer decision to
 retain the failures and leave the versions without backfilled tags or
-assets. The separate record is
+assets. The verifier compares each attempt's version with the
+`TAG` value in its successful Linux x86_64 build log. It checks that each
+exact tag ref is absent. The separate record is
 `workflow-stack-historical-release-evidence`.
 
 ## Default-off admission
@@ -103,13 +107,21 @@ graph. The canonical specification remains v9 in that captured context.
 
 Run these commands from the repository root with full Git history, Python
 3.11 or later, and PyYAML. The second command also needs `gh` with read access to
-`Epiphytic/tixology`. It compares read-only REST responses with the
-fields saved in [github.json](github.json).
+`Epiphytic/tixology`. It compares read-only REST responses and existing
+build log version values with the fields saved in [github.json](github.json).
 
 ```sh
 python3 qa/stack_integration_evidence.py
 python3 qa/stack_integration_evidence.py --github
 python3 -m unittest discover -s qa -p test_stack_integration_evidence.py
+```
+
+To check the private transcript bytes, give the directory that contains
+both files listed in the archive index. The verifier reads both files
+and reports the number of matching digests.
+
+```sh
+python3 qa/stack_integration_evidence.py --transcripts /path/to/private/archive
 ```
 
 A scoped DEV reader can get a fresh export with a read-only request.
@@ -132,14 +144,18 @@ scratch=$(mktemp -d)
 git clone --shared --no-checkout . "$scratch/source"
 git -C "$scratch/source" switch --detach 1a939b6e3f1a99b11bff0fa4d85a08a3607d14c8
 ulimit -n 4096
-python3 qa/stack_integration_evidence.py --default-hosts "$scratch/source"
+python3 qa/stack_integration_evidence.py --default-hosts "$scratch/source" --host-receipts "$scratch/receipts"
+python3 qa/stack_integration_evidence.py --verify-host-receipts "$scratch/receipts"
 ```
 
 The host test starts loopback services with temporary state and builds
 with the default features. It builds the Worker before the harness starts
-its local listener timeout. The new command prints the positive test count
-and the local build digests. Compiler versions and paths can change
-those digests.
+its local listener timeout. Each fresh receipt records `clean_tree: true`
+and gives the binary digest under `tixology-native` or `index_bg.wasm`.
+The receipt verifier checks each fresh log against its receipt. Compiler
+versions and paths can change the build and log digests. Packet
+verification checks the original logs against the fixed digests from
+comment 823.
 
 The packet includes selected GitHub response fields, signed-service
 readback fields, and test output. It keeps signer material, request

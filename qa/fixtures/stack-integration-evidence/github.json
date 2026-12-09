@@ -119,7 +119,8 @@
           "name": "select",
           "conclusion": "success"
         }
-      ]
+      ],
+      "version": "v0.22.0"
     },
     "47867404617/2": {
       "head_sha": "ed1c54d3f2419ab15cf9292f25e204cdefd8f574",
@@ -153,7 +154,8 @@
           "name": "select",
           "conclusion": "success"
         }
-      ]
+      ],
+      "version": "v0.22.0"
     },
     "47871283000/1": {
       "head_sha": "3b8ca4bf0ab2429ba084960ef32e6e5a4acb773c",
@@ -187,7 +189,8 @@
           "name": "select",
           "conclusion": "success"
         }
-      ]
+      ],
+      "version": "v0.23.0"
     },
     "47873668930/1": {
       "head_sha": "e7ec4b3b88c64b3e15b034d2d27422dfa786fa33",
@@ -221,7 +224,8 @@
           "name": "select",
           "conclusion": "success"
         }
-      ]
+      ],
+      "version": "v0.24.0"
     },
     "47875666696/1": {
       "head_sha": "eb7aa4b00b5bdd8c7dca546467c21a2e592cde5e",
@@ -255,7 +259,14 @@
           "name": "select",
           "conclusion": "success"
         }
-      ]
+      ],
+      "version": "v0.25.0"
     }
+  },
+  "historical_tag_refs": {
+    "v0.22.0": [],
+    "v0.23.0": [],
+    "v0.24.0": [],
+    "v0.25.0": []
   }
 }
