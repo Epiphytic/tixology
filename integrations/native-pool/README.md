@@ -24,24 +24,86 @@ A terminal receipt or a missing process reports an exit. An old receipt
 for a live PID gives an unknown result when it has no process identity.
 The same result applies when the process check cannot read the identity.
 
-Run these commands from the repository root. Set `monitor_dir` to the
-absolute path of the private monitor directory.
+The reservation check can accept an earlier receipt without a process start
+time. The protected enrollment and the current process chain must identify
+the host. The signed lease must match the binding.
+
+A coordinator reservation identifies a separate checkout and loop for a
+slot. The observer reads the protected reservation, binding and running
+receipt. The enrollment registry must identify the exact binding and the
+Git directory by device and inode. The observer checks the broker,
+launcher, host, checkout and host binding. It also checks the process
+chain from the launcher to the broker. It reads the claim with the
+selected slot signer. The claim must match the
+signer and generation in the binding and have an active lease. The observer
+reads the local evidence again before it reports the slot as occupied.
+The sentry checks the reservation on each cycle with a current observer
+snapshot. It uses the reserved worker's output files for its silence check.
+For an unverified reservation, it reports `coordinator_reservation_unverified`.
+It suppresses exit and missing supervisor alerts from canonical slot
+records for that reservation.
+
+The hourly observer uses the same reservation check. It also reads the
+records for earlier claims. A second host in the reserved loop or broker
+process group makes the host state unknown. An unverified reservation gives
+unknown capacity. This includes hosts with checkout registration disabled.
+The coordinator keeps custody of the slot.
+
+## Install and restore monitor files
+
+Use `monitor.patch` for the original three-slot monitor. Use
+`monitor-roster.patch` for the monitor that reads `builder-roster.json`.
+The roster monitor uses the installed `builder_roster.py` in the pool
+directory. It checks all configured slots.
+
+The coordinator installs the monitor and hourly observer from the same
+reviewed revision. Install the hourly observer with
+`deploy/hourly-build-check/install.py`. Record the backup directory.
+Stop the monitor and sentry before a monitor install or restore.
+Keep the hourly schedule.
+
+Set `monitor_dir` to the private monitor directory. Set `monitor_patch`
+to the absolute path of the patch for that layout. Run these commands
+from the reviewed repository.
+The Git ceiling stops Git from using a repository above the monitor directory.
 
 ```sh
 repo=$(git rev-parse --show-toplevel)
-fixture=$(mktemp -d)
-cp "$monitor_dir"/{observe,sentry,health_signals,test_health_signals}.py "$fixture/"
-cp "$repo/integrations/native-pool/slot_capacity.py" "$fixture/"
-git -C "$fixture" apply --check "$repo/integrations/native-pool/monitor.patch"
-git -C "$fixture" apply "$repo/integrations/native-pool/monitor.patch"
-(cd "$fixture" && python3 -m unittest test_health_signals)
-python3 "$fixture/sentry.py" --test
-python3 -m py_compile "$fixture/observe.py"
-python3 qa/test_native_pool_slot_capacity.py
+monitor_dir=$(cd -P "$monitor_dir" && pwd) || exit 1
+backup=$(mktemp -d)
+for name in observe.py sentry.py health_signals.py test_health_signals.py slot_capacity.py native_pool.py supervision.py; do
+    if test -f "$monitor_dir/$name"; then
+        cp -p "$monitor_dir/$name" "$backup/$name" || exit 1
+    fi
+done
+(
+    export GIT_CEILING_DIRECTORIES="${monitor_dir%/*}"
+    git -C "$monitor_dir" apply --check "$monitor_patch" &&
+        git -C "$monitor_dir" apply "$monitor_patch"
+) &&
+    cp "$repo/integrations/native-pool/slot_capacity.py" "$monitor_dir/" &&
+    cp "$repo/deploy/hourly-build-check/"{native_pool,supervision}.py "$monitor_dir/" &&
+    python3 -B "$monitor_dir/sentry.py" --test
 ```
 
-The tests use a fixed clock and simulated signed responses. The sentry
-classifier test exits before it starts the supervision loop.
+Record the value of `backup`. Start the monitor and sentry after the checks
+pass. For restore, copy the saved monitor files from `backup`. Remove each
+of the three added modules that has no copy in the backup. Use
+`install.py DIRECTORY --restore BACKUP` to restore the hourly observer.
+Start the restored monitor and sentry.
+
+Use source-only copies for the installation test. Set `legacy_source`
+to the original monitor directory. Set `roster_source` to the parent
+directory of the roster monitor copy. Include `builder_roster.py` at
+the root of that copy.
+
+```sh
+python3 -B qa/test_native_pool_monitor_install.py "$legacy_source" "$roster_source"
+python3 -B -m unittest qa.test_native_pool_slot_capacity
+```
+
+The claim tests use a fixed clock and simulated signed responses. The
+sentry classifier test exits before it starts the supervision loop.
 
 ## Qualify recovery after lease expiry and reassignment
 

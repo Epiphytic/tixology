@@ -7,7 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/native-pool"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "integrations/native-pool"), str(ROOT / "deploy/hourly-build-check")]
+import native_pool
 import slot_capacity
 from slot_capacity import observe_slot, observe_slots, queue_alerts
 
@@ -72,6 +74,182 @@ class ProcessIdentityTests(unittest.TestCase):
                     self.assertEqual(read(142), expected)
 
 
+class ReservedSlotTests(unittest.TestCase):
+    def test_reservation_requires_live_unchanged_exact_signed_claim(self):
+        with TemporaryDirectory() as directory:
+            pool = Path(directory).resolve()
+            slot = pool / "slot-2"
+            alternate = pool / "alternate"
+            slot.mkdir()
+            work = alternate / "work"
+            work.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", str(work)], check=True, capture_output=True)
+            git_dir = work / ".git"
+            git_meta = git_dir.stat()
+            binding_path = alternate / "loop/claim-test/binding.json"
+            binding_path.parent.mkdir(parents=True)
+            owner, generation = "a" * 64, "b" * 64
+            binding = dict(origin="https://tix.dev.epiphytic.org", project="tixology",
+                           ticket="reserved-task", signer=owner, generation=generation, claim="c" * 64)
+            binding_path.write_text(json.dumps(binding))
+            binding_path.chmod(0o600)
+            receipt = binding_path.with_suffix(".json.exit.json")
+            running = dict(binding=binding, state="running", pid=142, supervisor_pid=141,
+                           last_renewed_at=99)
+            marker = slot / "coordinator-reservation.json"
+            reservation = dict(slot=slot.name, signer=owner, loop=str(binding_path.parent.parent),
+                               work=str(work))
+            marker.write_text(json.dumps(reservation))
+            marker.chmod(0o600)
+            registry = pool / "enrolled-checkouts.json"
+            enrollment = dict(slot=slot.name, binding=binding, checkout=str(work), git_dir=str(git_dir),
+                              git_device=git_meta.st_dev, git_inode=git_meta.st_ino)
+            registry.write_text(json.dumps([enrollment]))
+            guardian = Mock()
+            guardian.builder_numbers.return_value = range(1, 6)
+            guardian.__file__ = str(pool / "guardian.py")
+            guardian.selected.return_value = {"public_key": owner}
+            signed = dict(id=binding["ticket"], path="/task/reserved-task/", status="claimed",
+                          claimant=owner, generation=generation, expires_at=200)
+            guardian.signed_status.return_value = signed
+            broker = dict(pid=140, parent=1, group=140, uid=os.getuid(), birth=80,
+                          executable=str(Path("/bin/tix").resolve()))
+            launcher = {**broker, "pid": 141, "parent": 140, "birth": 81}
+            host = {**launcher, "pid": 142, "parent": 141, "birth": 82,
+                    "executable": "/bin/codex"}
+            processes = {row["pid"]: row for row in (broker, launcher, host)}
+            guardian.runtime.return_value = ("/bin/tix", {})
+            guardian.scoped_selector.return_value = ["--identity-file", "/fixture/identity"]
+            args = [broker["executable"], "--origin", native_pool.DEV[0],
+                    "--project", native_pool.DEV[1], *guardian.scoped_selector.return_value,
+                    "session", "run", "--no-prompt", "--", "fixture"]
+            context = dict(binding=str(binding_path), context=True, home=None)
+            receipt.write_text(json.dumps(running))
+            receipt.chmod(0o600)
+            guardian.signed_command.return_value = signed
+            with (
+                patch.object(native_pool, "ENROLLMENT_FILE", registry),
+                # Only root ownership is simulated. Read and validate the
+                # registry, real Git paths and directory inode.
+                patch.object(native_pool, "operator_owned", return_value=True),
+                patch.object(native_pool, "process_info", side_effect=processes.get) as probe,
+                patch.object(native_pool, "process_checkout", return_value=work),
+                patch.object(native_pool, "process_arguments", return_value=(args, [])),
+                patch.object(native_pool, "command_environment", return_value=context),
+            ):
+                def sample():
+                    return observe_slots(pool, guardian, set(), lambda: 100)["slot-2"]
+
+                row = sample()
+                self.assertEqual(row, {"state": "occupied", "expires_at": 200,
+                                       "reserved_supervisor_pid": 141, "coordinator_reserved": True})
+                receipt.write_text(json.dumps({
+                    **running, "process_start": f"{host['uid']} Thu Jan 1 00:01:22 1970",
+                }))
+                self.assertEqual(sample()["state"], "occupied")
+                receipt.write_text(json.dumps(running))
+                # Normal signed sessions may retain a coordinator wrapper between the
+                # original broker and the installed native launcher.
+                intermediate = {**broker, "pid": 143, "parent": 140, "birth": 80.5}
+                with patch.dict(processes, {143: intermediate, 141: {**launcher, "parent": 143}}):
+                    self.assertEqual(sample()["state"], "occupied")
+                    for invalid in (None, {**intermediate, "group": 900},
+                                    {**intermediate, "uid": broker["uid"] + 1},
+                                    {**intermediate, "birth": launcher["birth"] + 1},
+                                    {**intermediate, "parent": 141}):
+                        with self.subTest(wrapper=invalid), patch.dict(processes, {143: invalid}):
+                            self.assertEqual(sample(), {"state": "unknown", "coordinator_reserved": True})
+
+                    def replace_wrapper(*_):
+                        processes[143] = {**intermediate, "birth": 80.6}
+                        return signed
+
+                    with patch.object(guardian, "signed_status", side_effect=replace_wrapper):
+                        self.assertEqual(sample(), {"state": "unknown", "coordinator_reserved": True})
+                for count, expected in ((8, "occupied"), (9, "unknown")):
+                    chain = {
+                        143 + index: {**intermediate, "pid": 143 + index,
+                                      "parent": 142 + index if index else broker["pid"]}
+                        for index in range(count)
+                    }
+                    chain[141] = {**launcher, "parent": 142 + count}
+                    with self.subTest(count=count), patch.dict(processes, chain):
+                        self.assertEqual(sample()["state"], expected)
+                with patch.object(native_pool, "ENROLLMENT_FILE", registry.with_name("absent.json")):
+                    self.assertEqual(sample(), {"state": "unknown", "coordinator_reserved": True})
+                for status in ({**signed, "expires_at": 100},
+                               {**signed, "generation": "d" * 64},
+                               {**signed, "status": "awaiting_review"}):
+                    with self.subTest(status=status):
+                        guardian.signed_status.return_value = status
+                        self.assertEqual(sample(), {"state": "unknown", "coordinator_reserved": True})
+                guardian.signed_status.return_value = signed
+                with patch.object(native_pool, "process_info", side_effect=[
+                    host, launcher, broker, None, launcher,
+                ]):
+                    self.assertEqual(sample(), {"state": "unknown", "coordinator_reserved": True})
+                registry.write_text(json.dumps([{**enrollment, "git_inode": git_meta.st_ino + 1}]))
+                self.assertEqual(sample(), {"state": "unknown", "coordinator_reserved": True})
+                registry.write_text(json.dumps([enrollment]))
+                receipt.write_text(json.dumps({**running, "process_start": "stale"}))
+                self.assertEqual(sample(), {"state": "unknown", "coordinator_reserved": True})
+                receipt.write_text(json.dumps({**running, "state": "review_required"}))
+                self.assertEqual(sample(), {"state": "unknown", "coordinator_reserved": True})
+                receipt.write_text(json.dumps(running))
+
+                with patch.dict(sys.modules, {"guardian": guardian}):
+                    hourly = native_pool.Pool(pool, pool, executable="/bin/codex")
+                with (
+                    patch.object(native_pool, "eligible_queue", return_value=[]),
+                    patch.object(native_pool.time, "time", return_value=100),
+                    patch.object(hourly, "check_signer"),
+                    patch.object(hourly, "activity", return_value={"command_at": 98, "operation": "test"}),
+                    patch.object(native_pool, "waiting_for_review", return_value=False),
+                ):
+                    row, _ = hourly.observe_slot(2, {str(binding_path): [host]}, {}, [])
+                    self.assertEqual(row["host_state"], "live", row)
+                    self.assertTrue(row["retained_checkout"], row)
+                    self.assertEqual(row["operation"], "test", row)
+                    for extra in (
+                        {str(binding_path.parents[1] / "claim-old/binding.json"): [
+                            {**host, "pid": 144, "group": 144},
+                        ]},
+                        {"": [{**host, "pid": 144}]},
+                        {str(pool / "another/loop/claim-stale/binding.json"): [
+                            {**host, "pid": 144},
+                        ]},
+                    ):
+                        with self.subTest(extra=extra):
+                            row, _ = hourly.observe_slot(2, {str(binding_path): [host], **extra}, {}, [])
+                            self.assertEqual(row["host_state"], "unknown", row)
+                            self.assertTrue(row["other_active"], row)
+                    row, _ = hourly.observe_slot(2, {}, {}, [])
+                    self.assertEqual(row["host_state"], "unknown", row)
+
+                    observe = native_pool.observe_coordinator_reservation
+
+                    def remove_before_read(*args):
+                        marker.unlink()
+                        return observe(*args)
+
+                    with (
+                        patch.object(native_pool, "observe_coordinator_reservation",
+                                     side_effect=remove_before_read),
+                        patch.object(native_pool, "eligible_queue", return_value=["ready-task"]),
+                    ):
+                        row, _ = hourly.observe_slot(2, {}, {}, [])
+                    self.assertEqual(row["host_state"], "unknown", row)
+                    self.assertEqual(row["ready"], [])
+                    marker.write_text(json.dumps(reservation))
+                    marker.chmod(0o600)
+
+                marker.unlink()
+                marker.symlink_to(receipt)
+                probe.reset_mock()
+                self.assertEqual(sample(), {"state": "unknown", "coordinator_reserved": True})
+                probe.assert_not_called()
+
+
 class SlotCapacityTests(unittest.TestCase):
     def setUp(self):
         self.identity = {"public_key": "a" * 64}
@@ -88,6 +266,19 @@ class SlotCapacityTests(unittest.TestCase):
 
     def sample(self):
         return observe_slot(self.local, self.read, self.settled, lambda: 100)
+
+    def test_roster_controls_slot_samples(self):
+        guardian = Mock(spec=["signed_status", "selected"])
+        with TemporaryDirectory() as directory:
+            pool = Path(directory)
+            self.assertEqual(len(observe_slots(pool, guardian, set())), 3)
+            self.assertEqual(list(observe_slots(pool, guardian, set(), numbers=range(1, 6))),
+                             [f"slot-{index}" for index in range(1, 6)])
+            slot = pool / "slot-4"
+            slot.mkdir()
+            (slot / slot_capacity.RESERVATION).mkdir()
+            self.assertEqual(observe_slots(pool, guardian, set(), reservations_only=True, numbers=range(1, 6)),
+                             {"slot-4": {"state": "unknown", "coordinator_reserved": True}})
 
     def test_three_occupied_across_branches(self):
         results = []
