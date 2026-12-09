@@ -432,7 +432,16 @@ i: gh:release.yml, <Makefile>, qa:run.py, qa:profile.py,
   <crates/native/scripts/baseline.py>;
 t: rc:, gs:test_workflows.py,
   q:release.rs, qa:README.md;
-r:seeAlso :privateRunnerFleetRecovery.
+r:seeAlso :privateRunnerFleetRecovery, :pullRequestReleaseCheckConcurrency.
+
+:pullRequestReleaseCheckConcurrency a k:;
+u: :release;
+l: 'Concurrency for pull request release checks';
+c: 'Release checks use the pull request number to group first attempts. A new first attempt in the group can cancel an earlier queued or active run. First attempts for other pull requests use different groups.';
+c: 'A rerun uses a separate group with its original run ID and its attempt number. GitHub uses the revision from the original run for the rerun.';
+i: rc:;
+t: gs:test_workflows.py;
+r:seeAlso :cliReleasePublication.
 
 :cliReleasePublication a k:;
 u: :release;

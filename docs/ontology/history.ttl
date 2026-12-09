@@ -6194,7 +6194,9 @@ ev: c:87a12f80c4c503cda4151672b512adbe39ad8615, b:crates\/domain\/src\/tasks.rs,
 :history :includes :belSupervisorUpdateDrainVerificationChange.
 
 :belSupervisorUpdateDrainVerificationChange a pr:;
-no: 152; :url <pull/152>; s: 'open';
+no: 152; :url <pull/152>; s: 'merged';
+m: c:877720d9750fc07859f3046b11519b916fdcdeb7; at: '2026-12-09T15:16:32Z'^^dt:;
+ev: c:ae84c347ef01d4c1bb83d66457a1d7813bcb39ae, c:877720d9750fc07859f3046b11519b916fdcdeb7;
 v: 'Signed 1642 records 15 Bel fixtures passing against upstream 2aeaf930 after adding the post-cleanup runner_exited heartbeat. Signed 1644 separately records a real pristine Noble ARM64 failure on the previous operator while the job held its post phase. The package upgrade restarted the supervisor and interrupted post before cleanup. Qualification of the protected guest and ordinary fleet rollout remains pending.';
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1640>, <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1643>;
 ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1607>;
@@ -6244,3 +6246,25 @@ n: 'Use a separate child process for the active and post-job phases. The worker 
 ev: qa:bel_offline_supervisor.py, qa:test_bel_offline_supervisor.py,
   <https://github.com/Epiphytic/.github/commit/2aeaf930657e515769c5c6742a39d38488e1c528>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/bel-supervisor-update-drain-verification/turns?after=1637>.
+
+:history :includes :pullRequestReleaseCheckConcurrencyChange.
+
+:pullRequestReleaseCheckConcurrencyChange a :Change;
+l: 'Cancel superseded first attempts for pull request release checks';
+i: 'ci-superseded-pr-release-checks';
+on: rl:, :pullRequestReleaseCheckConcurrency, rg:;
+n: 'GitHub created the first attempt of run 48336743273 for PR 157 on December 9, 2026 at 15:28:29 UTC. Three jobs from the first attempt of run 48335852331 continued until 15:32:57, 15:33:27 and 15:34:01 UTC. GitHub recorded the cancellation of two Linux x64 jobs at 15:39:00 UTC.';
+n: 'Add workflow concurrency to Release checks. The workflow uses one group per pull request for first attempts. Each rerun has a separate group.';
+v: 'The new workflow test fails on the base revision because the concurrency configuration is missing. Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts. The tests check the concurrency expressions for Release checks and the per-SHA concurrency configuration for the CLI release workflow.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check both repository graphs.';
+n: 'The cited GitHub runs show the original incident. Live checks of the new policy are pending. Check two first attempts for one pull request and a rerun of the earlier revision after integration publishes the candidate.';
+ev: <pull/157>, <actions/runs/48335852331/attempts/1>, <actions/runs/48336743273/attempts/1>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/ci-superseded-pr-release-checks>,
+  rc:, rel:, ci:test_workflows.py, st:, ht:, ot:.
+
+:groupFirstReleaseChecksByPullRequest a d:;
+l: 'Use a separate concurrency group for each release check rerun';
+in: :pullRequestReleaseCheckConcurrencyChange;
+on: :pullRequestReleaseCheckConcurrency;
+n: 'Use the pull request number for first attempts. Use the run ID and attempt number for reruns. This lets an operator rerun checks for an earlier revision while first attempts use the pull request group.';
+ev: rc:, ci:test_workflows.py.
