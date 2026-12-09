@@ -10,7 +10,6 @@ import stat
 import sqlite3
 import subprocess
 import tempfile
-import uuid
 
 PROTOCOL = "detached-review-v1"
 ENABLED = "TIXOLOGY_SUPERVISED_HANDOFF"
@@ -42,10 +41,10 @@ def checkpoint(archive, workspace, binding, head=None, *, limit=256 * 1024 * 102
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("checkpoint archive must be private and user-owned")
 
-    def git(*args, capped=False, cwd=workspace):
+    def git(*args, capped=False, cwd=workspace, env=None):
         def limit_file():
             resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
-        result = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True,
+        result = subprocess.run(["git", *args], cwd=cwd, env=env, text=True, capture_output=True,
                                 stdin=subprocess.DEVNULL, timeout=30,
                                 preexec_fn=limit_file if capped else None)
         if result.returncode:
@@ -56,7 +55,7 @@ def checkpoint(archive, workspace, binding, head=None, *, limit=256 * 1024 * 102
     ticket, generation = binding["ticket"], binding["generation"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ticket) or not re.fullmatch(r"[0-9a-f]{64}", generation):
         raise ValueError("invalid claim identity for checkpoint archive")
-    if git("status", "--porcelain"):
+    if git("--no-optional-locks", "status", "--porcelain"):
         raise ValueError("checkpoint handoff requires a clean worktree")
     head = head or git("rev-parse", "HEAD")
     if not re.fullmatch(r"[0-9a-f]{40}", head) or git("cat-file", "-t", head) != "commit":
@@ -68,21 +67,28 @@ def checkpoint(archive, workspace, binding, head=None, *, limit=256 * 1024 * 102
         directory.mkdir(mode=0o700, exist_ok=True)
         private(directory)
     bundle = directory / f"{head}.bundle"
+    local_vars = git("rev-parse", "--local-env-vars").splitlines()
+    isolated_env = {key: value for key, value in os.environ.items() if key not in local_vars}
+    init_bare = ("init", "--bare", "--quiet", "--template=", "--object-format=sha1")
     if not bundle.exists():
-        ref = f"refs/tixology/handoff/{uuid.uuid4().hex}"
-        git("update-ref", ref, head)
-        try:
-            with tempfile.TemporaryDirectory(prefix=".checkpoint-", dir=directory) as temporary:
-                draft = Path(temporary) / "checkpoint.bundle"
-                git("bundle", "create", str(draft), ref, capped=True)
-                git("bundle", "verify", str(draft))
-                draft.chmod(0o600)
-                try:
-                    os.link(draft, bundle)
-                except FileExistsError:
-                    pass
-        finally:
-            git("update-ref", "-d", ref, head)
+        objects = Path(git("rev-parse", "--path-format=absolute", "--git-path", "objects"))
+        with tempfile.TemporaryDirectory(prefix=".checkpoint-", dir=directory) as temporary:
+            repo = Path(temporary) / "git"
+            git(*init_bare, str(repo), cwd=temporary, env=isolated_env)
+            # Keep the ref and all writes private. Git reads source objects through
+            # a fixed relative alternate, even if the source path contains a newline.
+            (repo / "source-objects").symlink_to(objects, target_is_directory=True)
+            (repo / "objects/info/alternates").write_text("../source-objects\n", encoding="ascii")
+            ref = "refs/tixology/handoff/checkpoint"
+            git("update-ref", ref, head, cwd=repo, env=isolated_env)
+            draft = Path(temporary) / "checkpoint.bundle"
+            git("bundle", "create", str(draft), ref, cwd=repo, env=isolated_env, capped=True)
+            git("bundle", "verify", str(draft), cwd=repo, env=isolated_env)
+            draft.chmod(0o600)
+            try:
+                os.link(draft, bundle)
+            except FileExistsError:
+                pass
     info = bundle.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
             or info.st_mode & 0o077 or not 0 < info.st_size <= limit):
@@ -91,9 +97,9 @@ def checkpoint(archive, workspace, binding, head=None, *, limit=256 * 1024 * 102
     if len(refs) != 1 or refs[0].split()[0] != head:
         raise ValueError("checkpoint bundle does not contain exactly the selected head")
     with tempfile.TemporaryDirectory(prefix=".verify-", dir=directory) as temporary:
-        git("init", "--bare", "--quiet", cwd=temporary)
-        git("bundle", "unbundle", str(bundle), cwd=temporary)
-        if git("cat-file", "-t", head, cwd=temporary) != "commit":
+        git(*init_bare, cwd=temporary, env=isolated_env)
+        git("bundle", "unbundle", str(bundle), cwd=temporary, env=isolated_env)
+        if git("cat-file", "-t", head, cwd=temporary, env=isolated_env) != "commit":
             raise ValueError("checkpoint cannot be independently restored")
     digest = hashlib.sha256()
     with bundle.open("rb") as content:

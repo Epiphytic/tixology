@@ -1,5 +1,6 @@
 """Verify worker signing through Codex's configured command executor."""
 
+from collections import Counter
 import json
 from pathlib import Path
 import subprocess
@@ -113,7 +114,34 @@ def exchange(process, method, params=None, request_id=None):
     raise SigningPreflightBlocked("Codex command executor did not respond")
 
 
-def signing_preflight(binary, host, env=None):
+def verify_worker_hooks(process, cwd):
+    failure = "Codex worker hooks are unavailable; check agent-turn and review its hooks in Codex"
+    plugin = Path(__file__).resolve().parents[1]
+    try:
+        response = exchange(process, "hooks/list", {"cwds": [str(cwd)]}, 3)
+        [entry] = response["data"]
+        if Path(entry["cwd"]).resolve() != cwd or entry["errors"]:
+            raise ValueError
+        hooks = [hook for hook in entry["hooks"]
+                 if hook["source"] == "plugin" and hook.get("pluginId") == "agent-turn@tixology"]
+        if any(hook["enabled"] is not True or hook["trustStatus"] != "trusted" for hook in hooks):
+            raise ValueError
+        [source] = {Path(hook["sourcePath"]).resolve() for hook in hooks}
+        manifest = (plugin / "hooks/hooks.json").read_bytes()
+        if (source.name != "hooks.json" or source.parent.name != "hooks"
+                or source.read_bytes() != manifest
+                or (source.parent.parent / "plugin.json").read_bytes() != (plugin / "plugin.json").read_bytes()):
+            raise ValueError
+        definitions = json.loads(manifest)["hooks"]
+        expected = Counter({event.lower(): sum(len(group["hooks"]) for group in groups)
+                            for event, groups in definitions.items()})
+        if Counter(hook["eventName"].lower() for hook in hooks) != expected:
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise SigningPreflightBlocked(failure) from None
+
+
+def signing_preflight(binary, host, env=None, *, worker_hooks=False):
     if Path(host[0]).name != "codex":
         return
     command = probe_command(host)
@@ -157,6 +185,8 @@ def signing_preflight(binary, host, env=None):
                     }, request_id)
                     if type(result.get("exitCode")) is not int or result["exitCode"] != 0:
                         raise SigningPreflightBlocked(failure)
+                if worker_hooks:
+                    verify_worker_hooks(process, Path.cwd().resolve())
             finally:
                 timer.cancel()
                 process.kill()

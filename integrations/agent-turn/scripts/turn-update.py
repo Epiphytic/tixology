@@ -12,6 +12,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 
 from activity import FLUSH_SECONDS, flush_bound
@@ -23,10 +24,19 @@ from tix_command import (
 from trace_context import (
     PROJECT, PREFIX, delivery_environment, event_environment, record_deliveries, saved_selectors,
 )
-from turn_binding import identifier, read_binding
+from turn_binding import identifier, own_regular_file, read_binding, remove_status_hint, replaceable_hint
 
 
 DELIVERY_LOCK_EVENTS = ("contended", "recovered", "exhausted")
+STATUS_TOTAL_SECONDS = 25
+STATUS_MAX_PAGES = 1000
+STATUS_HINT_MAX_BYTES = 64 * 1024
+
+
+class OutboxBindingMismatch(ValueError):
+    def __init__(self, stored):
+        super().__init__("outbox belongs to a different claim or profile")
+        self.stored = stored
 
 
 def host_turn(event):
@@ -90,7 +100,169 @@ def bind_outbox(database, binding, selection):
         if entry is None:
             database.execute("INSERT INTO binding VALUES (?)", (identity,))
         elif entry[0] != identity:
-            raise ValueError("outbox belongs to a different claim or profile")
+            raise OutboxBindingMismatch(entry[0])
+
+
+def load_status_hint(path, pin):
+    """Return an untrusted scan position. Any defect selects a fresh scan."""
+    try:
+        # O_NONBLOCK keeps a FIFO from blocking open(). Only a small private
+        # regular file is read.
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(descriptor)
+            if not own_regular_file(info) or info.st_size > STATUS_HINT_MAX_BYTES:
+                return 0, {}
+            data = os.read(descriptor, STATUS_HINT_MAX_BYTES + 1)
+        finally:
+            os.close(descriptor)
+        if len(data) > STATUS_HINT_MAX_BYTES:
+            return 0, {}
+        hint = json.loads(data.decode("utf-8"))
+        scanned, candidates = hint["scanned"], hint["candidates"]
+        if (hint["pin"] != pin or type(scanned) is not int or scanned < 0
+                or any(type(after) is not int or after < 0 for after in candidates.values())):
+            return 0, {}
+        return scanned, candidates
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 0, {}
+
+
+def save_status_hint(path, pin, scanned, candidates):
+    """Store an optional hint. A failure here never affects reconciliation."""
+    if not replaceable_hint(path):
+        return
+    try:
+        descriptor, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    except OSError:
+        return
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(dict(pin=pin, scanned=scanned, candidates=candidates), stream)
+        if replaceable_hint(path):
+            os.replace(temporary, path)
+            return
+    except OSError:
+        pass
+    # Only the unique file created above is removed.
+    try:
+        os.unlink(temporary)
+    except OSError:
+        pass
+
+
+def reconcile_status(database, path, binding, selection, mismatch):
+    """Verify an old named-profile journal without transferring its write authority."""
+    old_selection, old_binding = json.loads(mismatch.stored)
+    if (selection[0] != "pointer" or old_binding != binding
+            or not isinstance(old_selection, list) or len(old_selection) != 2
+            or old_selection[0] != "profile" or not isinstance(old_selection[1], str)
+            or not old_selection[1].strip()):
+        raise mismatch
+    bound = read_binding(path, activity=True)
+    if (any(bound.get(key) != value for key, value in binding.items())
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", bound["ticket"])
+            or not bound.get("origin") or not bound.get("generation")
+            or bound.get("signer") != selection[3]
+            or any(os.environ.get("TIXOLOGY_" + key.upper(), bound[key]) != bound[key]
+                   for key in ("origin", "project"))):
+        raise mismatch
+
+    # Each signed call gets its own recovery limit inside one total limit.
+    # worker_loop stops this hook after 30 s, so the total stays below that.
+    total = time.monotonic() + STATUS_TOTAL_SECONDS
+    command = [tix_binary(), "--origin", bound["origin"], "--project", bound["project"]]
+
+    def verify(*args):
+        deadline = min(recovery_deadline(), total)
+        result = subprocess.run([*command, *args], stdin=subprocess.DEVNULL, text=True,
+                                capture_output=True, **recovery_options(deadline))
+        if result.returncode:
+            raise ValueError("could not verify the retained outbox with the selected signer")
+        return result.stdout
+
+    def verify_generation():
+        current = json.loads(verify("status", bound["ticket"]))
+        fields = ("id", "status", "claimant", "generation")
+        if tuple(current.get(field) for field in fields) != (
+                bound["ticket"], "claimed", bound["signer"], bound["generation"]):
+            raise mismatch
+
+    # Use a single snapshot for the frozen payloads and their delivery markers.
+    with database:
+        database.execute("BEGIN")
+        rows = database.execute("SELECT turn_id, state, delivery, payload FROM updates ORDER BY rowid").fetchall()
+        if (not rows or database.execute("SELECT 1 FROM completion_request").fetchone()
+                or database.execute("SELECT 1 FROM handoff WHERE armed != 0").fetchone()):
+            raise ValueError("retained outbox has no informational evidence or has a release intent")
+        expected = {}
+        for turn_id, state, delivery, encoded in rows:
+            payload = json.loads(encoded)
+            comment = identifier(payload, "comment")
+            if (state is not None or delivery != "accepted"
+                    or payload != {**binding, "turn_id": turn_id, "comment": comment}):
+                raise ValueError("retained outbox has an ineligible turn update")
+            expected[turn_id] = comment
+
+        verify("session", "check")
+        if verify("pubkey").strip() != bound["signer"]:
+            raise mismatch
+        verify_generation()
+        intake = json.loads(verify("request", "GET", f"/tasks/{bound['ticket']}/intake"))
+        if (intake.get("project"), intake.get("ticket"), intake.get("claim_id")) != (
+                bound["project"], bound["ticket"], bound["claim"]):
+            raise mismatch
+
+        # The hint only selects which signed pages to read. Every match below
+        # comes from a page read in this call, and a hint that fails to lead
+        # to its receipt restarts the scan from the first page.
+        hint = path.with_suffix(path.suffix + ".status-hint")
+        pin = hashlib.sha256(json.dumps([bound, [row[0] for row in rows], [row[3] for row in rows]],
+                                        sort_keys=True).encode()).hexdigest()
+        scanned, candidates = load_status_hint(hint, pin)
+        found = {}
+
+        def read_page(after):
+            page = json.loads(verify("comments", bound["ticket"], "--after", str(after)))
+            for receipt in page["updates"]:
+                turn_id = receipt.get("turn_id")
+                if (turn_id in expected and receipt.get("kind") == "turn_update"
+                        and receipt.get("task_id") == bound["ticket"]
+                        and receipt.get("owner") == bound["signer"]
+                        and receipt.get("claim_id") == bound["claim"]
+                        and receipt["state"] is None and "review_ready" not in receipt
+                        and receipt.get("comment") == expected[turn_id]):
+                    del expected[turn_id]
+                    found[turn_id] = after
+            return page
+
+        for turn_id, after in candidates.items():
+            if turn_id in expected:
+                read_page(after)
+        if any(turn_id in expected for turn_id in candidates):
+            scanned = 0
+        after, fresh = scanned, scanned == 0
+        for _ in range(STATUS_MAX_PAGES):
+            if not expected:
+                break
+            page = read_page(after)
+            if not expected:
+                break
+            cursor = page["next_cursor"]
+            if cursor is None and not fresh:
+                after, fresh = 0, True
+                continue
+            if type(cursor) is not int or cursor <= after or cursor != page["cursor"]:
+                raise ValueError("signed receipts do not match every retained turn update")
+            after = cursor
+            save_status_hint(hint, pin, after, found)
+        if expected:
+            raise ValueError("signed receipts do not match every retained turn update")
+        # Intake identifies the live claim ID. Status checks on both sides
+        # rule out combining an intake from one lease with another generation.
+        verify_generation()
+    remove_status_hint(hint)
+    return [dict(turn_id=turn_id, state=state, delivery=delivery) for turn_id, state, delivery, _ in rows]
 
 
 def request_completion(database, comment):
@@ -403,7 +575,13 @@ def run(mode, comment, evidence=None):
         return read_review_status(binding, comment)
     os.umask(0o077)
     with closing(sqlite3.connect(path.with_suffix(path.suffix + ".sqlite3"), timeout=8)) as database:
-        bind_outbox(database, binding, selection)
+        try:
+            bind_outbox(database, binding, selection)
+        except OutboxBindingMismatch as mismatch:
+            if mode != "status":
+                raise
+            print(json.dumps(reconcile_status(database, path, binding, selection, mismatch)))
+            return 0
         if mode == "comments":
             event = json.load(sys.stdin)
             print(json.dumps(notify_comments(database, binding, event, deadline)))
