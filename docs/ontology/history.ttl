@@ -5539,7 +5539,9 @@ ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot1-detached-r
 
 :rejectedDetachedReviewRecoveryChange a pr:;
 l: 'fix(workflow): recover rejected handoffs on an acknowledged revision';
-no: 125; :url <pull/125>; s: 'open'; ev: <pull/125/files>, <pull/123>, c:1b2912196925f3c7628cd3b7f862ae6dee0b1540, c:b9d06c820a921c02fa22ea8e0ec9bf4c8e83762f;
+no: 125; :url <pull/125>; s: 'merged'; m: c:9f43a8079243aba85f6f889968b3e71c37778b2f; at: '2026-12-09T09:30:39Z'^^dt:;
+n: 'PR 125 incorporated PR 123 at 221bb5b. Its reviewed head b73659e merged into the PR 123 feature branch. The combined branch preserves the baseline receipt evidence and qualifies the replacement submission under the revised service contract.';
+ev: c:221bb5b66bf2b5fe27c8710d60f00d0824a22450, c:b73659ef37066c07d607b7a5e48571d3a13d505f; ev: <pull/125/files>, <pull/123>, c:1b2912196925f3c7628cd3b7f862ae6dee0b1540, c:b9d06c820a921c02fa22ea8e0ec9bf4c8e83762f;
 i: 'pool-slot1-detached-receipt-held-20261209-e420cb1b';
 f: :legacyChangesRequestedDetachedHoldChange, :slot1DetachedReplayEvidenceChange,
   :slot3RetainedHostExitQualification, :slot1DetachedReceiptHeldQualification;
@@ -5552,7 +5554,7 @@ n: 'The launcher records the original operation, the checks and the proposed rep
 n: 'This change also records the verified merge commits and times of PR 105 and PR 110.';
 v: 'Run rejected_head_replay_keeps_exact_lease_until_acknowledged_replacement from the claim_review suite with TIXOLOGY_TEST_URL set to the disposable native SQLite host. Repeat with local workerd. Before the fix, the fixture received a generic revision conflict after the coordinator proposal. After the fix, both hosts passed the claim_review, claimed_revisions and detached_claim_review suites. Each host passed 15 tests.';
 n: 'PR 123 records the earlier response when revision 3 is pending and the retained signer submits the rejected revision 2 head. PR 125 changes that response from the generic work revision conflict to the specific legacy artifact rejection. Both cases leave the claim in place with no new receipt.';
-v: 'An independent qualification of the exact product tree at 1b29121 reproduced the new service case failing against dd364f6 on both SQLite and workerd. With the implementation, 7 claim review, 6 claimed revision and 2 detached claim review cases passed per host. All 91 plugin adapter cases passed. The new positive recovery test failed on the baseline because its recovery option was absent.';
+v: 'An independent qualification of the exact product tree at 1b29121 reproduced the new service case failing against dd364f6 on both SQLite and workerd. With the implementation, 7 claim review, 2 claimed revision and 6 detached claim review cases passed per host. All 91 plugin adapter cases passed. The new positive recovery test failed on the baseline because its recovery option was absent.';
 v: 'The coordinator ran the combined qualification at f9e776c with the reconciled detached receipt fixture. All 115 cases passed on native SQLite and all 115 passed on local workerd.';
 ev: c:f9e776ca1f7864c7ebe444f798bca160c59cfb8f;
 v: 'The pinned PR 123 test passed on the native SQLite and local workerd hosts at 9fe92d455b199d8cd4d508e68530ecb3c806873d. The same test failed at line 133 on the native SQLite and local workerd hosts at b9d06c820a921c02fa22ea8e0ec9bf4c8e83762f. The test expected detached review ticket revision is no longer current. Each host returned legacy review requires a new artifact head.';
