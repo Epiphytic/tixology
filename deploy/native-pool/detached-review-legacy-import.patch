@@ -1,0 +1,10 @@
+diff --git a/review/implementation.py b/review/implementation.py
+--- a/review/implementation.py
++++ b/review/implementation.py
+@@ -8,5 +8,6 @@
+ from pathlib import Path
+ import re
+ import subprocess
++import sys
+ import tempfile
+ import time

@@ -1,0 +1,51 @@
+diff --git a/review/implementation.py b/review/implementation.py
+--- a/review/implementation.py
++++ b/review/implementation.py
+@@ -473,8 +473,12 @@
+                 return
+         event("local_review_started",ticket=ticket,slot=slot,head=head,base=base)
+         with (nullcontext(hosted_tree) if hosted_tree is not None else local_review_tree(head)) as tree:
+-            test=subprocess.run(["cargo","test","--locked","--manifest-path","qa/Cargo.toml","--test","repository_ontology"],
+-                  cwd=tree,env=ENV,timeout=600,capture_output=True,text=True)
++            if detached_operation:
++                config = detached_reviewer.read(HOME.parent / "detached-review-archive.json")
++                test = detached_reviewer.ontology_test(tree, config["verification_image"])
++            else:
++                test=subprocess.run(["cargo","test","--locked","--manifest-path","qa/Cargo.toml","--test","repository_ontology"],
++                      cwd=tree,env=ENV,timeout=600,capture_output=True,text=True)
+             (HOME/f"local-{ticket}-{head}.ontology.log").write_text(test.stdout+test.stderr)
+             prompt=(f"Independently review the exact local Tixology build {head} against base {base}. "
+                     f"Required ontology test exit was {test.returncode}. Read the actual diff, run relevant tests, "
+@@ -483,9 +487,14 @@
+                     "Respond strict JSON decision approve or changes and concrete reason. Signed builder evidence: "+
+                     json.dumps({"ticket":ticket,"comment":marker.get("comment"),"open_review_findings":review_findings(ticket)}))
+             isolated=[] if hosted_tree is None else ["--safe-mode","--setting-sources","user","--strict-mcp-config"]
+-            answer=run([CLAUDE,*isolated,"-p","--permission-mode","auto","--no-session-persistence","--tools","Read,Grep,Glob,Bash",
+-                   "--allowedTools","Read","Grep","Glob","Bash(git diff *)","Bash(git show *)","Bash(cargo test *)","Bash(python3 -m unittest *)",
+-                   "--",prompt],tree,timeout=900)
++            if detached_operation:
++                answer = detached_reviewer.inspect_diff(
++                    run, CLAUDE, tree, base, head,
++                    prompt.replace("Read the actual diff, run relevant tests,", "Read the supplied diff,"))
++            else:
++                answer=run([CLAUDE,*isolated,"-p","--permission-mode","auto","--no-session-persistence","--tools","Read,Grep,Glob,Bash",
++                       "--allowedTools","Read","Grep","Glob","Bash(git diff *)","Bash(git show *)","Bash(cargo test *)","Bash(python3 -m unittest *)",
++                       "--",prompt],tree,timeout=900)
+             verdict=json.loads(answer.strip().removeprefix("```json").removesuffix("```").strip())
+             if verdict.get("decision") not in {"approve","changes"} or not verdict.get("reason"):
+                 raise ValueError("invalid review result")
+@@ -685,4 +694,6 @@
+ def main():
+     checkpoint_config = HOME.parent / "detached-review-archive.json"
+-    archive = Path(json.loads(checkpoint_config.read_text())["checkpoint_parent"]).resolve(strict=True)
++    config = detached_reviewer.read(checkpoint_config)
++    archive = Path(config["checkpoint_parent"]).resolve(strict=True)
++    workspace = Path(config["sandbox_workspace"]).resolve(strict=True)
+     reviewer_preflight()
+@@ -702,5 +712,5 @@
+                     if key not in work:
+                         work[key] = pool.submit(detached_reviewer.review, sys.modules[__name__],
+-                                                project, ticket, archive)
++                                                project, ticket, archive, workspace)
+                         last_detached = ticket
+                         break
