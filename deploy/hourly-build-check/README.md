@@ -149,3 +149,47 @@ configuration. Restore that backup to get the exact previous file. If the
 install created the configuration file, this restore removes the file.
 Backups from a regular install keep the current configuration in place
 during restore.
+
+## Set the watchdog schedule
+
+The watchdog uses minute field `2-59/5`. It checks every five minutes.
+After a successful check, it waits for the next hour. After an incomplete
+check, it waits until the retry time. It uses `launchctl kickstart` without
+`-k` to keep an active job running.
+
+1. As the job user, save a copy of the current crontab in a private
+   directory. Keep this copy for restore. If the user has no crontab,
+   use an empty file for the copy. Stop if the read fails for another
+   reason.
+2. Set `watchdog_command` to the exact command text after the five
+   schedule fields. Include the output redirection. For a new entry,
+   use the installed `cron-check.py` and its absolute path.
+3. Use `upgrade` for the existing minute-12 entry. Use `provision` if
+   there is no watchdog entry.
+
+   ```sh
+   /usr/bin/python3 -B deploy/hourly-build-check/watchdog-crontab.py \
+     upgrade "$watchdog_command" < "$before" > "$candidate"
+   ```
+
+4. Check that the command succeeded. Compare the candidate with the copy.
+5. Read the crontab again. If its contents changed, make a new candidate.
+6. Install the candidate with `crontab "$candidate"`. Read the crontab
+   again to verify the installed entry.
+
+For restore, save the current crontab to a private file. Use the copy
+from before the change as `$before`.
+
+```sh
+/usr/bin/python3 -B deploy/hourly-build-check/watchdog-crontab.py \
+  restore "$watchdog_command" --previous "$before" < "$current" > "$candidate"
+```
+
+Compare the candidate with the current crontab. Follow the same read,
+install, and verification steps. The restore changes only the watchdog
+entry. The script reports an error if it finds multiple watchdog entries
+or an unexpected watchdog command or schedule.
+
+Run `/usr/bin/python3 -B qa/hourly_watchdog.py` to test the schedule
+changes and retry times with private crontab files and a fake
+`launchctl`.

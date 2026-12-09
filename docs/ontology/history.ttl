@@ -5564,15 +5564,42 @@ n: 'One productive slot does not show that the pool is full. Keep a partly fille
 ev: <blob/main/deploy/hourly-build-check/supervision.py>, <blob/main/deploy/hourly-build-check/native_pool.py>,
   qa:hourly_strict_occupancy.py.
 
+:history :includes :hourlyVerifierWatchdogUpgradeChange.
+
+:hourlyVerifierWatchdogUpgradeChange a pr:;
+l: 'fix(ops): install and restore the hourly watchdog retry cadence';
+n: 'This update incorporates PR 122 at its merge into the PR 116 base branch. Separately, PR 124 merged into the PR 118 feature branch as 74d287d3431ad3575b9ebe8a8a218b24b2bc286f at 2026-12-09T08:57:41Z. The Phase P source and its PR node remain on that branch.';
+ev: <pull/124>, c:74d287d3431ad3575b9ebe8a8a218b24b2bc286f;
+no: 126; :url <pull/126>; s: 'open'; ev: <pull/126/files>, <pull/116>, c:5143fd80964c0e575659a54d00250789b4a650f4;
+n: 'The branch targets PR 116. The isolated tests exercise schedule transformation, restore and launch decisions. Actual operator crontab installation and a successful scheduled invocation require separate evidence.';
+i: 'hourly-verifier-watchdog-upgrade';
+f: :hourlyBuildSupervisionChange;
+on: :hourlyVerifierWatchdog, :hourlyBuildSupervision, rg:;
+n: 'The watchdog entry ran once an hour at minute 12. A retry could become due between scheduled starts. The tool changes the watchdog entry to 2-59/5. The existing hourly build check code controls when the check starts.';
+n: 'The tool uses crontab snapshots to prepare the new crontab. Restore keeps unrelated data from the current crontab snapshot. The fixture checks the crontab data and uses a substitute launchctl command.';
+v: 'Run python3 -B qa/hourly_watchdog.py. Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology.';
+ev: <https://tix.dev.epiphytic.org/projects/tixology/tasks/hourly-verifier-watchdog-upgrade>,
+  <blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+  <blob/main/deploy/hourly-build-check/cron-check.py>,
+  <blob/main/deploy/hourly-build-check/README.md>, qa:hourly_watchdog.py, st:, ht:, ot:.
+
+:keepOneHourlyVerifierWatchdog a d:;
+l: 'Use the existing watchdog and the existing launchd job';
+in: :hourlyVerifierWatchdogUpgradeChange;
+on: :hourlyVerifierWatchdog;
+n: 'Change only the frequency of the existing watchdog entry. Keep the retry time from the hourly build check. The watchdog uses launchctl kickstart without the -k option.';
+ev: <blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+  <blob/main/deploy/hourly-build-check/cron-check.py>, qa:hourly_watchdog.py.
+
 :history :includes :hourlyProjectQueueSummaryChange.
 
 :hourlyProjectQueueSummaryChange a pr:;
 l: 'feat(ops): verify completed queues through the signed project summary';
-no: 122; :url <pull/122>; s: 'open'; ev: <pull/122/files>, c:4f5d49508846aa8b364d5934ef95b72ee585c338;
+no: 122; :url <pull/122>; s: 'merged'; m: c:1890767ef03309507a6db9fb940c028a545eb44b; at: '2026-12-09T08:57:40Z'^^dt:; ev: <pull/122/files>, c:4f5d49508846aa8b364d5934ef95b72ee585c338;
 f: :hourlyBuildSupervisionChange;
 on: :hourlyProjectQueueEvidence, :hourlyBuildSupervision, :agentWorkflows, rg:;
 n: 'PR 122 targets the PR 116 feature branch. The signed client checkpoint 4f5d495 includes 54a7b41, the SQLite journal-lock correction following 307101f. At reconciliation, GitHub showed PR 116 open against main at dd364f68b651d88397f98970a25145b39d4de4d2.';
-n: 'The service endpoint is in draft PR 120 at 87a12f80c4c503cda4151672b512adbe39ad8615. The dev service needs this endpoint before the observer can get queue evidence there. Review and integration of this observer change are pending.';
+n: 'The service endpoint is in draft PR 120 at 87a12f80c4c503cda4151672b512adbe39ad8615. The dev service needs this endpoint before the observer can get queue evidence there. The observer change merged into the PR 116 branch.';
 n: 'The task tree can have several top-level nodes and no node at /task/. The observer replaces the subtree export and per-tix status reads with one signed read of the full project queue. The read requires current access to /task/. The check continues to require productive work in each configured slot when it uses worker activity as evidence.';
 n: 'The installer at 901ac81 accepts an explicit dev queue reader during setup or upgrade, keeps other settings, verifies the backup for restore, and rolls back managed files if installation fails before the configuration is committed.';
 ev: c:901ac816d22bf693595bb8e6af6e3eaae4424ce3;
