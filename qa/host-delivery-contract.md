@@ -223,12 +223,8 @@ canary in plain text and in JSON and verifies that the scan finds each.
 | Codex OTLP | Three `codex.api_request` records had attempt attributes. None had an `inference_call_id` or a `thread_id` and `turn_id` pair. In one run, two of four `codex.agent_communication` records had a sender thread, a receiver thread and a communication ID. In another run, one of two had all three fields. The test checks that at least one record has all three fields. The prompt event contained no prompt canary. Two OTLP records in the observed run carried the handoff canary with `otel.log_user_prompt=false`. Codex OTLP can contain handoff text. The projected records contained zero fixture canaries. These OTLP records provided no assembled request fields or exact join between the handoff and an inference attempt. [Codex telemetry settings](https://developers.openai.com/codex/config-advanced#observability-and-telemetry) |
 | Codex native child delivery | In the same run, the custom loopback Responses provider received three requests. It verified the synthetic child handoff and the child-to-parent thread and turn link. The provider route supplied neither the full attached child context nor an inference attempt ID. |
 
-Phase P still needs an approved full-tool Claude loopback fixture. It must
-show native child delivery, join each child request attempt to its parent
-handoff, and compare the ordered child context. Codex still needs an
-approved managed-provider first receiver with the required order, correlation
-and privacy properties. This work covered the custom loopback provider.
-The fixture uses no development or production tix.
+These observations apply to the original PR 118 fixture. The native-child
+fixture below adds the Claude handoff join and the Codex model-hook join.
 
 ### Run the checks
 
@@ -288,6 +284,123 @@ projected bytes. Fields from the host can change the byte counts.
 
 The independent Claude Opus review of `794d89b` ran the synthetic tests.
 It found gaps in the route claim, privacy checks, measurement reproduction
-and authentication evidence. It did not run the installed hosts. Independent
-review of the revised checks and reconciliation of both repository ontologies
-are pending.
+and authentication evidence. It did not run the installed hosts. The
+history ontology records the subsequent review of `a599e31`.
+
+## Native child delivery
+
+The follow-up to PR 118 uses Claude Code 2.1.332 and Codex CLI 0.174.0
+on macOS. It starts each client with a new profile. Each model provider
+and collector listens on loopback. The model responses contain only
+synthetic text and a synthetic child call.
+
+Run these commands from the repository root. The scripts need Python
+and the two installed clients. Use `--executable` to select a client
+binary. Each command emits one JSON summary for each mode. A failed
+check gives a nonzero exit status.
+
+```sh
+python3 -B qa/native_child_delivery.py claude all
+python3 -B qa/native_child_delivery.py codex all
+TIX_RUN_CLAUDE_TELEMETRY=1 TIX_RUN_CODEX_DELIVERY_PROBE=1 python3 -B qa/test_native_child_delivery.py -v
+```
+
+The original PR 118 head (`5fc2aaa`) gave three red results. Its bare
+Claude probe completed its requests and observed zero child body events.
+Its body comparator accepted the same request and provider blocks when
+a synthetic response had a different child agent ID and the same prompt
+and session IDs. Its projector kept approved fixture plaintext.
+
+From that revision, run the checks below. Each check must print `False`
+on the baseline. The commands use only the original loopback provider
+and synthetic records.
+
+```sh
+PYTHONPATH=qa python3 -B - <<'PY'
+import json
+from host_telemetry_probe import PROMPT, compare_delivery, fixture, project_input
+
+report = fixture("inline")
+assert report["exit"] == 0
+print("native child:", report["comparison"]["child_request_events"] == 1)
+blocks = [{"role": "user", "redacted": "tool_payload"}]
+request = {"event": "api_request_body", "request_body_id": "a", "blocks": blocks,
+           "agent_id": "child", "session.id": "s", "prompt.id": "p"}
+response = request | {"event": "api_response_body", "request_id": "r", "agent_id": "other"}
+print("reject mismatched child:",
+      not compare_delivery([request, response], {"r": {"blocks": blocks}})
+      ["projected_inputs_match_provider"])
+body = json.dumps({"messages": [{"role": "user", "content": PROMPT}]})
+print("discard plaintext:", json.dumps(PROMPT)[1:-1] not in json.dumps(project_input(body)))
+PY
+```
+
+The Claude provider receives a parent request, a child request and a parent
+continuation. The parent requests offer only `Agent`. The child request
+offers no tools. The collector joins three request-body events with three
+response-body events by `request_body_id`. The response events join distinct
+provider receipts by `request_id`. The collector and provider agree on
+ordered roles and digests of approved fixture text. The parent markers
+occupy complete blocks. The child rule occupies part of a system block.
+The multiline child submission occupies a complete user block. The
+continuation has redaction markers for assistant tool input and user tool
+output.
+
+The Claude child request, response and completion have the same agent ID.
+The child shares the parent session and prompt IDs. The parent decision
+matches the first provider response and the synthetic tool-use ID. The
+continuation tool result carries that tool-use ID and the child agent ID.
+The projector checks the result format of Claude Code 2.1.332 and keeps
+only a digest of the agent ID. Removing the child attempt fails the join.
+Changing the result agent ID on both projections also fails the join.
+The inline events alone give no root-agent-to-tool-use link.
+
+The Codex provider receives three requests, including one child request.
+The child header identifies the parent thread and turn. The provider checks
+parent rule and submission order and removes both tool payloads. It checks
+the handoff in an opaque `agent_message` item and records the fixture digest.
+The check covers this handoff and leaves the full attached child context
+unverified.
+
+Codex emits three `PreModelRequest` and three `PostModelRequest` command
+hooks. The fixture pairs these by thread, turn, request and attempt.
+The post hooks match distinct provider response IDs. The child hooks
+match the agent ID in `SubagentStart`. The provider header supplies the
+parent link. All attempts are number 1, all post hooks report completion
+and all six model hooks have a null `transcript_path`. The command hook
+projects identifiers, field names from an allowlist and status before
+export. It discards error text, unknown fields and model content.
+The hook input gives no assembled request or parent link. The Codex
+0.174.0 rollout recorder can write raw request and tool payloads.
+This fixture uses the command hook and keeps rollout tracing off.
+
+| Mode | Model requests | Accepted exports | Authentication rejections |
+| --- | ---: | ---: | ---: |
+| Claude inline | 3 | 1 | 0 |
+| Claude metadata | 3 | 1 | 0 |
+| Claude bad auth | 3 | 0 | 1 |
+| Claude bare | 1 | 1 | 0 |
+| Codex enabled | 3 | 8 | 0 |
+| Codex disabled | 3 | 0 | 0 |
+| Codex untrusted | 3 | 0 | 0 |
+| Codex bad auth | 3 | 0 | 8 |
+
+The fixture uses a read-only Claude home and workspace, disposable
+synthetic credentials and an ephemeral Codex profile with `RUST_LOG=off`.
+It disables Codex shell snapshots. With snapshots enabled, a repeat run
+found the disposable hook credential in a temporary shell snapshot file.
+It sets a closed loopback proxy for other HTTP hosts. The receiver holds
+source bytes in memory during projection and uses no spool. The final
+checks found zero fixture canaries in the projected records and scanned
+profile files. The scans cover ordinary files in both temporary
+directories, including the Codex home and workspace. The Codex scan
+omits the fixture rule file if its content is unchanged. Early source trials found
+one matching file in a writable Claude run and one in a Codex untrusted
+run with default process logging. The source trials did not identify
+the file types or the canaries that matched. The temporary profiles
+were removed.
+
+These results cover the configured listeners and scanned files. They do
+not establish host-wide egress or filesystem coverage. The native-child
+routes do not test retries or set a performance limit. Managed-provider
+delivery, a managed collector and Phase P integration remain open.
