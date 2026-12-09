@@ -313,3 +313,96 @@ The fixture uses a scripted process in place of the model. It starts the product
 Use a checkout that contains Git revisions `82d07ad` and `3e9041e`. Install Python 3.12 or later, tmux, and the Codex CLI. Run `python3 qa/test_codex_hook_upgrade.py` to test the terminal selection and receipt checks.
 
 Run `python3 qa/codex_hook_upgrade.py` to test installation and recovery on the native host. The test creates a temporary Codex home. It installs plugin version 0.11.0 and upgrades it to 0.12.0 in the same cache. It verifies each installation against its Git revision. It uses a private tmux session for native hook review and a loopback provider for the model. The test does the upgrade while the provider holds a request. Read the reported result for the in-flight turn. Run `python3 qa/codex_hook_upgrade.py --require-continuity` to require its original Stop and PostToolUse hooks to complete. Codex CLI 0.174.0 fails this last check when it removes the previous cache during the upgrade.
+
+## Bel handoff retry
+
+Get the two job records for run `48305185804`. Run the check from the repository root.
+
+```sh
+gh api repos/Epiphytic/tixology/actions/jobs/148307604785 > bel-original-job.json
+gh api repos/Epiphytic/tixology/actions/jobs/148325371060 > bel-retry-job.json
+python3 qa/bel_handoff_rerun.py bel-original-job.json bel-retry-job.json
+python3 -m unittest discover -s qa -p test_bel_handoff_rerun.py
+```
+
+Exit status 0 identifies a successful retry with all four cleanup steps.
+Exit status 1 identifies a failed retry.
+Exit status 2 identifies invalid evidence or input.
+Exit status 3 identifies a retry that is still in progress.
+Use a separate test to verify the supervisor restart policy.
+
+## Bel supervisor restart policy
+
+Use a disposable Linux guest with the same distribution and package versions as Bel.
+Record the Linux image, package versions, upstream Git revision, and generated unit files.
+Use an isolated runner and test repository for each run.
+Install the runner with the normal installer.
+Record the runner assignment, the supervisor invocation ID, and the cleanup result.
+
+| Test | Required result |
+| --- | --- |
+| Baseline package update during a job | The package update requests a restart of the Bel supervisor. The supervisor restarts before cleanup is complete. The job loses its cleanup steps. |
+| Candidate package update during a job | The package update completes. An unrelated service restarts as usual. The Bel supervisor keeps its invocation ID until the job and its cleanup are complete. |
+| Candidate package update during cleanup | The supervisor keeps its invocation ID until the runner exits and cleanup is complete. |
+| New job during drain | The supervisor completes accepted assignments. The supervisor stops new assignments during the drain. |
+| Repeated restart request | One new supervisor invocation follows the drain. The new supervisor accepts and completes a job. |
+| Unexpected supervisor exit | Recovery records the job and restart results accurately. The supervisor returns to service after recovery. |
+| Guest reboot with a pending restart | The new supervisor checks the pending request before it resumes admission. It does not repeat a restart that the reboot completed. |
+| Package update while idle | The supervisor restarts and completes a new job. |
+| Installer upgrade and rollback | The installer applies and removes the restart policy through its usual procedure. Unrelated units, repositories, and runner custody keep their configuration. |
+
+Use the distribution's package update command to start each package test.
+Keep the package log and the systemd journal.
+Compare their times with the job and cleanup records.
+
+### Package update fixture
+
+Use Ubuntu 24.04 with systemd as PID 1.
+Use the Ubuntu `needrestart` package from the 3.6-7ubuntu4 series.
+Install Python 3, a C compiler, and the standard APT and dpkg tools in the guest image.
+Start `bel-ci-supervisor.service` with the upstream installer.
+Make sure the runner is idle before you prepare the fixture.
+Run this command as root in the guest.
+
+```sh
+python3 qa/bel_package_restart.py --disposable-guest prepare
+```
+
+The fixture adds a systemd drop-in and starts an unrelated control unit.
+Both units load a library from a fixture Debian package.
+The update command replaces only that package.
+APT runs the Ubuntu `needrestart` hook in automatic mode.
+The command sends the APT log to standard error.
+Standard output contains one JSON record with the `needrestart` version, the package version, and the systemd invocation IDs before and after the update.
+
+Start a test job and keep its job step active.
+Run the update command as root before you release the job step.
+
+```sh
+python3 qa/bel_package_restart.py --disposable-guest update --expect preserved
+```
+
+On the original supervisor, the expected result is `restarted` with exit status 1.
+On the candidate, the expected result is `preserved` with exit status 0.
+Exit status 2 identifies a fixture failure.
+The unrelated unit must restart in both tests.
+Repeat the candidate update while the job is active to test a second restart request.
+Repeat the test in a fresh guest with the job in post-job cleanup.
+Keep the cleanup step active until the package update is complete.
+
+Release the job step or the cleanup step.
+Wait for the runner to exit.
+Wait for the supervisor to start again.
+Use `before.time_us` from the first update record in the next command.
+
+```sh
+python3 qa/bel_package_restart.py --disposable-guest snapshot --since-us UPDATE_TIME_US
+```
+
+The snapshot must show one supervisor start after the update request.
+Run a new job to verify admission after the restart.
+Use a fresh guest for the idle, unexpected-exit, reboot, and rollback tests.
+For the idle test, use `--expect eventual`. This command waits up to 60 seconds for the restart.
+For the reboot test, enable persistent journal storage in the guest image.
+Use the job record to verify cleanup.
+Use the Ubuntu unattended-upgrade log to verify the separate unattended update test.

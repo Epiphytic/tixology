@@ -451,7 +451,25 @@ l: 'Restore the Epiphytic private runner fleet';
 c: 'The maintainer authorizes agents to diagnose and repair the Epiphytic private runners when necessary. Use the existing local fleet configuration in the checkout of Epiphytic/.github. An agent can apply a verified repair without a new maintainer approval. Check that the fleet accepts and finishes jobs after the repair. Record the cause, verification and result on the affected tix.';
 i: <AGENTS.md#trigger-a-cli-release>;
 t: <https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml>;
-r:seeAlso :cliReleasePublication, :orgRunnerFleet, :runnerFleetRecoveryAuthorityChange, <https://github.com/Epiphytic/tixology/pull/85/files>.
+r:seeAlso :cliReleasePublication, :orgRunnerFleet, :runnerFleetRecoveryAuthorityChange, :belHandoffRetryEvidence, :belPackageRestartFixture, <https://github.com/Epiphytic/tixology/pull/85/files>.
+
+:belHandoffRetryEvidence a k:;
+u: :privateRunnerFleetRecovery;
+l: 'Check the Bel handoff retry';
+c: 'The check reads the GitHub job records for the first and second attempts of run 48305185804. It checks the job IDs, attempt numbers, Git revision and Bel runner labels. The first job must show a successful handoff test and four skipped cleanup steps. The second job passes the check only if the job, handoff test and four cleanup steps succeed.';
+c: 'The check reports the retry result. Use the separate procedure in the QA guide to test the supervisor restart policy in a disposable Linux guest.';
+i: qa:bel_handoff_rerun.py, <qa/README.md#bel-supervisor-restart-policy>;
+t: qa:test_bel_handoff_rerun.py, <https://github.com/Epiphytic/tixology/actions/runs/48305185804>;
+r:seeAlso :belSupervisorUpdateDrainVerificationChange.
+
+:belPackageRestartFixture a k:;
+u: :privateRunnerFleetRecovery;
+l: 'Observe a package restart in a disposable Ubuntu guest';
+c: 'The fixture prepares an installed Bel supervisor and a control service on Ubuntu 24.04 with systemd. It installs a test package with a shared library. The two services load the library. A local APT upgrade replaces the library and runs the installed needrestart hook. The fixture checks the installed package version and the change in the control service invocation ID. The Bel supervisor invocation ID shows whether the package update restarted the supervisor.';
+c: 'The fixture supplies the boot ID, service invocation IDs and timestamps. The snapshot command can read supervisor starts from the systemd journal. Use the QA procedure to compare this evidence with the runner assignment, job and cleanup records.';
+i: qa:bel_package_restart.py, <qa/README.md#bel-supervisor-restart-policy>;
+t: qa:test_bel_package_restart.py;
+r:seeAlso :belSupervisorUpdateDrainVerificationChange, :belHandoffRetryEvidence.
 
 :cliInstaller a k:;
 u: :release;
