@@ -1843,7 +1843,7 @@ r:seeAlso :supervisedWorkerLoop, :claimantArtifactReviewReadiness, :queue, :ordi
   doc:retained-review-claims.md, doc:slot1-detached-replay-evidence.md,
   <https://github.com/Epiphytic/tixology/pull/89/files>,
   :legacyChangesRequestedDetachedHoldChange, <https://github.com/Epiphytic/tixology/pull/101/files>,
-  :rejectedDetachedReviewRecovery, :slot1DetachedReceiptHeldQualification.
+  :rejectedDetachedReviewRecovery, :slot1DetachedReceiptHeldQualification, <https://github.com/Epiphytic/tixology/pull/123/files>.
 
 :rejectedDetachedReviewRecovery a k:;
 u: :ordinaryDetachedWorkerHandoff;
