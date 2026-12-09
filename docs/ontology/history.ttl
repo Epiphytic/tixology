@@ -5459,6 +5459,128 @@ ev: c:664c68b11e1d45e9cb6d66983c5934b36f864889;
 v: 'Run the opt-in Codex delivery probe and its reducer tests. Five measured CLI 0.174.0 runs each received three requests in 648 to 677 ms including startup and shutdown.';
 ev: <pull/95/files>, c:7a75b607ffe00e27bf7a446869d6f9855cc3e20c, qa:codex_delivery_probe.py, qa:host_delivery_contract.py, qa:test_codex_delivery_probe.py, qa:host-delivery-contract.md, st:, ht:, ot:.
 
+
+:history :includes :detachedReviewRoleEnrollmentChange.
+
+:detachedReviewRoleEnrollmentChange a pr:;
+l: 'fix(workflow): verify pool capacity and route detached reviews';
+no: 107; :url <pull/107>; s: 'open';
+on: :observeScopedNativeQueueEligibility, :observeNativeBoundHostLiveness;
+n: 'This PR integrates the scoped queue wake and host liveness corrections. Its ontology reconciliation also records the verified merge commits and times for PRs 104, 105, 109 and 111.';
+v: 'Eight cases passed on native SQLite and eight on local workerd. The two operator test groups passed 25 and 12 cases.';
+n: 'The ordinary route also requests exact grant replay. If the grant commits and its reply is lost, a retry checks the same grant and can publish the route. This uses the same request as detached enrollment.';
+v: 'The ordinary lost-reply fixture reproduced the missing route before the correction. All 26 focused operator tests passed after the correction.';
+ev: <pull/107/files>, c:2532c3160bd2df72f8ef753166253ae355c55907, c:d3e90b23215a4038e34de5e1de603495c5401bb2;
+i: 'pool-detached-role-enrollment-on-release';
+f: :ordinaryWorkerHandoffReleaseChange, :lostTixInvestigationChange;
+on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff, :exactProjectGrantReplay, :delegation, :lostTixInvestigation, rg:;
+n: 'The candidate records a detached review release for optional-beads-sync generation b224251c and operation 7489bda1. It identifies turns 891 and 894 as progress records without a generation marker. The listener required a live claim and a legacy readiness record or a generation marker. The candidate reports that the reviewer and operations grants were absent after release.';
+n: 'The candidate records restoration of both roles for the exact leaf and a signed review decision for changes. For generation c30fdaa6, the candidate identifies the marker in turn 909 as evidence that the listener enrolled both roles before release.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_routing. The candidate reports that the release-between-scans fixture failed on the previous listener because the active route was absent. It reports 11 passing tests in 0.08 s. The fixture checks a disconnect before the grant commit and a lost reply after the commit.';
+v: 'The fixture verifies both role grants and the role readbacks. It tests denial for a different scope, claim or receipt. It tests denial after reassignment and after a review decision. It also verifies the existing route and the live generation-marker path.';
+n: 'Retire a role after an interrupted grant request when the service confirms that the grant ID is absent and the local grant record does not exist. The listener can then stop the role keeper and continue retirement.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_routing qa.test_native_pool_slot_capacity. The integration worktree passed 18 tests. The retirement test checks a grant that did not commit before the route became stale.';
+v: 'Set TIXOLOGY_TEST_URL to a disposable Native SQLite or local Workerd host. Run cargo test --locked --manifest-path qa/Cargo.toml --test grant_replay. The candidate reports HTTP 409 for exact replay on the Native SQLite base and passing tests in 0.42 s on Native SQLite and 0.30 s on local Workerd.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test detached_claim_review independent_roles_enroll_and_read_back_after_detached_release with the same disposable host. This test checks late grant enrollment, exact replay and independent review. The candidate reports passes in 0.69 s on Native SQLite and 0.45 s on local Workerd.';
+ev: c:dde00732350e590b701260b8d298b8294f33cc44, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=890>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/optional-beads-sync/turns?after=908>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-detached-role-enrollment-on-release/turns?after=929>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-detached-role-enrollment-on-release/turns?after=935>,
+  <blob/main/integrations/native-pool/project-routing-listener.py>, qa:test_native_pool_routing.py,
+  <blob/main/crates/domain/src/authority.rs>, test:grant_replay.rs, test:detached_claim_review.rs,
+  st:, ht:, ot:.
+
+:requireCurrentSignedReleaseForDetachedRoleEnrollment a d:;
+l: 'Use the current signed release for detached role enrollment';
+in: :detachedReviewRoleEnrollmentChange;
+on: :detachedReviewRoleEnrollment, :ordinaryDetachedWorkerHandoff;
+n: 'Use the signed release receipt for the original claim. Compare it with the current detached review record before the listener issues a grant. Use the existing exact leaf scope and the existing reviewer and operations grant actions. Keep the same grant IDs for a retry.';
+ev: <blob/main/integrations/native-pool/project-routing-listener.py>, qa:test_native_pool_routing.py,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918>.
+
+:recoverExactProjectGrantAfterReplyLoss a d:;
+l: 'Recover the same project grant after a lost reply';
+in: :detachedReviewRoleEnrollmentChange;
+on: :exactProjectGrantReplay, :delegation, :detachedReviewRoleEnrollment;
+n: 'Use the same grant ID and parameters for a retry. Require current parent grant authority. Return the existing grant only when the issuer and grant parameters agree.';
+ev: <blob/main/crates/domain/src/authority.rs>, test:grant_replay.rs,
+  test:detached_claim_review.rs, qa:test_native_pool_routing.py.
+
+:history :includes :signedNativeSlotCapacityChange.
+
+:signedNativeSlotCapacityChange a :Change;
+in: :detachedReviewRoleEnrollmentChange;
+l: 'Check native slot capacity before waking for open work';
+i: 'pool-observer-signed-capacity-undercount';
+f: :scopedBuildObservationChange, :lostTixInvestigationChange;
+on: :observeSignedNativeSlotCapacity, :observeScopedBuildActivity, rg:;
+n: 'Use a signed task status read from each slot signer to check its current claim across task branches. A retained review claim occupies a slot. Require current local claim-wait evidence and signed settlement of the preceding claim to establish idle capacity. Treat missing or stale evidence as unknown. Keep periodic checks and process and lease alerts.';
+n: 'Supply an operator patch for the private observer and sentry. Application to the live monitor remains with the operator.';
+n: 'Check the exact release receipt when signed status shows awaiting_review, reviewing, held or accepted. Task status alone gives no proof of idle capacity for these states.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_slot_capacity. Six tests passed on the integration worktree. The detached release test checks each of the four review and hold states with and without a release receipt.';
+v: 'Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology to check the capability, evidence and history links in both graphs.';
+ev: c:06603d20096fe5dcd75d479393df48a76e0323c0, <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-capacity-undercount>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch,
+  b:integrations\/native-pool\/README.md, qa:test_native_pool_slot_capacity.py, st:, ht:, ot:.
+
+:history :includes :nativePoolTixProposalRecheckChange.
+
+:nativePoolTixProposalRecheckChange a :Change;
+in: :detachedReviewRoleEnrollmentChange;
+l: 'Repeat intake checks after a native pool tix proposal deferral';
+i: 'reviewer-retry-deferred-intake';
+on: :nativePoolTixProposalRecheck, :reviewedProposals, :phasedCoordinatorGuidance, rg:;
+n: 'The candidate records proposer_not_enrolled for monitor proposal 325661f7. On later queue reads, the reviewer skipped the proposal because its ID was in the seen set.';
+n: 'Supply the operator patch and the setup helper for the monitor public key. The dev canary remains pending. The candidate reports that the reviewer session returned Operation not permitted before the dev read.';
+v: 'Apply the patch to a disposable copy of the private listener. Set NATIVE_POOL_LISTENER to the path of the patched copy. Run python3 -B -m unittest qa.test_native_pool_listener.';
+v: 'The isolated listener fixture simulates the reviewer commands. It tests monitor enrollment after a deferral, read recovery and duplicate notification after settlement. It also tests a change to enrollment or target version before approval.';
+v: 'The fixture checks a new assessment after an evidence change and a signed outcome read after loss of the approval response. The setup test checks repeated enrollment and the exact monitor scope.';
+ev: c:e62caacb7967203ef953f4d37f8613bb7c96d4ae, <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=957>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/reviewer-retry-deferred-intake/turns?after=958>,
+  b:deploy\/native-pool\/enroll-monitor.py, b:deploy\/native-pool\/reviewer-intake.patch,
+  b:deploy\/native-pool\/README.md, qa:test_native_pool_listener.py, st:, ht:, ot:.
+
+:recheckPendingNativePoolTixProposals a d:;
+l: 'Use current intake evidence for each pending tix proposal';
+in: :nativePoolTixProposalRecheckChange;
+on: :nativePoolTixProposalRecheck, :reviewedProposals;
+n: 'A recoverable intake deferral leaves the proposal eligible for a new assessment. A signed settled outcome ends local assessment of that proposal. A new approval attempt uses the current proposal, authorization, target version and evidence.';
+ev: b:deploy\/native-pool\/reviewer-intake.patch, qa:test_native_pool_listener.py.
+
+:history :includes :scopedNativeQueueEligibilityChange.
+
+:scopedNativeQueueEligibilityChange a :Change;
+l: 'Check the idle slot signer for native queue eligibility';
+i: 'pool-observer-quarantined-ready-eligibility';
+in: :detachedReviewRoleEnrollmentChange;
+f: :signedNativeSlotCapacityChange;
+on: :observeScopedNativeQueueEligibility, :observeSignedNativeSlotCapacity, rg:;
+n: 'The sentry reported a quarantined open tix that the idle slot signer could not claim. The observer and sentry now require the same tix ID in that slot’s signed ready pages.';
+v: 'The idle-only baseline reproduced the erroneous wake. On integration, nine slot tests, thirteen routing tests, seven reviewer listener tests, five monitor tests and nine sentry classifier checks passed. Missing exit evidence remained unknown.';
+ev: <pull/107/files>, c:cbcca335b416e203b66a1df33decf0de3ed8d611, c:d13d6b98df839689c406a90a0010d2368f975846,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-quarantined-ready-eligibility/turns?after=1035>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/dev-detached-canary-08201642-review/turns?after=806>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch, qa:test_native_pool_slot_capacity.py.
+
+:history :includes :nativeBoundHostReceiptIdentityChange.
+
+:nativeBoundHostReceiptIdentityChange a :Change;
+l: 'Check the original host identity when a PID is reused';
+in: :detachedReviewRoleEnrollmentChange;
+f: :signedNativeSlotCapacityChange, :scopedNativeQueueEligibilityChange;
+on: :observeNativeBoundHostLiveness, :observeSignedNativeSlotCapacity, :supervisedWorkerLoop, rg:;
+n: 'A later process can reuse a host PID after the host stops. The earlier observer used PID presence to mark the host as running. The isolated regression reproduced this for slot 2.';
+n: 'Record the child UID and start time once. Use one liveness classifier in the observer and sentry. Keep a terminal receipt authoritative for exit. Treat a live PID without comparable receipt identity as unknown. Keep signed occupancy and queue gates separate from process liveness.';
+v: 'Run python3 -B -m unittest qa.test_native_pool_slot_capacity qa.agent_turn.HostReceiptIdentity. Check terminal, missing, matching, replaced and unreadable processes and older receipts. Check that the initial, renewed and terminal receipts keep one identity, including a null result after an unavailable read. Check both readers against the same process data. Run the observer and sentry checks on the patched disposable monitor.';
+v: 'Refresh the plugin in a disposable Codex home. Compare the installed files with the selected reviewed tree before testing and before rollout. Check the integration order with PR 108, which also selects version 0.13.1.';
+ev: <pull/107/files>, <pull/108>,
+  <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-reused-host-pid-17531-20261209/turns?after=1069>,
+  b:integrations\/native-pool\/slot_capacity.py, b:integrations\/native-pool\/monitor.patch, b:integrations\/native-pool\/README.md,
+  b:integrations\/agent-turn\/scripts\/lease_heartbeat.py, b:integrations\/agent-turn\/scripts\/process_identity.py,
+  b:integrations\/agent-turn\/scripts\/build-observer.py, qa:agent_turn.py, qa:test_native_pool_slot_capacity.py, st:, ht:, ot:.
+
 :history :includes :legacyChangesRequestedDetachedHoldChange.
 
 :legacyChangesRequestedDetachedHoldChange a pr:;
