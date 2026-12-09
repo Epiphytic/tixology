@@ -1315,6 +1315,29 @@ tx:workflowBuildStartTransitionIdentityChange a tx:Change ;
         "Run qa/workflow_build_dispatch_preview.py on native SQLite and local workerd. Compare the signed start and submit receipts with the declared transition rules. The fixture checks the workflow state and confirms that the phase-child builder-ready queue is empty. Compare the response bytes for each original receipt and its exact replay. Check new receipts on a clean install. Check earlier receipts after upgrades from schemas 46 and 50." ;
     tx:workItem "workflow-handoffs-2a" .
 
+tx:workflowLifecycleFirstPhaseEventChange a tx:Change ;
+    rdfs:label "Admit the first staged predetermined-tree lifecycle event" ;
+    rdfs:comment "This W2a increment exercises one signed phase event on a build-qualified preview host. The original workflow-handoffs-2a work remains partial: enrollment reports missing_adapter, suggestion-pool remains staged, and later role boundaries and managed activation still require qualification.",
+        "The SQLite regression first failed to pin the qualified package. It then verified atomic rollback on a forced notification failure and successful retry. The fresh signed fixture made 40 requests on each host (SQLite 2.91 seconds, workerd 4.52 seconds). The upgrade fixture made 41 on each (2.74 and 3.63 seconds). The predecessor ran schema 55. Both hosts preserved the staged receipt, returned byte-identical replay after restart, denied stale or nonindependent events and agreed on normalized state, steps, receipt and notification." ;
+    tx:affects tx:workflowLifecycleFirstPhaseEvent,
+        tx:workflowLifecyclePreviewPackages,
+        tx:workflowLifecycleStagedAdmission,
+        tx:workflowRuntimePinning ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_lifecycle_first_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://tix.dev.epiphytic.org/projects/tixology/tasks/workflow-handoffs-2a> ;
+    tx:follows tx:workflowBuildStartSequenceChange,
+        tx:workflowLifecycleStagedAdmissionChange ;
+    tx:workItem "workflow-handoffs-2a" .
+
+tx:reuseFirstPhaseReceiptSequence a tx:Decision ;
+    rdfs:label "Use the existing immutable first-transition receipt and notification transaction" ;
+    rdfs:comment "The adapter can write only the first phase receipt for the pinned package. Its immutable task and transition key fixes its sequence at one. Schema 55 already contains the receipt and notification tables." ;
+    tx:affects tx:workflowLifecycleFirstPhaseEvent ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs> ;
+    tx:recordedIn tx:workflowLifecycleFirstPhaseEventChange .
+
 tx:workflowLifecycleStagedAdmissionChange a tx:PullRequest ;
     rdfs:label "feat(workflow): stage single-digest lifecycle preview admission" ;
     rdfs:comment "The cumulative staged-admission qualification passed four signed cases in 1,010.100 seconds. Both SQLite and workerd exercised the predecessor schema 52 through 53 to 54 upgrade and the missing build-binding refusal.",
