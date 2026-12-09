@@ -5544,3 +5544,57 @@ ev: <pull/105/files>, c:bf721dd70af780c548728b1d9b633344416f2eec,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=976>,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-slot3-retained-host-exit-20261208-6c5718c4/turns?after=982>,
   qa:agent_turn.py\#L1075, st:, ht:, ot:.
+
+:history :includes :boundedRdfStagingChange.
+
+:boundedRdfStagingChange a pr:;
+l: 'feat(api): stage RDF transfers under bounded project quotas';
+no: 114; :url <pull/114>; s: 'open';
+i: 'rdf-publication-c1';
+f: :semanticRdfRevisionComparisonChange, :immutableRdfRevisionIndexChange, :linkedRdfPublicationPlan,
+  :taskCommandExecutionHistoryChange;
+on: :resumableRdfPublication, :immutableRdfRevisionIndex, :migrations, :rdfImports, rg:;
+n: 'Phase C1 of the linked RDF publication plan. Bind staged rediscovery to the complete transfer identity, including mode, policy, update time, expected source version and the explicit operation. Give each new upload a random ID. Return the same HTTP 404 response for revoked, unreadable and missing uploads.';
+n: 'Reserve the declared part bytes and metadata at begin. Permit four open uploads for each principal and sixteen for each project, with project limits of 1,024 stage records and 256 MiB of reservation. Release the slots of obsolete automatic uploads for all principals, and keep their reservation until collection deletes them. Keep the existing synchronous publication limits at commit. Advertise the reservation limits and the manifest wire limits.';
+n: 'Give open uploads an idle deadline of 24 hours and committed receipts a deadline of seven days. Add the scoped advance route. Return HTTP 409 without renewal for a part, advance or commit request after the source version changed. Accept an exact replay of a signed part without a second write. Limit part request bodies to 49,152 bytes at ingress on both hosts. Collect expired uploads through native maintenance and the workerd alarm. Add mode proposal for specification stages under suggest authority, but reject its commit until a later phase.';
+n: 'The published PR head b9d75a6 is on base 1a6bde2 and uses migrations 47, 48 and 49. The complete candidate f674104 applies the same C1 domain and test changes after PR 112 head 333612f. It renames the C1 migrations to 48, 49 and 50 after command history migration 47 and sets the expiry schema constant to 50. It includes the PR 112 fixture correction, which removes the command history index before the historical schema replay. The commits f674104, 0f1a707, 290ea54 and b8001f4 are not yet public. PR 114 is an open draft and PR 112 is open. Record the merge commit and merge time only after the merge.';
+n: 'An independent Claude Opus review of b8001f4 returned CHANGES_REQUIRED. It reproduced two regressions. Obsolete automatic uploads kept owner and project slots, and parts and advance renewed an upload that could never commit. It also found that the 64 MiB transfer limit was not reachable through the begin body, that migration 49 counted the hexadecimal base IRI as parts, that the IPC fixture used three-byte UTF-8, and that the reissued-grant behavior had no recorded deferral. It found the native schema 23 fixture failure that the PR 112 correction fixes. Commits 09b28f2 and b9d75a6 contain the corrections. The independent review of f674104 has no recorded result yet.';
+v: 'At f674104 the import conformance suite passed 26 tests on native SQLite and 26 tests on local workerd. One fixture-gated export comparison was ignored on each host. The new cases cover the capabilities, obsolete slot release, the reservation at the declared data boundary, the local link limit and the source version fence.';
+v: 'At f674104 on each host, the expiry case reported an idle duration of 86,400 seconds and rediscovery after restart. The collection case removed 320 legacy part rows in four batches of 80. The revision-index upgrade from schema 44 to 50 kept 300 legacy assertions, with 256 before restart. The command history upgrade from schema 47 kept the raw record and its receipt and selected the successor as latest. The fresh CLI workflow published 1,271,719 bytes of history and 713,277 bytes of specification. The native schema 23 pin migration test passed with the corrected fixture.';
+v: 'On the C1 tree of published head b9d75a6, the upgrade case from schema 46 to 49 charged 1,511 bytes to both an upload created before the upgrade and a new upload, for a manifest with a nonempty base IRI. The obsolete case released a full reservation in four batches of 80 rows on each host. Two parts of 49,152 bytes of four-byte UTF-8 content were signed through the production signing IPC and stored exactly on each host. These three cases were not repeated at f674104.';
+v: 'Earlier receipts at 3c9cc64 on base 1a6bde2 show each of the six original C1 import tests and the expiry and collection cases failing on the baseline. All of them passed after the change. The baseline reported an idle duration of 604,800 seconds, and 256 of 320 expired part rows remained after the deadline.';
+ev: <pull/114>, <pull/114/files>, <pull/112>, <pull/112/files>,
+  c:654b07544934fdcfd49e496c58cf6bbe3fcc2602, c:acc04c33cd8fb2828c4086eb3c5f3839fd74cdb8,
+  c:3c9cc64d3290497ae4478d88ed4de7ec858a31d0, c:09b28f216a8c4d568183b6904b6b05d74e3f29f6,
+  c:b9d75a6937da12fc9eea1409ab201314a6790089, c:333612f560cd460fdf632a3b72f21d7c679dbccc,
+  c:1a6bde2f0e7e3f989cb2b5357bd24d34f781017e,
+  <blob/main/crates/domain/src/imports/stage.rs>, <blob/main/crates/domain/src/imports/rdf_index.rs>,
+  <blob/main/crates/domain/src/lib.rs>, <blob/main/crates/domain/src/authority.rs>,
+  <blob/main/crates/domain/tests/authority/rdf_stage.rs>, <blob/main/src/rdf/packing.rs>,
+  <blob/main/crates/native/src/store.rs>, <blob/main/crates/worker/src/lib.rs>,
+  ms:0048_rdf_transfer_identity.sql, ms:0049_rdf_stage_reservations.sql, ms:0050_rdf_stage_expiry.sql,
+  <blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+  qa:rdf_stage_lifecycle.py, qa:rdf_revision_index.py, qa:rdf_semantic_revisions.py, qa:run.py, test:imports.rs,
+  <blob/main/crates/cli/src/session/tests.rs>, linkedRdfPlan:, st:, ht:, ot:.
+
+:reserveDeclaredRdfStageBytes a d:;
+l: 'Reserve declared RDF stage capacity at begin';
+in: :boundedRdfStagingChange;
+on: :resumableRdfPublication, :rdfImports;
+n: 'Charge the declared part bytes, part rows and stored metadata when the upload begins. Reject an upload before any part is written when the project cannot hold it. Keep the reservation of aborted, expired and obsolete uploads until collection deletes them, so that cleanup work cannot be used to exceed the project limit. Release the open-upload slot of an obsolete upload immediately, because it can never commit.';
+ev: <blob/main/crates/domain/src/imports/stage.rs>, ms:0049_rdf_stage_reservations.sql, test:imports.rs.
+
+:expireIdleRdfStagesInMaintenance a d:;
+l: 'Expire idle RDF stages and collect them in host maintenance';
+in: :boundedRdfStagingChange;
+on: :resumableRdfPublication, :immutableRdfRevisionIndex;
+f: :stagePartValidationChange;
+n: 'Replace the seven-day open stage lifetime with an idle deadline of 24 hours that authorized activity renews. Do not renew an upload after its source version changed. Keep the seven-day receipt deadline. Move collection from stage begin to native maintenance and the workerd alarm, with a fixed bound on rows for each batch.';
+ev: <blob/main/crates/domain/src/imports/stage.rs>, ms:0050_rdf_stage_expiry.sql, qa:rdf_stage_lifecycle.py.
+
+:keepSynchronousRdfCommitLimitsUntilC2 a d:;
+l: 'Keep the synchronous RDF commit limits until incremental validation';
+in: :boundedRdfStagingChange;
+on: :resumableRdfPublication;
+n: 'Check the existing publication limits at commit instead of at begin. A larger reservation can be staged, but commit stays in the bounded synchronous publisher. Advertise both limits so that a client can see the difference. Incremental validation, validation-generation checks for a reissued grant and publication fences are in phase C2. Proposal submission and separately retained proposals are in phase C3.';
+ev: <blob/main/crates/domain/src/imports/stage.rs>, linkedRdfPlan:.
