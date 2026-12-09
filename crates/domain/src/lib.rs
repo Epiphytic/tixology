@@ -159,6 +159,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0044_rdf_staged_publications.sql"),
     include_str!("../../../migrations/0045_detached_claim_review.sql"),
     include_str!("../../../migrations/0046_rdf_revision_index.sql"),
+    include_str!("../../../migrations/0047_command_execution_index.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -409,6 +410,16 @@ fn dispatch_with_context(
         ("GET", ["tasks", id, "actions"]) => {
             return operation
                 .list_actions(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "command-executions"]) => {
+            return operation
+                .list_command_executions(id, false)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "command-executions", "latest"]) => {
+            return operation
+                .list_command_executions(id, true)
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["tasks", id, "actions"]) => {

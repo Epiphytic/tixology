@@ -476,9 +476,9 @@ c: 'Wait for active Codex turns to complete. Close each Codex session that uses 
 c: 'If a hook fails because a file is missing after an update, read the signed status and turn updates for the claimed tix before you repeat its work.';
 i: <setup.sh>, <README.md#install-and-initialize-the-cli>, h:README.md\#install, h:README.md\#update-or-recover-the-codex-plugin;
 t: qa:installer.sh, rc:;
-c: 'The native upgrade fixture checks the installed bytes and the hook status before and after a marketplace update. It reports the original turn separately from the fresh turn. Its continuity option requires the original PostToolUse and Stop hooks to complete.';
+c: 'The native upgrade fixture checks the installed bytes and the hook status before and after a marketplace update. It reports the original turn separately from the fresh turn. Its continuity option requires the original PostToolUse and Stop hooks to complete once each from the original installation after the upgrade. In the fresh session, the changed hooks must require native review and then complete from the replacement installation.';
 t: qa:codex_hook_upgrade.py, qa:test_codex_hook_upgrade.py, <.github/workflows/workflow-handoffs.yml>;
-r:seeAlso :hostTurnHooks, :codexHookUpgradeChange, :codexHookCacheContinuityChange, :nativeCodexHookUpgradeQualification.
+r:seeAlso :hostTurnHooks, :codexHookUpgradeChange, :codexHookCacheContinuityChange, :nativeCodexHookUpgradeQualification, :codexHookTrustErrorEvidenceChange.
 
 :cli a k:;
 u: :release;
@@ -748,7 +748,7 @@ i: cl:dashboard.rs, cl:dashboard\/http.rs, cl:dashboard\/projection.rs, cl:dashb
 t: ct:dashboard.rs, cl:dashboard\/http\/tests.rs, cl:dashboard\/projection\/tests.rs, cl:dashboard\/native_tests.rs,
   qa:dashboard_browser.mjs, q:watch.rs,
   <https://tix.dev.epiphytic.org/projects/tixology/tasks/agent-activity-dashboard-qualification/turns?after=1018>;
-r:seeAlso :cli, :watches, :taskActionEvidence, :boundHostActivity, :boundGitActivity, :boundFileActivity,
+r:seeAlso :cli, :watches, :taskActionEvidence, :taskCommandExecutionHistory, :boundHostActivity, :boundGitActivity, :boundFileActivity,
   :agentActivityDashboardQualification.
 
 :agentActivityDashboardQualification a k:;
@@ -1522,6 +1522,18 @@ t: w2SuggestionFix:qa\/tests\/workflow_runtime.rs, w2SuggestionFix:qa\/tests\/ph
 r:seeAlso :workflowTaskAuthorizationPreview, :phaseAcceptanceGates, :migrations, :cliWorkflowStatus, :workflowLegacyFencing,
   :workflowPinMigration, :recordTrustedWorkflowPhaseIntake, <https://github.com/Epiphytic/tixology/pull/50/files>.
 
+<urn:tixology:repo:workflowSuggestionIntake> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowSuggestionPoolReplayQualificationChange> .
+<urn:tixology:repo:workflowSuggestionIntake> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> .
+<urn:tixology:repo:workflowSuggestionIntake> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs> .
+
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#comment> "The QA runner builds the preview Worker before it starts Wrangler. The startup time limit applies after the build." .
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#comment> "The signed suggestion-pool test checks the same sequence on native SQLite and local workerd. It compares the workflow state, digest and steps. It compares the receipt transition, digest, initial and final state, actor and work revision. It compares the proposal decision, the number of pending proposals and the IDs in the ready queue. Approval from the proposer returns 403. The independent reviewer approves the proposal and sends the intake event with its proposal ID. A retry returns the same receipt. A retry with a different proposal ID returns 409." .
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <https://github.com/Epiphytic/tixology/pull/129/files> .
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowSuggestionIntake> .
+<urn:tixology:repo:workflowPluginQualification> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:workflowSuggestionPoolReplayQualificationChange> .
+<urn:tixology:repo:workflowPluginQualification> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> .
+<urn:tixology:repo:workflowPluginQualification> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs> .
+
 :workflowSuggestionIntake a k:;
 u: :workflowRuntimePinning;
 l: 'Preproduction signed suggestion intake';
@@ -1631,12 +1643,97 @@ c: 'Signed run registration binds the reporter and current tix claim generation.
 i: d:actions.rs,d:actions\/input.rs,n:store.rs,w:lib.rs,cl:action_commands.rs,m:0015_task_actions.sql;
 t: dt:actions.rs,q:actions.rs,n:store.rs,wt:local.py;
 c: 'The version 1 Git ref update payload accepts an optional scope. Worktree scope requires HEAD. Repository scope requires a named ref and omits the worktree HEAD. Existing payloads without scope remain valid. The payload allows optional old_target and new_target fields for a HEAD observation. Each supplied target must be a valid refs/heads/ name. A ref observation can describe a symbolic target change while the object IDs stay the same or are absent. The payload carries separate commit and author times when supplied.';
-r:seeAlso :agentActivityDashboardActionApiPlan, :boundHostActivity, :boundGitActivity, :boundFileActivity, <https://github.com/Epiphytic/tixology/pull/35>.
+r:seeAlso :agentActivityDashboardActionApiPlan, :taskCommandExecutionHistory, :boundHostActivity, :boundGitActivity, :boundFileActivity, <https://github.com/Epiphytic/tixology/pull/35>.
+
+:taskCommandExecutionHistory a k:;
+u: :taskActionEvidence;
+l: 'Read the named command execution graph for a tix';
+c: 'Register a signed action run for the current tix claim. Append a version 1 command_execution event with POST /tasks/{id}/actions. Supply display text in command. Supply the completion time in completed_at_ms as Unix epoch milliseconds. Supply either exit_code or signal. Supply duration_ms when available. Remove secrets from the display text before submission. Use 1 to 1,024 bytes of UTF-8 text that has at least one non-whitespace character. The server refuses control characters, line separators and bidirectional formatting characters in the display text.';
+c: 'The server stores each distinct execution under its event ID and registered run ID. The run records the originating claim generation. With current tix read access, the original reporter can submit an exact retry to get its first receipt. A retry with different content fails. New appends require the original reporter and current claim generation. The action evidence limits, expiration and purge also apply to command executions.';
+c: 'Use GET /tasks/{id}/command-executions to read pages. Set limit to a number from 1 through 20. The default is 20. Use GET /tasks/{id}/command-executions/latest to read at most one execution. Both routes require current tix read access. The graph field contains the JSON-LD context and named graph urn:tixology:command-executions:{project}:{tix}. Each execution has type CommandExecution. Each execution IRI adds its run ID and event ID to the graph IRI. History sorts by decreasing completion time. For equal completion times, the most recently stored execution comes first.';
+c: 'Supply next_cursor as the after parameter to read the next page of the same tix. An expired or unknown cursor returns HTTP 410 with code action_resync. A cursor for a different tix or a different action type also returns HTTP 410 with code action_resync. Start a new read after this response.';
+i: d:actions.rs, d:actions\/input.rs, d:actions\/command_executions.rs, d:lib.rs, m:0047_command_execution_index.sql;
+c: 'For a new command event, the completion time may be at most (server receipt time in whole seconds + 300) times 1,000 milliseconds. The boundary is inclusive. Exact replay returns the original receipt, including for an older stored event, while conflicting replay fails.';
+c: 'The latest endpoint excludes historical executions whose completion time exceeded that limit at their original receipt. History pages retain the original records and order. The latest graph can therefore differ from the first history entry or be empty if every retained entry exceeds the limit.';
+t: q:command_executions.rs, qa:rdf_revision_index.py, qa:command_history_upgrade.py, <qa/fixtures/restore_workflow_schema_25.sql>;
+r:seeAlso :localAgentActivityDashboard, :taskCommandExecutionHistoryChange, <https://github.com/Epiphytic/tixology/pull/112>.
 
 <urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:agentActivityDashboardActionApiPlan>.
 <urn:tixology:repo:agentActivityDashboardActionApiPlan> <http://www.w3.org/2000/01/rdf-schema#label> "A1 action evidence plan (agent-activity-dashboard-action-api)";
 <http://www.w3.org/2000/01/rdf-schema#comment> "PR #30, decisions 1 and 2: planned signed run registration, generation-bound atomic action appends and read-scoped replay and paging. Planned limits are 64 KiB, 128 events, 100 per page, 25 MiB per tix and 256 MiB per project, with 90-day expiry, purge and cursor resync. This describes planned behavior; qualification on SQLite and workerd is pending.";
 <http://www.w3.org/2000/01/rdf-schema#seeAlso> <https://github.com/Epiphytic/tixology/blob/ac4ffda8ae5ff2a9b582baaf01ac9fa3b8e3a007/docs/superpowers/plans/2026-12-05-agent-activity-dashboard.md#1-record-actions-against-a-claim>, <https://github.com/Epiphytic/tixology/pull/30>.
+
+<urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#comment> "The hourly build check uses signed tix evidence to verify recovery in the native worker pool. It permits one recovery operator at a time." .
+<urn:tixology:repo:agentWorkflows> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:hourlyBuildSupervision> .
+
+<urn:tixology:repo:lostTixInvestigation> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <urn:tixology:repo:hourlyBuildSupervision> .
+
+:hourlyBuildSupervision a k:;
+c: 'An unreadable or locked SQLite handoff journal leaves the affected slot unverified. The observer records the error class and continues checking other slots. A completed settlement requires signed evidence.';
+u: :agentWorkflows;
+l: 'Hourly supervision of native build work';
+c: 'The hourly build check compares signed tix status with local worker data. The project, scope, owner and claim generation must agree with signed data. The lease must have at least 45 seconds before expiry. The process start identity, process ancestry and tix binding must agree with local records. Each work event must be in the last 20 minutes and after the host process start. A work event is a completed or failed build, test or diagnostic command item in the transcript of the live host. The command must run in the slot worktree or in a registered checkout for the current claim. The command output must show the operation. A work event can also be a signed file change action for the same run, worktree, claim generation and signer. The check finds the transcript from the open files of the host. If that fails, it uses the thread marker in the slot event output and the start time and directory of that session. Lease renewal, status polling, version and help output, compound commands and declined commands do not show work.';
+c: 'The configured builder capacity sets the slots. The default capacity is 3. The check observes a configured slot also before its directory exists. Each configured slot must have one row. A productive pool result requires productive work in each configured slot. Each productive slot must have its own live host process and its own signed tix. An idle slot, a human block or a missing slot is a shortfall while another slot has work. A slot with a pending review is a shortfall unless the check verifies the test for the current signed milestone assignment. A worker in a slot that is not configured cannot fill a missing slot. A shortfall keeps the result unresolved and starts a recovery attempt. An idle pool needs a current signed queue summary for the full project. An unresolved claim or handoff can require recovery even when the queue is complete.';
+c: 'The check uses the eligible work visible to the scoped roles. It identifies idle queues and blocks that need a human decision. It also identifies missing evidence, duplicate claims and claims without a live host. It starts the recovery operator through the existing coordinator entry point. Then it reads the current state again. Recovery is complete only when a new observation shows productive work, a matching signed handoff receipt or a signed terminal result. A productive replacement claim for the same tix can clear an expired claim. Its host must start after the problem started. Progress on a different tix does not resolve the problem.';
+c: 'The check reads signed release evidence for the old claim even after the tix is completed. The receipt must match the tix, signer, claim ID and claim generation. If the retained binding has an armed handoff, the receipt must also match its operation ID and revision. Signed status for the same tix can show that a different claim generation has an active lease. This evidence can resolve a claim or lease issue. A completion in the signed effective revision of the same tix can resolve an earlier claim or handoff issue. The completion must identify the claim generation and its signer.';
+c: 'The check keeps pre-recovery and post-recovery summaries. For each productive slot, the result records the tix, claimant, generation, lease expiry, host process ID and start time, operation and command time. It does not record the claim ID. The result has a verification version. A result from an earlier version starts a new check. A manual observation uses the same lock as the hourly check. It reads the recovery report for the repository with the recovery run ID. It reads the recovery report for each other checkout from the recovery start time, because a running worker can have an earlier run ID. The summary counts unresolved and repeated recovered failures. More than one active binding in a slot is a duplicate claim. It records unresolved conditions. The retry delays are 5, 15, 30 and then at most 60 minutes. One check at a time can run the recovery operator. The native pool controls claims, worker start and handoff.';
+c: 'The hourly check, manual observation and installer use the same lock. A separate process keeps the lock while the operator runs, even if the hourly check stops. The operator starts with the lock file descriptor closed. Background processes from the operator cannot keep the lock open after the operator exits.';
+i: <deploy/hourly-build-check/check.sh>, <deploy/hourly-build-check/observe.py>,
+  <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/supervision.py>,
+  <deploy/hourly-build-check/cron-check.py>, <deploy/hourly-build-check/install.py>;
+t: qa:hourly_build_supervision.py, qa:hourly_build_fixture.py, qa:hourly_strict_occupancy.py;
+r:seeAlso :hourlyBuildSupervisionChange, :hourlyProjectQueueEvidence, :hourlyVerifierWatchdog, :hourlyEnrolledBuildActivity, :supervisedWorkerLoop, :lostTixInvestigation, :phasedCoordinatorGuidance, :leaseRecovery.
+
+:hourlyEnrolledBuildActivity a k:;
+u: :hourlyBuildSupervision;
+l: 'Command evidence from a registered checkout';
+c: 'The hourly build check uses command output from a checkout with operator registration for the current claim. It reads /etc/tixology/enrolled-checkouts.json. On macOS it uses the canonical path /private/etc/tixology/enrolled-checkouts.json. The root user must own the file and its parent directories. The path must have no symbolic links. The file and its parent directories must have no write permission for the group or other users. On macOS they must also have no extended access control lists. The observer ignores registration files in the hourly state directory.';
+c: 'A root administrator authorizes each separate checkout. This evidence applies only when the service, worker and recovery accounts lack administrator and sudo access, including access inherited from groups. The installed observer, supervisor, their executable paths and launch configuration are separate trusted inputs. The registration file checks cannot detect replacement of those inputs by another process running as their owner. When this ownership separation is unavailable, the operator leaves separate checkouts unenrolled and the observer still evaluates command evidence from the primary slot worktree.';
+c: 'There must be one registration for the slot and the complete current signed claim binding. The canonical checkout path and the Git directory path, device and inode must agree with the registration. The hourly build check rejects symbolic link substitutions and registrations for previous claim generations.';
+c: 'The hourly build check does the same live host and signed claim checks for the registered checkout and the slot worktree. It uses the command and its output from the live host transcript as evidence. If there is no applicable registration, it uses only command output from the slot worktree.';
+c: 'The hourly installer and its backups omit the system registration file. An installation or restore keeps that file under administrator control.';
+i: <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/install.py>;
+t: qa:hourly_strict_occupancy.py;
+r:seeAlso :hourlyEnrolledBuildActivityChange, :protectHourlyCheckoutRegistration,
+  <deploy/hourly-build-check/README.md>, <https://github.com/Epiphytic/tixology/pull/128/files>.
+
+:hourlyVerifierWatchdog a k:;
+u: :hourlyBuildSupervision;
+l: 'Set the cron interval for the hourly build check';
+c: 'The watchdog crontab tool reads the current crontab snapshot. It selects the watchdog entry by its exact command. Provision adds the watchdog entry if it is absent. Upgrade changes only the minute field from 12 to 2-59/5. Restore uses the watchdog entry in the saved crontab snapshot. If the saved crontab snapshot has no watchdog entry, restore removes the provisioned watchdog entry. The tool keeps unrelated crontab data. It rejects duplicate watchdog entries and unexpected watchdog schedules.';
+c: 'The watchdog checks when the hourly build check is due. After a successful result, the next launch is due in the next clock hour. After an incomplete result, the launch is due at the recorded retry time. The watchdog uses launchctl kickstart without the -k option.';
+i: <deploy/hourly-build-check/watchdog-crontab.py>, <deploy/hourly-build-check/cron-check.py>,
+  <deploy/hourly-build-check/supervision.py>, <deploy/hourly-build-check/README.md>;
+t: qa:hourly_watchdog.py;
+r:seeAlso :hourlyVerifierWatchdogUpgradeChange, :keepOneHourlyVerifierWatchdog, <https://github.com/Epiphytic/tixology/pull/126/files>.
+
+:hourlyProjectQueueEvidence a k:;
+u: :hourlyBuildSupervision;
+l: 'Signed queue summary for the hourly build check';
+c: 'The observer uses the queue_reader profile for the tixology project at https://tix.dev.epiphytic.org. The observer checks the origin and project. It verifies the configured public key in the same signing session before it sends GET /tasks/queue-summary. The signer needs read access to /task/. The signing session has an 8-second limit and starts with --no-prompt.';
+c: 'The observer accepts integer HTTP status 200 and scope /task/ with nonnegative integer total, completed and remaining counts. The total must equal the sum of completed and remaining. A valid result can have zero total tix. A permission failure, a missing endpoint or an invalid response supplies no completion evidence. An empty ready list supplies no completion evidence.';
+c: 'The check uses a summary that is at most 8 seconds old. Its observation time must be at or before the sample time. The sample time must be at or before the current time. The check needs zero remaining tix and verified idle slots to report queue_complete. It also checks for unresolved claims and role work. If these checks permit queue_complete, the check stops before it starts the recovery operator or publisher. When the host process scan fails, the observer still reads the queue summary and the check stays unresolved. A current summary with zero remaining tix permits receipt recovery with dispatch disabled.';
+c: 'After installation, verification version 3 requires a new check for an earlier health result. A routine install preserves the operator configuration. An explicit --queue-reader takes the dev origin, project, profile and public key and updates only the reader setting under the hourly lock. A repeated matching selection preserves the file. Restoring a backup from a reader change recovers the original bytes or removes a newly created configuration. Keep the legacy queue_root field if you can restore a version that uses it. The new observer ignores queue_root.';
+i: <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/supervision.py>, <deploy/hourly-build-check/observe.py>,
+  <deploy/hourly-build-check/README.md>, <deploy/hourly-build-check/install.py>;
+t: qa:hourly_queue_summary.py, qa:hourly_build_supervision.py, qa:hourly_strict_occupancy.py,
+  <../87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>;
+r:seeAlso :queue, :hourlyProjectQueueSummaryChange, :readHourlyProjectQueueSummary, <https://github.com/Epiphytic/tixology/pull/120/files>, <https://github.com/Epiphytic/tixology/pull/122/files>.
+
+:hourlyBuildSupervision r:seeAlso :hourlyDistinctMilestoneWork.
+
+:hourlyDistinctMilestoneWork a k:;
+u: :hourlyBuildSupervision;
+l: 'Work on a separate milestone during a pending review';
+c: 'The milestone_assignment_author setting gives the public key of the independent coordinator. The coordinator signs each assignment on the same tix. Each assignment follows the pending readiness for the current owner, claim ID and claim generation.';
+c: 'The first assignment has the form HOURLY MILESTONE READINESS_ID MILESTONE_ID TEST_SHA256. The check requires exactly one first assignment. A successor has the form HOURLY MILESTONE-NEXT READINESS_ID PRIOR_SIGNED_SEQUENCE MILESTONE_ID TEST_SHA256. It refers to the signed sequence of the previous assignment in the same chain. A fork, a missing predecessor, a repeated milestone ID or a repeated test digest makes the chain invalid.';
+c: 'The test digest is the SHA-256 digest of the UTF-8 output of Python shlex.join(argv) without a trailing newline. The argument list contains the direct test command without a shell wrapper.';
+c: 'Only the last assignment in the chain can supply work evidence. The live host must start its test after that assignment. The test must start in the last 20 minutes and at or before the check time. It must end with exit status zero and show test output. The check requires a live host and an active lease for the same owner, claim ID and claim generation. The test must run in the primary slot worktree or a checkout that the administrator registered for that live claim.';
+c: 'The check preserves the review readiness. A legacy readiness marker or a review disposition prevents this exception. An ordinary upgrade preserves the milestone_assignment_author setting.';
+i: <deploy/hourly-build-check/native_pool.py>, <deploy/hourly-build-check/install.py>;
+t: qa:hourly_strict_occupancy.py, qa:hourly_build_supervision.py;
+r:seeAlso :hourlyDistinctMilestoneWorkChange, :hourlySuccessiveMilestonesChange, :useCurrentSignedHourlyMilestone, <https://github.com/Epiphytic/tixology/pull/139/files>,
+  <deploy/hourly-build-check/README.md>, <https://github.com/Epiphytic/tixology/pull/130/files>.
 
 :observeScopedBuildActivity a k:;
 u: :continuousOntologyReview;
@@ -1728,15 +1825,20 @@ t: qa:live_agent_workflow.py, qa:approval_tui.py, qa:approval_recovery.py, pp:,
 c: 'If the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.';
 r:seeAlso :recoverReviewedTicketEdit, :cliApprovalRecovery, :workflowSuggestionIntake, :nativePoolTixProposalRecheck.
 
+<urn:tixology:repo:phasedCoordinatorGuidance> <http://www.w3.org/2000/01/rdf-schema#comment> "For the native build pool, use the phase setup command in the configured reviewer directory. Supply the public key of the registered monitor that the coordinator specifies. The command installs the tix reviewer listener and adds the monitor to the reviewer configuration." .
+<urn:tixology:repo:phasedCoordinatorGuidance> <urn:tixology:repo:implementedBy> <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/setup-phase.py> .
+<urn:tixology:repo:phasedCoordinatorGuidance> <urn:tixology:repo:verifiedBy> <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_phase_setup.py> .
+
 :nativePoolTixProposalRecheck a k:;
 u: :reviewedProposals;
 l: 'Repeat checks for pending native pool tix proposals';
-c: 'The native pool setup helper adds the monitor public key that the coordinator gives to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The helper keeps the other entries.';
+c: 'The native pool phase setup command applies the reviewer listener patch and adds the registered monitor public key to the tix reviewer configuration. Its entry applies only to /task/native-build-pool/. The command keeps the other entries. Repeated setup keeps one copy of the same entry.';
+c: 'Before it writes files, the command reads the repository-proposer file in the configured reviewer directory. The file must contain a 64-digit lowercase hexadecimal public key. A missing, unreadable or invalid file stops setup. A patch failure leaves the installed listener and reviewer configuration in their previous state.';
 c: 'The operator patch uses the current reviewer configuration for each intake check. It checks a pending proposal again after a local deferral. If enrollment or a signed read becomes available, the reviewer can make a new independent assessment without a process restart. An evidence deferral can stay in effect while the proposal and evidence stay the same.';
 c: 'Before approval, the reviewer reads the proposal again and repeats the authorization, target version and evidence checks. It reads the signed outcome after the approval attempt. After a settled outcome, duplicate notifications cause no additional assessment or approval.';
-i: <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
-t: qa:test_native_pool_listener.py, q:repository_ontology.rs;
-r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange.
+i: <deploy/native-pool/setup-phase.py>, <deploy/native-pool/enroll-monitor.py>, <deploy/native-pool/reviewer-intake.patch>, <deploy/native-pool/README.md>;
+t: qa:test_native_pool_phase_setup.py, qa:test_native_pool_listener.py, q:repository_ontology.rs;
+r:seeAlso :phasedCoordinatorGuidance, :workflowQueueWatches, :nativePoolTixProposalRecheckChange, :configuredNativePoolReviewerSetupChange.
 
 :recoverReviewedTicketEdit a k:;
 u: :reviewedProposals;
@@ -1770,6 +1872,23 @@ i: <AGENTS.md>, h:README.md, h:hooks\/hooks.json, recoveryFollowup:integrations\
 t: qa:worktree_identities.py, qa:plugin_discovery.py, qa:agent_turn.py, recoveryLockVerification:qa\/agent_turn.py, qa:live_agent_turn.py, ac:, cl:agent.rs, qa:credential_gc.py, rc:.
 
 :hostTurnHooks r:seeAlso :claimantArtifactReviewReadiness, :codexHookUpgradeReview.
+
+:claimantArtifactReviewReadiness r:seeAlso :nativePoolSubmittedArtifactReview.
+
+:nativePoolSubmittedArtifactReview a k:;
+u: :claimantArtifactReviewReadiness;
+l: 'Review the signed submitted commit in the native pool implementation listener';
+c: 'The listener keeps only signed comment-feed items from a slot identity for the bound claim in the in-progress state. Each item must have review_ready or a READY FOR REVIEW line. It reads signed status after it finds such an item. For a structured submission, the latest turn update with review_ready from the current claimant selects the commit. Text in the signed comment cannot supply the commit, a path or a command. The review_ready value must be an object with a 40-character head string and the live claim generation. The update must have an integer revision and a review-ready turn ID. Any other value stops the review with ReviewUnavailable. The signed readiness record for the turn must show the same task, owner, claim, generation, artifact head and revision. A malformed readiness response also stops the review with ReviewUnavailable. The claim protocol record and the slot binding must agree with the signed status for the task, path, signer, generation and claim. The binding must state the signer and generation.';
+c: 'When the default slot checkout has a different head, the listener reviews the submitted commit only through exactly one same-repository pull request to main in Epiphytic/tixology. Its source branch must be permitted for the tix. The listener permits fix/native-build-pool/<tix ID>. The reviewer can permit more feature branches for a tix in implementation-branches.json in the reviewer directory. That file must be a regular file owned by the listener user, without group or other write permission, and each name must match the feature branch pattern. Otherwise the scan stops with an error. For an open pull request, the pull request ref and the source branch ref must both identify the submitted commit. For a merged pull request, the pull request ref must identify the commit. The listener fetches these refs into a new temporary repository without global or inherited Git configuration and uses a detached checkout. A fork, a branch that is not permitted, a missing pull request or a ref with a different commit defers the review with reason exact_hosted_artifact_unavailable. The default slot checkout and its untracked files stay unchanged. The hosted review starts Claude Code with --safe-mode, --setting-sources user and --strict-mcp-config. The review receipt records the pull request number in hosted_pr. A receipt for a merged pull request has no release title and does not start standard publication.';
+c: 'The listener checks that the readiness is current and has no disposition before it acquires the review and again before it writes the receipt. A replacement or a disposition during review stops the review without a receipt. The receipt name includes the readiness turn, so a receipt for an earlier turn of the same head does not block a new review. When the receipt for the current turn exists, a repeat scan returns before it reads readiness again, so a later disposition does not cause a second review. A structured submission whose head agrees with the slot checkout uses the slot path without hosted_pr. Without a protocol sidecar, the listener uses only the slot checkout head and a READY FOR REVIEW marker that contains that head and the claim generation. If that marker has a review-ready turn ID, the listener checks its readiness and records it in the receipt. Signed review_ready with a different head stops the review. A submission without a sidecar never selects a commit other than the slot head. A legacy submission without a turn ID does not read the readiness record. The operations service keeps its own publication and disposition checks.';
+c: 'If a structured claim has no eligible review_ready update, the listener looks for a READY FOR REVIEW marker for the current slot head. The marker must agree with the active claimant, claim and generation. The listener checks the original receipt if the marker has a review-ready turn ID. The receipt must agree with the tix, slot, head, claimant, claim, generation, comment sequence and readiness turn. Its readiness revision must be a positive integer. An exact receipt causes a local_review_reconciled event with reason existing_native_review_receipt. Without an exact receipt, the listener records local_review_deferred with reason signed_artifact_required.';
+c: 'For a structured claim, a marker without a valid turn ID causes local_review_deferred with reason native_readiness_required. If there is no protocol sidecar, a native review fence blocks a legacy marker without a valid turn ID with reason native_readiness_already_bound. The listener writes these events to the local log. This check does not acquire a review, change a receipt or record a signed disposition. Only a structured update can select an off-slot commit. A later structured update can start review under its own turn ID.';
+c: 'The repository holds the reviewed patch, the helper and the synthetic suite. The preflight command checks the SHA-256 digests of four baseline operator sources. It keeps a private copy of the original listener and applies the patch to a second copy. The suite uses local Git fixtures and simulated signed responses to check both listeners. It tests upgrade and rollback with the same receipt directory. The preflight prints the two output digests.';
+c: 'A passing preflight does not qualify the installed listener. Deployed qualification requires matching installed digests, a check for open submissions, a reviewed branch policy and a signed canary on dev.';
+i: <integrations/native-pool/review_artifact.py>, <deploy/native-pool/review-artifact.patch>, <deploy/native-pool/review-artifact.md>;
+t: qa:test_native_pool_review_artifact.py, <deploy/native-pool/preflight-review-artifact.py>;
+r:seeAlso :ordinaryDetachedWorkerHandoff, :supervisedWorkerLoop, :lostTixInvestigation,
+  :nativePoolSubmittedArtifactReviewChange.
 
 :claimantArtifactReviewReadiness a k:;
 u: :hostTurnHooks;
@@ -1830,6 +1949,8 @@ t: qa:agent_turn.py, ac:;
 r:seeAlso :currentOntologyIntake, :supervisedWorkerLoop, :workflowRoleStartupIntake, :freshTixIntakeChange, :resumableRdfPublication.
 
 :workflowRoleStartupIntake a k:;
+t: qa:run.py, qa:bound_claim_next.py;
+r:seeAlso :boundClaimCanonicalTempChange;
 u: :agentWorkflows;
 l: 'Give each role actionable first input';
 c: 'At startup and after a role handoff, the first input gives the agent its role, assignment or queue and the signed commands to find the next relevant information. It names available tix and proposal IDs, explains which result fields to inspect and how to proceed from an empty page or queue. Claimed work points to assignment, current status, later comments, authorized specification and pinned rules. Reviewer, approver, coordinator and integrator guidance uses each role’s independent signer and scope.';
@@ -1926,6 +2047,8 @@ c: 'The launcher records the original binding, renewal outcome and observed exit
 i: h:scripts\/lease_heartbeat.py, h:scripts\/agent-launch.py, h:scripts\/worker_loop.py, h:README.md\#keep-a-bound-worker-lease-alive, cl:agent.rs;
 t: qa:agent_turn.py;
 r:seeAlso :supervisedWorkerLoop, :signingSession, :boundHostLeaseRenewalChange.
+
+:codexHookUpgradeReview r:seeAlso <https://github.com/Epiphytic/tixology/pull/121/files>.
 
 :managedCodexSignerPreflight a k:;
 u: :supervisedWorkerLoop;

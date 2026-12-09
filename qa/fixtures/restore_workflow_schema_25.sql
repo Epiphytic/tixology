@@ -1,3 +1,5 @@
+-- Remove the schema 47 command-history index before replaying migrations.
+DROP INDEX task_actions_command_history;
 -- Test fixture for projects with no managed role attempts.
 -- Remove the immutable revision index before restoring publication schema 44.
 DROP TRIGGER IF EXISTS rdf_source_head_insert;

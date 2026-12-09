@@ -13,6 +13,7 @@ PROJECT = "bound-claim-next"
 
 
 def exercise(origin, directory, cli):
+    directory = directory.resolve()
     env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
     env.update(TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT=PROJECT,
                XDG_CONFIG_HOME=str(directory / "config"), XDG_STATE_HOME=str(directory / "state"))

@@ -192,7 +192,13 @@ def check_upgrade(open_old, open_current, state, signer):
         "WHERE source='legacy' GROUP BY ready"
     )
     with sqlite3.connect(db_path) as db:
-        assert schema_version(db) == 46
+        current_version = schema_version(db)
+        migrations = Path(__file__).resolve().parents[1] / "migrations"
+        latest = max(int(path.name.split("_", 1)[0]) for path in migrations.glob("[0-9]*_*.sql"))
+        assert current_version == latest
+        assert db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='index' AND name='task_actions_command_history'"
+        ).fetchone()
         assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='task_detached_review'").fetchone()
         assert db.execute(progress).fetchone() == (0, 256)
     with open_current(state) as origin:
@@ -275,7 +281,7 @@ def check_upgrade(open_old, open_current, state, signer):
             "SELECT failure FROM rdf_backfill_pending WHERE source='damaged'"
         ).fetchone() == ("RDF backfill source failed parity verification",)
     print(json.dumps({
-        "upgrade": "44 to 46", "legacy_assertions": 300,
+        "upgrade": f"44 to {current_version}", "legacy_assertions": 300,
         "before_restart": 256, "after_restart": 300, "rebuilt_assertions": 300,
         "proposal_replaced_partial_version": 1, "damaged_part_preserved_unrelated_write": True,
         "second_backfill_begin_and_abort_ms": round(backfill_ms, 2),

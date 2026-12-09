@@ -56,7 +56,7 @@ def require_turn(hooks, manifest):
 
 
 class Fixture:
-    def __init__(self, directory):
+    def __init__(self, directory, trace_hook_launch=False):
         self.root = directory.resolve()
         self.workspace = self.root / "work"
         self.market = self.root / "market"
@@ -70,6 +70,9 @@ class Fixture:
             "TMPDIR": str(self.root / "tmp"), "TERM": "xterm-256color",
             "PATH": os.environ["PATH"], "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
         }
+        self.trace_hook_launch = trace_hook_launch
+        if trace_hook_launch:
+            self.env.update(RUST_LOG="codex_hooks::engine::command_runner=trace", LOG_FORMAT="json")
 
     def command(self, args, check=True):
         return subprocess.run(args, cwd=self.workspace, env=self.env, check=check,
@@ -252,8 +255,9 @@ def client(fixture, url):
            "-c", f'model_providers.fixture.base_url="{url}"', "-c", 'analytics.enabled=false',
            "-c", "check_for_update_on_startup=false", "-c", "model_providers.fixture.request_max_retries=0",
            "-c", "model_providers.fixture.stream_max_retries=0"]
+    stderr = None if fixture.trace_hook_launch else subprocess.DEVNULL
     with subprocess.Popen(cmd, cwd=fixture.workspace, env=fixture.env, text=True, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+                          stdout=subprocess.PIPE, stderr=stderr) as proc:
         responses = queue.Queue()
 
         def read():
@@ -323,8 +327,8 @@ def native_host(fixture):
             server_thread.join(timeout=5)
 
 
-def exercise(directory, require_continuity):
-    fixture = Fixture(directory)
+def exercise(directory, require_continuity, trace_hook_launch=False):
+    fixture = Fixture(directory, trace_hook_launch=trace_hook_launch)
     previous = fixture.install(PREVIOUS)
     fixture.review(previous, "untrusted")
     with native_host(fixture) as turn:
@@ -350,8 +354,8 @@ def exercise(directory, require_continuity):
         print("The in-flight turn also completed both hooks from its original installation.")
 
 
-def exercise_installer(directory):
-    fixture = Fixture(directory)
+def exercise_installer(directory, trace_hook_launch=False):
+    fixture = Fixture(directory, trace_hook_launch=trace_hook_launch)
     checkout = fixture.market
     subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", str(ROOT), str(checkout)],
                    check=True)
@@ -477,9 +481,11 @@ if __name__ == "__main__":
     parser.add_argument("--require-continuity", action="store_true",
                         help="also require both hooks of the in-flight turn to complete from the original installation")
     parser.add_argument("--installer", action="store_true", help="exercise setup.sh with live Codex hosts")
+    parser.add_argument("--trace-hook-launch", action="store_true",
+                        help="show the native command runner trace on stderr")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="tix-upgrade-", dir="/tmp") as tmp:
         if args.installer:
-            exercise_installer(Path(tmp))
+            exercise_installer(Path(tmp), trace_hook_launch=args.trace_hook_launch)
         else:
-            exercise(Path(tmp), args.require_continuity)
+            exercise(Path(tmp), args.require_continuity, trace_hook_launch=args.trace_hook_launch)
