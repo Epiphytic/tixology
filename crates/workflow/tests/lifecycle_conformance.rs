@@ -362,6 +362,160 @@ mod preview {
     }
 
     #[test]
+    fn review_rejection_requires_independent_evidence_and_routes_to_rework() {
+        let package = Package::parse_turtle(PREVIEW).unwrap();
+        let accepted = ["review-claim".to_owned()].into();
+        for (review, required_evidence, wrong_evidence) in [
+            (
+                "ontology",
+                Evidence::OntologyReview,
+                Evidence::TechnicalReview,
+            ),
+            (
+                "technical",
+                Evidence::TechnicalReview,
+                Evidence::OntologyReview,
+            ),
+        ] {
+            let stage = iri(&format!("{review}-in-review"));
+            let reviewer = iri(&format!("{review}-reviewer"));
+            let request_changes = iri(&format!("request-{review}-changes"));
+            let state = SelectionState {
+                stage: &stage,
+                revision: 4,
+                now: 110,
+                last_event_at: 105,
+                last_sequence: 11,
+                lease: Some(lease()),
+                accepted_requests: &accepted,
+            };
+            let event = SelectionEvent {
+                role: &reviewer,
+                event: &request_changes,
+                kind: EventKind::Signed,
+                revision: 4,
+                sequence: 12,
+                request_id: "request-changes",
+                lease_generation: Some(lease().generation),
+            };
+            let evidence = &[required_evidence].into();
+            let select =
+                |event, facts, proof: &_| package.evaluate_event(state, event, facts, proof);
+            assert_eq!(
+                select(event, facts(), &[wrong_evidence].into()).unwrap_err(),
+                Denied::Evidence
+            );
+            for denied_facts in [
+                Facts {
+                    independent_reviewer: false,
+                    ..facts()
+                },
+                Facts {
+                    rework_available: false,
+                    ..facts()
+                },
+            ] {
+                assert_eq!(
+                    select(event, denied_facts, evidence).unwrap_err(),
+                    Denied::Guard
+                );
+            }
+            for denied_event in [
+                SelectionEvent {
+                    lease_generation: Some("superseded"),
+                    ..event
+                },
+                SelectionEvent {
+                    revision: 3,
+                    ..event
+                },
+                SelectionEvent {
+                    request_id: "review-claim",
+                    ..event
+                },
+            ] {
+                assert_eq!(
+                    select(denied_event, facts(), evidence).unwrap_err(),
+                    Denied::Guard
+                );
+            }
+            assert_eq!(
+                select(
+                    SelectionEvent {
+                        role: BUILDER,
+                        ..event
+                    },
+                    facts(),
+                    evidence
+                )
+                .unwrap_err(),
+                Denied::Unavailable
+            );
+            assert_eq!(
+                select(
+                    SelectionEvent {
+                        kind: EventKind::Automatic,
+                        ..event
+                    },
+                    facts(),
+                    evidence
+                )
+                .unwrap_err(),
+                Denied::EventKind
+            );
+            let transition = select(event, facts(), evidence).unwrap();
+            assert_eq!(transition.next_state(), iri("rework-enrollment"));
+            assert_eq!(
+                transition.operation().unwrap().name(),
+                "requestReviewChanges"
+            );
+            let rework = iri("enroll-rework");
+            let accepted_after_review =
+                ["review-claim".to_owned(), event.request_id.to_owned()].into();
+            let rework_state = SelectionState {
+                stage: transition.next_state(),
+                now: 111,
+                last_event_at: state.now,
+                last_sequence: event.sequence,
+                lease: None,
+                accepted_requests: &accepted_after_review,
+                ..state
+            };
+            let enroll = SelectionEvent {
+                role: BUILDER,
+                event: &rework,
+                sequence: 13,
+                request_id: "rework-enrollment",
+                lease_generation: None,
+                ..event
+            };
+            assert_eq!(
+                package
+                    .evaluate_event(
+                        rework_state,
+                        enroll,
+                        facts(),
+                        &[Evidence::WorktreeEnrollment].into()
+                    )
+                    .unwrap_err(),
+                Denied::Evidence
+            );
+            assert_eq!(
+                package
+                    .evaluate_event(
+                        rework_state,
+                        enroll,
+                        facts(),
+                        &[Evidence::WorktreeEnrollment, Evidence::ReworkBasis].into()
+                    )
+                    .unwrap()
+                    .next_state(),
+                iri("ready")
+            );
+        }
+    }
+
+    #[test]
     fn held_builder_cannot_advance_or_resume_with_a_live_lease() {
         let package = Package::parse_turtle(PREVIEW).unwrap();
         let accepted = BTreeSet::new();

@@ -117,7 +117,10 @@ impl Facts {
     }
 }
 
-/// A lease window verified by the caller for the selected role and state.
+/// The lease window for the work affected by a transition.
+///
+/// The caller verifies the lease and separately verifies the actor's role.
+/// A hold controller or maintainer can act on work leased to another role.
 #[cfg(feature = "workflow-role-preview")]
 #[derive(Clone, Copy, Debug)]
 pub struct LeaseWindow<'a> {
@@ -469,11 +472,6 @@ const INDEPENDENT_MAINTAINER: GuardMask = 256;
 #[cfg(feature = "workflow-role-preview")]
 const FRESH_EVENT: GuardMask = 512;
 
-#[cfg(feature = "workflow-role-preview")]
-const POSITIVE_ONLY_GUARDS: GuardMask = FRESH_EVENT;
-#[cfg(not(feature = "workflow-role-preview"))]
-const POSITIVE_ONLY_GUARDS: GuardMask = 0;
-
 fn guard(iri: &str) -> Result<GuardMask, ValidationError> {
     match iri.strip_prefix(WORKFLOW_VOCABULARY) {
         Some("phaseReady") => Ok(PHASE_READY),
@@ -686,13 +684,16 @@ impl Package {
             };
             let require_true = node.guards("requireTrue")?;
             let require_false = node.guards("requireFalse")?;
+            #[cfg(feature = "workflow-role-preview")]
+            if require_false & FRESH_EVENT != 0 {
+                return Err(ValidationError::Schema);
+            }
             if !states.contains(&from)
                 || terminal.contains(&from)
                 || !states.contains(&next)
                 || !roles.contains(&role)
                 || !node.properties.is_empty()
                 || require_true & require_false != 0
-                || require_false & POSITIVE_ONLY_GUARDS != 0
                 || (event_kind == EventKind::Automatic && operation.is_some())
             {
                 return Err(ValidationError::Schema);
